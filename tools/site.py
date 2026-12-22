@@ -980,7 +980,12 @@ _DERIVATIVE_CACHE_DIR = Path('.cache') / 'site-derivatives'
 # Bump this whenever `_make_derivative`, or anything else that decides a
 # derivative's bytes, changes: every picture saved under the old number is then
 # made again from its original (and pruned), never reused.
-_DERIVATIVE_RECIPE_VERSION = 2
+# 3: no comment written inside the original reaches the copy.
+_DERIVATIVE_RECIPE_VERSION = 3
+# Recipe 2 made the same bytes, except that an original's own comment came
+# along. A copy it saved is kept when it holds none (`_holds_only_the_picture`),
+# so an update does not decode a whole library again.
+_DERIVATIVE_RECIPE_WITH_COMMENTS = 2
 # An original modified this recently is not saved for reuse. Size and
 # modified-time are the whole freshness test, and a second edit inside one
 # timestamp tick (2 s on a FAT-formatted USB drive) can leave both unchanged.
@@ -4173,10 +4178,30 @@ def _picture_made(src: Path, max_px: int, suffix: str,
         turn = _EXIF_UPRIGHT.get(to_apply)
         if turn is not None:
             im = im.transpose(turn)
+        # Nothing written inside the original goes along: no place, no camera
+        # data, no caption. Pillow leaves Exif, XMP and IPTC out of a JPEG by
+        # itself but copies a comment from `info`, where a JPEG's, GIF's, PNG's
+        # or JPEG 2000's own comment is read into.
+        im.info = {}
         buf = io.BytesIO()
-        # Re-save without the original info dict, so no EXIF/GPS survives.
         im.save(buf, format=Image.registered_extensions()[suffix.lower()])
     return buf.getvalue()
+
+
+def _holds_only_the_picture(data: bytes) -> bool:
+    """Whether a saved web copy is a JPEG with nothing beside its picture: no
+    comment and no metadata block other than the plain JFIF header."""
+    if data[:2] != b'\xff\xd8':
+        return False
+    pos = 2
+    while data[pos:pos + 1] == b'\xff' and pos + 4 <= len(data):
+        marker = data[pos + 1]
+        if marker == 0xDA:
+            return True                         # the picture itself starts here
+        if marker == 0xFE or 0xE1 <= marker <= 0xEF:
+            return False
+        pos += 2 + int.from_bytes(data[pos + 2:pos + 4], 'big')
+    return False
 
 
 def _make_derivative(src: Path, dest: Path, max_px: int = _DERIVATIVE_MAX_PX,
@@ -5316,8 +5341,10 @@ class _DerivativeCache:
 
     `prune` runs once at the end of a standalone build and removes entries
     whose original is gone or has changed, that were made under another
-    recipe or Pillow version, or whose key a `roots:` change has replaced (an
-    alias renamed or removed, a nested or same-folder alias added) - entries
+    recipe or Pillow version (a recipe 2 copy stays until a current one
+    replaces it and no preview on disk draws it), or whose key a `roots:`
+    change has replaced (an alias renamed or removed, a nested or
+    same-folder alias added) - entries
     no future build could reuse. An entry whose original's whole folder is
     missing is kept: that is an unplugged photo drive far more often than a
     deleted folder, and pruning it would make the next build with the drive
@@ -5325,6 +5352,7 @@ class _DerivativeCache:
 
     def __init__(self, archive_root: Path, fha_config: dict) -> None:
         self.dir = archive_root / _DERIVATIVE_CACHE_DIR
+        self.journals = archive_root / site_journal.JOURNAL_DIR
         self.damaged: set[str] = set()         # keys whose entry could not be read back
         self.write_error: str | None = None    # first failure to save; saving stops
         self.prune_error: str | None = None    # could not list the folder to prune
@@ -5434,16 +5462,36 @@ class _DerivativeCache:
         except OSError:
             return False
 
-    def fetch_legacy(self, src: Path, st: os.stat_result, max_px: int, suffix: str) -> bytes | None:
-        """The picture a build from before #240 saved for `src`, or None.
-        Those notes named the original by its full path; when that path, size
-        and time still match, the picture is as good as ever, and the caller
-        saves it again under its new name. Without this the first build after
-        an update would make every picture again. A legacy note that does not
-        check out is just a miss, never reported: it is pruned as unreusable
-        at the end of the build either way."""
+    @staticmethod
+    def older_fields(fields: dict) -> dict:
+        """The note fields recipe 2 saved the same picture under. That copy
+        may hold a comment from inside the original: fit for the owner's own
+        preview, and for the shared site only through `fetch_legacy`."""
+        return {**fields, 'recipe': _DERIVATIVE_RECIPE_WITH_COMMENTS}
+
+    def fetch_legacy(self, src: Path, st: os.stat_result, max_px: int, suffix: str,
+                     crop: tuple[float, float, float, float] | None = None) -> bytes | None:
+        """The picture an earlier version of the tools saved for `src`, or None.
+
+        A recipe 2 copy is the picture this build would make, unless the
+        original's comment came along in it: then it is a miss, and the
+        picture is made again from the original. Builds from before #240 named
+        the original by its full path, and their copies count when that path,
+        size and time still match. The caller saves what is found again under
+        its new name. Without this the first build after an update would make
+        every picture again. A legacy note that does not check out is just a
+        miss, never reported: it is pruned as unreusable at the end of the
+        build either way."""
+        older = self.older_fields(self.entry_fields(src, st, max_px, suffix, crop))
+        data = self._fetch(self.entry_key(older), older, _NOTE_FIELD_TYPES, report=False)
+        if data is None and crop is None:
+            data = self._fetch_by_full_path(src, st, max_px, suffix)
+        return data if data is not None and _holds_only_the_picture(data) else None
+
+    def _fetch_by_full_path(self, src: Path, st: os.stat_result, max_px: int, suffix: str) -> bytes | None:
+        """The picture a build from before #240 saved for `src`, or None."""
         fields = {
-            'recipe': _DERIVATIVE_RECIPE_VERSION,
+            'recipe': _DERIVATIVE_RECIPE_WITH_COMMENTS,
             'pillow': _PIL_VERSION,
             'source': os.path.abspath(src),
             'size': st.st_size,
@@ -5451,12 +5499,11 @@ class _DerivativeCache:
             'max_px': max_px,
             'format': suffix.lower(),
         }
-        return self._fetch(self.entry_key(fields), fields, _LEGACY_NOTE_FIELD_TYPES)
+        return self._fetch(self.entry_key(fields), fields, _LEGACY_NOTE_FIELD_TYPES, report=False)
 
-    def _fetch(self, key: str, fields: dict, shape: dict) -> bytes | None:
-        """`fetch`, for a note of either shape; only a current-shape entry
-        that fails its checks counts as damaged."""
-        report = shape is _NOTE_FIELD_TYPES
+    def _fetch(self, key: str, fields: dict, shape: dict, *, report: bool = True) -> bytes | None:
+        """`fetch`, for a note of either shape; only a current entry that
+        fails its checks counts as damaged (`report`)."""
         note_path = self.dir / f'{key}.json'
         try:
             note = self._read_note(note_path, shape)
@@ -5622,12 +5669,13 @@ class _DerivativeCache:
         except OSError as e:
             self.prune_error = e.strerror or str(e)
             return
+        previews = site_journal.preview_copies(self.journals)
         keep: set[str] = set()
         for name in names:
             key, ext = os.path.splitext(name)
             if not _CACHE_KEY_RE.fullmatch(key):
                 continue
-            if ext == '.json' and self._still_reusable(self.dir / name):
+            if ext == '.json' and self._still_reusable(self.dir / name, previews):
                 keep.add(key)
             elif ext == '.failed' and self._failure_still_relevant(self.dir / name):
                 keep.add(key)
@@ -5645,7 +5693,7 @@ class _DerivativeCache:
             except OSError:
                 pass   # removed already, or locked: try again next build
 
-    def _still_reusable(self, note_path: Path) -> bool:
+    def _still_reusable(self, note_path: Path, previews: set[str] | None) -> bool:
         """Could a future build still hit this entry? A malformed note never
         can (`_read_note`), so it is discarded with its picture - and so is a
         note from before #240: the build that just ran carried over every one
@@ -5653,6 +5701,13 @@ class _DerivativeCache:
         cannot tell an unplugged drive from a moved one. Whenever the
         answer depends on a file this build cannot look at, the entry is kept:
         deleting what might be good is worse than keeping what might be stale.
+        A recipe 2 copy is kept on the same terms until a current copy has
+        taken its place, so the first build after an update loses nothing it
+        could not replace: a photo drive that is unplugged, or a picture only
+        the owner's preview shows. A replaced one stays while a preview
+        already on disk draws it (`previews`, the keys its build record
+        names; None when a preview cannot say), so building the shared site
+        never breaks the pictures in the preview he has open.
         (`is_file`/`is_dir` raise on some errors on Python 3.10/3.11, so each
         probe is guarded.)"""
         try:
@@ -5664,7 +5719,14 @@ class _DerivativeCache:
         if note is None:
             return False
         fields = note['fields']
-        if fields['recipe'] != _DERIVATIVE_RECIPE_VERSION or fields['pillow'] != _PIL_VERSION:
+        if fields['pillow'] != _PIL_VERSION:
+            return False
+        if fields['recipe'] == _DERIVATIVE_RECIPE_WITH_COMMENTS:
+            current = {**fields, 'recipe': _DERIVATIVE_RECIPE_VERSION}
+            if (previews is not None and note_path.stem not in previews
+                    and self.has(self.entry_key(current), current)):
+                return False                     # replaced, and no preview draws it
+        elif fields['recipe'] != _DERIVATIVE_RECIPE_VERSION:
             return False
         try:
             if not note_path.with_suffix(fields['format']).is_file():
@@ -14217,9 +14279,11 @@ class _SiteBuilder:
         copied, made or written, so a preview build is as quick as before. A
         picture the cache does not have (never made, or the original has
         changed since: the note records its size and time) gets None, and the
-        caller links the original, as the preview always did. Only the owner's
-        preview asks: a shared build never reads this, so `media/` is
-        unchanged.
+        caller links the original, as the preview always did. A copy saved
+        before an update (`older_fields`) serves until `fha site pictures` or
+        a shared build replaces it, so an update does not empty the preview
+        of its pictures. Only the owner's preview asks: a shared build never
+        reads this, so `media/` is unchanged.
 
         Every page that asks records the saved copy's note and picture as
         files it read (`_note_external`), found or not, so a quick build
@@ -14239,13 +14303,20 @@ class _SiteBuilder:
         found: Path | None = None
         entry: tuple[Path, ...] = ()
         try:
-            fields = cache.entry_fields(src, os.stat(src), max_px, site_pictures.SUFFIX)
-            key = cache.entry_key(fields)
-            entry = (cache.dir / f'{key}.json', cache.dir / f'{key}{site_pictures.SUFFIX}')
-            for path in entry:
-                self._note_external(path)
-            if cache.has(key, fields):
-                found = cache.dir / f'{key}{site_pictures.SUFFIX}'
+            current = cache.entry_fields(src, os.stat(src), max_px, site_pictures.SUFFIX)
+            for fields in (current, cache.older_fields(current)):
+                key = cache.entry_key(fields)
+                pair = (cache.dir / f'{key}.json', cache.dir / f'{key}{site_pictures.SUFFIX}')
+                if cache.has(key, fields):
+                    found = pair[1]
+                # The older copy only counts when it is the one drawn.
+                if found or fields is current:
+                    entry += pair
+                    for path in pair:
+                        self._note_external(path)
+                if found:
+                    break
+            if found:
                 # So the home page still sees a small picture and the
                 # original as one photograph (`_picture_origin`).
                 self._derived_from[os.path.normcase(os.path.abspath(found))] = (
@@ -14415,7 +14486,7 @@ class _SiteBuilder:
             return False   # already known not to work this build: leave it off
         data = cache.fetch(key, fields)
         if data is None:
-            data = (cache.fetch_legacy(src, st, max_px, dest.suffix) if crop is None else None)
+            data = cache.fetch_legacy(src, st, max_px, dest.suffix, crop)
             if data is not None:
                 cache.save(key, fields, data)   # under its new name, for next time
         if data is not None:
@@ -39481,6 +39552,7 @@ def _site_payload(
                 'photos': made.photos_sig, 'photos_digest': made.photos_digest,
                 'decisions': decisions, 'reach': site_changes.record_reach(made),
                 'ancestry': made.ancestry_by_source, 'staged': staged,
+                'out': os.path.abspath(out_dir),
             }, carried)
 
         if resume:

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import re
 import shutil
 import sys
@@ -343,6 +344,47 @@ class CachePrefersNothingNewTests(_Previews):
         tg._build(self.root, self.root / '.cache' / 'again-out', linked=True)
         self.assertEqual({p.name: p.read_bytes() for p in cache.iterdir()}, before)
         self.assertFalse((self.linked / 'media').exists())
+
+
+@unittest.skipUnless(tg._PIL, 'Pillow not installed')
+class CopiesFromBeforeAnUpdateTests(unittest.TestCase):
+    """A copy the tools saved before they left out comments still draws in
+    the owner's preview, until a build or `fha site pictures` replaces it."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / 'archive'
+        shutil.copytree(_FIX['root'], self.root)
+        self.cache = self.root / site_mod._DERIVATIVE_CACHE_DIR
+        self.old = set()
+        for note in list(self.cache.glob('*.json')):
+            meta = json.loads(note.read_text(encoding='utf-8'))
+            meta['fields']['recipe'] = 2
+            old = note.with_name(site_mod._DerivativeCache.entry_key(meta['fields']) + '.json')
+            old.write_text(json.dumps(meta), encoding='utf-8')
+            note.with_suffix('.jpg').replace(old.with_suffix('.jpg'))
+            note.unlink()
+            self.old.add(old.with_suffix('.jpg').name)
+        self.assertTrue(self.old)
+
+    def _site(self, name: str, linked: bool) -> Path:
+        out = self.root / '.cache' / name
+        with _settled():
+            tg._build(self.root, out, linked=linked)
+        return out
+
+    def test_the_preview_draws_a_tiff_from_the_older_copy(self):
+        frames, _text = _frames(self._site('after', True), WEDDING)
+        self.assertEqual(len(frames), 1)
+        self.assertIn(SAVED, frames[0])
+        self.assertIn(frames[0].rsplit('/', 1)[1], self.old)
+
+    def test_the_preview_draws_the_new_copy_once_there_is_one(self):
+        self._site('shared-after', False)
+        frames, _text = _frames(self._site('after', True), WEDDING)
+        self.assertIn(SAVED, frames[0])
+        self.assertNotIn(frames[0].rsplit('/', 1)[1], self.old)
 
 
 @unittest.skipUnless(tg._PIL, 'Pillow not installed')

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -326,6 +327,82 @@ class QuickPreviewFollowsTheCacheTests(unittest.TestCase):
             if page.suffix in {'.html', '.js'}:
                 self.assertEqual(_cache_links(page.read_text(encoding='utf-8')), [], page)
         assert_site_matches_full_build(self, site_mod, self.root, self.out, linked=True)
+
+
+@unittest.skipUnless(tg._PIL, 'Pillow not installed')
+class OldPreviewAfterASharedBuildTests(unittest.TestCase):
+    """After an update he builds the preview, then the shared site, and opens
+    the preview he already had: the copies it draws are still there. They go
+    once no preview draws them."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / 'archive'
+        self.linked = Path(self._tmp.name) / 'linked'
+        _example_copy(self.root)
+        self._shared()
+        self.old: dict[Path, str] = {}       # each older copy and its original
+        for note in list((self.root / CACHE).glob('*.json')):
+            meta = json.loads(note.read_text(encoding='utf-8'))
+            meta['fields']['recipe'] = 2
+            old = note.with_name(site_mod._DerivativeCache.entry_key(meta['fields']) + '.json')
+            old.write_text(json.dumps(meta), encoding='utf-8')
+            note.with_suffix('.jpg').replace(old.with_suffix('.jpg'))
+            note.unlink()
+            self.old[old.with_suffix('.jpg').resolve()] = meta['fields']['path']
+        _quiet(site_mod.run_site, self.root, self.linked, linked=True)
+
+    def _shared(self) -> None:
+        with _settled():
+            _quiet(site_mod.run_site, self.root, Path(self._tmp.name) / 'shared')
+
+    def _drawn(self) -> set[Path]:
+        """The saved copies the preview on disk draws. A link in a page or
+        its data is from the page's folder, or the pages folder beside it."""
+        names = {href.rsplit('/', 1)[1] for page in self.linked.rglob('*')
+                 if page.suffix in {'.html', '.js'}
+                 for href in _cache_links(page.read_text(encoding='utf-8'))}
+        return {(self.root / CACHE / name).resolve() for name in names}
+
+    def _left(self) -> list[Path]:
+        return [p for p in self.old if p.is_file()]
+
+    def test_the_preview_on_disk_keeps_its_pictures_until_it_is_built_again(self):
+        drawn = self._drawn()
+        self.assertTrue(drawn)
+        self.assertLessEqual(drawn, set(self.old))
+        self.assertTrue(any(self.old[p].endswith('.jpg') for p in drawn))
+        self._shared()
+        self.assertEqual([p.name for p in drawn if not p.is_file()], [], 'broken in the preview')
+        self.assertEqual(set(self._left()), drawn, 'copies no page draws are cleared away')
+
+        _quiet(site_mod.run_site, self.root, self.linked, linked=True)
+        self.assertFalse(self._drawn() & set(self.old), 'the new preview draws the new copies')
+        self._shared()
+        self.assertEqual(self._left(), [])
+
+    def test_a_preview_build_that_stopped_keeps_them_all(self):
+        # The folder still holds the earlier preview, and nothing says any
+        # more which copies it draws.
+        drawn = self._drawn()
+        journal = site_mod.site_journal.journal_path(self.root, self.linked)
+        journal.write_text(journal.read_text(encoding='utf-8').split('\n', 1)[0] + '\n', encoding='utf-8')
+        self._shared()
+        self.assertEqual([p.name for p in drawn if not p.is_file()], [])
+
+    def test_a_deleted_preview_keeps_nothing(self):
+        shutil.rmtree(self.linked)
+        self._shared()
+        self.assertEqual(self._left(), [])
+
+    def test_a_changed_original_lets_its_old_copies_go(self):
+        rel = next(self.old[p] for p in sorted(self._drawn()))
+        [original] = [p for p in self.root.rglob(rel.rsplit('/', 1)[1])
+                      if p.as_posix().endswith(rel) and '.cache' not in p.parts]
+        tg.Image.new('RGB', (900, 700), (3, 90, 40)).save(original)
+        self._shared()
+        self.assertEqual([p for p in self._left() if self.old[p] == rel], [])
 
 
 if __name__ == '__main__':

@@ -21,7 +21,7 @@ per line, each with a type `t`:
           whole-site decisions (`_SiteBuilder.site_decisions`
           'before', privacy included), what each record reaches
           (`site_changes.record_reach`), the Ancestry tree numbers read from
-          the sources, and whether the build is staged;
+          the sources, whether the build is staged, and the folder built;
   stage   a stage began (its internal key, `site_status.PHASES`);
   unit    one finished record page with its bookkeeping (`_build_unit`'s
           record: the files it wrote, the outside files it read with their
@@ -80,6 +80,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 from collections.abc import Set as AbstractSet
@@ -88,6 +89,8 @@ from pathlib import Path
 
 JOURNAL_VERSION = 1
 JOURNAL_DIR = Path('.cache') / 'site-builds'
+# A saved picture's note as a journal names it, among the files a page read.
+_SAVED_COPY_RE = re.compile(rb'site-derivatives[\\/]+([0-9a-f]{32})\.json')
 STAGING_SUFFIX = '.building'
 # The old site's name while the new one takes its place: a name only these
 # tools use, so a `site.old` backup of the owner's is never mistaken for it.
@@ -232,6 +235,33 @@ def read_journal(path: Path) -> Journal | None:
         elif kind == 'timings' and isinstance(line.get('report'), dict):
             journal.timings = line['report']
     return journal
+
+
+def preview_copies(journals: Path) -> set[str] | None:
+    """The names of the saved pictures (`.cache/site-derivatives/`) that the
+    previews on disk draw, read from the journals in the folder `journals`,
+    so tidying the saved pictures never breaks a preview the owner already
+    has. None when a preview cannot say: its last build did not finish, so
+    its folder still holds the build before, or its journal cannot be read.
+    A preview whose folder is gone draws nothing."""
+    names: set[str] = set()
+    try:
+        for path in sorted(Path(journals).glob('journal-*.jsonl')):
+            with open(path, 'rb') as fh:
+                head = json.loads(fh.readline())
+                if head.get('mode') != 'linked':
+                    continue
+                # A journal from before the folder was kept in it is read as usual.
+                if head.get('out') and not os.path.isdir(head['out']):
+                    continue
+                last = b''
+                for last in fh:
+                    names.update(m.decode() for m in _SAVED_COPY_RE.findall(last))
+            if not last.startswith(b'{"t":"end"'):
+                return None
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    return names
 
 
 def build_record(journal: Journal | None) -> dict | None:
