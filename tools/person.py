@@ -4418,8 +4418,8 @@ def run_relate(
     for path, _old_text, _new_text, label in writes:
         result.note_changed(path)
         result.add('info',
-                   f'Recorded: {label} (an unsourced belief - `fha claim` '
-                   'records a sourced tie).', path=path)
+                   f'Recorded: {label} (an unsourced belief; a record that shows it '
+                   'makes it a fact, once its relationship claim is accepted).', path=path)
     if link_hints:
         result.add('warning', link_hints)
 
@@ -5942,7 +5942,7 @@ mirrored entry on the second person (parent<->child flips; sibling/spouse
 mirror as themselves). --working-answer names the question entry that says
 why the guess is believed and what would settle it. This is always an
 unsourced belief; a sourced tie comes from an accepted relationship claim,
-filed with `fha claim`."""
+written in that source's record and accepted with `fha claim`."""
 
 
 def _add_relate_arguments(sub: argparse._SubParsersAction) -> None:
