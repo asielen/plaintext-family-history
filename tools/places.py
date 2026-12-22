@@ -114,6 +114,7 @@ CODE MAP
     _filled_hierarchy, _proposed_alt_names : what a hit adds besides coordinates
     _locate_place_block                    : one `- id:` block's line span (shared grammar)
     _value_is_empty, _apply_geocode_to_yaml : surgical places.yaml block edit
+    _geocode_registry                      : every proposal written in, and checked
     _place_block_text                      : block snapshot, rechecked after the yes
     _hierarchy_is_one_plain_line           : is a hierarchy safe to rewrite (no comment)
     _prepare_gazetteer, _load_countries    : download/import what the places need
@@ -126,6 +127,7 @@ CODE MAP
     _write_all_or_nothing, _failed_write_message : per-file atomic writes, put back on failure,
                                              naming any file that could not be put back
     run_link                               : fha places link: the write-time rule over old claims
+    _appended_registry                     : new entries at the registry's end, checked
     _new_place_block, _register_table      : a new places.yaml block; the one list shown
     run_register_candidates                : fha places candidates --register: one list, one yes
 
@@ -135,6 +137,9 @@ CODE MAP
 
   Registry write-backs (set / note)
     _key_span, _set_block_key              - one key's span within a block; replace/insert
+    _bracket_list                          - a list written in brackets, and its comments
+    _same_note, _entry_field               - what an edit must leave, for the check every
+                                             write passes (_lib.places_registry_edit_problem)
     _list_lines, _history_value            - a list's new lines, kept entries word for word
     _history_period                        - a period, open at one end or not, as stored
     _names_of_other_places                 - new alternate names another place answers to
@@ -193,6 +198,7 @@ from _lib import (
     mint_ids,
     place_part_key,
     place_first_key,
+    places_registry_edit_problem,
     prepare_place_registry,
     read_places_registry,
     indexed_places,
@@ -1738,6 +1744,22 @@ def _apply_geocode_to_yaml(
     return '\n'.join(new_lines) + trailing_nl, True
 
 
+def _geocode_registry(text: str, proposals: list[dict]) -> tuple[str, str | None]:
+    """The registry with every proposal written into it, and why that must not
+    be written (`_lib.places_registry_edit_problem`) or None."""
+    new_text = text
+    changes: dict[str, dict] = {}
+    for p in proposals:
+        new_text, _ = _apply_geocode_to_yaml(
+            new_text, p['place_id'], p['lat'], p['lon'], p['alt_names'], p['hierarchy'])
+        change = changes[p['place_id']] = {'coords': [p['lat'], p['lon']]}
+        if p['hierarchy']:
+            change['hierarchy'] = p['hierarchy']
+        if p['alt_names'] and not _entry_field(text, p['place_id'], 'alt_names'):
+            change['alt_names'] = list(p['alt_names'])
+    return new_text, places_registry_edit_problem(text, new_text, changes)
+
+
 def _place_block_text(text: str, place_id: str) -> str | None:
     """The place's whole block as text (None when it is gone): the snapshot
     a confirmed write compares against, so a place edited while the
@@ -2107,6 +2129,16 @@ def run_geocode(
             else:
                 messages.append(f'{p["place_id"]} ({p["name"]}) is in the index but not in '
                                 'places.yaml; run `fha index` and try again.')
+        if kept and _geocode_registry(text, kept)[1]:
+            # One entry written in a way this cannot edit must not stop the rest.
+            safe = []
+            for p in kept:
+                problem = _geocode_registry(text, [p])[1]
+                if problem is None:
+                    safe.append(p)
+                else:
+                    messages.append(f'{p["place_id"]} ({p["name"]}): {problem}')
+            kept = safe
         report['proposals'] = proposals = kept
 
     if proposals:
@@ -2131,7 +2163,7 @@ def run_geocode(
                 messages.append(f'ERROR: cannot read {places_yaml}: {e}. Nothing was '
                                 'changed; check the file is not open elsewhere and retry.')
                 return _geo_result('failed', 0, messages)
-            new_text = text
+            still = []
             for p in proposals:
                 if _place_block_text(text, p['place_id']) != p['block']:
                     messages.append(f'{p["place_id"]} ({p["name"]}) changed in places.yaml '
@@ -2139,10 +2171,12 @@ def run_geocode(
                                     f'Run `fha index`, then `fha places geocode --place '
                                     f'{p["place_id"]}` to look again.')
                     continue
-                new_text, _ = _apply_geocode_to_yaml(
-                    new_text, p['place_id'], p['lat'], p['lon'], p['alt_names'],
-                    p['hierarchy'])
-                written += 1
+                still.append(p)
+            written = len(still)
+            new_text, problem = _geocode_registry(text, still)
+            if problem:
+                messages.append(f'ERROR: {problem}')
+                return _geo_result('failed', 0, messages)
             if written:
                 try:
                     # The registry for every place in the archive, rewritten
@@ -2516,6 +2550,16 @@ def _new_place_block(place_id: str, plan: dict) -> list[str]:
     if plan.get('alt_names'):
         lines.append(f'  alt_names: {yaml_inline(list(plan["alt_names"]))}')
     return lines
+
+
+def _appended_registry(text: str, blocks: list[str]) -> tuple[str, str | None]:
+    """The registry with new entries at its end, and why it must not be written
+    or None. The new lines take the registry's own line ending, so a
+    places.yaml saved by a Windows editor stays all CRLF."""
+    nl = '\r\n' if '\r\n' in text else '\n'
+    sep = '' if (not text or text.endswith('\n')) else nl
+    new_text = text + sep + nl.join(blocks) + nl
+    return new_text, places_registry_edit_problem(text, new_text, added='\n'.join(blocks))
 
 
 def _register_table(new_places: list[dict], joins: list[dict]) -> list[str]:
@@ -2918,6 +2962,13 @@ def run_register_candidates(
         messages.extend(_skipped_lines(skipped))
         return Result(exit_code=EXIT_CLEAN, data=data)
 
+    if new_places:
+        # Can this registry take an entry at its end at all? Asked before the
+        # list is shown, so he never answers a question that cannot be kept.
+        problem = _appended_registry(start_text, _new_place_block('l-0000000000', new_places[0]))[1]
+        if problem:
+            return _failed(problem)
+
     table = [f'Register {_plural(len(new_places), "new place")} and link '
              f'{_plural(len(linked), "claim")}:', *_register_table(new_places, data['joins'])]
     question = (f'Register {_plural(len(new_places), "place")} and link '
@@ -2973,11 +3024,10 @@ def run_register_candidates(
         blocks.extend(_new_place_block(pid, p))
     writes: list[tuple[Path, str, str | None, str]] = []
     if blocks:
-        # The new blocks take the registry's own line ending, so a places.yaml
-        # saved by a Windows editor stays all CRLF.
-        nl = '\r\n' if '\r\n' in now_text else '\n'
-        sep = '' if (not now_text or now_text.endswith('\n')) else nl
-        writes.append((places_yaml, now_text + sep + nl.join(blocks) + nl,
+        new_registry, problem = _appended_registry(now_text, blocks)
+        if problem:
+            return _failed(problem)
+        writes.append((places_yaml, new_registry,
                        now_text if places_yaml.exists() else None,
                        'the newly registered places'))
     writes.extend((path, new, old, 'its new place: lines') for path, (old, new) in plans.items())
@@ -3034,7 +3084,10 @@ def _key_span(block: list[str], key: str, indent: str) -> tuple[int, int] | None
 
     A mapping value may continue over following lines (a block scalar, a
     multi-line list) - every continuation line is MORE indented than the key,
-    or is a list item at the key's own indent.
+    or is a list item at the key's own indent. A value opened with a bracket
+    on the key's line runs to the bracket that closes it, at any indent. A `#` comment at the key's
+    indent or left of it belongs to the value only when more of the value
+    follows: one after the last item may be about the next field.
     An internal blank line belongs to the value only when more-indented
     content follows it, so the span ends after the LAST more-indented line
     and a trailing blank separator between registry entries is never
@@ -3043,6 +3096,13 @@ def _key_span(block: list[str], key: str, indent: str) -> tuple[int, int] | None
     for k, line in enumerate(block):
         if not key_re.match(line):
             continue
+        if re.match(r'\s*[\[{]', line[len(indent) + len(key) + 1:]):
+            for j in range(k, len(block)):
+                try:
+                    safe_load_yaml('\n'.join(block[k:j + 1]))
+                    return k, j + 1
+                except yaml.YAMLError:
+                    continue          # not closed yet
         last_content = k
         for j in range(k + 1, len(block)):
             if not block[j].strip():
@@ -3054,7 +3114,7 @@ def _key_span(block: list[str], key: str, indent: str) -> tuple[int, int] | None
             if depth > len(indent) or (depth == len(indent)
                                        and re.match(r'\s*-(\s|$)', block[j])):
                 last_content = j
-            else:
+            elif not block[j].lstrip().startswith('#'):
                 break
         return k, last_content + 1
     return None
@@ -3084,7 +3144,7 @@ def _list_lines(block: list[str], key: str, indent: str, values: list, read, ren
     `--history` and `--aka` are given the whole list again, and the one new
     entry must not cost the others what he wrote on them. `read` turns a
     parsed item into the form `values` uses, `render` writes a new one. A
-    list written on the key's line (`[A, B]`) has no lines to keep."""
+    list in brackets (`[A, B]`) has no lines to keep: `_bracket_list` reads it."""
     out = [f'{indent}{key}:']
     dash = f'{indent}  '
     items: list[list[str]] = []
@@ -3117,6 +3177,24 @@ def _list_lines(block: list[str], key: str, indent: str, values: list, read, ren
         at = next((i for i, (was, _) in enumerate(held) if was == value), None)
         out += held.pop(at)[1] if at is not None else [f'{dash}- {render(value)}']
     return out + waiting
+
+
+def _bracket_list(lines: list[str]) -> tuple[list, str, bool] | None:
+    """A `key: [...]` span read as (its items, the comment after the closing
+    bracket, whether a comment sits inside it), or None when the value is not
+    a bracketed list. A comment inside has no place to go in a rewrite."""
+    text = '\n'.join(lines)
+    try:
+        value = next(iter(safe_load_yaml(text).values()))
+        tokens = [t for t in yaml.scan(text) if t.end_mark.index > t.start_mark.index]
+    except (yaml.YAMLError, AttributeError, StopIteration):
+        return None
+    if not isinstance(value, list) or not isinstance(tokens[-1], yaml.FlowSequenceEndToken):
+        return None
+    inside = any('#' in text[a.end_mark.index:b.start_mark.index]
+                 for a, b in zip(tokens, tokens[1:]))
+    after = text[tokens[-1].end_mark.index:].strip()
+    return value, after.split('\n')[0], inside or '\n' in after
 
 
 def _history_value(item) -> dict | None:
@@ -3286,7 +3364,11 @@ def _parse_coords_text(raw: str) -> tuple[float, float] | str:
 def _history_period(text: str) -> str | None:
     """A period in the form the registry stores, or None when it cannot be
     read: a claim date, or a span open at one end ("1861/..", "../1858"), which
-    is how a name still in use, or one used from the start, is written."""
+    is how a name still in use, or one used from the start, is written. Dots
+    with no slash ("..1858") are refused: `normalize_date` reads past them,
+    and "until 1858" would be stored as that one year."""
+    if re.search(r'(^|/)\s*\.\.\s*[^\s/]', text.strip()):
+        return None
     if m := re.fullmatch(r'(?:(\.\.)\s*/)?([^/\[\]]+?)(?:/\s*(\.\.))?', text.strip()):
         since, date, until = m.groups()
         if bool(since) != bool(until):
@@ -3384,9 +3466,23 @@ def _place_write_result(archive_root: Path, place_id: str) -> tuple[Result, str 
     return result, text, None
 
 
+def _same_note(wanted: str):
+    """A test for `notes:`: the wanted text, line ends aside (a block scalar
+    is written without trailing spaces and reads back with a last newline)."""
+    def plain(value) -> str:
+        return '\n'.join(ln.rstrip() for ln in str(value or '').split('\n')).strip()
+    return lambda now: plain(now) == plain(wanted)
+
+
 def _finish_place_write(result: Result, path: Path, old_text: str, new_text: str,
-                        summary: str, dry_run: bool) -> Result:
-    """The shared tail of run_place_set/run_place_note: diff preview or write."""
+                        summary: str, dry_run: bool, changes: dict) -> Result:
+    """The shared tail of run_place_set/run_place_note: diff preview or write.
+    Neither happens unless the new text changes `changes` ({field: wanted}) on
+    this place and nothing else (`_lib.places_registry_edit_problem`)."""
+    problem = places_registry_edit_problem(old_text, new_text,
+                                           {result.data['place_id']: changes})
+    if problem:
+        return result_fail(result, 'refused', problem)
     if dry_run:
         result.data['status'] = 'dry-run'
         result.add('info', f'[dry-run] {summary}')
@@ -3418,6 +3514,18 @@ def _finish_place_write(result: Result, path: Path, old_text: str, new_text: str
                'Next: run `fha index` when convenient so pages and search see the change.',
                next_step='fha index')
     return result
+
+
+def _entry_field(text: str, place_id: str, field: str):
+    """One field of a place as YAML reads it, or None (an unreadable registry
+    is refused by `_finish_place_write`)."""
+    try:
+        entries = safe_load_yaml(text)
+    except yaml.YAMLError:
+        return None
+    pid = normalize_id(place_id)
+    return next((e.get(field) for e in (entries if isinstance(entries, list) else [])
+                 if isinstance(e, dict) and normalize_id(str(e.get('id') or '')) == pid), None)
 
 
 def _names_of_other_places(text: str, place_id: str, names: list[str]) -> list[str]:
@@ -3530,8 +3638,24 @@ def run_place_set(
     block = lines[start:end]
 
     changed_fields: list[str] = []
+    changes: dict[str, object] = {}   # what the finished text must hold (checked below)
     shared: list[str] = []
+    in_brackets: dict[str, tuple[list, str, bool]] = {}
+    for field, given in (('alt_names', aka), ('history', history)):
+        span = _key_span(block, field, indent) if given is not None else None
+        held = _bracket_list(block[span[0]:span[1]]) if span is not None else None
+        if held is None:
+            continue
+        if held[2] and any(str(v).strip() for v in given):
+            return result_fail(
+                result, 'refused',
+                f'the `{field}:` list of {result.data["place_id"]} has a comment inside its '
+                'brackets that this command would lose. Nothing was written. Put each item on '
+                f'a line of its own under `{field}:` in places/places.yaml, starting with a '
+                'dash and with its comment after it, then run this again.')
+        in_brackets[field] = held
     if latlon is not None:
+        changes['coords'] = [latlon[0], latlon[1]]
         _set_block_key(block, 'coords', indent,
                        [f'{indent}coords: [{latlon[0]}, {latlon[1]}]'])
         changed_fields.append(f'coordinates -> [{latlon[0]}, {latlon[1]}]'
@@ -3545,16 +3669,16 @@ def run_place_set(
         if cleaned or any(re.match(rf'^{re.escape(indent)}alt_names:', ln)
                           for ln in block):
             shared = _names_of_other_places(text, place_id, cleaned)
+            changes['alt_names'] = cleaned
             span = _key_span(block, 'alt_names', indent)
             if cleaned and span is not None and span[1] - span[0] > 1 and re.match(
                     r'\s*alt_names:\s*(#.*)?$', block[span[0]]):
                 value_lines = _list_lines(block, 'alt_names', indent, cleaned,
                                           lambda item: str(item).strip(), yaml_inline)
             else:
-                note = (re.search(r'\]\s+(#[^\]]*)$', block[span[0]])
-                        if span is not None and span[1] - span[0] == 1 else None)
+                note = in_brackets['alt_names'][1] if 'alt_names' in in_brackets else ''
                 value_lines = [f'{indent}alt_names: {yaml_inline(cleaned)}'
-                               + (f'  {note.group(1)}' if note else '')]
+                               + (f'  {note}' if note else '')]
             _set_block_key(block, 'alt_names', indent, value_lines)
             changed_fields.append('also-known-as -> ' + (', '.join(cleaned) or '(none)'))
     if history_entries is not None:
@@ -3562,11 +3686,25 @@ def run_place_set(
         # hand-spliced from yaml_inline'd scalars: a hierarchy's own commas
         # would break a hand-built `{...}`). sort_keys=False keeps the
         # spec's period-first shape.
-        value_lines = _list_lines(
-            block, 'history', indent, history_entries, _history_value,
-            lambda entry: yaml.safe_dump(
-                entry, default_flow_style=True, allow_unicode=True,
-                width=10 ** 9, sort_keys=False).strip())
+        # An entry given again keeps all it holds, a `source:` or `note:` beside
+        # the two fields the command line can say included.
+        held = _entry_field(text, place_id, 'history')
+        held = [(_history_value(h), h) for h in held] if isinstance(held, list) else []
+        wanted_history = []
+        for entry in history_entries:
+            at = next((i for i, (was, _) in enumerate(held) if was == entry), None)
+            wanted_history.append(held.pop(at)[1] if at is not None else entry)
+
+        def dumped(entry: dict) -> str:
+            return yaml.safe_dump(entry, default_flow_style=True, allow_unicode=True,
+                                  width=10 ** 9, sort_keys=False).strip()
+        if 'history' in in_brackets:
+            note = in_brackets['history'][1]
+            value_lines = [f'{indent}history:' + (f'  {note}' if note else ''),
+                           *(f'{indent}  - {dumped(entry)}' for entry in wanted_history)]
+        else:
+            value_lines = _list_lines(block, 'history', indent, history_entries,
+                                      _history_value, dumped)
         if not history_entries:
             value_lines = [f'{indent}history: []']
         # Same no-op guard as alt_names above: clearing a history that was
@@ -3574,6 +3712,7 @@ def run_place_set(
         if history_entries or any(re.match(rf'^{re.escape(indent)}history:', ln)
                                   for ln in block):
             _set_block_key(block, 'history', indent, value_lines)
+            changes['history'] = wanted_history
             changed_fields.append(f'names-over-time -> {len(history_entries)} entr'
                                   + ('y' if len(history_entries) == 1 else 'ies'))
 
@@ -3589,6 +3728,7 @@ def run_place_set(
             span = _key_span(block, 'kind', indent)
             if span is not None:
                 block[span[0]:span[1]] = []
+                changes['kind'] = None
                 changed_fields.append('kind -> (none)')
         elif place_kind_key(old_kind) != kind_value or _key_span(block, 'kind', indent) is None:
             value_lines = [f'{indent}kind: {kind_value}']
@@ -3599,6 +3739,7 @@ def run_place_set(
             else:
                 _set_block_key(block, 'kind', indent, value_lines)
             changed_fields.append(f'kind -> {kind_value}')
+            changes['kind'] = kind_value
 
     new_text = '\n'.join(lines[:start] + block + lines[end:])
     if text.endswith('\n'):
@@ -3612,7 +3753,7 @@ def run_place_set(
     for line in shared:
         result.add('warning', line)
     result = _finish_place_write(result, Path(result.data['path']), text, new_text,
-                                 summary, dry_run)
+                                 summary, dry_run, changes)
     if kind_value is not None and result.data.get('status') == 'ok':
         result.data['old_kind'] = old_kind
         back = (shell_quote(old_kind) if old_kind else '-')
@@ -3688,7 +3829,7 @@ def run_place_edit_note(
         new_text += '\n'
     summary = f'Rewrite one research note on {result.data["place_id"]} in places/places.yaml.'
     return _finish_place_write(result, Path(result.data['path']), registry_text,
-                               new_text, summary, dry_run)
+                               new_text, summary, dry_run, {'notes': _same_note(new_value)})
 
 
 def run_place_note(
@@ -3743,7 +3884,7 @@ def run_place_note(
         new_text += '\n'
     summary = f'Add a research note to {result.data["place_id"]} in places/places.yaml.'
     return _finish_place_write(result, Path(result.data['path']), registry_text,
-                               new_text, summary, dry_run)
+                               new_text, summary, dry_run, {'notes': _same_note(new_value)})
 
 
 # ── Place page (SPEC §15) ─────────────────────────────────────────────────────

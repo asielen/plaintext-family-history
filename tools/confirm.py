@@ -285,6 +285,7 @@ from _lib import (
     event_candidates,
     find_event_record_path,
     place_page_path,
+    places_registry_edit_problem,
     read_places_registry,
     load_not_events,
     write_new_event,
@@ -1554,6 +1555,19 @@ def run_confirm_place(
 
     places_yaml = archive_root / 'places' / 'places.yaml'
     new_block_lines = _place_block_lines(place_id, name, hierarchy) if into is None else None
+    if into is None:
+        # A registry that cannot take an entry at its end (one already
+        # unreadable, or written as `[]`) is refused before the preview.
+        try:
+            before = read_text_exact(places_yaml) if places_yaml.exists() else ''
+        except OSError as e:
+            return _fail(result, 'failed', f'cannot read {places_yaml}: {e}')
+        block_text = '\n'.join(new_block_lines) + '\n'
+        problem = places_registry_edit_problem(
+            before, before + ('' if not before or before.endswith('\n') else '\n') + block_text,
+            added=block_text)
+        if problem:
+            return _fail(result, 'refused', problem)
 
     # Plan every edit before writing so a failure leaves nothing half-done.
     # Several claims can live in the same source file; chain each edit onto the

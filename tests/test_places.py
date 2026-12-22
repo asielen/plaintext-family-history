@@ -1,6 +1,8 @@
 import argparse
 import contextlib
 import io
+import json
+import random
 import sqlite3
 import shutil
 import subprocess
@@ -1806,6 +1808,170 @@ class PlaceSetNoteTests(unittest.TestCase):
         result = places.run_place_set(self.root, 'L-7c1a9f4e22',
                                       aka=['Fairview City', 'Fairvue'], dry_run=True)
         self.assertNotIn('l-9999999999', ' '.join(m.text for m in result.messages))
+
+    # ── Hand-written layouts: nothing left behind, nothing else changed ──
+
+    def _written_as(self, field: str, lines: str) -> None:
+        """The registry with Fairview's `field` written as `lines`."""
+        old = {'alt_names': '  alt_names: [Fairview City]\n',
+               'history': '  history:\n    - {period: "1858/1861", hierarchy: "Fairview, '
+                          'Breton Co., Kansas Territory, USA"}\n'}[field]
+        self.assertIn(old, _SET_REGISTRY)
+        self.registry.write_text(_SET_REGISTRY.replace(old, lines), encoding='utf-8', newline='')
+
+    def test_a_comment_or_a_closing_bracket_never_leaves_old_names_behind(self) -> None:
+        for lines, names in (
+            ('  alt_names:\n  # as the 1865 census has it\n  - Fairview City\n',
+             ['Fairview City', 'Fair View']),
+            ('  alt_names:\n  - Fairview City\n  # c\n  - Hartley Landing\n', ['Hartley Landing']),
+            ('  alt_names:\n    - Fairview City\n#    - Farview\n    - Hartley Landing\n',
+             ['Hartley Landing', 'Fair View']),
+            ('  alt_names: [\n    Fairview City,\n    Hartley Landing\n  ]\n', ['Hartley Landing']),
+            ('  alt_names: [Fairview City,\n  Hartley Landing\n]   # both\n', ['Hartley Landing']),
+        ):
+            with self.subTest(lines=lines):
+                self._written_as('alt_names', lines)
+                before = self._parsed()
+                result = places.run_place_set(self.root, 'L-7c1a9f4e22', aka=names)
+                self.assertTrue(result.ok, result.messages)
+                before['L-7c1a9f4e22']['alt_names'] = names
+                self.assertEqual(self._parsed(), before)
+
+    def test_a_comment_between_two_past_names_repeats_neither(self) -> None:
+        self._written_as('history', '  history:\n  - {period: 1858/1861, hierarchy: Fairview A}\n'
+                         '  # the county split\n  - {period: 1861/.., hierarchy: Fairview B, note: kept}\n')
+        result = places.run_place_set(self.root, 'L-7c1a9f4e22', history=[
+            '1861/.. | Fairview B', '1858/1861 | Fairview A'])
+        self.assertTrue(result.ok, result.messages)
+        self.assertEqual(self._parsed()['L-7c1a9f4e22']['history'],
+                         [{'period': '1861/..', 'hierarchy': 'Fairview B', 'note': 'kept'},
+                          {'period': '1858/1861', 'hierarchy': 'Fairview A'}])
+        self.assertIn('# the county split', self.registry.read_text(encoding='utf-8'))
+
+    def test_past_names_written_on_one_line_keep_their_source_and_comment(self) -> None:
+        self._written_as('history', '  history: [{period: 1858/1861, hierarchy: Fairview A, '
+                         'source: s-3p8v6n0d5t}]   # from the county history\n')
+        result = places.run_place_set(self.root, 'L-7c1a9f4e22', history=[
+            '1858/1861 | Fairview A', '1861/.. | Fairview B'])
+        self.assertTrue(result.ok, result.messages)
+        self.assertEqual(self._parsed()['L-7c1a9f4e22']['history'],
+                         [{'period': '1858/1861', 'hierarchy': 'Fairview A', 'source': 's-3p8v6n0d5t'},
+                          {'period': '1861/..', 'hierarchy': 'Fairview B'}])
+        self.assertIn('# from the county history', self.registry.read_text(encoding='utf-8'))
+
+    def test_a_comment_inside_brackets_is_not_lost_without_a_word(self) -> None:
+        self._written_as('alt_names', '  alt_names: [\n    Fairview City,  # 1865 census\n  ]\n')
+        before = self.registry.read_bytes()
+        for dry_run in (True, False):
+            result = places.run_place_set(self.root, 'L-7c1a9f4e22',
+                                          aka=['Fairview City', 'Fair View'], dry_run=dry_run)
+            self.assertFalse(result.ok)
+            self.assertIn('a line of its own', result.messages[-1].text)
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_a_registry_already_unreadable_is_never_written(self) -> None:
+        self._written_as('alt_names', '  alt_names:\n\t- Fairview City\n')
+        before = self.registry.read_bytes()
+        for call in (lambda dry: places.run_place_set(self.root, 'L-7c1a9f4e22',
+                                                      aka=['Fair View'], dry_run=dry),
+                     lambda dry: places.run_place_set(self.root, 'L-7c1a9f4e22',
+                                                      coords='40.1, -95.0', dry_run=dry)):
+            for dry_run in (True, False):
+                result = call(dry_run)
+                self.assertFalse(result.ok)
+                self.assertIn('Nothing was written', result.messages[-1].text)
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_an_edit_that_would_change_anything_else_is_refused(self) -> None:
+        # Whatever a writer gets wrong next, the owner's file is not the place
+        # it shows: here the writer is made to lose the next place's line.
+        real = places._set_block_key
+
+        def broken(block, key, indent, value_lines):
+            real(block, key, indent, value_lines)
+            block[:] = [ln for ln in block if 'hierarchy: Fairview, Breton County' not in ln]
+        before = self.registry.read_bytes()
+        with mock.patch.object(places, '_set_block_key', broken):
+            for call in (lambda dry: places.run_place_set(self.root, 'L-7c1a9f4e22',
+                                                          aka=['Fair View'], dry_run=dry),
+                         lambda dry: places.run_place_note(self.root, 'L-7c1a9f4e22',
+                                                           'Platted 1858.', dry_run=dry)):
+                for dry_run in (True, False):
+                    result = call(dry_run)
+                    self.assertFalse(result.ok)
+                    self.assertIn('Nothing was written', result.messages[-1].text)
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_any_hand_written_layout_is_edited_exactly_or_refused(self) -> None:
+        rng = random.Random(942)
+        pool = ['Fairview City', 'Hartley Landing', 'Washington, D.C.', "O'Dell", 'Fair #2', 'Fair View']
+        done = 0
+        for n in range(250):
+            held = rng.sample(pool, rng.randint(1, 4))
+            asked = rng.sample(pool, rng.randint(1, 4))
+            history = rng.random() < 0.5
+            field = 'history' if history else 'alt_names'
+            items = [f'{{period: {1850 + k}/.., hierarchy: {json.dumps(v)}, note: n{k}}}' if history
+                     else json.dumps(v) for k, v in enumerate(held)]
+            noise = lambda: rng.choice(['', '', '', '\n', '# x\n', '  # x\n', '      # - x\n',
+                                        '#  - Farview\n'])
+            if rng.random() < 0.6:
+                dash = rng.choice(['  ', '    ', '      '])
+                body = f'  {field}:{rng.choice(["", "  # why"])}\n' + ''.join(
+                    noise() + f'{dash}- {i}{rng.choice(["", "  # y"])}\n' for i in items) + noise()
+            else:
+                gap = rng.choice([', ', ',\n    ', ',\n  ', ',  # z\n     '])
+                body = (f'  {field}: [' + rng.choice(['', '\n    ']) + gap.join(items)
+                        + rng.choice(['', '\n  ', '\n']) + ']' + rng.choice(['', '  # w']) + '\n')
+            self._written_as(field, body)
+            raw = self.registry.read_bytes()
+            before = self._parsed()   # every layout above is one YAML reads
+            periods = {v: f'{1850 + k}/..' for k, v in enumerate(held)}
+            want = [{'period': periods.get(v, '1900'), 'hierarchy': v} for v in asked]
+            result = places.run_place_set(self.root, 'L-7c1a9f4e22', **(
+                {'history': [f'{w["period"]} | {w["hierarchy"]}' for w in want]} if history
+                else {'aka': asked}))
+            with self.subTest(n=n, body=body, asked=asked):
+                if not result.ok:
+                    self.assertIn('  # z', body)   # only a comment inside brackets stops it
+                    self.assertEqual(self.registry.read_bytes(), raw)
+                    continue
+                done += 1
+                notes = {v: f'n{k}' for k, v in enumerate(held)}
+                before['L-7c1a9f4e22'][field] = asked if not history else [
+                    {**w, **({'note': notes[w['hierarchy']]} if w['hierarchy'] in notes else {})}
+                    for w in want]
+                self.assertEqual(self._parsed(), before)
+        self.assertGreater(done, 200)
+
+    def test_geocode_leaves_out_a_place_it_cannot_edit_alone(self) -> None:
+        # "coords:" over two lines: replacing the first would leave the second.
+        text = _SET_REGISTRY.replace('  coords: [39.8, -95.6]\n', '  coords:\n    - 39.8\n    - -95.6\n')
+        good = {'place_id': 'L-9999999999', 'lat': 1.5, 'lon': 2.5, 'alt_names': ['Else'],
+                'hierarchy': 'Elsewhere, Kansas, USA'}
+        new_text, problem = places._geocode_registry(text, [good])
+        self.assertIsNone(problem)
+        self.assertIn('coords: [1.5, 2.5]', new_text)
+        bad = {**good, 'place_id': 'L-7c1a9f4e22', 'hierarchy': None}
+        self.assertIn('Nothing was written', places._geocode_registry(text, [bad])[1])
+
+    def test_a_new_place_is_never_added_to_a_registry_that_cannot_take_it(self) -> None:
+        for text in ('[]\n', '- id: l-9999999999\n  name: [Elsewhere\n'):
+            with self.subTest(text=text):
+                self.assertIn('Nothing was written', places._appended_registry(
+                    text, ['- id: l-7c1a9f4e22', '  name: Fairview'])[1])
+        for text in ('', '# only a comment\n', _SET_REGISTRY):
+            self.assertIsNone(places._appended_registry(
+                text, ['- id: l-5w7p2y4s9f', '  name: Fairview'])[1])
+
+    def test_a_period_opened_with_dots_and_no_slash_is_refused(self) -> None:
+        # It was stored as plain 1858: one year, where he meant "until 1858".
+        for period in ('..1858', '1861..', '../..1858'):
+            with self.subTest(period=period):
+                result = places.run_place_set(self.root, 'L-7c1a9f4e22',
+                                              history=[f'{period} | Fairview'])
+                self.assertFalse(result.ok)
+                self.assertIn('../1858', result.messages[0].text)
 
     def test_set_history_normalizes_a_loose_period(self) -> None:
         # Loose human wording is read the same way claim dates are.

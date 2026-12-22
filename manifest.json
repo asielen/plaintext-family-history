@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "fe6273d6d442b8e218bd5db13d4d27bb36298499f9ba07a6e9fa8a7322c09125",
+      "sha256": "198a82971268ac02e5274b9bf3699d08d7cfc1e35cfec87eab438fbcd55fa045",
       "spec_version": "2.93",
       "src": ".claude/skills/process-source/SKILL.md"
     },
@@ -132,7 +132,7 @@
     {
       "path": ".agents/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "4399df43ad584307fb58f9d5742cc6395a09e02763166f12dbf88225d08a2ff4",
+      "sha256": "da0d67fc60a5769bad715fd2629a52e485df17a5f503296a845cbeb921c951f3",
       "spec_version": "2.93",
       "src": ".claude/skills/review-claims/SKILL.md"
     },
@@ -321,7 +321,7 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "fe6273d6d442b8e218bd5db13d4d27bb36298499f9ba07a6e9fa8a7322c09125",
+      "sha256": "198a82971268ac02e5274b9bf3699d08d7cfc1e35cfec87eab438fbcd55fa045",
       "spec_version": "2.93"
     },
     {
@@ -345,7 +345,7 @@
     {
       "path": ".claude/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "4399df43ad584307fb58f9d5742cc6395a09e02763166f12dbf88225d08a2ff4",
+      "sha256": "da0d67fc60a5769bad715fd2629a52e485df17a5f503296a845cbeb921c951f3",
       "spec_version": "2.93"
     },
     {
@@ -1324,7 +1324,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "eacd244403318d6d7a24aff34807581cd9253cd3bf6217e4fec3bf9adc7524bd",
+      "sha256": "ac507e5c3091dfe34c37768cd5f9fe778c3fe2ef1667d3f5a9914cb7003b5a85",
       "spec_version": "2.93",
       "src": "tools/_lib.py"
     },
@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "73348f2b918cdae579ac4b68e8494a6687b48de4eab820e5156b1870297aa520",
+      "sha256": "9a20922899287842162bf317abc33edd1b786a38078b044ce5e7be61eacb824e",
       "spec_version": "2.93",
       "src": "tools/confirm.py"
     },
@@ -1632,7 +1632,7 @@
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
-      "sha256": "0fa6addaf0b346bbbeafd77118fea96bb9ee63b98a8d34be566d0b202c7cdc32",
+      "sha256": "b3d321adeb1282fb1ab9cfabf1c3e2bbb41c40914bacbea28536e521e5cb83f7",
       "spec_version": "2.93",
       "src": "tools/places.py"
     },
@@ -2844,7 +2844,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "bef644644b1c485392db038057ae956b1db8ee80f25ddb8b675883549650daed",
+      "sha256": "5480530f430d966db5f67e6945fbae610c0a0f891ba8ab951abfe8660e6a3547",
       "spec_version": "2.93",
       "src": "TOOLING.md"
     },

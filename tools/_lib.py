@@ -542,6 +542,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 never raises - error is None on a clean read
 #                                 or a missing file, set only when the file
 #                                 EXISTS but could not be parsed (PR #150 review)
+#    places_registry_edit_problem - did an edit of places.yaml change exactly what
+#                                 was asked? Every writer asks before the preview
+#                                 and before the write (#942)
 #    match_place_text_to_registry - write-time place_text -> place_id lookup
 #                                 (exact/near/None tiers) - issue #79 point 3;
 #                                 forwards registry_error from the read above
@@ -14122,6 +14125,56 @@ def read_places_registry(archive_root: str | Path) -> tuple[list[dict], str | No
             f'{_PLACES_REGISTRY_EXAMPLE}'
         )
     return [row for row in data if isinstance(row, dict) and row.get('id')], None
+
+
+def places_registry_edit_problem(old: str, new: str, changes: dict[str, dict] | None = None,
+                                 added: str = '') -> str | None:
+    """Why `new` must not replace the registry text `old`, or None.
+
+    `places/places.yaml` is written by hand, in any layout YAML allows, and
+    edited as text so his comments stay. A layout an editor misreads would
+    leave old entries behind or make the file unreadable, for every place in
+    the archive, while the command says it worked. So the two texts are read
+    as YAML and compared: `new` holds the same entries in the same order,
+    with only `changes` made ({place id: {field: wanted}}, `wanted` a value, a
+    test taking the new value, or None for a field taken off) and the entries
+    of `added` at the end."""
+    try:
+        before = safe_load_yaml(old)
+    except yaml.YAMLError as e:
+        mark = getattr(e, 'problem_mark', None)
+        at = f' near line {mark.line + 1}' if mark is not None else ''
+        return (f'places/places.yaml cannot be read as it stands{at}. Nothing was written. '
+                'Correct that line by hand (`fha lint` names it), then run this again.')
+    before = [] if before is None else before
+    sorry = ('Nothing was written: the way {what} is written in places/places.yaml does not let '
+             'this command change only what you asked for. Edit the entry by hand, or put each '
+             'item of its lists on a line of its own under the field\'s name, then run this again.')
+    ids = list(changes or {})
+    what = f'the entry {fmt_id_display(ids[0])}' if len(ids) == 1 else 'the list of places'
+    try:
+        after = safe_load_yaml(new)
+        extra = (safe_load_yaml(added) or []) if added else []
+    except yaml.YAMLError:
+        return sorry.format(what=what)
+    if not (isinstance(before, list) and isinstance(after, list)
+            and len(after) == len(before) + len(extra) and after[len(before):] == extra):
+        return sorry.format(what=what)
+    waiting = {normalize_id(k): v for k, v in (changes or {}).items()}
+    for was, now in zip(before, after):
+        pid = normalize_id(str(was.get('id') or '')) if isinstance(was, dict) else ''
+        wanted = waiting.pop(pid, None) if pid else None
+        if wanted is None:
+            if was != now:
+                return sorry.format(what=what)
+            continue
+        if not isinstance(now, dict) or ({k: v for k, v in was.items() if k not in wanted}
+                                         != {k: v for k, v in now.items() if k not in wanted}):
+            return sorry.format(what=f'the entry {fmt_id_display(pid)}')
+        for field, want in wanted.items():
+            if not (want(now.get(field)) if callable(want) else now.get(field) == want):
+                return sorry.format(what=f'`{field}:` of {fmt_id_display(pid)}')
+    return sorry.format(what=what) if waiting else None
 
 
 def place_first_key(text: str) -> str:
