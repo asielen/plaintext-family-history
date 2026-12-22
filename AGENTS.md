@@ -191,8 +191,7 @@ fha index                    rebuild the SQLite query surface (.cache/index.sqli
                             The write commands (claim, person, confirm, source,
                             event, process, stubs) keep it fresh themselves; run
                             `fha index --changed` after editing a record by hand,
-                            and plain `fha index` when a write says to (a place
-                            or fha.yaml change)
+                            and plain `fha index` when a write says to
 fha id mint p|s|c|l|h|e      mint verified IDs
 fha stubs                    create stubs for unresolved person references
 fha claim <c-id> [<c-id> …]  the review write-back: move claim status (one c-id, or a
