@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.90",
-  "generated": "2026-12-21",
+  "generated": "2026-12-22",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1486,7 +1486,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "d8cf01cb01c766955eff344d07ec1f291e9b5393e2dfbe1157adf5920e9e971e",
+      "sha256": "73fb05d6238e6d4c602e6f9fc44397c0edd6ce51e91ebc8950e38b25c69f4de9",
       "spec_version": "2.90",
       "src": "tools/confirm.py"
     },
@@ -1570,7 +1570,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "603386d5f7a4fc7799006786fa1d93db6c631fa6d4fbf62d6f97dc920d209496",
+      "sha256": "655d6d4d5a321855ac4443f0b34f89fb66043feb65d3e615ace766e73b894f91",
       "spec_version": "2.90",
       "src": "tools/lint.py"
     },
@@ -1605,7 +1605,7 @@
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "38fea76b47b6aac0e1bbea3a78118c40d6606bb8561ad4f070b0f380e1d9e60d",
+      "sha256": "0286c96baa318ddd40a264a97a84a59ef04b105c88128a9bae33c5bf41d3f5d6",
       "spec_version": "2.90",
       "src": "tools/person.py"
     },
@@ -2697,7 +2697,7 @@
     {
       "path": ".fha/tools/wikitree.py",
       "category": "operating",
-      "sha256": "249ae1b46f90e02281fd06dd1c615a6dc64e6f552357c0b348a4e4a5c5c88a31",
+      "sha256": "28a4fad2918586ab56189a3924e2fabc0be06def7b13d3e65e072b0cba11108a",
       "spec_version": "2.90",
       "src": "tools/wikitree.py"
     },
@@ -2764,7 +2764,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "83e06fb66d9109ca133302ee2023691c936b7ceaee0fdf4c1b169b38811777ad",
+      "sha256": "1691ff8e0eec5b21b697e6bdc277a52c31de52a92e3470bda30bd33779747dec",
       "spec_version": "2.90"
     },
     {
