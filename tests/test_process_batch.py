@@ -344,6 +344,46 @@ class Doubles(BatchBase):
         self.assertIn('the same file as documents/letter/lodge.txt', out)
         self.assertEqual(len(self.records()), 1)
 
+    def advice(self, name):
+        """What the preview says of one item it leaves out, in one line."""
+        _rc, out, _err = self.run_cli('inbox/*', '--dry-run')
+        return ' '.join(out.split(f'  {name}\n')[1].split('\n  inbox/')[0].split('\n\n')[0].split())
+
+    def test_a_copy_he_has_with_no_source_is_the_one_to_file(self):
+        self.file('photos/1880/farm.png', _png(1, b'a caption'))
+        self.file('documents/letter/lodge.txt', b'the lodge letter')
+        self.catalog('photos/1880/farm.png')
+        self.file('inbox/farm.png', _png(1))
+        self.file('inbox/again.txt', b'the lodge letter')
+        said = self.advice('inbox/farm.png')
+        self.assertIn('which you already have. The copy you have has no source yet', said)
+        self.assertIn('`fha process "photos/1880/farm.png"`', said)
+        self.assertNotIn('process "inbox', said)
+        self.assertIn('`fha process "documents/letter/lodge.txt"`', self.advice('inbox/again.txt'))
+        rc, _out, err = self.run_cli('photos/1880/farm.png')
+        self.assertEqual((rc, self.record()['meta']['files'][0]['file']), (EXIT_CLEAN, 'photos/1880/farm.png'), err)
+        # Now that it has one, the only other way is a second source.
+        self.assertIn('`fha process "inbox/farm.png"`', self.advice('inbox/farm.png'))
+
+    def test_the_copies_he_has_are_read_together(self):
+        for n in range(1, 4):
+            self.file(f'photos/1880/farm{n}.png', _png(n))
+            self.file(f'inbox/farm{n}.png', _png(n))
+        self.catalog(*(f'photos/1880/farm{n}.png' for n in range(1, 4)))
+        self.run_cli('inbox/*')
+        self.assertEqual([len(read) for read in self.reads], [3, 3])
+        with mock.patch.object(process, '_read_many_keywords', side_effect=process.ExiftoolUnavailableError('gone')), \
+                mock.patch.object(process, '_run_exiftool_read_keywords', REAL_READER):
+            self.assertIn('`fha process "inbox/farm1.png"`', self.advice('inbox/farm1.png'))
+
+    def test_a_double_with_notes_of_its_own_says_so(self):
+        self.file('documents/letter/lodge.txt', b'the lodge letter')
+        self.file('inbox/again.txt', b'the lodge letter')
+        self.assertNotIn('notes', self.advice('inbox/again.txt'))
+        self.file('inbox/again.notes.md', b'---\ntitle: Lodge\n---\nAda wrote this.\n')
+        self.assertIn('It has notes of its own, in again.notes.md, so read those before you delete it.',
+                      self.advice('inbox/again.txt'))
+
     def test_a_capture_folder_with_one_page_he_has_is_filed_and_said(self):
         self.file('documents/letter/lodge.txt', b'the lodge letter')
         self.file('inbox/deed/notes.md', b'---\ntitle: Farm deed\n---\nMine.\n')

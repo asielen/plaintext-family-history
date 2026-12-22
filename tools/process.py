@@ -7652,9 +7652,22 @@ def _same_as_words(path: Path, copy: Path, going: dict[Path, str], archive_root:
 
 
 def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, archive_root: Path) -> str:
-    """Why an item he has already is left out, and what he can do."""
+    """Why an item he has already is left out, and what he can do.
+
+    A copy that lies in his library with no source yet is the one to file:
+    filing this one would put a second copy beside it.
+    """
     said = {path: _same_as_words(path, copy, going, archive_root) for path, copy in item.copies.items()}
     why = '; '.join(f'{path.name if len(said) > 1 else "it"} is {words}' for path, words in said.items())
+    if item.others:
+        why += f'. It has notes of its own, in {item.others[0].name}, so read those before you delete it'
+    for copy in item.copies.values():
+        if item.folder or copy in going:
+            continue
+        with contextlib.suppress(ProcessError, RuntimeError):       # exiftool cannot read it: not known
+            if _source_id_of(copy, fha_config, archive_root) is None:
+                return (f'{why}. The copy you have has no source yet, so file that one instead: '
+                        f'`fha process "{_typed_path(copy, fha_config, archive_root)}"`')
     return f'{why}. To file it all the same, name it on its own: `fha process "{item.shown}"`'
 
 
@@ -7832,6 +7845,8 @@ def _preview_and_ask(
             notes += said + [f'{item.shown}: {path.name} is {_same_as_words(path, copy, going, archive_root)}.'
                              for path, copy in item.copies.items()]
             ready.append(item)
+        _remember_keywords([copy for item in doubles for copy in item.copies.values()
+                            if copy not in going and _is_under(copy, photos)])
         skipped += [(item.name, _why_a_double(item, going, fha_config, archive_root)) for item in doubles]
         if ready:
             notes += held.notes
