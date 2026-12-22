@@ -119,6 +119,14 @@ class OnePreviewOneYes(BatchBase):
         self.assertFalse((self.archive / 'inbox/deed').exists())
         self.assertTrue((self.archive / 'inbox/processed/scans/ash.txt').is_file())
 
+    def test_a_name_with_accents_keeps_them_in_the_title(self):
+        self.file("inbox/Zoë's letter, Łódź.txt")
+        _rc, out, _err = self.run_cli('inbox/*')
+        self.assertIn("a new source: zoë's letter łódź (other)", out)
+        [record] = self.records()
+        self.assertRegex(record.name, r'^zoe-s-letter-lodz_s-\w{10}\.md$')
+        self.assertIn("title: zoë's letter łódź\n", record.read_text(encoding='utf-8'))
+
     def test_the_preview_names_the_very_ids_that_are_filed(self):
         _rc, out, _err = self.run_cli(*self.three_letters())
         for record in self.records():

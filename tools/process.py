@@ -90,6 +90,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #  Slug / type derivation
 #    _slugify                  - text → lowercase-hyphenated slug (_lib.slugify)
 #    _derive_slug              - pick the slug from --slug / --title / filename stem
+#    _title_from_name          - the title of a file that came with none
 #    _bundle_file_slug         - a bundle file's slug: the title's for a capture's generic name
 #
 #  Asset classification
@@ -227,6 +228,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import yaml
@@ -614,6 +616,13 @@ def _derive_slug(slug: str | None, title: str | None, file_path: Path) -> str:
     if title:
         return _slugify(title)
     return _slugify(file_path.stem)
+
+
+def _title_from_name(name: str) -> str:
+    """The title of a file that came with none: the words of its name, in lower
+    case, every letter as he wrote it."""
+    words = re.sub(r"[^\w'’]+|_+", ' ', unicodedata.normalize('NFC', name).lower())
+    return words.strip(" '’") or 'source'
 
 
 # ── Asset classification ──────────────────────────────────────────────────────
@@ -2719,7 +2728,7 @@ def process_document(
             root_label='documents root', doing='processing'),
     )
 
-    final_title = title or _slugify(file_path.stem).replace('-', ' ')
+    final_title = title or _title_from_name(file_path.stem)
     sidecar = _find_sidecar(real_path if real_path is not None else file_path)
     notes_body = None
     sidecar_meta: dict = {}
@@ -3031,7 +3040,7 @@ def process_pointer_only(
 
     final_title = title or (
         str(sidecar_meta['title']) if sidecar_meta.get('title')
-        else _slugify(sidecar.stem).replace('-', ' ')
+        else _title_from_name(sidecar.stem)
     )
     external_links = _sidecar_external_links(sidecar_meta)
     asset_path = _sidecar_str(sidecar_meta, 'asset_path')
@@ -3187,7 +3196,7 @@ def process_photo(
     existing_pids = {normalize_id(kw) for kw in raw_kws if id_type_of(kw.strip()) == 'P'}
     new_people = [p for p in (people or []) if normalize_id(p) not in existing_pids]
 
-    final_title = title or _slugify(file_path.stem).replace('-', ' ')
+    final_title = title or _title_from_name(file_path.stem)
     sidecar = _find_sidecar(on_disk)
     notes_body = None
     sidecar_meta: dict = {}
@@ -3423,7 +3432,7 @@ def process_photo_group(
     primary = select_variation_primary(members, lambda p: parse_media_filename(p.stem))
     ordered = [primary] + [m for m in members if m != primary]
 
-    final_title = title or _slugify(primary.stem).replace('-', ' ')
+    final_title = title or _title_from_name(primary.stem)
     sidecar = _find_sidecar(real_paths.get(primary, primary))
     notes_body = None
     sidecar_meta: dict = {}
@@ -4138,7 +4147,7 @@ def process_bundle(
         title = slug = None
     final_title = title or (
         str(sidecar_meta['title']) if sidecar_meta.get('title')
-        else _slugify(folder.name).replace('-', ' '))
+        else _title_from_name(folder.name))
     final_slug = _derive_slug(slug, final_title, folder)
 
     photos_root = resolve_path(_PHOTO_DIR, fha_config, archive_root)

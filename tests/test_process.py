@@ -3113,10 +3113,17 @@ class ProcessTestCase(unittest.TestCase):
     def test_slugify(self) -> None:
         self.assertEqual(process._slugify('Fairview, Kansas! 1880'), 'fairview-kansas-1880')
         self.assertEqual(process._slugify('   '), 'source')
+        self.assertEqual(process._slugify('Café letter, Łódź 1920'), 'cafe-letter-lodz-1920')
+        self.assertEqual(process._slugify('Cafe\u0301'), 'cafe')            # as a Mac writes it
         self.assertEqual(
             process._derive_slug(None, 'A Title', Path('scan.jpg')), 'a-title')
         self.assertEqual(
             process._derive_slug(None, None, Path('1880-census.pdf')), '1880-census')
+
+    def test_a_title_keeps_the_letters_of_the_file_name(self) -> None:
+        for name, title in (("O'Brien farm [1]", "o'brien farm 1"), ('1880-census_page 2', '1880 census page 2'),
+                            ('Zoë & Ada, Łódź', 'zoë ada łódź'), ('Cafe\u0301', 'café'), ('(!)', 'source')):
+            self.assertEqual(process._title_from_name(name), title)
 
     def test_missing_file(self) -> None:
         rc = self._run([str(self.archive / 'documents' / 'nope.txt')])

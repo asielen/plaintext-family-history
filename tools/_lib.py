@@ -17168,12 +17168,13 @@ def slugify(text: str) -> str:
     """Collapse arbitrary text to a lowercase-hyphenated slug (SPEC §13).
 
     Slugs are mutable and human-facing; only the trailing `_{S-id}` carries
-    machine meaning. We keep ASCII letters and digits, turn every other run of
-    characters into a single hyphen, and trim hyphens off the ends. An empty
-    result (e.g. a filename of only punctuation) falls back to 'source' so a
-    record is always nameable.
+    machine meaning. An accented letter becomes its base letter ("Łódź" is
+    `lodz`, as in a person's file name). We keep ASCII letters and digits, turn
+    every other run of characters into a single hyphen, and trim hyphens off the
+    ends. An empty result (e.g. a filename of only punctuation) falls back to
+    'source' so a record is always nameable.
     """
-    text = (text or '').strip().lower()
+    text = fold_accents(text).lower()
     slug = re.sub(r'[^a-z0-9]+', '-', text).strip('-')
     return slug or 'source'
 

@@ -678,7 +678,7 @@ The deliberate style difference (person files underscored, source files hyphenat
 
 ### Source records
 
-`{slug}_{s-id}.md`: slug lowercase hyphenated, mutable; ID immutable.
+`{slug}_{s-id}.md`: slug lowercase hyphenated, accented letters written as their base letters, mutable; ID immutable.
 
 ### Event records
 
