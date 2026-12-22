@@ -1419,6 +1419,35 @@ class ClaimMarkTests(_SourcePage):
         marks = {x: _marks(self.page(f's-{x * 10}'))[f'birth {day}'] for x in 'abc'}
         self.assertEqual(marks, {'a': 'agrees', 'b': 'less', 'c': 'conflicts'})
 
+    def test_a_place_by_a_past_county_or_another_country_name_agrees(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.conn.execute("INSERT INTO places(id, name, hierarchy) VALUES ('l-7c1a9f4e22', 'Fairview', "
+                          "'Fairview, Breton County, Kansas, USA')")
+        self.conn.execute("INSERT INTO place_history(place_id, period_edtf, date_min, date_max, hierarchy) "
+                          "VALUES ('l-7c1a9f4e22', '../1861', '0001-01-01', '1861-12-31', "
+                          "'Fairview, Old County, Kansas, USA')")
+        day = '1840-03-03'
+        for letter, place in (('a', None), ('b', 'Fairview, Old County, Kansas'),
+                              ('c', 'Mercy Hospital'), ('d', 'Breton, Kansas')):
+            self.source(f's-{letter * 10}', f'Record {letter}', date='1840')
+            self.dated(f'c-{letter * 10}', f's-{letter * 10}', 'birth', day, day, day, [THOMAS], place=place)
+        self.conn.execute("UPDATE claims SET confidence = 'high', place_id = 'l-7c1a9f4e22' "
+                          "WHERE id = 'c-aaaaaaaaaa'")
+        import _lib
+        made = []
+        start = _lib.PlaceReader.__init__
+        with unittest.mock.patch.object(_lib.PlaceReader, '__init__', autospec=True,
+                                        side_effect=lambda reader, conn: (made.append(1),
+                                                                          start(reader, conn))[1]):
+            self.build()
+        marks = {x: _marks(self.page(f's-{x * 10}'))[f'birth {day}'] for x in 'abcd'}
+        self.assertEqual(marks, {'a': 'agrees', 'b': 'agrees', 'c': '', 'd': ''})
+        person = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertNotIn('records disagree', person)
+        # A big registry is read once for the whole build, not once a person.
+        self.assertEqual(len(made), 1)
+
     def test_a_claim_is_used_on_the_page_of_whose_fact_it_is(self):
         self.seed_births()
         self.person(MARGARET, 'Margaret Cole')

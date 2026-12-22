@@ -22785,7 +22785,7 @@ class _SiteBuilder:
             self.conn, pid, include_parked=include_parked, person_ok=person_ok,
             claim_ok=claim_ok, edge_ok=edge_ok, cache=self._vital_subjects,
             kin=self._family_kin, obtained=self._source_obtained,
-            family=self._close_family(pid))
+            family=self._close_family(pid), places=self._place_reader())
         self._life_window_memo[pid] = out['window']
         return out
 

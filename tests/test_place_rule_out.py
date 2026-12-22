@@ -8,6 +8,7 @@ A place written out in words is held against another, or against a registered
 place's path, level by level: "Kans." is Kansas, a town in another state is a
 different place, and a pair the words cannot settle is neither.
 """
+import itertools
 import sqlite3
 import sys
 import unittest
@@ -384,6 +385,32 @@ class NotComparedFactTests(_WrittenPlaces):
                                [self._birth(2, 'Fairview, Kansas'), self._birth(3, 'Breton County, Kansas')])
         self.assertEqual(self._ids(found['agreeing']), ['c-1', 'c-2', 'c-3'])
 
+    def test_the_shown_place_says_what_a_shorter_one_means(self):
+        # "Fairview, Kansas" and "Breton, Kansas" look like two towns alone;
+        # beside Fairview, Breton County, they are the town and its county.
+        for shown in (self._birth(1, '', place_id='town'),
+                      self._birth(1, 'Fairview, Breton County, Kansas')):
+            found = fact_certainty(self.c, shown, [self._birth(2, 'Fairview, Kansas'),
+                                                   self._birth(3, 'Breton, Kansas')])
+            self.assertEqual(self._ids(found['agreeing']), ['c-1', 'c-2'])
+            self.assertEqual(found['disagreeing'], [])
+            self.assertEqual(self._ids(found['uncompared']), ['c-3'])
+
+    def test_a_shorter_shown_place_does_not_join_two_towns(self):
+        found = fact_certainty(self.c, self._birth(1, 'Kansas'),
+                               [self._birth(2, 'Fairview, Kansas'), self._birth(3, 'Millbrook, Kansas')])
+        self.assertEqual(found['level'], 'disagree')
+
+    def test_fha_compare_reads_them_the_same_way(self):
+        import compare
+        def rows(*births):
+            return [{'type': 'birth', '_couple': None, '_date_min': b['date_min'], '_date_max': b['date_max'],
+                     'place_id': b['place_id'], 'place_text': b['place_text']} for b in births]
+        town, breton = self._birth(2, 'Fairview, Kansas'), self._birth(3, 'Breton, Kansas')
+        self.assertFalse(compare._disagree(rows(self._birth(1, '', place_id='town'), town, breton), self.c))
+        self.assertTrue(compare._disagree(rows(self._birth(1, '', place_id='town'), town, breton,
+                                               self._birth(4, 'Millbrook, Kansas')), self.c))
+
     def test_two_that_rule_each_other_out_still_disagree(self):
         found = fact_certainty(self.c, self._birth(1, 'Fairview, Kans.'),
                                [self._birth(2, 'Breton County, Kansas'),
@@ -421,16 +448,178 @@ class NotComparedFactTests(_WrittenPlaces):
         self.assertEqual(min([written, vague], key=_lib.vital_pick_key)['id'], 'c-1')
 
 
-class LintReadsAlternateNamesTests(unittest.TestCase):
-    def test_an_event_at_a_place_agrees_with_a_claim_by_its_other_name(self):
+class CountryNameTests(_WrittenPlaces):
+    def setUp(self):
+        super().setUp()
+        self.c.executemany('insert into places values(?,?,?,null)', [
+            ('london', 'London', 'London, England, United Kingdom'),
+            ('edin', 'Edinburgh', 'Edinburgh, Scotland, United Kingdom')])
+
+    def test_the_united_kingdom_by_any_of_its_names(self):
+        for text in ('London, England, UK', 'London, England', 'London, Eng.', 'London, UK',
+                     'London, Middlesex, England', 'London, Great Britain'):
+            self.assertAgree(_p('london'), text)
+        self.assertAgree('Edinburgh, UK', 'Edinburgh, Scotland')
+        self.assertAgree('Dublin, Ireland, UK', 'Dublin, Ireland')
+
+    def test_its_parts_are_still_different_places(self):
+        self.assertDisagree('England', 'Scotland')
+        self.assertDisagree(_p('london'), 'Edinburgh, Scotland, UK')
+        self.assertDisagree(_p('london'), _p('edin'))
+        self.assertDisagree('Belfast, Northern Ireland', 'Belfast, Wales')
+
+    def test_a_country_by_its_other_name(self):
+        for a, b in (('Amsterdam, Holland', 'Amsterdam, The Netherlands'),
+                     ('Dublin, Eire', 'Dublin, Ireland'), ('Berlin, Deutschland', 'Berlin, Germany')):
+            self.assertAgree(a, b)
+        self.assertDisagree('Amsterdam, Holland', 'Amsterdam, New York')
+
+
+class HistoryTests(_WrittenPlaces):
+    """A place answers to every path its `history:` records."""
+
+    def setUp(self):
+        super().setUp()
+        self.c.executemany('insert into places values(?,?,?,?)', [
+            ('wheel', 'Wheeling', 'Wheeling, Ohio County, West Virginia, USA', None),
+            ('cem', 'Elm Hill Cemetery', None, 'town'), ('va', 'Virginia', 'Virginia, USA', None)])
+        self.c.execute('create table place_history(place_id text, period_edtf text, date_min text, '
+                       'date_max text, hierarchy text)')
+        self.c.executemany('insert into place_history(place_id, hierarchy) values(?,?)', [
+            ('town', 'Fairview, Old County, Kansas, USA'),
+            ('town', 'Fairview, Breton Co., Kansas Territory, USA'),
+            ('wheel', 'Wheeling, Ohio Co., Virginia, USA')])
+
+    def test_a_record_by_a_past_path_agrees(self):
+        self.assertAgree(_p('town'), 'Fairview, Old County, Kansas')
+        self.assertAgree(_p('town'), 'Fairview, Breton Co., Kansas Territory')
+        self.assertAgree(_p('town'), 'Fairview, Breton County, Kansas')
+        self.assertAgree(_p('wheel'), 'Wheeling, Virginia')
+        self.assertAgree(_p('wheel'), 'Wheeling, W. Va.')
+
+    def test_a_cemetery_keeps_its_towns_past(self):
+        self.assertAgree(_p('cem'), 'Elm Hill Cemetery, Fairview, Old County, Kansas')
+
+    def test_two_registered_places_meet_by_a_past_path(self):
+        self.assertAgree(_p('wheel'), _p('va'))
+        self.assertDisagree(_p('town'), _p('va'))
+
+    def test_a_record_every_path_contradicts_disagrees(self):
+        self.assertDisagree(_p('town'), 'Fairview, Marsh County, Kansas')
+        self.assertDisagree(_p('wheel'), 'Wheeling, Ohio')
+
+    def test_without_the_history_the_county_is_another(self):
+        self.c.execute('drop table place_history')
+        self.assertDisagree(_p('town'), 'Fairview, Old County, Kansas')
+
+
+class LevelNotKnownTests(_WrittenPlaces):
+    """Only a level both sides name can disagree."""
+
+    def test_a_bare_name_that_may_be_the_county(self):
+        self.assertNotCompared('Breton, Kansas', _p('town'))
+        self.assertNotCompared('Breton, Kansas', 'Fairview, Breton County, Kansas')
+        self.assertNotCompared('Cork, Ireland', 'Skibbereen, Co. Cork, Ireland')
+        self.assertNotCompared('Suffolk, Massachusetts', 'Boston, Suffolk County, Massachusetts')
+
+    def test_a_name_written_alone(self):
+        self.assertNotCompared('Mercy Hospital', _p('town'))
+        self.assertNotCompared('Elm Hill Cemetery', 'Fairview, Kansas')
+        self.assertNotCompared('Fairview', 'Millbrook')
+        self.assertAgree('Ontario', 'Ontario, California')
+
+    def test_a_territory_is_not_a_town(self):
+        self.assertNotCompared('Kansas Territory, USA', _p('town'))
+        self.assertNotCompared('Breton County, Kansas Territory', _p('town'))
+
+    def test_a_county_home_is_not_a_county(self):
+        self.assertNotCompared('County Home, Fairview, Kansas', _p('town'))
+
+    def test_a_building_with_its_state_reads_as_a_town(self):
+        # The stated limit: no word list tells a farm from a town.
+        self.assertDisagree('Lakeside Farm, Kansas', _p('town'))
+
+    def test_two_counties_after_one_town_disagree(self):
+        self.assertDisagree('Springfield, Greene, Ohio', 'Springfield, Clark County, Ohio')
+        self.assertDisagree('Springfield, Greene, Ohio', 'Springfield, Clark, Ohio')
+        self.assertNotCompared('Springfield, Greene', 'Springfield, Clark County')
+
+    def test_two_towns_in_one_state_still_disagree(self):
+        self.assertDisagree('Fairview, Kansas', 'Millbrook, Kansas')
+        self.assertDisagree(_p('town'), 'Millbrook, Kansas')
+        self.assertDisagree(_p('town'), 'Millbrook, Breton County, Kansas')
+
+
+class SpellingTests(_WrittenPlaces):
+    alternates = [('lark', 'Lärchen')]
+
+    def test_accents_are_no_difference(self):
+        self.assertAgree('Zürich, Switzerland', 'Zurich, Switzerland')
+        self.assertAgree('Kraków, Poland', 'Krakow, Poland')
+        self.assertAgree('Larchen, Kansas', _p('lark'))
+
+    def test_saint_mount_and_fort_are_spelled_out(self):
+        self.assertAgree('St. Louis, Missouri', 'Saint Louis, Mo.')
+        self.assertAgree('Mt. Vernon, Ohio', 'Mount Vernon, Ohio')
+        self.assertAgree('Ft. Scott, Kansas', 'Fort Scott, Kansas')
+
+    def test_the_county_word_in_any_form(self):
+        self.assertAgree('Skibbereen, Co. Cork, Ireland', 'Skibbereen, County Cork, Ireland')
+        self.assertAgree('New Orleans, Orleans Parish, La.', 'Orleans Parish, Louisiana')
+
+
+class OrderTests(_WrittenPlaces):
+    def test_which_record_comes_first_never_changes_the_answer(self):
+        self.c.execute('create table place_history(place_id text, hierarchy text)')
+        self.c.execute("insert into place_history values('town', 'Fairview, Old County, Kansas, USA')")
+        names = ('Fairview', 'Breton', 'Breton County', 'Old Co.', 'Kansas', 'Kansas Territory',
+                 'Hartley Landing', 'England', 'UK')
+        places = [_p(x) for x in ('town', 'lark', 'easton', 'bare')] + [
+            ', '.join(x) for n in (1, 2, 3) for x in itertools.permutations(names, n)][::3]
+        reader = _lib.PlaceReader(self.c)
+        for a, b in itertools.combinations(places, 2):
+            a, b = (x if isinstance(x, dict) else _words(x) for x in (a, b))
+            self.assertEqual(reader.compare(a, b), reader.compare(b, a), (a, b))
+
+
+class HeadlineByOtherWordsTests(_WrittenPlaces):
+    """The headline birth stays the version two records give, however the
+    second one writes the place."""
+
+    def _headline(self, place_id, text):
+        def birth(n, lo, hi, **kw):
+            return {'id': f'c-{n}', 'type': 'birth', 'date_min': lo, 'date_max': hi, 'place_id': None,
+                    'place_text': None, 'source_id': f's-{n}', 'confidence': 'medium',
+                    'source_class': 'original', 'source_type': 'register', 'original_source': '', **kw}
+        rows = [birth(2, '1861-01-01', '1861-12-31', place_id=place_id),
+                birth(3, '1861-01-01', '1861-12-31', place_text=text),
+                birth(1, '1859-05-05', '1859-05-05', place_id=place_id)]
+        return min(rows, key=vital_pick_order(self.c, rows))['date_min'][:4]
+
+    def test_the_united_kingdom_written_uk(self):
+        self.c.execute("insert into places values('london', 'London', "
+                       "'London, England, United Kingdom', null)")
+        self.assertEqual(self._headline('london', 'London, England, UK'), '1861')
+
+    def test_the_county_the_town_was_in_before(self):
+        self.c.execute('create table place_history(place_id text, hierarchy text)')
+        self.c.execute("insert into place_history values('town', 'Fairview, Old County, Kansas, USA')")
+        self.assertEqual(self._headline('town', 'Fairview, Old County, Kansas'), '1861')
+
+
+class LintReadsOtherNamesTests(unittest.TestCase):
+    def test_an_event_at_a_place_agrees_with_a_claim_by_another_name_or_a_past_county(self):
         import lint
         reg = lint.Registry(Path("."), {})
         reg.place_ids.add('l-1111111111')
         reg.place_rows['l-1111111111'] = {'id': 'l-1111111111', 'name': 'Larkspur',
-                                          'hierarchy': LARKSPUR, 'alt_names': ['Hartley Landing']}
+                                          'hierarchy': LARKSPUR, 'alt_names': ['Hartley Landing'],
+                                          'history': [{'period': '../1861', 'hierarchy':
+                                                       'Larkspur, Old County, Kansas, USA'}]}
         conn = lint._registry_places_conn(reg)
         stored = _p('l-1111111111')
         self.assertFalse(claim_places_rule_out(conn, stored, _words('Hartley Landing, Kansas')))
+        self.assertFalse(claim_places_rule_out(conn, stored, _words('Larkspur, Old County, Kansas')))
         self.assertTrue(claim_places_rule_out(conn, stored, _words('Easton, New York')))
 
 

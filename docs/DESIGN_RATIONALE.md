@@ -254,7 +254,9 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 **Why.** "Breton County, Kansas" and "Fairview, Kans." may be one place or two, and the words do not say. A warning sends the reader looking for a conflict that may not exist, and a tick says a check was made that was not.
 
-**Rejected.** Reading "Marsh" as "Marsh County" wherever it stands: many counties share a town's name, or a state's. Guessing the town's county from the registry when the record does not name a registered place: two towns of one name are common, and the owner settles that by linking the claim to its place.
+**Why a disagreement needs both sides to name the level.** "The records disagree" on a family page tells a relative that something is wrong, so a false one costs more than a missing mark. When a part could be a town or its county, or a name stands alone, the tools say nothing.
+
+**Rejected.** A list of words that name buildings, to tell "Lakeside Farm" from a town: it would never be complete, and linking the claim to a registered place already settles it. Reading "Marsh" as "Marsh County" wherever it stands: many counties share a town's name, or a state's. Guessing the town's county from the registry when the record does not name a registered place: two towns of one name are common, and the owner settles that by linking the claim to its place.
 
 ## 6. Events earn a record; organizations stay values
 

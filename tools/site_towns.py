@@ -110,7 +110,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping
 
-from _lib import (PLACE_COUNTRIES as _COUNTRIES, PLACE_KINDS,
+from _lib import (PLACE_COUNTRIES as _COUNTRIES, PLACE_KINDS, PLACE_SPELLED_OUT as _SPELLED_OUT,
                   PLACE_STATE_COUNTRY_KEYS as _STATE_COUNTRIES,
                   STATE_ABBREVIATIONS as _OLD_ABBREVIATIONS, STATE_POSTAL_CODES as _POSTAL,
                   _CENSUS_STATE_NAMES, _names_a_county, fold_place_words,
@@ -441,7 +441,6 @@ def _town_key(name: str, state: str | None, country: str | None) -> tuple[str, s
     return (folded, _region(state, country))
 
 
-_SPELLED_OUT = {'st': 'saint', 'ste': 'sainte', 'mt': 'mount', 'ft': 'fort'}
 _TOWNSHIP_NAME_RE = re.compile(r"\b(?:civil\s+)?(?:township|twp)\b\.?", re.IGNORECASE)
 _DISTRICT_NAME_RE = re.compile(r"\b(?:(?:magisterial|civil)\s+)?district\b\.?", re.IGNORECASE)
 

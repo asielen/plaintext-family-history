@@ -6078,12 +6078,14 @@ def _registry_places_conn(registry: Registry) -> sqlite3.Connection:
     """The registered places and what each sits `within`, as the small table
     `_lib.claim_places_rule_out` reads, so lint and `fha compare` judge
     "Fairview is in Kansas" by one rule. It carries the name and hierarchy
-    that rule builds each place's whole path from, not only the links, and
-    the alternate names it reads a written-out place by."""
+    that rule builds each place's whole path from, not only the links, the
+    alternate names it reads a written-out place by, and the paths the place
+    had in the past."""
     conn = sqlite3.connect(':memory:')
     conn.execute('CREATE TABLE places(id TEXT PRIMARY KEY, name TEXT, hierarchy TEXT, within TEXT)')
     conn.execute('CREATE TABLE place_names(place_id TEXT, alt_name TEXT)')
-    rows, alternates = [], []
+    conn.execute('CREATE TABLE place_history(place_id TEXT, hierarchy TEXT)')
+    rows, alternates, history = [], [], []
     for p in sorted(registry.place_ids):
         row = registry.place_rows.get(p) or {}
         rows.append((p, str(row.get('name') or ''), str(row.get('hierarchy') or ''),
@@ -6091,8 +6093,12 @@ def _registry_places_conn(registry: Registry) -> sqlite3.Connection:
         names = row.get('alt_names')
         alternates.extend((p, name) for name in (names if isinstance(names, list) else ())
                           if isinstance(name, str) and name.strip())
+        past = row.get('history')
+        history.extend((p, str(h['hierarchy'])) for h in (past if isinstance(past, list) else ())
+                       if isinstance(h, dict) and h.get('hierarchy'))
     conn.executemany('INSERT INTO places(id, name, hierarchy, within) VALUES (?, ?, ?, ?)', rows)
     conn.executemany('INSERT INTO place_names(place_id, alt_name) VALUES (?, ?)', alternates)
+    conn.executemany('INSERT INTO place_history(place_id, hierarchy) VALUES (?, ?)', history)
     return conn
 
 
