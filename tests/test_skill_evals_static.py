@@ -154,6 +154,50 @@ class GuardrailRegistryTests(unittest.TestCase):
                     f'{entry["id"]}: {rel} is not AGENTS.md or a skill file')
 
 
+class BrowsingPageTests(unittest.TestCase):
+    """His account is what a site blocks when the assistant goes too fast.
+
+    On research-next's browsing page the heading decides where a rule holds,
+    and a pinned phrase cannot say which heading it stands under. The pace
+    has to hold in his signed-in browser too, and the large budget for public
+    pages must never reach it.
+    """
+
+    def setUp(self) -> None:
+        page = (SKILLS / 'research-next' / 'browsing.md').read_text(encoding='utf-8')
+        top, *parts = re.split(r'(?m)^## (.+)$', page)
+        self.top = _collapse(top)
+        self.sections = {heading: _collapse(body)
+                         for heading, body in zip(parts[::2], parts[1::2])}
+
+    def _stands_only_under(self, heading: str, *phrases: str) -> None:
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(
+                    [h for h, body in self.sections.items() if phrase in body],
+                    [heading])
+
+    def test_the_pace_holds_on_any_site(self) -> None:
+        self._stands_only_under(
+            'On any site',
+            'One page at a time. Leave at least five seconds between pages',
+            'Never run through results, page numbers or record numbers in a loop',
+            'never open many tabs at once',
+            'never use a page address the site does not itself link to',
+            'With nobody there to answer, open no website at all',
+            'Never type a password')
+
+    def test_each_budget_holds_in_its_own_place(self) -> None:
+        self._stands_only_under('In his signed-in browser',
+                                'about ten pages for one question')
+        self._stands_only_under('On public pages, with your own tools',
+                                'about 50 pages')
+
+    def test_a_skill_of_his_own_about_a_site_comes_first(self) -> None:
+        self.assertIn('its rules for that site come before the ones on this page',
+                      self.top)
+
+
 class CaseFormatTests(unittest.TestCase):
     def setUp(self) -> None:
         self.runner = _load_runner()

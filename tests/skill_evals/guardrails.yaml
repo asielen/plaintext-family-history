@@ -251,13 +251,17 @@
   phrase: "read [`browsing.md`](browsing.md) before opening the first page"
   files: [.claude/skills/research-next/SKILL.md]
 - id: RB-03
-  rule: In his signed-in browser the assistant opens only a page he opens or names, one at a time
-  phrase: "In his signed-in browser, open only a page he opens or names, one at a time, search results included"
+  rule: In his signed-in browser the assistant looks only when he asks, and only for the question he asked
+  phrase: "only when he asks, and only for the question he asked"
+  files: [.claude/skills/research-next/SKILL.md, .claude/skills/research-next/browsing.md]
+- id: RB-03a
+  rule: There it opens the few results that fit, one at a time, and stops at about ten pages for one question
+  phrase: "stop at about ten pages for one question, the searches included"
   files: [.claude/skills/research-next/SKILL.md, .claude/skills/research-next/browsing.md]
 - id: RB-04
-  rule: His yes to a number of pages is for public pages and never opens a list in his signed-in browser
+  rule: His yes to a number of pages never sends the assistant down a list in his signed-in browser
   phrase: "even when he says yes to a number of pages"
-  files: [.claude/skills/research-next/browsing.md]
+  files: [.claude/skills/research-next/SKILL.md, .claude/skills/research-next/browsing.md]
 - id: RB-05
   rule: No website is opened when nobody is there to answer
   phrase: "With nobody there to answer, open no website at all"

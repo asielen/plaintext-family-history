@@ -90,7 +90,7 @@ The archive already knows what it doesn't know: open questions, working answers 
 
 ## Guardrails
 
-- On any website, go at a person's pace, read only, and stop at the first refusal ([`browsing.md`](browsing.md)). In his signed-in browser, open only a page he opens or names, one at a time, search results included. Never type his password or solve a puzzle meant for people.
+- On any website, go at a person's pace, read only, and stop at the first refusal ([`browsing.md`](browsing.md)). In his signed-in browser, look only when he asks, and only for the question he asked: run that search, open only the few results that fit, one at a time, and stop at about ten pages for one question, the searches included. Never work down a list there, even when he says yes to a number of pages. Never type his password or solve a puzzle meant for people.
 - Leads and working answers only. **Never** a claim (no source, no claim).
 - A computed gap is never written as a question; a question entry exists because the human asked it or because it carries a working answer.
 - `ask:`, `priority:` and `share:` are written only on his yes; a proposal goes in a dated `context:` line.

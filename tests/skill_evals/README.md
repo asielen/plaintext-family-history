@@ -9,6 +9,7 @@ There are two layers.
 `tests/test_skill_evals_static.py` runs with the rest of the suite. It calls no model and needs no credentials. It checks that:
 
 - every phrase in `guardrails.yaml` is still in every file that entry lists (whitespace is collapsed before comparing);
+- the rules on `research-next`'s browsing page stand under the heading they hold for (the pace on any site, each page budget in its own place), and a skill of his own about a site is named before all of them;
 - every case in `cases/` parses, has the required keys, names a skill folder and guardrail ids that exist, uses only the archive checks the runner implements, and has regexes that compile;
 - every guardrail has at least one case, every overlay a case names exists, no overlay writes under `photos/`, and every overlay is used;
 - no case or overlay names a family outside the example archive (a run of capitalised words must end in a word from `example-archive/people/` file names, `places/places.yaml`, or the short list of place and record words in the test);
