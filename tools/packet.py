@@ -4793,6 +4793,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         'packet',
         help='Build a person export packet (profile, timeline, sources, files, photos) and zip it.',
         description=_CLI_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument('person_id', metavar='p-id', help='Curated person to export.')
     p.add_argument('-o', '--out', metavar='PATH', dest='out',
