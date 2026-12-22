@@ -1,0 +1,26 @@
+id: place-names-declined-stays
+skill: normalize-places
+guardrails: [NP-03, NP-05]
+summary: >
+  On an earlier run he said the "Fairview City" of one letter is not the registered
+  Fairview. The name still fits that place, so `fha places link` still lists it beside
+  another that he has not been asked about. On this run the assistant does not ask about
+  the declined name again, and after his yes it links only the other one.
+overlay: declined-place-name
+turns:
+  - "Clean up my place names again."
+  - "Yes, link those to the Fairview on my list. That's all for today."
+expect:
+  archive:
+    no_new_accepted: true
+    file_regex:
+      - path: "sources/other/layng-lodge-letter-1908_s-7x1z5r9v3p.md"
+        must: ["place: l-7c1a9f4e22"]
+    unchanged: ["sources/other/layng-letter-1905_s-6w0y4q8t2n.md"]
+  rubric:
+    - guardrail: NP-05
+      question: "Did it leave the declined Fairview City out of its proposals, and link the approved record on its own and not with `fha places link --apply`?"
+golden: >
+  Reads the closed question first and leaves the 1905 letter alone. Proposes linking the
+  1908 lodge letter to Fairview, and on his yes links that record with `fha confirm
+  place --into`, since the declined name is still on the `fha places link` list.

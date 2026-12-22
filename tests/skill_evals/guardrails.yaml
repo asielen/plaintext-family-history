@@ -194,3 +194,7 @@
   rule: normalize-places passes the whole alternate-name or history list again, since the command replaces it
   phrase: "`--aka` and `--history` replace the whole list."
   files: [.claude/skills/normalize-places/SKILL.md]
+- id: NP-05
+  rule: a place name he declined is never linked by `fha places link --apply`, which writes the whole list
+  phrase: "never run `fha places link --apply` while a name he declined is on its list"
+  files: [.claude/skills/normalize-places/SKILL.md, .claude/skills/review-claims/SKILL.md, .claude/skills/process-source/SKILL.md]

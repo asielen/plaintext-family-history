@@ -28,7 +28,7 @@ from test_same_name_check import _fha_commands
 
 SKILLS = ROOT / '.claude' / 'skills'
 SKILL = SKILLS / 'normalize-places' / 'SKILL.md'
-OVERLAY = ROOT / 'tests' / 'skill_evals' / 'overlays' / 'two-names-one-cemetery'
+OVERLAYS = ROOT / 'tests' / 'skill_evals' / 'overlays'
 
 
 def _run(*argv: str) -> tuple[int, str]:
@@ -74,13 +74,13 @@ class SkillShapeTests(unittest.TestCase):
 class StepsOnTheExampleArchiveTests(unittest.TestCase):
     """The skill's steps on the example archive plus its eval records."""
 
-    def setUp(self) -> None:
+    def _archive(self, overlay: str) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / 'archive'
         shutil.copytree(ROOT / 'example-archive', self.root,
                         ignore=shutil.ignore_patterns('.cache', 'generated'))
-        shutil.copytree(OVERLAY, self.root, dirs_exist_ok=True)
+        shutil.copytree(OVERLAYS / overlay, self.root, dirs_exist_ok=True)
         self._fha('index')
 
     def _fha(self, *argv: str) -> str:
@@ -93,6 +93,7 @@ class StepsOnTheExampleArchiveTests(unittest.TestCase):
                 for line in f.read_bytes().splitlines(keepends=True) if b'place_text:' in line]
 
     def test_one_cemetery_under_two_names_agrees_after_his_yes(self) -> None:
+        self._archive('two-names-one-cemetery')
         words = self._place_words()
         listed = self._fha('places', 'candidates', '--unsettled')
         self.assertIn('Names the records disagree over (2)', listed)
@@ -105,10 +106,23 @@ class StepsOnTheExampleArchiveTests(unittest.TestCase):
         self._fha('places', 'link', '--apply')
 
         self.assertNotIn('Elm Hill', self._fha('places', 'candidates', '--unsettled'))
-        self.assertIn('No fact of Charley Layng', self._fha('compare', 'p-ajnng40q36'))
+        self.assertIn('No fact of Charley Layng',
+                      self._fha('compare', 'p-ajnng40q36', '--accepted-only'))
         # "Easton" fits a town in New York and one in Kansas: it stays unlinked.
         self.assertIn('"Easton"', self._fha('places', 'candidates', '--unsettled'))
         self.assertEqual(self._place_words(), words)
+
+    def test_a_declined_name_stays_unlinked_when_the_others_are_linked(self) -> None:
+        # `fha places link` cannot know he said no: the name is still on its
+        # list, which is why the skill links the others one by one.
+        self._archive('declined-place-name')
+        listed = self._fha('places', 'link')
+        self.assertIn('"Fairview City"', listed)
+        self.assertIn('"Fairview, Kansas"', listed)
+        self._fha('confirm', 'place', 'c-7x1z5r9v3a', '--into', 'l-7c1a9f4e22')
+        listed = self._fha('places', 'link')
+        self.assertIn('"Fairview City"', listed)
+        self.assertNotIn('"Fairview, Kansas"', listed)
 
 
 if __name__ == '__main__':
