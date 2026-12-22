@@ -44,6 +44,10 @@
   <div class="map-journey-picker" hidden><span class="map-journey-label" aria-hidden="true">Follow one person's moves</span>
     <span class="ctl ctl-picker"><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg><label class="visually-hidden" for="fha-map-journey">Follow one person's moves</label><input id="fha-map-journey" type="search" autocomplete="off" spellcheck="false" placeholder="Type a name"></span>
   </div>
+  <p class="chart-zoom" id="fha-map-zoom" hidden>
+    <button type="button" class="ib" aria-label="Zoom in" title="Zoom in" data-map-zoom="in"><svg class="icon icon-zoom" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8.5A4.5 4.5 0 1 1 4 8.5A4.5 4.5 0 1 1 13 8.5ZM11.7 11.7L16.5 16.5M6.5 8.5H10.5M8.5 6.5V10.5"/></svg></button>
+    <button type="button" class="ib" aria-label="Zoom out" title="Zoom out" data-map-zoom="out"><svg class="icon icon-zoom-out" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8.5A4.5 4.5 0 1 1 4 8.5A4.5 4.5 0 1 1 13 8.5ZM11.7 11.7L16.5 16.5M6.5 8.5H10.5"/></svg></button>
+  </p>
   <div class="map-layout">
     <div id="fha-map" class="map-canvas" role="region" aria-label="Map of the family's places" hidden></div>
     <div id="fha-map-panel" class="map-panel" aria-live="polite" hidden>
