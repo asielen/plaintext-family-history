@@ -4465,6 +4465,7 @@ def run_confirm_merge(
     # The links the merge re-points to the survivor are written in the
     # archive's link form (SPEC §18), in the preview and the write alike.
     links = link_writer(archive_root)
+    links.find_claim_links(after for _before, after in planned.values())   # one pass for all
     planned = {path: (before, convert_written_links(before, after, links))
                for path, (before, after) in planned.items()}
 
