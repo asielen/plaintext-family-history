@@ -1135,6 +1135,7 @@ Detect recurring unlinked place_text and GPS clusters
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--threshold` `N` | Minimum occurrences for a candidate cluster (default: 3, or 1 with --unsettled). |
 | `--unsettled` | List every unlinked place name, one-offs too: first the names that make two records of one birth, death or marriage disagree, then those that could not be compared, then the rest. Lists only. |
+| `--all` | With --unsettled: print every name of the last section, not only the first 40. |
 | `--include-suggested` | Also cluster place_text on status: suggested claims (normally excluded): a one-time scan of a backlog not yet reviewed, e.g. right after a fresh `fha gedcom import`, not the everyday view. |
 | `--register` | Register a place for every cluster listed and link its claims: one list, one yes. Coordinates come from GeoNames data already saved; nothing is downloaded. |
 | `--dry-run` | With --register: show the list without asking or writing. |

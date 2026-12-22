@@ -144,6 +144,36 @@ class PlacesUnsettledTests(unittest.TestCase):
                    'Lakeside, Kansas', negated=1)
         self.assertEqual({g['standing'] for g in self._groups()}, {'rest'})
 
+    def test_a_marriage_whose_spouse_has_no_record_is_held_together(self) -> None:
+        # Only one of the couple has a record here: his page still says his
+        # two marriage records disagree, so the names belong on the list.
+        for cid, words in (('c-0000000001', 'Easton, Washington County, New York'),
+                           ('c-0000000002', 'Manhattan, Kansas')):
+            _add_vital(self.conn, cid, 'marriage', [('p-0000000001', None)], words)
+        # Roles that name one spouse and her father say no couple either.
+        for cid, words in (('c-0000000003', 'Topeka, Kansas'),
+                           ('c-0000000004', 'Granton, New York')):
+            _add_vital(self.conn, cid, 'marriage',
+                       [('p-0000000002', 'spouse'), ('p-0000000003', 'parent')], words)
+        groups = self._groups()
+        self.assertEqual([g['standing'] for g in groups], ['disagree'] * 4)
+        self.assertEqual({p['person_id'] for g in groups for p in g['pairs']},
+                         {'p-0000000001', 'p-0000000002'})
+
+    def test_a_long_rest_is_cut_with_a_way_to_see_all(self) -> None:
+        for n in range(places._REST_SHOWN + 3):
+            _add_claim(self.conn, f'c-00000001{n:02d}', place_text=f'Lakeside {n}, Kansas')
+        _code, out, _err = self._cli('--unsettled')
+        self.assertEqual(out.count('Lakeside'), places._REST_SHOWN)
+        self.assertIn('and 3 more', out)
+        self.assertIn('--unsettled --all', out)
+        _code, out, _err = self._cli('--unsettled', '--all')
+        self.assertEqual(out.count('Lakeside'), places._REST_SHOWN + 3)
+        self.assertNotIn('more', out)
+        code, _out, err = self._cli('--all')
+        self.assertEqual(code, 3)
+        self.assertIn('--all goes with --unsettled', err)
+
     def test_a_record_not_accepted_is_never_held_against_another(self) -> None:
         _add_vital(self.conn, 'c-0000000001', 'birth', [('p-0000000001', None)], 'Topeka, Kansas')
         _add_vital(self.conn, 'c-0000000002', 'birth', [('p-0000000001', None)],
@@ -1703,6 +1733,79 @@ class PlaceSetNoteTests(unittest.TestCase):
         self.assertIn('history period', result.messages[0].text)
         self.assertIn('1858/1861', result.messages[0].text)   # the range example
         self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_set_history_takes_a_period_open_at_one_end(self) -> None:
+        # place-research writes "since 1861" as 1861/.. and lint reads it, so
+        # passing the present list again with one more entry has to work.
+        result = places.run_place_set(
+            self.root, 'L-7c1a9f4e22',
+            history=['../1858 | Fairview settlement, Kansas Territory',
+                     'circa 1861/.. | Fairview, Breton County, Kansas, USA'])
+        self.assertTrue(result.ok, result.messages)
+        self.assertEqual([h['period'] for h in self._parsed()['L-7c1a9f4e22']['history']],
+                         ['../1858', '1861~/..'])
+        for bad in ('../..', 'someday/..', '../1858/1861', '../[..1858]'):
+            with self.subTest(period=bad):
+                self.assertFalse(places.run_place_set(
+                    self.root, 'L-7c1a9f4e22', history=[f'{bad} | Fairview']).ok)
+
+    def test_adding_a_past_name_keeps_what_the_other_entries_say(self) -> None:
+        kept = (
+            '  history:   # from the county history\n'
+            '    # the territory years\n'
+            '    - {period: "1858/1861", hierarchy: "Fairview, Breton Co., Kansas Territory, USA", '
+            'source: s-3p8v6n0d5t}   # checked\n'
+            '    - period: 1861/..\n'
+            '      hierarchy: Fairview, Breton County, Kansas, USA\n'
+            '      note: the county kept its lines\n')
+        old = _SET_REGISTRY.split('  history:\n')[1].split('\n', 1)[0] + '\n'
+        self.registry.write_text(_SET_REGISTRY.replace('  history:\n' + old, kept),
+                                 encoding='utf-8', newline='')
+        same = ['1858/1861 | Fairview, Breton Co., Kansas Territory, USA',
+                '1861/.. | Fairview, Breton County, Kansas, USA']
+        before = self.registry.read_bytes()
+        self.assertTrue(places.run_place_set(self.root, 'L-7c1a9f4e22', history=same).ok)
+        self.assertEqual(self.registry.read_bytes(), before)
+        result = places.run_place_set(self.root, 'L-7c1a9f4e22',
+                                      history=['../1857 | Hartley Landing, Kansas Territory', *same])
+        self.assertTrue(result.ok, result.messages)
+        text = self.registry.read_text(encoding='utf-8')
+        self.assertEqual(
+            text.replace("    - {period: ../1857, hierarchy: 'Hartley Landing, "
+                         "Kansas Territory'}\n", ''),
+            before.decode('utf-8'))
+        # An entry he leaves out goes, and only that one.
+        self.assertTrue(places.run_place_set(self.root, 'L-7c1a9f4e22', history=same[1:]).ok)
+        text = self.registry.read_text(encoding='utf-8')
+        self.assertNotIn('Territory', text)
+        self.assertIn('note: the county kept its lines', text)
+
+    def test_a_list_written_flush_with_its_key_is_rewritten_whole(self) -> None:
+        # YAML allows the dashes at the key's own indent. The old entries
+        # were left behind there, and the registry no longer parsed.
+        self.registry.write_text(
+            _SET_REGISTRY.replace('    - {period', '  - {period')
+            .replace('  alt_names: [Fairview City]\n', '  alt_names:\n  - Fairview City\n'),
+            encoding='utf-8', newline='')
+        result = places.run_place_set(
+            self.root, 'L-7c1a9f4e22', aka=['Fairview City', 'Hartley Landing'],
+            history=['1858/1861 | Fairview, Breton Co., Kansas Territory, USA',
+                     '1861/.. | Fairview, Breton County, Kansas, USA'])
+        self.assertTrue(result.ok, result.messages)
+        place = self._parsed()['L-7c1a9f4e22']
+        self.assertEqual(place['alt_names'], ['Fairview City', 'Hartley Landing'])
+        self.assertEqual(len(place['history']), 2)
+        self.assertEqual(place['notes'], 'fictional town')
+
+    def test_set_aka_says_when_a_new_name_is_another_places(self) -> None:
+        result = places.run_place_set(self.root, 'L-7c1a9f4e22',
+                                      aka=['Fairview City', 'elsewhere'], dry_run=True)
+        said = ' '.join(m.text for m in result.messages)
+        self.assertIn('l-9999999999', said)
+        self.assertIn('"elsewhere"', said)
+        result = places.run_place_set(self.root, 'L-7c1a9f4e22',
+                                      aka=['Fairview City', 'Fairvue'], dry_run=True)
+        self.assertNotIn('l-9999999999', ' '.join(m.text for m in result.messages))
 
     def test_set_history_normalizes_a_loose_period(self) -> None:
         # Loose human wording is read the same way claim dates are.

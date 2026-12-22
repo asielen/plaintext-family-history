@@ -135,6 +135,9 @@ CODE MAP
 
   Registry write-backs (set / note)
     _key_span, _set_block_key              - one key's span within a block; replace/insert
+    _list_lines, _history_value            - a list's new lines, kept entries word for word
+    _history_period                        - a period, open at one end or not, as stored
+    _names_of_other_places                 - new alternate names another place answers to
     _parse_coords_text, _parse_history_lines - human-typed field values → stored shapes
     _parse_coords_detail, _parse_coord_half - decimal or degrees-minutes-seconds coordinates
     _place_write_result, _finish_place_write - shared head (validate/read) and tail (diff/write)
@@ -744,11 +747,12 @@ def _place_pairs(conn: sqlite3.Connection) -> dict[str, list[dict]]:
                'place_text': row['place_text'], 'date_min': None, 'date_max': None}
         if row['type'] == 'marriage':
             rec['couple'] = frozenset(spouse_parties(pairs))
-            if len(rec['couple']) < 2:
+            if len(rec['couple']) >= 2:
+                # One entry per couple, so a wedding is not listed once per spouse.
+                facts.setdefault(('marriage', rec['couple']), []).append(rec)
                 continue
-            # One entry per couple, so a wedding is not listed once per spouse.
-            facts.setdefault(('marriage', rec['couple']), []).append(rec)
-            continue
+            # A spouse with no record here leaves no couple to go by: the two
+            # records are then his alone, as `fha compare` and his page read them.
         subjects = vital_subjects(row['type'], pairs)
         if subjects is None:
             subjects = [pairs[0][0]] if len({pid for pid, _ in pairs}) == 1 else []
@@ -769,7 +773,7 @@ def _place_pairs(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     for (ctype, whose), recs in facts.items():
         if len(recs) < 2 or all(r['place_id'] for r in recs):
             continue
-        pids = sorted(whose) if ctype == 'marriage' else [whose]
+        pids = sorted(whose) if isinstance(whose, frozenset) else [whose]
         rules_out = fact_rules_out(conn, recs, places)
         for i, a in enumerate(recs):
             for b in recs[i + 1:]:
@@ -820,7 +824,12 @@ def run_unsettled(archive_root: Path, threshold: int = 1, *,
     return Result(exit_code=EXIT_CLEAN, data={'status': 'ok', 'groups': groups})
 
 
-def _print_unsettled(groups: list[dict]) -> None:
+# How many names of the last section the command prints before "and N more":
+# an imported archive holds hundreds of one-offs that bother nobody yet.
+_REST_SHOWN = 40
+
+
+def _print_unsettled(groups: list[dict], show_all: bool = False) -> None:
     headings = {
         PLACES_DISAGREE: 'Names the records disagree over',
         PLACES_NOT_COMPARED: 'Names that could not be compared with another record of the same fact',
@@ -834,7 +843,8 @@ def _print_unsettled(groups: list[dict]) -> None:
         if not section:
             continue
         print(f'{headings[standing]} ({len(section)}):')
-        for g in section:
+        shown = section if show_all or standing != _REST else section[:_REST_SHOWN]
+        for g in shown:
             words = '; '.join(f'"{text}"' + (f' x{n}' if n > 1 else '') for text, n in g['wordings'])
             spread = format_date_spread(g['date_min'], g['date_max'])
             print(f"  {words} - {g['claim_count']} claim(s), {spread}")
@@ -843,6 +853,9 @@ def _print_unsettled(groups: list[dict]) -> None:
                 who = ' and '.join(f'{name} [{fmt_id_display(pid)}]' for pid, name in p['people'])
                 print(f"    {p['type']} of {who}: {fmt_id_display(p['claim_id'])} beside "
                       f"{fmt_id_display(p['other_id'])}, {p['other_place']}")
+        if len(shown) < len(section):
+            print(f'  … and {len(section) - len(shown)} more. To see them all: '
+                  f'{fha_launcher()} places candidates --unsettled --all')
         print()
     print('Listed only; nothing was written.')
 
@@ -3020,7 +3033,8 @@ def _key_span(block: list[str], key: str, indent: str) -> tuple[int, int] | None
     """[start, end) span of `key:` plus its continuation lines within a block.
 
     A mapping value may continue over following lines (a block scalar, a
-    multi-line list) - every continuation line is MORE indented than the key.
+    multi-line list) - every continuation line is MORE indented than the key,
+    or is a list item at the key's own indent.
     An internal blank line belongs to the value only when more-indented
     content follows it, so the span ends after the LAST more-indented line
     and a trailing blank separator between registry entries is never
@@ -3033,7 +3047,12 @@ def _key_span(block: list[str], key: str, indent: str) -> tuple[int, int] | None
         for j in range(k + 1, len(block)):
             if not block[j].strip():
                 continue
-            if len(re.match(r'^(\s*)', block[j]).group(1)) > len(indent):
+            depth = len(re.match(r'^(\s*)', block[j]).group(1))
+            # YAML lets a list sit at its key's own indent ("history:" with
+            # "- {...}" straight below it). Left out of the span, those lines
+            # stayed behind a rewrite and the registry no longer parsed.
+            if depth > len(indent) or (depth == len(indent)
+                                       and re.match(r'\s*-(\s|$)', block[j])):
                 last_content = j
             else:
                 break
@@ -3056,6 +3075,59 @@ def _set_block_key(block: list[str], key: str, indent: str, value_lines: list[st
     while insert_at > 0 and not block[insert_at - 1].strip():
         insert_at -= 1
     block[insert_at:insert_at] = value_lines
+
+
+def _list_lines(block: list[str], key: str, indent: str, values: list, read, render) -> list[str]:
+    """The lines for `key:` holding `values`, each value already there keeping
+    its own lines: its comments, and any `source:` or `note:` beside it.
+
+    `--history` and `--aka` are given the whole list again, and the one new
+    entry must not cost the others what he wrote on them. `read` turns a
+    parsed item into the form `values` uses, `render` writes a new one. A
+    list written on the key's line (`[A, B]`) has no lines to keep."""
+    out = [f'{indent}{key}:']
+    dash = f'{indent}  '
+    items: list[list[str]] = []
+    waiting: list[str] = []           # comments and blanks: they go with the item below
+    span = _key_span(block, key, indent)
+    if span is not None and re.match(rf'^{re.escape(indent)}{key}:\s*(#.*)?$', block[span[0]]):
+        out = [block[span[0]]]
+        body = block[span[0] + 1:span[1]]
+        first = next((m for ln in body if (m := re.match(r'^(\s*)-(\s|$)', ln))), None)
+        if first:
+            dash = first.group(1)
+        for line in body:
+            if re.match(rf'^{re.escape(dash)}-(\s|$)', line):
+                items.append([*waiting, line])
+                waiting = []
+            elif items and line.strip() and len(line) - len(line.lstrip()) > len(dash):
+                items[-1] += [*waiting, line]
+                waiting = []
+            else:
+                waiting.append(line)
+
+    def value_of(item: list[str]):
+        try:
+            loaded = safe_load_yaml('\n'.join(item))
+            return read(loaded[0]) if isinstance(loaded, list) and loaded else None
+        except yaml.YAMLError:
+            return None
+    held = [(value_of(item), item) for item in items]
+    for value in values:
+        at = next((i for i, (was, _) in enumerate(held) if was == value), None)
+        out += held.pop(at)[1] if at is not None else [f'{dash}- {render(value)}']
+    return out + waiting
+
+
+def _history_value(item) -> dict | None:
+    """A `history:` entry as `_parse_history_lines` would give it."""
+    if not isinstance(item, dict):
+        return None
+    out = {}
+    if period := str(item.get('period') or '').strip():
+        out['period'] = _history_period(period) or period
+    out['hierarchy'] = str(item.get('hierarchy') or '').strip()
+    return out
 
 
 # Minutes start only after a degree mark or a space, seconds only after a
@@ -3211,6 +3283,20 @@ def _parse_coords_text(raw: str) -> tuple[float, float] | str:
     return parsed[0], parsed[1]
 
 
+def _history_period(text: str) -> str | None:
+    """A period in the form the registry stores, or None when it cannot be
+    read: a claim date, or a span open at one end ("1861/..", "../1858"), which
+    is how a name still in use, or one used from the start, is written."""
+    if m := re.fullmatch(r'(?:(\.\.)\s*/)?([^/\[\]]+?)(?:/\s*(\.\.))?', text.strip()):
+        since, date, until = m.groups()
+        if bool(since) != bool(until):
+            known = normalize_date(date.strip())
+            if known is None or '/' in known or '[' in known:
+                return None
+            return f'../{known}' if since else f'{known}/..'
+    return normalize_date(text)
+
+
 def _parse_history_lines(entries: list[str]) -> list[dict] | str:
     """Parse "PERIOD | HIERARCHY" lines into SPEC §15 history entries, or
     return a plain error string (the `_parse_coords_text` contract).
@@ -3246,10 +3332,11 @@ def _parse_history_lines(entries: list[str]) -> list[dict] | str:
             if not entry['period']:
                 entry.pop('period')
             else:
-                normalized = normalize_date(entry['period'])
+                normalized = _history_period(entry['period'])
                 if normalized is None:
                     return (format_edtf_error(entry['period'], field='history period')
-                            + ' Periods may also be a range like "1858/1861".')
+                            + ' Periods may also be a range like "1858/1861", or '
+                            'open at one end like "1861/.." or "../1858".')
                 entry['period'] = normalized
         else:
             entry = {'hierarchy': line}
@@ -3333,6 +3420,36 @@ def _finish_place_write(result: Result, path: Path, old_text: str, new_text: str
     return result
 
 
+def _names_of_other_places(text: str, place_id: str, names: list[str]) -> list[str]:
+    """A line for each of `names` this place does not have yet and another
+    registered place answers to: an alternate name joins the two on every page."""
+    try:
+        entries = [e for e in safe_load_yaml(text) or [] if isinstance(e, dict)]
+    except (yaml.YAMLError, TypeError):
+        return []
+    pid = normalize_id(place_id)
+    mine: set[str] = set()
+    theirs: dict[str, dict] = {}
+    for e in entries:
+        alts = e.get('alt_names')
+        for name in [e.get('name'), *(alts if isinstance(alts, list) else [])]:
+            key = normalize_place_text(str(name or ''))
+            if key and normalize_id(str(e.get('id') or '')) == pid:
+                mine.add(key)
+            elif key:
+                theirs.setdefault(key, e)
+    out = []
+    for name in names:
+        key = normalize_place_text(name)
+        if key not in mine and key in theirs:
+            other = theirs[key]
+            where = other.get('hierarchy') or other.get('name')
+            out.append(f'WARNING: "{name}" is already a name of {where} '
+                       f'[{fmt_id_display(str(other.get("id")))}]. With it here too, a record '
+                       'that says only that name fits both places.')
+    return out
+
+
 def run_place_set(
     archive_root: Path, place_id: str, *,
     coords: str | None = None, aka: list[str] | None = None,
@@ -3349,7 +3466,7 @@ def run_place_set(
 
     Each given field is a FULL replacement of that key (the workbench form
     shows the current value and the human rewrites it); an omitted field is
-    untouched. `coords` is the human's "lat, lon" text, `aka` the complete
+    untouched. A list entry given again keeps its own lines (`_list_lines`). `coords` is the human's "lat, lon" text, `aka` the complete
     alt-names list, `history` "PERIOD | HIERARCHY" lines. The write is the
     same one-block text surgery geocode does; see the section comment above
     for why no [y/N] gate applies to these human-supplied values."""
@@ -3413,6 +3530,7 @@ def run_place_set(
     block = lines[start:end]
 
     changed_fields: list[str] = []
+    shared: list[str] = []
     if latlon is not None:
         _set_block_key(block, 'coords', indent,
                        [f'{indent}coords: [{latlon[0]}, {latlon[1]}]'])
@@ -3426,20 +3544,29 @@ def run_place_set(
         # field even untouched, by design - data-wb-allowempty).
         if cleaned or any(re.match(rf'^{re.escape(indent)}alt_names:', ln)
                           for ln in block):
-            _set_block_key(block, 'alt_names', indent,
-                           [f'{indent}alt_names: {yaml_inline(cleaned)}'])
+            shared = _names_of_other_places(text, place_id, cleaned)
+            span = _key_span(block, 'alt_names', indent)
+            if cleaned and span is not None and span[1] - span[0] > 1 and re.match(
+                    r'\s*alt_names:\s*(#.*)?$', block[span[0]]):
+                value_lines = _list_lines(block, 'alt_names', indent, cleaned,
+                                          lambda item: str(item).strip(), yaml_inline)
+            else:
+                note = (re.search(r'\]\s+(#[^\]]*)$', block[span[0]])
+                        if span is not None and span[1] - span[0] == 1 else None)
+                value_lines = [f'{indent}alt_names: {yaml_inline(cleaned)}'
+                               + (f'  {note.group(1)}' if note else '')]
+            _set_block_key(block, 'alt_names', indent, value_lines)
             changed_fields.append('also-known-as -> ' + (', '.join(cleaned) or '(none)'))
     if history_entries is not None:
         # Each entry is dumped as ONE flow mapping by yaml itself (not
         # hand-spliced from yaml_inline'd scalars: a hierarchy's own commas
         # would break a hand-built `{...}`). sort_keys=False keeps the
         # spec's period-first shape.
-        value_lines = [f'{indent}history:']
-        for entry in history_entries:
-            rendered = yaml.safe_dump(
+        value_lines = _list_lines(
+            block, 'history', indent, history_entries, _history_value,
+            lambda entry: yaml.safe_dump(
                 entry, default_flow_style=True, allow_unicode=True,
-                width=10 ** 9, sort_keys=False).strip()
-            value_lines.append(f'{indent}  - {rendered}')
+                width=10 ** 9, sort_keys=False).strip())
         if not history_entries:
             value_lines = [f'{indent}history: []']
         # Same no-op guard as alt_names above: clearing a history that was
@@ -3482,6 +3609,8 @@ def run_place_set(
         return result
     summary = (f'Update {result.data["place_id"]} in places/places.yaml: '
                + '; '.join(changed_fields) + '.')
+    for line in shared:
+        result.add('warning', line)
     result = _finish_place_write(result, Path(result.data['path']), text, new_text,
                                  summary, dry_run)
     if kind_value is not None and result.data.get('status') == 'ok':
@@ -3803,8 +3932,12 @@ def _cmd_places_candidates(args: argparse.Namespace) -> int:
             return EXIT_FAILURE
         result = run_unsettled(archive_root, threshold, include_suggested=include_suggested)
         if result['status'] == 'ok':
-            _print_unsettled(result['groups'])
+            _print_unsettled(result['groups'], bool(getattr(args, 'show_all', False)))
         return result.exit_code
+    if getattr(args, 'show_all', False):
+        print('ERROR: --all goes with --unsettled. Run `fha places candidates --unsettled --all`.',
+              file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'register', False):
         result = run_register_candidates(
             archive_root, fha_config, threshold=threshold, include_suggested=include_suggested,
@@ -4014,6 +4147,9 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
                                     'that make two records of one birth, death or marriage '
                                     'disagree, then those that could not be compared, then the '
                                     'rest. Lists only.')
+    candidates_p.add_argument('--all', action='store_true', dest='show_all',
+                               help='With --unsettled: print every name of the last section, '
+                                    f'not only the first {_REST_SHOWN}.')
     candidates_p.add_argument('--include-suggested', action='store_true', dest='include_suggested',
                                help='Also cluster place_text on status: suggested claims (normally '
                                     'excluded): a one-time scan of a backlog not yet reviewed, e.g. right after '
@@ -4149,6 +4285,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     candidates_p.add_argument('--root', metavar='PATH')
     candidates_p.add_argument('--threshold', type=int, default=None)
     candidates_p.add_argument('--unsettled', action='store_true')
+    candidates_p.add_argument('--all', action='store_true', dest='show_all')
     candidates_p.add_argument('--include-suggested', action='store_true', dest='include_suggested')
     candidates_p.add_argument('--register', action='store_true')
     candidates_p.add_argument('--dry-run', action='store_true', dest='dry_run')
