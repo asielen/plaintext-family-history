@@ -17,6 +17,7 @@ import os
 import shutil
 import sqlite3
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -37,6 +38,7 @@ import report
 import source
 from _lib import (EXIT_CLEAN, EXIT_ERRORS, EXIT_WARNINGS, load_fha_yaml, picture_fingerprint, read_record,
                   source_needs_details)
+from tests.keyword_fixture_files import EXIFTOOL, fixture_bytes
 
 PDF = b'%PDF-1.4\n% fictional probate file\n%%EOF\n'
 MARK = {'needs_info': 'true', 'needs_info_reason': 'filed from a bare file; no title, date or people recorded'}
@@ -50,6 +52,18 @@ def _png(shade: int, text: bytes = b'') -> bytes:
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 8, 8, 8, 2, 0, 0, 0))
             + (chunk(b'tEXt', b'Comment\0' + text) if text else b'')
             + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+
+def _retagged(pdf: bytes) -> bytes:
+    """`pdf` as exiftool leaves it after writing a keyword."""
+    return pdf + (b'%%BeginExifToolUpdate\n4 0 obj\n<<\n/Keywords (SOURCE: s-2b3c4d5e6f)\n>>\nendobj\nxref\n4 1\n'
+                  b'0000000099 00000 n \ntrailer\n<<\n/Size 5\n>>\n%%EndExifToolUpdate %d\nstartxref\n99\n%%%%EOF\n'
+                  % len(pdf))
+
+
+# A changed page the way other programs save one: added at the end.
+CHANGED_PAGE = b'3 0 obj\n<< /Type /Page /Rotate 90 >>\nendobj\ntrailer\n<< /Size 4 >>\nstartxref\n60\n%%EOF\n'
 
 
 class LooseBase(unittest.TestCase):
@@ -340,9 +354,97 @@ class DuplicateTests(LooseBase):
         # exiftool adds a keyword at a PDF's end and leaves the rest alone.
         filed = self.archive / 'documents' / 'other' / 'probate_s-2b3c4d5e6f.pdf'
         filed.parent.mkdir()
-        filed.write_bytes(PDF + b'% SOURCE: s-2b3c4d5e6f\n%%EOF\n')
+        filed.write_bytes(_retagged(PDF))
         self.drop('probate.pdf', PDF)
         self.assert_duplicate_of('probate.pdf', 'documents/other/probate_s-2b3c4d5e6f.pdf')
+
+    @unittest.skipUnless(EXIFTOOL, 'exiftool is not installed')
+    def test_a_pdf_exiftool_really_tagged_is_still_the_same(self) -> None:
+        plain = fixture_bytes('.pdf')
+        for times in (1, 2):
+            with self.subTest(times=times):
+                self.setUp()
+                filed = self.archive / 'documents' / 'probate_s-2b3c4d5e6f.pdf'
+                filed.write_bytes(plain)
+                for keyword in ('SOURCE: s-2b3c4d5e6f', 'Fairview')[:times]:
+                    subprocess.run([EXIFTOOL, '-q', '-overwrite_original', f'-XMP-dc:Subject+={keyword}',
+                                    f'-PDF:Keywords+={keyword}', str(filed)], check=True)
+                self.assertGreater(filed.stat().st_size, len(plain))
+                self.drop('probate.pdf', plain)
+                self.assert_duplicate_of('probate.pdf', 'documents/probate_s-2b3c4d5e6f.pdf')
+
+    @unittest.skipUnless(EXIFTOOL, 'exiftool is not installed')
+    def test_a_pdf_changed_between_two_real_tags_is_not_the_same(self) -> None:
+        plain = fixture_bytes('.pdf')
+        filed = self.archive / 'documents' / 'probate.pdf'
+        tag = [EXIFTOOL, '-q', '-overwrite_original', '-XMP-dc:Subject+=SOURCE: s-2b3c4d5e6f', str(filed)]
+        filed.write_bytes(plain)
+        subprocess.run(tag, check=True)
+        start = filed.read_bytes().rsplit(b'startxref', 1)[1].split()[0]
+        filed.write_bytes(filed.read_bytes() + b'xref\n0 0\ntrailer\n<< /Size 9 /Root 1 0 R /Prev ' + start
+                          + b' >>\nstartxref\n%d\n%%%%EOF\n' % filed.stat().st_size)
+        subprocess.run([*tag[:3], '-XMP-dc:Subject+=Fairview', str(filed)], check=True)
+        self.assertEqual(filed.read_bytes().count(b'%BeginExifToolUpdate'), 2)
+        self.drop('probate.pdf', plain)
+        self.assertNotIn('is a duplicate', self.ingest()[2])
+        self.assertEqual((self.inbox / 'probate.pdf').read_bytes(), plain)
+
+    def test_a_filed_pdf_changed_by_another_program_is_not_a_copy(self) -> None:
+        for name, filed_bytes in (('changed', PDF + CHANGED_PAGE), ('changed, then tagged', _retagged(PDF + CHANGED_PAGE)),
+                                  ('tagged, then changed', _retagged(PDF) + CHANGED_PAGE)):
+            with self.subTest(name=name):
+                self.setUp()
+                (self.archive / 'documents' / 'will.pdf').write_bytes(filed_bytes)
+                self.drop('probate.pdf', PDF)
+                res, out, err = self.ingest()
+                self.assertEqual((res.exit_code, err), (EXIT_CLEAN, ''))
+                self.assertEqual((self.inbox / 'probate.pdf').read_bytes(), PDF)
+                self.assertIn('documents/will.pdf holds this PDF with something added to it later', out)
+
+    def test_photos_the_archive_leaves_out_are_not_copies(self) -> None:
+        self.config['photos_ignore'] = ['_from-archive/Bulk Export', 'Phone']
+        for rel, cataloged in (('photos/_from-archive/Bulk Export/x/farm.png', False),
+                               ('photos/Phone/x/farm.png', True), ('documents/_set-aside/2026-12-01/farm.png', False),
+                               ('documents/_TEMPLATE.png', False), ('photos/_from-archive/Kept/farm.png', False)):
+            with self.subTest(rel=rel):
+                shutil.rmtree(self.archive)
+                shutil.rmtree(self.staging / '.ingested', ignore_errors=True)
+                shutil.rmtree(self.staging / '.not-filed', ignore_errors=True)
+                for folder in (self.inbox, self.archive / 'photos', self.archive / 'documents'):
+                    folder.mkdir(parents=True)
+                held = self.archive / rel
+                held.parent.mkdir(parents=True, exist_ok=True)
+                held.write_bytes(_png(1))
+                if cataloged:                   # by a scan from before the folder was left out
+                    self.catalog(held)
+                self.drop('farm.png', _png(1))
+                res, _out, err = self.ingest()
+                self.assertEqual('is a duplicate' in err, 'Kept' in rel, err)
+
+    def test_a_filed_photo_in_a_folder_left_out_still_counts(self) -> None:
+        for cataloged in (False, True):
+            with self.subTest(cataloged=cataloged):
+                self.setUp()
+                self.config['photos_ignore'] = ['1880s']
+                self._filed_then_dropped_again(_png(1), 'photos/1880s')
+                if cataloged:                   # found by its row and its record, with no original kept
+                    self.catalog(self.archive / 'photos' / '1880s' / 'farm.png')
+                    shutil.rmtree(self.staging / '.ingested')
+                    shutil.rmtree(self.inbox / 'processed', ignore_errors=True)
+                self.assert_duplicate_of('farm (1).png', 'photos/1880s/farm.png')
+
+    def test_a_template_record_names_no_filed_copy(self) -> None:
+        self.drop('farm.png', _png(1))
+        self.ingest()
+        for item in self.inbox.iterdir():
+            item.unlink()
+        sources = self.archive / 'sources'
+        sources.mkdir()
+        (sources / '_TEMPLATE.source.md').write_text(
+            '---\nid: s-0000000000\nfiles:\n  - file: photos/1880s/farm.png\n---\n', encoding='utf-8')
+        self.drop('farm.png', _png(1))
+        _res, out, _err = self.ingest()
+        self.assertIn('no copy was found', out)
 
     def test_a_longer_pdf_that_differs_is_not_the_same(self) -> None:
         other = self.archive / 'documents' / 'will.pdf'

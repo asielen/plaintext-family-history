@@ -225,6 +225,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    intake_default_for        - the first rule matching an inbox-relative path, or None
 #    SESSION_MEDIA_SUFFIXES    - -audio/-video/-recording: a recording source's slug tails
 #    photos_ignore_matcher     - is_ignored(rel) closure shared by scan + freshness
+#    photo_alias_is_ignored    - does a catalogued photo sit under photos_ignore:, itself or its folder?
 #    photoindex_config_fingerprint - the fha.yaml settings a photo catalog is built from
 #    photoindex_config_drift   - plain words for how those settings changed since
 #    photoindex_status         - classify .cache/photos.sqlite freshness for find/doctor
@@ -5872,7 +5873,7 @@ def intake_default_for(rel_posix: str, rules: list[tuple[str, str]]) -> tuple[st
     Patterns follow `photos_ignore:`: the same matcher (fnmatch-style,
     case-insensitive, `*` crosses folders), tried against every folder
     above the file as well as the whole path, the way a `photos_ignore:`
-    folder pattern prunes the walk (`photoindex._alias_is_ignored`). So
+    folder pattern prunes the walk (`photo_alias_is_ignored`). So
     `Postcards`, `Postcards/`, `Postcards/*` and `Postcards/**` all match
     `Postcards/1908/card.tif`. `**/Postcards/**` matches a `Postcards`
     folder below the top (`Box/Postcards/x.tif`), not a top-level one.
@@ -5907,6 +5908,30 @@ def photos_ignore_matcher(patterns: list[str]):
         return any(fnmatch.fnmatchcase(rel_cf, pat) for pat in folded)
 
     return is_ignored
+
+
+def photo_alias_is_ignored(alias: str, is_ignored) -> bool:
+    """True when a catalogued alias path falls under `photos_ignore:` - itself,
+    or any folder above it.
+
+    A walk prunes a matching directory before descending, so a pattern
+    naming a folder ('Bulk Export') never has to match the files inside it. A
+    cached row is read the other way round: the stored path is all there is,
+    with no walk to prune, so every ancestor is tested here. Without that a
+    folder pattern would sweep nothing, since no stored key ever equals the
+    folder name on its own.
+
+    Takes the alias form the catalog stores ('photos/Bulk Export/a.jpg'), not a
+    root-relative path, because that is what a caller holds. A key that is not
+    under the photos alias at all (path_to_alias's absolute-path fallback for a
+    file outside the configured root) has no root-relative path for the
+    patterns to match, so it is never ignored - the safe answer, since the
+    ignore list is written in terms of that root.
+    """
+    if not alias.startswith('photos/'):
+        return False
+    parts = alias[len('photos/'):].split('/')
+    return any(is_ignored('/'.join(parts[:i])) for i in range(1, len(parts) + 1))
 
 
 def photoindex_config_fingerprint(fha_config: dict) -> str:

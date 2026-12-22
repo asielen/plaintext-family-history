@@ -126,6 +126,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _lib import (
     EXIT_CLEAN,
     downloads_dir,
+    DOCUMENTS_SET_ASIDE_DIR,
     PHOTO_EXTENSIONS,
     PICTURE_SUFFIXES,
     free_filing_name,
@@ -148,11 +149,15 @@ from _lib import (
     format_source_type_error,
     get_roots,
     id_type_of,
+    is_template_file,
     is_valid_edtf,
     load_fha_yaml,
     normalize_date,
     parse_media_filename,
+    photo_alias_is_ignored,
     photo_filing_folder_setting,
+    photos_ignore_matcher,
+    photos_ignore_patterns,
     picture_fingerprint,
     read_record,
     resolve_path,
@@ -2162,8 +2167,15 @@ class _HeldFiles:
     never that the archive still holds it. `before_words` says what is known.
 
     Three ways a file is the same: the same bytes; the same picture data (JPEG
-    and PNG), which a keyword or caption does not change; or a PDF that starts
-    with the very same bytes, because a keyword is added at a PDF's end.
+    and PNG), which a keyword or caption does not change; or a filed PDF that
+    is the very same bytes with only exiftool's own update after them
+    (`_only_retagged`). A filed PDF another program added to is not the same:
+    `before_words` names it.
+
+    What the archive leaves out is not looked at: photos under
+    `photos_ignore:`, the documents of a source he set aside, and the
+    `_TEMPLATE` files. A file a source record names still counts wherever it
+    lies, because he filed it there.
     """
 
     def __init__(self, archive_root: Path, fha_config: dict, staging: Path):
@@ -2181,6 +2193,15 @@ class _HeldFiles:
         self._library_unsure = True         # until the library is known to hold no photo
         self._documents_unsure = False
         self._spent = 0.0
+        self.edited: dict[Path, list[Path]] = {}    # filed PDFs that hold a dropped one, and more
+        try:
+            patterns = photos_ignore_patterns(fha_config)
+        except RuntimeError:
+            patterns = []                   # a malformed setting is photoindex's to report
+        self._is_ignored = photos_ignore_matcher(patterns)
+        self._photos = os.path.join(resolve_path('photos', fha_config, archive_root), '')
+        self._set_aside = os.path.normcase(
+            resolve_path('documents', fha_config, archive_root) / DOCUMENTS_SET_ASIDE_DIR)
         self._catalog = self._open_catalog()
 
     def close(self) -> None:
@@ -2205,6 +2226,13 @@ class _HeldFiles:
             match = self._filed_from(earlier, path, size)
         return match
 
+    def _left_out(self, path: str) -> bool:
+        """Whether a file or folder is one the archive does not count as its own."""
+        if is_template_file(path) or os.path.normcase(path) == self._set_aside:
+            return True
+        return os.path.normcase(path).startswith(os.path.normcase(self._photos)) and photo_alias_is_ignored(
+            'photos/' + path[len(self._photos):].replace('\\', '/'), self._is_ignored)
+
     def _in_filing_folder(self) -> list[tuple[int, Path]]:
         """(size, path) of the photos in the folder `fha process` files into."""
         value, _is_set = photo_filing_folder_setting(self.fha_config)
@@ -2212,6 +2240,8 @@ class _HeldFiles:
         if not isinstance(value, str):
             return []                       # process refuses it and says so
         folder = photos / value
+        if self._left_out(str(folder)):
+            return []
         if _same_place(folder, photos):
             return self._list(folder, deep=False)
         if not folder.resolve().is_relative_to(photos.resolve()):
@@ -2265,6 +2295,8 @@ class _HeldFiles:
         if self._entries is None:
             self._entries = []
             for record in sorted((self.archive_root / 'sources').rglob('*.md')):
+                if is_template_file(record):
+                    continue
                 meta = read_record(record, on_decode_error=lambda _p: None).get('meta') or {}
                 files = meta.get('files') if isinstance(meta.get('files'), list) else []
                 for entry in files:
@@ -2273,8 +2305,15 @@ class _HeldFiles:
                             _plain_stem(str(entry[key])) for key in ('file', 'original_filename') if entry.get(key)}))
         return self._entries
 
-    def before_words(self, path: Path, earlier: Path) -> str:
-        """What to say of a file that came in before and is coming in again."""
+    def before_words(self, path: Path, earlier: Path | None) -> str:
+        """What to say of a file that comes in although it came in before, or
+        although a filed PDF begins with it."""
+        if path in self.edited:
+            others = ', '.join(_rel(other, self.archive_root) for other in self.edited[path])
+            return (f'{others} {"holds" if len(self.edited[path]) == 1 else "each hold"} this PDF with something added '
+                    'to it later, such as a changed page, so it is '
+                    'not the same file and this one comes in too. Look at both before you process this one. If you '
+                    'do not need the PDF as it was, delete the new item from the inbox.')
         said = f'It came in once before (the original is kept at {_rel(earlier, self.archive_root)})'
         if path in self._maybe:
             unlike, gone = self._maybe[path]
@@ -2304,7 +2343,7 @@ class _HeldFiles:
         if self._earlier is None:
             self._earlier = (self._list(self.staging / _INGESTED_DIRNAME, deep=False)
                              + self._list(self._inbox / INBOX_PROCESSED_DIRNAME))
-        return self._match(path, size, self._earlier)
+        return self._match(path, size, self._earlier, note_edited=False)
 
     def _note(self, text: str) -> None:
         if text not in self.notes:
@@ -2319,7 +2358,7 @@ class _HeldFiles:
             try:
                 with os.scandir(here) as entries:
                     for entry in entries:
-                        if entry.name.startswith('.'):
+                        if entry.name.startswith('.') or self._left_out(entry.path):
                             continue
                         if entry.is_dir(follow_symlinks=False):
                             if deep and Path(entry.path) != skip:
@@ -2337,7 +2376,7 @@ class _HeldFiles:
         return self._fingerprints[path]
 
     def _match(self, path: Path, size: int, held: list[tuple[int, Path]],
-               *, limited: bool = True) -> Path | None:
+               *, limited: bool = True, note_edited: bool = True) -> Path | None:
         """The one of `held` that is the same file, or None. Reading pictures
         stops after a time, except with `limited` off: the few files a record
         names are always compared."""
@@ -2347,7 +2386,13 @@ class _HeldFiles:
         if path.suffix.lower() == '.pdf':
             near = [other for held_size, other in held
                     if size < held_size <= size + _KEYWORD_ROOM and other.suffix.lower() == '.pdf']
-            return next((other for other in near if _same_bytes(path, other, only=size)), None)
+            for other in near:
+                if _same_bytes(path, other, only=size):
+                    if _only_retagged(other, size):
+                        return other
+                    if note_edited and other not in self.edited.setdefault(path, []):
+                        self.edited[path].append(other)
+            return None
         mine = self._fingerprint(path)
         if mine is None:
             return None
@@ -2385,7 +2430,7 @@ class _HeldFiles:
                 self._note(f'Your photo library was checked through its catalog, last updated {day}. A photo added '
                            'or changed since then may have been missed.')
                 return conn
-            if not any(photos.iterdir()):
+            if all(self._left_out(str(p)) for p in photos.iterdir()):
                 self._library_unsure = False
                 return None
             why = 'there is no photo catalog yet'
@@ -2407,6 +2452,10 @@ class _HeldFiles:
             self._note(f'The photo catalog could not be read ({e}), so your photo library was not checked for copies.')
             return None
         for alias, fingerprint in rows:
+            # A row may be from before he told the catalog to skip its folder.
+            if photo_alias_is_ignored(alias, self._is_ignored) and not any(
+                    alias == named for named, _stems in self._filed_entries()):
+                continue
             other = resolve_path(alias, self.fha_config, self.archive_root)
             # The photo may have been cropped or replaced since the catalog was made, so it is read now.
             if other.is_file() and (_same_bytes(path, other) or (
@@ -2431,6 +2480,26 @@ def _without_number(stem: str) -> str:
 def _not_checked(what: str, folder: Path) -> str:
     return (f'{what} not checked for copies, because {folder.as_posix()} cannot be found. If it is on a drive that '
             'is not plugged in, plug it in before you process these, and look for a copy there first.')
+
+
+# What exiftool leaves after a PDF it writes a keyword into: one update, marked
+# at both ends, with the size the file had before. Writing again replaces it.
+_EXIFTOOL_PDF_UPDATE_RE = re.compile(
+    rb'%BeginExifToolUpdate[\r\n]+.*[\r\n]%EndExifToolUpdate (\d+)[\r\n]+startxref[\r\n]+\d+[\r\n]+%%EOF[\r\n]*',
+    re.DOTALL)
+
+
+def _only_retagged(pdf: Path, size: int) -> bool:
+    """Whether everything in `pdf` after its first `size` bytes is exiftool's
+    own update. Other programs save changed pages and filled-in forms the same
+    way, at the end, and then the file as it was is not a spare copy."""
+    try:
+        with open(pdf, 'rb') as fh:
+            fh.seek(size)
+            update = _EXIFTOOL_PDF_UPDATE_RE.fullmatch(fh.read(_KEYWORD_ROOM + 1))
+    except OSError:
+        return False
+    return update is not None and int(update.group(1)) == size
 
 
 def _same_bytes(path: Path, other: Path, *, only: int | None = None) -> bool:
@@ -2523,7 +2592,7 @@ def _ingest_loose_files(archive_root: Path, fha_config: dict, staging: Path, loo
                     continue
                 if copy is not None:
                     shown = _rel(copy, archive_root)
-                    # A filed PDF holds every byte of the one dropped, with a keyword after it.
+                    # A filed PDF holds every byte of the one dropped, with only a keyword after it.
                     exact = path.suffix.lower() == '.pdf' or _same_bytes(path, copy)
                     aside = _free_name(staging / _NOT_FILED_DIRNAME, path.name)
                     if not dry_run:
@@ -2546,7 +2615,7 @@ def _ingest_loose_files(archive_root: Path, fha_config: dict, staging: Path, loo
                     continue
                 print(f'{prefix}Bringing in loose file {path.name}:')
                 earlier = held.came_before(path, size)
-                if earlier is not None:
+                if earlier is not None or path in held.edited:
                     print(f'{prefix}{held.before_words(path, earlier)}')
                 result = run_capture(
                     archive_root, fha_config, url=None, title=_title_from_file_name(path),
@@ -3200,6 +3269,8 @@ def _host_check_url(archive_root: Path, fha_config: dict, url: str | None) -> di
             if not root.is_dir():
                 continue
             for md in sorted(root.rglob('*.md')):
+                if is_template_file(md):
+                    continue
                 facts = cache.facts(md, _source_link_facts, _is_link_facts)
                 if facts is None:
                     continue
