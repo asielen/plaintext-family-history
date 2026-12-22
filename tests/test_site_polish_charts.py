@@ -498,7 +498,7 @@ class ChartScriptTests(unittest.TestCase):
         got = node(CHARTS_JS, "out([M.fanGen('fan', 6, true), M.fanGen('fan', 6, false),"
                               " M.fanGen('pedigree', 6, true), M.fanGen('fan', 3, true),"
                               " M.fanGen('pedigree', 6, false), M.fanGen('descendants', 6, true)]);")
-        self.assertEqual(got, [4, 6, 3, 3, 6, 6])
+        self.assertEqual(got, [4, 6, 3, 3, 6, 3])
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')

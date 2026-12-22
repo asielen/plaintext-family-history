@@ -12,6 +12,8 @@ What a relative gets:
   card beside the box ("Her page", "Start here"); elsewhere a box is a link.
 - Names open at 14px and years at 12, and the Charts page's controls are
   short enough that the chart is on the first screen.
+- On Descendants a family folds away beside its couple, and "+ 14 below"
+  says how many people a fold or the generations setting hides.
 - By keyboard a chart is one Tab stop, and the arrow keys go box to box.
 """
 
@@ -122,6 +124,110 @@ class FrameRulesTests(unittest.TestCase):
         self.assertIn('Ira Hartley’s son.', self._card('k', 'descendants'))
         self.assertIn('Ira Hartley’s wife.', self._card('w', 'descendants'))
         self.assertNotIn('Ira Hartley', self._card('a', 'descendants'))    # adopted
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class FoldRulesTests(unittest.TestCase):
+    """What a folded family says it hides, on a family with the awkward
+    parts: two cousins who married, a stepchild, an adopted child, a child
+    with one parent known, a second marriage and living relatives."""
+
+    PEOPLE = {
+        'r': {'n': 'Ira Hartley', 's': 'm', 'sp': [['w', '1900'], ['w2', '1910']]},
+        'w': {'n': 'Grace Cole', 's': 'f', 'sp': [['r', '1900']]},
+        'w2': {'n': 'Rosa Marr', 's': 'f', 'sp': [['r', '1910']]},
+        'nora': {'n': 'Nora Hartley', 'o': '1901', 'p': [['r', '', ''], ['w', '', '']]},
+        'jas': {'n': 'Jasper Hartley', 'o': '1903', 'p': [['r', '', ''], ['w', '', '']], 'sp': [['hat', '1927']]},
+        'hat': {'n': 'Hattie Webb', 's': 'f', 'sp': [['jas', '1927']]},
+        'arno': {'n': 'Arno Hartley', 'o': '1912', 'p': [['r', 'adoptive', ''], ['w2', 'adoptive', '']]},
+        'lena': {'n': 'Lena Ford', 'o': '1905', 'p': [['w2', '', ''], ['r', 'step', '']]},
+        # Nora's son and Jasper's daughter married: one child between them.
+        'paul': {'n': 'Paul Reed', 'o': '1930', 'p': [['nora', '', '']], 'sp': [['sara', '1958']]},
+        'sara': {'n': 'Sara Hartley', 'o': '1932', 'p': [['jas', '', ''], ['hat', '', '']], 'sp': [['paul', '1958']]},
+        'eth': {'n': 'Ethel Reed', 'o': '1960', 'p': [['paul', '', ''], ['sara', '', '']]},
+        # Two living relatives; the second's child is in the data but the
+        # chart draws nothing under a Private card.
+        'x1': {'pv': 1, 'p': [['jas', '', ''], ['hat', '', '']]},
+        'x2': {'pv': 1, 'p': [['x1', '', '']]},
+    }
+
+    def rows(self, gen=3, folds=None, root='r', people=None):
+        return node(CHARTS_JS, """
+            const s = {type: 'descendants', root: %s, gen: %d, dates: true, hide: false, folds: %s};
+            const mark = f => f ? [f.id, f.open, f.count] : null;
+            out(M.descendantRows({people: %s}, s).map(r => [r.kind, r.key, r.depth, r.again, mark(r.fold), r.beside ? r.beside.key : null,
+              r.beside ? mark(r.beside.fold) : null]));""" % (
+            json.dumps(root), gen, json.dumps(folds or {}), json.dumps(people or self.PEOPLE)))
+
+    def folds_of(self, rows):
+        return {m[0]: m[1:] for r in rows for m in (r[4], r[6]) if m}
+
+    def test_a_folded_family_counts_each_person_once(self):
+        # Fold Ira and Grace's family: Nora, Jasper, his wife Hattie, Paul and
+        # Sara (each reached twice), Ethel, and one Private card. The card's
+        # own child is never on the chart, so it is not in the count.
+        got = self.folds_of(self.rows(folds={'r|w': False}))
+        self.assertEqual(got['r|w'], [False, 7])
+        # Arno (adopted) is Ira and Rosa's; the stepdaughter is not his line.
+        self.assertEqual(self.folds_of(self.rows(folds={'r|w2': False}))['r|w2'], [False, 1])
+
+    def test_the_count_is_who_the_open_chart_draws(self):
+        # Open everything and count: the same people, by another road.
+        rows = self.rows(gen=6)
+        drawn = {k for r in rows for k in (r[1], r[5]) if k}
+        self.assertEqual(len(drawn - {'r', 'w', 'w2', 'arno'}), 7)
+        self.assertNotIn('x2', drawn)
+        self.assertNotIn('lena', drawn)
+
+    def test_where_the_generations_setting_cuts_a_line_it_says_so(self):
+        got = self.folds_of(self.rows(gen=3))
+        self.assertEqual(got['paul|sara'], [False, 1])
+        self.assertEqual(got['hat|jas'][0], True)
+        self.assertEqual(got['nora'][0], True)
+        # A line that ends there says nothing.
+        self.assertNotIn('arno', got)
+
+    def test_opening_a_fold_shows_one_more_generation(self):
+        rows = self.rows(gen=3, folds={'paul|sara': True})
+        self.assertIn(['person', 'eth', 3, False, None, None, None], rows)
+        rows = self.rows(gen=2, folds={'nora': True})
+        self.assertEqual(self.folds_of(rows)['paul|sara'], [False, 1])
+
+    def test_a_couple_shown_twice_has_one_mark(self):
+        # Paul and Sara stand under Nora and again under Jasper.
+        for gen in (3, 5):
+            marks = [m[0] for r in self.rows(gen=gen) for m in (r[4], r[6]) if m]
+            self.assertEqual(marks.count('paul|sara'), 1)
+
+    def test_a_person_page_has_no_folds(self):
+        rows = node(CHARTS_JS, """
+            const s = {type: 'descendants', root: 'r', gen: 2, dates: true, hide: false};
+            out(M.descendantRows({people: %s}, s).map(r => !!(r.fold || (r.beside && r.beside.fold))));""" % json.dumps(self.PEOPLE))
+        self.assertNotIn(True, rows)
+
+    def test_a_hidden_living_person_is_named_in_no_mark(self):
+        svg = node(CHARTS_JS, """
+            const s = M.initialState({people: %s, start: 'jas'}, '#start=jas&type=descendants&gen=3');
+            s.root = 'jas'; s.hide = true; s.folds = {'hat|jas': false};
+            out(M.draw({people: Object.assign(%s, {hat: {n: 'Hattie Webb', l: 1, sp: [['jas', '1927']]}})}, s).svg);""" % (
+            json.dumps(self.PEOPLE), json.dumps(self.PEOPLE)))
+        self.assertIn('Show the family of Jasper Hartley and a living relative, 4 people below', svg)
+        self.assertNotIn('Hattie', svg)
+
+    def test_descendants_opens_three_generations(self):
+        got = node(CHARTS_JS, """
+            const d = {people: {r: {n: 'Ira'}}, start: 'r', generations: 5};
+            out(['#type=descendants', '#type=descendants&gen=5', '#type=pedigree'].map(h => M.initialState(d, h).gen));""")
+        self.assertEqual(got, [3, 5, 5])
+
+    def test_the_title_counts_the_generations_on_the_chart(self):
+        got = node(CHARTS_JS, """
+            const d = {people: %s}, s = {type: 'descendants', root: 'r', gen: 3, folds: {}};
+            const first = M.chartTitle(d, s);
+            s.folds = {'paul|sara': true}; const more = M.chartTitle(d, s);
+            s.folds = {'r|w': false, 'r|w2': false}; out([first, more, M.chartTitle(d, s)]);""" % json.dumps(self.PEOPLE))
+        self.assertEqual(got, ['Descendants of Ira Hartley, 3 generations', 'Descendants of Ira Hartley, 4 generations',
+                               'Descendants of Ira Hartley, 1 generation'])
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')
@@ -370,6 +476,62 @@ class TreeFrameTests(unittest.TestCase):
                 self.assertLessEqual(got[3], got[2])
                 self.key(cdp, 'Escape')
                 self.assertEqual(cdp.value("document.querySelectorAll('.chart-menu[open]').length"), 0)
+
+    FELIX = 'p-075114a0f8'
+
+    def marks(self, cdp):
+        return cdp.value("[...document.querySelectorAll('.tree-frame [data-fold]')].map(m => "
+                         "[m.getAttribute('data-fold'), m.getAttribute('aria-expanded'), m.textContent])")
+
+    def test_a_click_folds_a_family_and_the_mark_stays_put(self):
+        for phone in (False, True):
+            with self.subTest(phone=phone):
+                cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants', phone)
+                opened = [m for m in self.marks(cdp) if m[1] == 'true']
+                self.assertTrue(opened)
+                sel = f'[data-fold="{opened[0][0]}"]'
+                people = cdp.value("new Set([...document.querySelectorAll('.tree-frame .chart-node')].map(n => n.dataset.id)).size")
+                x, y = self.where(cdp, sel)
+                # The mark is on the screen, not off the side of the frame.
+                self.assertTrue(0 < x < cdp.value('innerWidth'), x)
+                self.click(cdp, x, y)
+                cdp.wait_for(f"document.querySelector('{sel}').getAttribute('aria-expanded') === 'false'", 5, 'the fold')
+                self.assertRegex(dict((m[0], m[2]) for m in self.marks(cdp))[opened[0][0]], r'^\+ \d+' + ('$' if phone else ' below$'))
+                x2, y2 = self.where(cdp, sel)
+                self.assertLess(abs(y2 - y), 3)
+                self.assertTrue(cdp.value("document.querySelector('.chart-card').hidden"))
+                self.click(cdp, x2, y2)
+                cdp.wait_for(f"document.querySelector('{sel}').getAttribute('aria-expanded') === 'true'", 5, 'the fold to open')
+                self.assertEqual(cdp.value(
+                    "new Set([...document.querySelectorAll('.tree-frame .chart-node')].map(n => n.dataset.id)).size"), people)
+
+    def test_a_family_folds_from_the_keyboard(self):
+        cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants')
+        cdp.value("document.querySelector('.tree-frame .chart-root').focus()")
+        for _ in range(4):
+            if cdp.value("document.activeElement.hasAttribute('data-fold')"):
+                break
+            self.key(cdp, 'ArrowRight')
+        name = cdp.value("document.activeElement.getAttribute('data-fold')")
+        self.assertTrue(name)
+        self.key(cdp, 'Enter')
+        self.assertEqual(cdp.value("[document.activeElement.getAttribute('data-fold'), document.activeElement.getAttribute('aria-expanded')]"),
+                         [name, 'false'])
+        self.assertEqual(cdp.value("document.querySelectorAll('.tree-frame svg [tabindex=\"0\"]').length"), 1)
+
+    def test_a_saved_chart_has_the_counts_and_not_the_minus(self):
+        cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants')
+        if not cdp.value('!!window.FhaSaveChart'):
+            self.skipTest('the page does not save charts')
+        first = [m for m in self.marks(cdp) if m[1] == 'true'][-1]
+        self.click(cdp, *self.where(cdp, f'[data-fold="{first[0]}"]'))
+        cdp.frames(2)
+        got = cdp.value(f"""(function () {{ var s = FhaSaveChart.svgFor({SVG}.getAttribute('data-fha-chart'));
+            return [s.indexOf('chart-fold-open'), (s.match(/below</g) || []).length, s.indexOf('data-fold')]; }})()""")
+        self.assertEqual(got[0], -1)
+        self.assertGreaterEqual(got[1], 1)
+        self.assertEqual(got[2], -1)
+
 
 
 if __name__ == '__main__':

@@ -215,6 +215,8 @@
       if (lightOn) lightOn();
       putBack();
     }
+    // The minus that folds a family away is a button, not part of the chart.
+    Array.prototype.push.apply(drop, copy.querySelectorAll('.chart-fold-open'));
     drop.forEach(function (el) { if (el.parentNode) el.parentNode.removeChild(el); });
     cleanCopy(copy);
     copy.removeAttribute('style');

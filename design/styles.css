@@ -2625,6 +2625,16 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
   .relate-page .index-lede { display: none; } }
 .family-chart .chart-selected rect, .family-chart .chart-selected path,
 .family-chart .chart-node:focus-visible rect, .family-chart .chart-node:focus-visible path { stroke: var(--link); stroke-width: 2.5; }
+/* The mark that folds a family on Descendants: a minus in a ring, or how
+   many more people there are below. On paper only the count is left. */
+.family-chart .chart-fold { cursor: pointer; }
+.family-chart .chart-fold:focus { outline: none; }
+.family-chart .chart-fold-hit { fill: transparent; stroke: none; }
+.family-chart .chart-fold-mark { fill: var(--paper); stroke: var(--ink); stroke-width: 1.2; }
+.family-chart .chart-fold path { stroke: var(--ink); stroke-width: 1.5; }
+.family-chart .chart-fold text { fill: var(--ink); }
+.family-chart .chart-fold:hover .chart-fold-mark, .family-chart .chart-fold:focus-visible .chart-fold-mark { stroke: var(--link); stroke-width: 2.5; }
+@media print { .family-chart .chart-fold-open { display: none; } }
 .chart-print-head { display: none; border-top: 1px solid var(--ink); padding-top: var(--space-1);
                     font-size: var(--text-xs); }
 .chart-print-head p { margin: 0; }

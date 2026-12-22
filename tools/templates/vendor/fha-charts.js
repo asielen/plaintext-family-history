@@ -5,7 +5,8 @@
  * reunion or saves it as a picture. The chart sits in the site's one tree
  * frame (vendor/fha-frame.js), to drag and zoom like a map. Clicking anyone
  * opens a small card beside their box: their name and years, a button to
- * their page and "Start here".
+ * their page and "Start here". On Descendants a minus beside a couple folds
+ * their family away, and "+ 14 below" says how many people that hides.
  *
  * Every chart is drawn here from data/chart-data.js (window.FHA_CHART),
  * written by fha site: everyone a chart may draw, with their parents and
@@ -64,14 +65,19 @@
       gen: chosen ? gen : fanGen(type, data.generations || 4, narrow),
       // "Hide living people" (owner's preview only) starts off.
       dates: true, hide: false, shade: true, walls: true,
+      // The families the reader folded away (false) or opened (true) on
+      // Descendants; any other follows the generations setting.
+      folds: {}, narrow: !!narrow,
       preview: false, paper: 'letter', orient: 'landscape', tiles: 1
     };
   }
 
   /* The generations a chart opens at when the reader has not chosen: the
    * site's default, but on a phone at most 4 for a fan and 3 for a
-   * pedigree, so the names open at a readable size with little to pan. */
+   * pedigree, so the names open at a readable size with little to pan.
+   * Descendants opens three, with the rest folded under them. */
   function fanGen(type, gen, narrow) {
+    if (type === 'descendants') return Math.min(gen, 3);
     if (!narrow) return gen;
     return type === 'fan' ? Math.min(gen, 4) : type === 'pedigree' ? Math.min(gen, 3) : gen;
   }
@@ -245,7 +251,7 @@
       (opts.title ? '<title>' + esc(opts.title) + '</title>' : '') + '</path>';
     if (label) {
       // Over the lines, and clear of the symbol when there is one.
-      out += '<text class="chart-marriage-label" x="' + mid + '" y="' + (y - (opts.sheet ? 13 : 7)) + '" text-anchor="middle" font-size="10.5">' +
+      out += '<text class="chart-marriage-label" x="' + mid + '" y="' + (y - (opts.sheet || opts.raise ? 13 : 7)) + '" text-anchor="middle" font-size="10.5">' +
         esc(label) + '</text>';
     }
     var below = y + 1.5, sheet = '';
@@ -656,8 +662,51 @@
    * A person met a second time (cousins who married are both on the chart
    * already) is marked `again`, and a couple's children are drawn once: the
    * second box says "shown above", so two boxes never read as two people. */
+  function pair(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
+
+  /* The other parent a child's own record names with the same kind of tie as
+   * this person's (the birth mother beside the birth father, the adoptive
+   * mother beside the adoptive father), never a step-parent: their tie, or
+   * null when the record names no such parent, or more than one. `k` is the
+   * child's entry under `key` in childrenIndex. */
+  function otherParent(data, key, k) {
+    var same = ((data.people[k[0]] || {}).p || []).filter(function (t) {
+      return t[0] !== key && t[1] !== 'step' && (t[1] || '') === (k[1] || '');
+    });
+    return same.length === 1 && data.people[same[0][0]] ? same[0] : null;
+  }
+
+  /* How many people a folded family hides: `list` (its children) and
+   * everyone under them the chart could draw, with their husbands, wives
+   * and other parents, each person once however many lines reach them (two
+   * cousins who married are two, and so is each of their children once).
+   * `known` are the people already beside the fold. Nothing under a
+   * Private card is counted, as nothing under one is ever drawn. */
+  function countBelow(data, state, kids, list, known) {
+    var seen = {}, n = 0, open = [];
+    known.forEach(function (k) { seen[k] = true; });
+    function add(key) {
+      if (seen[key]) return;
+      seen[key] = true; n++;
+    }
+    var walked = {};
+    function go(l) { l.forEach(function (k) { add(k[0]); open.push(k[0]); }); }
+    go(list);
+    while (open.length) {
+      var key = open.pop();
+      if (walked[key] || isPrivate(data, key, state)) continue;
+      walked[key] = true;
+      (data.people[key].sp || []).forEach(function (sp) { add(sp[0]); });
+      var mine = (kids[key] || []).filter(function (k) { return k[1] !== 'step'; });
+      mine.forEach(function (k) { var o = otherParent(data, key, k); if (o) add(o[0]); });
+      go(mine);
+    }
+    return n;
+  }
+
   function descendantRows(data, state) {
     var kids = childrenIndex(data);
+    var folds = state.folds;
     var rows = [];
     var seen = {};
     var boxed = {}, familyDrawn = {};
@@ -668,7 +717,6 @@
       boxed[key] = true;
       return false;
     }
-    function pair(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
     function marriage(owner, sp) {
       var shown = state.dates && !isPrivate(data, sp[0], state) && !isPrivate(data, owner, state);
       // The year to order by, read out of the label whatever its words
@@ -690,7 +738,8 @@
       if (isPrivate(data, key, state) || seen[key]) return row;
       seen[key] = true;
       var spouses = (data.people[key].sp || []).map(function (sp) { return marriage(key, sp); });
-      var mine = depth >= state.gen - 1 ? [] : (kids[key] || []).filter(function (k) { return k[1] !== 'step'; });
+      // With no folds (a person page) the last generation ends there.
+      var mine = !folds && depth >= state.gen - 1 ? [] : (kids[key] || []).filter(function (k) { return k[1] !== 'step'; });
       var groups = spouses.map(function () { return []; });
       var direct = [];
       var others = {};    // other parent never recorded married: key -> union
@@ -700,15 +749,10 @@
         for (var i = 0; i < spouses.length; i++) {
           if (parents.indexOf(spouses[i].key) >= 0) { groups[i].push(k); return; }
         }
-        // The other parent the child's own record names with the same kind
-        // of tie as this person's (the birth mother beside the birth father,
-        // the adoptive mother beside the adoptive father), never a
-        // step-parent. When the record names no such parent, or more than
-        // one, the ties do not say who the couple is, and the child hangs
-        // from this person alone.
-        var same = ties.filter(function (t) { return (t[1] || '') === (k[1] || ''); });
-        var other = same.length === 1 ? same[0] : null;
-        if (!other || !data.people[other[0]]) { direct.push(k); return; }
+        // Where the ties do not say who the couple is, the child hangs from
+        // this person alone.
+        var other = otherParent(data, key, k);
+        if (!other) { direct.push(k); return; }
         var u = others[other[0]];
         if (!u) {
           var born = (data.people[k[0]] || {}).b || 99999;
@@ -738,15 +782,29 @@
       // are above: not drawn a second time.
       groups = groups.map(function (list, i) {
         var both = pair(key, spouses[i].key);
-        if (familyDrawn[both]) return [];
-        if (list.length) familyDrawn[both] = true;
-        return list;
+        if (familyDrawn[both] || !list.length) return [];
+        // Folded or not, the family belongs to the couple's first place:
+        // one mark for it, and one count.
+        familyDrawn[both] = true;
+        spouses[i].fold = fold(both, list, [key, spouses[i].key]);
+        return spouses[i].fold && !spouses[i].fold.open ? [] : list;
       });
+      if (direct.length) {
+        row.fold = fold(key, direct, [key]);
+        if (row.fold && !row.fold.open) direct = [];
+      }
+      // A family's fold: open or not, and how many people it hides.
+      function fold(id, list, known) {
+        if (!folds) return null;
+        var open = folds[id] == null ? depth < state.gen - 1 : folds[id];
+        var count = open ? 0 : countBelow(data, state, kids, list, known);
+        return { id: id, open: open || !count, count: count };
+      }
       function under(list, knot) { list.forEach(function (k) { walk(k[0], depth + 1, k[1], k[2], at, knot); }); }
       under(row.beside ? groups[0] : direct, row.beside ? at : -1);
       for (var i = first; i < spouses.length; i++) {
         rows.push({ kind: 'wed', key: spouses[i].key, depth: depth, owner: key, from: at,
-                    year: spouses[i].year, tie: spouses[i].tie, unwed: !!spouses[i].unwed, again: again(spouses[i].key) });
+                    year: spouses[i].year, tie: spouses[i].tie, unwed: !!spouses[i].unwed, again: again(spouses[i].key), fold: spouses[i].fold });
         under(groups[i], rows.length - 1);
       }
       return row;
@@ -761,10 +819,15 @@
   // a box. `trunk` is the line down the left of a person's children and
   // `rail` the marriage line that drops from his box to a later wife's row.
   var DESC = { bw: 200, bh: 36, rh: 48, ind: 40, mw: 56, cw: 6.2, trunk: 24, rail: 11 };
+  // On a phone: narrower boxes and steps, so three generations and their
+  // folds need little dragging.
+  var DESC_NARROW = { bw: 172, ind: 28, most: 210 };
 
   function descendantsSvg(data, state, marks) {
     var rows = descendantRows(data, state);
-    var bw = DESC.bw, bh = DESC.bh, rh = DESC.rh, ind = DESC.ind, mw = DESC.mw;
+    var slim = !!(state.narrow && state.folds);
+    var least = slim ? DESC_NARROW.bw : DESC.bw;
+    var bw = least, bh = DESC.bh, rh = DESC.rh, ind = slim ? DESC_NARROW.ind : DESC.ind, mw = DESC.mw;
     var lines = [], boxes = [], W = 0;
     function words(m) { return m.year ? 'm. ' + wordYears(m.year) : ''; }
     rows.forEach(function (row, i) {
@@ -776,10 +839,33 @@
     rows.forEach(function (row) {
       [row.key, row.beside && row.beside.key].forEach(function (key) {
         var name = key ? nameOf(data, key, state) : '';
-        if (name.length > 28) bw = Math.min(300, Math.max(bw, Math.ceil(20 + textWidth(name, 12))));
+        if (name.length > (slim ? 23 : 28)) bw = Math.min(slim ? DESC_NARROW.most : 300, Math.max(bw, Math.ceil(20 + textWidth(name, 12))));
       });
     });
     var chars = 28 + Math.floor((bw - DESC.bw) / (12 * 0.56));
+    /* The mark that folds a family, right of the couple (or of a person
+     * whose children have no other parent here): a minus in a ring while it
+     * is open, "+ 14 below" while it is folded. On a phone the right of a
+     * couple is off the screen, so it sits on their marriage line. */
+    function fold(f, x, y, who) {
+      if (!f) return;
+      var words = f.open ? '' : '+ ' + f.count + (slim ? '' : ' below');
+      var w = f.open ? 22 : Math.ceil(textWidth(words, 12, true)) + 18, cy = y + bh / 2;
+      var left = slim ? x + bw + mw / 2 - w / 2 : x + 10;
+      var label = f.open ? 'Fold away the family of ' + who :
+        'Show the family of ' + who + ', ' + (f.count === 1 ? '1 person' : f.count + ' people') + ' below';
+      boxes.push('<g class="chart-fold' + (f.open ? ' chart-fold-open' : '') + '" data-fold="' + esc(f.id) +
+        '" tabindex="0" role="button" aria-expanded="' + f.open + '" aria-label="' + esc(label) + '">' +
+        '<rect class="chart-fold-hit" x="' + (left - 4) + '" y="' + (cy - 18) + '" width="' + (w + 8) + '" height="36"/>' +
+        '<rect class="chart-fold-mark" x="' + left + '" y="' + (cy - 11) + '" width="' + w + '" height="22" rx="11"/>' +
+        (f.open ? '<path d="M' + (left + 7) + ' ' + cy + 'h8"/>' :
+          '<text x="' + (left + w / 2) + '" y="' + (cy + 4.2) + '" text-anchor="middle" font-size="12" font-weight="700">' + words + '</text>') +
+        '</g>');
+      W = Math.max(W, left + w + 10);
+    }
+    function couple(a, b) {
+      return [a, b].map(function (k) { return isPrivate(data, k, state) ? 'a living relative' : nameOf(data, k, state); }).join(' and ');
+    }
     function box(key, x, y, extra, flags, note) {
       var yrs = wordYears(yearsOf(data, key, state));
       var tags = nodeTags(data, key, state, extra, marks, flags);
@@ -802,7 +888,8 @@
       // its knot: the middle of the line, below it, along the gap under the
       // row and over to the line down the left of the children.
       var mark = marriageMark(x + bw, x + bw + mw, y + bh / 2, words(m),
-        { weak: m.tie === 'w', guess: m.tie === 'h', sheet: owner === state.root && state.sheets ? state.sheets[m.key] : null });
+        { weak: m.tie === 'w', guess: m.tie === 'h', sheet: owner === state.root && state.sheets ? state.sheets[m.key] : null,
+          raise: slim && !!m.fold });
       lines.push(mark.svg);
       if (m.hang) {
         lines.push('<path class="chart-line" d="M' + (x + bw + mw / 2) + ' ' + mark.below +
@@ -811,6 +898,7 @@
       box(m.key, x + bw + mw, y, 'chart-spouse', { weak: m.tie === 'w', guess: m.tie === 'h', again: m.again });
       if (mark.sheet) boxes.push(mark.sheet);
       W = Math.max(W, x + 2 * bw + mw + 10);
+      fold(m.fold, slim ? x : x + 2 * bw + mw, y, couple(owner, m.key));
     }
     // A later husband or wife has a row of her own, joined to the person by
     // the marriage line alone: two lines drop from the left of his box, clear
@@ -848,6 +936,7 @@
       var note = row.nature && !isPrivate(data, row.key, state) ? ' (' + (row.nature === 'adoptive' ? 'adopted' : row.nature) + ')' : '';
       box(row.key, x, y, row.depth === 0 ? 'chart-root' : '', { weak: row.mark === 'w', guess: row.mark === 'h', again: row.again }, note);
       W = Math.max(W, x + bw + 10);
+      fold(row.fold, slim ? x : x + bw, y, nameOf(data, row.key, state));
       if (row.beside) wed(row.key, row.beside, x, y);
     });
     var H = 20 + rows.length * rh;
@@ -1500,9 +1589,14 @@
     return { orient: best, halves: false };
   }
 
-  /* "Ancestors of Warren Hartley, 4 generations". */
+  /* "Ancestors of Warren Hartley, 4 generations". A Descendants chart with
+   * families folded or opened by hand counts the generations it draws. */
   function chartTitle(data, state) {
-    return TITLES[state.type] + ' ' + nameOf(data, state.root, state) + ', ' + state.gen + ' generations';
+    var gen = state.gen, folded = state.folds && Object.keys(state.folds).length;
+    if (state.type === 'descendants' && folded) {
+      gen = 1 + Math.max.apply(null, descendantRows(data, state).map(function (r) { return r.depth; }));
+    }
+    return TITLES[state.type] + ' ' + nameOf(data, state.root, state) + ', ' + gen + (gen === 1 ? ' generation' : ' generations');
   }
 
   /* The words beside the Shade box: every chart is shaded by man and
@@ -1659,7 +1753,7 @@
   var api = { parseHash: parseHash, initialState: initialState, fanGen: fanGen, hashFor: hashFor, slots: slots,
     birthParents: birthParents, childrenIndex: childrenIndex, sideOf: sideOf, fanSvg: fanSvg,
     pedigreeSvg: pedigreeSvg, pedigreePrintPlan: pedigreePrintPlan, paperScale: paperScale, pedigreeFloor: pedigreeFloor,
-    descendantRows: descendantRows, descendantsSvg: descendantsSvg,
+    descendantRows: descendantRows, countBelow: countBelow, descendantsSvg: descendantsSvg,
     hourglassSvg: hourglassSvg, personView: personView, personKey: personKey,
     printScale: printScale, paperView: paperView, openScale: openScale, MIN_NAME_PX: MIN_NAME_PX, BOX_SCALE: BOX_SCALE, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE, PRINT_HEIGHT: PRINT_HEIGHT,
     draw: draw, chartTitle: chartTitle, legend: legend, cardHtml: cardHtml, relationWords: relationWords, lineWord: lineWord, tiles: tiles,
@@ -1833,14 +1927,23 @@
       try { global.history.replaceState(null, '', '#' + hashFor(state)); } catch (e) { /* file:// may refuse */ }
     }
 
+    /* Fold a family away, or open it again, the mark staying where it is. */
+    function toggle(mark) {
+      var id = mark.getAttribute('data-fold');
+      state.folds[id] = mark.getAttribute('aria-expanded') !== 'true';
+      render('[data-fold="' + id + '"]');
+    }
+    function foldOf(ev) { return ev.target.closest && ev.target.closest('[data-fold]'); }
     function boxOf(ev) { return ev.target.closest && ev.target.closest('.chart-node'); }
     holder.addEventListener('click', function (ev) {
+      if (foldOf(ev)) { toggle(foldOf(ev)); return; }
       var n = boxOf(ev);
       if (!n || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;    // a new tab, as for any link
       ev.preventDefault();
       openCard(n, ev.detail === 0);    // 0: the Enter key, not a press
     });
     holder.addEventListener('keydown', function (ev) {
+      if (foldOf(ev) && (ev.key === ' ' || ev.key === 'Enter')) { ev.preventDefault(); toggle(foldOf(ev)); return; }
       var n = boxOf(ev);
       if (!n || (ev.key !== ' ' && (ev.key !== 'Enter' || n.nodeName.toLowerCase() === 'a'))) return;
       ev.preventDefault();
@@ -1874,12 +1977,12 @@
     });
     var gen = q('[data-chart-gen]');
     gen.value = String(state.gen);
-    gen.addEventListener('change', function () { state.gen = parseInt(gen.value, 10) || 4; genChosen = true; remember(); render(); });
+    gen.addEventListener('change', function () { state.gen = parseInt(gen.value, 10) || 4; state.folds = {}; genChosen = true; remember(); render(); });
     q('[data-chart-paper]').addEventListener('change', function (ev) { state.paper = ev.target.value; render('.chart-root, .chart-hub'); });
     q('[data-chart-tiles]').addEventListener('change', function (ev) { state.tiles = parseInt(ev.target.value, 10) || 1; render('.chart-root, .chart-hub'); });
     global.addEventListener('hashchange', function () {
       var next = initialState(data, global.location.hash, narrow);
-      state.root = next.root; state.type = next.type; state.gen = next.gen;
+      state.root = next.root; state.type = next.type; state.gen = next.gen; state.folds = {};
       gen.value = String(state.gen);
       render();
     });

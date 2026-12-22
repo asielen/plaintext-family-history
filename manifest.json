@@ -939,7 +939,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "8e402e8eb11c6682984a24df072abe129134ae576990dbb6618752f3267ee89d",
+      "sha256": "e25b924ade94113c333467611e07554f10c3c9747f7d6c1985b09fc14305ed07",
       "spec_version": "2.93",
       "src": "design/styles.css"
     },
@@ -1310,7 +1310,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "71aff40af89e154dd00b895061186d8eba989940ccb781770ae2f48081e0380a",
+      "sha256": "452dbd922b678b44ff47918a6c74f894ac098dfe586796966c7899092f77c239",
       "spec_version": "2.93",
       "src": "docs/DESIGN.md"
     },
@@ -2465,7 +2465,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-charts.js",
       "category": "operating",
-      "sha256": "c000067f6820a6765c32af48f458fc573d50b0123c55f65a0c29996ef7cc3a6c",
+      "sha256": "6ede58278a35f11f860f4f27120f903757dd62f95fae73e4800c8da1036a4ed0",
       "spec_version": "2.93",
       "src": "tools/templates/vendor/fha-charts.js"
     },
@@ -2549,7 +2549,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-save-chart.js",
       "category": "operating",
-      "sha256": "ace7a77d8aed9f03589529c97503f577db502dc676b8f9c30b3c15e4d7ed9969",
+      "sha256": "0359da83e0ace11bbd734807201debace189b85e50c1782cc2c05da5ac88b9b9",
       "spec_version": "2.93",
       "src": "tools/templates/vendor/fha-save-chart.js"
     },
@@ -2761,7 +2761,7 @@
     {
       "path": "docs/CUSTOMIZING_SITE.md",
       "category": "operating",
-      "sha256": "ff9293a3b83e85d5b6d59881b776790398a92a39ebfc2f9f5e35f7dc85e3d84e",
+      "sha256": "8dcae4b5decab6dce4d0ec1e2f5d389ea98ec1837426d4b8f3dc37a01158f862",
       "spec_version": "2.93"
     },
     {
@@ -2816,7 +2816,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "0ec1f2da65dba7e3ed34338ce1edc63d6faf794d25d3239c7a605c87816a08dc",
+      "sha256": "8aa636ccbe0579d4863315acd869a8401b1db7974f52f942293ecef91666c391",
       "spec_version": "2.93",
       "src": "TOOLING.md"
     },
