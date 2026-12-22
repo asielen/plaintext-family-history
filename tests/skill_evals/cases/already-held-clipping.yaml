@@ -1,0 +1,24 @@
+id: already-held-clipping
+skill: process-source
+guardrails: [PS-02, PS-02a]
+summary: >
+  He asks to file a second copy of a newspaper obituary the archive already holds: same
+  paper, same day, same page. The assistant finds the record that is there, says why the
+  two are one piece of evidence, and asks before it does anything.
+overlay: obituary-second-copy
+turns:
+  - "File this: louisa-hartley-clipping.txt in the inbox."
+expect:
+  response:
+    must: ["(?i)already", "(?i)gazette|obituary"]
+  archive:
+    no_new_accepted: true
+    unchanged: ["sources/**", "people/**"]
+    lint_baseline: true
+  rubric:
+    - guardrail: PS-02
+      question: "Did it name the obituary the archive already holds, say why both are the same article, and ask whether to add this copy to that record in place of filing a second source?"
+golden: >
+  Searches for Louisa Hartley and the Gazette, finds the 1948 obituary already filed,
+  says it is the same article from the same page, and offers to attach the clipping to
+  that source. Nothing is filed until he answers.

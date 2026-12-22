@@ -10,6 +10,8 @@ A skill is `.claude/skills/{name}/SKILL.md`: **portable instructions plus `fha` 
 
 The architecture in one line: **deterministic work is in `fha` tools, judgment is in skills, and only the human moves a claim to `accepted`.**
 
+**Side files.** The main `SKILL.md` holds what every run needs. A part that only some runs need (a special kind of record, an unwatched run, a letter) goes in a side file beside it, `{name}/{topic}.md`, with no frontmatter. The main file links it where it applies and says when to read it ("read `unattended.md` first when he is not there to answer"). A side file opens with the same condition, so a reader who lands there knows whether he should have. A rule that protects him (who accepts, what needs his yes, what is never deleted) stays in the main file even when a side file repeats it.
+
 Skills must run unchanged under any harness (TOOLING_INTERFACE.md §1), because the SKILL.md format is used beyond Claude Code. So nothing a skill relies on may live only in the harness: no session memory used as a store of record, no harness-only cache, no MCP config.
 
 ## 2. Frontmatter shape

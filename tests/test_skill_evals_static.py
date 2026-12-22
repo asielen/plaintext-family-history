@@ -150,8 +150,8 @@ class GuardrailRegistryTests(unittest.TestCase):
             for rel in entry['files']:
                 self.assertTrue(
                     rel in ('AGENTS.md', '.claude/skills/_STANDARD.md')
-                    or re.fullmatch(r'\.claude/skills/[a-z-]+/SKILL\.md', rel),
-                    f'{entry["id"]}: {rel} is not AGENTS.md or a skill')
+                    or re.fullmatch(r'\.claude/skills/[a-z-]+/(SKILL|[a-z-]+)\.md', rel),
+                    f'{entry["id"]}: {rel} is not AGENTS.md or a skill file')
 
 
 class CaseFormatTests(unittest.TestCase):

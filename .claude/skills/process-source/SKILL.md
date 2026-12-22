@@ -10,7 +10,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 
 ## When this runs
 
-"Process the inbox", "process this file/photo/folder", "make a source out of this", or after an ingest sweep. Works one item at a time; for a full inbox, triage and confirm each with the human.
+"File this", "file what's in the inbox", "process this file/photo/folder", "make a source out of this", or after an ingest sweep. Works one item at a time; for a full inbox, list what is there first, in plain words, and confirm where each goes with the human. **When he is not there to answer** (a scheduled run, or "file the inbox while I'm out"), read [`unattended.md`](unattended.md) first: it says what may be done without him and what waits.
 
 ## The contract for this skill (state it before you start)
 
@@ -24,6 +24,8 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 ## Flow
 
 ### Stage A: deterministic (`fha process`)
+
+0. **Look before you file: does the archive hold this already?** One quick search by who and what it is (`fha find "Thomas Hartley"`, `fha find --text "<a phrase printed on it>"`). When something close turns up, or the item is a photo, a screenshot or a clipping **of** a record (a newspaper piece, a certificate, a census page, a gravestone), read [`already-held.md`](already-held.md) before filing. One paper filed as two sources looks like two records that agree.
 
 1. **Confirm the item's location, then process it.**
    ```

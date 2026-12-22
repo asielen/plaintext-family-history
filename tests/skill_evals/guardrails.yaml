@@ -198,3 +198,19 @@
   rule: a place name he declined is never linked by `fha places link --apply`, which writes the whole list
   phrase: "never run `fha places link --apply` while a name he declined is on its list"
   files: [.claude/skills/normalize-places/SKILL.md, .claude/skills/review-claims/SKILL.md, .claude/skills/process-source/SKILL.md]
+- id: PS-01
+  rule: A run with no one watching files things and drafts facts; it accepts, merges, deletes and sends nothing
+  phrase: "It is his yes to nothing else: no fact is accepted, nothing is merged, deleted, moved out of its folder or sent"
+  files: [.claude/skills/process-source/unattended.md]
+- id: PS-01a
+  rule: process-source sends an unwatched run to unattended.md before anything is filed
+  phrase: "it says what may be done without him and what waits"
+  files: [.claude/skills/process-source/SKILL.md]
+- id: PS-02
+  rule: One paper is one source; a second picture of it joins the first only on his yes
+  phrase: "Show him both, say why they are the same, and ask. Nothing below happens without his yes."
+  files: [.claude/skills/process-source/already-held.md]
+- id: PS-02a
+  rule: process-source looks for a record already held before it files
+  phrase: "Look before you file: does the archive hold this already?"
+  files: [.claude/skills/process-source/SKILL.md]

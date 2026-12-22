@@ -13,7 +13,7 @@
     {
       "path": ".agents/skills/_STANDARD.md",
       "category": "operating",
-      "sha256": "d903716e7f99d93e8582dafd206bcd959ee1057ec8322c4a5ae5c704506370af",
+      "sha256": "1b998680162f56a7f8e627b53830cf1c6e82137fdff537a8351621c3d57b7a28",
       "spec_version": "2.93",
       "src": ".claude/skills/_STANDARD.md"
     },
@@ -104,9 +104,23 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "937477343394fba64af0ebfbc944b4ef451013943114164ccb8f6ef07784f0e1",
+      "sha256": "caf2b6c17d1ad9d89cdffaf4f880e7426196f97f495c02abbe35c90adac337c3",
       "spec_version": "2.93",
       "src": ".claude/skills/process-source/SKILL.md"
+    },
+    {
+      "path": ".agents/skills/process-source/already-held.md",
+      "category": "operating",
+      "sha256": "c614008ca7eefbc765068711fa3884bd4a8c0c22c821454378b7c01fa0ee7d92",
+      "spec_version": "2.93",
+      "src": ".claude/skills/process-source/already-held.md"
+    },
+    {
+      "path": ".agents/skills/process-source/unattended.md",
+      "category": "operating",
+      "sha256": "bea7d2d3bee1a19f5e7b71080c7b50040cf9dec035179a63766425ca647cef34",
+      "spec_version": "2.93",
+      "src": ".claude/skills/process-source/unattended.md"
     },
     {
       "path": ".agents/skills/reconcile-site-edits/SKILL.md",
@@ -243,7 +257,7 @@
     {
       "path": ".claude/skills/_STANDARD.md",
       "category": "operating",
-      "sha256": "d903716e7f99d93e8582dafd206bcd959ee1057ec8322c4a5ae5c704506370af",
+      "sha256": "1b998680162f56a7f8e627b53830cf1c6e82137fdff537a8351621c3d57b7a28",
       "spec_version": "2.93"
     },
     {
@@ -321,7 +335,19 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "937477343394fba64af0ebfbc944b4ef451013943114164ccb8f6ef07784f0e1",
+      "sha256": "caf2b6c17d1ad9d89cdffaf4f880e7426196f97f495c02abbe35c90adac337c3",
+      "spec_version": "2.93"
+    },
+    {
+      "path": ".claude/skills/process-source/already-held.md",
+      "category": "operating",
+      "sha256": "c614008ca7eefbc765068711fa3884bd4a8c0c22c821454378b7c01fa0ee7d92",
+      "spec_version": "2.93"
+    },
+    {
+      "path": ".claude/skills/process-source/unattended.md",
+      "category": "operating",
+      "sha256": "bea7d2d3bee1a19f5e7b71080c7b50040cf9dec035179a63766425ca647cef34",
       "spec_version": "2.93"
     },
     {
@@ -2752,7 +2778,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "406d7468b3717c37a2bbc484765c7dd38d91d8f9a25f1a2f77c1079444ffbbc7",
+      "sha256": "1b7bee944be6461a0275a5798f775f3d973ed1e5da92b92bffea91ae05adc75d",
       "spec_version": "2.93"
     },
     {
