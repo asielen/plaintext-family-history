@@ -1,14 +1,7 @@
 ---
 name: review-claims
 description: >
-  Run when the human says "review the census claims" / "review this source" / "let's go through what you
-  drafted", or right after `process-source` or `mine-transcript` hands off. Walks one source's `suggested`
-  claims (guided one-by-one, in numbered batches, or self-serve), shows each in plain language with its
-  evidence context and its source file link, captures the human's accept/dispute/edit decision, and writes
-  it with `fha claim` (grouped same-status decisions as one batch write). Closes with an
-  `fha xref` pass, a refresh of the views of the people touched and their close family, and `fha lint`;
-  each write keeps the search index up to date itself.
-  This is the human gate: it never accepts a claim on the human's behalf.
+  "Review the census claims", "let's go through what you drafted", "Margaret's birth date is wrong, it should be 1849", "correct a fact". Shows each drafted fact with its evidence, takes his decision, and corrects a fact when he says what it should be. Only he accepts.
 ---
 
 # review-claims
@@ -172,6 +165,20 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    (Left alone on purpose: a relinked claim's place shows as a clickable `[[l-…]]` in an affected person's timeline only after that person's next `fha views timeline <p-id>`.) Ask once per place per session, then let it rest, the same as promotion.
 
    **If he asks to settle all of them**, not just this one, two commands do it in one reviewed step each, and the close-out reopens the same way afterwards (`--register` asks for `fha index` when it finishes; run that first). `fha places link` lists every claim whose place text already fits a registered place (its first part names the place and the rest is in its hierarchy); on his yes, `fha places link --apply` writes them. But never run `fha places link --apply` while a name he declined is on its list (a closed question in `notes/questions.md` says so): link the others with `fha confirm place <c-id> --into <l-id>`. `fha places candidates --register --dry-run` lists a new place for every cluster with none; on his yes to that list, `echo y | fha places candidates --register` writes it (it asks one `[y/N]`).
+
+## When he says a fact is wrong
+
+"Margaret's birth date is wrong, it should be 1849." Put every record about that fact in front of him first, then ask one question: how does he know?
+
+```
+fha compare <p-id> --fact birth
+```
+
+- **The record says 1849 and the draft or the accepted fact misread it.** Look at the picture with him, then correct that one claim with the "edit then accept" call in step 4. The `--status accepted` in the same call is what gives the correction today's review date; `--value` or `--date` alone would leave his old date on words he has not seen.
+- **Another record says 1849.** Never rewrite a claim to say what its record does not say. Accept the better record's claim, and mark the other `disputed` or leave it standing beside it, as he decides. If he is not sure which is right, go to `weigh-evidence`.
+- **He knows it himself, or someone told him.** That is evidence too, and it has no record yet. Offer to save it as a source of its own through `process-source` ("your own recollection, written down today"), and draft the claim there.
+
+Afterwards close out as in steps 5 to 7, and tell him if his written biography still gives the old date: `fha find --text "1848"` shows where, and his own prose changes only on his yes.
 
 ## Guardrails
 

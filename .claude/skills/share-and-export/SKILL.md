@@ -1,15 +1,7 @@
 ---
 name: share-and-export
 description: >
-  Run when the human wants family material to leave the archive or be kept safe: "export this
-  for my aunt", "share the tree with my family", "send grandma's file to my cousin", "make a
-  packet for Thomas", "publish this to WikiTree", "give me something for a USB stick", "back
-  everything up", "move my tree to RootsMagic / another program", "upload my tree to MyHeritage
-  for my DNA matches". Picks the right export tool for the person and medium (packet / gedcom /
-  site / wikitree / backup), explains the privacy defaults in plain words BEFORE running,
-  previews first, and reports exactly what went out and what stayed home. It writes only export artifacts and backups, never archive records.
-  Importing a tree INTO the archive is not this skill (that is a gedcom-import / migration
-  conversation).
+  "Update the website", "rebuild the site", "share the tree with my family", "make a packet for my aunt", "publish this to WikiTree", "move my tree to another program", "back everything up". Builds what leaves the archive, with the private parts held back. Never changes a record.
 ---
 
 # share-and-export
@@ -18,7 +10,7 @@ This skill handles the moment family material leaves the archive: a packet for a
 
 ## When this runs
 
-Any of: "export this for my aunt", "share the tree with my family", "send grandma's file to my cousin", "make a packet for Thomas", "publish this to WikiTree", "give me something for a USB stick", "back everything up", "move my tree to RootsMagic / another program", "upload my tree to MyHeritage for my DNA matches". It does **not** run for "import my Ancestry tree into here" (see Guardrails).
+Any of: "update the website", "rebuild the site", "export this for my aunt", "share the tree with my family", "send grandma's file to my cousin", "make a packet for Thomas", "publish this to WikiTree", "give me something for a USB stick", "back everything up", "move my tree to RootsMagic / another program", "upload my tree to MyHeritage for my DNA matches". It does **not** run for "import my Ancestry tree into here" (see Guardrails). "Update the website" is this skill's: the quick `fha site` when he only wants to look at his latest work on this computer, `fha site --full` when the folder is going to anyone else (step 3). Changing what a page says belongs to `edit-site-page`.
 
 ## The contract for this skill
 

@@ -71,5 +71,50 @@ class SkillsInventoryTests(unittest.TestCase):
             self.assertEqual(sorted(head), ['description', 'name'], name)
 
 
+class SkillDescriptionTests(unittest.TestCase):
+    """What he says opens the right skill.
+
+    A description is all an agent sees before it picks a skill, and a harness
+    with many skills installed cuts each one short from the end. So the words
+    he would say come first, and the whole of it stays short.
+    """
+
+    MAX_CHARS = 300
+
+    # What he says -> the one skill whose description carries those words.
+    OWNED_PHRASES = {
+        'file this': 'process-source',
+        "file what's in the inbox": 'process-source',
+        "birth date is wrong": 'review-claims',
+        'correct a fact': 'review-claims',
+        "aren't our family": 'merge-identities',
+        'update the website': 'share-and-export',
+        'make a page about their wedding': 'write-biography',
+        'who is this in the photo?': 'find-photos',
+    }
+
+    def setUp(self) -> None:
+        self.descriptions = {}
+        for name in _skill_names():
+            text = (SKILLS / name / 'SKILL.md').read_text(encoding='utf-8')
+            head = yaml.safe_load(text.split('---', 2)[1])
+            self.descriptions[name] = head['description'].strip()
+
+    def test_each_is_short_and_opens_with_his_words(self) -> None:
+        for name, words in self.descriptions.items():
+            with self.subTest(skill=name):
+                self.assertLessEqual(len(words), self.MAX_CHARS)
+                self.assertTrue(words.startswith('"'),
+                                'the first thing in it is a phrase he would say')
+                self.assertNotIn('`fha', words, 'commands belong in the body')
+
+    def test_each_owned_phrase_is_in_one_description(self) -> None:
+        for phrase, owner in self.OWNED_PHRASES.items():
+            with self.subTest(phrase=phrase):
+                holders = [name for name, words in self.descriptions.items()
+                           if phrase in words.lower()]
+                self.assertEqual(holders, [owner])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,12 +1,7 @@
 ---
 name: normalize-places
 description: >
-  Run when the human says "clean up my place names" / "are these the same town?" / "I spell this place three
-  ways" / "why does it say the records disagree about where he was buried?". Gathers the place wording on accepted
-  records that is not linked to a registered place, works out which names mean the same place, and proposes the
-  links, alternate names and dated older names in small batches with a reason and a source for each. Writes only what
-  he approves, through `fha places link`, `fha places set`, `fha confirm place` and `fha places geocode`, and notes
-  what he declined in `notes/questions.md`. Never changes what a record says.
+  "Clean up my place names", "are these the same town?", "I spell this county three ways". Finds place names that mean the same place and settles them under one, on his yes. Every record keeps its own wording.
 ---
 
 # normalize-places

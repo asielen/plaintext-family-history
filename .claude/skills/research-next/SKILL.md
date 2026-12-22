@@ -1,12 +1,7 @@
 ---
 name: research-next
 description: >
-  Run when the human asks "where should I look for X?" / "what's next on the Hartleys?" / "what should I
-  research?" / "what should I ask Aunt Rose when I see her?". Checks the research log FIRST, then combines open questions, working answers, and the
-  gaps `fha report` computes with historical context (which record sets exist for the era/place, where
-  they're held) into concrete, ranked research leads. May write a guess as a working answer on a question
-  the human asked, credited `(agent)` on its dated context line; it writes leads and working answers, never claims. Logs any executed search back to
-  `notes/research-log.md`. Lists the open questions a relative could answer from the report's questions-to-ask section.
+  "Where should I look for Caleb's parents?", "what's next on the Hartleys?", "help me find his naturalization", "what should I ask Aunt Rose?". Checks what was already searched, then ranks where to look next. Logs each search. Never drafts a fact.
 ---
 
 # research-next

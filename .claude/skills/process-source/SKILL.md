@@ -1,13 +1,7 @@
 ---
 name: process-source
 description: >
-  Run when the human says "process the inbox" / "process this file" / "turn this into a source", or after
-  a `fha capture --ingest` sweep drops items in the inbox. Runs `fha process` (Stage A: mint the s-id,
-  rename documents / keyword photos, scaffold the record), then drafts `suggested` claims from the
-  evidence (Stage B: read the file including images, resolve people and places against the index), then
-  hands off to `review-claims` (Stage C). An image-only item is transcribed first, via
-  `transcribe-source`, so claims come from text rather than from one pass over pictures. Handles
-  loosely-written notes without stalling.
+  "File this", "file what's in the inbox", "process this file", "the certificate came in the mail, here's the scan", "add this photo or letter". Files a document or photo he already has as a source and drafts its facts for his review. A family tree file is import-tree's.
 ---
 
 # process-source

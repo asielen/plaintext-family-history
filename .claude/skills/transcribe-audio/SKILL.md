@@ -1,6 +1,7 @@
 ---
 name: transcribe-audio
-description: Re-transcribe an archived (or new) audio recording locally with faster-whisper, producing a timestamped transcript to attach alongside the original. Run when the human says "run this through whisper", "get a better transcription", "transcribe this recording", or when an app-generated transcript is too garbled to mine reliably.
+description: >
+  "Transcribe this recording", "run this through whisper", "get a better transcript of the interview". Makes a fresh written transcript of a recording on this computer and files it beside the original. Never replaces an earlier transcript.
 ---
 
 # transcribe-audio

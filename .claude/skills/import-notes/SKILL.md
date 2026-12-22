@@ -1,15 +1,7 @@
 ---
 name: import-notes
 description: >
-  Run when the human hands over a pile of freeform research notes: "import my old notes", "sort this
-  notes file into the archive", "here's everything I jotted down over the years", "I found my old
-  research notebook". Chunks the pile, proposes a home for each chunk under the routing rule (evidence
-  someone asserted → inbox → source; a thing to find out → open question; a testable belief → a
-  working answer on that question; a search already run → research log; everything else →
-  notes/research/), and writes each chunk only on the human's confirmation. Drafts no claims:
-  evidence gets its claims later through process-source and review-claims. Never deletes or rewrites
-  the original notes; a scraps file is dissolved only on an explicit say-so after everything in it
-  has landed.
+  "Import my old notes", "sort out this folder of research notes", "here's a page I typed years ago". Sorts his own loose notes into the archive: facts, stories, questions and to-dos, each to its place. His wording is kept and the original is filed.
 ---
 
 # import-notes

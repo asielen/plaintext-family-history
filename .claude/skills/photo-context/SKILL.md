@@ -1,13 +1,7 @@
 ---
 name: photo-context
 description: >
-  Run only when the human explicitly asks about a photo's story or caption: "what do we
-  know about this photo?", "add context to this photo", "caption these", "update this
-  photo's caption with what we now know". Gathers what the archive knows (who's in it and
-  how they're related, the event, the place's history), drafts a better summary, and, only
-  after the human approves the exact text, writes it as an AI-marked caption via
-  `fha photoindex set-summary`. Human-written captions are never overwritten, only added to.
-  Never runs automatically, never in bulk.
+  "What do we know about this photo?", "tell the story of this picture", "write a caption for it", "when was it taken?". Drafts what the records say about one photo and saves a caption or date only on his yes. Naming the people is find-photos.
 ---
 
 # photo-context

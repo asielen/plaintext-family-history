@@ -1,20 +1,7 @@
 ---
 name: setup-interview
 description: >
-  Run once, right after `fha install`, when the human wants to do the setup interview ("let's do the
-  setup interview", "I just installed this, where do I start?", "who are you and how do you want to be
-  numbered?"), or whenever a session notices `root_person` is still unset in a freshly installed
-  archive's `fha.yaml`. Asks who he is and how he wants the tree numbered (`root_generation: self |
-  children`), then his immediate family (parents, spouse(s), children) as firsthand testimony from the
-  one informant the archive is guaranteed to have. Mints his own person record directly (name, `sex:`,
-  `living:`), writes one `source_class: authored` interview source, and drafts `relationship`/`marriage`
-  claims from it naming everyone with explicit `roles:`, all `status: suggested`; hands off to
-  `review-claims` so his own review pass is still the gate. The interview proposes; it never
-  self-accepts. Also writes, on his yes, the family part of `START_HERE.md` (who the family is, who the
-  archive is centred on, and, if he cares to say, who should look after it next) for a future reader with no tools. Before the family questions, also makes one
-  silent, one-time check for a place-registration backlog already on file (an archive with imported or
-  migrated history can reach this interview with zero registered places and a real backlog) and, only
-  past a 20-claim bar, offers once to register the biggest clusters right then.
+  "Let's do the setup", "get me started", "I just installed this, now what?", "change my settings". Asks a few plain questions, sets the archive up from the answers, and helps file the first source. Run once, or again to change an answer.
 ---
 
 # setup-interview

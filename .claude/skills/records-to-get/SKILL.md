@@ -1,14 +1,7 @@
 ---
 name: records-to-get
 description: >
-  Run when the human says "add this to the list of records to get" / "what should I order next?" / "the
-  death certificate came" / "what do I still have to send for?". Keeps notes/records-to-get.md, his one list
-  of records known to exist and not yet in hand, grouped by where he sends or goes: adds a line (checking
-  for one already there), marks a request sent or a record arrived, and proposes a batch to order from one
-  office. Also writes the list up for the family as a story page on the site ("make a page of the records
-  we're looking for"), grouped by where each is held, with why each one matters, as an AI draft he
-  accepts. Every write waits for his yes, except that an unattended run may add a new line; it orders,
-  pays for and sends nothing.
+  "What should I order next?", "add this to the list of records to get", "I ordered it", "it came", "keep this for Caleb's story". Keeps the list of records he still has to send for or look up, and the pages for stories he is gathering.
 ---
 
 # records-to-get

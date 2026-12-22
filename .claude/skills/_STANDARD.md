@@ -20,14 +20,13 @@ Keep frontmatter to two keys, both required, so the file drives any conforming h
 ---
 name: today
 description: >
-  Run at session start or when the human asks "what should I work on?" (also the `/today` wrapper).
-  Reads `fha report` and narrates it discoveries-first, then offers one concrete next action.
-  Writes only what the human confirms.
+  "What should I work on?", "where do things stand?", "what's new?", or the start of a session.
+  Tells him in plain words what the archive has turned up and offers one next step.
 ---
 ```
 
 - **`name`**: the folder name, kebab-case.
-- **`description`**: one paragraph that (a) states the **trigger** in the human's words ("review the census claims", "draft Margaret's bio", "are these the same person?") so the harness can route to it, and (b) says in one clause what the skill does and whether it writes. The harness routes on the trigger phrasing, so write it the way the genealogist would actually ask.
+- **`description`**: at most 300 characters, and the first thing in it is what he would say, in quotation marks, the most likely words first. After the phrases comes one short clause on what the skill does and what it never does. Every description is loaded in every session, and a harness with many skills installed cuts each one short from the end, so a trigger placed last is never seen. No steps, no command names, no list of outputs: those belong in the body. Where two skills could answer the same words, one description owns them and the other names it ("a wrong fact goes to review-claims").
 
 Do **not** add `allowed-tools`, model pins, or any harness-specific key: those bind the file to one harness. The body is GitHub-flavored markdown: prose instructions with fenced `fha …` command examples.
 
@@ -109,7 +108,7 @@ The rules every skill must keep are also pinned in `tests/skill_evals/guardrails
 ---
 name: {kebab-name}
 description: >
-  {Trigger in the human's words}. {What it does in one clause}. {Whether it writes / what it never does}.
+  "{What he would say}", "{another way he says it}". {What it does in one clause}. {What it never does}.
 ---
 
 # {name}

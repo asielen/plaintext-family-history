@@ -1,12 +1,7 @@
 ---
 name: transcribe-source
 description: >
-  Run when a source's evidence is pictures and the archive holds none of its words: "transcribe this
-  scan", "type out what this letter says", "lint says these sources have no searchable text", "back-fill
-  transcripts for the image-only sources". Reads the images and writes out what the document says as a
-  `role: transcript` companion attached with `fha process --more`, marked as an unreviewed AI reading
-  until a human checks it against the image. Drafts and edits no claims: a reading that contradicts an
-  accepted claim becomes an open question, and unclaimed facts hand off to `mine-transcript`.
+  "Transcribe this scan", "type out what this letter says", "read this handwriting", "which scans have no searchable text?". Types out what a scan or photo of a document says and files it beside the picture, marked as an AI reading until he checks it. For sound, use import-recordings.
 ---
 
 # transcribe-source

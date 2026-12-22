@@ -1,11 +1,7 @@
 ---
 name: suggest-tags
 description: >
-  Run when the human says "suggest tags for Thomas" / "what labels fit this person?" / "tag the veterans".
-  Reads one person's accepted claims and proposes `tags:` for the person file's front matter (a trade, a
-  war, a lodge, an office, a long life), each with the record that supports it, preferring tags the archive
-  already uses over a new spelling. Each tag links, on the site, to everyone who carries it. Writes the
-  `tags:` line only on his yes; a tag is his label, never a fact, and never a research status.
+  "Suggest tags for Thomas", "what labels fit this person?", "tag the veterans". Suggests tags for a person from accepted facts and adds the ones he picks.
 ---
 
 # suggest-tags

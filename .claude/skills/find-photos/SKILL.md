@@ -1,13 +1,7 @@
 ---
 name: find-photos
 description: >
-  Run when the human asks to see photos: "show me grandma's photos", "which photos have
-  Margaret in them?", "any pictures from the 1950s?", "do we have photos of the farm?",
-  "which photos haven't we worked through yet?". Resolves the person or topic, answers from
-  the photo index in plain language (one line per physical photo, fronts/backs/copies counted
-  once), and offers a clickable gallery page of the results. Read-only: it never writes to
-  photo files; identifying a person hands off to `fha photoindex tag-person` and its own
-  yes/no prompt.
+  "Show me grandma's photos", "who is this in the photo?", "that's Margaret on the left", "which photos have Margaret in them?", "find the picture of the farm". Finds photos and records who is in them. Never moves or renames a photo.
 ---
 
 # find-photos

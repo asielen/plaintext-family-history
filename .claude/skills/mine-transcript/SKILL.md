@@ -1,11 +1,7 @@
 ---
 name: mine-transcript
 description: >
-  Run ONLY when explicitly asked: "mine grandpa's interview", "extract claims from this transcript".
-  Never runs on its own. Reads a transcript source, drafts `suggested` claims (with anchors) for the
-  substantive assertions only, resolves names against the index, routes narrative to `## Stories`, and
-  records the pass, leaving the transcript text byte-for-byte unchanged. The claims point into the
-  transcript; they never replace it.
+  "Mine grandpa's interview", "what facts are in this transcript?", "pull the facts out of this letter". Only when he asks. Drafts facts for his review from an interview or a transcript already in the archive. Never changes the transcript.
 ---
 
 # mine-transcript

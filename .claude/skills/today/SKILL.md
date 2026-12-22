@@ -1,15 +1,7 @@
 ---
 name: today
 description: >
-  Run at session start, or when the human asks "what should I work on?" / "where do things stand?" (some
-  harnesses surface this as a /today shortcut). Reads `fha report`, narrates it discoveries-first in plain
-  language, then offers one concrete next action, and once per run, if §0 has a real win to show, asks
-  whether to log it. Writes only what the human confirms while acting on the briefing: a win via
-  `fha confirm discovery`, or an answer to a narrated connection ("yes, they were neighbors" / "no, stop
-  suggesting that pair") via `fha confirm cooccur` / `fha confirm dismiss`; a "those are two different
-  people" via `fha confirm dismiss --not-same-person`; an event candidate he names and says
-  whose it is ("yes, make that Thomas and Margaret's wedding") via `fha confirm event`; or
-  taking one of those back via `fha confirm undismiss`.
+  "What should I work on?", "where do things stand?", "what's new?", or the start of a session. Tells him in plain words what the archive has turned up and offers one next step. Writes only an answer he gives while going through it.
 ---
 
 # today

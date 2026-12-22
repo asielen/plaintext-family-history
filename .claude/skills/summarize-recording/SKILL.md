@@ -1,14 +1,7 @@
 ---
 name: summarize-recording
 description: >
-  Run when the human asks for a reader's way into a long recording or transcript: "write a summary of
-  grandpa's interview", "make a chapter list for the oral history", "what should the page say about
-  Calvin's tape?", "introduce this recording for the family site". From the transcript and the accepted
-  claims it drafts a two or three sentence introduction (who talks with whom, on what occasion), a chapter
-  list with part numbers and times, and two or three short quotes in the speaker's exact words. The
-  summary is written as an AI-DRAFT under `## Summary` in the source record only on his yes and accepted
-  with `fha confirm draft`; quotes go on `quotes:` only on his yes. It drafts no claims and never changes
-  the transcript.
+  "Write a summary of grandpa's interview", "what is on this tape?", "how do I find my way around this recording?". Drafts a short list of what is said and where for a long recording. He approves it before it is saved.
 ---
 
 # summarize-recording

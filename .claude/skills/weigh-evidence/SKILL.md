@@ -1,12 +1,7 @@
 ---
 name: weigh-evidence
 description: >
-  Run when the human says "these two records disagree" / "which birth year is right?" / "the census and the death
-  certificate don't match" / "can you write up why we think Caleb was his father?". Lays every record about one fact
-  side by side (`fha compare`), explains plainly why they might differ, and on his yes drafts a written argument as
-  an AI-DRAFT proof-argument source under `sources/proofs/` with its concluded claim `suggested`. The ruling is the
-  human's: it accepts nothing, edits no existing claim, writes nothing without his yes, and never calls a conclusion
-  proved.
+  "These two records disagree", "which birth year is right?", "the census and the death certificate don't match", "write up why we think Caleb was his father". Lays the records side by side and can draft the argument. The ruling is his.
 ---
 
 # weigh-evidence

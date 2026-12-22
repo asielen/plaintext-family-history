@@ -1,18 +1,7 @@
 ---
 name: import-recordings
 description: >
-  Run when the human hands over recordings: "import these interviews", "here's a zip of voice memos
-  off my phone", "get grandma's recording into the archive", "I recorded a conversation with Dad",
-  "there's a video from the family reunion". Content-hashes every incoming audio or video file
-  against what is already archived and skips the duplicates, reads the real recording date out of
-  the container instead of trusting the filename, groups the recordings from one sitting into a
-  single session source under `documents/interviews/{interviewee}-{yyyy-mm-dd}/` beside the transcripts they
-  shipped with, always adds a fresh local
-  whisper pass (never replacing the app transcript), and proposes which speaker is which person
-  without ever assigning one. Interactive by default: it confirms each recording and hands off to process-source
-  and mine-transcript. Automatic mode carries straight on into claim drafting, and even then every
-  claim lands `suggested` and every speaker name waits for the human's yes. Never edits, renames, or
-  deletes an original recording or transcript outside `fha process`.
+  "Import these interviews", "here are the voice memos off my phone", "I recorded a talk with Dad", "a video from the reunion". Files recordings with their transcripts, skips ones already held, and suggests who is speaking. Never edits a recording; he confirms every name.
 ---
 
 # import-recordings

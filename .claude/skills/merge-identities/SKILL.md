@@ -1,11 +1,7 @@
 ---
 name: merge-identities
 description: >
-  Run when the human asks "are these the same person?" / "this record looks like two people" / points at
-  a merge candidate from the report. Pulls both persons' neighborhoods (shared sources, overlapping
-  vitals, co-occurrence, any relationship path), lays out the evidence for and against, and proposes a
-  merge or a split, then waits for explicit human confirmation before any write. Frontier-tier: cheap to
-  attempt, expensive to get wrong.
+  "Are these the same person?", "merge these two", "this record looks like two people", "these people aren't our family, take them out". Lays out the evidence on who is who, then merges, splits or sets people aside only on his yes.
 ---
 
 # merge-identities

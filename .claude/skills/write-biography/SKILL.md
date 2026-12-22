@@ -1,18 +1,7 @@
 ---
 name: write-biography
 description: >
-  Run when the human says "draft Margaret's bio" / "write up this person" / "extend so-and-so's
-  biography". Pulls the person's draft queue (accepted claims not yet cited in the profile) and drafts
-  prose that cites every factual sentence, wrapped in `<!-- AI-DRAFT … -->` markers. Facts come only from
-  `accepted` claims; links only from verified IDs; existing human text is never overwritten. Acceptance is
-  the human's, via `fha confirm draft`. Also: a short what-we-know page for a person known only from a few
-  records ("what do we know about Caleb?"); bringing in a biography he already wrote elsewhere ("import my
-  old bio of Thomas"), checked fact by fact against accepted claims, his wording kept, with a list of
-  every change; a shortlist of the stories worth telling about one person ("what's good about this
-  person?", "find the stories in Thomas's records"), each with the records it rests on and a flag where a
-  record names them by less than a full name, writing nothing until he picks and then drafting each picked
-  story as a cited story page; a place's biography ("write up the family farm"); and, when asked, at most
-  four research notes and four open questions for the foot of the person page.
+  "Draft Margaret's bio", "write up this person", "import my old bio of Thomas", "find the stories worth telling", "write up the family farm", "make a page about their wedding". Drafts life stories and pages from facts he has accepted, for his approval. A quick question gets a spoken answer instead.
 ---
 
 # write-biography
@@ -235,6 +224,16 @@ A place that matters to the family (the house they held for forty years, the cem
 3. **Write under `## Biography`.** The heading is not scaffolded: add it after `## Description` and before `## Stories`. Paragraphs in order of time, every factual sentence cited, the same voice rules, the same AI-DRAFT marker at the end of the block (name it a place biography in the marker note). Never write inside the GENERATED regions (the facts under the title and the three lists) or the purpose block, and leave the human's own paragraphs as they are.
 4. **Privacy.** Do not name a living or restricted person in the prose; a link to one is anonymized on the site, but a name typed as text is not. A place marked `restricted:` (or inside one) has no page on the shared site, so say that the biography stays at home. A place the site leaves off only because nothing published is recorded there gets its page, and this biography, once a published record lands there; say so rather than promising it stays home.
 5. **Record the pass and accept.** Record the AI pass on the source records you drew from (step 5 of the flow). After he accepts: `fha confirm draft <l-id> --dry-run`, then `fha confirm draft <l-id>`. That brings the index up to date with the page; the AI passes were written by hand, so finish with `fha index --changed` and `fha lint`.
+
+## A page about a wedding, a funeral or a reunion
+
+"Make a page about Thomas and Margaret's wedding." A happening with several records gets an event record (SPEC §15a): one file that gathers its facts and tells the story once. See whether it has one already (`fha find --json "wedding" --kind event`). If not, find the accepted facts about the day, then ask him two things: **whose event it is** ("Thomas and Margaret's, or does it belong to everyone there?") and what to call it. Never fill in whose it is from your own reading, because that decides whether a shared site may show it.
+
+```
+fha event new --title "Hartley-Cole wedding" --kind wedding --subjects p-de957bcda1,p-cd795c61e0 --date 1871-02-15 --claim <c-id> --claim <c-id> --dry-run
+```
+
+Show him the preview, and run it without `--dry-run` on his yes. Then draft the story with `fha event edit <e-id> --section story --file <draft>`, with the voice, citations and AI-DRAFT marker used for a biography, for him to accept (`fha confirm draft <e-id>`).
 
 ## The foot of the person page: notes and open questions
 

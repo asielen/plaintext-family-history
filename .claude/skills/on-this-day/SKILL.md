@@ -1,12 +1,7 @@
 ---
 name: on-this-day
 description: >
-  Run when the human asks "what happened on this day?", "any family anniversaries this week?",
-  "anything this month?", "who was born in June?", or "start our chat with something from the family's
-  history". Runs `fha calendar` for today, the week ahead or a month and tells him, plainly, which
-  births, marriages, deaths and arrivals in his own records fall then, with at most a sentence or two of
-  general world history clearly labelled as such. Read-only: it writes nothing, invents no family
-  detail, and cites nothing the tool did not give it.
+  "What happened on this day?", "any family anniversaries this week?", "whose birthday is it?". Tells him the family dates that fall on or near a day. Writes nothing.
 ---
 
 # on-this-day

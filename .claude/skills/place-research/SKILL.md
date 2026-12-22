@@ -1,11 +1,7 @@
 ---
 name: place-research
 description: >
-  Run when the human says "fill in Suwałki's history" / "what was this town like then?" / "flesh out this
-  place". Pulls the place's neighborhood, drafts dated `history:` entries, a short registry note and
-  longer prose for the place's page (context prose, loose citations OK, AI-DRAFT marked), links
-  `[[l-…]]`/`[[p-…]]`, and proposes registry entries for `fha confirm place` to write. Never edits
-  `places.yaml` coordinates without human confirmation, and never writes inside a page's generated lists.
+  "Fill in the town's history", "what was this town like then?", "which county was it in?", "add this place", "put it on the map". Researches one place and drafts its history and past names with where each was read. He confirms before it is saved.
 ---
 
 # place-research

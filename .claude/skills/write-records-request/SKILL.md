@@ -1,11 +1,7 @@
 ---
 name: write-records-request
 description: >
-  Run when the human says "write to the county for the death certificate" / "draft a letter to the state
-  archive" / "how do I ask for this record?". Drafts a short records request from accepted facts, with
-  placeholders he fills in and "(check this)" on every address and fee, shows it in the conversation, and
-  saves it under notes/research/letters/ only on his yes. Can start from a line on his list of records to get.
-  Logs the request in the research log and stamps that line when he says he sent it. It sends nothing itself.
+  "Write to the county for the death certificate", "draft a letter to the state archive", "how do I ask for this record?". Drafts a short letter asking an office for a record. He fills in the blanks and sends it.
 ---
 
 # write-records-request

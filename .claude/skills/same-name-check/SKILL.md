@@ -1,13 +1,7 @@
 ---
 name: same-name-check
 description: >
-  Run when the human says "check Thomas's records for anyone else's" / "is all of this really her?" / "audit what's
-  attached to Caleb" / "could some of these belong to someone else with the same name?", and as a short check inside
-  `process-source` and `review-claims` before a death, burial or marriage is attached to someone with a same-name
-  neighbour. Lists what ties each record to the person, the other people in the archive with the same or a similar
-  name in the same years and region, and for each vital or family fact that rests only on a tree or on initials the
-  evidence for and against, with a proposal to keep it, move it or hold it. Read-only: it writes nothing itself, and
-  confirmed moves go to `merge-identities` or `weigh-evidence`.
+  "Is all of this really Thomas?", "check his records for anyone else's", "there was another John in town". Looks through one person's records for any that belong to someone of the same name. Reports only.
 ---
 
 # same-name-check

@@ -1,13 +1,7 @@
 ---
 name: edit-site-page
 description: >
-  Run when the human looks at a page of the family site and wants it different: "that heading is too small",
-  "hide the map on Thomas's page", "that date is wrong", "where does this sentence come from?", "make the
-  writing bigger", "change the site's title", "that record's title reads like a note to myself". Finds the record, field and file behind the part with
-  `fha site trace`, sorts the request (a fact, his words, a site setting, a part left off one page, a privacy
-  switch, or the look), then makes one change at a time through the verb that owns it: previewed, shown
-  before and after at phone and desktop width, applied on his yes, with the undo command kept. Never edits
-  the built page, and decides nothing about evidence.
+  "That heading is wrong", "change the words at the top of the home page", "use this picture for Thomas", "take that section off his page". Changes how a page of the family site reads or looks, in the archive so the change lasts. A wrong fact goes to review-claims.
 ---
 
 # edit-site-page

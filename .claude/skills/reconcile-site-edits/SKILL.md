@@ -1,13 +1,7 @@
 ---
 name: reconcile-site-edits
 description: >
-  Run when the human says "regenerate the site but keep my manual edits" / "I edited the site's HTML by
-  hand, don't lose it" / "fold my page changes back in". `fha site` is deterministic and never reads its
-  own output, so a hand-edited HTML file is overwritten on the next build. This skill reads the edited
-  HTML, diffs it against a pristine `fha site` baseline to recover the human's intent, folds that intent
-  into the correct SOURCE (styling → `.fha/design/custom.css`, homepage copy → `notes/home.md`, person prose →
-  that person's record, title/hero → `fha.yaml` `site:`), then re-runs the deterministic build so the edit
-  survives cleanly. Every source write is human-confirmed first.
+  "I edited the site's pages by hand", "regenerate the site but keep my edits", "will I lose what I typed?". Finds what he typed into the built site and moves it into the archive so the next build keeps it.
 ---
 
 # reconcile-site-edits
