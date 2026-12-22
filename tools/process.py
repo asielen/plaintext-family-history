@@ -264,6 +264,7 @@ from _lib import (
     BackupRefused,
     EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES,
     ExiftoolUnavailableError,
+    exiftool_apart,
     FhaConfigError,
     HeldFiles,
     KEYWORD_READ_ARGS,
@@ -7698,9 +7699,9 @@ def _list_with_reasons(rows: list[tuple[str, str]]) -> None:
 
 @contextlib.contextmanager
 def _finish_the_item_first():
-    """Ctrl+C while filing waits for the item in hand: stopping inside one
-    could leave a file moved and its record unwritten. Yields a function that
-    says whether he asked to stop."""
+    """Ctrl+C while filing waits for the item in hand, exiftool too: stopping
+    inside one could leave a file moved and its record unwritten. Yields a
+    function that says whether he asked to stop."""
     asked: list[bool] = []
     screen = sys.stderr                     # an item's own printing is held back while it runs
 
@@ -7715,7 +7716,8 @@ def _finish_the_item_first():
         yield lambda: False
         return
     try:
-        yield lambda: bool(asked)
+        with exiftool_apart():
+            yield lambda: bool(asked)
     finally:
         signal.signal(signal.SIGINT, before)
 

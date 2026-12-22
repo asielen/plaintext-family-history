@@ -8363,6 +8363,28 @@ def keyword_values_from_row(row: dict) -> list[str]:
     return out
 
 
+# How exiftool is started: as any program, except inside `exiftool_apart`.
+_EXIFTOOL_START: dict = {}
+
+
+@contextlib.contextmanager
+def exiftool_apart() -> Iterator[None]:
+    """While this lasts, Ctrl+C reaches fha and not the exiftool it started.
+
+    A terminal sends Ctrl+C to every program running in it, so a run that means
+    to finish the photo in hand and then stop had exiftool stopped in the
+    middle of that photo. Here exiftool is a process group of its own. On
+    Windows that is not enough, because exiftool turns Ctrl+C on again for
+    itself, so there it gets a console of its own, which has no window.
+    """
+    _EXIFTOOL_START.update({'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt'
+                           else {'process_group': 0})
+    try:
+        yield
+    finally:
+        _EXIFTOOL_START.clear()
+
+
 def _run_exiftool(args: list[str], path: str | Path, *, command: str) -> subprocess.CompletedProcess:
     """Run exiftool on one file; raises `ExiftoolUnavailableError` when it is not installed.
 
@@ -8377,7 +8399,7 @@ def _run_exiftool(args: list[str], path: str | Path, *, command: str) -> subproc
         name = _argfile_line(str(path)) + '\n'
     try:
         return subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', input=name)
+                              errors='replace', input=name, **_EXIFTOOL_START)
     except FileNotFoundError as e:
         raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
 

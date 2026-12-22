@@ -1190,7 +1190,7 @@ Two or more names, or one name with `*` or `?` in it. One name is filed as above
 
 `--type`, `--date`, `--people`, `--dest`, `--physical-location` and `--variants` apply to every item; an item one does not fit is left out with the reason (`--variants` is passed over for documents). `--title`, `--slug` and `--more` are refused. No item asks who keeps the original.
 
-**When something goes wrong.** An item that fails is undone and stays where it was, and the rest go on. The run stops early only when an item could not be put back, and names it. Ctrl+C finishes the item in hand, then stops; at the preview or the question it files nothing. What was filed stays filed and is in the index.
+**When something goes wrong.** An item that fails is undone and stays where it was, and the rest go on. The run stops early only when an item could not be put back, and names it. Ctrl+C finishes the item in hand, then stops; at the preview or the question it files nothing. A terminal sends Ctrl+C to every program running in it, so exiftool is started apart from it meanwhile (`_lib.exiftool_apart`): a process group of its own, and on Windows, where exiftool turns Ctrl+C on again for itself, a console of its own with no window. What was filed stays filed and is in the index.
 
 Exit: 0 all filed, or he said no; 1 something was left out, had changed or was not reached; 2 or 3 an item failed, or nothing could be filed.
 

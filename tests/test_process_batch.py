@@ -15,12 +15,14 @@ import sqlite3
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
+import _lib
 import process
 from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, link_field_refs, picture_fingerprint
 from tests.test_loose_files import _png
@@ -614,6 +616,23 @@ class PartWay(BatchBase):
         self.assertTrue((self.archive / names[2]).is_file())
         self.assertIs(signal.getsignal(signal.SIGINT), before)
 
+    def test_ctrl_c_does_not_reach_the_exiftool_that_is_writing(self):
+        """A terminal sends Ctrl+C to every program running in it, and exiftool
+        stopped in the middle of the photo in hand."""
+        starts = []
+
+        def run(_cmd, **kwargs):
+            starts.append({k: v for k, v in kwargs.items() if k in ('creationflags', 'process_group')})
+            return SimpleNamespace(returncode=0, stdout='    1 image files updated', stderr='')
+        for n in (1, 2, 3):
+            self.file(f'inbox/{n}/farm{n}.png', _png(n))
+        with mock.patch.object(process, '_run_exiftool_embed_source', REAL_EMBED), \
+                mock.patch.object(_lib.subprocess, 'run', run):
+            self.run_cli('inbox/1/farm1.png', 'inbox/2/farm2.png')
+            self.run_cli('inbox/3/farm3.png')           # one file is stopped at once, as always
+        apart = {'creationflags': 0x08000000} if os.name == 'nt' else {'process_group': 0}
+        self.assertEqual(starts, [apart, apart, {}])
+
     def test_ctrl_c_at_the_preview_or_the_question_files_nothing(self):
         names = self.three_letters()
         before = self.tree()
@@ -668,6 +687,7 @@ class OneLook(BatchBase):
 
 
 REAL_READER = process._run_exiftool_read_keywords
+REAL_EMBED = process._run_exiftool_embed_source
 
 
 if __name__ == '__main__':
