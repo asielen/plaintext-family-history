@@ -112,7 +112,9 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    process_batch             - many files: one preview, one yes, filed in turn
 #    _BatchRun / _RUN          - what a batch reads once and each item uses
 #    _batch_items              - names and patterns -> items (backs, notes, folders folded in)
-#    _preview_and_ask / _read_ahead / _the_same_as - the preview, its reads, doubles
+#    _preview_and_ask / _read_ahead - the preview, and what it reads first
+#    _look_for_copies / _why_a_double - what he has already, and what to do about it
+#    _command_to_file          - the command a preview ends with (`--yes --expect N`)
 #    _run_batch_item           - one item through `_run_process`, its printing held back
 #    _file_batch / _left_half_done / _finish_the_item_first - filing, failure, Ctrl+C
 #
@@ -4294,7 +4296,8 @@ def process_bundle(
             file_suffix = Path(filing_name).suffix
             new_name = f'{base}{suffix}_{sid}{file_suffix}'
             n = 2
-            while new_name.lower() in taken or (attach is not None and (doc_dir / new_name).exists()):
+            while new_name.lower() in taken or (attach is not None and (
+                    (doc_dir / new_name).exists() or (dry_run and _taken_in_batch(doc_dir / new_name)))):
                 new_name = f'{base}-{n}{suffix}_{sid}{file_suffix}'
                 n += 1
             dest = doc_dir / new_name
@@ -4349,7 +4352,7 @@ def process_bundle(
     if report is not None:
         joined = parse_frontmatter_strict(attach['old_text']) or {} if attach is not None else {}
         report.update(source_id=sid, title=joined.get('title') or final_title, type=source_type,
-                      record=record_path, joins=attach is not None,
+                      record=record_path, joins=attach is not None, first_move=first_move,
                       files=[(item['src'].name, item['dest']) for item in plan])
 
     text = _attached_record_text(
@@ -7326,6 +7329,7 @@ class _BatchRun:
         self.keywords: dict[str, tuple[int, int, list[str]]] = {}
         self.no_exiftool: str | None = None
         self.parked: list[Path] = []        # where the item in hand keeps its originals
+        self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
 
     def remember(self, path: Path, values: list[str]) -> None:
         with contextlib.suppress(OSError):
@@ -7352,6 +7356,12 @@ def _same_file_now_at(old: Path, new: Path) -> None:
     so a batch need not start exiftool to read it again."""
     if _RUN is not None and (held := _RUN.keywords.get(os.path.normcase(old))) is not None:
         _RUN.keywords[os.path.normcase(new)] = held
+
+
+def _taken_in_batch(dest: Path) -> bool:
+    """Whether an item shown before this one takes that name: when this one's
+    turn comes the file is there, so the preview has to count it now."""
+    return _RUN is not None and os.path.normcase(dest) in _RUN.claimed
 
 
 def _people_names(archive_root: Path, people: list[str] | None) -> dict[str, str]:
@@ -7686,6 +7696,8 @@ def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
         print(f'       a new source: {report["title"]} ({report["type"]})')
     for dest in item.moves_to:
         print(f'       goes to {_rel(dest, archive_root)}')
+    if report.get('first_move'):
+        print(f'       {_rel(report["first_move"]["src"], archive_root)} moves into that folder too')
     if not report['files']:
         print('       no file to move: its notes become the record')
     elif not item.moves_to:
@@ -7822,7 +7834,7 @@ def _preview_and_ask(
         _read_ahead(items, held)
         held.wait_for(p for item in items for p in item.files)
         going: dict[Path, str] = {}         # a file being filed -> the item it is in
-        claimed: dict[str, _BatchItem] = {}     # a place a file goes to -> the item that takes it
+        claimed = _RUN.claimed
         for item in items:
             said = _look_for_copies(item, held)
             held.turn_over(item.files)
@@ -7847,6 +7859,9 @@ def _preview_and_ask(
                     item, claimed[taken], places[taken], archive_root, fha_config)))
                 continue
             claimed.update(dict.fromkeys(places, item))
+            if (first := item.report.get('first_move')) and claimed.setdefault(
+                    os.path.normcase(first['dest']), item) is not item:
+                item.report['first_move'] = None        # another folder joins that source, and moves it
             going.update(dict.fromkeys(item.files, item.shown))
             held.taken += [(p.stat().st_size, p) for p in item.files]
             notes += said + [f'{item.shown}: {path.name} is {_same_as_words(path, copy, going, archive_root)}.'
@@ -7937,9 +7952,9 @@ def _same_name_in_batch(item: _BatchItem, first: _BatchItem, place: Path,
     photos = resolve_path(_PHOTO_DIR, fha_config, archive_root)
     inbox = resolve_path('inbox', fha_config, archive_root)
     why = f'{first.shown} is in this batch too and would take the same place, {_rel(place, archive_root)}. '
-    if _is_under(place, photos) and not _is_under(place, inbox) and not item.folder:
-        return why + ('File this one into another folder of your photo library: '
-                      f'`fha process "{item.shown}" --type photo --dest '
+    if _is_under(place, photos) and not _is_under(place, inbox):
+        return why + (f'File {"its photos" if item.folder else "this one"} into another folder of your photo '
+                      f'library: `fha process "{item.shown}" {"" if item.folder else "--type photo "}--dest '
                       f'{_dest_example(item.path, inbox, fha_config)}`')
     return why + 'Give this one another name in the inbox, then file it'
 

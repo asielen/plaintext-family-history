@@ -517,6 +517,72 @@ class FiledWhereTheyAre(BatchBase):
         self.assertTrue((self.archive / 'inbox/farm.png').is_file())
 
 
+class FoldersThatJoinOneSource(BatchBase):
+    """He captured the next two film images of a deed he has, and said of both
+    that they belong with it (`attach_to:`)."""
+
+    def film(self, number, joins='', title='Deeds, 1785-1851'):
+        folder = f'inbox/image-{number}'
+        self.file(f'{folder}/notes.md', (
+            f'---\ntitle: {title}\n{f"attach_to: {joins}" if joins else ""}\nsource_type: land-record\n---\n'
+            f'What image {number} says.\n').encode())
+        self.file(f'{folder}/record.jpg', b'image %d' % number)
+        self.file(f'{folder}/record-data.json', b'{"image": {"dgs": "8000011", "imageNumber": %d}}' % number)
+
+    def filed(self):
+        self.film(11, title='Farm deed')
+        self.assertEqual(self.run_cli('inbox/image-11')[0], EXIT_CLEAN)
+        return self.record()['meta']['id']
+
+    def listed(self):
+        """The bytes of each file the one source lists."""
+        self.assertEqual(len(self.records()), 1)
+        names = [f['file'] for f in self.record()['meta']['files']]
+        self.assertEqual(len(set(names)), len(names))
+        return sorted((self.archive / name).read_bytes() for name in names if name.endswith('.jpg'))
+
+    def test_two_captures_with_one_title_both_go_in(self):
+        sid = self.filed()
+        for number in (12, 13):
+            self.film(number, sid)
+        rc, out, err = self.run_cli('inbox/*')
+        self.assertEqual((rc, self.listed()), (EXIT_CLEAN, [b'image 11', b'image 12', b'image 13']), out + err)
+        text = self.records()[0].read_text(encoding='utf-8')
+        for number in (11, 12, 13):
+            self.assertIn(f'What image {number} says.', text)
+        preview, filing = out.split('1 of 2')
+        for f in self.record()['meta']['files']:
+            if '1785' in f['file']:
+                self.assertEqual((preview.count(f'goes to {f["file"]}\n'), filing.count(f['file'])), (1, 1), f)
+
+    def test_the_file_it_has_already_moves_in_beside_them_and_is_said_once(self):
+        sid = self.filed()
+        record = self.records()[0]
+        [data] = [f['file'] for f in self.record()['meta']['files'] if f['file'].endswith('.json')]
+        flat = f'documents/land-record/{Path(data).name}'
+        (self.archive / data).rename(self.archive / flat)
+        head, rest = record.read_text(encoding='utf-8').split('files:\n')
+        record.write_text(f'{head}files:\n  - file: {flat}\n    is_primary: true\n---\n'
+                          + rest.split('---\n', 1)[1], encoding='utf-8')
+        for number in (12, 13):
+            self.film(number, sid)
+        rc, out, err = self.run_cli('inbox/*')
+        self.assertEqual((rc, self.listed()), (EXIT_CLEAN, [b'image 12', b'image 13']), out + err)
+        self.assertEqual([f['file'] for f in self.record()['meta']['files']][0], data)
+        self.assertEqual(out.count(f'{flat} moves'), 1, out)
+
+    def test_two_capture_folders_with_one_photo_name(self):
+        for number in (1, 2):
+            self.file(f'inbox/reunion {number}/notes.md', b'---\ntitle: The reunion\n---\nMine.\n')
+            self.file(f'inbox/reunion {number}/table.png', _png(number))
+        rc, out, _err = self.run_cli('inbox/*')
+        self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1))
+        self.assertIn('File its photos into another folder of your photo library: '
+                      '`fha process "inbox/reunion 2" --dest 1880s`', out)
+        self.assertEqual(self.run_cli('inbox/reunion 2', '--dest', '1880s')[0], EXIT_CLEAN)
+        self.assertEqual((self.archive / 'photos/1880s/table.png').read_bytes(), _png(2))
+
+
 class PartWay(BatchBase):
     def test_one_failure_in_the_middle_stays_where_it_was_and_the_rest_go_in(self):
         for n in (1, 2, 3):
