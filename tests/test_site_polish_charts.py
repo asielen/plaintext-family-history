@@ -12,8 +12,8 @@ What a relative gets:
 - A tag page lists people the way the People page does, with plain years.
 - The Descendants chart shows a child's other parent even when no marriage
   is recorded, drawn without "m.".
-- Chart names are never smaller than about 12px: a big chart opens at a
-  readable size and pans; Fit still shows it whole. On a phone the fan opens
+- Chart names open at 14px or more: a big chart opens at a readable size
+  and is dragged; Fit still shows it whole. On a phone the fan opens
   at 4 generations.
 - Chart years read "1849 to 1904" and "born about 1840", the related page
   says "4th great-grandson", and a saved chart carries its title.
@@ -492,17 +492,8 @@ class ChartScriptTests(unittest.TestCase):
         self.assertEqual(rows, [['person', 'a', 'r'], ['person', 'k1', ''],
                                 ['wed', 'w', 'abt. 1872'], ['person', 'k2', '']])
 
-    def test_a_chart_opens_with_names_at_least_12px(self):
-        got = node(CHARTS_JS, """out([M.MIN_NAME_PX, M.zoomScale(2000, 1000, 12, 0),
-            M.zoomScale(500, 1000, 12, 0), M.zoomScale(2000, 1000, 12, 'fit'), M.zoomScale(2000, 1000, 12, 0.7)]);""")
-        self.assertEqual(got[0], 12)
-        self.assertEqual(got[1], 1, 'a wide chart opens at full size and pans')
-        self.assertEqual(got[2], 1.4)
-        self.assertEqual(got[3], 0.5, 'Fit still shows it whole')
-        self.assertEqual(got[4], 0.7, 'a chosen zoom stands')
-
     def test_a_phone_fan_opens_at_four_generations(self):
-        # And a phone pedigree at three, so its names open at 12px with
+        # And a phone pedigree at three, so its names open whole with
         # little to pan; a wide screen keeps the site's own number.
         got = node(CHARTS_JS, "out([M.fanGen('fan', 6, true), M.fanGen('fan', 6, false),"
                               " M.fanGen('pedigree', 6, true), M.fanGen('fan', 3, true),"
@@ -526,7 +517,7 @@ class ChartsInChromeTests(_Site):
         });
     '''
 
-    def test_names_open_at_12px_and_fit_shows_the_whole_chart(self):
+    def test_names_open_at_14px_and_fit_shows_the_whole_chart(self):
         for kind in ('pedigree', 'fan'):
             with self.subTest(kind=kind):
                 got = measure(self.out, f'charts.html#start={BRADFORD}&type={kind}&gen=6', self.NAME_PX + '''
@@ -535,7 +526,7 @@ class ChartsInChromeTests(_Site):
                     var room = d.querySelector('[data-chart-body]').clientWidth;
                     return {opened: opened, fit: d.querySelector('[data-chart-body] svg').getBoundingClientRect().width, room: room};
                 ''', width=1440)
-                self.assertGreaterEqual(got['opened'], 11.9)
+                self.assertGreaterEqual(got['opened'], 13.9)
                 self.assertLessEqual(got['fit'], got['room'] + 1)
 
     def test_a_phone_fan_opens_at_four_generations(self):
@@ -543,36 +534,21 @@ class ChartsInChromeTests(_Site):
             return {gen: d.querySelector('[data-chart-gen]').value, least: least};
         ''', width=390)
         self.assertEqual(got['gen'], '4')
-        self.assertGreaterEqual(got['least'], 11.9)
+        self.assertGreaterEqual(got['least'], 13.9)
 
-    def test_a_phone_sees_the_chart_first_and_opens_print_settings_on_demand(self):
+    def test_a_phone_sees_the_chart_first(self):
         got = measure(self.out, f'charts.html#start={BRADFORD}&type=pedigree', self.NAME_PX + '''
-            var tools = d.querySelector('[data-chart-print-tools]');
-            var toggle = d.querySelector('[data-chart-print-toggle]');
-            var before = {shown: tools.offsetParent !== null, expanded: toggle.getAttribute('aria-expanded'),
-                          toggle: toggle.offsetParent !== null};
-            var top = svg.getBoundingClientRect().top + w.scrollY;
-            toggle.click();
-            return {gen: d.querySelector('[data-chart-gen]').value, least: least, top: top, before: before,
-                    after: {shown: tools.offsetParent !== null, expanded: toggle.getAttribute('aria-expanded')},
-                    scrolls: d.querySelector('[data-chart-body]').scrollWidth > d.querySelector('[data-chart-body]').clientWidth,
-                    shadow: w.getComputedStyle(d.querySelector('[data-chart-body]')).backgroundImage};
+            var body = d.querySelector('[data-chart-body]');
+            return {gen: d.querySelector('[data-chart-gen]').value, least: least, top: svg.getBoundingClientRect().top + w.scrollY,
+                    scrolls: body.scrollWidth > body.clientWidth, shadow: w.getComputedStyle(body).backgroundImage};
         ''', width=390)
         self.assertEqual(got['gen'], '3')
-        self.assertGreaterEqual(got['least'], 11.9)
-        # Folded and closed until asked for, a real button that says so.
-        self.assertEqual(got['before'], {'shown': False, 'expanded': 'false', 'toggle': True})
-        self.assertEqual(got['after'], {'shown': True, 'expanded': 'true'})
+        self.assertGreaterEqual(got['least'], 13.9)
         # The chart starts on a phone's first screen (844px tall).
-        self.assertLess(got['top'], 800)
-        # Wider than the phone, it scrolls sideways with a shadow at the edge.
+        self.assertLess(got['top'], 600)
+        # Wider than the phone, it is dragged sideways, a shadow at the edge.
         self.assertTrue(got['scrolls'])
         self.assertIn('linear-gradient', got['shadow'])
-        wide = measure(self.out, f'charts.html#start={BRADFORD}&type=pedigree', '''
-            return {tools: d.querySelector('[data-chart-print-tools]').offsetParent !== null,
-                    toggle: d.querySelector('[data-chart-print-toggle]').offsetParent !== null};
-        ''', width=1050)
-        self.assertEqual(wide, {'tools': True, 'toggle': False})
 
     def test_a_narrow_saved_chart_holds_its_whole_caption(self):
         # A man with no wife, children or parents on file: each chart of him
@@ -823,9 +799,8 @@ class FinalAuditChartsInChromeTests(_Site):
     def test_a_saved_picture_carries_no_selection(self):
         got = measure(self.out, f'charts.html#start={THOMAS}&type=pedigree', """
             var svg = d.querySelector('[data-chart-body] svg');
-            var nodes = svg.querySelectorAll('[data-id]');
-            var box = nodes[nodes.length - 1];
-            box.dispatchEvent(new w.MouseEvent('click', {bubbles: true}));
+            var box = svg.querySelector('.chart-root');
+            box.dispatchEvent(new w.MouseEvent('click', {bubbles: true, cancelable: true, detail: 1}));
             var picked = svg.querySelectorAll('.chart-selected').length;
             var saved = w.FhaSaveChart.svgFor(svg.getAttribute('data-fha-chart'), ['A chart']);
             return {picked: picked, saved: saved.indexOf('chart-selected') >= 0,

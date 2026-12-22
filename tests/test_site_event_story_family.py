@@ -282,18 +282,16 @@ class ChartsControlsTests(unittest.TestCase):
             self.assertRegex(switch, rf'<button type="button" data-chart-type="{kind}"[^>]*>\s*<svg[^>]*icon-{icon}')
 
     def test_options_are_pressed_pills_not_check_boxes(self):
-        tools = _read('charts.html').split('data-chart-tools', 1)[1].split('data-chart-selection', 1)[0]
+        tools = _read('charts.html').split('data-chart-tools', 1)[1].split('data-chart-sheet', 1)[0]
         self.assertNotIn('type="checkbox"', tools)
         for key in ('dates', 'shade', 'walls'):
             self.assertRegex(tools, rf'<button type="button" class="pill" data-chart-opt="{key}" aria-pressed="(?:true|false)"')
 
-    def test_preview_print_zoom_and_fit_are_buttons(self):
+    def test_preview_print_and_save_are_buttons(self):
         page = _read('charts.html')
         self.assertRegex(page, r'<button type="button" class="pill" data-chart-opt="preview"[^>]*>[^<]*(?:<svg.*?</svg>)?[^<]*Preview the page')
-        self.assertIn('data-chart-zoom="in"', page)
-        self.assertIn('data-chart-zoom="out"', page)
-        self.assertIn('data-chart-zoom="fit"', page)
-        self.assertIn('data-chart-do="print"', page)
+        for what in ('print', 'pdf', 'png', 'svg'):
+            self.assertIn(f'<button type="button" class="ctl" data-chart-do="{what}"', page)
         self.assertRegex(page, r'class="ctl ctl-select"[^>]*>.*?data-chart-paper', )
 
     def test_orientation_is_a_switch_drawn_as_two_page_shapes(self):

@@ -8826,15 +8826,6 @@ class HomePedigreeTests(_Base):
         self.assertIn('ped-axis-label', home)
         self.assertIn("Hub Person&#39;s family, tracing back through the generations", home)
 
-    def test_wrap_static_enhancement_script_included(self):
-        self._seed_person('p-aaaaaaaaaa', 'Hub Person')
-        self._seed_home()
-        self._run(linked=True)
-        home = self._read('charts.html')
-        self.assertIn('vendor/fha-tree.js', home)
-        self.assertIn('FhaTree.wrapStatic', home)
-        self.assertIn('id="fha-pedigree"', home)
-
     def test_redaction_safe_hub_falls_back_to_closest_eligible_ancestor(self):
         # The configured hub is living; standalone must not open on a card
         # naming them - it substitutes the closest non-living ancestor on
@@ -14251,7 +14242,7 @@ class VendoredLibraryTests(_Base):
     LICENCES = VENDOR / 'licenses'
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
-    OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-popup.js',
+    OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-frame.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-popup.js',
                 'fha-records.js', 'fha-save-chart.js', 'fha-relate.js', 'fha-results.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
                 'fha-tree.js', 'fha-viewer.js', 'tree-adapter.js'}
 

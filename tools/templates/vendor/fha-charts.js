@@ -2,9 +2,10 @@
  *
  * A relative chooses a chart (Fan, Pedigree or Descendants), the person it
  * starts from and how many generations it shows, and prints it for a
- * reunion or saves it as a picture. Clicking anyone in a chart selects them:
- * a line above the chart gives their name and years, a link to their page,
- * and "Start the chart from here".
+ * reunion or saves it as a picture. The chart sits in the site's one tree
+ * frame (vendor/fha-frame.js), to drag and zoom like a map. Clicking anyone
+ * opens a small card beside their box: their name and years, a button to
+ * their page and "Start here".
  *
  * Every chart is drawn here from data/chart-data.js (window.FHA_CHART),
  * written by fha site: everyone a chart may draw, with their parents and
@@ -63,7 +64,7 @@
       gen: chosen ? gen : fanGen(type, data.generations || 4, narrow),
       // "Hide living people" (owner's preview only) starts off.
       dates: true, hide: false, shade: true, walls: true,
-      preview: false, zoom: 0, paper: 'letter', orient: 'landscape', tiles: 1, sel: null
+      preview: false, paper: 'letter', orient: 'landscape', tiles: 1
     };
   }
 
@@ -193,18 +194,22 @@
     var sex = !priv && state.sexes ? (data.people[key] || {}).s : '';
     if (sex === 'm' || sex === 'f') { cls += ' chart-sex-' + sex; marks.sex = true; }
     var label = priv ? 'Private' : data.people[key].n + (data.people[key].y ? ', ' + wordYears(data.people[key].y) : '');
-    return 'class="' + cls + '" data-id="' + esc(key) + '" tabindex="0" role="button" aria-label="' + esc(label) + '"';
+    return 'class="' + cls + '" data-id="' + esc(key) + '" tabindex="0" role="button" aria-haspopup="dialog" aria-label="' + esc(label) + '"';
   }
 
-  /* A person's box as an opening and closing tag. On the Charts page it is
-   * a group a click or Enter selects; on a person page (state.links, the
-   * path from that page to the site's top) it is a link to the person's
-   * own page, and a box with no page is a plain group no key reaches. */
+  /* A person's box as an opening and closing tag. On the Charts page a click
+   * or Enter opens the person's card; the box is still a link, so a middle
+   * click or Ctrl and a click opens their page in a new tab as any link
+   * does. On a person page (state.links, the path from that page to the
+   * site's top) it is a plain link to the person's own page, and a box with
+   * no page is a plain group no key reaches. */
   function nodeTags(data, key, state, extra, marks, flags) {
     var attrs = nodeAttrs(data, key, state, extra, marks, flags);
-    if (state.links == null) return ['<g ' + attrs + '>', '</g>'];
     var p = data.people[key];
-    attrs = attrs.replace(' tabindex="0" role="button"', '');
+    if (state.links == null) {
+      return p && p.u && !isPrivate(data, key, state) ? ['<a href="' + esc(p.u) + '" ' + attrs + '>', '</a>'] : ['<g ' + attrs + '>', '</g>'];
+    }
+    attrs = attrs.replace(' tabindex="0" role="button" aria-haspopup="dialog"', '');
     // The person whose page it is: their own box, no link to where the
     // reader already is.
     if (key === state.root) return ['<g ' + attrs + ' aria-current="page">', '</g>'];
@@ -262,11 +267,6 @@
   function yearsOf(data, key, state) {
     return state.dates && !isPrivate(data, key, state) ? wordYears(data.people[key].y || '') : '';
   }
-
-  /* A chart of plain pictures is one image to a screen reader; a person
-   * page's chart holds links to people's pages, so it is a group whose
-   * links the reader can reach. */
-  function svgRole(state) { return state.links != null ? 'group' : 'img'; }
 
   /* A chart's years in words, as the person page says them, in every box,
    * the line above the chart and the related page: "1876 to 1914", "born
@@ -371,7 +371,7 @@
     var full = span > Math.PI * 1.01;
     // The hub: the start person's name, on as few lines as keep the hub
     // small, and their years under it.
-    var HUB = 13, HUB_YEARS = 10;
+    var HUB = 13, HUB_YEARS = 10.5;
     var rootName = nameOf(data, state.root, state);
     var rootYears = yearsOf(data, state.root, state);
     function hubLayout(lines) {
@@ -492,7 +492,6 @@
         var lines = cellName(nameOf(data, key, state), size, most, roomFor);
         var yrs = hasYears ? fanYears(data, key, state, Math.floor(yearsRoom(lines.length) / (ysz * 0.56)), marks) : '';
         var st2 = stackLines(sizesFor(lines.length, !!yrs));
-        var cls = '';
         var body = lines.map(function (line, k) {
           return '<tspan x="0" y="' + st2.base[k].toFixed(1) + '">' + esc(line) + '</tspan>';
         }).join('');
@@ -500,9 +499,9 @@
           body += '<tspan class="chart-years" x="0" y="' + st2.base[lines.length].toFixed(1) + '" font-size="' + ysz + '">' +
             esc(yrs) + '</tspan>';
         }
-        out.push('<g ' + nodeAttrs(data, key, state, cls, marks, { weak: s.weak[n], guess: s.guess[n] }) +
-          '><path d="' + d + '"/><text transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) +
-          ') rotate(' + rot.toFixed(1) + ')" text-anchor="middle" font-size="' + size + '">' + body + '</text></g>');
+        var tags = nodeTags(data, key, state, '', marks, { weak: s.weak[n], guess: s.guess[n] });
+        out.push(tags[0] + '<path d="' + d + '"/><text transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) +
+          ') rotate(' + rot.toFixed(1) + ')" text-anchor="middle" font-size="' + size + '">' + body + '</text>' + tags[1]);
       }
     }
     // The sizes of a cell's lines: k name lines, and the years when shown.
@@ -521,10 +520,11 @@
         '" text-anchor="middle" font-size="' + hubSet.sizes[k] + '"' + (isName ? ' font-weight="700"' : '') + '>' +
         esc(t) + '</text>';
     }).join('');
-    out.push('<g ' + nodeAttrs(data, state.root, state, 'chart-hub', marks) + '>' + hub + hubText + '</g>');
+    var hubTags = nodeTags(data, state.root, state, 'chart-hub', marks);
+    out.push(hubTags[0] + hub + hubText + hubTags[1]);
     return '<svg class="family-chart chart-fan' + (state.sexes ? ' chart-sexes' : '') + '" data-name-size="' +
       smallest + '" viewBox="0 0 ' +
-      W.toFixed(0) + ' ' + H.toFixed(0) + '" role="img" aria-label="Fan chart of the ancestors of ' +
+      W.toFixed(0) + ' ' + H.toFixed(0) + '" role="group" aria-label="Fan chart of the ancestors of ' +
       esc(nameOf(data, state.root, state)) + '">' + out.join('') + '</svg>';
   }
 
@@ -532,7 +532,7 @@
    * sheet takes (boxes closer together, narrower columns, the years a size
    * larger), so five generations print on one sheet with names at 8 points
    * or more. `pitch` is the room each box of the last column takes. */
-  var PED = { bw: 180, bh: 40, cw: 212, pitch: 48, years: 10, chars: 26 };
+  var PED = { bw: 180, bh: 40, cw: 212, pitch: 48, years: 10.5, chars: 26 };
   var PED_PAPER = { bw: 168, bh: 30, cw: 180, pitch: 33, years: 11, chars: 23 };
 
   /* The pedigree: the start person on the left and each generation of
@@ -623,7 +623,7 @@
       }
     }
     return '<svg class="family-chart chart-pedigree' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 0 ' +
-      W + ' ' + +H.toFixed(1) + '" role="' + svgRole(state) + '" aria-label="Pedigree chart of ' +
+      W + ' ' + +H.toFixed(1) + '" role="group" aria-label="Pedigree chart of ' +
       esc(nameOf(data, state.root, state)) + (opts.half ? (opts.half === 1 ? ': the father’s side' : ': the mother’s side') : '') + '">' +
       out.join('') + '</svg>';
   }
@@ -793,7 +793,7 @@
         '<text x="' + (x + 10) + '" y="' + (y + (yrs ? 15 : 22)) + '" font-size="12"' +
         (/chart-root/.test(extra) ? ' font-weight="700"' : '') + '>' +
         esc(fit(nameOf(data, key, state), chars - note.length) + note) + '</text>' +
-        (yrs ? '<text class="chart-years" x="' + (x + 10) + '" y="' + (y + 29) + '" font-size="10">' + esc(yrs) + '</text>' : '') +
+        (yrs ? '<text class="chart-years" x="' + (x + 10) + '" y="' + (y + 29) + '" font-size="10.5">' + esc(yrs) + '</text>' : '') +
         tags[1]);
     }
     function wed(owner, m, x, y) {
@@ -852,7 +852,7 @@
     });
     var H = 20 + rows.length * rh;
     return '<svg class="family-chart chart-descendants' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 0 ' + Math.ceil(W) + ' ' + H +
-      '" role="' + svgRole(state) + '" aria-label="Descendants of ' + esc(nameOf(data, state.root, state)) + '">' + lines.join('') + boxes.join('') + '</svg>';
+      '" role="group" aria-label="Descendants of ' + esc(nameOf(data, state.root, state)) + '">' + lines.join('') + boxes.join('') + '</svg>';
   }
 
   /* The hourglass of a person page: the parents above the person, joined
@@ -1381,19 +1381,16 @@
       out.items.map(function (it) { return it.svg; }).join('') + '</g></svg>';
   }
 
-  /* The scale a chart is drawn at on the screen (TOOLING 12, "Charts
-   * page"): `width` the drawing's own width, `room` the column's, `name`
-   * the size its smallest names are drawn at, `zoom` the reader's choice (a
-   * number, 'fit', or 0 for none). With no choice the chart fills the
-   * column (never more than 1.4 times its size), but never so small that a
-   * name is under MIN_NAME_PX: past that it opens at that size and the
-   * reader pans. 'fit' shows the whole chart in the column, however small. */
-  var MIN_NAME_PX = 12;
-  function zoomScale(width, room, name, zoom) {
-    var fitScale = room && width ? room / width : 1;
-    if (zoom === 'fit') return Math.min(fitScale, 1.4);
-    if (typeof zoom === 'number' && zoom > 0) return zoom;
-    return Math.max(MIN_NAME_PX / (name || 12), Math.min(fitScale, 1.4));
+  /* The scale a chart opens at (TOOLING 12, "Charts page"): `width` the
+   * drawing's own width, `room` the frame's less its buttons, `name` the
+   * size its smallest names are drawn at. It fills the room (never more
+   * than 1.4 times its size), but never so small that a name is under
+   * MIN_NAME_PX: past that it opens at that size and the reader drags it. */
+  var MIN_NAME_PX = 14;
+  // A box chart's names are 12 in the drawing's own units.
+  var BOX_SCALE = MIN_NAME_PX / 12;
+  function openScale(width, room, name) {
+    return Math.max(MIN_NAME_PX / (name || 12), Math.min(room && width ? room / width : 1, 1.4));
   }
 
   /* The state a chart is drawn in, on the screen and on paper. */
@@ -1541,21 +1538,64 @@
     return lines;
   }
 
-  /* The line above the chart for the selected person. */
-  function selectionHtml(data, key, state) {
+  /* "grandmother", "great-grandson", "3rd great-grandfather": the word for
+   * somebody `up` generations above (or, below 0, under) a person. */
+  function lineWord(up, sex) {
+    var n = Math.abs(up), at = sex === 'm' ? 0 : sex === 'f' ? 1 : 2;
+    var word = (up > 0 ? ['father', 'mother', 'parent'] : ['son', 'daughter', 'child'])[at];
+    if (n === 1) return word;
+    var greats = n - 2;
+    var lead = greats > 2 ? greats + (greats === 3 ? 'rd' : 'th') + ' great-' : ['', 'great-', 'great-great-'][greats];
+    return lead + 'grand' + word;
+  }
+
+  /* Who a person on the chart is to the one it starts from ("Ira Hartley's
+   * grandmother"), or who they married; '' for the start person, and
+   * wherever the line between them is not all birth ties on good proof: the
+   * card says nothing the chart itself hedges. */
+  function relationWords(data, state, key) {
+    var root = state.root;
+    if (key === root || isPrivate(data, key, state) || isPrivate(data, root, state)) return '';
+    var sex = data.people[key].s;
+    function of(who, word) { return nameOf(data, who, state) + '’s ' + word; }
+    if (state.type !== 'descendants') {
+      var s = slots(data, root, state.gen);
+      for (var n = 2; n < s.ids.length; n++) {
+        if (s.ids[n] === key && !s.weak[n] && !s.guess[n]) return of(root, lineWord(Math.floor(Math.log(n) / Math.LN2 + 1e-9), sex));
+      }
+      return '';
+    }
+    var rows = descendantRows(data, state), i;
+    function sure(row) { return !row.nature && !row.mark && (row.from < 0 || sure(rows[row.from])); }
+    for (i = 0; i < rows.length; i++) {
+      if (rows[i].kind === 'person' && rows[i].key === key && sure(rows[i])) return of(root, lineWord(-rows[i].depth, sex));
+    }
+    for (i = 0; i < rows.length; i++) {
+      var m = rows[i].kind === 'wed' ? rows[i] : rows[i].beside, owner = rows[i].kind === 'wed' ? rows[i].owner : rows[i].key;
+      if (m && m.key === key && !m.unwed && !m.tie && !isPrivate(data, owner, state)) {
+        return of(owner, sex === 'm' ? 'husband' : sex === 'f' ? 'wife' : 'husband or wife');
+      }
+    }
+    return '';
+  }
+
+  /* The card beside a box: who it is, and the two things to do next. */
+  function cardHtml(data, key, state) {
+    var shut = '<button type="button" class="chart-card-close" data-chart-card-close aria-label="Close">×</button>';
     if (isPrivate(data, key, state)) {
-      return '<b>Private</b> <span class="note">A living relative. Nothing more is shown.</span>';
+      return shut + '<p class="chart-card-name">Private</p><p class="chart-card-line">A living relative. Nothing more is shown.</p>';
     }
-    var p = data.people[key];
-    var pron = p.s === 'm' ? 'his' : p.s === 'f' ? 'her' : 'their';
-    var out = '<b>' + esc(p.n) + '</b>' + (p.y ? ' <span class="note">' + esc(wordYears(p.y)) + '</span>' : '');
-    if (key === state.root) out += ' <span class="note">(the chart starts here)</span>';
-    out += p.u ? ' <a href="' + esc(p.u) + '">Open ' + pron + ' page</a>' :
-      ' <span class="note">No page of ' + pron + ' own yet.</span>';
-    if (key !== state.root) {
-      out += ' <button type="button" class="chart-link" data-chart-reroot="' + esc(key) + '">Start the chart from here</button>';
-    }
-    return out;
+    var p = data.people[key], words = relationWords(data, state, key);
+    var about = [p.y ? wordYears(p.y) : '', words].filter(Boolean).map(function (t) {
+      return esc(t.charAt(0).toUpperCase() + t.slice(1)) + '.';
+    }).join(' ');
+    var page = p.s === 'm' ? 'His page' : p.s === 'f' ? 'Her page' : 'Their page';
+    return shut + '<p class="chart-card-name">' + esc(p.n) + '</p>' +
+      (about ? '<p class="chart-card-line">' + about + '</p>' : '') +
+      '<p class="chart-card-do">' +
+      (p.u ? '<a class="ctl" href="' + esc(p.u) + '">' + page + '</a>' : '<span class="note">No page yet.</span>') +
+      (key === state.root ? '<span class="note">The chart starts here.</span>' :
+        '<button type="button" class="ctl" data-chart-reroot="' + esc(key) + '">Start here</button>') + '</p>';
   }
 
   /* Print tiles: the chart's drawing split into `n` pages (2 side by side,
@@ -1621,8 +1661,8 @@
     pedigreeSvg: pedigreeSvg, pedigreePrintPlan: pedigreePrintPlan, paperScale: paperScale, pedigreeFloor: pedigreeFloor,
     descendantRows: descendantRows, descendantsSvg: descendantsSvg,
     hourglassSvg: hourglassSvg, personView: personView, personKey: personKey,
-    printScale: printScale, paperView: paperView, zoomScale: zoomScale, MIN_NAME_PX: MIN_NAME_PX, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE, PRINT_HEIGHT: PRINT_HEIGHT,
-    draw: draw, chartTitle: chartTitle, legend: legend, selectionHtml: selectionHtml, tiles: tiles,
+    printScale: printScale, paperView: paperView, openScale: openScale, MIN_NAME_PX: MIN_NAME_PX, BOX_SCALE: BOX_SCALE, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE, PRINT_HEIGHT: PRINT_HEIGHT,
+    draw: draw, chartTitle: chartTitle, legend: legend, cardHtml: cardHtml, relationWords: relationWords, lineWord: lineWord, tiles: tiles,
     printLines: printLines, tileLines: tileLines,
     slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords,
     // The box parts the relationship page (fha-relate.js) draws with.
@@ -1642,20 +1682,28 @@
     var genChosen = /(^|[#&])gen=/.test(global.location.hash || '');
     var q = function (sel) { return root.querySelector(sel); };
     var holder = q('[data-chart-body]'), sheet = q('[data-chart-sheet]');
-    var bar = q('[data-chart-selection]'), msg = q('[data-chart-msg]');
+    var msg = q('[data-chart-msg]');
     var archive = root.getAttribute('data-archive') || '';
+    var frame = global.FhaFrame.make(holder, {
+      open: function (width, room) {
+        // A list of families reads down the page, so it is never blown up
+        // to fill the width; a pedigree or a fan is.
+        if (state.type === 'descendants') return BOX_SCALE;
+        var svg = holder.querySelector('svg');
+        return openScale(width, room - global.FhaFrame.GUTTER, parseFloat(svg.getAttribute('data-name-size')) || 12);
+      },
+      onchange: function () { placeCard(); }
+    });
 
-    function render() {
+    /* Draw the chart: a new one opens at its opening size on the start
+     * person; with `hold` (a selector) it is the same chart with an option
+     * changed, and the reader keeps their place and zoom. */
+    function render(hold) {
+      closeCard();
       var drawn = draw(data, state);
-      holder.innerHTML = drawn.svg;
-      var svg = holder.querySelector('svg');
-      var title = chartTitle(data, state);
-      if (svg) {
-        svg.setAttribute('data-fha-chart', chartFileName(data, state));
-        // The chart's own size on screen (it scrolls on a phone).
-        var vb = (svg.getAttribute('viewBox') || '').split(/\s+/);
-        if (vb.length === 4) { svg.setAttribute('width', vb[2]); svg.setAttribute('height', vb[3]); }
-      }
+      var svg = state.preview ? frame.forPaper(drawn.svg) :
+        frame.show(drawn.svg, { start: '.chart-root, .chart-hub', cap: state.type !== 'descendants', hold: hold });
+      if (svg) svg.setAttribute('data-fha-chart', chartFileName(data, state));
       var lines = printLines(data, state, drawn.marks, archive, new Date());
       q('[data-chart-title]').textContent = lines[0];
       q('[data-chart-legend]').textContent = lines[1];
@@ -1683,38 +1731,7 @@
       });
       var picker = q('#chart-start');
       if (picker && doc.activeElement !== picker) picker.value = nameOf(data, state.root, state);
-      applyZoom();
       buildTiles(svg, drawn.marks);
-      select(state.sel && data.people[state.sel] ? state.sel : state.root);
-    }
-
-    function currentScale() {
-      var svg = holder.querySelector('svg');
-      var vb = svg ? (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number) : [];
-      return vb.length === 4 && vb[2] ? svg.getBoundingClientRect().width / vb[2] : 1;
-    }
-
-    function applyZoom() {
-      var svg = holder.querySelector('svg');
-      if (!svg) return;
-      svg.style.width = ''; svg.style.maxWidth = ''; svg.style.minWidth = '';
-      var vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
-      if (state.preview || vb.length !== 4) return;
-      fitted = holder.clientWidth;
-      var scale = zoomScale(vb[2], holder.clientWidth, parseFloat(svg.getAttribute('data-name-size')) || 12, state.zoom);
-      svg.style.width = Math.round(vb[2] * scale) + 'px';
-      svg.style.maxWidth = 'none';
-      svg.style.minWidth = '0';
-      // Fit drawn so tall that a scroll bar now takes some of the width:
-      // fit again to what is left.
-      if (state.zoom === 'fit' && holder.scrollWidth > holder.clientWidth) {
-        scale = zoomScale(vb[2], holder.clientWidth, 12, 'fit');
-        svg.style.width = Math.floor(vb[2] * scale) + 'px';
-      }
-      // A fan wider than the screen opens on its middle, the start person.
-      if (svg.classList.contains('chart-fan') && holder.scrollWidth > holder.clientWidth) {
-        holder.scrollLeft = (holder.scrollWidth - holder.clientWidth) / 2;
-      }
     }
 
     function buildTiles(svg, marks) {
@@ -1743,38 +1760,97 @@
       });
     }
 
-    function select(key) {
-      state.sel = key;
-      bar.innerHTML = selectionHtml(data, key, state);
-      bar.hidden = false;
-      Array.prototype.forEach.call(holder.querySelectorAll('.chart-node'), function (n) {
-        n.classList.toggle('chart-selected', n.getAttribute('data-id') === key);
-      });
+    // ---- the card beside a box ----
+    var card = doc.createElement('div'), cardFor = null;
+    card.className = 'chart-card';
+    card.setAttribute('role', 'dialog');
+    card.hidden = true;
+    frame.wrap.appendChild(card);
+
+    /* Under its box, or over it when the window has no room under it; it
+     * moves with the chart, and goes when its box leaves the frame. */
+    function placeCard() {
+      if (!cardFor) return;
+      var b = cardFor.getBoundingClientRect(), f = holder.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
+      if (b.right < f.left || b.left > f.right || b.bottom < f.top || b.top > f.bottom) { closeCard(); return; }
+      var under = b.bottom + 8 + h <= global.innerHeight || b.top - 8 - h < 0;
+      card.style.left = Math.max(8, Math.min(b.left - f.left, f.width - w - 8)) + 'px';
+      card.style.top = ((under ? b.bottom + 8 : b.top - 8 - h) - f.top) + 'px';
     }
+
+    function closeCard(back) {
+      if (!cardFor) return;
+      var box = cardFor;
+      cardFor = null;
+      card.hidden = true;
+      box.classList.remove('chart-selected');
+      if (back) box.focus({ preventScroll: true });
+    }
+
+    function openCard(box, byKey) {
+      var again = cardFor === box;
+      closeCard();
+      if (again && !byKey) return;    // a second click on the box shuts its card
+      var key = box.getAttribute('data-id');
+      card.innerHTML = cardHtml(data, key, state);
+      card.setAttribute('aria-label', nameOf(data, key, state));
+      card.hidden = false;
+      cardFor = box;
+      box.classList.add('chart-selected');
+      placeCard();
+      if (byKey) {
+        var first = card.querySelector('a, .chart-card-do button') || card.querySelector('button');
+        first.focus({ preventScroll: true });
+        card.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
+    }
+
+    // "Escape" and a click anywhere else shut the card and the two menus.
+    doc.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      if (cardFor) { closeCard(true); return; }
+      Array.prototype.forEach.call(root.querySelectorAll('.chart-menu[open]'), function (m) {
+        m.open = false;
+        m.querySelector('summary').focus();
+      });
+    });
+    doc.addEventListener('click', function (ev) {
+      if (cardFor && !card.contains(ev.target) && !cardFor.contains(ev.target)) closeCard();
+      Array.prototype.forEach.call(root.querySelectorAll('.chart-menu[open]'), function (m) {
+        if (!m.contains(ev.target)) m.open = false;
+      });
+    });
 
     function reroot(key) {
       if (!data.people[key] || isPrivate(data, key, state)) return;
       state.root = key;
-      state.sel = null;
       global.location.hash = hashFor(state);
+      // Low in a long chart, the new one starts above the window.
+      if (frame.wrap.getBoundingClientRect().top < 0) frame.wrap.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
 
     function remember() {
       try { global.history.replaceState(null, '', '#' + hashFor(state)); } catch (e) { /* file:// may refuse */ }
     }
 
+    function boxOf(ev) { return ev.target.closest && ev.target.closest('.chart-node'); }
     holder.addEventListener('click', function (ev) {
-      var n = ev.target.closest && ev.target.closest('.chart-node');
-      if (n) select(n.getAttribute('data-id'));
+      var n = boxOf(ev);
+      if (!n || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;    // a new tab, as for any link
+      ev.preventDefault();
+      openCard(n, ev.detail === 0);    // 0: the Enter key, not a press
     });
     holder.addEventListener('keydown', function (ev) {
-      if (ev.key !== 'Enter' && ev.key !== ' ') return;
-      var n = ev.target.closest && ev.target.closest('.chart-node');
-      if (n) { ev.preventDefault(); select(n.getAttribute('data-id')); }
+      var n = boxOf(ev);
+      if (!n || (ev.key !== ' ' && (ev.key !== 'Enter' || n.nodeName.toLowerCase() === 'a'))) return;
+      ev.preventDefault();
+      openCard(n, true);
     });
-    bar.addEventListener('click', function (ev) {
-      var b = ev.target.closest && ev.target.closest('[data-chart-reroot]');
-      if (b) reroot(b.getAttribute('data-chart-reroot'));
+    card.addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-chart-card-close')) closeCard(true);
+      else reroot(b.getAttribute('data-chart-reroot'));
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-type]'), function (b) {
       b.addEventListener('click', function () {
@@ -1784,7 +1860,7 @@
       });
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-orient]'), function (b) {
-      b.addEventListener('click', function () { state.orient = b.getAttribute('data-chart-orient'); render(); });
+      b.addEventListener('click', function () { state.orient = b.getAttribute('data-chart-orient'); render('.chart-root, .chart-hub'); });
     });
     // The options are pills that stay pressed; the page knows them by aria-pressed.
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-opt]'), function (box) {
@@ -1793,38 +1869,17 @@
       box.addEventListener('click', function () {
         state[k] = !state[k];
         box.setAttribute('aria-pressed', String(!!state[k]));
-        render();
-      });
-    });
-    // Zoom: the chart fills the width until the reader asks for more.
-    Array.prototype.forEach.call(root.querySelectorAll('[data-chart-zoom]'), function (b) {
-      b.addEventListener('click', function () {
-        var how = b.getAttribute('data-chart-zoom');
-        // The part of the chart in the middle of the box stays there, and
-        // the button stays under the pointer, for the next press.
-        var svg = holder.querySelector('svg'), box = holder.getBoundingClientRect(), at = b.getBoundingClientRect().top;
-        var was = svg && svg.getBoundingClientRect(), mid = box.left + holder.clientWidth / 2;
-        var part = was && was.width ? (mid - was.left) / was.width : 0.5;
-        if (how === 'fit') state.zoom = 'fit';
-        else {
-          var now = typeof state.zoom === 'number' && state.zoom ? state.zoom : currentScale();
-          state.zoom = Math.max(0.25, Math.min(4, now * (how === 'in' ? 1.25 : 0.8)));
-        }
-        applyZoom();
-        if (!svg) return;
-        var now2 = svg.getBoundingClientRect();
-        holder.scrollLeft += now2.left + part * now2.width - mid;
-        global.scrollBy(0, b.getBoundingClientRect().top - at);
+        render('.chart-root, .chart-hub');
       });
     });
     var gen = q('[data-chart-gen]');
     gen.value = String(state.gen);
     gen.addEventListener('change', function () { state.gen = parseInt(gen.value, 10) || 4; genChosen = true; remember(); render(); });
-    q('[data-chart-paper]').addEventListener('change', function (ev) { state.paper = ev.target.value; render(); });
-    q('[data-chart-tiles]').addEventListener('change', function (ev) { state.tiles = parseInt(ev.target.value, 10) || 1; render(); });
+    q('[data-chart-paper]').addEventListener('change', function (ev) { state.paper = ev.target.value; render('.chart-root, .chart-hub'); });
+    q('[data-chart-tiles]').addEventListener('change', function (ev) { state.tiles = parseInt(ev.target.value, 10) || 1; render('.chart-root, .chart-hub'); });
     global.addEventListener('hashchange', function () {
       var next = initialState(data, global.location.hash, narrow);
-      state.root = next.root; state.type = next.type; state.gen = next.gen; state.sel = null;
+      state.root = next.root; state.type = next.type; state.gen = next.gen;
       gen.value = String(state.gen);
       render();
     });
@@ -1859,21 +1914,7 @@
         }
       });
     }
-    // A narrower window or a turned phone: the chart is fitted to its new
-    // room, keeping the reader's person, generations and zoom, once the
-    // window has settled.
-    var printing = false, fitted = 0, settle = null;
-    function refit() {
-      if (settle) global.clearTimeout(settle);
-      settle = global.setTimeout(function () {
-        settle = null;
-        if (printing || Math.abs(holder.clientWidth - fitted) < 2) return;
-        fitted = holder.clientWidth;
-        applyZoom();
-      }, 150);
-    }
-    global.addEventListener('resize', refit);
-    global.addEventListener('orientationchange', refit);
+    var printing = false;
     // A pedigree is drawn again for the paper: tighter boxes, turned to
     // the other orientation or split over two sheets when that is what
     // keeps its names at 8 points (pedigreePrintPlan).
@@ -1882,7 +1923,8 @@
       printing = true;
       var plan = pedigreePrintPlan(data, state);
       var marks = newMarks(), paperState = shaded(state);
-      holder.innerHTML = pedigreeSvg(data, paperState, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw });
+      closeCard();
+      frame.forPaper(pedigreeSvg(data, paperState, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw }));
       body.setAttribute('data-orient', plan.orient);
       if (plan.halves) {
         var box = q('[data-chart-tiles-print]');
@@ -1899,20 +1941,8 @@
       body.classList.remove('chart-halves');
       render();
     });
-    // "Print settings" (on a phone only): opens and closes the print
-    // controls; aria-expanded tells a screen reader which.
-    var printToggle = q('[data-chart-print-toggle]');
-    if (printToggle) {
-      printToggle.addEventListener('click', function () {
-        var open = printToggle.getAttribute('aria-expanded') !== 'true';
-        printToggle.setAttribute('aria-expanded', String(open));
-        q('[data-chart-print-tools]').classList.toggle('is-open', open);
-      });
-    }
     q('[data-chart-tools]').hidden = false;
-    q('[data-chart-links]').hidden = false;
-    var zoombar = q('[data-chart-zoombar]');
-    if (zoombar) zoombar.hidden = false;
+    Array.prototype.forEach.call(root.querySelectorAll('[data-chart-how]'), function (el) { el.hidden = false; });
     render();
   }
 
@@ -1938,38 +1968,16 @@
     var main = null;     // the marriage a "Show" link put beside the person
     var drawnWidth = 0;
     var printing = false;
+    // Names open at 14px, as on the Charts page; wider than that the tree
+    // is dragged, and it opens on the person.
+    var frame = global.FhaFrame.make(body, { open: function () { return BOX_SCALE; } });
 
-    function centre() {
-      var me = body.querySelector('.chart-root');
-      if (!me || body.scrollWidth <= body.clientWidth) return;
-      var r = me.getBoundingClientRect(), b = body.getBoundingClientRect();
-      body.scrollLeft += r.left - b.left - (body.clientWidth - r.width) / 2;
-    }
-
-    function show(drawn) {
-      body.style.paddingTop = body.style.paddingBottom = '';
-      body.innerHTML = drawn.svg;
-      var svg = body.querySelector('svg');
-      if (svg && !svg.getAttribute('width')) {
-        var vb = (svg.getAttribute('viewBox') || '').split(/\s+/);
-        if (vb.length === 4) { svg.setAttribute('width', vb[2]); svg.setAttribute('height', vb[3]); }
-      }
-      keyLine.textContent = drawn.key;
-      return svg;
-    }
-
-    function render() {
+    function render(hold) {
       drawnWidth = body.clientWidth || 900;
-      show(personView(cfg, view, drawnWidth, step, false, main));
-      // A desktop's sideways scrollbar under a drawing wider than its box
-      // takes its height out of the box's padding, so the box stays the
-      // height the page kept for it.
-      var bar = body.offsetHeight - body.clientHeight;
-      if (bar > 0) {
-        var pad = parseFloat(global.getComputedStyle(body).paddingTop) || 0;
-        body.style.paddingTop = '0px';
-        body.style.paddingBottom = Math.max(0, 2 * pad - bar) + 'px';
-      }
+      // As many children across as fit at that size, the frame's buttons beside them.
+      var drawn = personView(cfg, view, Math.floor((drawnWidth - global.FhaFrame.GUTTER - 2) / BOX_SCALE), step, false, main);
+      frame.show(drawn.svg, { start: '.chart-root', hold: hold });
+      keyLine.textContent = drawn.key;
       Array.prototype.forEach.call(buttons, function (b) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-ptree-view') === view));
       });
@@ -1977,20 +1985,20 @@
         stepBtn.hidden = view !== 'hourglass';
         stepBtn.setAttribute('aria-pressed', String(step));
       }
-      centre();
     }
 
     function forPaper() {
       printing = true;
       var drawn = paperView(cfg, view, step, main);
       if (drawn) {
-        show(drawn);
+        var svg = frame.forPaper(drawn.svg), vb = svg.getAttribute('viewBox').split(/\s+/);
+        svg.setAttribute('width', vb[2]); svg.setAttribute('height', vb[3]);
         // One small line under the tree when the step-family had no room.
-        if (drawn.note) keyLine.textContent = drawn.note + (drawn.key ? ' ' + drawn.key : '');
+        keyLine.textContent = (drawn.note ? drawn.note + ' ' : '') + drawn.key;
         return;
       }
       // Too wide to read once shrunk to the page: the plain list.
-      body.innerHTML = plain;
+      frame.forPaper(plain);
       keyLine.textContent = '';
     }
 
@@ -2037,7 +2045,7 @@
       if (printing) return;
       if (timer) global.clearTimeout(timer);
       timer = global.setTimeout(function () {
-        if (Math.abs((body.clientWidth || 0) - drawnWidth) > 40) { free(); render(); }
+        if (Math.abs((body.clientWidth || 0) - drawnWidth) > 40) { free(); render('.chart-root'); }
       }, 150);
     });
     global.addEventListener('beforeprint', forPaper);

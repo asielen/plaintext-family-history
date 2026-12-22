@@ -649,6 +649,7 @@
     smallest and the nearest the top. -#}
 {%- set near = ('.family-tree, ' if person.family_tree else '') ~ '.swarm, .person-map' %}
 {%- if person.family_tree %}
+<script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-frame.js" data-near="{{ near }}"></script>
 <script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-charts.js" data-near="{{ near }}"></script>
 {%- endif %}
 {%- if person.shared_records or person.life_map %}

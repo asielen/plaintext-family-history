@@ -1446,7 +1446,7 @@
           return '<text x="' + (p[0] + 10) + '" y="' + (top + i * 13) + '" font-size="12"' +
             (chosen.indexOf(key) >= 0 ? ' font-weight="700"' : '') + '>' + esc(text) + '</text>';
         }).join('') +
-        (yrs ? '<text class="chart-years" x="' + (p[0] + 10) + '" y="' + (p[1] + (lines.length > 1 ? 39 : 34)) + '" font-size="10">' + esc(yrs) + '</text>' : '') + '</g>';
+        (yrs ? '<text class="chart-years" x="' + (p[0] + 10) + '" y="' + (p[1] + (lines.length > 1 ? 39 : 34)) + '" font-size="10.5">' + esc(yrs) + '</text>' : '') + '</g>';
       out.push(!priv && person.u ? '<a href="' + esc(person.u) + '">' + box + '</a>' : box);
     });
     return {
@@ -1576,6 +1576,7 @@
     var state = parseState(chart, extra, global.location.hash);
     var q = function (sel) { return root.querySelector(sel); };
     var answer = q('[data-relate-answer]'), tree = q('[data-relate-tree]'), keyEl = q('[data-relate-key]');
+    var frame = global.FhaFrame.make(tree, { open: function () { return Charts.BOX_SCALE; } });
     var msg = q('[data-relate-msg]');
     var inputs = { a: q('#relate-a'), b: q('#relate-b'), c: q('#relate-c') };
     q('[data-relate-fallback]').hidden = true;
@@ -1605,7 +1606,7 @@
       }
       if (out.needSources) load('sources-data.js', function () { conn.sources = global.FHA_SOURCES || null; });
       answer.innerHTML = out.html;
-      tree.innerHTML = out.svg;
+      frame.show(out.svg, { start: '.chart-root' });
       keyEl.textContent = out.key;
       ['a', 'b', 'c'].forEach(function (k) {
         var input = inputs[k];

@@ -137,7 +137,7 @@ class ChartScriptsWaitForTheWordsTests(unittest.TestCase):
         names = [src.rsplit('/', 1)[1] for src, _near in _lazy(html)]
         # The family tree's drawing first (it is the nearest), D3 before
         # everything drawn with it, the outline before the map.
-        self.assertEqual(names, ['fha-charts.js', 'd3.min.js', 'fha-swarm.js', 'topojson-client.min.js',
+        self.assertEqual(names, ['fha-frame.js', 'fha-charts.js', 'd3.min.js', 'fha-swarm.js', 'topojson-client.min.js',
                                  'fha-world.js', 'fha-map.js'])
         for src, near in _lazy(html):
             self.assertTrue((page.parent / src).resolve().is_file(), src)

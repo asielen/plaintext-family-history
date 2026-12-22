@@ -12,6 +12,7 @@ checked on the data; the drawings run in node where node is installed.
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -173,7 +174,7 @@ class FamilyTreeTests(_TreeBase):
                       tree)
         # The tree's script loads first once the reader nears the section.
         lazy = re.findall(r'<script type="fha/lazy" data-src="[^"]*/vendor/([^"]+)" data-near="([^"]+)"', page)
-        self.assertEqual(lazy[0], ('fha-charts.js', '.family-tree, .swarm, .person-map'))
+        self.assertEqual(lazy[:2], [(name, '.family-tree, .swarm, .person-map') for name in ('fha-frame.js', 'fha-charts.js')])
 
     def test_old_charts_and_the_old_tree_are_gone_from_the_page(self):
         self._louisa()
@@ -1554,17 +1555,17 @@ class WhileTheTreeLoadsTests(_TreeBase):
     def _room(self, pids):
         # The page keeps exactly the drawing's height on a phone and on a
         # wide screen, and the key line already says what the drawing's will.
-        # The drawing fits 2, 4, 5 and 6 children across in the four bands
-        # of screen width (the tree's box on a phone, from 48rem, from 57rem
-        # and from 68.125rem, where the sheet stops growing at 1052px).
+        # The drawing, its names at 14px beside the frame's buttons, fits 2,
+        # 3, 4 and 5 children across in the four bands of screen width.
         for pid in pids:
             page = self._page(pid)
             m = re.search(r'--ptree-h-phone: (\d+)px; --ptree-h-mid: (\d+)px; '
                           r'--ptree-h-wide: (\d+)px; --ptree-h-widest: (\d+)px', page)
             self.assertIsNotNone(m, pid)
-            for width, want in ((350, m.group(1)), (700, m.group(2)), (900, m.group(3)), (1052, m.group(4))):
-                svg = draw(page, 'hourglass', width=width)['svg']
-                self.assertEqual(re.search(r' height="(\d+)"', svg).group(1), want, (pid, width))
+            for width, want in ((350, m.group(1)), (620, m.group(2)), (812, m.group(3)), (1006, m.group(4))):
+                svg = draw(page, 'hourglass', width=(width - 54) * 12 // 14)['svg']
+                tall = math.ceil(int(re.search(r' height="(\d+)"', svg).group(1)) * 14 / 12)
+                self.assertEqual(max(136, tall), int(want), (pid, width))
             key = re.search(r'data-ptree-key>([^<]*)</p>', page).group(1)
             self.assertEqual(key, draw(page, 'hourglass')['key'], pid)
 
@@ -1639,10 +1640,10 @@ class WhileTheTreeLoadsTests(_TreeBase):
 
     def test_the_room_is_kept_by_the_stylesheet_and_not_on_paper(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
-        self.assertIn('min-height: calc(var(--ptree-h-phone, 0px)', css)
-        for width, var in (('48rem', 'mid'), ('57rem', 'wide'), ('68.125rem', 'widest')):
+        self.assertIn('min-height: var(--ptree-h-phone, 0px)', css)
+        for width, var in (('44.25rem', 'mid'), ('57.5rem', 'wide'), ('71rem', 'widest')):
             self.assertRegex(css, r'@media \(min-width: ' + re.escape(width) +
-                             r'\) \{\s*\.ptree-body \{ min-height: calc\(var\(--ptree-h-' + var + r',')
+                             r'\) \{\s*\.ptree-body \{ min-height: var\(--ptree-h-' + var + r',')
         self.assertRegex(css, r'@media print \{[^@]*\.ptree-body \{[^}]*min-height: 0;')
         # The first drawing keeps the room, so nothing below it moves; once
         # the reader picks another view or the screen's width changes, the
@@ -1653,11 +1654,7 @@ class WhileTheTreeLoadsTests(_TreeBase):
         tree = js[js.index('function personTree'):]
         self.assertEqual(tree.count("root.classList.add('ptree-free')"), 1)
         self.assertIn('function free()', tree)
-        self.assertEqual(len(re.findall(r'free\(\); render\(\)', tree)), 4)   # view, step-family, resize, Show
-        # A desktop's sideways scrollbar under a drawing wider than its box
-        # takes its height out of the box's padding, not out of the page.
-        self.assertIn('var bar = body.offsetHeight - body.clientHeight;', tree)
-        self.assertIn("body.style.paddingTop = body.style.paddingBottom = '';", tree)
+        self.assertEqual(len(re.findall(r'free\(\); render\(', tree)), 4)   # view, step-family, resize, Show
         # Until then the plain list sits at the top of the room, with the
         # switches (hidden, keeping their place) below it, not above it.
         self.assertIn('.ptree { display: flex; flex-direction: column; }', css)
@@ -1696,7 +1693,7 @@ class WhileTheTreeLoadsTests(_TreeBase):
         self.assertIn("addEventListener('beforeprint', forPaper)", tree)
         self.assertIn("addEventListener('afterprint'", tree)
         self.assertIn('paperView(cfg, view, step, main)', tree)
-        self.assertIn('body.innerHTML = plain;', tree)
+        self.assertIn('frame.forPaper(plain);', tree)
         got = json.loads(subprocess.run(
             ['node', '-e', 'const C = require(process.argv[1]);'
              'process.stdout.write(JSON.stringify([C.PRINT_WIDTH, C.MIN_PRINT_SCALE, C.printScale(1360), C.printScale(500)]))',

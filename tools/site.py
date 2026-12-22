@@ -5924,15 +5924,24 @@ def _age_at_death_text(dates: dict | None) -> str:
 # the line, the drop to a row of children and the gap between rows; and
 # for each band of screen width design/styles.css keeps the room in, a
 # width of the tree's box there that fits as many children across as the
-# whole band does at its narrowest: 2 on a phone, 4 from 48rem, 5 from
-# 57rem and 6 from 68.125rem, where the sheet stops at 1052px.
+# whole band does at its narrowest: 2 on a phone, 3 from 44.25rem, 4 from
+# 57.5rem and 5 from 71rem. The tree is drawn at `_PTREE_SCALE`, so its names
+# are 14px, beside a strip for the frame's buttons (`GUTTER` and `SHORTEST`
+# in vendor/fha-frame.js, and the two pixels `personTree` keeps back).
 _HG_BOX_W, _HG_BOX_H, _HG_GAP, _HG_UP, _HG_DOWN, _HG_DROP, _HG_ROW_GAP = 150, 50, 16, 34, 34, 12, 24
 # The stacked marriages (`HG.stem`, `HG.sw`, `HG.srow`, `HG.link`): the stem
 # from the person's side, each marriage's line, the step from one stacked
 # row to the next, the "Show 2 children" link under a box, and the room kept
 # between the parents' boxes and the top of the stack.
 _HG_STEM, _HG_STACK_LINE, _HG_STACK_ROW, _HG_LINK, _HG_STACK_CLEAR = 20, 124, 82, 18, 20
-_PTREE_WIDTHS = (('phone', 350), ('mid', 700), ('wide', 900), ('widest', 1052))
+_PTREE_WIDTHS = (('phone', 350), ('mid', 620), ('wide', 812), ('widest', 1006))
+_PTREE_SCALE, _PTREE_BUTTONS, _PTREE_SHORTEST = 14 / 12, 54, 136
+
+
+def _ptree_room(width: int) -> int:
+    """A tree box `width` pixels wide in the drawing's own units, as
+    `personTree` in vendor/fha-charts.js works it out."""
+    return math.floor((width - _PTREE_BUTTONS) / _PTREE_SCALE)
 
 
 def _hg_columns(count: int, width: int, groups: int) -> int:
@@ -24834,13 +24843,14 @@ class _SiteBuilder:
                 # list in the room the drawing will take, its key already
                 # written, so nothing on the page moves when it is drawn.
                 'plain': self._tree_plain(parents, unions, sheets, node, page_dir),
-                'heights': [(band, _hourglass_height(model, width) if model else 0)
+                'heights': [(band, max(_PTREE_SHORTEST, math.ceil(
+                                _hourglass_height(model, _ptree_room(width)) * _PTREE_SCALE)) if model else 0)
                             for band, width in _PTREE_WIDTHS],
                 'key': _hourglass_key(model) if model else '',
                 # Too wide to sit beside Friends & associates: the
                 # tree takes the sheet's width and Friends goes under it.
                 'wide': bool(model) and _hourglass_min_width(
-                    model, _PTREE_WIDTHS[-1][1]) > _PTREE_PAIRED_WIDTH}
+                    model, _ptree_room(_PTREE_WIDTHS[-1][1])) > _ptree_room(_PTREE_PAIRED_WIDTH)}
 
     def _tree_plain(self, parents: list, unions: list, sheets: dict, node,
                     page_dir: Path) -> list[dict]:

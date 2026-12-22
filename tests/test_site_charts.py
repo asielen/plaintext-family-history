@@ -101,11 +101,12 @@ class ChartsPageTests(_ChartsBase):
         page = self._read('charts.html')
         for word in ('>Fan<', '>Pedigree<', '>Descendants<', 'Start from', 'Generations',
                      'Show unknown ancestors', 'Shade men and women', 'Preview the page',
-                     'Print the chart', '>Save PDF<', 'Save SVG', 'data-chart-selection'):
+                     'Print the chart', '>Save PDF<', 'Save SVG', '>Options<', '>Print or save<'):
             self.assertIn(word, page)
         self.assertIn('<script src="data/chart-data.js"></script>', page)
-        self.assertIn('<script src="vendor/fha-charts.js"></script>', page)
-        self.assertTrue((self.out_dir / 'vendor' / 'fha-charts.js').is_file())
+        for name in ('fha-frame.js', 'fha-charts.js'):
+            self.assertIn(f'<script src="vendor/{name}"></script>', page)
+            self.assertTrue((self.out_dir / 'vendor' / name).is_file())
         self.assertIn('href="./charts.html"', self._read('index.html'))
         # Paper sizes are a choice the print stylesheet reads.
         for paper in ('letter', 'a4', 'tabloid', 'a3'):
@@ -425,8 +426,8 @@ class ChartDrawingTests(_ChartsBase):
             const s = C.initialState(data, '#start=p-cccccccccc&type=descendants');
             res.desc_calvin = C.draw(data, s).svg;
             const priv = Object.keys(data.people).find(k => data.people[k].pv);
-            res.sel_private = C.selectionHtml(data, priv, s);
-            res.sel_thomas = C.selectionHtml(data, 'p-aaaaaaaaaa', s);
+            res.sel_private = C.cardHtml(data, priv, s);
+            res.sel_thomas = C.cardHtml(data, 'p-aaaaaaaaaa', s);
             out(res);""", data)
         self.assertEqual(drawn['fan_title'], 'Ancestors of Thomas Hartley, 4 generations')
         self.assertIn('Caleb Hartley', drawn['fan']['svg'])
@@ -449,9 +450,9 @@ class ChartDrawingTests(_ChartsBase):
         self.assertIn('Private', drawn['sel_private'])
         self.assertNotIn('href', drawn['sel_private'])
         self.assertNotIn('data-chart-reroot', drawn['sel_private'])
-        self.assertIn('Open his page', drawn['sel_thomas'])
+        self.assertIn('>His page</a>', drawn['sel_thomas'])
         self.assertIn('href="persons/p-aaaaaaaaaa.html"', drawn['sel_thomas'])
-        self.assertIn('Start the chart from here', drawn['sel_thomas'])
+        self.assertIn('>Start here</button>', drawn['sel_thomas'])
 
     def test_a_chart_cannot_start_from_a_private_card(self):
         self._family()

@@ -140,15 +140,14 @@ class InTheBrowserTests(unittest.TestCase):
         self.assertIn('Blue: a man', cdp.value("document.querySelector('[data-chart-legend]').textContent"))
         self.assertGreater(cdp.value("document.querySelectorAll('[data-chart-body] .chart-sex-m').length"), 0)
 
-    def test_the_chosen_person_stays_in_sight_on_a_long_chart(self):
+    def test_the_buttons_stay_in_sight_on_a_long_chart(self):
         for phone in (False, True):
             with self.subTest(phone=phone):
                 cdp = self._open('charts.html#type=descendants', self.CHART, phone)
-                cdp.value("var s = document.querySelector('[data-chart-body] svg'); s.style.height = '4000px';"
-                          "s.setAttribute('preserveAspectRatio', 'none');"
-                          "window.scrollTo(0, s.getBoundingClientRect().top + 1500)")
+                cdp.value("var b = document.querySelector('[data-chart-body]'); b.style.height = '4000px';"
+                          "window.scrollTo(0, b.getBoundingClientRect().top + 1500)")
                 cdp.frames()
-                box = cdp.value("(function () { var r = document.querySelector('[data-chart-selection]')"
+                box = cdp.value("(function () { var r = document.querySelector('.tree-frame-buttons')"
                                 ".getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()")
                 self.assertGreaterEqual(box[0], -1)
                 self.assertLessEqual(box[1], box[2] + 1)

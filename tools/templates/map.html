@@ -31,7 +31,6 @@
     <span class="ctl ctl-picker">{{ icon('person') }}<label class="visually-hidden" for="fha-map-journey">Follow one person's moves</label><input id="fha-map-journey" type="search" autocomplete="off" spellcheck="false" placeholder="Type a name"></span>
   </div>
   {%- endif %}
-  {#- The same zoom buttons, in the same corner, as the Charts page. #}
   <p class="chart-zoom" id="fha-map-zoom" hidden>
     {{ parts.icon_button('zoom', 'Zoom in', data={'map-zoom': 'in'}) }}
     {{ parts.icon_button('zoom-out', 'Zoom out', data={'map-zoom': 'out'}) }}

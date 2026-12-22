@@ -269,15 +269,6 @@ class ChartsPageTests(_Big):
                 ''', dark=dark)
                 self.assertEqual(got['bad'], [])
 
-    def test_save_links_read_as_underlined_words(self):
-        got = measure(self.out, 'charts.html#start=p-de957bcda1&type=pedigree', '''
-            var c = w.getComputedStyle(d.querySelector('[data-chart-do="svg"]'));
-            return {bg: c.backgroundColor, border: c.borderTopWidth, deco: c.textDecorationLine};
-        ''')
-        self.assertEqual(got['border'], '0px')
-        self.assertEqual(got['deco'], 'underline')
-        self.assertIn(got['bg'], ('rgba(0, 0, 0, 0)', 'transparent'))
-
     def test_fit_returns_every_chart_to_the_page_width_after_zooming(self):
         for kind in ('fan', 'pedigree', 'descendants'):
             with self.subTest(kind=kind):
@@ -293,13 +284,14 @@ class ChartsPageTests(_Big):
                 self.assertLessEqual(got['back'], got['room'] + 1, 'Fit shows the whole chart in the column')
                 self.assertLess(got['zout'], got['back'] - 5)
 
-    def test_the_zoom_buttons_sit_over_the_chart_not_mid_page(self):
+    def test_the_zoom_buttons_sit_in_the_corner_of_the_frame(self):
         got = measure(self.out, 'charts.html#start=p-de957bcda1&type=pedigree', '''
-            var z = d.querySelector('.chart-zoom').getBoundingClientRect();
+            d.querySelector('.tree-frame').scrollIntoView({block: 'end'});
+            var z = d.querySelector('.tree-frame-buttons').getBoundingClientRect();
             var b = d.querySelector('.chart-body').getBoundingClientRect();
-            return {zr: z.right, br: b.right};
+            return {right: b.right - z.right, bottom: b.bottom - z.bottom};
         ''', width=1440)
-        self.assertAlmostEqual(got['zr'], got['br'], delta=4)
+        self.assertTrue(0 < got['right'] < 16 and 0 < got['bottom'] < 24, got)
 
 
 class RelatedPageButtonsTests(_Big):
