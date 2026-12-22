@@ -63,6 +63,27 @@ class SkillsInventoryTests(unittest.TestCase):
             self.assertRegex(_read(rel), pattern,
                              f'{rel} should count {self.word} skills')
 
+    def test_every_side_file_is_named_by_its_skill(self) -> None:
+        # A side file nothing points at is never read, so its rules are lost.
+        for path in sorted(SKILLS.glob('*/*.md')):
+            if path.name in ('SKILL.md', 'GAP.md'):
+                continue
+            with self.subTest(file=f'{path.parent.name}/{path.name}'):
+                main = (path.parent / 'SKILL.md').read_text(encoding='utf-8')
+                self.assertIn(f']({path.name})', main)
+                text = path.read_text(encoding='utf-8')
+                self.assertFalse(text.startswith('---'), 'a side file has no frontmatter')
+                self.assertRegex(text, r'\A# .+\n\nRead this (when|before|if) ')
+
+    def test_every_link_between_skill_files_resolves(self) -> None:
+        for path in sorted(SKILLS.glob('*/*.md')):
+            text = path.read_text(encoding='utf-8')
+            for target in re.findall(r'\]\((?!https?:)([^)#\s]+\.md)\)', text):
+                if '_s-' in target or '{' in target:
+                    continue
+                with self.subTest(file=f'{path.parent.name}/{path.name}', link=target):
+                    self.assertTrue((path.parent / target).resolve().is_file())
+
     def test_frontmatter_name_matches_folder(self) -> None:
         for name in self.names:
             text = (SKILLS / name / 'SKILL.md').read_text(encoding='utf-8')
@@ -91,6 +112,12 @@ class SkillDescriptionTests(unittest.TestCase):
         'update the website': 'share-and-export',
         'make a page about their wedding': 'write-biography',
         'who is this in the photo?': 'find-photos',
+        'write to the county': 'records-to-get',
+        'is all of this really': 'merge-identities',
+        "edited the site's pages by hand": 'edit-site-page',
+        'suggest tags': 'write-biography',
+        'transcribe this recording': 'import-recordings',
+        'write a summary': 'mine-transcript',
     }
 
     def setUp(self) -> None:

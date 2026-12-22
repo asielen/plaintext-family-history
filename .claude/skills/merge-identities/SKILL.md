@@ -1,7 +1,7 @@
 ---
 name: merge-identities
 description: >
-  "Are these the same person?", "merge these two", "this record looks like two people", "these people aren't our family, take them out". Lays out the evidence on who is who, then merges, splits or sets people aside only on his yes.
+  "Are these the same person?", "merge these two", "this record looks like two people", "is all of this really Thomas?", "these people aren't our family, take them out". Lays out the evidence on who is who. Merges, splits or sets people aside only on his yes.
 ---
 
 # merge-identities
@@ -10,7 +10,9 @@ Genealogy keeps asking "are these two records the same human?" or "is this one r
 
 ## When this runs
 
-"Are these the same person?", "this looks like two people", "the report flagged a possible duplicate" (a pair from `fha report` section 4b, possible duplicate people), "did Thomas Hartley and Thos. Hartley get entered twice?"
+"Are these the same person?", "this looks like two people", "the report flagged a possible duplicate" (a pair from `fha report` section 4b, possible duplicate people), "did Thomas Hartley and Thos. Hartley get entered twice?", "these people aren't our family" (step 4c).
+
+"Is all of this really Thomas?", or "I think two Mary Coles got mixed together", is one person's records, checked one by one: read [`same-name.md`](same-name.md) first. It reports, and what he confirms comes back here. `process-source` and `review-claims` use its step 2 before a death, burial or marriage is attached to anyone.
 
 Two *source* records that are one piece of evidence (an index entry and the document it indexes, one record saved from two sites) are not this skill. They merge with `fha source merge <keep> <other>`: run it with `--dry-run`, show the human what moves, and run it for real only on his yes. It refuses when the two sources' accepted claims are about different people.
 

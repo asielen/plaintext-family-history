@@ -243,7 +243,7 @@ def _installed_version(package: str) -> tuple[int, ...] | None:
 # path-qualified `.\fha` through PATHEXT exactly as it resolves the bare name,
 # while PowerShell refuses the bare form - `.\fha` strands nobody. This is the
 # convention commit 7c6ee13 settled for the browser companion's copy card and
-# f1a246d reused for transcribe-audio's attach line; GETTING_STARTED.md and
+# f1a246d reused for the recordings skill's attach line; GETTING_STARTED.md and
 # CHEATSHEET.md carry the same two spellings plus the bare cmd.exe one.
 # `_lib.fha_launcher` holds the spelling, shared with every printed command
 # that carries a `shell_quote` value (#400).
@@ -2235,7 +2235,7 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     # reported the same way exiftool is above, because both are external
     # binaries one archive feature depends on and neither ships with Python.
     # PyAV is that verb's fallback when ffprobe is missing (already the
-    # transcribe-audio skill's own fallback for decoding, `transcribe_audio.py`
+    # import-recordings skill's own fallback for decoding, `transcribe_audio.py`
     # `prepare_audio`), so its absence alone is informational like Pillow/pypdf
     # below - only when BOTH are missing does `fha media probe` actually stop.
     ffprobe_path = shutil.which('ffprobe')

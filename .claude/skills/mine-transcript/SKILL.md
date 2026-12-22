@@ -1,7 +1,7 @@
 ---
 name: mine-transcript
 description: >
-  "Mine grandpa's interview", "what facts are in this transcript?", "pull the facts out of this letter". Only when he asks. Drafts facts for his review from an interview or a transcript already in the archive. Never changes the transcript.
+  "Mine grandpa's interview", "what facts are in this transcript?", "write a summary of the interview", "what is on this tape?". Only when he asks. Drafts facts or a summary, for his review, from a recording's transcript already in the archive. Never changes the transcript.
 ---
 
 # mine-transcript
@@ -11,6 +11,8 @@ An interview or long transcript holds a handful of real assertions spread throug
 ## When this runs
 
 Explicit invocation only: "mine grandpa's interview", "pull the claims out of this transcript", "extract what's usable from Ethel's interview." **Nothing mines silently** (AGENTS.md, TOOLING_INTERFACE.md §2.1). If the human didn't ask, this skill does nothing.
+
+"Write a summary of grandpa's interview", "what is on this tape?" and "make a chapter list" are the other job here: read [`summary.md`](summary.md) and follow it in place of the flow below.
 
 ## The contract for this skill (state it before you start)
 
@@ -38,7 +40,7 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 
    **Text under `## Transcriber's notes` (or `## Notes on this transcript`) is working notes about the transcription, not the record's words.** Never draft a claim or a story from it, and never anchor to it. Your own notes about the mining (a mishearing you worked out, a claim you drafted, a remark comparing records) go in the claims' `notes:` or the source's `## Notes` (`fha source note`), never into the transcript. A note that must live in the transcript file itself goes under a final `## Transcriber's notes` heading, the one place in the file the family site and a packet leave out (SPEC §16c), and nowhere above it; that is the human's edit or `transcribe-source`'s, never this skill's. `fha lint` W211 names a transcript whose notes sit under another heading or carry a claim id in the printed words: tell the human, and say that renaming the heading to `## Transcriber's notes` keeps them off the family site.
 
-   Anchor to the transcript you actually drew the words from, and name it when the source has several (`anchor: "cars-whisper, 00:28:14"`). If the source's existing claims were mined from a transcript and a better transcript was attached later, this skill does not fix them; a fresh mining pass would duplicate them. That audit belongs to `transcribe-audio` step 6, which corrects claim by claim.
+   Anchor to the transcript you actually drew the words from, and name it when the source has several (`anchor: "cars-whisper, 00:28:14"`). If the source's existing claims were mined from a transcript and a better transcript was attached later, this skill does not fix them; a fresh mining pass would duplicate them. That audit is step 6 of [`transcribe.md`](../import-recordings/transcribe.md) in `import-recordings`, which corrects claim by claim.
 
 2. **Draft `suggested` claims for substantive assertions only.** For each real fact stated:
    - add a claim to the source's `## Claims` block: `status: suggested`, a fresh `id:` (`fha id mint c`), the right `type:`, resolved `persons:`, a `value:` sentence;

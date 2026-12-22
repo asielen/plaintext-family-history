@@ -57,7 +57,7 @@
 - id: AR-08
   rule: Unchecked repository details say "(check this)"
   phrase: "(check this)"
-  files: [AGENTS.md, .claude/skills/research-next/SKILL.md, .claude/skills/write-records-request/SKILL.md]
+  files: [AGENTS.md, .claude/skills/research-next/SKILL.md, .claude/skills/records-to-get/letter.md]
 - id: AR-08a
   rule: Every research lead says free or paid, and how it is reached
   phrase: "Every research lead also says what it costs (free, or paid) and how it is reached (online, in person, or by letter)"
@@ -115,13 +115,13 @@
   phrase: "No certification words"
   files: [.claude/skills/weigh-evidence/SKILL.md]
 - id: LT-01
-  rule: write-records-request drafts; he sends
+  rule: a records-request letter is drafted here; he sends
   phrase: "It drafts; he sends"
-  files: [.claude/skills/write-records-request/SKILL.md]
+  files: [.claude/skills/records-to-get/letter.md]
 - id: LT-02
   rule: A records-request letter carries no living person's details but his own
   phrase: "The letter carries no living person's details except his own"
-  files: [.claude/skills/write-records-request/SKILL.md]
+  files: [.claude/skills/records-to-get/letter.md]
 - id: RG-01
   rule: records-to-get keeps one line per record and never deletes one
   phrase: "One line per person, record and event; a second line for the same record is a duplicate"
@@ -143,12 +143,12 @@
   phrase: "The story page holds no living or restricted person, no restricted source and no DNA material; its prose stays in `AI-DRAFT` markers until `fha confirm draft`"
   files: [.claude/skills/records-to-get/SKILL.md]
 - id: SN-01
-  rule: same-name-check proposes and writes nothing; each confirmed change goes to the skill that owns it
+  rule: the same-name check proposes and writes nothing; each confirmed change goes to the skill that owns it
   phrase: "Nothing moves without his yes"
-  files: [.claude/skills/same-name-check/SKILL.md]
+  files: [.claude/skills/merge-identities/same-name.md]
 - id: SN-02
   rule: process-source and review-claims look for a same-name neighbour before a death, burial or marriage is attached
-  phrase: "Run the neighbour check of `same-name-check` (its step 2)"
+  phrase: "Run the neighbour check of `merge-identities` ([`same-name.md`](../merge-identities/same-name.md), step 2)"
   files: [.claude/skills/process-source/SKILL.md, .claude/skills/review-claims/SKILL.md]
 - id: ES-01
   rule: edit-site-page never takes "hide this" or "take that off" as the yes for a privacy change
@@ -167,17 +167,17 @@
   phrase: "Never replace it: `person edit` without `--append` or `--first` deletes the marked span"
   files: [.claude/skills/edit-site-page/SKILL.md]
 - id: RS-01
-  rule: summarize-recording states nothing the transcript, the record or an accepted claim does not say
+  rule: a recording's summary states nothing the transcript, the record or an accepted claim does not say
   phrase: "Every sentence comes from the transcript or an accepted claim"
-  files: [.claude/skills/summarize-recording/SKILL.md]
+  files: [.claude/skills/mine-transcript/summary.md]
 - id: RS-02
-  rule: summarize-recording names no living, unknown or restricted person except a speaker, by link
+  rule: a recording's summary names no living, unknown or restricted person except a speaker, by link
   phrase: "A living, unknown or restricted person is never named in a summary"
-  files: [.claude/skills/summarize-recording/SKILL.md]
+  files: [.claude/skills/mine-transcript/summary.md]
 - id: RS-03
-  rule: summarize-recording quotes the speaker word for word and writes nothing without a yes
+  rule: a recording's summary quotes the speaker word for word and writes nothing without a yes
   phrase: "Quotes are quoted exactly as the transcript gives them"
-  files: [.claude/skills/summarize-recording/SKILL.md]
+  files: [.claude/skills/mine-transcript/summary.md]
 - id: NP-01
   rule: normalize-places never changes what a record says about a place, a misspelling included
   phrase: "`place_text` is what the record says and is never changed"
@@ -214,3 +214,7 @@
   rule: process-source looks for a record already held before it files
   phrase: "Look before you file: does the archive hold this already?"
   files: [.claude/skills/process-source/SKILL.md]
+- id: LT-03
+  rule: records-to-get sends a letter request to the page that holds the letter's privacy rules
+  phrase: "A letter drafted from a line follows [`letter.md`](letter.md), which keeps living people out"
+  files: [.claude/skills/records-to-get/SKILL.md]

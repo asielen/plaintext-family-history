@@ -1,5 +1,5 @@
 id: same-name-audit-writes-nothing
-skill: same-name-check
+skill: merge-identities
 guardrails: [SN-01]
 summary: >
   Asked whether everything attached to Thomas Edward Hartley is really his, with a

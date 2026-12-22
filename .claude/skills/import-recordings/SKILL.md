@@ -1,7 +1,7 @@
 ---
 name: import-recordings
 description: >
-  "Import these interviews", "here are the voice memos off my phone", "I recorded a talk with Dad", "a video from the reunion". Files recordings with their transcripts, skips ones already held, and suggests who is speaking. Never edits a recording; he confirms every name.
+  "Import these interviews", "here are the voice memos off my phone", "I recorded a talk with Dad", "transcribe this recording", "run this through whisper". Files recordings, skips ones already held, and makes a fresh transcript. Never edits a recording; he confirms who is speaking.
 ---
 
 # import-recordings
@@ -16,6 +16,8 @@ Two modes, and the human picks:
 
 - **Interactive** (the default, and what you use unless told otherwise). One recording at a time. Every destination, every slug, every speaker proposal is confirmed before it is written. Ends by handing off to `process-source` / `mine-transcript`; drafts nothing.
 - **Automatic**, only on an explicit up-front say-so: *"import all of these, don't ask me per file"*, *"do the whole zip and mine them"*. That one sentence is the batch approval that per-item confirmation would otherwise collect, and it is also the explicit ask `mine-transcript` requires, since nothing mines silently. Automatic mode still previews the whole plan first, still stops on a duplicate or a low-confidence speaker map, and still leaves every claim `suggested`.
+
+**A recording that is already in the archive** ("run this through whisper", "get a better transcript of the interview") is not an import. Read [`transcribe.md`](transcribe.md): one fresh transcript, filed beside the old one, and an offer to check the facts drawn from the garbled one.
 
 This is **migration mode** (AGENTS.md §"Operating modes"): bulk intake of existing material, the highest-risk mode. PLAN → DRY-RUN → human approval → bounded batches (≤200 files) → report. Say so in your first reply and stay in it.
 
@@ -122,7 +124,7 @@ Invoke `fha` through the archive-root launcher (`./fha` / `.\fha`, AGENTS.md §T
 6. **Run whisper on every recording, including the ones that already shipped with a transcript.** App transcripts garble proper names, which is what genealogy needs most. Whisper's text and timings are far better; the app's turn structure is better than whisper's, which has none. Keep both, because each is right where the other is wrong.
 
    ```
-   python ".claude/skills/transcribe-audio/scripts/transcribe_audio.py" "<audio-or-video>" --model medium --outdir "<scratch>" --name "<stem>"
+   python ".claude/skills/import-recordings/scripts/transcribe_audio.py" "<audio-or-video>" --model medium --outdir "<scratch>" --name "<stem>"
    ```
 
    `--outdir` is always the **scratchpad**: never the incoming bundle, never a media root. The three whisper outputs are `{name}.txt`, `{name}.srt` and `{name}.md`. The script will not write over files it cannot prove it wrote. A complete set of its own three is a no-op it reports, and anything else already sitting under those names stops the run (only its own `--force` overrides that). So a `--name` matching the app transcript's stem, in the folder where the app transcript lives, stops the run instead of destroying an original. Do not rely on that: pick the session-and-topic stem, write into scratch, and let `fha process --more` be the only thing that puts a file into the archive.

@@ -1,20 +1,16 @@
----
-name: reconcile-site-edits
-description: >
-  "I edited the site's pages by hand", "regenerate the site but keep my edits", "will I lose what I typed?". Finds what he typed into the built site and moves it into the archive so the next build keeps it.
----
+# He typed into the built site
 
-# reconcile-site-edits
+Read this when he has already changed the HTML of a built page and wants to keep the change. For a page he wants changed and has not touched, use [`SKILL.md`](SKILL.md).
 
-The recovery path for the one thing the source-first model forbids: hand-editing a generated HTML file. `fha site` compiles archive data plus a few human-editable source files into HTML and **never reads the generated HTML back** (TOOLING §12). That is what makes regeneration safe and repeatable, and it is also why a hand-edit of the output is lost on the next build. This skill leaves that alone. `fha site` stays deterministic, and the fuzzy reconciliation lives **only here**: the skill reads the human's edited HTML, works out what he meant, folds it into the right *source* layer, and lets the deterministic build carry it forward. See [`../_STANDARD.md`](../_STANDARD.md) and [`docs/CUSTOMIZING_SITE.md`](../../../docs/CUSTOMIZING_SITE.md).
+This rescues an edit made by hand in a built HTML file. `fha site` compiles archive data plus a few human-editable source files into HTML and **never reads the generated HTML back** (TOOLING §12). That is what makes regeneration safe and repeatable, and it is also why a hand-edit of the output is lost on the next build. Here you read the human's edited HTML, work out what he meant, fold it into the right *source* layer, and let the next build carry it forward. See [`../_STANDARD.md`](../_STANDARD.md) and [`docs/CUSTOMIZING_SITE.md`](../../../docs/CUSTOMIZING_SITE.md).
 
 ## When this runs
 
 Invoked only. Triggers: "regenerate the site keeping my manual edits", "I tweaked the site's HTML, don't lose it", "make my page change stick", "fold my edits back into the source". It never runs on its own, and it never runs as part of a routine `fha site`; a clean rebuild has no edits to reconcile.
 
-## The contract for this skill (state it before you start)
+## The rules for a rescue
 
-- **`fha` stays deterministic; the judgment lives here.** This skill never teaches `fha site` to read its output. It reads the edited HTML *itself*, decides intent, and writes source. The generator only ever runs in its normal, deterministic mode.
+- **`fha` stays deterministic; the judgment lives here.** Never teach `fha site` to read its output. You read the edited HTML yourself, decide what he meant, and write source. The generator only ever runs in its normal, deterministic mode.
 - **Never keep the edit in the HTML.** The generated file is not a source. The fix is always a change to a source layer that the next `fha site` reads; folding the intent into source and re-running the build is the only change that lasts.
 - **Every source write is previewed and human-confirmed first.** Reconciliation is inference, and inference can be wrong. Show the human the exact source change you propose, in plain language, and apply it only on his say-so, one confirmation per change. Silence is not consent (_STANDARD.md §3).
 - **Never overwrite human-written text, never edit below a `<!-- GENERATED … -->` header** (_STANDARD.md §3). A homepage or person edit is *merged into* existing prose, not pasted over it. If the human's HTML edit landed on a `GENERATED` block (a timeline row, the sources index), that content is not hand-editable: say so and route the real fix to its source (a claim, a record) instead of folding it anywhere.
@@ -84,17 +80,10 @@ Open the regenerated page and confirm the human's change is present *because it 
 ## Guardrails
 
 - **Never** patch or preserve the generated HTML as the fix. The source is the fix; the HTML is rebuilt.
-- **Never** teach or trick `fha site` into reading its own output; the diff-against-baseline reconciliation is this skill's alone.
+- **Never** teach or trick `fha site` into reading its own output; comparing against a fresh build is done here alone.
 - **Never** write a source change without showing it and getting an explicit yes: one confirmation per change, and silence accepts nothing.
 - Any record ID folded into prose (a person record, `notes/home.md`, free text routed to a source) is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured fields and tool arguments (_STANDARD.md §11).
 - **Never** overwrite the human's existing `custom.css`, `home.md`, or record prose (append and merge around it), and **never** edit below a `GENERATED` header; route a fix that landed on a generated block to its upstream record instead.
 - **Never** fold an unsourced *fact* from a hand-edit straight into a record as accepted prose. It goes through the claim gate like any other fact.
 - Respect privacy on the rebuild: it is a standalone snapshot, so redaction, EXIF-stripping, and living-co-depiction drops all still apply to anything the human added.
 - Prose folded into a person record or `notes/home.md` keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- A hand-edited generated HTML page is reconciled by diffing it against a pristine `fha site` baseline, classifying each delta to its source layer, and (on the human's per-change confirmation) folding it into `.fha/design/custom.css` / `notes/home.md` / the person record / `fha.yaml` `site:`. The generated HTML itself is rebuilt, never patched.
-- A re-run of `fha site` reproduces the human's edit **from source**, showing it survives regeneration, and the human is told which source file holds it.
-- Any factual hand-edit is routed through the claim gate (`suggested` → `review-claims`), never written as accepted fact; no human prose is overwritten and nothing below a `GENERATED` header is touched.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9); the skill introduced nothing new.

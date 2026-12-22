@@ -1,13 +1,14 @@
 """
-test_same_name_check.py - the same-name-check skill's machine-checkable parts.
+test_same_name_check.py - the machine-checkable parts of the same-name check
+(merge-identities' same-name.md).
 
 A man known from one birth entry can collect the death and marriages of a
 same-name contemporary because every online tree merged them, and a family
-reading his page then repeats a death that was never his. The skill audits
+reading his page then repeats a death that was never his. The check audits
 what ties each record to a person, and `process-source` and `review-claims`
 run its neighbour check before a death, burial or marriage is attached.
 
-A SKILL.md is prose (_STANDARD.md §9), but two parts of it a machine can
+A skill file is prose (_STANDARD.md §9), but two parts of it a machine can
 check: every `fha` command it shows exists with the flags it names, and the
 two skills that attach records point at the check.
 """
@@ -18,11 +19,9 @@ import sys
 import unittest
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / '.claude' / 'skills'
-SKILL = SKILLS / 'same-name-check' / 'SKILL.md'
+SKILL = SKILLS / 'merge-identities' / 'same-name.md'
 FHA = ROOT / 'tools' / 'fha.py'
 
 
@@ -42,38 +41,41 @@ def _fha_commands(text: str) -> list[list[str]]:
 
 
 class SkillShapeTests(unittest.TestCase):
-    def test_the_skill_exists_with_the_standard_frontmatter(self) -> None:
+    def test_the_check_is_a_side_file_its_skill_points_at(self) -> None:
         text = SKILL.read_text(encoding='utf-8')
-        head = yaml.safe_load(text.split('---', 2)[1])
-        self.assertEqual(head.get('name'), 'same-name-check')
-        self.assertEqual(sorted(head), ['description', 'name'])
-        for section in ('## When this runs', '## The contract for this skill',
-                        '## Flow', '## Guardrails', '## Done when'):
+        self.assertFalse(text.startswith('---'), 'a side file has no frontmatter')
+        for section in ('## When this runs', '## The rules for this check',
+                        '## Flow', '## Guardrails'):
             self.assertIn(section, text)
+        main = (SKILLS / 'merge-identities' / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('(same-name.md)', main)
 
     def test_the_skill_writes_nothing_without_his_yes(self) -> None:
         text = SKILL.read_text(encoding='utf-8')
         self.assertIn('Nothing moves without his yes', text)
-        # Confirmed moves go to the skills that own them.
-        self.assertIn('merge-identities', text)
+        # Confirmed moves go to the step or skill that owns them.
+        self.assertIn('(SKILL.md) (steps 4a, 4b and 3b)', text)
         self.assertIn('weigh-evidence', text)
 
 
 class AttachingSkillsRunTheCheckTests(unittest.TestCase):
+    PLACES = (SKILLS / 'process-source' / 'SKILL.md',
+              SKILLS / 'review-claims' / 'SKILL.md', SKILL)
+
     def test_process_source_and_review_claims_check_before_a_death_burial_or_marriage(self) -> None:
         for name in ('process-source', 'review-claims'):
             with self.subTest(skill=name):
                 text = re.sub(r'\s+', ' ', (SKILLS / name / 'SKILL.md').read_text(encoding='utf-8'))
-                self.assertIn('same-name-check', text)
+                self.assertIn('same-name.md', text)
                 self.assertIn('a death, burial or marriage', text)
 
     def test_the_check_searches_first_given_name_and_surname_and_the_surname_alone(self) -> None:
         # `fha find --sounds-like "Thomas Edward Hartley"` finds only Thomas
         # Edward; "Thomas Hartley" also finds the Easton Thomas with no middle
         # name. A middle name in the query hides the neighbour the check is for.
-        for name in ('process-source', 'review-claims', 'same-name-check'):
-            with self.subTest(skill=name):
-                text = re.sub(r'\s+', ' ', (SKILLS / name / 'SKILL.md').read_text(encoding='utf-8'))
+        for path in self.PLACES:
+            with self.subTest(skill=path.parent.name):
+                text = re.sub(r'\s+', ' ', path.read_text(encoding='utf-8'))
                 self.assertIn('first given name and surname only', text)
                 self.assertIn('fha find --sounds-like "<first given name> <surname>"', text)
                 self.assertIn('fha find --sounds-like "<surname>"', text)
@@ -81,9 +83,9 @@ class AttachingSkillsRunTheCheckTests(unittest.TestCase):
 
     def test_the_check_speaks_of_two_people_not_two_men(self) -> None:
         # The rule covers a woman's marriage and burial too.
-        for name in ('process-source', 'review-claims', 'same-name-check'):
-            with self.subTest(skill=name):
-                text = (SKILLS / name / 'SKILL.md').read_text(encoding='utf-8')
+        for path in self.PLACES:
+            with self.subTest(skill=path.parent.name):
+                text = path.read_text(encoding='utf-8')
                 self.assertNotIn('two men', text)
 
 

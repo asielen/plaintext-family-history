@@ -1,18 +1,14 @@
----
-name: suggest-tags
-description: >
-  "Suggest tags for Thomas", "what labels fit this person?", "tag the veterans". Suggests tags for a person from accepted facts and adds the ones he picks.
----
+# Suggesting tags for a person
 
-# suggest-tags
+Read this when he asks for tags or labels on a person. No biography is written.
 
-The family site shows a person's `tags:` under their name, and each tag opens a page listing everyone who carries it (SPEC §9; TOOLING §12, "Person, head of the page"). That page is only as good as the spellings behind it: "Civil War veteran" on one person and "Civil War Vet" on another make two pages. This skill reads a person's accepted claims, proposes the labels they support, and keeps the spelling the archive already uses. See [`../_STANDARD.md`](../_STANDARD.md).
+The family site shows a person's `tags:` under their name, and each tag opens a page listing everyone who carries it (SPEC §9; TOOLING §12, "Person, head of the page"). That page is only as good as the spellings behind it: "Civil War veteran" on one person and "Civil War Vet" on another make two pages. Read the person's accepted claims, propose the labels they support, and keep the spelling the archive already uses. See [`../_STANDARD.md`](../_STANDARD.md).
 
 ## When this runs
 
 "Suggest tags for Thomas", "what would you label Caleb?", "tag everyone who served in the war." Always asked for, one person at a time (several people are the same steps in a row, one confirmation each). It never runs on its own.
 
-## The contract for this skill (state it before you start)
+## The rules for a tag
 
 - **Facts only from `accepted` claims.** A `suggested` claim is not yet a fact, so no tag rests on one. If the record is thin because claims wait for review, say so and offer `review-claims` first.
 - **A tag is a label, not a fact.** It groups people on the site (a trade, a war, a lodge, an office held, a long life). It states nothing a claim does not already say, and every tag you propose names the accepted record behind it.
@@ -64,11 +60,5 @@ The family site shows a person's `tags:` under their name, and each tag opens a 
 - No research-status tag; none for a living, unknown or restricted person.
 - Existing spelling over a new one; his tags stay as written, in their order.
 - Nothing is written before he says yes, and only the `tags:` line changes, through `fha person tag`: a skill never edits the line by hand.
-- A skill records no AI pass for this: a tag is his label and the proposal names its record in the conversation, so there is no source to log it on.
+- No AI pass is recorded for this: a tag is his label and the proposal names its record in the conversation, so there is no source to log it on.
 - Prose and spoken lines follow _STANDARD.md §4: plain words, no dashes, no slogans, present tense.
-
-## Done when
-
-- On `example-archive`, suggesting tags for Thomas Hartley proposes only labels each backed by an accepted record named in words, shows "Railroad worker" and "Freemason" as already in use (and his own, so not proposed again), and writes nothing before his yes.
-- After a yes, written with `fha person tag`, only the person file's `tags:` line differs, his earlier tags are unchanged and in order, and `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
-- A living person gets no suggestions, and a research-status word is never proposed as a tag.

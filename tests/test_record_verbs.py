@@ -951,12 +951,11 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
     def _skill(self, name):
         return (self.SKILLS / name / 'SKILL.md').read_text(encoding='utf-8')
 
-    def test_suggest_tags_calls_the_verb_and_has_no_gap_file(self) -> None:
-        text = self._skill('suggest-tags')
+    def test_suggesting_tags_calls_the_verb(self) -> None:
+        text = (self.SKILLS / 'write-biography' / 'tags.md').read_text(encoding='utf-8')
         self.assertIn('fha person tag', text)
         for stale in ('hand edit', 'No `fha` verb writes', 'GAP.md', 'Edit the `tags:` line'):
             self.assertNotIn(stale, text)
-        self.assertFalse((self.SKILLS / 'suggest-tags' / 'GAP.md').exists())
 
     def test_place_research_writes_the_kind_with_the_verb(self) -> None:
         text = self._skill('place-research')
@@ -964,7 +963,7 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
         self.assertNotIn('add one `kind: cemetery` line to the entry by hand', text)
 
     def test_no_skill_tells_the_agent_to_edit_these_fields_by_hand(self) -> None:
-        for path in self.SKILLS.glob('*/SKILL.md'):
+        for path in self.SKILLS.glob('*/*.md'):
             text = path.read_text(encoding='utf-8')
             self.assertNotRegex(text, r'(?i)by hand[^.\n]{0,60}`(tags|restricted):`', path.name)
             self.assertNotRegex(text, r'(?i)edit the `(tags|restricted|title|kind):` line', path.name)

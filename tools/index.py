@@ -645,7 +645,7 @@ _RELATIONSHIPS_SOCIAL_SUBTYPES = SOCIAL_TIE_SUBTYPES
 # transcripts_fts: `extracted-text` (what `fha source extract` stamps on a PDF's
 # dumped text layer - source.py's `_EXTRACT_ROLE`) and `transcript` /
 # `transcription` (what a transcript written by any other means carries: by
-# hand, by the transcribe-audio skill, by the transcribe-source skill reading a
+# hand, by the import-recordings skill, by the transcribe-source skill reading a
 # scan and typing it out). All of them are the same thing to a search - the
 # archive's copy of what the evidence says - and loading only the extract verb's
 # own dumps left every other transcript unsearchable through the index (#46).

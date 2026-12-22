@@ -2961,7 +2961,7 @@ def run_update_tools(
 
     if dry_run:
         print(f'Dry run - comparing {archive_root} against {repo_root / "manifest.json"}:')
-        _report_plan(archive_root, plan, date_str, verbose=verbose)
+        _report_plan(archive_root, plan, date_str, recorded=recorded_checksums, verbose=verbose)
         print()
         would_prune = _prune_emptied_dirs(
             archive_root, [ap for ap, _src in plan['retired']], dry_run=True,
@@ -3112,6 +3112,7 @@ def run_update_tools(
     for archive_path, _src in plan['retired']:
         dest = archive_root / archive_path
         backup = _unique_backup_path(archive_root, archive_path, date_str)
+        edited = _retired_edit_note(dest, recorded_checksums.get(archive_path))
         try:
             backup.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(dest), str(backup))
@@ -3122,7 +3123,7 @@ def run_update_tools(
         backups_made = True
         print(
             f'Moved {archive_path} to {backup} - it is no longer part of the '
-            f'plaintext tools (kept, not deleted).'
+            f'plaintext tools (kept, not deleted).{edited}'
         )
 
     # Independent of the plan: a launcher whose bytes are current can still have
@@ -3425,11 +3426,28 @@ def run_update_tools(
     return Result(exit_code=EXIT_CLEAN, changed=changed, data=update_data)
 
 
+def _retired_edit_note(path: Path, recorded: str | None) -> str:
+    """Say so when a retired file holds the owner's own changes.
+
+    A playbook he adjusted stops taking effect the day it is retired. The file
+    is safe in the backup either way; without this line he would not learn that
+    his wording is the thing that moved.
+    """
+    try:
+        if not recorded or _sha256_file(path) == recorded:
+            return ''
+    except OSError:
+        return ''
+    return (' It holds changes of your own: they are in that copy, and nothing '
+            'reads it there.')
+
+
 def _report_plan(
     archive_root: Path,
     plan: dict,
     date_str: str,
     *,
+    recorded: dict[str, str],
     verbose: bool,
 ) -> None:
     """Print the would-do plan in plain English (dry-run preview only).
@@ -3457,6 +3475,7 @@ def _report_plan(
         print(
             f'Would move {archive_path} to {backup} - it is no longer part of the '
             f'plaintext tools (kept, not deleted).'
+            f'{_retired_edit_note(archive_root / archive_path, recorded.get(archive_path))}'
         )
 
     if verbose:

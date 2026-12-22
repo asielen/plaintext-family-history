@@ -1,4 +1,4 @@
-"""Tests for the transcribe-audio skill's script (TOOLING_INTERFACE §2.4).
+"""Tests for the import-recordings skill's transcription script and its page (TOOLING_INTERFACE §2.4).
 
 The transcription itself needs `faster-whisper`, a heavy optional dependency
 that is not installed in CI - and it is not what can go wrong here anyway.
@@ -65,9 +65,9 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import claim  # noqa: E402  (the real CLI the audit step drives)
 import process  # noqa: E402  (path set above, as every tool test here does)
 
-SKILL_DIR = ROOT / '.claude' / 'skills' / 'transcribe-audio'
+SKILL_DIR = ROOT / '.claude' / 'skills' / 'import-recordings'
 SCRIPT = SKILL_DIR / 'scripts' / 'transcribe_audio.py'
-SKILL_MD = SKILL_DIR / 'SKILL.md'
+SKILL_MD = SKILL_DIR / 'transcribe.md'
 
 
 def _load_script():
@@ -1373,16 +1373,6 @@ class AcceptedClaimSafetyTestCase(unittest.TestCase):
             self.assertIn(token, guardrails,
                           f'the Guardrails section never mentions {token!r}, though step 6 '
                           'writes to accepted claims')
-
-    def test_a_missing_verb_is_recorded_as_a_gap_not_papered_over(self):
-        """_STANDARD.md §6: a capability no `fha` verb owns is named, not hand-rolled."""
-        gap = SKILL_DIR / 'GAP.md'
-        self.assertTrue(gap.is_file(),
-                        'the skill reaches for claim-notes editing that no verb provides '
-                        'but records no GAP.md')
-        gap_text = gap.read_text(encoding='utf-8').lower()
-        self.assertIn('notes', gap_text)
-        self.assertIn('fha claim', gap_text)
 
     def test_a_value_only_edit_really_does_leave_the_old_reviewed_date(self):
         """The premise of this whole class, proven against the real CLI.

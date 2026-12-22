@@ -6172,7 +6172,7 @@ def inbox_park_relpath(rel: Path, triage_dirs: list[str]) -> Path:
 
 # The role tails a recording source's slug ends in when the session's first
 # recording is the primary (`{session}-audio`). A twin of
-# `.claude/skills/transcribe-audio/scripts/transcribe_audio.py`'s
+# `.claude/skills/import-recordings/scripts/transcribe_audio.py`'s
 # `_MEDIA_ROLE_SUFFIXES` - that script runs standalone and imports nothing
 # from here - pinned equal by a test (tests/test_process_inbox_filing.py).
 SESSION_MEDIA_SUFFIXES: tuple[str, ...] = ('-audio', '-video', '-recording')

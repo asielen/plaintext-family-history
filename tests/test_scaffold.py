@@ -1998,6 +1998,58 @@ class UpdateToolsTest(unittest.TestCase):
         # and it's dropped from the refreshed stamp
         self.assertNotIn('.fha/tools/oldtool.py', self._stamp()['files'])
 
+    def _retire_a_playbook(self):
+        """The archive has a playbook folder the next version folds into another."""
+        old = self.repo / '.claude' / 'skills' / 'old-letter'
+        _write(old / 'SKILL.md', '# old letter\n')
+        _write(old / 'scripts' / 'helper.py', 'print("old")\n')
+        _write(self.repo / '.claude' / 'skills' / 'keeper' / 'SKILL.md', '# keeper\n')
+        scaffold._write_manifest(self.repo)
+        with contextlib.redirect_stdout(io.StringIO()):
+            scaffold.run_update_tools(self.archive, self.repo)
+        shutil.rmtree(old)
+        _write(self.repo / '.claude' / 'skills' / 'keeper' / 'letter.md', '# letter\n')
+        scaffold._write_manifest(self.repo)
+
+    def test_a_retired_playbook_folder_goes_from_both_assistants(self):
+        self._retire_a_playbook()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = scaffold.run_update_tools(self.archive, self.repo)
+        self.assertEqual(rc, EXIT_CLEAN)
+        for home in ('.claude', '.agents'):
+            with self.subTest(home=home):
+                skills = self.archive / home / 'skills'
+                self.assertFalse((skills / 'old-letter').exists())
+                self.assertTrue((skills / 'keeper' / 'letter.md').is_file())
+        self.assertEqual(len(list((self.archive / '.plaintext-backup').rglob('helper.py'))), 2)
+        self.assertNotIn('changes of your own', out.getvalue())
+
+    def test_a_retired_playbook_he_changed_is_kept_and_he_is_told(self):
+        self._retire_a_playbook()
+        mine = self.archive / '.claude' / 'skills' / 'old-letter' / 'SKILL.md'
+        _write(mine, '# old letter\nAlways sign it with my full name.\n')
+        for dry_run in (True, False):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                scaffold.run_update_tools(self.archive, self.repo, dry_run=dry_run)
+            told = [ln for ln in out.getvalue().splitlines() if 'changes of your own' in ln]
+            self.assertEqual(len(told), 1, out.getvalue())
+            self.assertIn('.claude/skills/old-letter/SKILL.md', told[0])
+        self.assertFalse(mine.exists())
+        kept = [p.read_text(encoding='utf-8')
+                for p in (self.archive / '.plaintext-backup').rglob('SKILL.md')]
+        self.assertIn('# old letter\nAlways sign it with my full name.\n', kept)
+
+    def test_a_file_he_added_to_a_retired_playbook_is_not_touched(self):
+        self._retire_a_playbook()
+        note = self.archive / '.claude' / 'skills' / 'old-letter' / 'my-addresses.md'
+        _write(note, 'the county office\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            scaffold.run_update_tools(self.archive, self.repo)
+        self.assertEqual(note.read_text(encoding='utf-8'), 'the county office\n')
+        self.assertEqual([p.name for p in note.parent.iterdir()], ['my-addresses.md'])
+
     def test_added_file_copied_in(self):
         _write(self.repo / 'tools' / 'newtool.py', 'print("new")\n')
         scaffold._write_manifest(self.repo)

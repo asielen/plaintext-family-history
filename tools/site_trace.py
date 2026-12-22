@@ -214,7 +214,7 @@ TRACE: dict[str, dict[str, Trace]] = {
     },
     'source': {
         'summary': _t(
-            'Edit the `## Summary` part of {file} (the summarize-recording skill drafts one; '
+            'Edit the `## Summary` part of {file} (the mine-transcript skill drafts one; '
             '`fha confirm draft {id}` accepts it). A quote is a `quotes:` line there.',
             Feed(HEADING, 'Summary', 'the `## Summary` part of the source record'),
             Feed(FIELD, 'quotes', 'the `quotes:` lines of the source record')),

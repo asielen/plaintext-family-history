@@ -1763,7 +1763,7 @@ class ThirdReviewTests(InboxFilingTestCase):
     def test_session_suffixes_agree_with_the_transcribe_script(self) -> None:
         import re
         from _lib import SESSION_MEDIA_SUFFIXES
-        script = (ROOT / '.claude' / 'skills' / 'transcribe-audio' / 'scripts'
+        script = (ROOT / '.claude' / 'skills' / 'import-recordings' / 'scripts'
                   / 'transcribe_audio.py').read_text(encoding='utf-8')
         m = re.search(r'^_MEDIA_ROLE_SUFFIXES = (\(.*?\))$', script, re.M)
         self.assertIsNotNone(m)

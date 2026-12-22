@@ -1815,7 +1815,7 @@ class CopyMeNextStepsNameTheLauncherTests(unittest.TestCase):
     and handed a fix his shell refuses.
 
     The convention this pins is the one commit 7c6ee13 settled for the browser
-    companion's copy card and f1a246d reused for transcribe-audio's attach
+    companion's copy card and f1a246d reused for the recordings skill's attach
     line: a command printed to be copied carries the prefix its shell needs.
     """
 

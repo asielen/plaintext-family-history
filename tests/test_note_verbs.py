@@ -1229,25 +1229,25 @@ class DiscoveryEditTests(_Base):
 SKILLS = ROOT / '.claude' / 'skills'
 
 
-def _skill(name):
-    return (SKILLS / name / 'SKILL.md').read_text(encoding='utf-8')
+def _skill(name, page='SKILL.md'):
+    return (SKILLS / name / page).read_text(encoding='utf-8')
 
 
 class SkillsUseTheVerbsTests(unittest.TestCase):
-    def test_reconcile_site_edits_writes_home_with_the_verb(self) -> None:
-        text = _skill('reconcile-site-edits')
+    def test_the_hand_edit_rescue_writes_home_with_the_verb(self) -> None:
+        text = _skill('edit-site-page', 'hand-edits.md')
         self.assertIn('fha site home --file', text)
         self.assertIn('fha site home --show', text)
 
     def test_records_to_get_creates_its_story_and_shares_it_with_the_verbs(self) -> None:
-        text = _skill('records-to-get')
+        text = _skill('records-to-get', 'story-page.md')
         self.assertIn('fha story new --name records-we-are-looking-for', text)
         self.assertIn('fha story set records-we-are-looking-for --share true', text)
         self.assertNotIn('Add `share: true`, since he asked', text)
 
     def test_no_skill_tells_the_agent_to_hand_edit_a_story_header(self) -> None:
         import re
-        for path in SKILLS.glob('*/SKILL.md'):
+        for path in SKILLS.glob('*/*.md'):
             text = path.read_text(encoding='utf-8')
             self.assertNotRegex(text, r'(?i)(add|set|write) `?share: true`?[ ,]', path.name)
             self.assertNotRegex(text, r'(?i)edit the `(share|summary|author)`', path.name)
@@ -1265,14 +1265,14 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
         self.assertIn('--remove N', text)
 
     def test_no_skill_tells_the_agent_to_hand_edit_the_discoveries_log(self) -> None:
-        for path in SKILLS.glob('*/SKILL.md'):
+        for path in SKILLS.glob('*/*.md'):
             for line in path.read_text(encoding='utf-8').splitlines():
                 if 'discoveries.md' in line and 'ever' not in line:
                     self.assertNotRegex(line, r'(?i)(edit|fix|remove|delete)[^.]{0,40}by hand', path.name)
 
     def test_no_skill_tells_the_agent_to_edit_home_md_by_hand(self) -> None:
         import re
-        for path in SKILLS.glob('*/SKILL.md'):
+        for path in SKILLS.glob('*/*.md'):
             text = path.read_text(encoding='utf-8')
             self.assertNotRegex(text, r'(?i)(edit|rewrite|overwrite) `?notes/home\.md`? by hand',
                                 path.name)

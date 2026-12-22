@@ -1,20 +1,16 @@
----
-name: write-records-request
-description: >
-  "Write to the county for the death certificate", "draft a letter to the state archive", "how do I ask for this record?". Drafts a short letter asking an office for a record. He fills in the blanks and sends it.
----
+# A letter asking for a record
 
-# write-records-request
+Read this when he wants a letter to an office that holds a record on paper. The list itself, and its lines and stamps, are in [`SKILL.md`](SKILL.md).
 
-A record that exists only on paper at a county office or a state archive has to be asked for by letter. This skill writes that letter for him: short, polite, with only what the office needs to find the record. He reads it, fills in the blanks and sends it himself. The skill never contacts anyone.
+A record that exists only on paper at a county office or a state archive has to be asked for by letter. The letter is short, polite, with only what the office needs to find the record. He reads it, fills in the blanks and sends it himself. You never contact anyone.
 
-## When this runs
+## When to write one
 
-"Write to the county for Thomas's death certificate", "draft a letter to the state archive", "how do I ask for this record?", "write the letter for that one on my list", or when `research-next` or `records-to-get` has named a record that can be had only by letter and he says yes to a draft.
+"Write to the county for Thomas's death certificate", "draft a letter to the state archive", "how do I ask for this record?", "write the letter for that one on my list", or when `research-next` or the list has named a record that can be had only by letter and he says yes to a draft.
 
-## The contract for this skill (state it before you start)
+## The rules for a letter
 
-- **It drafts; he sends.** The skill never emails, posts, uploads or submits anything, and it never says a request "has been sent".
+- **It drafts; he sends.** You never email, post, upload or submit anything, and never say a request "has been sent".
 - **Facts come from accepted claims.** A `suggested` claim may appear only as "the family believes" and only if he agrees to that wording. Nothing disputed or rejected goes in.
 - **A letter leaves the archive, so the sharing rules apply** (AGENTS.md contract rule 6). The letter carries no living person's details except his own (as the requester, in the sender block he types himself). Nothing marked `restricted` goes in, and no DNA material, unless he names that specific item and asks for it to go. A person with `living: unknown` counts as living. The person the record is about is normally long dead; when the record is recent enough that the person, a spouse or a child may be living, say so and ask before using any name.
 - **Addresses, fees, forms, identity rules and waiting times are never invented.** Each is a bracketed placeholder or carries "(check this)". The only things stated as fact are the ones in his own archive.
@@ -63,7 +59,7 @@ A record that exists only on paper at a county office or a state archive has to 
    ```
    One paragraph per line, the letter inside a `text` code block, and this line at the end:
    ```
-   <!-- AI-DRAFT {date} {model} - records request drafted by write-records-request -->
+   <!-- AI-DRAFT {date} {model} - records request letter (records-to-get) -->
    ```
    Create the `letters/` folder if it is not there. A letter he does not want kept is never saved. Do not write the letter into the person's record or a source.
 
@@ -79,7 +75,7 @@ A record that exists only on paper at a county office or a state archive has to 
    ```
    `years:` is the span he asked about, written as `1911/1925`. A request is still to do, so `research-next` and the report keep showing the lead until the answer comes back. When the answer arrives, the reply is a source: hand off to `process-source`. Then add a **new** dated entry with the outcome (`found [[s-…]]`, `nil`, or `unavailable (why)`). Never edit the old `requested` entry.
 
-   In the same turn, stamp his list: add ` REQUESTED 2026-11-22` (the day he sent it) at the end of the record's line in `notes/records-to-get.md`, after showing him the changed line and hearing his yes. If the record is not on the list yet, offer to add its line under the office's heading with the stamp already on it (the `records-to-get` skill's line shape: `- Thomas Edward Hartley: death certificate (about 1915, Breton County, Kansas). By letter to the Breton County clerk. Fee not known (check this). Refs: p-de957bcda1 REQUESTED 2026-11-22`). Never delete or reword the line; when the reply comes, `records-to-get` stamps it `DONE`.
+   In the same turn, stamp his list: add ` REQUESTED 2026-11-22` (the day he sent it) at the end of the record's line in `notes/records-to-get.md`, after showing him the changed line and hearing his yes. If the record is not on the list yet, offer to add its line under the office's heading with the stamp already on it (in the list's line shape: `- Thomas Edward Hartley: death certificate (about 1915, Breton County, Kansas). By letter to the Breton County clerk. Fee not known (check this). Refs: p-de957bcda1 REQUESTED 2026-11-22`). Never delete or reword the line; when the reply comes, step 4 of [`SKILL.md`](SKILL.md) stamps it `DONE`.
 
 6. **End with one next step.** After a draft: "Fill in the brackets and check the address on their website before you send it." After a log entry: "When the reply comes, drop it in the inbox and I will process it."
 
@@ -92,11 +88,4 @@ A record that exists only on paper at a county office or a state archive has to 
 - No invented address, fee, form, identity rule or waiting time. Each is a placeholder or carries "(check this)".
 - One page. One question at a time.
 - Saved only on a yes; the log entry and the `REQUESTED` stamp written only once he says it went, each on his yes; a `requested` entry is never edited afterward, and a line on his list is never deleted.
-- A reply that arrives is processed as a source by `process-source`. This skill drafts no claims.
-
-## Done when
-
-- On `example-archive`, "write to the county for Thomas Hartley's death certificate" shows a letter with placeholders and "(check this)" on the address and the fee, names no `living: true` or `unknown` person other than the requester, and writes nothing to disk until he says yes.
-- After "I sent it", exactly one `result: requested (...)` entry is added to `notes/research-log.md`, and a later reply adds a new entry rather than changing that one.
-- After "I sent it" and his yes, the record's line in `notes/records-to-get.md` ends `REQUESTED` with that day (added with the stamp if it was not listed), and `fha lint` raises no W182.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
+- A reply that arrives is processed as a source by `process-source`. A letter drafts no claims.

@@ -1,10 +1,6 @@
----
-name: transcribe-audio
-description: >
-  "Transcribe this recording", "run this through whisper", "get a better transcript of the interview". Makes a fresh written transcript of a recording on this computer and files it beside the original. Never replaces an earlier transcript.
----
+# A fresh transcript of a recording
 
-# transcribe-audio
+Read this when he wants a recording transcribed, or transcribed again, whether or not it is new to the archive. Step 6 of [`SKILL.md`](SKILL.md) uses the same script for recordings that are just coming in.
 
 Local re-transcription for family recordings. The engine is `faster-whisper` (`pip install faster-whisper`, once, on the machine that holds the audio); ffmpeg is optional (a PyAV fallback is built in). CPU-only is fine: budget roughly realtime for `medium`, faster for `small`. Nothing here is an `fha` verb. Whisper runs from this skill's own `scripts/` because it depends on a local model, does not port across machines, and produces a working draft rather than an archive record.
 
@@ -15,7 +11,7 @@ Invoke `fha` through the archive-root launcher (`./fha` / `.\fha`, AGENTS.md §T
 1. **Locate the audio.** Usually an archived asset under the documents root (`documents/interviews/..._s-xxxxxxxxxx.m4a`). Never move or rename it.
 2. **Run the script** (long-running, so run it in the background):
    ```
-   python ".claude/skills/transcribe-audio/scripts/transcribe_audio.py" \
+   python ".claude/skills/import-recordings/scripts/transcribe_audio.py" \
        "<path-to-audio>" --model medium --outdir "<scratchpad>/whisper" --name <stem>
    ```
    Model choice: `small` for a quick pass; `medium` or larger when the goal is recovering garbled proper names (in a family archive it usually is). Other flags: `--language en` (or `auto` to let whisper detect it) and `--force`, which re-does a recording whose outputs are already there. Exit codes: `0` written (or already present), `1` no speech found and nothing written, `2` it could not run (the message names the next step).
@@ -28,7 +24,7 @@ Invoke `fha` through the archive-root launcher (`./fha` / `.\fha`, AGENTS.md §T
    hartley-thomas-interview-1998-06-14-farm-whisper-transcript_S-x9qcves0nm.md
    ```
 
-   All three grow from the one stem `hartley-thomas-interview-1998-06-14-farm`, so that is exactly what `--name` gets. Take it from the file you are transcribing, dropping its `-{role}` and its `_s-id` (the script's default `--name` does that for you). Don't make a fresh slug of your own: `hartley-thomas-1998-06-14-farm` drops `interview-` and sends every whisper file to its own clump, because `2` sorts before `i`. If the existing siblings disagree with each other, the source record's own filename gives the canonical slug: match it, and **leave the odd file exactly as it is.** A documents-root file is renamed once, by `fha process`, and no verb renames it again. `fha reconcile` re-ties files that *moved* by matching the unchanged filename, so a hand-rename breaks the tie instead of healing it, and hand-editing a `files:` entry is off the table for the same reason. Say plainly which file looks out of line and leave the reorganizing to the human; when he has moved things, `fha reconcile --dry-run` (then `fha reconcile`) re-ties the paths. This mirrors the naming rule in `import-recordings` step 5, and the two must stay in agreement.
+   All three grow from the one stem `hartley-thomas-interview-1998-06-14-farm`, so that is exactly what `--name` gets. Take it from the file you are transcribing, dropping its `-{role}` and its `_s-id` (the script's default `--name` does that for you). Don't make a fresh slug of your own: `hartley-thomas-1998-06-14-farm` drops `interview-` and sends every whisper file to its own clump, because `2` sorts before `i`. If the existing siblings disagree with each other, the source record's own filename gives the canonical slug: match it, and **leave the odd file exactly as it is.** A documents-root file is renamed once, by `fha process`, and no verb renames it again. `fha reconcile` re-ties files that *moved* by matching the unchanged filename, so a hand-rename breaks the tie instead of healing it, and hand-editing a `files:` entry is off the table for the same reason. Say plainly which file looks out of line and leave the reorganizing to the human; when he has moved things, `fha reconcile --dry-run` (then `fha reconcile`) re-ties the paths. This is the naming rule of step 5 in `SKILL.md`, and the two must stay in agreement.
 
    **A `--name` is a filename, and it has to be a valid one on every system.** The script checks it before it loads the model. A path separator, a leftover `_s-id`, a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with or without an extension), one of `<>:"|?*`, a control character, or a trailing dot or space is refused in the first second with a valid example, not after an hour of transcription. The Windows rules apply on Linux and macOS too, because the archive travels and the next machine to open it may be a Windows one. Plain letters, digits and hyphens always pass.
 
@@ -42,7 +38,7 @@ Invoke `fha` through the archive-root launcher (`./fha` / `.\fha`, AGENTS.md §T
 
    Tell the human what it says. The leftover `.part`, `.kept` and `.publishing` files in that folder can be deleted once the new transcript looks right.
 3. **Review the output** (`<name>.md`, timestamped) against the passages that mattered, especially names the original transcript garbled.
-4. **Keep BOTH transcripts on the source, always.** This skill ends with one source record carrying the audio plus every transcript of it, each under its own role:
+4. **Keep BOTH transcripts on the source, always.** The work ends with one source record carrying the audio plus every transcript of it, each under its own role:
    - the original app or human transcript (role `transcript`). If the recording arrived with one and it isn't archived yet, attach it too; if the audio itself isn't archived yet, run it through `process-source` first;
    - the whisper pass (role `whisper-transcript`). Copy the reviewed `.md` out of the scratch folder into the recording's own folder first, so it is filed beside the recording (it is a new working file, not an archived original), and then attach it, previewing as always:
    ```
