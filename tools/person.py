@@ -9,7 +9,7 @@ person.py - fha person: deterministic person-field write-backs (TOOLING §3c).
                      [--dry-run] [--root PATH]
   fha person set-living <p-id> true|false|unknown [--dry-run] [--root PATH]
   fha person set-sex <P-id> M|F|intersex|unknown [--dry-run] [--root PATH]
-  fha person set-external-id <P-id> SITE ID [--replace] [--dry-run] [--root PATH]
+  fha person set-external-id <P-id> SITE ID [--replace | --duplicate | --remove] [--dry-run] [--root PATH]
   fha person set-external-reviewed <P-id> SITE [--date DATE] [--id ID] [--dry-run] [--root PATH]
   fha person set-external-reviewed --from-file ROWS.csv [--dry-run | --yes] [--root PATH]
   fha person tag <p-id> (--add TAG... | --remove TAG... | --list) [--dry-run] [--root PATH]
@@ -193,7 +193,9 @@ CODE MAP
   _frontmatter_edit_problem   - _lib.living_edit_problem: the living-specific guard
   run_set_living              - _lib.set_person_living: validate, locate, edit
   run_set_sex                 - same shape for sex:, ends with the brackets nudge
-  run_set_external_id         - one key in external_ids: (WikiTree id etc.); refuses an id another person holds
+  run_set_external_id         - one key in external_ids: (WikiTree id etc.); refuses an id another
+                                 person holds; adds, swaps and removes extra pages
+                                 (external_duplicates:, _make_main_page, _set_extra_page)
   _people_external_ids / _external_id_taken - one read of every person's ids, and who holds one
   _external_site_problem / _external_id_problem / _external_block_problem /
   _set_external_entry         - the checks and the one-line edit external_ids: and
@@ -295,7 +297,15 @@ from _lib import (
     tag_text,
     index_after_write,
     relationship_nature_word,
+    page_notes,
+    comments_dropped,
+    external_page_comments,
+    without_main_page_comments,
+    fm_key_pattern,
+    EXTERNAL_DUPLICATES,  # a person's other pages on a site (SPEC A.7)
     external_id_adds_tree,
+    external_pages,
+    set_duplicate_page,
     same_external_id,     # an Ancestry bare number and tree/number are one profile
     parse_questions,      # question entries, to check a --working-answer h-id exists
     strip_link_wrapper,
@@ -1547,8 +1557,10 @@ _EXTERNAL_ID_SHAPES = {
 def _people_external_ids(
     archive_root: Path,
 ) -> tuple[list[tuple[str, str, str, dict]], list[Path]]:
-    """Every person's `external_ids:`, as (p-id, name, merged-into p-id or '',
-    ids), and the person files that could not be read.
+    """Every person's pages on other sites, main and extra (`external_ids:` and
+    `external_duplicates:`), as (p-id, name, merged-into p-id, {site: ids}),
+    and the person files that could not be read. The merged-into p-id is ''
+    for a record that is not merged and '?' for a merged one that names nobody.
 
     Reads the person files, never the index, so a stale index cannot let the
     same profile land on two people."""
@@ -1567,25 +1579,20 @@ def _people_external_ids(
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             unreadable.append(p)
             continue
-        ext = meta.get('external_ids') if isinstance(meta, dict) else None
-        if not isinstance(ext, dict):
+        if not isinstance(meta, dict):
             continue
-        into = normalize_id(str(meta.get('merged_into') or '')) if is_merged_meta(meta) else ''
+        ids = {site: [p['id'] for p in pages if p['id']]
+               for site, pages in external_pages(meta)[0].items()}
+        into = ''
+        if is_merged_meta(meta):
+            into = normalize_id(str(meta.get('merged_into') or '')) or '?'
         people.append((normalize_id(parsed['id_str']), str(meta.get('name') or '').strip(),
-                       into, ext))
+                       into, ids))
     return people, unreadable
 
 
-def _same_outside_page(site: str, a: object, b: object) -> bool:
-    """Do two ids name one page on `site`, for the rule that one page belongs
-    to one person? Capitals never tell two pages apart here: a page given to a
-    second person is refused, so the doubt goes to asking."""
-    return (str(a or '').strip().casefold() == str(b or '').strip().casefold()
-            or same_external_id(site, a, b))
-
-
 def _external_id_taken(
-    archive_root: Path, pid: str, key: str, value: str, label: str,
+    archive_root: Path, pid: str, key: str, value: str, label: str, mentions: list[str],
     scan: tuple[list[tuple[str, str, str, dict]], list[Path]] | None = None,
 ) -> str | None:
     """Why `key: value` may not go on `pid`, or None when no one else has it.
@@ -1593,16 +1600,32 @@ def _external_id_taken(
     One profile is one person, so an id ANOTHER person holds is refused,
     naming them. A person file that could not be read is a refusal too, since
     it may be the one holding this id. Site keys match without case (a
-    hand-typed `WikiTree:` is the same site). A tombstone merged into `pid` is
-    the same person and does not count. `scan` is `_people_external_ids`'s
-    answer, for a caller checking many ids in one run."""
+    hand-typed `WikiTree:` is the same site). A record merged away holds
+    nothing: only the person it ended up in can. When it still lists the page
+    (a merge that could not move it), a line saying so is added to `mentions`,
+    for the caller to show. `scan` is `_people_external_ids`'s answer, for a
+    caller checking many ids in one run."""
     people, unreadable = scan if scan is not None else _people_external_ids(archive_root)
-    for other, name, into, ext in people:
-        if pid in (other, into):
+    by_id = {person[0]: person for person in people}
+
+    def shown(who: str) -> str:
+        name = by_id[who][1] if who in by_id else ''
+        return f'{fmt_id_display(who)} ({name})' if name else fmt_id_display(who)
+
+    for other, _name, into, ids in people:
+        if other == pid:
             continue
-        if any(str(k).casefold() == key and _same_outside_page(key, v, value)
-               for k, v in ext.items()):
-            who = f'{fmt_id_display(other)} ({name})' if name else fmt_id_display(other)
+        if any(same_external_id(key, held, value) for held in ids.get(key, ())):
+            who = shown(other)
+            if into:
+                seen = {other}
+                while into in by_id and by_id[into][2] and into not in seen:
+                    seen.add(into)
+                    into = by_id[into][2]
+                merged = f'merged into {shown(into)}' if into != '?' else 'merged away'
+                mentions.append(f'The old record {who}, {merged}, still mentions {key} page '
+                                f'{value}. An old record does not count as holding it.')
+                continue
             return (f'{key}: {value} already belongs to {who}. One profile is one person: '
                     f'if {who} and {label} are the same person, merge them with '
                     '`fha confirm merge`; if not, check the id. Nothing was written.')
@@ -1642,7 +1665,7 @@ def _external_block_problem(path: Path, meta: dict, field: str, key: str, value:
     `key: value` as the record stands, or None."""
     block = meta.get(field)
     if block is not None and not isinstance(block, dict):
-        what = 'id' if field == 'external_ids' else 'date'
+        what = {'external_ids': 'id', 'external_reviewed': 'date'}.get(field, 'pages')
         return (f'{field}: in {path.name} is not a list of site: {what} pairs, so it '
                 f'cannot be edited safely. Open {path} and add {key}: {value} by hand. '
                 'Nothing was written.')
@@ -1654,10 +1677,11 @@ def _external_block_problem(path: Path, meta: dict, field: str, key: str, value:
     return None
 
 
-def _set_external_entry(path: Path, text: str, field: str, key: str, value: str,
+def _set_external_entry(path: Path, text: str, field: str, key: str, value: str | None,
                         label: str) -> tuple[str | None, str | None]:
     """`text` with `key: value` set under `field:` (`external_ids` or
-    `external_reviewed`), as (new text, None), or (None, why not).
+    `external_reviewed`), as (new text, None), or (None, why not). `value`
+    None takes the line out, for a page that has no last look.
 
     Only that one line changes, and a comment on it stays. The result is read
     back before it is returned: the entry must read as asked, and every other
@@ -1665,15 +1689,16 @@ def _set_external_entry(path: Path, text: str, field: str, key: str, value: str,
     before_meta = safe_load_yaml(FRONT_RE.match(text).group(1))
     lines = text.split('\n')
     bounds = frontmatter_fence_span(lines)
+    by_hand = (f'delete the {key}: line' if value is None else f'add {key}: {value}')
     if bounds is None:
         return None, (
             f'could not locate the frontmatter fences in {path.name} to edit safely. '
-            f'Open {path} and add {key}: {value} under {field}: by hand. '
+            f'Open {path} and {by_hand} under {field}: by hand. '
             'Nothing was written.')
     start, end = bounds
     cr = '\r' if lines[start].endswith('\r') else ''
     # A day is written bare, as `created:` is; an id is quoted where YAML needs it.
-    shown = value if field == 'external_reviewed' else yaml_inline(value)
+    shown = value if field == 'external_reviewed' or value is None else yaml_inline(value)
     rendered = f'{key}: {shown}'
     new_lines = list(lines)
     span = _fm_top_level_key_span(lines, start, end, field)
@@ -1686,12 +1711,14 @@ def _set_external_entry(path: Path, text: str, field: str, key: str, value: str,
         new_lines[at:at] = [f'{field}:{cr}', f'  {rendered}{cr}']
     else:
         key_line, span_end = span
-        m = re.match(rf'^{field}\s*:\s*(.*?)\r?$', lines[key_line])
+        m = re.match(rf'^{fm_key_pattern(field)}\s*(.*?)\r?$', lines[key_line])
         inline = m.group(1) if m else 'x'
         if inline and not inline.startswith('#'):
             return None, (
                 f'{field}: in {path.name} is written on one line, which this '
-                f'tool will not rewrite. Open {path} and add {key}: {value} by hand. '
+                f'tool will not rewrite. Open {path} and '
+                + (f'put each site there on a line of its own (or delete the {key} date, if you do '
+                   'not need it)' if value is None else by_hand) + ' by hand. '
                 'Nothing was written.')
         child_indent = '  '
         child_line = None
@@ -1701,7 +1728,11 @@ def _set_external_entry(path: Path, text: str, field: str, key: str, value: str,
                 if re.match(rf'''^(["']?){re.escape(key)}\1\s*:''', lines[j].lstrip()):
                     child_line = j
                     break
-        if child_line is not None:
+        if value is None and len(before_meta.get(field) or {}) == 1:
+            del new_lines[key_line:span_end]
+        elif value is None and child_line is not None:
+            del new_lines[child_line]
+        elif child_line is not None:
             new_lines[child_line] = (
                 f'{child_indent}{rendered}'
                 f'{scalar_line_comment(lines[child_line].rstrip(chr(13)))}{cr}')
@@ -1724,38 +1755,169 @@ def _set_external_entry(path: Path, text: str, field: str, key: str, value: str,
         after = after if isinstance(after, dict) else {}
         kept = {k: v for k, v in after.items() if k != key}
         had = {k: v for k, v in (before_meta.get(field) or {}).items() if k != key}
-        if str(after.get(key)) != value:
-            problem = f'the edit would not have read back as {key}: {value}'
+        if (key in after) if value is None else str(after.get(key)) != value:
+            problem = 'the edit would not have read back as asked'
         elif kept != had:
             what = 'ids' if field == 'external_ids' else 'dates'
             problem = f'the other {what} under {field}: would not have survived the edit'
     if problem is not None:
         return None, (
             f'Refusing to change {label}: {problem}, so saving could corrupt the '
-            f'record. Nothing was written. Open {path} and add {key}: {value} '
+            f'record. Nothing was written. Open {path} and {by_hand} '
             f'under {field}: by hand, then run `fha lint`.')
     return new_text, None
+
+
+def _write_external_edit(result: Result, path: Path, text: str, new_text: str, said: str,
+                         would: str, dry_run: bool, next_line: str,
+                         mentions: list[str] | tuple = ()) -> Result:
+    """Finish a one-person edit of the pages on other sites: show it (a dry
+    run, `would` first) or write it (`said`), then each line of `mentions` and
+    any comment of his that goes with the line it was on."""
+    gone = comments_dropped(text, new_text)
+    if gone:
+        mentions = [*mentions, f'A comment beside it goes too: {"; ".join(gone)}']
+    if dry_run:
+        result.data['status'] = 'dry-run'
+        result.add('info', f'[dry-run] {would}')
+        for line in mentions:
+            result.add('info', f'[dry-run] {line}')
+        for dline in difflib.unified_diff(
+            text.splitlines(), new_text.splitlines(),
+            fromfile=f'{path} (before)', tofile=f'{path} (after)', lineterm='',
+        ):
+            result.add('info', dline)
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+    try:
+        write_text_exact_atomic(path, reapply_newline(new_text, text))
+    except OSError as e:
+        return _refuse_result(
+            result, 'refused',
+            f'cannot write {path}: {e}. Check the file is not open elsewhere and '
+            'the folder is writable, then retry.')
+    result.data['status'] = 'ok'
+    result.note_changed(path)
+    result.add('info', said, path=path)
+    for line in mentions:
+        result.add('info', line)
+    result.add('info', f'Next: run `fha index` so {next_line}.', next_step='fha index')
+    return result
+
+
+def _comments_left(text: str, new_text: str, key: str, held: str | None = None) -> list[str]:
+    """The line that tells him a comment above a page taken off stayed in the
+    record, since it may be about the whole list; none when there is none."""
+    gone = comments_dropped(text, new_text)
+    left = [c for _line, _col, c, about_list in external_page_comments(text, key, held)
+            if about_list and c not in gone]
+    return [f'The comment above it may be about the whole list, so it was left there: '
+            f'{"; ".join(left)}'] if left else []
+
+
+def _set_extra_page(path: Path, text: str, key: str, held: str | None,
+                    entry: dict | None) -> tuple[str | None, str | None]:
+    """`_lib.set_duplicate_page` as (new text, None) or (None, why not)."""
+    try:
+        return set_duplicate_page(text, key, held, entry), None
+    except ValueError as e:
+        return None, (f'could not change {path.name} safely: {e}. Open {path} and edit '
+                      f'{EXTERNAL_DUPLICATES}: by hand, then run `fha lint`. Nothing was written.')
+
+
+def _page_entry(page: dict, **change: str | None) -> dict:
+    """An extra page's mapping with `id` or `reviewed` changed; anything else
+    the human wrote there stays."""
+    entry = {**(page['entry'] or {}), **change}
+    return {k: v for k, v in entry.items() if k not in change or v is not None}
+
+
+def _empty_look_dropped(main: dict | None) -> str:
+    """The sentence that a look which found no page (SPEC A.7) is dropped,
+    now that there is a page it was never a look at; '' when there was none."""
+    if main is None or main['id'] is not None or not main['day']:
+        return ''
+    return (f' The look on {main["day"]} found no page, so that day is dropped: this page has '
+            'not been looked at yet.')
+
+
+def _unreadable_look(path: Path, key: str, page: dict | None, label: str) -> str | None:
+    """Why a page's last look cannot be moved or cleared: it is not a day, and
+    what he meant by it is his to say. None when there is no such problem."""
+    if page is None or page['written'] is None:
+        return None
+    return (f'{label}: the day {key}{" page " + page["id"] if page["id"] else ""} was last looked '
+            f'at reads {page["written"] or "(nothing)"}, which is not a past day. Open {path} and '
+            'correct it by hand, then run this again. Nothing was written.')
+
+
+def _make_main_page(path: Path, text: str, key: str, main: dict | None, extra: dict,
+                    keep_old: bool, label: str,
+                    value: str | None = None) -> tuple[str | None, str | None]:
+    """`text` with `extra` as the person's main page on `key`, its last look
+    with it. The page that was the main one becomes the extra page, or goes
+    when `keep_old` is off. `value` is a fuller form of `extra`'s id (an
+    Ancestry one with its tree). (None, why not) when it cannot be done.
+
+    What he wrote beside either page, as a `note:` or a `# comment`, is about
+    that page alone. It must not end up beside the other one or be lost, so
+    with any there he is asked to move it first."""
+    problem = _unreadable_look(path, key, main, label) or _unreadable_look(path, key, extra, label)
+    for page, held in ((extra, extra['id']), (main, None)):
+        if problem is not None or page is None:
+            continue
+        wrote = [w for w in (page_notes(page), *(
+            c[2] for c in external_page_comments(text, key, held))) if w]
+        if wrote:
+            problem = (f'{label}: you wrote this beside {key} page {page["id"] or "(none found)"}: '
+                       f'{"; ".join(wrote)}. It is about that page alone, and this change would '
+                       f'lose it or leave it beside another page. Open {path}, move it somewhere '
+                       'else (the research notes, for example), then run this again. '
+                       'Nothing was written.')
+    if problem is not None:
+        return None, problem
+    new_text, problem = _set_external_entry(
+        path, text, 'external_ids', key, value or extra['id'], label)
+    if problem is None and (extra['day'] or (main and main['day'])):
+        new_text, problem = _set_external_entry(
+            path, new_text, 'external_reviewed', key, extra['day'], label)
+    if problem is None:
+        entry = (_page_entry(extra, id=main['id'], reviewed=main['day'])
+                 if keep_old and main and main['id'] else None)
+        new_text, problem = _set_extra_page(path, new_text, key, extra['id'], entry)
+    return new_text, problem
 
 
 def run_set_external_id(
     archive_root: Path, person_id: str, key: str, value: str,
     replace: bool = False, dry_run: bool = False,
+    duplicate: bool = False, remove: bool = False,
 ) -> Result:
-    """Record which profile on another site is this person's (SPEC A.7
+    """Record which page on another site is this person's (SPEC A.7
     `external_ids:`), so the next capture and the WikiTree export match the
     right person; return a Result.
 
-    Writes or replaces ONE key in the person's `external_ids:` mapping and
-    nothing else. A key the person already holds with the same value is a
-    no-op; with a different value it asks for `--replace`; a key:value that
-    another person holds is refused, naming that person. `data` is {'status':
-    'ok'|'already'|'dry-run'|'needs-replace'|'not-found'|'merged'|'refused',
-    'person_id', 'path', 'key', 'old', 'new'}."""
+    The plain form writes or replaces ONE key in the person's `external_ids:`
+    mapping and nothing else. A key the person already holds with the same
+    value is a no-op; with a different value it asks for `--replace`; a page
+    that another person holds is refused, naming that person.
+
+    A person with several pages on one site keeps the others in
+    `external_duplicates:`. `duplicate` adds one there. `replace` with one of
+    them makes it the main page and keeps the old main page as an extra, each
+    with its own last look. `remove` takes a page off once the site has merged
+    the two; when that is the main page, the one page left becomes the main.
+
+    `data` is {'status': 'ok'|'already'|'dry-run'|'needs-replace'|'not-there'|
+    'not-found'|'merged'|'refused', 'person_id', 'path', 'key', 'old', 'new'},
+    'old' and 'new' being the main page before and after."""
     result = Result(data={'status': None, 'person_id': None, 'path': None,
                           'key': None, 'old': None, 'new': None})
     key = (key or '').strip().lower()
     value = (value or '').strip()
     problem = _external_site_problem(key) or _external_id_problem(key, value)
+    if problem is None and replace + duplicate + remove > 1:
+        problem = ('Give only one of --replace, --duplicate and --remove. Nothing was written.')
     if problem is not None:
         return _refuse_result(result, 'refused', problem)
     if key == 'familysearch':
@@ -1771,59 +1933,141 @@ def run_set_external_id(
     name = str(before_meta.get('name') or '').strip()
     label = f'{fmt_id_display(pid)} ({name})' if name else fmt_id_display(pid)
 
-    problem = _external_block_problem(path, before_meta, 'external_ids', key, value, label)
-    if problem is not None:
-        return _refuse_result(result, 'refused', problem)
-    ext = before_meta.get('external_ids')
-    old_raw = (ext or {}).get(key)
-    old = str(old_raw).strip() if old_raw is not None and str(old_raw).strip() else None
+    for field in ('external_ids', EXTERNAL_DUPLICATES):
+        problem = _external_block_problem(path, before_meta, field, key, value, label)
+        if problem is not None:
+            return _refuse_result(result, 'refused', problem)
+    pages = external_pages(before_meta)[0].get(key, [])
+    main = next((p for p in pages if p['main']), None)
+    extras = [p for p in pages if not p['main']]
+    old = main['id'] if main else None
     if old is not None and key == 'familysearch':
         old = old.upper()
     result.data['old'] = old
-    if old == value:
+    extra = next((p for p in extras if same_external_id(key, p['id'], value)), None)
+    index_line = 'searches and exports see the new id'
+    # The same page as the main one, whatever its capitals or Ancestry form.
+    is_main = old is not None and same_external_id(key, old, value)
+    adds_tree = is_main and external_id_adds_tree(key, old, value)
+    mentions: list[str] = []        # old records that still list the page
+
+    if adds_tree and not remove:
+        problem = _external_id_taken(archive_root, pid, key, value, label, mentions)
+        if problem is None:
+            new_text, problem = _set_external_entry(path, text, 'external_ids', key, value, label)
+        said = f'{label}: {key} id {old} is now {value}, the same person with the tree named.'
+    elif is_main and not remove and (old == value or not replace):
         result.data['status'] = 'already'
-        result.add('info', f'{label} already has {key}: {value} - nothing to change.')
+        result.data['new'] = old
+        result.add('info', f'{label} already has {key}: {old}'
+                   + (', as the main page' if extras or duplicate else '')
+                   + ' - nothing to change.')
         return result
-    if old is not None and not replace:
-        result.data['status'] = 'needs-replace'
-        return _refuse_result(
-            result, 'needs-replace',
-            f'{label} already has {key}: {old}. If {value} is the right one, run '
-            f'`fha person set-external-id {fmt_id_display(pid)} {key} {value} --replace`. '
-            'Nothing was written.')
-
-    problem = _external_id_taken(archive_root, pid, key, value, label)
+    elif duplicate:
+        result.data['new'] = old
+        if old is None:
+            return _refuse_result(
+                result, 'refused',
+                f'{label} has no {key} page on record yet, so {value} would be the main one, not '
+                'a second. Run the same command without --duplicate. Nothing was written.')
+        if extra is not None and not external_id_adds_tree(key, extra['id'], value):
+            result.data['status'] = 'already'
+            result.add('info', f'{label} already has {key} page {extra["id"]} - nothing to change.')
+            return result
+        problem = _external_id_taken(archive_root, pid, key, value, label, mentions)
+        if problem is None:
+            new_text, problem = _set_extra_page(
+                path, text, key, extra['id'] if extra else None,
+                _page_entry(extra, id=value) if extra else {'id': value})
+        said = (f'{label} now has {key} page {value} as well as {old}, which stays the main one.')
+    elif remove:
+        result.data['new'] = old
+        # A page typed there twice, in other capitals say, goes by its exact id first.
+        repeat = next((row for row in (before_meta.get(EXTERNAL_DUPLICATES) or {}).get(key) or []
+                       if isinstance(row, dict) and str(row.get('id')).strip() == value), None)
+        if repeat is not None and old != value:
+            extra = {'id': value, 'entry': repeat}
+        if extra is not None:
+            new_text, problem = _set_extra_page(path, text, key, extra['id'], None)
+            if problem is None:
+                mentions += _comments_left(text, new_text, key, extra['id'])
+            left = [p['id'] for p in extras if p['id'] != extra['id']]
+            said = (f'{label} no longer has {key} page {extra["id"]}. '
+                    + (f'The main page is {old}.' if old else
+                       f'Still on record: {", ".join(left)}.' if left else
+                       f'No {key} page is left on record.'))
+            if page_notes(extra):
+                said += f' What was written beside it goes too: {page_notes(extra)}.'
+        elif not is_main:
+            result.data['status'] = 'not-there'
+            return result_fail(
+                result, 'not-there',
+                f'{label} has no {key} page {value} on record, so there is nothing to remove. '
+                + (f'On record: {", ".join(p["id"] for p in pages if p["id"])}.' if pages else ''),
+                exit_code=EXIT_WARNINGS, level='warning')
+        elif len(extras) != 1:
+            return _refuse_result(
+                result, 'refused',
+                (f'{key} page {old} is the only one {label} has, so there is no second page to '
+                 f'clean up. To take it off anyway, open {path} and delete the line by hand. '
+                 if not extras else
+                 f'{key} page {old} is the main page of {label}, and there are '
+                 f'{len(extras)} others ({", ".join(p["id"] for p in extras)}). Say which one is '
+                 f'the main page now: `fha person set-external-id {fmt_id_display(pid)} {key} ID '
+                 '--replace`, then run this again. ') + 'Nothing was written.')
+        else:
+            new_text, problem = _make_main_page(path, text, key, main, extras[0], False, label)
+            result.data['new'] = extras[0]['id']
+            said = f'{label} no longer has {key} page {old}. The main page is now {extras[0]["id"]}.'
+    elif extra is not None and (replace or old is None):
+        problem, page = None, extra['id']
+        if external_id_adds_tree(key, page, value):
+            page = value
+            problem = _external_id_taken(archive_root, pid, key, value, label, mentions)
+        if problem is None:
+            new_text, problem = _make_main_page(path, text, key, main, extra, True, label, page)
+        result.data['new'] = page
+        said = (f'{label}: the main {key} page is now {page}'
+                + (f'. {old} is kept as an extra page.' if old else '.')
+                + ('' if old else _empty_look_dropped(main)))
+    else:
+        if old is not None and not replace:
+            command = f'`fha person set-external-id {fmt_id_display(pid)} {key} {value}'
+            return _refuse_result(
+                result, 'needs-replace',
+                f'{label} already has {key}: {old}. '
+                + (f'{value} is on record as an extra page. To make it the main page, run '
+                   f'{command} --replace`; both pages stay on record. ' if extra else
+                   f'If {value} is the right one, run {command} --replace`. If both pages are '
+                   f'this person, run {command} --duplicate`. ')
+                + 'Nothing was written.')
+        problem = _external_id_taken(archive_root, pid, key, value, label, mentions)
+        if problem is None and not is_main:
+            problem = _unreadable_look(path, key, main, label)
+        if problem is None:
+            # What he typed beside the page this one replaces is not about it.
+            new_text, problem = _set_external_entry(
+                path, text if is_main else without_main_page_comments(text, key),
+                'external_ids', key, value, label)
+        said = f'{label} now has {key}: {value} (was {old or "(absent)"}).'
+        if problem is None and main and main['day'] and not is_main:
+            # A look at the page it replaces, or one that found no page, says
+            # nothing about this one.
+            new_text, problem = _set_external_entry(
+                path, new_text, 'external_reviewed', key, None, label)
+            said += (f' The last look on record, {main["day"]}, was at {old}, so it is taken off.'
+                     if old else _empty_look_dropped(main))
+        if problem is None:
+            if not is_main:
+                mentions += _comments_left(text, new_text, key)
+            return _write_external_edit(
+                result, path, text, new_text, said,
+                f'Would set {label} {key}: {old or "(absent)"} -> {value}.'
+                + said.partition(').')[2], dry_run, index_line, mentions)
     if problem is not None:
         return _refuse_result(result, 'refused', problem)
-    new_text, problem = _set_external_entry(path, text, 'external_ids', key, value, label)
-    if problem is not None:
-        return _refuse_result(result, 'refused', problem)
-
-    old_display = old if old else '(absent)'
-    if dry_run:
-        result.data['status'] = 'dry-run'
-        result.add('info', f'[dry-run] Would set {label} {key}: {old_display} -> {value}.')
-        for dline in difflib.unified_diff(
-            text.splitlines(), new_text.splitlines(),
-            fromfile=f'{path} (before)', tofile=f'{path} (after)', lineterm='',
-        ):
-            result.add('info', dline)
-        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
-        return result
-
-    try:
-        write_text_exact_atomic(path, reapply_newline(new_text, text))
-    except OSError as e:
-        return _refuse_result(
-            result, 'refused',
-            f'cannot write {path}: {e}. Check the file is not open elsewhere and '
-            'the folder is writable, then retry.')
-    result.data['status'] = 'ok'
-    result.note_changed(path)
-    result.add('info', f'{label} now has {key}: {value} (was {old_display}).', path=path)
-    result.add('info', 'Next: run `fha index` so searches and exports see the new id.',
-               next_step='fha index')
-    return result
+    return _write_external_edit(result, path, text, new_text, said, said, dry_run, index_line,
+                                mentions)
 
 
 def _look_day(raw: str | None, today: str) -> tuple[str | None, str | None]:
@@ -1845,20 +2089,47 @@ def _plan_external_looks(
     """Work out one person's new record text from a list of looks, one per
     site: `{'site', 'id' (or None), 'day'}`. Writes nothing.
 
-    Returns ({'path', 'text', 'new_text', 'label', 'pid', 'lines', 'changes'},
-    problems), each problem `(look, status, message)`; the plan is only good
-    with no problems. `scan` gives `_people_external_ids`'s answer, called
-    only when a look brings a new id, since it reads every person."""
+    Returns ({'path', 'text', 'new_text', 'label', 'pid', 'lines', 'mentions',
+    'changes'}, problems), each problem `(look, status, message)`; the plan is only good
+    with no problems. A look with the id of an extra page dates that page;
+    any other dates the main one, and one with no id on a site with no page on
+    record means someone looked and found none. That is never a look at a page
+    added later, so an id drops the day. `scan` gives `_people_external_ids`'s
+    answer, called only when a look brings a new id, since it reads every
+    person."""
     path, text, meta, pid = located
     name = str(meta.get('name') or '').strip()
     label = f'{fmt_id_display(pid)} ({name})' if name else fmt_id_display(pid)
-    days, bad = external_reviewed_days(meta, today)
     new_text = text
+    given: dict[str, str] = {}      # site -> an id an earlier look here adds
     lines: list[str] = []
+    mentions: list[str] = []        # old records that still list a page added here
     changes: list[dict] = []
     problems: list[tuple[dict, str, str]] = []
     for look in looks:
         site, value, day = look['site'], look['id'], look['day']
+        if changes and new_text != text:      # an earlier look here may be for the same site
+            meta = safe_load_yaml(FRONT_RE.match(new_text).group(1))
+        pages = external_pages(meta, today)[0].get(site, [])
+        extra = next((p for p in pages if value and not p['main']
+                      and same_external_id(site, p['id'], value)), None)
+        if extra is not None:
+            edited, change, problem = _date_extra_page(
+                archive_root, path, new_text, pid, label, site, extra, value, day, today, scan,
+                mentions)
+            if problem is not None:
+                problems.append((look, 'refused', problem))
+                continue
+            new_text = edited
+            lines.append(f'{label}: {change.pop("said")}.')
+            changes.append(change)
+            continue
+        if not value and pages and not pages[0]['main']:
+            problems.append((look, 'refused', (
+                f'{label} has no main {site} page, only {", ".join(p["id"] for p in pages)}. '
+                'Say which one you looked at, by its id. Nothing was written.')))
+            continue
+        days, bad = external_reviewed_days(meta, today)
         edits: list[tuple[str, str]] = []
         problem = _external_block_problem(path, meta, 'external_reviewed', site, day, label)
         if problem is None and site in bad:
@@ -1876,18 +2147,26 @@ def _plan_external_looks(
             problem = _external_block_problem(path, meta, 'external_ids', site, value, label)
             if problem is None and held and not same_external_id(site, held, value):
                 status = 'needs-replace'
-                problem = (f'{label} already has {site}: {held}, not {value}. If {value} is '
-                           'the right one, run `fha person set-external-id '
-                           f'{fmt_id_display(pid)} {site} {value} --replace` first. '
+                command = f'`fha person set-external-id {fmt_id_display(pid)} {site} {value}'
+                problem = (f'this gives {label} a second {site} page, {value}, beside {held}. '
+                           f'Give only the main page here, then add the other with {command} '
+                           '--duplicate`. Nothing was written.' if site in given else
+                           f'{label} already has {site}: {held}, not {value}. If {value} is '
+                           f'the right one, run {command} --replace` first. If both pages are '
+                           f'this person, run {command} --duplicate` first. '
                            'Nothing was written.')
             # An Ancestry id that names the tree the one on record leaves out.
             if problem is None and (not held or external_id_adds_tree(site, held, value)):
-                problem = _external_id_taken(archive_root, pid, site, value, label, scan())
+                problem = _external_id_taken(
+                    archive_root, pid, site, value, label, mentions, scan())
                 edits.append(('external_ids', value))
             if problem is not None:
                 problems.append((look, status, problem))
                 continue
         old = days.get(site)
+        empty_look = old if value and not held else None
+        if empty_look:
+            old = None
         if old is None or day > old:
             edits.append(('external_reviewed', day))
         for field, new in edits:
@@ -1898,22 +2177,66 @@ def _plan_external_looks(
             new_text = edited
         else:
             said = []
+            shown = f'{site} page {held or value}' if len(pages) > 1 else site
             if ('external_ids', value) in edits:
+                given.setdefault(site, value)
                 said.append(f'{site} id {held} is now {value}, the same person with '
                             'the tree named' if held else f'{site} id {value} added')
             if ('external_reviewed', day) in edits:
-                said.append(f'{site} last looked at {day} '
+                said.append(f'{shown} last looked at {day} '
                             + (f'(before that, {old})' if old else '(the first look on record)')
                             + ('' if held or value else ', no page on record'))
+                if empty_look:
+                    said.append(f'the look on {empty_look} found no page, so that day is dropped')
             else:
-                said.append(f'{site} stays at {old}, '
+                said.append(f'{shown} stays at {old}, '
                             + ('the same day' if day == old else f'which is newer than {day}'))
             lines.append(f'{label}: {"; ".join(said)}.')
-            changes.append({'person_id': fmt_id_display(pid), 'site': site, 'old': old,
+            changes.append({'person_id': fmt_id_display(pid), 'site': site,
+                            'ext_id': value or held or None, 'old': old,
                             'new': max(day, old or day),
                             'id_added': value if ('external_ids', value) in edits else None})
     return ({'path': path, 'text': text, 'new_text': new_text, 'label': label, 'pid': pid,
-             'lines': lines, 'changes': changes}, problems)
+             'lines': lines, 'mentions': mentions, 'changes': changes}, problems)
+
+
+def _date_extra_page(
+    archive_root: Path, path: Path, text: str, pid: str, label: str, site: str, extra: dict,
+    value: str, day: str, today: str, scan: Callable[[], tuple], mentions: list[str],
+) -> tuple[str | None, dict, str | None]:
+    """One look at an extra page (`external_duplicates:`), as (new text, the
+    change, None) or (None, {}, why not). The main page's own last look is
+    left alone, so a look here never hides that the other was not opened."""
+    if extra['written'] is not None:
+        return None, {}, (f'{label}: {site} page {extra["id"]} was last looked at '
+                          f'{extra["written"] or "(nothing)"}, which is not a past day written '
+                          f'like {today}. Open {path} and correct it by hand, then run this '
+                          'again. Nothing was written.')
+    old, change = extra['day'], {}
+    said = []
+    if external_id_adds_tree(site, extra['id'], value):
+        problem = _external_id_taken(
+            archive_root, pid, site, value, label, mentions, scan())
+        if problem is not None:
+            return None, {}, problem
+        change['id'] = value
+        said.append(f'{site} id {extra["id"]} is now {value}, the same person with the tree named')
+    page = f'{site} page {change.get("id") or extra["id"]}'
+    if old is None or day > old:
+        change['reviewed'] = day
+        said.append(f'{page} last looked at {day} '
+                    + (f'(before that, {old})' if old else '(the first look on record)'))
+    else:
+        said.append(f'{page} stays at {old}, '
+                    + ('the same day' if day == old else f'which is newer than {day}'))
+    if change:
+        text, problem = _set_extra_page(path, text, site, extra['id'], _page_entry(extra, **change))
+        if problem is not None:
+            return None, {}, problem
+    return text, {'person_id': fmt_id_display(pid), 'site': site,
+                  'ext_id': change.get('id') or extra['id'], 'old': old,
+                  'new': max(day, old or day), 'id_added': change.get('id'),
+                  'said': '; '.join(said)}, None
 
 
 def run_set_external_reviewed(
@@ -1925,9 +2248,11 @@ def run_set_external_reviewed(
     goes back to one not opened for a year; return a Result.
 
     `day` is today unless given. A newer day replaces an older one; an older
-    or equal one changes nothing. `value`, the person's id there, is added to
-    `external_ids:` when the record has none for the site; one that differs
-    from the id on record is refused, never replaced. `data` is {'status':
+    or equal one changes nothing. `value`, the id of an extra page the person
+    has there, dates that page and leaves the main one alone. Any other id is
+    added to `external_ids:` when the record has none for the site, and takes
+    the place of a look that found no page; one that differs from the id on
+    record is refused, never replaced. `data` is {'status':
     'ok'|'already'|'dry-run'|'needs-replace'|'not-found'|'merged'|'refused',
     'person_id', 'path', 'key', 'old', 'new', 'id_added'}."""
     result = Result(data={'status': None, 'person_id': None, 'path': None, 'key': None,
@@ -1960,29 +2285,9 @@ def run_set_external_reviewed(
         result.data['status'] = 'already'
         result.add('info', plan['lines'][0] + ' Nothing to change.')
         return result
-    if dry_run:
-        result.data['status'] = 'dry-run'
-        result.add('info', f'[dry-run] {plan["lines"][0]}')
-        for dline in difflib.unified_diff(
-            text.splitlines(), new_text.splitlines(),
-            fromfile=f'{path} (before)', tofile=f'{path} (after)', lineterm='',
-        ):
-            result.add('info', dline)
-        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
-        return result
-    try:
-        write_text_exact_atomic(path, reapply_newline(new_text, text))
-    except OSError as e:
-        return _refuse_result(
-            result, 'refused',
-            f'cannot write {path}: {e}. Check the file is not open elsewhere and '
-            'the folder is writable, then retry.')
-    result.data['status'] = 'ok'
-    result.note_changed(path)
-    result.add('info', plan['lines'][0], path=path)
-    result.add('info', 'Next: run `fha index` so searches read the changed record.',
-               next_step='fha index')
-    return result
+    said = plan['lines'][0]
+    return _write_external_edit(result, path, text, new_text, said, said, dry_run,
+                                'searches read the changed record', plan['mentions'])
 
 
 _LOOKS_HEADER = ('person', 'site', 'site_id', 'date')
@@ -2063,13 +2368,16 @@ def run_set_external_reviewed_from_file(
 
     The rows for one person become one edit of that person's file, the newest
     day winning for each site. Every row is checked before anything is written
-    and one bad row refuses the file, naming its line. `confirm` is shown what
+    and one bad row refuses the file, naming its line. A row with no id dates
+    no page: for a person with a page on that site it is skipped and named, so
+    applying a log again changes nothing. `confirm` is shown what
     would change and answers whether to go on (None goes on). A write that
     fails puts back the files already written, and a person file changed by
     someone else since it was read stops the run before the first write.
     `data` is {'status': 'ok'|'already'|'dry-run'|'declined'|'refused',
-    'changes': [{'person_id', 'site', 'old', 'new', 'id_added'}]}."""
-    result = Result(data={'status': None, 'changes': []})
+    'changes': [{'person_id', 'site', 'old', 'new', 'id_added'}], 'skipped':
+    [line numbers of the rows that date no page]}."""
+    result = Result(data={'status': None, 'changes': [], 'skipped': []})
     file_path = Path(file_path)
     today = datetime.date.today().isoformat()
     rows, problems = _read_looks_file(file_path, today)
@@ -2087,7 +2395,8 @@ def run_set_external_reviewed_from_file(
             + '\nCorrect them and run the same command again.')
 
     result.data['changes'] = [c for plan in plans for c in plan['changes']]
-    preview = [line for plan in plans for line in plan['lines']]
+    result.data['skipped'] = [n for plan in plans for n in plan['skipped']]
+    preview = [line for plan in plans for line in plan['lines'] + plan['mentions']]
     writes = [plan for plan in plans if plan['new_text'] != plan['text']]
     if not writes:
         result.data['status'] = 'already'
@@ -2167,26 +2476,24 @@ def _plan_looks_rows(archive_root: Path, rows: list[dict],
         return scanned[0]
 
     problems: list[str] = []
-    looks: dict[str, dict[str, dict]] = {}      # person id -> site -> the one look to apply
+    looks: dict[str, list[dict]] = {}      # person id -> the looks to apply, one per page
     for row in rows:
-        pid = normalize_id(row['person'])
-        sites = looks.setdefault(pid, {})
-        kept = sites.get(row['site'])
+        mine = looks.setdefault(normalize_id(row['person']), [])
+        # The same page again. Rows with no id go together, as do rows with one:
+        # which page a row with no id means is only known from the record.
+        kept = next((k for k in mine if k['site'] == row['site'] and (
+            same_external_id(row['site'], k['id'], row['id']) if k['id'] and row['id']
+            else k['id'] == row['id'])), None)
         if kept is None:
-            sites[row['site']] = dict(row)
+            mine.append({**row, 'rows': [(row['line'], row['day'])]})
             continue
-        if row['id'] and kept['id'] and not same_external_id(row['site'], kept['id'], row['id']):
-            problems.append(f'line {row["line"]}: gives {row["person"]} the {row["site"]} id '
-                            f'{row["id"]}, but line {kept["line"]} gives {kept["id"]}. '
-                            'Keep the right one.')
-            continue
-        if row['id'] and (not kept['id'] or external_id_adds_tree(
-                row['site'], kept['id'], row['id'])):
+        kept['rows'].append((row['line'], row['day']))
+        if row['id'] and external_id_adds_tree(row['site'], kept['id'], row['id']):
             kept.update(id=row['id'], line=row['line'])
         kept['day'] = max(kept['day'], row['day'])
-    given: dict[str, list[dict]] = {}   # site -> the looks that give an id there
-    for sites in looks.values():
-        for look in sites.values():
+    given: dict[str, list[tuple[str, dict]]] = {}   # site -> (person id, look) that give an id
+    for pid, mine in looks.items():
+        for look in mine:
             if not look['id']:
                 continue
             earlier = given.setdefault(look['site'], [])
@@ -2194,19 +2501,33 @@ def _plan_looks_rows(archive_root: Path, rows: list[dict],
                 f'line {look["line"]}: gives {look["person"]} the {look["site"]} id '
                 f'{look["id"]}, which line {other["line"]} gives to {other["person"]}. One '
                 'profile is one person.'
-                for other in earlier if _same_outside_page(look['site'], other['id'], look['id'])]
-            earlier.append(look)
+                for who, other in earlier
+                if who != pid and same_external_id(look['site'], other['id'], look['id'])]
+            earlier.append((pid, look))
     plans: list[dict] = []
-    for pid, sites in looks.items():
-        first = min(look['line'] for look in sites.values())
+    for pid, mine in looks.items():
+        first = min(look['line'] for look in mine)
         why = Result(data={})
-        located = _locate_person(archive_root, next(iter(sites.values()))['person'], why,
+        located = _locate_person(archive_root, mine[0]['person'], why,
                                  files=files_by_id.get(pid, []))
         if located is None:
             problems.append(f'line {first}: {why.messages[-1].text}')
             continue
+        # A row with no id is a look that found no page. Once there is a page,
+        # it must not turn into a look at it, however often the log is applied.
+        paged = {look['site'] for look in mine if look['id']} | {
+            site for site, pages in external_pages(located[2], today)[0].items()
+            if any(page['id'] for page in pages)}
+        dated = [look for look in mine if look['id'] or look['site'] not in paged]
         plan, refused = _plan_external_looks(
-            archive_root, located, list(sites.values()), today, scan)
+            archive_root, located, dated, today, scan)
+        skipped = [(line, day, look['site']) for look in mine if look not in dated
+                   for line, day in look['rows']]
+        plan['skipped'] = [line for line, _day, _site in skipped]
+        plan['lines'] += [
+            f'line {line}: skipped. {plan["label"]} has a {site} page, and this row does not '
+            f'say which page was looked at on {day}: give the page id to date it.'
+            for line, day, site in skipped]
         problems += [f'line {look["line"]}: {message}' for look, _status, message in refused]
         if refused:
             continue
@@ -3314,7 +3635,7 @@ def _fm_top_level_key_span(
     `set_living`'s own separate prelude) rather than growing a shared helper
     for a single caller on each side.
     """
-    pattern = re.compile(r'^' + re.escape(key) + r'\s*:')
+    pattern = re.compile(fm_key_pattern(key))
     for i in range(start + 1, end):
         if pattern.match(lines[i]):
             j = i + 1
@@ -3363,7 +3684,7 @@ def _append_name_variant(
         return new_lines, True, None
 
     key_line, span_end = span
-    m = re.match(r'^(name_variants\s*:\s*)(.*)$', lines[key_line])
+    m = re.match(rf'^({fm_key_pattern("name_variants")}\s*)(.*)$', lines[key_line])
     raw_value = m.group(2) if m else ''
     stripped = raw_value.strip()
 
@@ -5345,6 +5666,8 @@ def _cmd_set_external_id(args: argparse.Namespace) -> int:
     return _emit_write('fha person set-external-id', args, archive_root, run_set_external_id(
         archive_root, person_id=args.person_id, key=args.key, value=args.value,
         replace=bool(getattr(args, 'replace', False)),
+        duplicate=bool(getattr(args, 'duplicate', False)),
+        remove=bool(getattr(args, 'remove', False)),
         dry_run=bool(getattr(args, 'dry_run', False))))
 
 
@@ -5493,7 +5816,7 @@ Update a person's record directly, one field or section at a time.
   fha person promote <p-id> [--into FOLDER]
   fha person rename <p-id> "New Name" [--keep-variant]
   fha person set-living <p-id> true|false|unknown
-  fha person set-external-id <p-id> SITE ID [--replace]
+  fha person set-external-id <p-id> SITE ID [--replace | --duplicate | --remove]
   fha person set-external-reviewed <p-id> SITE [--date DATE] [--id ID]
   fha person tag <p-id> --add TAG | --remove TAG | --list
   fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
@@ -5757,11 +6080,20 @@ def _add_set_external_id_arguments(sub: argparse._SubParsersAction) -> None:
         help="Record a person's profile id on another site (WikiTree, Ancestry, ...).",
         description='Record which profile on another site is this person\'s, so the '
                     'next capture and the WikiTree export match the right person.\n\n'
-                    '  fha person set-external-id p-2b3c4d5e6f wikitree Hartley-6084\n\n'
+                    '  fha person set-external-id p-2b3c4d5e6f wikitree Hartley-6084\n'
+                    '  fha person set-external-id p-2b3c4d5e6f wikitree Hartley-7001 --duplicate\n'
+                    '  fha person set-external-id p-2b3c4d5e6f wikitree Hartley-7001 --replace\n'
+                    '  fha person set-external-id p-2b3c4d5e6f wikitree Hartley-7001 --remove\n\n'
                     'Writes or replaces one key in external_ids: and nothing else. '
                     'A key the person already has with a different id needs --replace. '
                     'An id another person already holds is refused, naming them. '
-                    'Preview with --dry-run.',
+                    'Preview with --dry-run.\n\n'
+                    'When someone has two pages on one site, --duplicate notes the second '
+                    'under external_duplicates: and the main page stays. --replace with a '
+                    'page already noted there swaps the two. --remove takes a page off once '
+                    'the site has merged them; if that was the main page, the one left '
+                    'becomes the main page. Each page keeps its own last look. '
+                    '`fha find --duplicate-pages` lists the people to clean up.',
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sp.add_argument('person_id', metavar='p-id',
@@ -5770,8 +6102,14 @@ def _add_set_external_id_arguments(sub: argparse._SubParsersAction) -> None:
                     help='The site: wikitree, ancestry, familysearch, ...')
     sp.add_argument('value', metavar='ID',
                     help="The id as the site shows it (e.g. Hartley-6084).")
-    sp.add_argument('--replace', action='store_true',
-                    help='Replace an id the person already has for this site.')
+    how = sp.add_mutually_exclusive_group()
+    how.add_argument('--replace', action='store_true',
+                     help='Replace an id the person already has for this site, or make an '
+                          'extra page the main one.')
+    how.add_argument('--duplicate', action='store_true',
+                     help='Add it as an extra page beside the main one.')
+    how.add_argument('--remove', action='store_true',
+                     help='Take this page off, once the site has merged the two.')
     sp.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS,
                     help='Archive root (auto-detected if omitted).')
     sp.add_argument('--dry-run', action='store_true', dest='dry_run',
@@ -5791,14 +6129,17 @@ Writes the date (today unless --date says otherwise) under external_reviewed:
 in the person's record. A newer date replaces an older one; an older one is
 ignored, and the command says so. A date with no id for that site means you
 looked and found no page. --id adds the id too when the person has none,
-with the checks set-external-id makes; an id that differs from the one on
-record is refused. It is your research note: it never reaches the family site
-or an export.
+with the checks set-external-id makes. When the person has more than one page
+there, --id says which page you looked at; without it the main page is dated.
+An id that is on neither is refused. It is your research note: it never
+reaches the family site or an export.
 
 --from-file takes a CSV list whose first line is person,site,site_id,date
 (site_id may be empty, or the column left out). Every row is checked first,
-so one bad row means nothing is written. It shows what would change and asks
-once; --yes answers for you.
+so one bad row means nothing is written. In a list, a row with no site_id
+dates no page: if the person has a page on that site, the row is skipped and
+named by its line, so you can apply the same list again safely. It shows what
+would change and asks once; --yes answers for you.
 
 `fha find --not-looked-at-since 2026-06-01` lists whom to look at again."""
 
@@ -5818,8 +6159,8 @@ def _add_set_external_reviewed_arguments(sub: argparse._SubParsersAction) -> Non
     sp.add_argument('--date', metavar='DATE',
                     help='The day you looked, as YYYY-MM-DD (default: today).')
     sp.add_argument('--id', metavar='ID', dest='external_id',
-                    help="The person's id there, to add when the record has none "
-                         '(e.g. Hartley-6084).')
+                    help="The page you looked at (e.g. Hartley-6084): an extra page on record, "
+                         "or the person's id there, to add when the record has none.")
     sp.add_argument('--from-file', metavar='PATH', dest='from_file',
                     help='Take the rows from a CSV file: person,site,site_id,date.')
     sp.add_argument('--yes', action='store_true',
