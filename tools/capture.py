@@ -74,7 +74,8 @@ library (the project adds no dependency before Jinja2 in M8).
 #    run_ingest                - sweep staged bundles (§6) → run_capture per bundle
 #    _resolve_staging_dir / _iter_bundles / _read_bundle / _read_scrape_source
 #    _add_unlisted_files / _is_photo_data / _read_photo_data / _fill_without_page /
-#    _main_file_without_page     a bundle with no saved page: its files and photo-data.json
+#    _main_file_without_page / _files_not_taken / _is_unfinished
+#                                a bundle with no saved page: its files and photo-data.json
 #    _park_ingested
 #    _render_pointer_stub      - the --path mode's stub text (no recipe, no HTML)
 #    run_capture_path          - register a must-never-move asset by path
@@ -830,7 +831,7 @@ def _resolve_recipe_result(
             bits = [result.title.rstrip('.'), result.repository]
             result.citation = '. '.join(b for b in bits if b) + f'. {url}'
         if not result.body.strip():
-            result.body = '*(no saved page or notes came with this file)*'
+            result.body = '*(no notes came with this file)*'
 
     return recipe_name, result
 
@@ -842,7 +843,7 @@ _NO_PAGE = 'no-page'
 def _recipe_words(recipe_name: str) -> str:
     """How the capture lines name where the details came from."""
     if recipe_name == _NO_PAGE:
-        return "the capture's own files, with no saved page"
+        return "the capture's own files"
     return 'generic recipe' if recipe_name == 'generic' else f'{recipe_name} recipe'
 
 
@@ -1635,6 +1636,22 @@ def _is_picture(path: Path) -> bool:
     return path.suffix.lower() in PHOTO_EXTENSIONS or path.suffix.lower() == '.pdf' or _looks_like_picture(path)
 
 
+# What a browser calls a file it is still downloading.
+_UNFINISHED_SUFFIXES = ('.crdownload', '.part', '.tmp')
+
+
+def _is_unfinished(name: str) -> bool:
+    return name.lower().endswith(_UNFINISHED_SUFFIXES)
+
+
+def _files_not_taken(bundle: Path, assets: list[tuple[Path, str]]) -> list[str]:
+    """Names in a page-less bundle that are not brought in, so he is told: a
+    Word file, a saved web page capture.json does not list, a folder, an
+    unfinished download. Hidden files are the system's own and not named."""
+    taken = {path.name for path, _role in assets} | {'capture.json'}
+    return sorted(p.name for p in bundle.iterdir() if p.name not in taken and not p.name.startswith('.'))
+
+
 def _add_unlisted_files(bundle: Path, assets: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
     """`assets` plus the picture, PDF and photo-data.json files in the folder
     that capture.json does not list.
@@ -1642,17 +1659,18 @@ def _add_unlisted_files(bundle: Path, assets: list[tuple[Path, str]]) -> list[tu
     Only for a bundle with no saved page, where the file is the whole of the
     capture and leaving it behind would file a source with nothing in it. A
     picture or PDF gets no role, so `fha process` reads one from its name
-    (`...-back`) as it does for any file with no hint.
+    (`...-back`) as it does for any file with no hint. An unfinished download is
+    never taken, listed or not.
     """
     have = {path.name for path, _role in assets}
-    out = list(assets)
+    out = [(path, role) for path, role in assets if not _is_unfinished(path.name)]
     try:
         found = sorted(p for p in bundle.iterdir() if p.is_file())
     except OSError as e:
         raise BundleError(f'could not list the files in this folder ({e}). Check that the drive is '
                           'connected, then re-run `fha capture --ingest`') from e
     for path in found:
-        if path.name in have or path.name.startswith('.'):
+        if path.name in have or path.name.startswith('.') or _is_unfinished(path.name):
             continue
         if _is_photo_data(path):
             out.append((path, 'site-data'))
@@ -1707,15 +1725,28 @@ def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]]) 
     has one. The people stay what capture.json's are: names for a reviewer to
     match, never accepted. A date photo-data.json words in a way that cannot be
     read is left out with a warning, since a stranger's wording is no reason to
-    refuse the photo. Raises BundleError when there is no file to keep.
+    refuse the photo. Raises BundleError when there is no file to keep, or when
+    one is empty: a download that failed would otherwise be filed as the photo.
     """
     evidence = [path for path, _role in assets if not _is_photo_data(path)]
     if not evidence:
-        if assets and _ANCESTRY_SHARED_PHOTO_RE.search(str(cap.get('url') or '')):
+        others = _files_not_taken(bundle, assets)
+        # An unfinished download may yet finish, so that bundle stays put.
+        if assets and not any(map(_is_unfinished, others)) and _ANCESTRY_SHARED_PHOTO_RE.search(str(cap.get('url') or '')):
             return  # _without_shared_photo_page_copy sets this one aside
         raise BundleError(
-            'there is nothing here to file: no saved page (page.html), no photo and no PDF. Put the photo '
-            'or PDF in this folder, or capture the page again, then re-run `fha capture --ingest`')
+            'there is nothing here to file: no page.html, no photo and no PDF'
+            + (f' (only {", ".join(others)})' if others else '') + '. Put the photo or PDF in this folder, '
+            'or rename a saved web page to page.html, then re-run `fha capture --ingest`')
+    for path in evidence:
+        try:
+            empty = path.stat().st_size == 0
+        except OSError as e:
+            raise BundleError(f'could not read {path.name} ({e}). Close the program that is using it, then '
+                              're-run `fha capture --ingest`') from e
+        if empty:
+            raise BundleError(f'{path.name} is empty (0 bytes), so its download probably failed. Download it '
+                              'again into this folder, or delete it if it is not wanted, then re-run `fha capture --ingest`')
     title = str(cap.get('title') or '').strip()
     date = str(cap.get('source_date') or '').strip()
     if not (title and date and cap.get('people')):
@@ -1730,7 +1761,7 @@ def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]]) 
                       'process it, like 1880 or "about 1880".', file=sys.stderr)
         if not cap.get('people') and said.get('people'):
             cap['people'] = said['people']
-    main = _main_file_without_page(assets)
+    main = _main_file_without_page(cap, assets)
     if not str(cap.get('title') or '').strip():
         cap['title'] = collapse_whitespace(re.sub(r'[-_]+', ' ', main.stem)) or main.stem
     if not str(cap.get('source_type') or '').strip():
@@ -1738,19 +1769,26 @@ def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]]) 
         cap['source_type'] = 'photo' if _is_picture(main) and main.suffix.lower() != '.pdf' else 'other'
 
 
-def _main_file_without_page(assets: list[tuple[Path, str]]) -> Path:
-    """The file a bundle with no saved page is about: its photo or PDF if it has one.
+def _main_file_without_page(cap: dict, assets: list[tuple[Path, str]]) -> Path:
+    """The file a bundle with no saved page is about.
 
-    An older capture's `primary` role says so; otherwise the shared naming rule
-    picks it, so a front comes before its `-back`. Never photo-data.json, which
+    The one capture.json marks (`is_primary`, or an older capture's `primary`
+    role). Otherwise a picture before a PDF, and a PDF before anything else; of
+    those, a `front` before the rest and a `back` last; then the shared naming
+    rule, so `farm` comes before `farm-back`. Never photo-data.json, which
     `fha process` would take as the main file of a bundle of documents when its
     name sorts first.
     """
     evidence = [(path, role) for path, role in assets if not _is_photo_data(path)]
-    marked = next((path for path, role in evidence if role == 'primary'), None)
-    pictures = [path for path, _role in evidence if _is_picture(path)]
-    return marked or select_variation_primary(
-        pictures or [path for path, _role in evidence], lambda p: parse_media_filename(p.stem))
+    marked = _bundle_primary(cap, evidence)
+    for path, role in evidence:
+        if path.name == marked or (marked is None and role == 'primary'):
+            return path
+    shown = [(path, role) for path, role in evidence if _is_picture(path)]
+    pool = [(path, role) for path, role in shown if path.suffix.lower() != '.pdf'] or shown or evidence
+    pool = ([item for item in pool if item[1] == 'front'] or [item for item in pool if item[1] != 'back']
+            or pool)
+    return select_variation_primary([path for path, _role in pool], lambda p: parse_media_filename(p.stem))
 
 
 def _read_scrape_source(path: Path) -> str:
@@ -1986,8 +2024,8 @@ def run_ingest(
                     source_class=cap.get('source_class'),
                     assets=assets,
                     dry_run=dry_run,
-                    primary=_bundle_primary(cap, assets)
-                    or (_main_file_without_page(assets).name if html is None else None),
+                    primary=(_main_file_without_page(cap, assets).name if html is None
+                             else _bundle_primary(cap, assets)),
                     attach_to=cap.get('attach_to'),
                 )
             else:
@@ -2034,6 +2072,11 @@ def run_ingest(
             continue
 
         changed.extend(result.changed)
+        left = _files_not_taken(bundle, assets) if html is None else []
+        if left:
+            print(f'{prefix}Not brought in: {", ".join(left)}. '
+                  + ('Would be kept in ' if dry_run else 'Kept in ')
+                  + f'{(ingested_dir / name).as_posix()}, in case you want to add any by hand.')
         if dry_run:
             print(f'[dry-run] Would park {name} in {_INGESTED_DIRNAME}/')
             outcomes.append({'bundle': name, 'status': 'dry-run',

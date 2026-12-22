@@ -958,7 +958,7 @@ class IngestTestCase(unittest.TestCase):
         self.assertEqual(res.exit_code, EXIT_ERRORS)
         self.assertEqual((res.data['ingested'], res.data['failed']), (1, 2))
         self.assertTrue(empty.is_dir() and data_only.is_dir())
-        self.assertIn('no saved page (page.html), no photo and no PDF', err)
+        self.assertIn('no page.html, no photo and no PDF', err)
         self.assertIn('fha capture --ingest', err)
 
     def test_damaged_photo_data_never_stops_the_photo_or_the_other_bundles(self) -> None:
@@ -981,6 +981,62 @@ class IngestTestCase(unittest.TestCase):
         self.assertEqual(res.data['ingested'], 1)
         self.assertNotIn('source_date', read_record(self._bundle_dirs()[0] / 'notes.md')['meta'])
         self.assertIn('the summer the barn burned', err)
+
+    def test_an_empty_photo_is_never_filed_as_the_photo(self) -> None:
+        # A failed download leaves a file of 0 bytes under the photo's name.
+        self._pageless('listed', {'title': 'Farm', 'assets': [{'file': 'farm.jpg', 'role': 'record'}]},
+                       farm__jpg=b'')
+        self._pageless('unlisted', {'title': 'Will'}, will__pdf=b'')
+        shared = self._stuck_photo('shared', assets=[{'file': self.PHOTO_NAME, 'role': 'front'}])
+        (shared / self.PHOTO_NAME).write_bytes(b'')
+        self._stuck_photo('z-good')
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual(res.exit_code, EXIT_ERRORS)
+        self.assertEqual((res.data['ingested'], res.data['failed'], res.data['not_filed']), (1, 3, 0), err)
+        for name, file in (('listed', 'farm.jpg'), ('unlisted', 'will.pdf'), ('shared', self.PHOTO_NAME)):
+            self.assertTrue((self.staging / name).is_dir())
+            self.assertIn(f'{file} is empty (0 bytes)', err)
+
+    def test_files_not_brought_in_are_named(self) -> None:
+        bundle = self._pageless('b', {'title': 'Farm'}, farm__jpg=self.JPEG, story__docx=b'PK',
+                                record__html=b'<html><title>Rec</title></html>')
+        (bundle / 'farm-2.jpg.crdownload').write_bytes(self.JPEG)
+        for dry_run in (True, False):
+            _res, out, _err = self._ingest_quiet(dry_run=dry_run)
+            line, = [ln for ln in out.splitlines() if 'Not brought in' in ln]
+            self.assertIn('farm-2.jpg.crdownload, record.html, story.docx', line)
+            self.assertIn('.ingested/b', line)
+            self.assertNotIn('no saved page', out)
+        self.assertNotIn('no saved page', self._stubs()[0].read_text(encoding='utf-8'))
+        self.assertEqual(self._bundle_dirs(), [])
+        self.assertTrue((self.staging / '.ingested' / 'b' / 'story.docx').is_file())
+
+    def test_an_unfinished_download_is_never_the_photo(self) -> None:
+        for suffix in ('crdownload', 'part', 'tmp'):
+            bundle = self._stuck_photo(suffix, assets=[{'file': f'farm.jpg.{suffix}', 'role': 'front'}])
+            (bundle / self.PHOTO_NAME).rename(bundle / f'farm.jpg.{suffix}')
+        res, _out, err = self._ingest_quiet()
+        # Left where it is, since it may yet finish; not set aside for good.
+        self.assertEqual((res.data['ingested'], res.data['failed'], res.data['not_filed']), (0, 3, 0), err)
+        self.assertIn('farm.jpg.crdownload', err)
+
+    def test_the_main_file_is_the_front_picture(self) -> None:
+        cases = [({'assets': [{'file': '1.jpg', 'role': 'back'}, {'file': '2.jpg', 'role': 'front'}]},
+                  ['1.jpg', '2.jpg'], '2.jpg'),
+                 ({}, ['certificate.pdf', 'farm.jpg'], 'farm.jpg'),
+                 ({'assets': [{'file': 'farm.jpg'}, {'file': 'will.pdf', 'is_primary': True}]},
+                  ['farm.jpg', 'will.pdf'], 'will.pdf')]
+        for i, (cap, names, _main) in enumerate(cases):
+            bundle = self._pageless(f'b{i}', {'title': f'Case {i}', **cap})
+            for name in names:
+                (bundle / name).write_bytes(self.PDF if name.endswith('.pdf') else self.JPEG)
+        _res, _out, err = self._ingest_quiet()
+        got = []
+        for folder in self._bundle_dirs():
+            meta = read_record(folder / 'notes.md')['meta']
+            main, = [f['file'] for f in meta['files'] if f.get('is_primary')]
+            got.append((main, meta['source_type']))
+        self.assertEqual(got, [('2.jpg', 'photo'), ('farm.jpg', 'photo'), ('will.pdf', 'other')], err)
 
     def test_dry_run_of_a_photo_with_no_page_writes_nothing(self) -> None:
         self._stuck_photo()
