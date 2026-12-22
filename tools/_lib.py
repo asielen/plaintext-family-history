@@ -8363,6 +8363,25 @@ def keyword_values_from_row(row: dict) -> list[str]:
     return out
 
 
+def _run_exiftool(args: list[str], path: str | Path, *, command: str) -> subprocess.CompletedProcess:
+    """Run exiftool on one file; raises `ExiftoolUnavailableError` when it is not installed.
+
+    Windows hands a program its command line in the local code page, so a photo
+    named `Łódź.jpg` was not found. Such a name goes in on stdin, as UTF-8.
+    exiftool may name the file in that code page when it says what went wrong:
+    a byte that is not UTF-8 is replaced, so its words still reach the owner.
+    """
+    cmd, name = ['exiftool', *args, str(path)], None
+    if os.name == 'nt' and not str(path).isascii():
+        cmd = ['exiftool', '-charset', 'filename=utf8', *args, '-@', '-']
+        name = _argfile_line(str(path)) + '\n'
+    try:
+        return subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', input=name)
+    except FileNotFoundError as e:
+        raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
+
+
 def read_keyword_row(path: str | Path, *, command: str) -> dict:
     """One exiftool read of a file's keyword fields; its JSON row (or {}).
 
@@ -8372,11 +8391,7 @@ def read_keyword_row(path: str | Path, *, command: str) -> dict:
     exception.
     """
     path = Path(path)
-    cmd = ['exiftool', '-j', *KEYWORD_READ_ARGS, str(path)]
-    try:
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8')
-    except FileNotFoundError as e:
-        raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
+    proc = _run_exiftool(['-j', *KEYWORD_READ_ARGS], path, command=command)
     if proc.returncode != 0:
         raise RuntimeError(f'exiftool failed reading {path.name}: {proc.stderr.strip()}')
     try:
@@ -8535,11 +8550,7 @@ def iptc_charset_plan(path: str | Path, values: Iterable[str], *, command: str) 
     accented = [v for v in values if not v.isascii()]
     if not accented or 'IPTC:Keywords' not in keyword_tags_for(path):
         return plan
-    cmd = ['exiftool', '-j', '-charset', 'iptc=Latin', '-IPTC:all', str(path)]
-    try:
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8')
-    except FileNotFoundError as e:
-        raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
+    proc = _run_exiftool(['-j', '-charset', 'iptc=Latin', '-IPTC:all'], path, command=command)
     try:
         rows = json.loads(proc.stdout or '[]') if proc.returncode == 0 else None
     except json.JSONDecodeError:
@@ -8694,12 +8705,7 @@ def write_embedded_keywords(
     try:
         with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as fh:
             fh.write(''.join(_argfile_line(a) + '\n' for a in args))
-        cmd = ['exiftool', '-@', argfile, str(path)]
-        try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, text=True,
-                                  encoding='utf-8')
-        except FileNotFoundError as e:
-            raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
+        proc = _run_exiftool(['-@', argfile], path, command=command)
     finally:
         try:
             os.unlink(argfile)

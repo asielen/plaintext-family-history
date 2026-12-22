@@ -325,6 +325,18 @@ class WhatIsOneItem(BatchBase):
         self.assertIn('nothing there matches', out)
 
 
+    def test_a_name_with_a_broken_character_waits_and_the_rest_go_in(self):
+        self.three_letters()
+        try:
+            self.file('inbox/scans/farm\ud83c.txt')
+        except (OSError, UnicodeError) as e:
+            self.skipTest(f'such a name cannot be made here ({e})')
+        rc, out, _err = self.run_cli('inbox/scans/*')
+        self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 3))
+        self.assertIn('farm?.txt\n       its name has a broken character in it', out)
+        out.encode('utf-8')
+
+
 class Doubles(BatchBase):
     def test_the_same_bytes_twice_are_filed_once(self):
         self.file('inbox/ash.txt', b'one letter')

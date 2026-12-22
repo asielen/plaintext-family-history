@@ -7376,7 +7376,7 @@ def _read_many_keywords(paths: list[Path]) -> dict[Path, list[str]]:
             proc = subprocess.run(
                 ['exiftool', '-charset', 'filename=utf8', '-@', '-', '-j', '-Error', *KEYWORD_READ_ARGS],
                 check=False, capture_output=True,
-                input=b''.join(str(p).encode('utf-8', 'surrogateescape') + b'\n' for p in chunk))
+                input=b''.join(os.fsencode(p) + b'\n' for p in chunk))
         except FileNotFoundError as e:
             raise ExiftoolUnavailableError(format_exiftool_error('fha process')) from e
         except OSError:
@@ -7502,6 +7502,10 @@ def _batch_items(
         if not found:
             skipped.append((raw, str(problem)))
         for path in found:
+            if (printed := str(path).encode('utf-8', 'replace').decode('utf-8')) != str(path):
+                skipped.append((Path(printed).name, 'its name has a broken character in it, shown here as "?". '
+                                'Give it another name, then file it'))
+                continue
             try:
                 if path.is_dir():
                     if not (path / 'notes.md').is_file():

@@ -23,6 +23,9 @@ Run: py -3.14 -m unittest tests.test_embedded_keywords -v
 
 from __future__ import annotations
 
+import contextlib
+import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -293,6 +296,21 @@ class WriterCommandTests(unittest.TestCase):
             {'IPTC:Keywords': ['Ada'], 'XMP-dc:Subject': ['Ada'],
              'XMP-lr:HierarchicalSubject': ['People|Ada']})
 
+    def test_what_exiftool_says_in_another_alphabet_is_still_read(self) -> None:
+        # exiftool names the file in the computer's own code page. A byte that
+        # is no UTF-8 printed a Python traceback in place of the reason.
+        real_run = subprocess.run
+        says = "import sys; sys.stderr.buffer.write(b'Error: Not a valid PNG - L\\xf3dz.png'); sys.exit(1)"
+        path = self.tmp / 'farm.png'
+        path.write_bytes(b'x')
+        with unittest.mock.patch.object(_lib.subprocess, 'run', lambda _cmd, **kw: real_run(
+                [sys.executable, '-c', says], **kw)), contextlib.redirect_stderr(io.StringIO()) as screen:
+            err = _lib.write_embedded_keywords(path, add=[PID], backup=_no_backup(self.tmp), command='t')
+            with self.assertRaisesRegex(RuntimeError, 'Not a valid PNG'):
+                _lib.read_keyword_row(path, command='t')
+        self.assertIn('Not a valid PNG', err)
+        self.assertEqual(screen.getvalue(), '')
+
     def test_a_keyword_spanning_lines_is_refused_before_exiftool(self) -> None:
         err, rec = self._write('a.jpg', add=['two\nlines'])
         self.assertIsNotNone(err)
@@ -495,6 +513,20 @@ class RealNonAsciiTests(unittest.TestCase):
                     self.assertEqual(fields[tag], names, f'{suffix} {tag}')
                 self.assertIsNone(self._write(path, remove=names))
                 self.assertEqual(_lib.read_embedded_keywords(path, command='t'), [])
+
+    def test_a_file_name_no_windows_code_page_holds(self) -> None:
+        # On the command line such a name reached exiftool with letters lost,
+        # so a photo of Łódź could never be filed.
+        for name in ('Łódź farm.jpg', '家.tif', 'farm 🏡.png', 'cafe\u0301.webp', 'Ada’s will.pdf'):
+            with self.subTest(name=name):
+                path = write_fixture(self.tmp / name)
+                self.assertIsNone(self._write(path, add=[f'SOURCE: {SID}', 'Zoë Kowalczyk']))
+                self.assertEqual(_lib.read_embedded_keywords(path, command='t'),
+                                 [f'SOURCE: {SID}', 'Zoë Kowalczyk'])
+                self.assertIsNone(self._write(path, remove=['Zoë Kowalczyk']))
+                self.assertEqual(_lib.read_embedded_keywords(path, command='t'), [f'SOURCE: {SID}'])
+                self.assertEqual([p.name for p in self.tmp.iterdir()], [name])
+                path.unlink()
 
     def test_a_real_utf8_value_another_tool_wrote_can_be_removed(self) -> None:
         import subprocess
