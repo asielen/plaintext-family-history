@@ -12,6 +12,9 @@ find.py - fha find: the universal locator.
   fha find --sounds-like NAME         People whose names sound like NAME in any
                                        spelling (Daitch-Mokotoff), grouped by spelling
   fha find --spelling-groups          Surnames in your records that sound alike, with counts
+  fha find --not-looked-at-since DATE [--site SITE]
+                                      People whose pages on other sites were last looked at
+                                       before DATE, or never (external_reviewed:, SPEC A.7)
 
 Detects ID type from its prefix letter and prints structured output.
 Uses the SQLite index when present.  If the index is stale, it prints a
@@ -82,6 +85,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import yaml
+
 from _lib import (
     claim_date_order_sql,
     claim_source_lookup,
@@ -97,6 +102,13 @@ from _lib import (
     Result,
     configure_utf8_stdout,
     edtf_bounds, edtf_bounds_strict,
+    external_reviewed_days,
+    FRONT_RE,
+    iso_day,
+    is_merged_meta,
+    parse_filename,
+    read_text_exact,
+    safe_load_yaml,
     file_entry_carries_text,
     files_carry_searchable_text,
     format_edtf_error,
@@ -3817,6 +3829,125 @@ def _cmd_find_spelling_groups(result: Result, as_json: bool, limit: int) -> int:
     return result.exit_code
 
 
+# ── --not-looked-at-since: whose pages on other sites to look at again ───────
+
+def run_find_not_looked_at(archive_root: Path, since: str, site: str | None = None) -> Result:
+    """`fha find --not-looked-at-since DATE [--site SITE]`: each person and site
+    where the last look (SPEC A.7 `external_reviewed:`) was before DATE, or
+    where the person has a page there (`external_ids:`) and no look is noted.
+
+    Read from the person files, so it needs no index and is never behind.
+    Merged-away records are left out; people set aside are not in `people/`.
+    A day that cannot be read counts as no look, with what is written beside
+    it. Exit codes: 0 with or without anyone to list; 1 when a file or folder
+    could not be read, since the list may be short; 2 a date or site it cannot
+    use. `data`: `{looks: [{id, type, label, site, ext_id, last_looked,
+    written}], sites: [every site on record], unreadable: [path]}`,
+    never-looked-at first, then oldest first."""
+    day = iso_day(since)
+    if day is None:
+        return Result(ok=False, exit_code=EXIT_ERRORS).add(
+            'error', f'{since!r} is not a date this can use. Write it as year-month-day, '
+                     'for example `fha find --not-looked-at-since 2026-06-01`.')
+    if site is not None:
+        site = site.strip().lower()
+        if not site:
+            return Result(ok=False, exit_code=EXIT_ERRORS).add(
+                'error', '--site needs a site name, for example --site wikitree.')
+    folders: list[Path] = []
+    unreadable: list[str] = []
+    looks: list[dict] = []
+    sites: set[str] = set()
+    people_dir = archive_root / 'people'
+    walk = (walk_files(people_dir, suffix='.md', on_error=unreadable_dir_recorder(folders))
+            if people_dir.is_dir() else ())
+    for path in walk:
+        parsed = parse_filename(path)
+        if not parsed or parsed.get('id_type') != 'P':
+            continue
+        try:
+            text = read_text_exact(path)
+            fm = FRONT_RE.match(text)
+            if fm is None or 'external_' not in fm.group(1):
+                continue
+            meta = safe_load_yaml(fm.group(1))
+        except (OSError, ValueError, yaml.YAMLError):   # ValueError: not UTF-8, or 2026-02-30
+            unreadable.append(path.relative_to(archive_root).as_posix())
+            continue
+        if not isinstance(meta, dict) or is_merged_meta(meta):
+            continue
+        days, bad = external_reviewed_days(meta)
+        ids = meta.get('external_ids')
+        ids = {str(k).lower(): str(v).strip() for k, v in ids.items()
+               if v is not None and str(v).strip()} if isinstance(ids, dict) else {}
+        # A site name typed with capitals is the same site; the newest look counts.
+        last: dict[str, str] = {}
+        for name, looked in days.items():
+            last[name.lower()] = max(looked, last.get(name.lower(), ''))
+        written = {name.lower(): text for name, text in bad.items() if name}
+        pid = normalize_id(parsed['id_str'])
+        on_record = set(ids) | set(last) | set(written)
+        sites |= on_record
+        for name in sorted(on_record):
+            if (site is not None and name != site) or last.get(name, '') >= day:
+                continue
+            looks.append({'id': fmt_id_display(pid), 'type': 'person',
+                          'label': str(meta.get('name') or '').strip() or fmt_id_display(pid),
+                          'site': name, 'ext_id': ids.get(name), 'last_looked': last.get(name),
+                          'written': None if name in last else written.get(name)})
+    looks.sort(key=lambda x: (x['last_looked'] or '', x['label'].casefold(), x['id'], x['site']))
+    unreadable += [f'{p} (the whole folder)' for p in folders]
+    return Result(ok=True, exit_code=EXIT_WARNINGS if unreadable else EXIT_CLEAN,
+                  data={'looks': looks, 'sites': sorted(sites),
+                        'unreadable': sorted(unreadable)})
+
+
+def _cmd_find_not_looked_at(result: Result, since: str, site: str | None, as_json: bool,
+                            limit: int) -> int:
+    """The only layer that prints a --not-looked-at-since result. `--json`: the
+    array on stdout, notes on stderr."""
+    for m in result.messages:
+        print(f'ERROR: {m.text}', file=sys.stderr)
+    if 'looks' not in result.data:
+        return result.exit_code
+    looks, unreadable = result.data['looks'], result.data['unreadable']
+    if unreadable:
+        print(f'NOTE: could not read {len(unreadable)} person file(s) or folder(s), so this list '
+              f'may be short: {", ".join(unreadable)}. Run `fha lint` to see what is wrong.',
+              file=sys.stderr)
+    if as_json:
+        print(json.dumps(looks[:limit]))
+        if len(looks) > limit:
+            print(f'NOTE: {len(looks) - limit} more left off. Add --limit {len(looks)} to get them '
+                  'all.', file=sys.stderr)
+        return result.exit_code
+    where = f' on {site.strip().lower()}' if site else ''
+    sites = result.data['sites']
+    if not sites or (site and site.strip().lower() not in sites):
+        # Not the same as "all looked at": a misspelt site must not read as done.
+        print(f'No person record has a page or a look{where or " on any other site"} yet.'
+              + (f' Sites on record: {", ".join(sites)}.' if sites else
+                 ' Note a page with `fha person set-external-id <p-id> SITE ID`.'))
+        return result.exit_code
+    if not looks:
+        print(f'Nobody to look at again{where}: every person with a page on record there has '
+              f'been looked at since {since}.')
+        return result.exit_code
+    people = len({x['id'] for x in looks})
+    print(f'{people} {"person" if people == 1 else "people"} not looked at{where} since '
+          f'{since}, never looked at first:\n')
+    for x in looks[:limit]:
+        when = (f'last looked at {x["last_looked"]}' if x['last_looked'] else
+                'never looked at' if x['written'] is None else
+                f'never looked at (the date on record cannot be read: {x["written"] or "empty"})')
+        page = x['ext_id'] or '(no page on record)'
+        print(f'  {x["label"]} [{x["id"]}]  {x["site"]} {page}  {when}')
+    if len(looks) > limit:
+        print(f'\n  {len(looks) - limit} more not shown. Add --limit {len(looks)} to see them all.')
+    print('\nAfter you look, run `fha person set-external-reviewed <p-id> SITE`.')
+    return result.exit_code
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def _text_search(query: str, archive_root: Path, fha_config: dict) -> int:
@@ -4000,6 +4131,8 @@ Locate anything in the archive, or search its full text.
   fha find --json <ID|text>  Machine-readable result list (add --kind/--limit to narrow it)
   fha find --sounds-like "Kowalski"   People whose names sound alike, in every spelling
   fha find --spelling-groups          Surnames in your records that sound alike (changes nothing)
+  fha find --not-looked-at-since 2026-06-01 --site wikitree
+                             People whose page there you have not looked at since then, or ever
 
 This is your search box. For plain word search, `fha search <words>` is the same
 as `fha find --text`."""
@@ -4039,6 +4172,16 @@ def register(subparsers: argparse._SubParsersAction) -> None:
              'Kovalsky), grouped by spelling, with the Daitch-Mokotoff and census Soundex '
              'codes. Works with --json and --limit.',
     )
+    mode.add_argument(
+        '--not-looked-at-since', metavar='DATE', dest='not_looked_at_since',
+        help='People whose pages on other sites (WikiTree, FamilySearch, ...) were last '
+             'looked at before DATE (YYYY-MM-DD), or never. Works with --site, --json and '
+             '--limit.',
+    )
+    p.add_argument(
+        '--site', metavar='SITE',
+        help='With --not-looked-at-since: only this site, e.g. wikitree.',
+    )
 
     p.add_argument(
         '--date', metavar='EDTF',
@@ -4066,7 +4209,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument(
         '--limit', type=int, default=None, metavar='N',
         help='Maximum number of results: with --json (default 20), or the people '
-             '--sounds-like lists (default 50).',
+             '--sounds-like and --not-looked-at-since list (default 50).',
     )
 
     p.add_argument(
@@ -4164,6 +4307,13 @@ def _find_command(args: argparse.Namespace) -> int:
     related_requested = related is not _NO_RELATED
     related_id = related if (related_requested and related) else None
 
+    since = getattr(args, 'not_looked_at_since', None)
+    if since is not None:
+        return _not_looked_at_command(args, archive_root, since)
+    if getattr(args, 'site', None) is not None:
+        print('ERROR: --site only works with --not-looked-at-since, for example '
+              '`fha find --not-looked-at-since 2026-06-01 --site wikitree`.', file=sys.stderr)
+        return EXIT_ERRORS
     if getattr(args, 'spelling_groups', False):
         return _spelling_groups_command(args, archive_root)
     sounds_like = getattr(args, 'sounds_like', None)
@@ -4294,6 +4444,26 @@ def _spelling_groups_command(args: argparse.Namespace, archive_root: Path) -> in
     return _cmd_find_spelling_groups(result, getattr(args, 'use_json', False), limit)
 
 
+def _not_looked_at_command(args: argparse.Namespace, archive_root: Path, since: str) -> int:
+    """`fha find --not-looked-at-since DATE`: refuse the flags that mean nothing
+    here (exit 2, so a filter he asked for is never silently dropped), then
+    run the engine and print."""
+    for flag, what in (('date', '--date'), ('kind', '--kind'), ('query', 'a name or ID')):
+        if getattr(args, flag, None) is not None:
+            print(f'ERROR: {what} does not work with --not-looked-at-since. Give it a date, and '
+                  '--site, --json or --limit if you need them.', file=sys.stderr)
+            return EXIT_ERRORS
+    limit = getattr(args, 'limit', None)
+    if limit is None:
+        limit = _SOUNDS_LIKE_DEFAULT_LIMIT
+    if limit < 1:
+        print('ERROR: --limit must be 1 or more, for example --limit 100.', file=sys.stderr)
+        return EXIT_ERRORS
+    site = getattr(args, 'site', None)
+    return _cmd_find_not_looked_at(run_find_not_looked_at(archive_root, since, site),
+                                   since, site, getattr(args, 'use_json', False), limit)
+
+
 def _run_search(args: argparse.Namespace) -> int:
     """argparse → run_find bridge for `fha search <words>` (= `fha find --text`).
 
@@ -4339,6 +4509,8 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     mode.add_argument('--related', nargs='?', default=_NO_RELATED, const=None, metavar='ID')
     mode.add_argument('--sounds-like', metavar='NAME', dest='sounds_like')
     mode.add_argument('--spelling-groups', action='store_true', dest='spelling_groups')
+    mode.add_argument('--not-looked-at-since', metavar='DATE', dest='not_looked_at_since')
+    parser.add_argument('--site', metavar='SITE')
 
     parser.add_argument(
         '--date', metavar='EDTF',

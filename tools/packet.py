@@ -937,6 +937,14 @@ def _redact_frontmatter_files_field(fm_text: str) -> tuple[str, int] | None:
 
 
 _ORIGINAL_KEY_RE = re.compile(r'original[ \t]*:')
+_EXTERNAL_REVIEWED_KEY_RE = re.compile(r'external_reviewed[ \t]*:')
+
+
+def _strip_external_reviewed(text: str) -> str:
+    """Leave `external_reviewed:` (SPEC A.7) out of the profile copy: the days
+    he last looked at other sites are his research notes, and mean nothing
+    to the relative who gets the packet."""
+    return _strip_top_level_key(text, _EXTERNAL_REVIEWED_KEY_RE)
 
 
 def _strip_source_original(text: str) -> str:
@@ -944,8 +952,13 @@ def _strip_source_original(text: str) -> str:
 
     For the owner: that field is his note on where to order the original and
     what it costs, and may name the cousin who is paying; a relative's packet
-    carries the record, not his shopping list. Only the frontmatter is
-    touched, and only that one top-level key with the lines under it
+    carries the record, not his shopping list."""
+    return _strip_top_level_key(text, _ORIGINAL_KEY_RE)
+
+
+def _strip_top_level_key(text: str, key_re: re.Pattern) -> str:
+    """Take one top-level frontmatter key out of a record copy. Only the
+    frontmatter is touched, and only that key with the lines under it
     (indented lines, a `- ` list, blank and `#` comment lines, so a note
     on the cost never ships on its own); every other byte, line
     endings included, is kept. A record with no such key is returned as is."""
@@ -961,7 +974,7 @@ def _strip_source_original(text: str) -> str:
                     or line.startswith('-')):
                 continue
             skipping = False
-        if _ORIGINAL_KEY_RE.match(line):
+        if key_re.match(line):
             skipping = True
             continue
         kept.append(line)
@@ -972,7 +985,7 @@ def _strip_source_original(text: str) -> str:
     if new_fm.endswith('\n'):
         new_fm = new_fm[:-2] if new_fm.endswith('\r\n') else new_fm[:-1]
     if not new_fm:
-        # `original:` was the only key: leave an empty mapping, not a broken fence.
+        # It was the only key: leave an empty mapping, not a broken fence.
         return text[:fm.start(1)] + '{}' + text[fm.end(1):]
     return text[:fm.start(1)] + new_fm + text[fm.end(1):]
 
@@ -4161,6 +4174,7 @@ def _packet_payload(
                     'will point at the problem), then rebuild the packet.'
                 )
             redacted_profile_text, hidden_name_count, guess_count = profile_redaction
+            redacted_profile_text = _strip_external_reviewed(redacted_profile_text)
             # #75/#76/#125: the purpose block, the `## Sources` region and
             # never-written sections are scaffolding for the working
             # archive, not content for the family. Cut FIRST, from the
