@@ -2110,6 +2110,18 @@ def _process_person_file(path: Path, registry: Registry,
                    if site else
                    f'reads {written!r}, not a list of sites. Write one indented line per '
                    'site under it, such as `wikitree: 2026-06-11`.')))
+        # W109: one site under two spellings, where a tool would read only one.
+        spelt: dict[str, set[str]] = {}
+        for field in ('external_ids', 'external_reviewed', 'external_duplicates'):
+            block = meta.get(field)
+            for site in block if isinstance(block, dict) else ():
+                spelt.setdefault(str(site).strip().lower(), set()).add(str(site))
+        for site, names in spelt.items():
+            if len(names) > 1:
+                findings.append(Finding('W', 'W109', path,
+                    f'Person record: the site {site} is written {" and ".join(sorted(names))}, '
+                    f'so a page there can be missed. Write {site}: everywhere under '
+                    'external_ids:, external_reviewed: and external_duplicates:.'))
         # W109: a second page (`external_duplicates:`) no list can read.
         for site, wrong in external_pages(meta)[1]:
             findings.append(Finding('W', 'W109', path,

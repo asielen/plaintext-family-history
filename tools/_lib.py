@@ -15953,22 +15953,18 @@ def ancestry_id_parts(value: object) -> tuple[str | None, str] | None:
     return m.group(1), m.group(2)
 
 
-# Sites whose ids read the same in any case: FamilySearch writes its ids in
-# capitals and finds them either way. Any other site's id may tell AbC from
-# abc, so two such values are two profiles until the owner says otherwise.
-_CASELESS_ID_SITES = frozenset({'familysearch'})
-
-
 def same_external_id(site: str, a: object, b: object) -> bool:
-    """Do two `external_ids:` values for one site name the same profile?
-    The same text (spaces around it aside; case aside only for a site in
-    `_CASELESS_ID_SITES`), or for Ancestry the same person number when at
-    most one of them says which tree (a bare number and `tree/number`)."""
+    """Do two ids for one site name the same page there? The one answer for
+    every tool: the verbs, the merge, the lists and the linter.
+
+    The same text, spaces around it and capitals aside (`Cole-1` and `cole-1`
+    are one page typed twice, never two), or for Ancestry the same person
+    number when at most one of them says which tree (a bare number and
+    `tree/number`)."""
     sa, sb = str(a).strip(), str(b).strip()
-    key = str(site).strip().lower()
-    if sa == sb or (key in _CASELESS_ID_SITES and sa.casefold() == sb.casefold()):
+    if sa.casefold() == sb.casefold():
         return True
-    if key != 'ancestry':
+    if str(site).strip().lower() != 'ancestry':
         return False
     pa, pb = ancestry_id_parts(sa), ancestry_id_parts(sb)
     if pa is None or pb is None or pa[1] != pb[1]:
@@ -16105,25 +16101,35 @@ def external_pages(
     return {site: found for site, found in pages.items() if found}, problems
 
 
-def pages_to_clean_up(site: str, pages: list[dict]) -> list[dict]:
+def page_notes(page: dict) -> str:
+    """What the human wrote beside an extra page's `id` and `reviewed`, as
+    `note: ask Joan`, or ''. It is about that page alone, so no tool moves it
+    to another page or drops it without saying so."""
+    return '; '.join(f'{k}: {" ".join(str(v).split())}' for k, v in (page['entry'] or {}).items()
+                     if k not in ('id', 'reviewed'))
+
+
+def pages_to_clean_up(site: str, pages: list[dict],
+                      ancestry_tree: str | None = None) -> list[dict]:
     """The pages of one person on one site that are a mistake to fix there:
     all of them when there are two or more, and none for a single page.
 
     Ancestry is different: each family tree there keeps its own page for the
     same ancestor, so pages in different trees are no mistake, and only two or
-    more in one tree are. A number with no tree counts with the others that
-    have none."""
+    more in one tree are. A number with no tree is in the owner's own tree
+    (`ancestry_tree`, fha.yaml `site: ancestry_tree:`); when that is not set
+    it counts with the others that have none."""
     named = [p for p in pages if p['id']]
     if str(site).strip().lower() != 'ancestry':
         return named if len(named) > 1 else []
-    trees = [(ancestry_id_parts(p['id']) or (None, ''))[0] for p in named]
+    trees = [(ancestry_id_parts(p['id']) or (None, ''))[0] or ancestry_tree for p in named]
     return [p for p, tree in zip(named, trees) if trees.count(tree) > 1]
 
 
 def _flow_scalar(value: object) -> str:
     """A value safe inside `{key: value}` on one line."""
     shown = iso_day(value) or yaml_inline(value)
-    if not isinstance(value, str) or shown[:1] in ('"', "'") or re.fullmatch(r'[\w./:-]+', shown):
+    if not isinstance(value, str) or '\n' not in shown and shown[:1] in ('"', "'") or re.fullmatch(r'[\w./:-]+', shown):
         return shown
     return json.dumps(value, ensure_ascii=False)
 

@@ -185,7 +185,9 @@ from _lib import (
     EXTERNAL_DUPLICATES,
     external_id_adds_tree,
     external_pages,
+    page_notes,
     pages_to_clean_up,
+    load_fha_yaml,
     same_external_id,
     set_duplicate_page,
     event_files,
@@ -3376,13 +3378,17 @@ def _replace_external_ids(text: str, pairs: list[tuple[str, object]],
     return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
 
 
-def _plan_page_folds(survivor_meta: dict, merged_meta: dict) -> dict:
+def _plan_page_folds(survivor_meta: dict, merged_meta: dict,
+                     ancestry_tree: str | None = None) -> dict:
     """Where each of the merged record's pages on other sites goes (SPEC A.7).
 
     Every page keeps its own last look, so a look at one page never hides that
     the other was not opened. A page the survivor has too keeps the newer day
     of the two (and the Ancestry form that names its tree). A page it lacks
-    becomes its main page there when it has none, else an extra page.
+    becomes its main page there when it has none, else an extra page. A look
+    that found no page says nothing about a page, so it is dropped, and said
+    so, once either record has one. What he wrote beside an extra page goes
+    with that page, or stays on the tombstone with a warning.
 
     What cannot be moved safely, a day that is not a day or a field that is
     not laid out as a list, stays on the tombstone and is named. Returns the
@@ -3404,7 +3410,18 @@ def _plan_page_folds(survivor_meta: dict, merged_meta: dict) -> dict:
     for site, pages in theirs.items():
         here = mine.setdefault(site, [])
         before = [dict(p) for p in here]
+
+        def drop_empty_look(look: dict) -> None:
+            if look['day']:
+                lines.append(f'{site}: the look on {look["day"]} found no page there, so that '
+                             'day is dropped now that a page is on record.')
+                look['day'] = None
+
         for page in pages:
+            if page['id'] is None and page['written'] is None and any(p['id'] for p in here):
+                strip_days.add(site)
+                drop_empty_look(page)
+                continue
             main = here[0] if here and here[0]['main'] else None
             same = main if page['id'] is None else next(
                 (p for p in here if p['id'] and same_external_id(site, p['id'], page['id'])), None)
@@ -3415,6 +3432,7 @@ def _plan_page_folds(survivor_meta: dict, merged_meta: dict) -> dict:
                     before.insert(0, None)
                 same = main
                 if page['id'] is not None:
+                    drop_empty_look(same)
                     same.update(id=page['id'], raw=page['raw'])
                     counts['external_ids'] += 1
             if same is None:
@@ -3443,6 +3461,21 @@ def _plan_page_folds(survivor_meta: dict, merged_meta: dict) -> dict:
                 counts['external_ids'] += 1
             if page['main']:
                 strip_ids.add(site)
+            if page_notes(page):
+                # On the survivor's main page there is nowhere to write them.
+                held = same['entry']
+                same['entry'] = held and {**page['entry'], **held}
+                lost = {k: v for k, v in page['entry'].items() if k not in ('id', 'reviewed')
+                        and (held is None or str(same['entry'][k]) != str(v))}
+                if lost:
+                    keep_extras = True
+                    warnings.append(
+                        f'{EXTERNAL_DUPLICATES}: {site} page {page["id"]}: what the merged record '
+                        f'says about it ({page_notes({"entry": lost})}) could not go on the '
+                        'survivor'
+                        + (', which says something else there' if held else
+                           ', where that is the main page')
+                        + '. It stays on the merged record; copy it by hand if it matters.')
             if page['written'] is not None or (page['day'] and (
                     same['written'] is not None or (same['main'] and days_blocked))):
                 uncompared.add(site)
@@ -3453,11 +3486,13 @@ def _plan_page_folds(survivor_meta: dict, merged_meta: dict) -> dict:
             if page['day'] and page['day'] > (same['day'] or ''):
                 same['day'] = page['day']
                 counts['external_reviewed'] += 1
+        if here and here[0]['id'] is None and any(p['id'] for p in here):
+            drop_empty_look(here[0])
         for was, now in zip(before, here):
             if was != now:
                 edits.append((site, was, now))
         if any(was is None and not now['main'] for was, now in zip(before, here)):
-            mistakes = pages_to_clean_up(site, here)
+            mistakes = pages_to_clean_up(site, here, ancestry_tree)
             lines.append(
                 f'{site}: the survivor now has {sum(bool(p["id"]) for p in here)} pages there, '
                 + ', '.join(p['id'] + (' (its main page)' if p['main'] else '')
@@ -3490,6 +3525,9 @@ def _apply_page_folds(text: str, plan: dict) -> str:
            if now['id'] and (was is None or was['id'] != now['id'])]
     days = [(site, datetime.date.fromisoformat(now['day'])) for site, was, now in changed
             if now['day'] and (was is None or was['day'] != now['day'])]
+    text = _strip_external_id_keys(
+        text, {site for site, was, now in changed if was and was['day'] and not now['day']},
+        'external_reviewed')
     for field, pairs, had in (('external_ids', ids, plan['had_ids']),
                               ('external_reviewed', days, plan['had_days'])):
         text = _fold_external_ids(text, [p for p in pairs if p[0] not in had], field)
@@ -4217,7 +4255,10 @@ def run_confirm_merge(
 
     # Fold the pages on other sites (SPEC A.7): each page keeps its own last
     # look, and a second page on one site becomes an extra page of the survivor.
-    page_plan = _plan_page_folds(survivor_meta, merged_meta)
+    site_config = load_fha_yaml(archive_root).get('site')
+    own_tree = site_config.get('ancestry_tree') if isinstance(site_config, dict) else None
+    page_plan = _plan_page_folds(survivor_meta, merged_meta,
+                                 str(own_tree).strip() if own_tree else None)
     folded.update(page_plan['counts'])
     for line in page_plan['warnings']:
         result.add('warning', line)

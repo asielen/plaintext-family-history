@@ -3914,7 +3914,7 @@ def run_find_duplicate_pages(archive_root: Path, site: str | None = None,
     them there. Pages of one ancestor in different Ancestry trees are no
     mistake and are left out (`_lib.pages_to_clean_up`), but counted.
 
-    `ancestry_tree` (fha.yaml) links an Ancestry number with no tree. Exit
+    `ancestry_tree` (fha.yaml) is the tree of an Ancestry number with none. Exit
     codes as `run_find_not_looked_at`. `data`: `{people: [{id, type, label,
     site, pages: [{ext_id, main, url, last_looked, written}]}], other_trees:
     how many people have pages only in different trees, unreadable: [path]}`."""
@@ -3928,7 +3928,7 @@ def run_find_duplicate_pages(archive_root: Path, site: str | None = None,
         for name, pages in sites.items():
             if site not in (None, name):
                 continue
-            wrong = pages_to_clean_up(name, pages)
+            wrong = pages_to_clean_up(name, pages, ancestry_tree)
             if not wrong:
                 other_trees += sum(bool(p['id']) for p in pages) > 1
                 continue
@@ -4573,7 +4573,7 @@ def _outside_pages_command(args: argparse.Namespace, archive_root: Path, since: 
     site_config = fha_config.get('site')
     tree = site_config.get('ancestry_tree') if isinstance(site_config, dict) else None
     return _cmd_find_duplicate_pages(
-        run_find_duplicate_pages(archive_root, site, str(tree) if tree else None),
+        run_find_duplicate_pages(archive_root, site, str(tree).strip() if tree else None),
         site, as_json, limit)
 
 

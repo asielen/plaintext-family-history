@@ -127,12 +127,13 @@ class OneLookTests(ArchiveCase):
             self.assertIn(f'stays at {day(5)}', said(result))
         self.assertEqual(self.snapshot(), before)
 
-    def test_a_missing_id_is_added_even_when_the_date_is_older(self) -> None:
+    def test_a_look_that_found_no_page_never_becomes_a_look_at_one(self) -> None:
         self.set(SUSAN, 'familysearch', day=day(2))
         result = self.set(SUSAN, 'familysearch', day=day(9), value='kwcd-4pq')
         self.assertEqual(result.data['status'], 'ok')
         self.assertEqual(self.meta(SUSAN)['external_ids'], {'familysearch': 'KWCD-4PQ'})
-        self.assertEqual(self.look(SUSAN, 'familysearch'), day(2))
+        self.assertEqual(self.look(SUSAN, 'familysearch'), day(9))
+        self.assertIn(f'the look on {day(2)} found no page', said(result))
         # Ids first, then the dates, whichever was written first.
         text = self.path(SUSAN).read_text(encoding='utf-8')
         self.assertLess(text.index('external_ids:'), text.index('external_reviewed:'))
@@ -255,6 +256,88 @@ class ExtraPageTests(ArchiveCase):
             ancestry, ancestry + 'external_duplicates:\n  wikitree:\n    - {id: Hartley-7001}\n'))
         for again in ('Hartley-7001', 'Hartley-6084'):
             self.assertEqual(self.set_id(again, duplicate=True).data['status'], 'already')
+
+    def test_an_id_added_by_itself_clears_the_look_that_found_no_page(self) -> None:
+        self.set(SUSAN, 'wikitree', day=day(2))
+        preview = self.set_id('Cole-1', SUSAN, dry_run=True)
+        result = self.set_id('Cole-1', SUSAN)
+        for shown in (preview, result):
+            self.assertIn(f'The look on {day(2)} found no page', said(shown))
+        self.assertEqual(self.pages(SUSAN), ('Cole-1', None, None))
+
+    def test_a_log_with_both_keeps_the_day_of_the_row_that_names_the_page(self) -> None:
+        rows = (f'{SUSAN},wikitree,,{day(2)}', f'{SUSAN},wikitree,Cole-1,{day(30)}')
+        for lines in (rows, rows[::-1]):
+            with self.subTest(lines):
+                self.setUp()
+                result = person.run_set_external_reviewed_from_file(
+                    self.root, self.write_rows(*lines))
+                self.assertIn(f'the look on {day(2)} found no page', said(result))
+                self.assertEqual(self.pages(SUSAN), ('Cole-1', day(30), None))
+
+    def test_what_he_wrote_beside_a_page_never_moves_or_goes_unsaid(self) -> None:
+        note = '{id: Hartley-7001, note: "a cousin, Joan, made it"}'
+        self.put(THOMAS, f'external_duplicates:\n  wikitree:\n    - {note}\n')
+        before = self.snapshot()
+        for kw in ({'value': 'Hartley-7001', 'replace': True},
+                   {'value': 'Hartley-6084', 'remove': True}):
+            result = self.set_id(**kw)
+            self.assertEqual(result.data['status'], 'refused')
+            self.assertIn('note: a cousin, Joan, made it', said(result))
+            self.assertIn('research notes', said(result))
+        self.assertEqual(self.snapshot(), before)
+        result = self.set_id('Hartley-7001', remove=True)
+        self.assertEqual(result.data['status'], 'ok')
+        self.assertIn('goes too: note: a cousin, Joan, made it', said(result))
+
+    def test_capitals_never_make_a_second_page(self) -> None:
+        self.set_id('Hartley-7001', duplicate=True)
+        self.assertEqual(self.set(THOMAS, 'wikitree', value='hartley-7001', day=day(2))
+                         .data['status'], 'ok')
+        self.assertEqual(self.set(THOMAS, 'wikitree', value='hartley-6084', day=day(3))
+                         .data['status'], 'ok')
+        self.assertEqual(self.set_id('hartley-6084').data['status'], 'already')
+        self.assertEqual(self.pages(), ('Hartley-6084', day(3), [('Hartley-7001', day(2))]))
+
+    def test_a_page_typed_twice_goes_by_its_exact_id(self) -> None:
+        self.put(SUSAN, 'external_ids:\n  geni: AbC\nexternal_duplicates:\n  geni:\n'
+                        '    - {id: abc}\n')
+        self.assertEqual(self.set_id('AbC', SUSAN, 'geni', remove=True).data['status'], 'refused')
+        self.assertEqual(self.set_id('abc', SUSAN, 'geni', remove=True).data['status'], 'ok')
+        meta = self.meta(SUSAN)
+        self.assertEqual(meta['external_ids'], {'geni': 'AbC'})
+        self.assertNotIn('external_duplicates', meta)
+
+    def test_an_ancestry_number_gains_its_tree_and_is_no_second_page(self) -> None:
+        for kw in ({}, {'duplicate': True}, {'replace': True}):
+            with self.subTest(kw):
+                self.setUp()
+                self.put(SUSAN, 'external_ids:\n  ancestry: "55"\n'
+                                f'external_reviewed:\n  ancestry: {day(4)}\n')
+                self.assertEqual(self.set_id('10/55', SUSAN, 'ancestry', **kw).data['status'], 'ok')
+                meta = self.meta(SUSAN)
+                self.assertEqual(meta['external_ids'], {'ancestry': '10/55'})
+                self.assertNotIn('external_duplicates', meta)
+                self.assertEqual(self.look(SUSAN, 'ancestry'), day(4))
+
+    def test_no_message_says_none(self) -> None:
+        self.put(SUSAN, 'external_duplicates:\n  wikitree:\n    - {id: Cole-2}\n'
+                        '    - {id: Cole-3}\n')
+        self.put(THOMAS, f'external_reviewed: {{wikitree: {day(9)}}}\n')
+        results = [self.set(SUSAN, 'wikitree'), self.set_id('Cole-2', SUSAN, remove=True),
+                   self.set_id('Hartley-7001', replace=True)]
+        for result in results:
+            self.assertNotIn('None', said(result))
+        self.assertIn('Cole-2, Cole-3', said(results[0]))
+        self.assertIn('delete the wikitree date', said(results[2]))
+
+    def test_a_last_look_he_must_read_stops_a_replace(self) -> None:
+        self.put(THOMAS, 'external_reviewed:\n  wikitree: June\n')
+        before = self.snapshot()
+        result = self.set_id('Hartley-7001', replace=True)
+        self.assertEqual(result.data['status'], 'refused')
+        self.assertIn('June', said(result))
+        self.assertEqual(self.snapshot(), before)
 
     def test_a_second_page_needs_a_first_and_a_plain_set_names_the_way(self) -> None:
         self.assertIn('without --duplicate', said(self.set_id('Cole-2', SUSAN, duplicate=True)))
@@ -434,6 +517,16 @@ class CleanupListTests(ArchiveCase):
         found = self.listed('--site', 'ancestry')
         self.assertEqual([[p['ext_id'] for p in x['pages']] for x in found], [['10/77', '10/78']])
 
+    def test_a_number_with_no_tree_is_in_the_owners_own(self) -> None:
+        self.put(SUSAN, 'external_ids:\n  ancestry: "55"\nexternal_duplicates:\n'
+                        '  ancestry:\n    - {id: "10/66"}\n')
+        self.assertEqual(self.listed('--site', 'ancestry'), [])
+        config = self.root / 'fha.yaml'
+        config.write_text(config.read_text(encoding='utf-8') + '\nsite:\n  ancestry_tree: 10\n',
+                          encoding='utf-8')
+        found = self.listed('--site', 'ancestry')
+        self.assertEqual([[p['ext_id'] for p in x['pages']] for x in found], [['55', '10/66']])
+
     def test_the_list_to_look_at_again_has_a_line_per_page(self) -> None:
         def due(since: str) -> list:
             _code, out, _err = run_cli('find', '--not-looked-at-since', since, '--site', 'wikitree',
@@ -472,7 +565,7 @@ class FromFileTests(ArchiveCase):
         self.assertEqual(result.data['status'], 'ok', said(result))
         self.assertEqual(write.call_count, 2)
         self.assertEqual(self.look(THOMAS, 'wikitree'), day(9))
-        self.assertEqual(self.look(THOMAS, 'familysearch'), day(4))   # the newest row wins
+        self.assertEqual(self.look(THOMAS, 'familysearch'), day(8))   # its own row's day
         self.assertEqual(self.meta(THOMAS)['external_ids']['familysearch'], 'KWCD-4PQ')
         self.assertEqual(self.look(SUSAN, 'wikitree'), day(1))
         self.assertEqual(self.apply(f'{SUSAN},wikitree,,{day(2)}').data['status'], 'already')
@@ -720,6 +813,53 @@ class MergeTests(unittest.TestCase):
                 self.assertFalse({'external_ids', 'external_reviewed'} & set(tomb))
                 self.assertIn('--duplicate-pages', said(result))
 
+    def test_a_look_that_found_no_page_is_dropped_once_there_is_a_page(self) -> None:
+        empty, page = '  familysearch: {}\n', 'external_ids:\n  familysearch: KWCD-4PQ\n'
+        look = 'external_reviewed:\n' + empty
+        mine = 'external_ids:\n  wikitree: Hartley-1\n'
+        for own in (None, day(9)):
+            dated = page + (look.format(own) if own else '')
+            for survivor, merged in ((look.format(day(1)), dated), (dated, look.format(day(1)))):
+                with self.subTest(own=own, survivor=survivor), \
+                        mock.patch.object(merge_fixture, 'SURVIVOR_FILE',
+                                          merge_fixture.SURVIVOR_FILE.replace(mine, '')), \
+                        mock.patch.object(merge_fixture, 'MERGED_FILE',
+                                          merge_fixture.MERGED_FILE.replace(
+                                              'external_ids:\n  wikitree: Hartley-2\n'
+                                              '  ancestry: "1234"\n', '')):
+                    result, kept, tomb = self.merge(survivor, merged)
+                    self.assertEqual(kept['external_ids'], {'familysearch': 'KWCD-4PQ'})
+                    self.assertEqual(self.days(kept), {'familysearch': own} if own else {})
+                    self.assertNotIn('external_reviewed', tomb)
+                    self.assertIn(f'the look on {day(1)} found no page', said(result))
+
+    def test_the_newer_day_wins_for_one_page_in_other_capitals(self) -> None:
+        _result, survivor, _tomb = self.merge(
+            f'external_reviewed:\n  wikitree: {day(9)}\n',
+            f'external_reviewed:\n  wikitree: {day(1)}\n', page='hartley-1')
+        self.assertEqual(survivor['external_ids']['wikitree'], 'Hartley-1')
+        self.assertEqual(self.days(survivor), {'wikitree': day(1)})
+        self.assertNotIn('external_duplicates', survivor)
+
+    def test_what_he_wrote_beside_a_page_survives_the_merge(self) -> None:
+        def extra(*pages: str) -> str:
+            return 'external_duplicates:\n  wikitree:\n' + ''.join(
+                f'    - {{{p}}}\n' for p in pages)
+        _result, survivor, tomb = self.merge(
+            extra('id: Hartley-3'), extra('id: Hartley-3, note: "Joan, his cousin"'))
+        self.assertEqual(survivor['external_duplicates']['wikitree'],
+                         [{'id': 'Hartley-3', 'note': 'Joan, his cousin'}])
+        self.assertNotIn('external_duplicates', tomb)
+        for mine, theirs in ((extra('id: Hartley-3, note: ask May'),
+                              extra('id: Hartley-3, note: ask Joan')),
+                             ('', extra('id: Hartley-1, note: ask Joan'))):
+            with self.subTest(theirs):
+                result, survivor, tomb = self.merge(mine, theirs, page='Hartley-2')
+                self.assertNotIn('ask Joan', str(survivor.get('external_duplicates')))
+                self.assertIn('ask Joan', str(tomb['external_duplicates']))
+                warned = [m.text for m in result.messages if m.level == 'warning']
+                self.assertTrue([w for w in warned if 'note: ask Joan' in w], warned)
+
     def test_a_page_never_opened_stays_never_opened(self) -> None:
         _result, survivor, _tomb = self.merge(
             '', f'external_reviewed:\n  wikitree: {day(1)}\n', page='Hartley-2')
@@ -792,6 +932,12 @@ class LintTests(ArchiveCase):
     def test_a_good_block_is_quiet(self) -> None:
         self.put(SUSAN, f"external_reviewed:\n  wikitree: {day(0)}\n  geni: '{day(3)}'\n")
         self.assertEqual(self.findings(), [])
+
+    def test_one_site_under_two_spellings_is_named(self) -> None:
+        self.put(SUSAN, 'external_ids:\n  WikiTree: Cole-1\n  wikitree: Cole-2\n')
+        found = self.findings('WikiTree and wikitree')
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith('W109'))
 
     def test_a_date_nothing_can_compare_is_one_plain_line_each(self) -> None:
         self.put(SUSAN, f'external_reviewed:\n  wikitree: June 2026\n  geni: {day(-400)}\n')

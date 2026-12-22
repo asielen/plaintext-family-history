@@ -814,9 +814,9 @@ class MergeArchiveTests(unittest.TestCase):
         third = self.root / 'people' / 'stubs' / 'reed__john_P-dddddddddd.md'
         self.assertEqual(third.read_text(encoding='utf-8'), THIRD_FILE)
 
-    def test_ids_that_differ_only_in_capitals_are_two_pages(self) -> None:
-        # A site may tell AbC123 from abc123, so neither is dropped: the
-        # survivor keeps both pages, its own as the main one (SPEC A.7).
+    def test_ids_that_differ_only_in_capitals_are_one_page(self) -> None:
+        # One page typed twice (SPEC A.7), so the survivor keeps its own
+        # spelling and gains no second page to clean up.
         text = SURVIVOR_FILE.replace('  wikitree: Hartley-1\n',
                                      '  wikitree: Hartley-1\n  custom: AbC123\n')
         self.survivor_path.write_text(text, encoding='utf-8')
@@ -827,7 +827,7 @@ class MergeArchiveTests(unittest.TestCase):
         self.assertEqual(result['status'], 'ok')
         meta = read_record(self.survivor_path)['meta']
         self.assertEqual(meta['external_ids']['custom'], 'AbC123')
-        self.assertEqual(meta['external_duplicates']['custom'], [{'id': 'abc123'}])
+        self.assertNotIn('custom', meta['external_duplicates'])
 
     def test_one_ancestry_person_written_two_ways_is_no_conflict(self) -> None:
         # The survivor holds the bare Ancestry person number, the merged
