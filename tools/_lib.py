@@ -2417,19 +2417,12 @@ def _place_levels_of(parts: Iterable[str]) -> _PlaceLevels:
 
 
 def _align_bare_counties(mine: _PlaceLevels, theirs: _PlaceLevels) -> _PlaceLevels:
-    """`mine` with a bare last part read as its county where its position
-    shows that is what it is: it follows the same smaller place that
-    `theirs` puts before a written county, and either gives the same name
-    ("Lakeside, Marsh" beside "Lakeside, Marsh County") or stands before the
-    same state ("Springfield, Greene, Ohio" beside "Springfield, Clark
-    County, Ohio"). Anywhere else the bare name may be a town, and Fairview
-    is not Fairview County."""
-    if mine.county or not theirs.county or len(mine.below) < 2:
-        return mine
-    named = mine.below[-1] + ' county'
-    if mine.below[-2:-1] == theirs.below[-2:-1] and (
-            named == theirs.county or (mine.state and mine.state == theirs.state)):
-        return mine._replace(below=(*mine.below[:-1], named))
+    """`mine` with a bare last part read as its county where `theirs` writes
+    that county after the same smaller place: "Lakeside, Marsh" beside
+    "Lakeside, Marsh County". Anywhere else the bare name may be a town, and
+    Fairview is not Fairview County."""
+    if len(mine.below) > 1 and theirs.below[-2:] == (mine.below[-2], mine.below[-1] + ' county'):
+        return mine._replace(below=(*mine.below[:-1], theirs.county))
     return mine
 
 

@@ -539,10 +539,16 @@ class LevelNotKnownTests(_WrittenPlaces):
         # The stated limit: no word list tells a farm from a town.
         self.assertDisagree('Lakeside Farm, Kansas', _p('town'))
 
-    def test_two_counties_after_one_town_disagree(self):
-        self.assertDisagree('Springfield, Greene, Ohio', 'Springfield, Clark County, Ohio')
-        self.assertDisagree('Springfield, Greene, Ohio', 'Springfield, Clark, Ohio')
-        self.assertNotCompared('Springfield, Greene', 'Springfield, Clark County')
+    def test_two_written_counties_disagree(self):
+        self.assertDisagree('Springfield, Greene County, Ohio', 'Springfield, Clark County, Ohio')
+
+    def test_a_bare_name_is_never_held_against_a_written_county(self):
+        self.assertNotCompared('Elm Hill Cemetery, Fairview, Kansas',
+                               'Elm Hill Cemetery, Breton County, Kansas')
+        self.assertNotCompared('Springfield, Greene, Ohio', 'Springfield, Clark County, Ohio')
+        self.assertAgree('Lakeside, Marsh, Kansas', 'Lakeside, Marsh County, Kansas')
+        self.assertAgree('Elm Hill Cemetery, Lakeside, Marsh, Kansas',
+                         'Elm Hill Cemetery, Lakeside, Marsh County, Kansas')
 
     def test_two_towns_in_one_state_still_disagree(self):
         self.assertDisagree('Fairview, Kansas', 'Millbrook, Kansas')
