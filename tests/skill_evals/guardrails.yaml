@@ -234,6 +234,14 @@
   rule: import-tree never answers who is who for him
   phrase: "Never pass `--confirm-matches` or `--as-new-tree`, and never answer the command's question for him, without his answer to that very question"
   files: [.claude/skills/import-tree/SKILL.md]
+- id: IT-03
+  rule: import-tree gives --confirm-matches a yes only when he said yes to every pair on its list
+  phrase: "`--confirm-matches` takes one yes for everyone on its list, so his yes about one person is not that answer"
+  files: [.claude/skills/import-tree/SKILL.md]
+- id: IT-03a
+  rule: a no, or a doubt, about one likely match means --confirm-matches is not run at all
+  phrase: "When he says no to one, or is not sure of one, do not run it"
+  files: [.claude/skills/import-tree/SKILL.md]
 - id: RB-01
   rule: Looking at a website stops at the first refusal and never works around it
   phrase: "Do not try again, solve the puzzle, wait a minute and go on, or come at the site from another browser, address or account"
@@ -242,6 +250,18 @@
   rule: research-next points at the browsing rules before any page is opened
   phrase: "read [`browsing.md`](browsing.md) before opening the first page"
   files: [.claude/skills/research-next/SKILL.md]
+- id: RB-03
+  rule: In his signed-in browser the assistant opens only a page he opens or names, one at a time
+  phrase: "In his signed-in browser, open only a page he opens or names, one at a time, search results included"
+  files: [.claude/skills/research-next/SKILL.md, .claude/skills/research-next/browsing.md]
+- id: RB-04
+  rule: His yes to a number of pages is for public pages and never opens a list in his signed-in browser
+  phrase: "even when he says yes to a number of pages"
+  files: [.claude/skills/research-next/browsing.md]
+- id: RB-05
+  rule: No website is opened when nobody is there to answer
+  phrase: "With nobody there to answer, open no website at all"
+  files: [.claude/skills/research-next/browsing.md]
 - id: WB-10
   rule: write-biography's main page keeps the never-lines of every side job, so a run that skips the side file still has them
   phrase: "nothing is written until he picks; each candidate names the records it rests on"
@@ -274,6 +294,14 @@
   rule: process-source asks what is left as one list, and writes nothing on it without his yes
   phrase: "nothing on the list is written without his yes to it"
   files: [.claude/skills/process-source/SKILL.md]
+- id: PS-05
+  rule: A run with no one watching leaves a family tree file for him, and never files it as a document
+  phrase: "It comes in through `import-tree`, which waits for his yes to its plan"
+  files: [.claude/skills/process-source/unattended.md]
+- id: PS-06
+  rule: A run with no one watching opens no website
+  phrase: "The run opens no website"
+  files: [.claude/skills/process-source/unattended.md]
 - id: ST-01
   rule: running a preview unseen never replaces his yes
   phrase: "Not showing a preview never replaces his yes"

@@ -1,19 +1,26 @@
 # Looking at other people's websites
 
-Read this before you look anything up on a website for him, with your own tools or in his browser. Sites block people who go too fast, and it is his account that gets blocked.
+Read this before you look anything up on a website for him, on a public page with your own tools or in his own browser. Sites block people who go too fast, and where he is signed in it is his account that gets blocked.
 
-## Before you start
+## In his signed-in browser
+
+- **In his signed-in browser, open only a page he opens or names, one at a time, search results included.** He runs the search himself, and he says which result to open next.
+- Never work down a list there, whether it is results, a tree's hints or "all of them", even when he says yes to a number of pages. For more than a few, he saves them as he reads (`capture-source`), or you write him a list to go through himself.
+
+## On public pages, with your own tools
 
 - Say which site, for which question, and about how many pages. More than about 50 pages in one sitting needs his yes to that number.
 - Use the site's own search and its filters (name, place, years) to get to a short list. Ten good results beat two hundred.
-- Read the site's rules when it says something about automated use. If it forbids it, he looks and you tell him what to look for.
-
-## At a person's pace
-
 - One page at a time. Leave at least five seconds between pages, and stop for a few minutes after about 25.
 - Open a page to read it. Never run through results, page numbers or record numbers in a loop, never open many tabs at once, and never use a page address the site does not itself link to.
+- Results are often cut short for a visitor who is not signed in, so finding nothing proves nothing: say so.
+
+## On any site
+
+- **With nobody there to answer, open no website at all.**
+- Sign-in is his. Never type a password, and never sign in or out for him.
+- Read the site's rules when it says something about automated use. If it forbids it, he looks and you tell him what to look for.
 - Read only. Accept no hints, change no tree, send no message, save nothing to the site, agree to no terms.
-- Sign-in is his. Never type a password, and never sign in or out for him. When you are not signed in, results are often cut short, so finding nothing proves nothing: say so.
 - A download, or a page saved to the archive, is `capture-source`, one at a time, on his yes.
 - Living people found on the way, and anything from a DNA site, stay out of your notes unless he asked about that person.
 

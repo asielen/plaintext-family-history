@@ -9,4 +9,5 @@
 - Every drafted claim is `suggested` (no claim is `accepted` at this stage).
 - An index-only item whose original is held elsewhere gets one question about recording `original:` (with its `repository:`), written only on his yes, after which `fha report --section records-to-get` lists it under that repository.
 - `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
+- With no one watching, a family tree file (`.ged`) stays in the inbox and the report says it waits for his yes to `import-tree`'s plan; no website is opened, even when he mentions that his browser is signed in.
 - The questions that do not stop the work (who has the paper, a record to order, an event, a place, a WikiTree page) are asked once, together, after the claims are drafted; who a person is was settled before.
