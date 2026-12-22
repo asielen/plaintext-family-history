@@ -8219,7 +8219,7 @@ def _check_newspaper_citations(registry: Registry, findings: list[Finding]) -> N
 # "12.05.1911", "$3.25" (#253 review) - and an extension outside this list is
 # never a photo or a scan this warning could help with.
 _W137_EXTENSIONS = (
-    'jpg', 'jpeg', 'jpe', 'tif', 'tiff', 'png', 'gif', 'bmp', 'webp', 'heic', 'heif', 'pdf',
+    'jpg', 'jpeg', 'jpe', 'jfif', 'tif', 'tiff', 'png', 'gif', 'bmp', 'webp', 'heic', 'heif', 'pdf',
     'dng', 'cr2', 'cr3', 'crw', 'nef', 'nrw', 'arw', 'srf', 'sr2', 'orf', 'rw2', 'raf',
     'pef', 'srw', 'x3f', 'raw',
     'mp4', 'm4v', 'mov', 'avi', 'mkv', 'mpg', 'mpeg', 'wmv', '3gp', 'mts', 'm2ts',

@@ -1611,7 +1611,7 @@ _REQUIRED_TABLES = (
     'source_people', 'person_files', 'citations',
 )
 
-_IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.heic', '.bmp', '.gif'}
+_IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.tif', '.tiff', '.heic', '.bmp', '.gif', '.webp'}
 
 
 def _today() -> str:

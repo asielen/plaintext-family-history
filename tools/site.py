@@ -696,7 +696,9 @@ _REQUIRED_TABLES = (
     'place_names', 'place_history',
 )
 
-_IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.heic', '.bmp', '.gif'}
+# `.jpe` and `.jfif` are JPEGs filed under those names before a photo coming in
+# was given `.jpg` (`_lib.jpeg_filing_name`).
+_IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.tif', '.tiff', '.heic', '.bmp', '.gif', '.webp'}
 
 # Camera raw files. The photo catalog holds them (`PHOTO_EXTENSIONS`), but a
 # browser cannot draw one and Pillow can read only some (a DNG or NEF is a TIFF
@@ -4794,7 +4796,7 @@ def _reader_words(text: str) -> str:
 
 # Every picture format the archive keeps (`_lib.DOCUMENT_SUFFIXES` names the
 # same extras), so "no picture held" is never said of a .webp or .jfif scan.
-_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jfif', '.jp2', '.jpe', '.webp', '.pdf'}
+_PICTURE_SUFFIXES = frozenset(_PHOTO_SUFFIXES) | {'.jp2', '.pdf'}
 
 
 def _reading_basis(files) -> str:

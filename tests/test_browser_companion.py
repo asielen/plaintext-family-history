@@ -821,7 +821,8 @@ class SharedPhotoTestCase(unittest.TestCase):
                 res = capture.run_ingest(archive, config, staging_dir=str(staging))
                 self.assertEqual(res.data['ingested'], 1, ext)
                 self.assertFalse((staging / '.not-filed').exists(), ext)
-                self.assertTrue(any((archive / 'inbox').rglob(photo + ext)), ext)
+                filed = photo + ('.jpg' if ext == '.jfif' else ext)
+                self.assertTrue(any((archive / 'inbox').rglob(filed)), ext)
                 # The native host, given the same capture, files it too.
                 msg = {'captureJson': cj, 'bundleName': 'host-' + ext[1:], 'pageHtml': '<html></html>',
                        'assets': [{'filename': photo + ext, 'base64': base64.b64encode(data).decode()},

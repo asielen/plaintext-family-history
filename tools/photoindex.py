@@ -259,6 +259,7 @@ from _lib import (
     fmt_id_display,
     format_edtf_error,
     format_exiftool_error,
+    format_exiftool_webp_error,
     keyword_values_from_row,
     bundle_role,
     grouping_stem as _grouping_stem,
@@ -4480,7 +4481,8 @@ def _run_exiftool_write_comment(
             proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8')
         except FileNotFoundError as e:
             raise RuntimeError(format_exiftool_error('fha photoindex set-summary')) from e
-        results[p] = None if proc.returncode == 0 else proc.stderr.strip()
+        results[p] = (None if proc.returncode == 0
+                      else format_exiftool_webp_error(proc.stderr.strip(), p))
     return results
 
 
