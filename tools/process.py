@@ -1919,6 +1919,21 @@ def _hinted_original_name(meta: dict) -> str | None:
     return PureWindowsPath(str(meta.get('original_filename') or '').strip()).name or None
 
 
+def _attached_original_name(before: Path, filed: Path) -> str | None:
+    """The name a file filed beside another was saved under: the `.jfif` name
+    it had until now, or the one in its own notes file when `fha capture`
+    already named it `.jpg`. None when it was never renamed, or when the notes
+    file cannot be read (the notes stay in the inbox to be looked at)."""
+    renamed = _name_before_filing(before, filed)
+    notes = _find_sidecar(before)
+    if renamed or notes is None:
+        return renamed
+    try:
+        return _hinted_original_name(_read_sidecar(notes)[0])
+    except ProcessError:
+        return None
+
+
 def _inbox_shown(file_path: Path, fha_config: dict, archive_root: Path) -> str:
     """An inbox file spelled the way `fha process` reads it back (`inbox/...`)."""
     return path_to_alias(file_path, 'inbox', fha_config, archive_root)
@@ -4841,7 +4856,7 @@ def attach_more(
             dry_run=dry_run, real_path=real_path, more_real_path=more_real_path,
             backup=backup, source_type=source_type, more_kind=more_kind,
             more_shown=_typed_path(pre_move_more, fha_config, archive_root),
-            more_original_name=_name_before_filing(pre_move_more, more_file),
+            more_original_name=_attached_original_name(pre_move_more, more_file),
         )
     except Exception:
         if more_relocate_undo is not None:
@@ -7775,7 +7790,7 @@ def _run_process(args: argparse.Namespace) -> int:
                             archive_root, fha_config, back_src, None,
                             source_type=relocate_type, dry_run=dry_run,
                         )
-                        back_original_name = _name_before_filing(back_src, back_sibling)
+                        back_original_name = _attached_original_name(back_src, back_sibling)
                     rc = process_document(
                         archive_root, fha_config, file_path,
                         source_type=source_type or _DEFAULT_DOCUMENT_TYPE,

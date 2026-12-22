@@ -233,6 +233,31 @@ class ProcessTests(PhotoKindBase):
         self.assertEqual(self.record()['files'][1], {'file': 'photos/_from-archive/farm-back.jpg', 'role': 'back',
                                                      'original_filename': 'farm-back.jfif'})
 
+    def captured_back(self) -> None:
+        """A back that `fha capture` brought in as `.jpg`, with its notes file."""
+        self.put('inbox/farm-back.jpg', JPEG + b'b')
+        self.put('inbox/farm-back.notes.md', b'---\ntitle: Farm back\noriginal_filename: farm-back.jfif\n---\n')
+
+    def test_more_keeps_the_name_a_captured_file_was_saved_under(self) -> None:
+        for source_type, root in (('photo', 'photos'), ('letter', 'documents')):
+            with self.subTest(source_type=source_type):
+                self.setUp()
+                self.put('inbox/farm.jpg', JPEG)
+                self.assertEqual(self.run_process(str(self.inbox / 'farm.jpg'), '--type', source_type)[0], EXIT_CLEAN)
+                self.captured_back()
+                rc, _out, err = self.run_process(self.record()['files'][0]['file'],
+                                                 '--more', 'inbox/farm-back.jpg', 'back')
+                self.assertEqual(rc, EXIT_CLEAN, err)
+                back = self.record()['files'][1]
+                self.assertEqual((back['file'].split('/')[0], back['original_filename']), (root, 'farm-back.jfif'))
+
+    def test_a_captured_back_found_beside_its_front_keeps_the_name_it_was_saved_under(self) -> None:
+        self.put('inbox/farm.jpg', JPEG)
+        self.captured_back()
+        rc, _out, err = self.run_process(str(self.inbox / 'farm.jpg'), '--type', 'letter')
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual(self.record()['files'][1]['original_filename'], 'farm-back.jfif')
+
     def test_a_bundle_folder_made_by_hand_files_its_jfif_as_jpg(self) -> None:
         self.put('inbox/farm/notes.md', b'---\ntitle: Hartley farm\n---\n\nThe farm.\n')
         self.put('inbox/farm/farm.jfif', JPEG)
