@@ -1600,7 +1600,7 @@ def _read_bundle(bundle: Path) -> tuple[dict, str | None, list[tuple[Path, str]]
                   'a source id (one looks like s-0a1b2c3d4e), so it is filed as a new source.',
                   file=sys.stderr)
 
-    assets = _resolve_bundle_assets(bundle, cap)
+    assets, missing = _resolve_bundle_assets(bundle, cap)
 
     # Scrape source: the raw page.html when shipped, else the webpage-role HTML
     # snapshot (single-file snapshots preserve JSON-LD/meta, so they parse), else
@@ -1609,17 +1609,18 @@ def _read_bundle(bundle: Path) -> tuple[dict, str | None, list[tuple[Path, str]]
     # a permission-denied/locked file (the browser still writing or holding it,
     # the common Windows case) is this one bundle's problem, not the sweep's.
     page = bundle / 'page.html'
-    if page.is_file():
-        html = _read_scrape_source(page)
-    else:
-        scrape = _scrape_source_from_assets(assets)
-        if scrape is not None:
-            html = _read_scrape_source(scrape)
-        else:
-            html = None
-            assets = _add_unlisted_files(bundle, assets)
-            _fill_without_page(bundle, cap, assets)
-    return cap, html, assets
+    scrape = page if page.is_file() else _scrape_source_from_assets(assets)
+    if scrape is None:
+        assets = _add_unlisted_files(bundle, assets)
+        _fill_without_page(bundle, cap, assets, missing)
+        return cap, None, assets
+    if missing:
+        # A file listed in capture.json is part of the completed-capture
+        # contract; if it's missing (interrupted download, renamed payload) the
+        # bundle is malformed: report it and leave it in staging rather than
+        # silently filing an incomplete capture.
+        raise BundleError(f"declared asset {missing[0]!r} is missing from the bundle")
+    return cap, _read_scrape_source(scrape), assets
 
 
 # What the capture add-on wrote about a shared photo: its title, date and the
@@ -1644,12 +1645,16 @@ def _is_unfinished(name: str) -> bool:
     return name.lower().endswith(_UNFINISHED_SUFFIXES)
 
 
-def _files_not_taken(bundle: Path, assets: list[tuple[Path, str]]) -> list[str]:
+def _files_not_taken(bundle: Path, cap: dict, assets: list[tuple[Path, str]]) -> list[str]:
     """Names in a page-less bundle that are not brought in, so he is told: a
     Word file, a saved web page capture.json does not list, a folder, an
-    unfinished download. Hidden files are the system's own and not named."""
+    unfinished download. Hidden files are the system's own and not named, and
+    neither is a copy of a shared Ancestry photo's page: it lists other members,
+    so nothing should suggest adding it by hand."""
     taken = {path.name for path, _role in assets} | {'capture.json'}
-    return sorted(p.name for p in bundle.iterdir() if p.name not in taken and not p.name.startswith('.'))
+    shared = _ANCESTRY_SHARED_PHOTO_RE.search(str(cap.get('url') or ''))
+    return sorted(p.name for p in bundle.iterdir() if p.name not in taken and not p.name.startswith('.')
+                  and not (shared and p.suffix.lower() in _PAGE_COPY_SUFFIXES))
 
 
 def _add_unlisted_files(bundle: Path, assets: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
@@ -1717,7 +1722,7 @@ def _read_photo_data(bundle: Path, assets: list[tuple[Path, str]]) -> dict:
             'people': [name for name in people if name]}
 
 
-def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]]) -> None:
+def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]], missing: list[str]) -> None:
     """Fill what capture.json leaves out, for a bundle with no saved page.
 
     capture.json always wins, field by field. Then photo-data.json gives the
@@ -1727,10 +1732,20 @@ def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]]) 
     read is left out with a warning, since a stranger's wording is no reason to
     refuse the photo. Raises BundleError when there is no file to keep, or when
     one is empty: a download that failed would otherwise be filed as the photo.
+
+    `missing` names the files capture.json lists that are not in the folder. A
+    photo or PDF that is there is still filed, with a warning and a line in the
+    notes, because he may have deleted an empty download or fetched it again
+    under another name, and he cannot be asked to edit capture.json.
     """
     evidence = [path for path, _role in assets if not _is_photo_data(path)]
+    others = _files_not_taken(bundle, cap, assets)
+    if missing and not any(_is_picture(path) for path in evidence):
+        raise BundleError(
+            f'capture.json lists {", ".join(missing)}, which is not in this folder, and there is no other photo '
+            'or PDF here' + (f' (only {", ".join(others)})' if others else '') + '. Put the photo or PDF in this '
+            'folder (any file name will do), then re-run `fha capture --ingest`')
     if not evidence:
-        others = _files_not_taken(bundle, assets)
         # An unfinished download may yet finish, so that bundle stays put.
         if assets and not any(map(_is_unfinished, others)) and _ANCESTRY_SHARED_PHOTO_RE.search(str(cap.get('url') or '')):
             return  # _without_shared_photo_page_copy sets this one aside
@@ -1745,8 +1760,16 @@ def _fill_without_page(bundle: Path, cap: dict, assets: list[tuple[Path, str]]) 
             raise BundleError(f'could not read {path.name} ({e}). Close the program that is using it, then '
                               're-run `fha capture --ingest`') from e
         if empty:
-            raise BundleError(f'{path.name} is empty (0 bytes), so its download probably failed. Download it '
-                              'again into this folder, or delete it if it is not wanted, then re-run `fha capture --ingest`')
+            raise BundleError(f'{path.name} is empty (0 bytes), so its download probably failed. Delete it, '
+                              'download it again into this folder if you want it, then re-run '
+                              '`fha capture --ingest`')
+    if missing:
+        names = ', '.join(missing)
+        print(f'WARNING: {bundle.name}: capture.json lists {names}, which is not in the folder. The rest is '
+              'brought in without it. If you find it after this is filed, add it with `fha process '
+              '<a file of that source> --more <the file> ROLE`, where ROLE says what it is, like back.', file=sys.stderr)
+        line = f'Listed in this capture but missing when it was brought in: {names}'
+        cap['notes'] = '\n\n'.join(t for t in (str(cap.get('notes') or '').rstrip(), line) if t)
     title = str(cap.get('title') or '').strip()
     date = str(cap.get('source_date') or '').strip()
     if not (title and date and cap.get('people')):
@@ -1842,8 +1865,10 @@ def _bundle_file(bundle: Path, named) -> Path | None:
     return cand if cand.is_file() else None
 
 
-def _resolve_bundle_assets(bundle: Path, cap: dict) -> list[tuple[Path, str]]:
-    """Resolve a bundle's assets to an ordered list of `(path, role)` pairs.
+def _resolve_bundle_assets(bundle: Path, cap: dict) -> tuple[list[tuple[Path, str]], list[str]]:
+    """Resolve a bundle's assets to an ordered list of `(path, role)` pairs, and
+    the names a schema-2 list gives that are not in the folder (`_read_bundle`
+    decides what a missing one means).
 
     Schema 2 (`assets:` list) and schema 1 (`asset_mode`/`asset_file`) both flow
     through here. Order is preserved (record-then-webpage as the panel emits, so
@@ -1851,6 +1876,7 @@ def _resolve_bundle_assets(bundle: Path, cap: dict) -> list[tuple[Path, str]]:
     an asset with no role becomes the default `record`.
     """
     out: list[tuple[Path, str]] = []
+    missing: list[str] = []
     seen: set[str] = set()
 
     assets = cap.get('assets')
@@ -1865,24 +1891,19 @@ def _resolve_bundle_assets(bundle: Path, cap: dict) -> list[tuple[Path, str]]:
                 continue
             path = _bundle_file(bundle, declared)
             if path is None:
-                # A file listed in capture.json is part of the completed-capture
-                # contract; if it's missing (interrupted download, renamed
-                # payload) the bundle is malformed - report it and leave it in
-                # staging rather than silently filing an incomplete capture.
-                if declared:
-                    raise BundleError(
-                        f"declared asset {str(declared)!r} is missing from the bundle")
+                if declared and str(declared) not in missing:
+                    missing.append(str(declared))
                 continue
             if path.name in seen:
                 continue
             role = str(item.get('role') or '').strip().lower() or _DEFAULT_ASSET_ROLE
             out.append((path, role))
             seen.add(path.name)
-        return out
+        return out, missing
 
     # ── schema 1 fallback: the flat asset_mode / asset_file pair ───────────────
     if cap.get('asset_mode') == 'none':
-        return []
+        return [], []
     asset = _bundle_file(bundle, cap.get('asset_file'))
     if asset is None:
         # Fall back to any file named `asset.<ext>` (asset.jpg/.pdf/.html, and
@@ -1893,7 +1914,7 @@ def _resolve_bundle_assets(bundle: Path, cap: dict) -> list[tuple[Path, str]]:
             if p.is_file() and p.name.startswith('asset.'):
                 asset = p
                 break
-    return [(asset, _DEFAULT_ASSET_ROLE)] if asset is not None else []
+    return ([(asset, _DEFAULT_ASSET_ROLE)] if asset is not None else []), []
 
 
 def _bundle_primary(cap: dict, assets: list[tuple[Path, str]]) -> str | None:
@@ -2072,7 +2093,7 @@ def run_ingest(
             continue
 
         changed.extend(result.changed)
-        left = _files_not_taken(bundle, assets) if html is None else []
+        left = _files_not_taken(bundle, cap, assets) if html is None else []
         if left:
             print(f'{prefix}Not brought in: {", ".join(left)}. '
                   + ('Would be kept in ' if dry_run else 'Kept in ')

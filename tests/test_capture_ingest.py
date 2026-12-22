@@ -997,6 +997,73 @@ class IngestTestCase(unittest.TestCase):
             self.assertTrue((self.staging / name).is_dir())
             self.assertIn(f'{file} is empty (0 bytes)', err)
 
+    def _two_sides(self, name: str, back: bytes) -> Path:
+        """A front and a back, both listed; `back` is the back's bytes."""
+        return self._pageless(name, {'title': name, 'notes': 'From the farm album.', 'assets': [
+            {'file': 'farm.jpg', 'role': 'front', 'is_primary': True}, {'file': 'farm-back.jpg', 'role': 'back'}]},
+            farm__jpg=self.JPEG, farm_back__jpg=back)
+
+    def test_deleting_an_empty_file_as_told_lets_the_rest_be_filed(self) -> None:
+        bundle = self._two_sides('album', b'')
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual(res.data['failed'], 1)
+        self.assertIn('farm-back.jpg is empty (0 bytes)', err)
+        self.assertIn('Delete it', err)
+        (bundle / 'farm-back.jpg').unlink()
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual((res.exit_code, res.data['ingested']), (EXIT_CLEAN, 1), err)
+        self.assertIn('farm-back.jpg', err)
+        text = self._stubs()[0].read_text(encoding='utf-8')
+        self.assertIn('From the farm album.\n\nListed in this capture but missing when it was brought in: '
+                      'farm-back.jpg', text)
+
+    def test_a_file_downloaded_again_under_another_name_is_filed(self) -> None:
+        bundle = self._two_sides('album', b'')
+        self._ingest_quiet()
+        (bundle / 'farm-back.jpg').unlink()
+        (bundle / 'farm-back (1).jpg').write_bytes(self.JPEG + b'2')
+        # The marked main file can be the missing one.
+        main = self._two_sides('main', self.JPEG + b'2')
+        (main / 'farm.jpg').rename(main / 'farm (1).jpg')
+        # A listed download that has since finished under its own name.
+        done = self._pageless('done', {'title': 'done', 'assets': [{'file': 'farm.jpg.crdownload'}]},
+                              farm__jpg=self.JPEG)
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual((res.data['ingested'], res.data['failed']), (3, 0), err)
+        self.assertFalse(done.exists())
+        mains = {}
+        for folder in self._bundle_dirs():
+            meta = read_record(folder / 'notes.md')['meta']
+            mains[meta['title']], = [f['file'] for f in meta['files'] if f.get('is_primary')]
+        self.assertEqual(mains, {'album': 'farm.jpg', 'main': 'farm (1).jpg'})
+
+    def test_a_missing_file_with_no_photo_left_stays_in_place_with_a_next_step(self) -> None:
+        lone = self._pageless('lone', {'title': 'x', 'assets': [{'file': 'farm.jpg'}]})
+        shared = self._stuck_photo('shared', assets=[{'file': self.PHOTO_NAME, 'role': 'front'}])
+        (shared / self.PHOTO_NAME).unlink()
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual((res.data['ingested'], res.data['failed'], res.data['not_filed']), (0, 2, 0))
+        self.assertTrue(lone.is_dir() and shared.is_dir())
+        self.assertEqual(err.count('Put the photo or PDF in this folder'), 2)
+
+    def test_a_missing_file_beside_a_saved_page_still_stops_the_bundle(self) -> None:
+        bundle = self._two_sides('paged', self.JPEG)
+        (bundle / 'farm-back.jpg').unlink()
+        (bundle / 'page.html').write_text('<html></html>', encoding='utf-8')
+        res, _out, err = self._ingest_quiet()
+        self.assertEqual((res.data['ingested'], res.data['failed']), (0, 1))
+        self.assertIn("declared asset 'farm-back.jpg' is missing from the bundle", err)
+
+    def test_a_shared_photos_page_copy_is_not_offered(self) -> None:
+        # The page lists other Ancestry members, so it is kept out on purpose.
+        bundle = self._stuck_photo()
+        (bundle / 'Ancestry photo.html').write_text('<html></html>', encoding='utf-8')
+        (bundle / 'copy.mhtml').write_bytes(b'MIME')
+        (bundle / 'story.docx').write_bytes(b'PK')
+        _res, out, _err = self._ingest_quiet()
+        line, = [ln for ln in out.splitlines() if 'Not brought in' in ln]
+        self.assertIn('Not brought in: story.docx. ', line)
+
     def test_files_not_brought_in_are_named(self) -> None:
         bundle = self._pageless('b', {'title': 'Farm'}, farm__jpg=self.JPEG, story__docx=b'PK',
                                 record__html=b'<html><title>Rec</title></html>')
