@@ -4547,7 +4547,7 @@ def _heavy_run_stale_reason(path: Path, holder: dict | None) -> str | None:
 
 
 def _heavy_run_try_create(path: Path, command: str) -> bool | None:
-    """Create the lock file: True = ours, False = held by someone, None = cannot lock here."""
+    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
     import socket
     info = {
         'pid': os.getpid(),
@@ -4562,6 +4562,10 @@ def _heavy_run_try_create(path: Path, command: str) -> bool | None:
             fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
             _HEAVY_RUN_MINE.add(_heavy_run_key(path))
     except FileExistsError:
+        return False
+    except FileNotFoundError:
+        # A run that made .cache/ only for its lock took the folder away as it
+        # ended, after we looked: the caller tries again.
         return False
     except PermissionError:
         # Windows refuses to create a file whose delete is still pending (the
