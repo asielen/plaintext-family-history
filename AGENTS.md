@@ -299,6 +299,8 @@ fha process <file|folder>   process an original into a Source (documents: rename
                             plus the SOURCE: keyword where the format holds one;
                             photos: NEVER rename, keyword only; + record scaffold;
                             --variants one|separate answers the front/back question)
+fha process <file> <file> … many at once, or a pattern ("inbox/scans/*"): one preview,
+                            one yes (--dry-run to show him, then --yes on his word)
 fha process refile <s-id> --to photos|documents
                             move a misfiled source file ACROSS roots (SPEC 12.1's
                             sanctioned correction; rename at the crossing; --dry-run)

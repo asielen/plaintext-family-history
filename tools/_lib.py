@@ -13510,13 +13510,17 @@ def _mint_candidate(prefix: str) -> str:
     return f'{prefix.lower()}-{body}'
 
 
-def mint_ids(prefix: str, count: int, archive_root: str | Path) -> list[str]:
+def mint_ids(prefix: str, count: int, archive_root: str | Path,
+             existing: set[str] | None = None) -> list[str]:
     """Mint fresh IDs of one type, collision-checked against the archive tree.
 
     ID minting is shared archive infrastructure, so it lives in `_lib.py`
     rather than in the `id` CLI module. That keeps later tools such as
     `fha process` inside the project rule that tools do not import other tools
     while still using the same Crockford alphabet and collision scan everywhere.
+
+    `existing` is the caller's own `scan_ids_in_tree`, for a run that mints
+    many IDs one at a time; each new one is added to it.
     """
     prefix = prefix.upper()
     if prefix not in ID_TYPES:
@@ -13524,7 +13528,8 @@ def mint_ids(prefix: str, count: int, archive_root: str | Path) -> list[str]:
     if count < 1:
         raise ValueError('count must be at least 1')
 
-    existing = scan_ids_in_tree(archive_root)
+    if existing is None:
+        existing = scan_ids_in_tree(archive_root)
     result: list[str] = []
     while len(result) < count:
         candidate = _mint_candidate(prefix)
@@ -39155,7 +39160,11 @@ def picture_fingerprint(path: Path) -> str | None:
     """`picture_data_hash` in the form the photo catalog stores it
     (`photos.fingerprint`), or None when the file has none."""
     try:
-        data = Path(path).read_bytes()
+        with open(path, 'rb') as fh:
+            data = fh.read(8)
+            if data[:2] != b'\xff\xd8' and data != PNG_SIGNATURE:
+                return None                 # a TIFF may be 100 MB: no need to read the rest
+            data += fh.read()
     except (OSError, MemoryError):
         return None
     if data[:2] == b'\xff\xd8':

@@ -38,7 +38,7 @@ A source waiting in `inbox/` (the inbox root resolves through `fha.yaml`, SPEC �
 
 A file with no notes file at all is also valid inbox material: processing starts from a blank page. A notes file is never required.
 
-A folder that holds no `notes.md` is not a bundle: `fha process` treats it as a folder of separate items to triage (TOOLING.md §6).
+A folder that holds no `notes.md` is not a bundle: `fha process` treats it as a folder of separate items: photos in the library are triaged, and an inbox folder's files are filed together with a pattern, `"inbox/<folder>/*"` (TOOLING.md §6).
 
 ### 1.2 The notes file
 

@@ -1032,6 +1032,7 @@ Non-UTF-8 files are skipped with one warning naming them and how to re-save. Nev
 ```
 fha process <file|folder> [--type TYPE --title "…" --slug …] [--variants one|separate]
             [--dest SUBPATH] [--people P-ID,…] [--physical-location HOLDER] [--dry-run]
+fha process <file|bundle|pattern> … [--yes] [--dry-run] [the options above but --title, --slug]
 fha process <s-id | one of its files> --more FILE ROLE[:copy] [--type TYPE] [--dry-run]
 fha process refile <S-id> [--file NAME] --to photos|documents [--type TYPE] [--dest SUBPATH] [--yes] [--dry-run]
 ```
@@ -1173,7 +1174,25 @@ Matching variations with unrelated names by a vision pass is not built (idea, se
 
 ### Folder mode
 
-Runs the triage scorer (§15b), lists ranked candidates with signals, processes those selected. It keywords photos in place, so an inbox folder of photos without `notes.md` is refused up front with `fha process "inbox/<folder>/<photo>" --type photo --dest <folder>` (triage-folder prefix dropped; the plain command when an `intake_defaults` rule makes them records). `--dest` on a triage folder is refused.
+Runs the triage scorer (§15b), lists ranked candidates with signals, processes those selected. It keywords photos in place, so an inbox folder of photos without `notes.md` is refused up front with `fha process "inbox/<folder>/*"` (Several at once) and `fha process "inbox/<folder>/<photo>" --type photo --dest <folder>` (triage-folder prefix dropped; the plain command when an `intake_defaults` rule makes them records). `--dest` on a triage folder is refused.
+
+### Several at once (`process_batch`)
+
+Two or more names, or one name with `*` or `?` in it. One name is filed as above, with no preview and no question. The names come before the options (argparse).
+
+1. **Names to items.** A pattern is looked for where a name is (as typed, under its root, under the archive), leaving out hidden and system files, `_TEMPLATE` files and `inbox/processed/`. A notes file stands for its asset, a document's `-back` goes with its front, a file in a bundle folder stands for the bundle, and a name given twice counts once. A folder with no `notes.md` is left out, with the pattern that names its files.
+2. **Read once** (`_BatchRun`): the keywords in every file by one exiftool run, picture fingerprints beside it (three readers at most), the archive's IDs by one scan. A file whose size or time changed since is read again by itself.
+3. **Doubles** (`_lib.HeldFiles`, the check `fha capture --ingest` uses, with the inbox left out): an item whose every file is held already, in the archive or earlier in the batch, is left out and says where the other copy is. A bundle with one held page is filed, with a note.
+4. **Preview:** each item's dry run, so the reasons are the ones a single file gets. It lists what each item becomes and where each file goes, then what is left where it is and why, then notes. Two items that would take one place: the second is left out, with the `--dest` command. Variations of one photo are left out unless `--variants` says which.
+5. **One yes:** `File these N items? [y/N]`. `--yes` files without asking. With no one to answer, the preview is shown and nothing is filed (exit 2). `--dry-run` stops after the preview.
+6. **File**, strictly one after another, each by the code a single file goes through, under the id its preview showed.
+7. **One index update**, then the closing report: how many were filed, which failed and why, which were not reached, which were left out.
+
+`--type`, `--date`, `--people`, `--dest`, `--physical-location` and `--variants` apply to every item; an item one does not fit is left out with the reason (`--variants` is passed over for documents). `--title`, `--slug` and `--more` are refused. No item asks who keeps the original.
+
+**When something goes wrong.** An item that fails is undone and stays where it was, and the rest go on. The run stops early only when an item could not be put back, and names it. Ctrl+C finishes the item in hand, then stops; at the preview or the question it files nothing. What was filed stays filed and is in the index.
+
+Exit: 0 all filed, or he said no; 1 something was left out or not reached; 2 or 3 an item failed, or nothing could be filed.
 
 ### `--more FILE ROLE[:copy]`
 
@@ -2742,7 +2761,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha source clear-keyword <s-id> --keyword … [--replace-with …]` (T C) | Clear or correct one embedded keyword on a source's documents-root file (§3d): the tool-mediated fix for a stray keyword `fha lint --with-exif` (W131) finds. Removes the EXACT on-file value (case-insensitive match against `--keyword`) from every keyword field; `--replace-with` corrects it (into every keyword field the file takes) instead of just clearing it. `--dry-run`. |
 | `fha lint` (T C) | After any batch of edits; the done-gate. Alias: **`fha check`**. Flags: `--with-exif`, fix modes (diff-previewed), `--timings`. Before a commit, `fha lint --changed` reports only on what changed since the last commit and the records it links to; a full `fha lint` stays the check before a release and after `fha update-tools`. |
 | `fha doctor` (T C) | "What's wrong with this archive?" After moves, migrations, weirdness. |
-| `fha process <file\|folder> [--type TYPE] [--dest SUB] [--more FILE ROLE[:copy]] [--physical-location HOLDER]` (T C) | Direct intake without the skill conversation; folder mode triages first. `--dest` picks the photo-library folder for an inbox photo (default: `_from-archive`, or `photos_filing_folder:`, said in the output); `--more` attaches a file to an existing source, filed and named with it (§6); a scanned document asks once who keeps the original (`--physical-location` answers ahead). |
+| `fha process <file\|folder> [--type TYPE] [--dest SUB] [--more FILE ROLE[:copy]] [--physical-location HOLDER]` (T C) | Direct intake without the skill conversation; folder mode triages first. Several files, bundles or a pattern (`"inbox/scans/*"`): one preview, one yes (`--yes`), one index update (§6). `--dest` picks the photo-library folder for an inbox photo (default: `_from-archive`, or `photos_filing_folder:`, said in the output); `--more` attaches a file to an existing source, filed and named with it (§6); a scanned document asks once who keeps the original (`--physical-location` answers ahead). |
 | `fha process refile <s-id> --to photos\|documents [--file NAME] [--type TYPE] [--dest SUB] [--yes]` (T C) | Fix a filing decision: move one of a source's files ACROSS the asset roots, with the rename handled at the crossing, `SOURCE:` keyword embedded going into photos, inventory + Notes updated in one transaction. `--type` carries `source_type:` across too, moving the record to `sources/{type}/`; required into documents when the record is still typed `photo`. Photo→documents confirms first (the catalog will see the photo as missing). Within-root moves stay with `fha reconcile`. `--dry-run`. |
 | `fha packet <p-id>` (T C) | "Make grandma's packet." `--include-research/--include-restricted/--include-dna/--no-photos/--dry-run/--overwrite`. |
 | `fha report` (T C) | The raw report, un-narrated. `--full`, `--section`. |

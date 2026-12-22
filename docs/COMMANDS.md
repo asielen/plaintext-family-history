@@ -1334,6 +1334,9 @@ File a new document or photo into the archive with a permanent ID.
   fha process <photo> --dest "Cemetery Visit 2021"
                                             File an inbox photo into that folder of
                                             your photo library (default: _from-archive)
+  fha process "inbox/scans/*"               File many at once: one preview of them
+  fha process <file> <file> <folder>        all, one question, then each is filed
+                                            (--yes files them without asking)
   fha process <file> --dry-run              Preview, write nothing
 
 Documents are renamed with their new ID (the old name is kept as provenance);
@@ -1343,7 +1346,7 @@ reviewing them come after, through the process-source and review-claims skills.
 
 | Argument | What it does |
 |---|---|
-| `FILE` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or files a notes.md bundle as one source |
+| `FILE [FILE ...]` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or files a notes.md bundle as one source. Name several files and bundle folders, or a pattern such as "inbox/scans/*", to see one preview and file them all with one yes. Put the names before the options |
 | `--root` `PATH` | Archive root |
 | `--type` `TYPE` | What kind of source this is, e.g. census (default: other). Any type but photo files the asset in the documents root whatever its extension, so a scanned record supplied as a .jpg is filed as a record. A file already in the photo library is never moved out of it: the record is typed as asked and `fha process refile` is named as the way to move the file |
 | `--title` `TITLE` | Source title (also seeds the slug) |
@@ -1354,6 +1357,7 @@ reviewing them come after, through the process-source and review-claims skills.
 | `--people` `p-ids` | Comma-separated p-ids of the people in this photo, document or notes.md bundle folder, e.g. "p-de957bcda1,p-ab3c8f0e12". They go into the record's people: list, and into each photo as a keyword. Use `fha photoindex tag-person` to tag photos already processed. |
 | `--physical-location` `HOLDER` | Who keeps the paper original of a scanned document, e.g. "Aunt Ruth". It is recorded on the source with the current month as the date. Without it you are asked when filing a scan (press Enter to skip) |
 | `--variants` `{one,separate}` | When the photo has variations beside it (a back, a second print, a crop), process them as one source or as separate sources without being asked: the answer to the [one / separate / skip] question, for scripts and agents |
+| `--yes` | With several files: file them without asking, after the preview. One file is never asked about |
 | `--dry-run` | Preview without writing |
 
 ### `fha process refile`
