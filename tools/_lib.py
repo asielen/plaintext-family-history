@@ -101,7 +101,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    SOURCE_TYPES              - controlled vocabulary for source_type field
 #    PERSON_SEX_VALUES         - controlled vocabulary for a person record's sex field (SPEC §9)
 #    SOURCE_CLASS_VALUES       - controlled vocabulary for a source's source_class (SPEC §14, A.3)
-#    PHOTO_EXTENSIONS          - recognised photo/scan file extensions (photoindex + process)
+#    PHOTO_EXTENSIONS          - every photo/scan file extension; JPEG_SUFFIXES, PICTURE_SUFFIXES and
+#                                CAMERA_RAW_SUFFIXES are its parts, and every tool's list is one of them
 #    jpeg_filing_name          - .jpg for a real JPEG saved as .jfif or .jpe (capture + process)
 #    free_filing_name          - that name, or name-2, name-3 when it is taken
 #    jpeg_filing_note          - the line that says so
@@ -3924,17 +3925,23 @@ def archive_root_missing_message() -> str:
 # Canonical home for the set so that `photoindex` (cataloguing) and `process`
 # (document-vs-photo intake detection) agree on what counts as a photo without
 # either tool importing the other (tools never import tools - TOOLING §15).
-PHOTO_EXTENSIONS: frozenset[str] = frozenset({
-    '.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.gif', '.heic', '.heif',
-    '.cr2', '.nef', '.dng', '.arw', '.orf', '.rw2', '.webp',
-})
-
+#
+# Every other list of picture kinds is built from these. A photo of a living
+# person is held back from the shared site by what the catalog says of it, so
+# a kind the site draws and the catalog does not hold would be published with
+# nobody asked. Add a kind here and nowhere else.
+#
 # Other names for an ordinary JPEG. Chrome on Windows saves a photo as `.jfif`,
 # which few photo programs look for, so a photo that comes in under one of
-# these names is filed as `.jpg` (`jpeg_filing_name`). They are not in
-# PHOTO_EXTENSIONS: a file already in the photo library is never renamed, and
-# no new one arrives there under these names.
+# these names is filed as `.jpg` (`jpeg_filing_name`). One already in the photo
+# library keeps its name, and is catalogued like any other photo.
 JPEG_ALIAS_SUFFIXES: frozenset[str] = frozenset({'.jfif', '.jpe'})
+JPEG_SUFFIXES: frozenset[str] = frozenset({'.jpg', '.jpeg'}) | JPEG_ALIAS_SUFFIXES
+CAMERA_RAW_SUFFIXES: frozenset[str] = frozenset({'.cr2', '.nef', '.dng', '.arw', '.orf', '.rw2'})
+# The picture kinds the site and a packet show as pictures.
+PICTURE_SUFFIXES: frozenset[str] = JPEG_SUFFIXES | {
+    '.png', '.tif', '.tiff', '.bmp', '.gif', '.webp', '.heic', '.heif'}
+PHOTO_EXTENSIONS: frozenset[str] = PICTURE_SUFFIXES | CAMERA_RAW_SUFFIXES
 
 
 def jpeg_filing_name(path: str | Path) -> str:
@@ -4012,8 +4019,7 @@ def is_back_scan_candidate(path: str | Path) -> bool:
     import tools - TOOLING §15).
     """
     suffix = Path(path).suffix.lower()
-    return (suffix in PHOTO_EXTENSIONS or suffix in JPEG_ALIAS_SUFFIXES
-            or suffix in _BACK_SCAN_EXTRA_SUFFIXES)
+    return suffix in PHOTO_EXTENSIONS or suffix in _BACK_SCAN_EXTRA_SUFFIXES
 
 # The `files:` roles whose companion holds a source's words as text: the
 # `transcript` role SPEC §12.1 lists among the filename suffixes, and the
@@ -7859,16 +7865,12 @@ KEYWORD_TAGS: tuple[str, ...] = (
 # WebP, PDF) only the two XMP fields are written: ExifTool puts IPTC into a PNG only
 # as a "non-standard" block no photo manager reads, and silently skips it in a
 # PDF or GIF, so asking for it there would make a good write look partial.
-_IPTC_KEYWORD_SUFFIXES = frozenset({
-    '.jpg', '.jpeg', '.tif', '.tiff', '.dng', '.cr2', '.nef', '.arw', '.orf', '.rw2',
-})
+_IPTC_KEYWORD_SUFFIXES = JPEG_SUFFIXES | CAMERA_RAW_SUFFIXES | {'.tif', '.tiff'}
 
 # Documents-root formats that can hold an embedded keyword (#252 item 4). The
 # filename already carries a document's S-id, but a sync tool, an export or a
 # well-meaning rename can change a filename; the keyword survives that.
-EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES = frozenset({
-    '.jpg', '.jpeg', '.tif', '.tiff', '.png', '.webp', '.pdf',
-})
+EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES = JPEG_SUFFIXES | {'.tif', '.tiff', '.png', '.webp', '.pdf'}
 
 # What a keyword read asks exiftool for. `-a -G1` returns every copy, named
 # by its group (`IPTC:Keywords`, `XMP-dc:Subject`, ...), so a value that sits
@@ -21702,8 +21704,7 @@ def is_recording_path(path: str | Path) -> bool:
 # .VRO), so `may_be_recording` sends it through the recording rule.
 DOCUMENT_SUFFIXES = set(PHOTO_EXTENSIONS) | {
     # pictures and scans (and a photo editor's sidecar), past PHOTO_EXTENSIONS:
-    # Windows saves a downloaded JPEG as .jfif
-    '.aae', '.jfif', '.jp2', '.jpe', '.svg', '.xmp',
+    '.aae', '.jp2', '.svg', '.xmp',
     # written and typed documents
     '.csv', '.djvu', '.doc', '.docx', '.eml', '.epub', '.htm', '.html', '.json',
     '.key', '.md', '.mht', '.mhtml', '.msg', '.numbers', '.odp', '.ods', '.odt',

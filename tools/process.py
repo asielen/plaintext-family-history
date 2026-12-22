@@ -759,7 +759,8 @@ def classify_asset(file_path: Path, fha_config: dict, archive_root: Path,
     stated = str(source_type).strip().lower() if source_type else ''
     if stated and stated != _PHOTO_SOURCE_TYPE:
         return 'document'
-    if Path(jpeg_filing_name(file_path)).suffix.lower() in PHOTO_EXTENSIONS:
+    kind = Path(jpeg_filing_name(file_path)).suffix.lower()
+    if kind in PHOTO_EXTENSIONS and kind not in JPEG_ALIAS_SUFFIXES:
         return 'photo'
     return 'document'
 
@@ -2174,7 +2175,7 @@ def _is_photo_ext(file_path: Path) -> bool:
 
 # Formats that are certainly not pictures. A file of one of these sitting in
 # the photo library is a note or a scan saved in the wrong place, and cannot
-# take a photo keyword. An unlisted extension (a `.jfif`, a camera's own raw
+# take a photo keyword. An unlisted extension (a camera's own raw
 # format) is NOT presumed to be a non-image: a photo the library holds in a
 # format this list does not know is still processed as a photo.
 _NOT_A_PICTURE_SUFFIXES: frozenset[str] = frozenset({

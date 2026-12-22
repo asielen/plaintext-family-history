@@ -259,6 +259,7 @@ import yaml
 from _lib import (
     CLAIM_SUBTYPE_WORDS,
     CLAIM_WITHHELD,
+    PICTURE_SUFFIXES,
     claim_date_order_sql,
     claim_people_verdict,
     claim_subjects,
@@ -1611,7 +1612,7 @@ _REQUIRED_TABLES = (
     'source_people', 'person_files', 'citations',
 )
 
-_IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.tif', '.tiff', '.heic', '.bmp', '.gif', '.webp'}
+_IMAGE_SUFFIXES = PICTURE_SUFFIXES   # the shared list, every kind of which the photo catalog holds
 
 
 def _today() -> str:

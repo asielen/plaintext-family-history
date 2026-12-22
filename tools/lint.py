@@ -287,6 +287,7 @@ from _lib import (
     id_type_of,
     humanize_edtf,
     is_catalogued_photo_name,
+    PHOTO_EXTENSIONS,
     is_fixture_path,
     is_person_file_kind,
     is_template_file,
@@ -8219,9 +8220,8 @@ def _check_newspaper_citations(registry: Registry, findings: list[Finding]) -> N
 # "12.05.1911", "$3.25" (#253 review) - and an extension outside this list is
 # never a photo or a scan this warning could help with.
 _W137_EXTENSIONS = (
-    'jpg', 'jpeg', 'jpe', 'jfif', 'tif', 'tiff', 'png', 'gif', 'bmp', 'webp', 'heic', 'heif', 'pdf',
-    'dng', 'cr2', 'cr3', 'crw', 'nef', 'nrw', 'arw', 'srf', 'sr2', 'orf', 'rw2', 'raf',
-    'pef', 'srw', 'x3f', 'raw',
+    *sorted(ext[1:] for ext in PHOTO_EXTENSIONS), 'pdf',
+    'cr3', 'crw', 'nrw', 'srf', 'sr2', 'raf', 'pef', 'srw', 'x3f', 'raw',
     'mp4', 'm4v', 'mov', 'avi', 'mkv', 'mpg', 'mpeg', 'wmv', '3gp', 'mts', 'm2ts',
     'mp3', 'm4a', 'wav', 'flac', 'aac', 'ogg', 'oga', 'opus', 'wma', 'aif', 'aiff',
 )

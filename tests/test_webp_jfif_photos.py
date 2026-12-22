@@ -12,6 +12,7 @@ import contextlib
 import importlib.util
 import io
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,8 @@ sys.path.insert(0, str(ROOT))
 import _lib
 import doctor
 import find
+import index
+import lint
 import packet
 import photoindex
 import process
@@ -277,6 +280,25 @@ class WrongShelfTests(PhotoKindBase):
 
 
 class EveryToolTests(PhotoKindBase):
+    def test_every_tool_goes_by_the_one_list_of_photo_kinds(self) -> None:
+        site = SitePictureTests.load_site()
+        held = _lib.PHOTO_EXTENSIONS
+        self.assertEqual(held, _lib.PICTURE_SUFFIXES | _lib.CAMERA_RAW_SUFFIXES)
+        self.assertEqual(site._IMAGE_SUFFIXES, _lib.PICTURE_SUFFIXES)
+        self.assertEqual(packet._IMAGE_SUFFIXES, _lib.PICTURE_SUFFIXES)
+        # What the site can make a picture of, the catalog holds: that is where
+        # the living people tagged in a photo are read from.
+        self.assertEqual(site._PHOTO_SUFFIXES - site._NEVER_READ_SUFFIXES - held, frozenset())
+        for ext in sorted(held):
+            with self.subTest(ext=ext):
+                self.assertTrue(_lib.is_catalogued_photo_name(f'farm{ext.upper()}'))
+                self.assertTrue(_lib.is_back_scan_candidate(f'farm-back{ext}'))
+                self.assertTrue(process._is_photo_ext(Path(f'farm{ext}')))
+                self.assertTrue(source._is_image_alias(f'photos/farm{ext}'))
+                self.assertIn(f"'%{ext}'", find._PHOTO_FILE_SQL)
+                self.assertIn(ext[1:], lint._W137_EXTENSIONS)
+                self.assertIn(ext, _lib.DOCUMENT_SUFFIXES)
+
     def test_a_webp_is_a_photo_to_every_tool_that_asks(self) -> None:
         self.assertTrue(_lib.is_catalogued_photo_name('farm.webp'))
         self.assertTrue(_lib.is_back_scan_candidate('farm-back.webp'))
@@ -287,12 +309,14 @@ class EveryToolTests(PhotoKindBase):
         for name in ('farm.webp', 'farm.jfif', 'farm.jpe'):
             self.assertTrue(packet._is_image_path(Path(name)), name)
 
-    def test_webp_photos_in_the_library_before_an_update_only_need_a_scan(self) -> None:
+    def test_photos_in_the_library_before_an_update_only_need_a_scan(self) -> None:
         """The catalog reads as out of date, the ordinary state `fha photoindex`
         clears, and never as damaged."""
         self.put('photos/farm.jpg', JPEG)
-        self.put('photos/farm-yard.webp', WEBP)
-        before = _lib.PHOTO_EXTENSIONS - {'.webp'}
+        new = {'.webp': WEBP, '.jfif': JPEG, '.jpe': JPEG}
+        for ext, data in new.items():
+            self.put(f'photos/yard{ext}', data)
+        before = _lib.PHOTO_EXTENSIONS - set(new)
         rows = mock.patch.object(photoindex, '_run_exiftool',
                                  lambda paths: [{'SourceFile': str(p)} for p in paths])
         with rows, contextlib.redirect_stdout(io.StringIO()):
@@ -302,6 +326,21 @@ class EveryToolTests(PhotoKindBase):
             self.assertEqual(photoindex_status(self.archive, self.config)[0], 'stale')
             photoindex.run_scan(self.archive, self.config)
         self.assertEqual(photoindex_status(self.archive, self.config)[0], 'fresh')
+        with contextlib.closing(sqlite3.connect(self.archive / '.cache' / 'photos.sqlite')) as conn:
+            held = {path for path, in conn.execute('SELECT path FROM photos')}
+        self.assertEqual(held, {'photos/farm.jpg', *(f'photos/yard{ext}' for ext in new)})
+
+    @unittest.skipUnless(EXIFTOOL, 'exiftool is not installed')
+    def test_exiftool_reads_and_writes_keywords_under_every_jpeg_name(self) -> None:
+        backup = OriginalBackup(self.archive, self.config)
+        for ext in sorted(_lib.JPEG_SUFFIXES):
+            with self.subTest(ext=ext):
+                photo = self.put(f'photos/farm{ext}', JPEG)
+                self.assertIsNone(_lib.write_embedded_keywords(
+                    photo, add=['SOURCE: ' + SID], backup=backup, command='fha process'))
+                self.assertEqual(read_fields(photo), dict.fromkeys(
+                    ('IPTC:Keywords', 'XMP-dc:Subject', 'XMP-lr:HierarchicalSubject'), ['SOURCE: ' + SID]))
+                self.assertEqual(_lib.read_embedded_keywords(photo, command='fha process'), ['SOURCE: ' + SID])
 
     def test_an_exiftool_too_old_for_webp_says_what_to_do(self) -> None:
         photo = self.put('photos/farm.webp', WEBP)
@@ -330,12 +369,54 @@ class EveryToolTests(PhotoKindBase):
 
 
 class SitePictureTests(unittest.TestCase):
+    @staticmethod
+    def load_site():
+        """`tools/site.py`, whose name Python's own `site` module has."""
+        if 'fha_site_webp' not in sys.modules:
+            spec = importlib.util.spec_from_file_location('fha_site_webp', ROOT / 'tools' / 'site.py')
+            sys.modules['fha_site_webp'] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(sys.modules['fha_site_webp'])
+        return sys.modules['fha_site_webp']
+
     @classmethod
     def setUpClass(cls) -> None:
-        spec = importlib.util.spec_from_file_location('fha_site_webp', ROOT / 'tools' / 'site.py')
-        cls.site = importlib.util.module_from_spec(spec)
-        sys.modules['fha_site_webp'] = cls.site
-        spec.loader.exec_module(cls.site)
+        cls.site = cls.load_site()
+
+    def test_a_photo_of_someone_living_is_held_back_whatever_its_ending(self) -> None:
+        """Each kind once with a living person tagged in it and once with nobody:
+        the shared site shows the second and holds no trace of the first."""
+        kinds = {'jpg': JPEG, 'jfif': JPEG, 'jpe': JPEG, 'webp': WEBP}
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / 'archive'
+            for folder in ('photos', 'documents', 'inbox', 'people', 'sources/photos'):
+                (root / folder).mkdir(parents=True)
+            (root / 'fha.yaml').write_text('roots:\n  photos: photos\n  documents: documents\n', encoding='utf-8')
+            (root / 'people' / 'hartley__margaret_p-aaaaaaaaaa.md').write_text(
+                '---\nid: p-aaaaaaaaaa\nname: Margaret Hartley\nliving: true\n---\n\n# Margaret Hartley\n',
+                encoding='utf-8')
+            tagged = {}
+            for n, (ext, data) in enumerate(kinds.items()):
+                for who, code in (('living', 'b'), ('nobody', 'c')):
+                    sid = f's-{code * 9}{n + 2}'
+                    photo = root / 'photos' / f'{who}{n}.{ext}'
+                    photo.write_bytes(data)
+                    tagged[photo.name] = [f'SOURCE: {sid}'] + (['p-aaaaaaaaaa'] if who == 'living' else [])
+                    (root / 'sources' / 'photos' / f'{who}-{ext}_{sid}.md').write_text(
+                        f'---\nid: {sid}\ntitle: Farm\nsource_type: photo\nfiles:\n  - file: photos/{photo.name}\n'
+                        '    is_primary: true\n---\n\n## Claims\n```yaml\n```\n', encoding='utf-8')
+            rows = mock.patch.object(photoindex, '_run_exiftool', lambda paths: [
+                {'SourceFile': str(p), 'XMP-dc:Subject': tagged[Path(p).name]} for p in paths])
+            config = _lib.load_fha_yaml(root, strict=True)
+            with rows, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                index.build_index(root, config)
+                photoindex.run_scan(root, config)
+                res = self.site.run_site(root, root / 'out', linked=False)
+            self.assertEqual(res['status'], 'ok', res['messages'])
+            media = {p.parent.name for p in (root / 'out' / 'media').rglob('*') if p.is_file()}
+            for n, ext in enumerate(kinds):
+                with self.subTest(ext=ext):
+                    self.assertNotIn(f's-{"b" * 9}{n + 2}', media)
+                    self.assertIn(f's-{"c" * 9}{n + 2}', media)
 
     def test_the_site_draws_these_photos(self) -> None:
         for name in ('farm.webp', 'farm.jfif', 'farm.jpe'):

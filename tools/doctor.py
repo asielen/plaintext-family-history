@@ -1331,6 +1331,9 @@ def _check_wrong_main_image(archive_root: Path, lines: list[str],
 
 # ── Photos filed with the documents ───────────────────────────────────────────
 
+_ONCE_TAKEN_FOR_DOCUMENTS = JPEG_ALIAS_SUFFIXES | {'.webp'}
+
+
 def _check_photos_filed_as_documents(archive_root: Path, fha_config: dict, lines: list[str],
                                      checks: list[dict]) -> int:
     """A photo saved from a website that sits in the documents folder.
@@ -1358,7 +1361,7 @@ def _check_photos_filed_as_documents(archive_root: Path, fha_config: dict, lines
         for entry in entries:
             alias = str(entry['file']).replace('\\', '/')
             suffix = PurePosixPath(alias).suffix.lower()
-            if alias.split('/', 1)[0].lower() != 'documents' or suffix not in {'.webp', *JPEG_ALIAS_SUFFIXES}:
+            if alias.split('/', 1)[0].lower() != 'documents' or suffix not in _ONCE_TAKEN_FOR_DOCUMENTS:
                 continue
             path = resolve_path(alias, fha_config, archive_root)
             if not path.is_file() or (suffix != '.webp' and jpeg_filing_name(path) == path.name):
