@@ -2592,7 +2592,8 @@ def _parse_people_ids(raw: str | None, archive_root: Path) -> list[str]:
                 'Run `fha find <name>` to look up the right P-id, or create the person '
                 'record before tagging the photo.'
             )
-        ids.append(fmt_id_display(normalized))
+        if fmt_id_display(normalized) not in ids:
+            ids.append(fmt_id_display(normalized))
     return ids
 
 

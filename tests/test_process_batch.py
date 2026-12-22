@@ -184,6 +184,14 @@ class OnePreviewOneYes(BatchBase):
             self.assertEqual((meta['source_type'], str(meta['source_date'])), ('letter', '1880'))
             self.assertEqual([r.lower() for r in link_field_refs(meta['people'])], [THOMAS])
 
+    def test_a_person_named_twice_is_listed_once(self):
+        self.person()
+        for names in (['inbox/scans/ash.txt'], ['inbox/scans/birch.txt', 'inbox/scans/cedar.txt']):
+            self.three_letters()
+            self.run_cli(*names, '--people', f'{THOMAS}, {THOMAS.upper()},{THOMAS}')
+            self.assertEqual({len(link_field_refs(process.read_record(path)['meta']['people']))
+                              for path in self.records()}, {1})
+
     def test_a_wrong_type_or_person_is_said_once(self):
         names = self.three_letters()
         for flag in (['--type', 'lettr'], ['--people', 'p-aaaaaaaaaa'], ['--date', 'someday']):
