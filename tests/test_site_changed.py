@@ -977,6 +977,108 @@ class _InterviewCase(_ArchiveCase):
         self.write(INTERVIEW, _interview(['p-2b3c4d5e6f'], recording_ok=self.recording_ok))
 
 
+class TestChangedBuildPlaceNames(_ArchiveCase):
+    """What a place is called decides whether two records of one fact agree,
+    so a new alternate name, past county or larger place rebuilds the record
+    pages and the person's page alike, even for a record that only writes
+    the place in words."""
+
+    OBITUARY = 'sources/newspaper/fairview-gazette-bradford-obituary-2015_s-fe5678901f.md'
+    JAMES_PAGE, NOTICE_PAGE = 'persons/p-2b3c4d5e6f.html', 'sources/s-1111111111.html'
+    ALTERNATE = '  hierarchy: Larkspur, Breton County, Kansas, USA\n'
+
+    def _notice(self, sid: str, title: str, *claims: tuple) -> None:
+        body = '\n'.join(
+            f'- value: James Robert Bradford, {ctype} {date}\n  id: {cid}\n  type: {ctype}\n'
+            f'  persons: ["[[p-2b3c4d5e6f|James Robert Bradford]]"]\n  date: {date}\n'
+            f'  status: accepted\n  reviewed: 2026-06-14\n  confidence: medium\n  place_text: {place}\n'
+            for cid, ctype, date, place in claims)
+        self.write(f'sources/newspaper/notice_{sid}.md',
+                   f'---\nid: {sid}\naliases: [{sid}]\ntitle: {title}\nsource_type: newspaper\n'
+                   "source_date: '2015-11-08'\nsource_class: original\ncitation: A notice (fictional).\n"
+                   'people:\n  - "[[p-2b3c4d5e6f|James Robert Bradford]]"\ncreated: 2026-06-14\n---\n\n'
+                   f'## Claims\n```yaml\n{body}```\n')
+
+    def prepare_archive(self) -> None:
+        self.edit('places/places.yaml', '- id: l-hs0wwyd15z\n',
+                  '- id: l-5w7p2y4s9f\n  name: Larkspur\n  kind: town\n' + self.ALTERNATE
+                  + '- id: l-6w7p2y4s9f\n  name: Elm Hill Cemetery\n  kind: cemetery\n'
+                  '  within: l-7c1a9f4e22\n- id: l-hs0wwyd15z\n')
+        self.edit(self.OBITUARY, 'place_text: Topeka, Kansas', 'place_text: Larkspur, Kansas')
+        self.edit(self.OBITUARY, '  place: l-7c1a9f4e22\n  type: burial\n', '  type: burial\n')
+        self.edit(self.OBITUARY, 'place_text: Fairview Cemetery, Fairview, Kansas',
+                  'place_text: Elm Hill Cemetery, Fairview, Kansas')
+        self.edit(self.OBITUARY, 'confidence: medium', 'confidence: high')
+        self._notice('s-1111111111', 'Second notice',
+                     ('c-1111111111', 'death', '2015-11-03', 'Hartley Landing, Kansas'),
+                     ('c-2222222222', 'burial', '2015-11-09', 'Old Burying Ground, Fairview, Kansas'))
+
+    def _marks(self) -> list[str]:
+        """The second notice's mark on the death, then on the burial."""
+        page = (self.out / self.NOTICE_PAGE).read_text(encoding='utf-8')
+        found = {}
+        for row in re.findall(r'<tr id="r-.*?</tr>', page, re.S):
+            kind = 'death' if 'Bradford, death' in row else 'burial'
+            found[kind] = re.search(r'class="claim-mark([^"]*)"', row).group(1)
+        return [found['death'], found['burial']]
+
+    def _rebuilt_as_a_full_build(self, marks: list[str]) -> None:
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertEqual(self._marks(), marks)
+        self.assert_matches_full()
+        # One place's new name is not a rebuild of the whole site.
+        people = [k for k in result['rebuilt'] if k.startswith('p:')]
+        self.assertLess(len(people), len(list((self.out / 'persons').glob('*.html'))) // 2, people)
+
+    def test_an_alternate_name_given_to_a_town(self) -> None:
+        self.assertEqual(self._marks(), [' mark-conflicts'] * 2)
+        self.edit('places/places.yaml', self.ALTERNATE, self.ALTERNATE + '  alt_names: [Hartley Landing]\n')
+        self._rebuilt_as_a_full_build([' mark-agrees', ' mark-conflicts'])
+
+    def test_an_alternate_name_given_to_a_cemetery(self) -> None:
+        self.edit('places/places.yaml', '  name: Elm Hill Cemetery\n',
+                  '  name: Elm Hill Cemetery\n  alt_names: [Old Burying Ground]\n')
+        self._rebuilt_as_a_full_build([' mark-conflicts', ' mark-agrees'])
+
+    def test_a_past_county_added_to_a_town(self) -> None:
+        self.edit(self.OBITUARY, 'place_text: Larkspur, Kansas',
+                  'place_text: Larkspur, Kansas\n  place: l-5w7p2y4s9f')
+        self.edit('sources/newspaper/notice_s-1111111111.md', 'Hartley Landing, Kansas',
+                  'Larkspur, Old County, Kansas')
+        self.changed_build()
+        self.assertEqual(self._marks()[0], ' mark-conflicts')
+        self.edit('places/places.yaml', self.ALTERNATE, self.ALTERNATE
+                  + "  history:\n    - {period: ../1900, hierarchy: 'Larkspur, Old County, Kansas, USA'}\n")
+        self._rebuilt_as_a_full_build([' mark-agrees', ' mark-conflicts'])
+
+    def test_a_county_corrected(self) -> None:
+        self.edit(self.OBITUARY, 'place_text: Larkspur, Kansas',
+                  'place_text: Larkspur, Kansas\n  place: l-5w7p2y4s9f')
+        self.edit('sources/newspaper/notice_s-1111111111.md', 'Hartley Landing, Kansas',
+                  'Larkspur, Marsh County, Kansas')
+        self.changed_build()
+        self.edit('places/places.yaml', self.ALTERNATE, self.ALTERNATE.replace('Breton', 'Marsh'))
+        self._rebuilt_as_a_full_build([' mark-agrees', ' mark-conflicts'])
+
+    def test_a_name_that_moves_the_date_a_page_leads_with(self) -> None:
+        """Two notices of 2015 name one town two ways and a third says 2014.
+        Once they are one town 2015 leads, and the years beside James's name
+        change on his family's pages too."""
+        self.edit(self.OBITUARY, 'confidence: high', 'confidence: medium')
+        self._notice('s-3333333333', 'Third notice', ('c-0000000001', 'death', '2014-11-03', 'Kansas'))
+        self.changed_build()
+        page = (self.out / self.JAMES_PAGE).read_text(encoding='utf-8')
+        self.assertIn('2014</span>', page)
+        self.edit('places/places.yaml', self.ALTERNATE, self.ALTERNATE + '  alt_names: [Hartley Landing]\n')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        page = (self.out / self.JAMES_PAGE).read_text(encoding='utf-8')
+        self.assertNotIn('2014</span>', page)
+        self.assertIn('p:p-4d5e6f7g8h', result['rebuilt'])   # his father
+        self.assert_matches_full()
+
+
 class TestChangedBuildQuotes(_InterviewCase):
     """A speaker's quote is on their page; when it must go, it goes."""
 

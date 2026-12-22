@@ -141,10 +141,10 @@ class FactCertaintyRuleTests(unittest.TestCase):
 
     def test_records_are_held_against_each_other_not_only_the_one_shown(self):
         # The page shows a dated record with no place; two others say
-        # Easton and Fairview, which rule each other out.
+        # Easton and Fairview in one state, which rule each other out.
         found = self.level(rec('c-1', REGISTER, '1840-03-03', '1840-03-03'),
-                           [rec('c-2', CENSUS, '1840-01-01', '1840-12-31', place='Easton'),
-                            rec('c-3', OBIT, '1840-01-01', '1840-12-31', place='Fairview')])
+                           [rec('c-2', CENSUS, '1840-01-01', '1840-12-31', place='Easton, Ohio'),
+                            rec('c-3', OBIT, '1840-01-01', '1840-12-31', place='Fairview, Ohio')])
         self.assertEqual(found['level'], _lib.CERTAINTY_DISAGREE)
         self.assertEqual(len(found['versions']), 2)
         self.assertEqual([r['id'] for r in found['versions'][0]], ['c-1', 'c-2'])

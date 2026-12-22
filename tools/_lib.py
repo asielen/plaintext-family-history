@@ -59,6 +59,7 @@ import functools
 import hashlib
 import heapq
 import html
+import itertools
 import json
 import math
 import os
@@ -162,6 +163,14 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 dates (claim_dates_rule_out) or places
 #                                 (claim_places_rule_out); read by compare, the
 #                                 timeline view and lint W174
+#    compare_claim_places      - do two records' places agree, disagree, or can the
+#                                 words not say (PlaceReader keeps the registry
+#                                 for a caller with many records to compare)
+#    compare_same_fact         - the same three answers for dates and places
+#    fact_rules_out            - the same question with every record of the fact in
+#                                 hand, a short place read as the fuller one another
+#                                 gives (place_as_known; fact_certainty,
+#                                 vital_pick_order, compare, the site's record pages)
 #    claim_places_match        - do two records name exactly one place (timeline spans)
 #    fact_certainty            - how firmly a key fact is known: well supported, one
 #                                 record, records disagree or settled (#705); site
@@ -2057,7 +2066,7 @@ _VITAL_PRECISION_TIERS: tuple[tuple[int, int], ...] = (
 _VITAL_WIDE_TIER = 5   # wider still: "before 1900", long intervals
 
 
-def vital_pick_key(claim: Any) -> tuple[int, int, int, int, str]:
+def vital_pick_key(claim: Any) -> tuple[int, int, int, int, int, str]:
     """Sort key for choosing the most exact of a person's accepted vital
     claims (#201). Among records that agree it picks the headline
     Born/Died/Married date; where records disagree, `vital_pick_order`
@@ -2078,7 +2087,9 @@ def vital_pick_key(claim: Any) -> tuple[int, int, int, int, str]:
          (`_VITAL_PRECISION_TIERS`);
       3. confidence: high, medium, low, then unstated;
       4. the narrower range within one precision tier;
-      5. claim id, so the pick never changes between builds.
+      5. a registered place before one only written out, which links to the
+         place's page;
+      6. claim id, so the pick never changes between builds.
 
     Exactness comes before confidence on purpose. Ranking confidence first
     was tried on a real archive and mostly swapped an exact date for a
@@ -2092,8 +2103,9 @@ def vital_pick_key(claim: Any) -> tuple[int, int, int, int, str]:
     than first, which a negative width would otherwise make it.
 
     `claim` is any mapping or sqlite3.Row with `date_min`, `date_max`,
-    `confidence` and `id`. Callers still filter first (own vitals only,
-    publishable only) and then take the first row of each type.
+    `confidence`, `id` and, for step 5, `place_id`. Callers still filter
+    first (own vitals only, publishable only) and then take the first row of
+    each type.
     """
     span = 0
     undated = 1
@@ -2109,7 +2121,8 @@ def vital_pick_key(claim: Any) -> tuple[int, int, int, int, str]:
         tier = next((t for limit, t in _VITAL_PRECISION_TIERS if span <= limit),
                     _VITAL_WIDE_TIER)
     rank = _VITAL_CONFIDENCE_RANK.get(claim['confidence'] or '', 3)
-    return (undated, tier, rank, span, str(claim['id']))
+    written_out = 0 if _row_field(claim, 'place_id') else 1
+    return (undated, tier, rank, span, written_out, str(claim['id']))
 
 
 def claim_is_own_vital(
@@ -2239,18 +2252,6 @@ def place_within_chain(conn: Any, place_id: Any) -> list[str]:
     return chain
 
 
-def _place_parts_rule_out(pa: tuple[str, ...], pb: tuple[str, ...]) -> bool:
-    """Two written-out places, as `claim_place_parts`: do they rule each other
-    out? The shorter is the longer with some parts left off (the town, the
-    county, the country): "Kansas" against "Fairview, Breton County, Kansas,
-    USA" is the same place, written more coarsely."""
-    if not pa or not pb:
-        return False
-    short, long_ = sorted((pa, pb), key=len)
-    rest = iter(long_)
-    return not all(part in rest for part in short)
-
-
 def _fold_place_part(text: Any) -> str:
     """One place name folded the way `claim_place_parts` folds a part."""
     return ' '.join(re.sub(r'[^\w\s]', ' ', str(text or '').casefold()).split())
@@ -2357,30 +2358,326 @@ def place_is_coarser(conn: Any, coarse_id: Any, fine_id: Any) -> bool:
                                         _registered_place_parts(conn, fine_id))
 
 
-def claim_places_rule_out(conn: Any, a: Any, b: Any) -> bool:
-    """Do two records name places that rule each other out? A coarser place is
-    not a different one: a census that says only "New York" agrees with a
-    birth record from Easton, New York, and Fairview agrees with Kansas.
-    One registered place against one written-out place is never compared:
-    there is nothing safe to compare them by.
+# What holding two records' places against each other can say. "Not compared"
+# is a real answer: "Breton County, Kansas" beside "Fairview, Kans." neither
+# contradicts nor confirms it, so a page neither warns nor ticks.
+PLACES_AGREE = 'agree'
+PLACES_DISAGREE = 'disagree'
+PLACES_NOT_COMPARED = 'not-compared'
+
+
+class _PlaceLevels(NamedTuple):
+    """One written place split into levels, each folded for comparing:
+    `below` is every part under the state (the town, the cemetery, the
+    county), smallest first; `state` and `country` are '' when not known.
+    `alone` is a place written as one name, with nothing larger after it."""
+    below: tuple[str, ...]
+    state: str
+    country: str
+    alone: bool = False
+
+    @property
+    def parts(self) -> tuple[str, ...]:
+        """The whole path, smallest first, without the levels not given."""
+        return self.below + tuple(x for x in (self.state, self.country) if x)
+
+    @property
+    def county(self) -> str:
+        """The county, when the last part under the state is written as one.
+        "County Home, Fairview" names a building there, not a county."""
+        return self.below[-1] if self.below and _names_a_county(self.below[-1]) else ''
+
+
+def _place_part(part: str) -> str:
+    """One part of a place under the state, folded so spellings of one name
+    are equal: accents and case go, "St.", "Mt." and "Ft." are spelled out,
+    and "Marsh Co.", "Co. Marsh" and "Marsh Parish" all become "marsh
+    county". A bare "Marsh" stays as it is (`_align_bare_counties`)."""
+    name = place_part_key(part) + ' county' if _names_a_county(part) else ' '.join(fold_place_words(part))
+    return ' '.join(PLACE_SPELLED_OUT.get(word, word) for word in name.split())
+
+
+def _place_levels_of(parts: Iterable[str]) -> _PlaceLevels:
+    """A path (`claim_place_parts`, `_registered_place_parts`) read as
+    levels. Only the end of a place says its country and state, so "Kans."
+    is Kansas when it comes last or just before the country, and "Washington"
+    is the state there and a town anywhere else. A state brings its country
+    with it, so "Kansas" and "Kansas, USA" read alike; England, Scotland,
+    Wales and Northern Ireland stand where a state does, inside the United
+    Kingdom, and so does a territory ("Kansas Territory")."""
+    rest = list(parts)
+    alone = len(rest) == 1
+    country = _written_country(rest[-1]) if rest else ''
+    if country:
+        rest.pop()
+    if country == 'united kingdom' and rest and _written_country(rest[-1]) == 'ireland':
+        country = 'ireland'
+        rest.pop()
+    state = _written_state(rest[-1]) if rest else ''
+    if state and country in ('', _PLACE_STATES[state]):
+        country = _PLACE_STATES[state]
+        rest.pop()
+    else:
+        state = ''
+        words = fold_place_words(rest[-1]) if rest else []
+        if len(words) > 1 and words[-1] in ('territory', 'terr'):
+            name = ' '.join(words[:-1])
+            state = f'{_written_state(name) or name} territory'
+            rest.pop()
+    return _PlaceLevels(tuple(x for x in map(_place_part, rest) if x), state, country, alone)
+
+
+def _align_bare_counties(mine: _PlaceLevels, theirs: _PlaceLevels) -> _PlaceLevels:
+    """`mine` with a bare last part read as its county where `theirs` writes
+    that county after the same smaller place: "Lakeside, Marsh" beside
+    "Lakeside, Marsh County". Anywhere else the bare name may be a town, and
+    Fairview is not Fairview County."""
+    if len(mine.below) > 1 and theirs.below[-2:] == (mine.below[-2], mine.below[-1] + ' county'):
+        return mine._replace(below=(*mine.below[:-1], theirs.county))
+    return mine
+
+
+def _smaller_places(mine: _PlaceLevels, theirs: _PlaceLevels) -> tuple[str, ...]:
+    """The parts of `mine` that name something smaller than a county. Left
+    out: a county, and, when `mine` gives no county, a bare name that is the
+    other side's county, which may be meant ("Breton, Kansas" beside
+    Fairview, Breton County)."""
+    return tuple(p for p in mine.below
+                 if not _names_a_county(p) and (mine.county or p + ' county' != theirs.county))
+
+
+def _one_within_other(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    """Is the shorter list the longer with some parts left out, in order?"""
+    short, long_ = sorted((a, b), key=len)
+    rest = iter(long_)
+    return all(part in rest for part in short)
+
+
+def _compare_place_levels(a: _PlaceLevels, b: _PlaceLevels) -> str:
+    """Two places by their words. They agree when one is the other with parts
+    left out ("Kansas" beside "Fairview, Breton County, Kansas"). They
+    disagree when both name a level and it is not the same: two countries,
+    two states, two counties or two smaller places. Otherwise the words
+    cannot say: PLACES_NOT_COMPARED. A name written alone ("Mercy Hospital")
+    does not say which level it is, so it is never two smaller places, and a
+    territory is held against no state: its land became several."""
+    a, b = _align_bare_counties(a, b), _align_bare_counties(b, a)
+    if (_one_within_other(a.parts, b.parts)
+            or (a.alone and a.parts[0] in b.parts) or (b.alone and b.parts[0] in a.parts)):
+        return PLACES_AGREE
+    territory = a.state.endswith(' territory') or b.state.endswith(' territory')
+    if any(x and y and x != y for x, y in ((a.country, b.country),
+                                           ('' if territory else a.state, b.state),
+                                           (a.county, b.county))):
+        return PLACES_DISAGREE
+    mine, theirs = _smaller_places(a, b), _smaller_places(b, a)
+    if mine and theirs and not (a.alone or b.alone) and not _one_within_other(mine, theirs):
+        return PLACES_DISAGREE
+    return PLACES_NOT_COMPARED
+
+
+class PlaceReader:
+    """Holds records' places against each other, reading each registered place
+    and the alternate names from the index once. A site build compares many
+    records about every person, so it keeps one reader for the build; a
+    caller with one question lets the functions below make their own.
+
+    A registered place is read by its whole path (`_registered_place_parts`)
+    and by each path its `history:` records, a written-out one by its words.
+    Reads `places` (id, name, hierarchy, within) and, when the index has
+    them, `place_names` and `place_history`."""
+
+    def __init__(self, conn: Any):
+        self.conn = conn
+        self._chains: dict[str, list[str]] = {}
+        self._paths: dict[str, list[tuple[str, ...]]] = {}
+        self._history: dict[str, list[tuple[str, ...]]] | None = None
+        self._levels: dict[tuple[str, str], list[_PlaceLevels]] = {}
+        self._alternates: dict[str, str] | None = None
+        self._verdicts: dict[tuple, tuple[str, bool]] = {}
+
+    def chain(self, place_id: str) -> list[str]:
+        """`place_within_chain`, read once."""
+        if place_id not in self._chains:
+            self._chains[place_id] = place_within_chain(self.conn, place_id)
+        return self._chains[place_id]
+
+    def paths(self, place_id: str) -> list[tuple[str, ...]]:
+        """Every path the place has had, each smallest first: today's
+        (`_registered_place_parts`), then the recorded history (SPEC §15) of
+        the place and of each place it sits `within`. A past path of one part
+        ("Virginia") names a larger place, not this one, so it is left out
+        unless the place's own path is one part. Empty when no name is
+        recorded."""
+        if place_id not in self._paths:
+            now = _registered_place_parts(self.conn, place_id)
+            found = [now] if now else []
+            chain = self.chain(place_id) if self._place_history() else []
+            for n, larger in enumerate(chain):
+                # The parts below `larger`: a cemetery keeps its own name in
+                # front of what its town was called then.
+                below = now[:n] if len(now) >= n else ()
+                found += [(*below, *then) for then in self._place_history().get(larger, ())
+                          if (len(then) > 1 or len(now) - n == 1) and (*below, *then) not in found]
+            self._paths[place_id] = found
+        return self._paths[place_id]
+
+    def _place_history(self) -> dict[str, list[tuple[str, ...]]]:
+        """{place id: the folded paths of its `history:`}, read once."""
+        if self._history is None:
+            self._history = {}
+            for place_id, hierarchy in self._rows('SELECT place_id, hierarchy FROM place_history '
+                                                  'ORDER BY rowid'):
+                if parts := claim_place_parts(hierarchy):
+                    self._history.setdefault(str(place_id), []).append(parts)
+        return self._history
+
+    def _rows(self, sql: str) -> list:
+        """The rows, or none when the index has no such table."""
+        if self.conn is None:
+            return []
+        try:
+            return self.conn.execute(sql).fetchall()
+        except sqlite3.OperationalError as e:
+            if 'no such table' not in str(e):
+                raise
+            return []
+
+    def compare(self, a: Any, b: Any) -> str:
+        """PLACES_AGREE, PLACES_DISAGREE or PLACES_NOT_COMPARED for two
+        records (see `compare_claim_places`)."""
+        return self._weigh(a, b)[0]
+
+    def says_less(self, a: Any, b: Any) -> bool:
+        """Do the two agree while the first names a larger place: Kansas
+        beside Fairview, Kansas?"""
+        return self._weigh(a, b)[1]
+
+    def _weigh(self, a: Any, b: Any) -> tuple[str, bool]:
+        """(verdict, the first says less), kept per pair of places."""
+        key = tuple((str(r['place_id'] or ''), '' if r['place_id'] else str(r['place_text'] or ''))
+                    for r in (a, b))
+        if key not in self._verdicts:
+            (a_id, a_text), (b_id, b_text) = key
+            self._verdicts[key] = (self._weigh_registered(a_id, b_id) if a_id and b_id
+                                   else self._weigh_words(a_id, a_text, b_id, b_text))
+        return self._verdicts[key]
+
+    def _weigh_registered(self, a_id: str, b_id: str) -> tuple[str, bool]:
+        if a_id == b_id:
+            return PLACES_AGREE, False
+        a_in_b, b_in_a = a_id in self.chain(b_id), b_id in self.chain(a_id)
+        if a_in_b or b_in_a:
+            return PLACES_AGREE, a_in_b
+        today = [(pa, pb) for pa in self.paths(a_id)[:1] for pb in self.paths(b_id)[:1]]
+        # Past paths are read as words are, so "Old Co." is Old County.
+        past = [(a.parts, b.parts) for a, b in itertools.product(self._read(a_id, ''), self._read(b_id, ''))]
+        for pa, pb in today + past[1:]:
+            coarser = _registered_place_is_coarser(pa, pb)
+            if coarser or _registered_place_is_coarser(pb, pa):
+                return PLACES_AGREE, coarser
+        # A place with no written name to compare stays a different place.
+        return PLACES_DISAGREE, False
+
+    def reading(self, place_id: str, text: str) -> tuple:
+        """Everything a comparison reads of one record's place. While it is
+        the same, so is every answer about it: a site build keeps a hash of
+        it to know which pages a registry change reaches."""
+        return ((self.chain(place_id), self.paths(place_id)) if place_id else (), self._read(place_id, text))
+
+    def _read(self, place_id: str, text: str) -> list[_PlaceLevels]:
+        """A record's place as levels: a registered place once per path it
+        has had, a written one as written and, where an alternate name in it
+        leads somewhere, also by the registered name."""
+        if (place_id, text) not in self._levels:
+            if place_id:
+                found = [_place_levels_of(path) for path in self.paths(place_id)]
+            else:
+                parts = claim_place_parts(text)
+                written = _place_levels_of(parts)
+                found = list(dict.fromkeys((written, self._by_registered_name(written)))) if parts else []
+            self._levels[place_id, text] = found
+        return self._levels[place_id, text]
+
+    def _weigh_words(self, a_id: str, a_text: str, b_id: str, b_text: str) -> tuple[str, bool]:
+        """Agreeing by any one reading is agreeing; two places disagree only
+        when every reading of one contradicts every reading of the other."""
+        mine, theirs = self._read(a_id, a_text), self._read(b_id, b_text)
+        if not mine or not theirs:
+            # A registered place with no name recorded cannot be held against
+            # words. A record that gives no place at all contradicts nothing.
+            if (a_id and not mine and theirs) or (b_id and not theirs and mine):
+                return PLACES_NOT_COMPARED, False
+            return PLACES_AGREE, bool(theirs and not mine)
+        found = PLACES_DISAGREE
+        for a, b in itertools.product(mine, theirs):
+            verdict = _compare_place_levels(a, b)
+            if verdict == PLACES_AGREE:
+                return PLACES_AGREE, len(a.parts) < len(b.parts)
+            if verdict == PLACES_NOT_COMPARED:
+                found = verdict
+        return found, False
+
+    def _by_registered_name(self, place: _PlaceLevels) -> _PlaceLevels:
+        """A written place with each alternate name in it ("Hartley Landing")
+        read as the registered place's own name ("Larkspur"), unless the rest
+        of the words put it somewhere that place has never been."""
+        below = list(place.below)
+        for n, part in enumerate(below):
+            paths = self.paths(self._alternate_names().get(part, ''))
+            if not paths:
+                continue
+            name = _place_part(paths[0][0])
+            here = place._replace(below=(name, *below[n + 1:]))
+            if any(_compare_place_levels(here, _place_levels_of(path)) != PLACES_DISAGREE
+                   for path in paths):
+                below[n] = name
+        return place._replace(below=tuple(below))
+
+    def _alternate_names(self) -> dict[str, str]:
+        """{folded alternate name: the one place it leads to}. A name two
+        places answer to, by `name:` or `alt_names:`, leads nowhere."""
+        if self._alternates is None:
+            owners: dict[str, set[str]] = {}
+            alternates: set[str] = set()
+            for place_id, name in self._rows('SELECT place_id, alt_name FROM place_names'):
+                alternates.add(_place_part(name))
+                owners.setdefault(_place_part(name), set()).add(str(place_id))
+            if alternates:
+                for place_id, name in self.conn.execute('SELECT id, name FROM places'):
+                    owners.setdefault(_place_part(name), set()).add(str(place_id))
+            self._alternates = {name: next(iter(owners[name])) for name in alternates
+                                if name and len(owners[name]) == 1}
+        return self._alternates
+
+
+def compare_claim_places(conn: Any, a: Any, b: Any, places: PlaceReader | None = None) -> str:
+    """Do two records name one place, two places, or places nothing here can
+    tell apart: PLACES_AGREE, PLACES_DISAGREE or PLACES_NOT_COMPARED?
+
+    A coarser place is not a different one: a census that says only "New
+    York" agrees with a birth record from Easton, New York, and a record that
+    names no place agrees with any.
 
     Two registered places are related when one sits `within` the other. An
     archive need not record `within:` at all, so when the chains do not
     connect them their whole paths are compared (`_registered_place_parts`):
     Kansas, USA is the end of Fairview, Breton County, Kansas, USA, so the
     two agree, but a town in another state, or another place of the same
-    name, is a different place."""
-    if a['place_id'] and b['place_id']:
-        ca, cb = place_within_chain(conn, a['place_id']), place_within_chain(conn, b['place_id'])
-        if ca[0] in cb or cb[0] in ca:
-            return False
-        pa, pb = _registered_place_parts(conn, ca[0]), _registered_place_parts(conn, cb[0])
-        # A place with no written name to compare stays a different place.
-        return not (_registered_place_is_coarser(pa, pb) or _registered_place_is_coarser(pb, pa))
-    if a['place_id'] or b['place_id']:
-        return False
-    return _place_parts_rule_out(claim_place_parts(a['place_text']),
-                                 claim_place_parts(b['place_text']))
+    name, is a different place.
+
+    When either is only written out, the words are compared level by level
+    (`_compare_place_levels`), a registered place by its whole path. A
+    written alternate name (`alt_names:`) is read as its place, and a path
+    from a place's `history:` counts as much as today's. A registered place
+    with no name recorded is not compared with words."""
+    return (places or PlaceReader(conn)).compare(a, b)
+
+
+def claim_places_rule_out(conn: Any, a: Any, b: Any, places: PlaceReader | None = None) -> bool:
+    """Do two records name places that rule each other out? Two places that
+    could not be compared do not (`compare_claim_places`)."""
+    return compare_claim_places(conn, a, b, places) == PLACES_DISAGREE
 
 
 def claim_places_match(a: Any, b: Any) -> bool:
@@ -2397,22 +2694,92 @@ def claim_places_match(a: Any, b: Any) -> bool:
     return bool(pa) and pa == claim_place_parts(b['place_text'])
 
 
-def same_fact_records_disagree(conn: Any, a: Any, b: Any) -> bool:
-    """Do two records of one fact rule each other out (TOOLING §7d)?
+def compare_same_fact(conn: Any, a: Any, b: Any, places: PlaceReader | None = None) -> str:
+    """Hold two records of one fact against each other (TOOLING §7d):
+    PLACES_DISAGREE when their dates cannot overlap or their places rule each
+    other out, PLACES_NOT_COMPARED when the dates allow it but the places
+    cannot be compared, else PLACES_AGREE.
 
     Only two records of the same claim type are compared: a birth is never
     held against its baptism, nor a death against its burial. Two marriage
     records are compared only when they name the same couple (`couple`, a
-    frozenset of `spouse_parties`), since a person may marry twice. Then they
-    disagree when their dates cannot overlap or their places rule each other
-    out."""
+    frozenset of `spouse_parties`), since a person may marry twice."""
     if a['type'] != b['type']:
-        return False
+        return PLACES_NOT_COMPARED
     if a['type'] == 'marriage' and a.get('couple') != b.get('couple'):
-        return False
+        return PLACES_NOT_COMPARED
     if claim_dates_rule_out(a['date_min'], a['date_max'], b['date_min'], b['date_max']):
-        return True
-    return claim_places_rule_out(conn, a, b)
+        return PLACES_DISAGREE
+    return compare_claim_places(conn, a, b, places)
+
+
+def same_fact_records_disagree(conn: Any, a: Any, b: Any,
+                               places: PlaceReader | None = None) -> bool:
+    """Do two records of one fact rule each other out (`compare_same_fact`)?
+    False both for records that agree and for records that could not be
+    compared: a caller that would say "agrees" asks `compare_same_fact`."""
+    return compare_same_fact(conn, a, b, places) == PLACES_DISAGREE
+
+
+def place_as_known(rec: Any, known: Iterable[Any], places: PlaceReader) -> Any:
+    """`rec` with its place read as the fullest one among `known`, other
+    records of the same fact, that agrees with it and says no less: beside a
+    registered Fairview, Breton County, "Fairview, Kansas" means that
+    Fairview. Two written places are then not held against each other on what
+    one leaves out ("Fairview, Kansas" and "Breton, Kansas" look like two
+    towns until the registered place shows Breton is the county)."""
+    best = rec
+    for r in known:
+        if places.compare(rec, r) == PLACES_AGREE and (
+                places.says_less(best, r)
+                or (r['place_id'] and not best['place_id'] and not places.says_less(r, best))):
+            best = r
+    if best is rec:
+        return rec
+    return {**dict(rec), 'place_id': best['place_id'], 'place_text': best['place_text']}
+
+
+def fact_rules_out(conn: Any, recs: Iterable[Any], places: PlaceReader) -> Callable[[Any, Any], bool]:
+    """The test "do these two records of one fact rule each other out?",
+    given every record of the fact (`recs`): `same_fact_records_disagree`,
+    and still so when each place is read as the fullest one the others show
+    it to be (`place_as_known`). A person's page, a record's page and `fha
+    compare` all ask this one, so they never tell two stories."""
+    recs = list(recs)
+    known: dict[int, tuple[Any, Any]] = {}
+
+    def reading(rec: Any) -> Any:
+        if id(rec) not in known:
+            same = [r for r in recs if r['type'] == rec['type']
+                    and (rec['type'] != 'marriage' or r.get('couple') == rec.get('couple'))]
+            known[id(rec)] = (rec, place_as_known(rec, same, places))
+        return known[id(rec)][1]
+
+    def rules_out(a: Any, b: Any) -> bool:
+        return (same_fact_records_disagree(conn, a, b, places)
+                and same_fact_records_disagree(conn, reading(a), reading(b), places))
+    return rules_out
+
+
+def _fits_version(conn: Any, version: list, rec: Any, places: PlaceReader,
+                  rules_out: Callable[[Any, Any], bool]) -> bool:
+    """Does a record belong with one version of a fact: it agrees with the
+    record that leads the version, and nothing in the version rules it out
+    (`fact_rules_out`)? A record that could not be compared with the leading
+    one does not join: it would count as support nobody checked."""
+    return (compare_same_fact(conn, version[0], rec, places) == PLACES_AGREE
+            and not any(rules_out(m, rec) for m in version))
+
+
+def _fits_the_date(conn: Any, version: list, rec: Any, places: PlaceReader,
+                   rules_out: Callable[[Any, Any], bool]) -> bool:
+    """Does a record back the date of one version? One whose place could not
+    be compared counts here as one that gives no place does."""
+    if not claim_has_dates(rec['date_min'], rec['date_max']):
+        return False
+    return (compare_same_fact(conn, version[0], {**rec, 'place_id': None, 'place_text': None},
+                              places) == PLACES_AGREE
+            and not any(rules_out(m, rec) for m in version))
 
 
 # ── How firmly a key fact is known (#705) ─────────────────────────────────────
@@ -2492,7 +2859,8 @@ def _record_span_days(rec: Any) -> int | None:
         return None
 
 
-def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()) -> dict:
+def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = (),
+                   places: PlaceReader | None = None) -> dict:
     """How firmly one key fact (birth, baptism, death, burial, marriage) is
     known, and the records that say so (#705; TOOLING §7d).
 
@@ -2506,8 +2874,10 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
     `original_source` (the s-id `original.obtained:` names, else empty) and,
     on a set-aside record, `reviewed` (the day it was ruled on).
 
-    Returns {'level', 'versions', 'agreeing', 'disagreeing', 'mentions',
-    'set_aside', 'pieces', 'years_only', 'settled_on', 'proof'}:
+    `places` is the caller's `PlaceReader`, when it asks about many people.
+
+    Returns {'level', 'versions', 'agreeing', 'disagreeing', 'uncompared',
+    'mentions', 'set_aside', 'pieces', 'years_only', 'settled_on', 'proof'}:
 
     - `level`: CERTAINTY_DISAGREE when the accepted records make more than
       one version; else CERTAINTY_SETTLED when a version that disagreed was
@@ -2519,11 +2889,14 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
     - `versions`: the records that say something (a date or a place),
       grouped so that no two in a group rule each other out. Every record
       is held against every other, not only against the one shown: a
-      record with no place agrees with both "Easton" and "Fairview", but
-      those two are still two versions. The picked record's version comes
-      first; records join the first version they fit, most exact first
-      (`vital_pick_key`).
+      record with no place agrees with both "Easton, Ohio" and "Fairview,
+      Ohio", but those two are still two versions. The picked record's version comes
+      first; records join the first version they fit (`_fits_version`),
+      most exact first (`vital_pick_key`).
     - `agreeing`: the picked record's version. `disagreeing`: the rest.
+    - `uncompared`: records whose place could not be compared with the
+      version shown and that no other record rules out ("Breton County,
+      Kansas" beside "Fairview, Kans."). They count neither for nor against.
     - `mentions`: records with neither a date nor a place. They name the
       fact without confirming when or where, so they count for nothing.
     - `set_aside`: the set-aside records that disagree with a record of the
@@ -2547,8 +2920,7 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
     others, set_aside = list(others), list(set_aside)
     fill_copy_groups(conn, [picked, *others, *set_aside])
 
-    def _fits(version: list, rec: Any) -> bool:
-        return not any(same_fact_records_disagree(conn, m, rec) for m in version)
+    places = places or PlaceReader(conn)
 
     mentions, candidates = [], []
     for rec in others:
@@ -2556,16 +2928,23 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
             continue
         (candidates if _record_says_something(rec) else mentions).append(rec)
     versions: list[list] = [[picked]]
+    rules_out = fact_rules_out(conn, [picked, *candidates], places)
     for rec in sorted(candidates, key=vital_pick_key):
-        home = next((v for v in versions if _fits(v, rec)), None)
+        home = next((v for v in versions if _fits_version(conn, v, rec, places, rules_out)), None)
         if home is None:
             versions.append([rec])
         else:
             home.append(rec)
+    # A version nothing rules out is not a disagreement, only one that could
+    # not be compared with the version shown.
+    loose = [v for v in versions[1:]
+             if not any(rules_out(m, rec) for w in versions if w is not v for m in w for rec in v)]
+    uncompared = [rec for v in loose for rec in v]
+    versions = [v for v in versions if not any(v is w for w in loose)]
     agreeing = versions[0]
     disagreeing = [rec for v in versions[1:] for rec in v]
     ruled = [rec for rec in set_aside
-             if _same_fact(rec) and not _fits(agreeing, rec)]
+             if _same_fact(rec) and any(rules_out(m, rec) for m in agreeing)]
 
     weights: dict[str, float] = {}
     strong = False
@@ -2594,7 +2973,8 @@ def fact_certainty(conn: Any, picked: Any, others: Any = (), set_aside: Any = ()
         level = CERTAINTY_AGREE
     return {
         'level': level, 'versions': versions, 'agreeing': agreeing,
-        'disagreeing': disagreeing, 'mentions': mentions, 'set_aside': ruled, 'pieces': pieces,
+        'disagreeing': disagreeing, 'uncompared': uncompared, 'mentions': mentions,
+        'set_aside': ruled, 'pieces': pieces,
         'years_only': pieces > 1 and exact < 2,
         'settled_on': settled_on, 'proof': proof,
     }
@@ -2707,7 +3087,8 @@ def _index_source_obtained(conn: Any) -> Callable[[str], str]:
 
 def vital_pick_order(conn: Any, rows: Any,
                      obtained: Callable[[str], str] | None = None,
-                     copy_groups: dict[str, str] | None = None) -> Callable[[Any], tuple]:
+                     copy_groups: dict[str, str] | None = None,
+                     places: PlaceReader | None = None) -> Callable[[Any], tuple]:
     """Sort key for choosing which of a person's accepted vital claims is
     the headline Born/Died/Married date: the one every page, chart, view
     and export shows (TOOLING §12 "Which claim gives a life date").
@@ -2725,10 +3106,13 @@ def vital_pick_order(conn: Any, rows: Any,
          two records saying "Ohio" never leave the Born line undated.
       3. The version with more evidence weight (`_version_support`, the way
          `fact_certainty` counts it). Versions are made as `fact_certainty`
-         makes them: records that cannot be one event (`fha compare`'s rule,
-         `same_fact_records_disagree`) are two versions, and a marriage only
-         ever shares a version with records of the same couple. A record
-         that fits several versions counts toward each of them.
+         makes them (`_fits_version`): records that cannot be one event, or
+         whose places cannot be compared (`fha compare`'s rule,
+         `compare_same_fact`), are two versions, and a marriage only ever
+         shares a version with records of the same couple. A record that fits
+         several versions counts toward each of them. One whose place cannot
+         be compared counts toward the date as one with no place does, and
+         breaks no tie about the place.
       4. Within a version, and between versions of equal weight, the most
          exact record (`vital_pick_key`).
     Records with neither a date nor a place come last: they say nothing to
@@ -2743,8 +3127,8 @@ def vital_pick_order(conn: Any, rows: Any,
     pick. `obtained` reads the source a derivative was made from (its s-id
     -> the original's s-id or ''); by default it reads the derivative's
     record file. `copy_groups` is `source_copy_groups(conn)` when the
-    caller has it already (a site build asks once per person); by default
-    it is read from the index.
+    caller has it already (a site build asks once per person), and `places`
+    its `PlaceReader`; by default each is read from the index.
 
     Returns a key for `sorted`/`min`: the first row of each type (and
     person) is the pick. A row not passed in sorts after every one that was.
@@ -2776,34 +3160,35 @@ def vital_pick_order(conn: Any, rows: Any,
         groups.setdefault((person, rec.get('type')), {})[cid] = rec
     # Copies of one record (`copy_of:`) weigh as one (`fact_evidence_key`).
     fill_copy_groups(conn, recs.values(), copy_groups)
+    places = places or PlaceReader(conn)
 
     ranks: dict[tuple[str, str], int] = {}
     for (person, _ctype), by_id in groups.items():
         versions: list[list] = []
         quiet = []
+        rules_out = fact_rules_out(conn, by_id.values(), places)
         for rec in sorted(by_id.values(), key=vital_pick_key):
             if not _record_says_something(rec):
                 quiet.append(rec)
                 continue
-            home = next((v for v in versions
-                         if all(m.get('couple') == rec.get('couple')
-                                and not same_fact_records_disagree(conn, m, rec)
-                                for m in v)), None)
+            home = next((v for v in versions if _fits_version(conn, v, rec, places, rules_out)), None)
             if home is None:
                 versions.append([rec])
             else:
                 home.append(rec)
         # A record that fits several versions (an "1838/1841" census beside
         # 1838 and about 1840) supports each of them, so where it happened
-        # to be filed never decides the pick.
-        def _rank(v: list) -> tuple:
-            fitting = v + [rec for w in versions if w is not v for rec in w
-                           if all(m.get('couple') == rec.get('couple')
-                                  and not same_fact_records_disagree(conn, m, rec)
-                                  for m in v)]
+        # to be filed never decides the pick. The date is weighed first, then
+        # the date and place together.
+        def _rank(v: list, rules_out=rules_out) -> tuple:
+            others = [rec for w in versions if w is not v for rec in w]
+            fitting = v + [rec for rec in others if _fits_version(conn, v, rec, places, rules_out)]
+            backing = fitting + [rec for rec in others if not any(rec is f for f in fitting)
+                                 and _fits_the_date(conn, v, rec, places, rules_out)]
             dated = any(claim_has_dates(rec.get('date_min'), rec.get('date_max'))
                         for rec in v)
-            return (not dated, -_version_support(fitting), vital_pick_key(v[0]))
+            return (not dated, -_version_support(backing), -_version_support(fitting),
+                    vital_pick_key(v[0]))
         # A version that gives a date leads one that gives only a place, so
         # the Born line, the years and the exports always carry the date.
         versions = sorted(versions, key=_rank)   # not .sort(): _rank reads the list
@@ -2815,7 +3200,9 @@ def vital_pick_order(conn: Any, rows: Any,
     def key(row: Any) -> tuple:
         cid = normalize_id(str(_row_field(row, 'id') or ''))
         person = normalize_id(str(_row_field(row, 'person_id') or ''))
-        return (ranks.get((person, cid), last), vital_pick_key(row))
+        # The index's own fields, so a caller that did not select the place
+        # still picks the record every other page picks.
+        return (ranks.get((person, cid), last), vital_pick_key(recs.get(cid) or row))
     return key
 
 
@@ -13355,6 +13742,12 @@ PLACE_DIVISION_WORDS = frozenset({
 _PLACE_FOLD_LETTERS = str.maketrans({
     'ł': 'l', 'ø': 'o', 'đ': 'd', 'æ': 'ae', 'œ': 'oe', 'ı': 'i', 'þ': 'th',
 })
+
+
+# Short forms that open a place's name, spelled out so "St. Louis" and
+# "Saint Louis" are one town. The place comparison (`compare_claim_places`)
+# and the site's town boxes (`site_towns`) read the same table.
+PLACE_SPELLED_OUT = {'st': 'saint', 'ste': 'sainte', 'mt': 'mount', 'ft': 'fort'}
 
 
 def fold_place_words(text: str | None) -> list[str]:
@@ -31773,6 +32166,136 @@ _CENSUS_STATE_NAMES_LEFT_OUT: dict[str, str] = {
 _CENSUS_COUNTRY_NAMES.update(
     {state: country for country, states in _CENSUS_STATE_NAMES.items() for state in states})
 
+# State and province abbreviations as records write them, and the countries a
+# place can end in. The place comparison (`compare_claim_places`) and the
+# site's town boxes (`site_towns`) read the same tables.
+# Postal codes. The town boxes read one only in capitals ("CA", "NY").
+STATE_POSTAL_CODES = {
+    'AL': 'Alabama', 'AK': 'Alaska', 'AZ': 'Arizona', 'AR': 'Arkansas', 'CA': 'California',
+    'CO': 'Colorado', 'CT': 'Connecticut', 'DE': 'Delaware', 'FL': 'Florida', 'GA': 'Georgia',
+    'HI': 'Hawaii', 'ID': 'Idaho', 'IL': 'Illinois', 'IN': 'Indiana', 'IA': 'Iowa', 'KS': 'Kansas',
+    'KY': 'Kentucky', 'LA': 'Louisiana', 'ME': 'Maine', 'MD': 'Maryland', 'MA': 'Massachusetts',
+    'MI': 'Michigan', 'MN': 'Minnesota', 'MS': 'Mississippi', 'MO': 'Missouri', 'MT': 'Montana',
+    'NE': 'Nebraska', 'NV': 'Nevada', 'NH': 'New Hampshire', 'NJ': 'New Jersey', 'NM': 'New Mexico',
+    'NY': 'New York', 'NC': 'North Carolina', 'ND': 'North Dakota', 'OH': 'Ohio', 'OK': 'Oklahoma',
+    'OR': 'Oregon', 'PA': 'Pennsylvania', 'RI': 'Rhode Island', 'SC': 'South Carolina',
+    'SD': 'South Dakota', 'TN': 'Tennessee', 'TX': 'Texas', 'UT': 'Utah', 'VT': 'Vermont',
+    'VA': 'Virginia', 'WA': 'Washington', 'WV': 'West Virginia', 'WI': 'Wisconsin', 'WY': 'Wyoming',
+    'DC': 'District of Columbia',
+    'ON': 'Ontario', 'QC': 'Quebec', 'PQ': 'Quebec', 'NS': 'Nova Scotia', 'NB': 'New Brunswick',
+    'MB': 'Manitoba', 'SK': 'Saskatchewan', 'AB': 'Alberta', 'BC': 'British Columbia',
+    'PE': 'Prince Edward Island', 'NL': 'Newfoundland', 'NF': 'Newfoundland',
+}
+# The older written abbreviations, read with or without their dots ("Calif.",
+# "Mass", "W. Va."), keyed with spaces and dots gone. The town boxes count a
+# two-letter one only written with a dot ("Pa.").
+STATE_ABBREVIATIONS = {
+    'ala': 'Alabama', 'ariz': 'Arizona', 'ark': 'Arkansas', 'cal': 'California',
+    'calif': 'California', 'colo': 'Colorado', 'conn': 'Connecticut', 'del': 'Delaware',
+    'fla': 'Florida', 'ill': 'Illinois', 'ind': 'Indiana', 'kan': 'Kansas', 'kans': 'Kansas',
+    'mass': 'Massachusetts', 'mich': 'Michigan', 'minn': 'Minnesota', 'miss': 'Mississippi',
+    'mont': 'Montana', 'neb': 'Nebraska', 'nebr': 'Nebraska', 'nev': 'Nevada', 'okla': 'Oklahoma',
+    'ore': 'Oregon', 'oreg': 'Oregon', 'penn': 'Pennsylvania', 'penna': 'Pennsylvania',
+    'tenn': 'Tennessee', 'tex': 'Texas', 'wash': 'Washington', 'wis': 'Wisconsin',
+    'wisc': 'Wisconsin', 'wyo': 'Wyoming', 'wva': 'West Virginia',
+    'sdak': 'South Dakota', 'ndak': 'North Dakota', 'dak': 'Dakota Territory',
+    'ont': 'Ontario', 'que': 'Quebec', 'man': 'Manitoba', 'sask': 'Saskatchewan',
+    'alta': 'Alberta', 'nmex': 'New Mexico', 'ncar': 'North Carolina', 'scar': 'South Carolina',
+    'ida': 'Idaho', 'pei': 'Prince Edward Island', 'nfld': 'Newfoundland',
+}
+STATE_ABBREVIATIONS.update({code.lower(): name for code, name in STATE_POSTAL_CODES.items()})
+
+# Countries as people write them at the end of a place, compared with their
+# spaces and punctuation gone: today's countries, their
+# common short forms, and the older states and empires a record of the
+# family's time names. The U.S. and Canada have states; elsewhere the part
+# before the country is its region. Georgia is left out: at the end of a
+# place it is the U.S. state far more often than the country.
+_WRITTEN_COUNTRIES = """
+usa | us | u.s. | u.s.a. | united states | united states of america | america | canada
+england | eng | wales | scotland | ireland | eire | northern ireland | uk | united kingdom
+great britain | britain | gb | isle of man | channel islands | jersey | guernsey
+france | germany | deutschland | italy | italia | spain | espana | portugal | netherlands
+holland | the netherlands | belgium | luxembourg | switzerland | schweiz | suisse | austria
+osterreich | liechtenstein | monaco | andorra | san marino | malta | vatican | vatican city
+denmark | danmark | sweden | sverige | norway | norge | finland | suomi | iceland
+poland | polska | czech republic | czechia | slovakia | hungary | magyarorszag | romania
+bulgaria | greece | albania | serbia | croatia | slovenia | bosnia | bosnia and herzegovina
+montenegro | macedonia | north macedonia | kosovo | moldova | ukraine | belarus | russia
+lithuania | latvia | estonia | armenia | azerbaijan | turkey | turkiye | cyprus
+israel | palestine | lebanon | syria | jordan | iraq | iran | saudi arabia | yemen | oman
+kuwait | qatar | bahrain | united arab emirates | uae | afghanistan | pakistan | india
+bangladesh | sri lanka | nepal | bhutan | myanmar | thailand | laos | cambodia | vietnam
+malaysia | singapore | indonesia | philippines | china | taiwan | hong kong | macau | japan
+korea | south korea | north korea | mongolia | kazakhstan | uzbekistan | turkmenistan
+kyrgyzstan | tajikistan | australia | new zealand | fiji | papua new guinea | samoa | tonga
+mexico | guatemala | belize | honduras | el salvador | nicaragua | costa rica | panama
+cuba | jamaica | haiti | dominican republic | puerto rico | bahamas | barbados | trinidad
+trinidad and tobago | bermuda | colombia | venezuela | ecuador | peru | bolivia | brazil
+chile | argentina | uruguay | paraguay | guyana | suriname | egypt | libya | tunisia
+algeria | morocco | sudan | ethiopia | eritrea | somalia | kenya | uganda | tanzania
+rwanda | congo | nigeria | ghana | liberia | sierra leone | senegal | cameroon | angola
+zambia | zimbabwe | mozambique | malawi | botswana | namibia | south africa | madagascar
+greenland | faroe islands
+prussia | bohemia | moravia | silesia | austria-hungary | austro-hungarian empire
+austrian empire | russian empire | ottoman empire | german empire | holy roman empire
+czechoslovakia | yugoslavia | soviet union | ussr | persia | siam | ceylon | burma
+east germany | west germany | east prussia | west prussia | kingdom of prussia
+"""
+PLACE_COUNTRIES = frozenset(''.join(fold_place_words(n))
+                            for n in re.split(r'[|\n]', _WRITTEN_COUNTRIES) if n.strip())
+# Other names records use for a country or a part of the United Kingdom,
+# keyed with spaces gone. Only names a record's place commonly ends in.
+_PLACE_ALIASES = {
+    'unitedkingdom': 'united kingdom', 'uk': 'united kingdom', 'gb': 'united kingdom',
+    'greatbritain': 'united kingdom', 'britain': 'united kingdom', 'eng': 'england',
+    'holland': 'netherlands', 'thenetherlands': 'netherlands', 'eire': 'ireland',
+    'deutschland': 'germany', 'newfoundlandandlabrador': 'newfoundland',
+}
+# The two countries whose states and provinces are known by name, by every way
+# of writing them.
+PLACE_STATE_COUNTRY_KEYS = {
+    'usa': 'united states', 'us': 'united states', 'unitedstates': 'united states',
+    'unitedstatesofamerica': 'united states', 'america': 'united states', 'canada': 'canada',
+}
+# Every state and province, folded, and its country. The names the census check
+# leaves out because they are also somewhere else (Georgia, Maine) are here:
+# a place that ends in one means the state far more often.
+_PLACE_STATES: dict[str, str] = {
+    ' '.join(fold_place_words(name)): country.casefold()
+    for country, names in _CENSUS_STATE_NAMES.items() for name in names}
+_PLACE_STATES.update(dict.fromkeys(
+    ('georgia', 'florida', 'maine', 'maryland', 'montana', 'hawaii'), 'united states'))
+_PLACE_STATES['newfoundland'] = 'canada'
+_PLACE_STATES.update(dict.fromkeys(
+    ('england', 'scotland', 'wales', 'northern ireland'), 'united kingdom'))
+
+
+def _written_state(part: str) -> str:
+    """The state or province a folded part names, in full ("kans" and "ks"
+    are "kansas", "w va" is "west virginia"), or the part of the United
+    Kingdom ("eng" is "england"), else ''. Only the end of a place may be
+    asked about (`_place_levels_of`): elsewhere "Ada" is a town and "Co" a
+    county."""
+    words = fold_place_words(part)
+    key = ''.join(words)
+    for name in (' '.join(words), _PLACE_ALIASES.get(key, ''),
+                 STATE_ABBREVIATIONS.get(key, '').casefold()):
+        if name in _PLACE_STATES:
+            return name
+    return ''
+
+
+def _written_country(part: str) -> str:
+    """The country a folded part names, one spelling for each ("usa", "u s a",
+    "united states of america"; "uk", "great britain"), else ''. England is
+    not one: it is a part of the United Kingdom (`_written_state`)."""
+    words = fold_place_words(part)
+    key = ''.join(words)
+    name = PLACE_STATE_COUNTRY_KEYS.get(key) or _PLACE_ALIASES.get(key) or (
+        key if key in PLACE_COUNTRIES else '')
+    return '' if name in _PLACE_STATES or ' '.join(words) in _PLACE_STATES else name
+
 
 def _claim_year(date_min: Any, date_max: Any, date_edtf: Any) -> tuple[int | None, int | None]:
     """A claim's (earliest, latest) year, each None where it is unknown.
@@ -35297,6 +35820,7 @@ def family_life_events(
     kin: KinshipGraph | None = None,
     obtained: Callable[[str], str] | None = None,
     family: dict[str, dict] | None = None,
+    places: PlaceReader | None = None,
 ) -> dict:
     """The person's own birth and death, and the births, marriages and deaths
     of their close family that fall inside the person's recorded life.
@@ -35316,6 +35840,8 @@ def family_life_events(
     building many pages passes one that caches, else one is made here and
     reads each source once per call. `family` is `close_family`'s answer for
     the person under the same tests, when the caller already has it.
+    `places` holds the records' places against each other; a caller building
+    many pages passes one, so the registry is read once.
 
     A tie may pass through a parent `person_ok` refuses (living or unknown):
     her brother is still her brother, and that parent is never named. A
@@ -35367,6 +35893,7 @@ def family_life_events(
         return out
 
     reader = obtained or _index_source_obtained(conn)
+    places = places or PlaceReader(conn)
 
     # A dated record he accepted is picked over a parked one, however exact
     # the parked date: in his private preview the birth he accepted must not
@@ -35378,7 +35905,7 @@ def family_life_events(
         own = [r for r in rows if r['type'] == ctype
                and claim_is_own_vital(conn, person, r['id'], ctype, cache)]
         order = vital_pick_order(conn, [r for r in own if r['status'] == 'accepted'],
-                                 obtained=reader)
+                                 obtained=reader, places=places)
         return sorted(own, key=lambda r: (_family_bound(r) is None, r['status'] != 'accepted',
                                           order(r)))
 
@@ -37497,7 +38024,8 @@ def _cf_age(birth: Any, event: Any) -> str | None:
     return str(lo) if lo == hi else f'{lo} or {hi}'
 
 
-def _cf_best(conn: Any, pid: str, ctype: str, cache: dict) -> Any:
+def _cf_best(conn: Any, pid: str, ctype: str, cache: dict,
+             places: PlaceReader | None = None) -> Any:
     """The person's own best accepted claim of one type (`vital_pick_order`,
     the page's pick), or None. 'Own' means a record OF them, not of a relative the claim
     also names (claim_is_own_vital)."""
@@ -37508,7 +38036,7 @@ def _cf_best(conn: Any, pid: str, ctype: str, cache: dict) -> Any:
         "WHERE cp.person_id = ? AND c.type = ? AND c.status = 'accepted' "
         'AND COALESCE(c.negated, 0) = 0', (pid, ctype)).fetchall()
     own = [r for r in rows if claim_is_own_vital(conn, pid, r['id'], ctype, cache)]
-    return min(own, key=vital_pick_order(conn, own)) if own else None
+    return min(own, key=vital_pick_order(conn, own, places=places)) if own else None
 
 
 def _cf_family(conn: Any, pid: str) -> dict[str, list[str]]:
@@ -37539,16 +38067,18 @@ def _cf_family(conn: Any, pid: str) -> dict[str, list[str]]:
             'children': edges('child', True), 'siblings': sorted(siblings)}
 
 
-def connected_facts(conn: Any, pid: str) -> list[dict]:
+def connected_facts(conn: Any, pid: str, places: PlaceReader | None = None) -> list[dict]:
     """Facts that tie a person's life to their close family, one line each.
 
     From accepted, non-negated claims only. Returns
     `[{'kind', 'line_md', 'sources': [s-id, ...] (sorted, unique),
        'claims': [c-id, ...]}]`, in `CONNECTED_FACT_KINDS` order and then by
     date. `line_md` carries `[[p-…|Name]]` and `[[s-…]]` tokens, so it reads in
-    a generated view and goes through the view's link writer.
+    a generated view and goes through the view's link writer. A caller asking
+    about many people passes `places`, so the registry is read once.
     """
     pid = normalize_id(pid)
+    places = places or PlaceReader(conn)
     cache: dict = {}
     me = conn.execute('SELECT name, sex FROM persons WHERE id = ?', (pid,)).fetchone()
     if me is None:
@@ -37580,8 +38110,8 @@ def connected_facts(conn: Any, pid: str) -> list[dict]:
         return row['date_edtf'] or ''
 
     fam = _cf_family(conn, pid)
-    birth = _cf_best(conn, pid, 'birth', cache)
-    death = _cf_best(conn, pid, 'death', cache)
+    birth = _cf_best(conn, pid, 'birth', cache, places)
+    death = _cf_best(conn, pid, 'death', cache, places)
     facts: list[tuple[int, str, str, dict]] = []
 
     def add(kind: str, when: Any, line: str, rows: list[Any]) -> None:
@@ -37593,7 +38123,7 @@ def connected_facts(conn: Any, pid: str) -> list[dict]:
     # Orphaned by sixteen, or lost one parent before sixteen.
     if _cf_usable(birth):
         limit = _cf_plus_years(birth['date_min'], _CF_ORPHAN_AGE)
-        deaths = {p: _cf_best(conn, p, 'death', cache) for p in fam['parents']}
+        deaths = {p: _cf_best(conn, p, 'death', cache, places) for p in fam['parents']}
         early = [p for p in fam['parents']
                  if _cf_usable(deaths[p]) and deaths[p]['date_max'] < limit]
         if len(early) >= 2 and len(early) == len(fam['parents']):
@@ -37622,7 +38152,7 @@ def connected_facts(conn: Any, pid: str) -> list[dict]:
         "AND c.type NOT IN ('death', 'burial') AND c.date_max IS NOT NULL "
         'AND c.date_max != ?', (pid, _CF_OPEN_MAX)).fetchone()[0]
     for sp in fam['spouses']:
-        sd = _cf_best(conn, sp, 'death', cache)
+        sd = _cf_best(conn, sp, 'death', cache, places)
         if not _cf_usable(sd):
             continue
         if death is not None:
@@ -37641,13 +38171,13 @@ def connected_facts(conn: Any, pid: str) -> list[dict]:
             f'Widowed{" at " + age if age else ""}: {link(sp)} died {date(sd)} {tok(sd)}.', [sd])
 
     # A sibling born, or baptised, on the same day.
-    baptism = _cf_best(conn, pid, 'baptism', cache)
+    baptism = _cf_best(conn, pid, 'baptism', cache, places)
     for kind, mine, ctype in (('same_birthday', birth, 'birth'),
                               ('same_day_baptism', baptism, 'baptism')):
         if not _cf_day_known(mine):
             continue
         for sib in fam['siblings']:
-            theirs = _cf_best(conn, sib, ctype, cache)
+            theirs = _cf_best(conn, sib, ctype, cache, places)
             if not _cf_day_known(theirs):
                 continue
             gap = abs(_iso_day_number(mine['date_min']) - _iso_day_number(theirs['date_min']))
@@ -37669,10 +38199,10 @@ def connected_facts(conn: Any, pid: str) -> list[dict]:
             add(kind, mine, line, [mine, theirs])
 
     # Buried in the same registered place as a spouse ("the same place", never "beside").
-    burial = _cf_best(conn, pid, 'burial', cache)
+    burial = _cf_best(conn, pid, 'burial', cache, places)
     if burial is not None and burial['place_id']:
         for sp in fam['spouses']:
-            theirs = _cf_best(conn, sp, 'burial', cache)
+            theirs = _cf_best(conn, sp, 'burial', cache, places)
             if theirs is None or theirs['place_id'] != burial['place_id']:
                 continue
             prow = conn.execute('SELECT name FROM places WHERE id = ?', (burial['place_id'],)).fetchone()
@@ -37688,7 +38218,7 @@ def connected_facts(conn: Any, pid: str) -> list[dict]:
         hidden = {'before': 0, 'after': 0, 'unplaced': 0}
         for ch in fam['children']:
             row = conn.execute('SELECT living FROM persons WHERE id = ?', (ch,)).fetchone()
-            cd = _cf_best(conn, ch, 'death', cache)
+            cd = _cf_best(conn, ch, 'death', cache, places)
             bucket = ('before' if _cf_usable(cd) and cd['date_max'] < death['date_min']
                       else 'after' if _cf_usable(cd) and cd['date_min'] > death['date_max']
                       else 'unplaced')

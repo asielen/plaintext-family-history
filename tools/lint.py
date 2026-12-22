@@ -182,6 +182,7 @@ from _lib import (
     claim_death_reading,
     death_reading_why,
     claim_dates_rule_out,           # W174: two dates that cannot be one event (fha compare's rule)
+    PlaceReader,                    # W178: the registry, read once for every event,
     claim_places_rule_out,          # W178: an event's place against its claims' places
     read_events,                    # W175-W181: event records (SPEC §15a), one shared reader
     RECORDS_TO_GET_REL,             # W182: notes/records-to-get.md (SPEC §17d)
@@ -6119,15 +6120,27 @@ def _registry_places_conn(registry: Registry) -> sqlite3.Connection:
     """The registered places and what each sits `within`, as the small table
     `_lib.claim_places_rule_out` reads, so lint and `fha compare` judge
     "Fairview is in Kansas" by one rule. It carries the name and hierarchy
-    that rule builds each place's whole path from, not only the links."""
+    that rule builds each place's whole path from, not only the links, the
+    alternate names it reads a written-out place by, and the paths the place
+    had in the past."""
     conn = sqlite3.connect(':memory:')
     conn.execute('CREATE TABLE places(id TEXT PRIMARY KEY, name TEXT, hierarchy TEXT, within TEXT)')
-    rows = []
+    conn.execute('CREATE TABLE place_names(place_id TEXT, alt_name TEXT)')
+    conn.execute('CREATE TABLE place_history(place_id TEXT, hierarchy TEXT)')
+    rows, alternates, history = [], [], []
     for p in sorted(registry.place_ids):
         row = registry.place_rows.get(p) or {}
         rows.append((p, str(row.get('name') or ''), str(row.get('hierarchy') or ''),
                      registry.place_within.get(p)))
+        names = row.get('alt_names')
+        alternates.extend((p, name) for name in (names if isinstance(names, list) else ())
+                          if isinstance(name, str) and name.strip())
+        past = row.get('history')
+        history.extend((p, str(h['hierarchy'])) for h in (past if isinstance(past, list) else ())
+                       if isinstance(h, dict) and h.get('hierarchy'))
     conn.executemany('INSERT INTO places(id, name, hierarchy, within) VALUES (?, ?, ?, ?)', rows)
+    conn.executemany('INSERT INTO place_names(place_id, alt_name) VALUES (?, ?)', alternates)
+    conn.executemany('INSERT INTO place_history(place_id, hierarchy) VALUES (?, ?)', history)
     return conn
 
 
@@ -6159,7 +6172,7 @@ def _check_events(registry: Registry, findings: list[Finding], alias_map=None) -
             if isinstance(claim, dict) and claim.get('id'):
                 claims[normalize_id(str(claim['id']))] = claim
     undecodable = set(registry.undecodable_files)
-    places_conn = None
+    places_conn = place_reader = None
     claim_events: dict[str, list] = {}
 
     # W175: one e-id written on two files.
@@ -6241,8 +6254,9 @@ def _check_events(registry: Registry, findings: list[Finding], alias_map=None) -
             if placed:
                 if places_conn is None:
                     places_conn = _registry_places_conn(registry)
+                    place_reader = PlaceReader(places_conn)
                 stored = {'place_id': links.place, 'place_text': None}
-                if all(claim_places_rule_out(places_conn, stored, cp) for _c, cp in placed):
+                if all(claim_places_rule_out(places_conn, stored, cp, place_reader) for _c, cp in placed):
                     named = ', '.join(fmt_id_display(str(c['id'])) for c, _cp in placed)
                     findings.append(Finding('W', 'W178', path,
                         f'The event {title} is placed at {fmt_id_display(links.place)}, which '
