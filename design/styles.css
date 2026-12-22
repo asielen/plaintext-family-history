@@ -1041,8 +1041,9 @@ ul.sgroup-paper { list-style: none; margin: 0 0 var(--space-3); padding: 0 0 0 v
    or scan, a line saying what kind of thing it is, and the words that
    matched in bold. */
 .search-rows .prow-main a b { font-weight: 900; }
-.kind-line { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); }
-.kind-line .icon { width: 0.95em; height: 0.95em; color: var(--muted); }
+/* The kind stands on the line of the words after it, not on its icon's. */
+.kind-line { display: inline-flex; align-items: baseline; gap: 0.3rem; color: var(--ink-soft); }
+.kind-line .icon { align-self: center; width: 0.95em; height: 0.95em; color: var(--muted); }
 .prow-face.is-thumb { border-radius: var(--radius-md); }
 .prow-face.is-charm img { width: 100%; height: 100%; }
 

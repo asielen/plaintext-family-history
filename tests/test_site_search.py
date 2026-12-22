@@ -47,6 +47,9 @@ _spec.loader.exec_module(site)
 SEARCH_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-search.js'
 INDEX_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
 RESULTS_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-results.js'
+CHROME = next((c for c in (shutil.which('chrome'), shutil.which('google-chrome'), shutil.which('chromium'),
+                           r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+               if c and Path(c).is_file()), None)
 
 MARGARET = 'p-aaaaaaaaaa'   # deceased, married Thomas
 THOMAS = 'p-bbbbbbbbbb'     # deceased
@@ -723,6 +726,30 @@ class QueryTests(_Base):
         self.build()
         self.assertEqual([p['name'] for p in self.query('cole')['people']],
                          ['John Cole', 'Ann Coleman'])
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class ResultRowLookTests(_Base):
+    """The list of results as it is drawn, measured in a real browser."""
+
+    def test_the_kind_stands_on_the_line_of_the_words_after_it(self):
+        sys.path.insert(0, str(ROOT / 'tests'))
+        from _cdp import Cdp
+        self.seed_couple()
+        self.build()
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.open((self.out / 'search.html').as_uri() + '#q=margaret')
+        cdp.wait_for("!!document.querySelector('.search-rows .kind-line')", 20, 'the results')
+        rows = json.loads(cdp.value("""JSON.stringify((function () {
+            function foot(node) { var r = document.createRange(); r.selectNodeContents(node);
+              return r.getClientRects()[0].bottom; }
+            return Array.prototype.filter.call(document.querySelectorAll('.search-rows .kind-line'), function (k) {
+              return k.nextSibling; }).map(function (k) {
+                return [k.textContent, foot(k.querySelector('span').firstChild) - foot(k.nextSibling)]; }); }()))"""))
+        self.assertTrue(rows)
+        for kind, off in rows:
+            self.assertAlmostEqual(off, 0, delta=0.5, msg=kind)
 
 
 if __name__ == '__main__':
