@@ -2658,6 +2658,28 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 [data-paper="tabloid"] .chart-sheet.chart-preview { aspect-ratio: 17 / 11; }
 [data-paper="tabloid"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 11 / 17; }
 .chart-tiles-print { display: none; }
+/* The pages Descendants prints on: the start person's name at the top of
+   each, the key and the page number at its foot. The print preview shows
+   the same pages, each on an outline of the paper. */
+.chart-leaf { display: flex; flex-direction: column; }
+.chart-leaf p { margin: 0; }
+.chart-leaf-title { font-weight: 700; font-size: var(--text-base); }
+.chart-leaf-note { color: var(--muted); font-size: var(--text-sm); }
+.chart-leaf-body { margin: var(--space-2) 0; }
+.chart-leaf-body svg { display: block; width: 100%; height: auto; }
+/* Small capitals would take "Private" under the least type a page may have. */
+.chart-leaf .chart-private text { font-variant: normal; letter-spacing: 0; }
+.chart-leaf-foot { margin-top: auto; border-top: 1px solid var(--ink); padding-top: var(--space-1); color: var(--muted); font-size: var(--text-sm); }
+@media screen {
+  .chart-leaves .chart-tiles-print { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+  .chart-leaf { box-sizing: border-box; width: 100%; min-width: 0; max-width: 51rem; margin: 0 auto; border: 1px solid var(--rule-strong); padding: 4.6%; background: var(--paper); aspect-ratio: 11 / 8.5; }
+  [data-orient="portrait"] .chart-leaf { aspect-ratio: 8.5 / 11; }
+  [data-paper="a4"] .chart-leaf, [data-paper="a3"] .chart-leaf { aspect-ratio: 297 / 210; }
+  [data-paper="a4"][data-orient="portrait"] .chart-leaf, [data-paper="a3"][data-orient="portrait"] .chart-leaf { aspect-ratio: 210 / 297; }
+  [data-paper="tabloid"] .chart-leaf { aspect-ratio: 17 / 11; }
+  [data-paper="tabloid"][data-orient="portrait"] .chart-leaf { aspect-ratio: 11 / 17; }
+}
+@media screen and (max-width: 40rem) { .chart-leaf-title, .chart-leaf-note, .chart-leaf-foot { font-size: var(--text-xs); } }
 /* On paper the frame is out of the way and the chart is whole, however it
    was zoomed or dragged. */
 @media print {
@@ -3285,14 +3307,14 @@ a.ctl:hover { border-color: var(--ink); }
 @page chart-a3-landscape      { size: A3 landscape;     margin: 1cm; }
 @page chart-a3-portrait       { size: A3 portrait;      margin: 1cm; }
 @media print {
-  .charts-page[data-paper="letter"][data-orient="landscape"] main { page: chart-letter-landscape; --chart-h: 6.6in; }
-  .charts-page[data-paper="letter"][data-orient="portrait"] main { page: chart-letter-portrait; --chart-h: 9.1in; }
-  .charts-page[data-paper="a4"][data-orient="landscape"] main { page: chart-a4-landscape; --chart-h: 160mm; }
-  .charts-page[data-paper="a4"][data-orient="portrait"] main { page: chart-a4-portrait; --chart-h: 245mm; }
-  .charts-page[data-paper="tabloid"][data-orient="landscape"] main { page: chart-tabloid-landscape; --chart-h: 9.1in; }
-  .charts-page[data-paper="tabloid"][data-orient="portrait"] main { page: chart-tabloid-portrait; --chart-h: 15.1in; }
-  .charts-page[data-paper="a3"][data-orient="landscape"] main { page: chart-a3-landscape; --chart-h: 245mm; }
-  .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; }
+  .charts-page[data-paper="letter"][data-orient="landscape"] main { page: chart-letter-landscape; --chart-h: 6.6in; --leaf-h: calc(8.5in - 2cm); }
+  .charts-page[data-paper="letter"][data-orient="portrait"] main { page: chart-letter-portrait; --chart-h: 9.1in; --leaf-h: calc(11in - 2cm); }
+  .charts-page[data-paper="a4"][data-orient="landscape"] main { page: chart-a4-landscape; --chart-h: 160mm; --leaf-h: calc(210mm - 2cm); }
+  .charts-page[data-paper="a4"][data-orient="portrait"] main { page: chart-a4-portrait; --chart-h: 245mm; --leaf-h: calc(297mm - 2cm); }
+  .charts-page[data-paper="tabloid"][data-orient="landscape"] main { page: chart-tabloid-landscape; --chart-h: 9.1in; --leaf-h: calc(11in - 2cm); }
+  .charts-page[data-paper="tabloid"][data-orient="portrait"] main { page: chart-tabloid-portrait; --chart-h: 15.1in; --leaf-h: calc(17in - 2cm); }
+  .charts-page[data-paper="a3"][data-orient="landscape"] main { page: chart-a3-landscape; --chart-h: 245mm; --leaf-h: calc(297mm - 2cm); }
+  .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; --leaf-h: calc(420mm - 2cm); }
   .charts-page .site-header, .charts-page .site-footer, .charts-page h1, .charts-page .index-lede,
   .chart-tools, .chart-card, .chart-paper-note { display: none !important; }
   .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
@@ -3309,7 +3331,7 @@ a.ctl:hover { border-color: var(--ink); }
   /* The chart's own lines under it name the archive and the date once; the
      site's general "Printed from" line would say it a second time, alone
      on a sheet of its own. */
-  .charts-page .print-only { display: none !important; }
+  .charts-page .print-only, .charts-page .print-foot { display: none !important; }
   .chart-print-head { break-inside: avoid; break-before: avoid; }
   .chart-sheet.chart-preview .chart-body { display: block; overflow: visible; }
   .chart-print-head { display: block; }
@@ -3320,8 +3342,12 @@ a.ctl:hover { border-color: var(--ink); }
   /* A pedigree too tall for one sheet at its least type size: the
      mother's side on a second sheet, after the title and key. */
   .chart-halves .chart-tiles-print { display: block; break-before: page; }
-  .chart-tile { break-after: page; }
-  .chart-tile:last-child { break-after: auto; }
+  .chart-leaves .chart-sheet { display: none; }
+  .chart-leaves .chart-tiles-print { display: block; }
+  /* A hair under the sheet's own height, so a page never spills. */
+  .chart-leaf { height: calc(var(--leaf-h, 7.7in) - 2mm); break-inside: avoid; }
+  .chart-tile, .chart-leaf { break-after: page; }
+  .chart-tile:last-child, .chart-leaf:last-child { break-after: auto; }
 }
 
 /* ===== Event, story, family group, charts controls, related (unit EV) =====

@@ -592,7 +592,7 @@ class ChartsInChromeTests(_Site):
         # Letter landscape, the default paper: the chart, its title, key and
         # credit on sheet 1, never a blank first sheet.
         for frag in (f'start={BRADFORD}&type=pedigree&gen=6', 'start=p-075114a0f8&type=descendants&gen=4',
-                     'start=p-075114a0f8&type=descendants&gen=6', f'start={BRADFORD}&type=fan&gen=6'):
+                     f'start={BRADFORD}&type=fan&gen=6'):
             with self.subTest(chart=frag):
                 pdf = print_pdf((self.out / 'charts.html').as_uri() + '#' + frag, CHART_READY)
                 sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf))

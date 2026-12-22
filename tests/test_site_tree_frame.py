@@ -14,11 +14,15 @@ What a relative gets:
   short enough that the chart is on the first screen.
 - On Descendants a family folds away beside its couple, and "+ 14 below"
   says how many people a fold or the generations setting hides.
+- Descendants prints on as many sheets as its names need to stay readable,
+  each with the start person's name.
 - By keyboard a chart is one Tab stop, and the arrow keys go box to box.
 """
 
 import importlib.util
+import io
 import json
+import re
 import shutil
 import sys
 import unittest
@@ -228,6 +232,94 @@ class FoldRulesTests(unittest.TestCase):
             s.folds = {'r|w': false, 'r|w2': false}; out([first, more, M.chartTitle(d, s)]);""" % json.dumps(self.PEOPLE))
         self.assertEqual(got, ['Descendants of Ira Hartley, 3 generations', 'Descendants of Ira Hartley, 4 generations',
                                'Descendants of Ira Hartley, 1 generation'])
+
+
+def _big_family() -> dict:
+    """Ira Hartley with two wives; by the second, twenty children, each with
+    a wife and two children of their own; one of the wives is living."""
+    people = {'r': {'n': 'Ira Hartley', 'y': '1876–1944', 's': 'm', 'sp': [['w', '1900'], ['w2', '1910']]},
+              'w': {'n': 'Grace Cole', 's': 'f'}, 'w2': {'n': 'Rosa Marr', 's': 'f'},
+              'g': {'n': 'Jasper Hartley', 'p': [['r', '', ''], ['w', '', '']]},
+              'x1': {'pv': 1}}
+    for i in range(20):
+        wife = 'x1' if i == 0 else f's{i}'
+        people[f'k{i:02}'] = {'n': f'Bartholomew Hartley {i}', 'y': '1911–1980', 'o': f'19{11 + i}', 's': 'm',
+                              'p': [['r', '', ''], ['w2', '', '']], 'sp': [[wife, '']]}
+        if i:
+            people[wife] = {'n': f'Harriet Webb {i}', 's': 'f'}
+        for j in range(2):
+            people[f'k{i:02}c{j}'] = {'n': f'Child {i} {j}', 'p': [[f'k{i:02}', '', ''], [wife, '', '']]}
+    return people
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class PrintedDescendantsTests(unittest.TestCase):
+
+    def plan(self, people=None, **state):
+        s = {'type': 'descendants', 'root': 'r', 'gen': 3, 'dates': True, 'hide': False, 'shade': True, 'folds': {},
+             'paper': 'letter', 'orient': 'landscape', 'turned': False}
+        s.update(state)
+        return node(CHARTS_JS, 'out(M.descendantsPages({people: %s}, %s));' % (
+            json.dumps(people or _big_family()), json.dumps(s)))
+
+    def rows_on(self, page):
+        return [(m[0], float(m[1])) for m in re.findall(r'data-id="([^"]+)"[^>]*><rect x="[-\d.]+" y="([-\d.]+)"', page['svg'])]
+
+    def test_names_never_print_under_8_points(self):
+        for paper in ('letter', 'a4', 'tabloid', 'a3'):
+            for turned, orient in ((False, 'landscape'), (True, 'landscape'), (True, 'portrait')):
+                with self.subTest(paper=paper, orient=orient, turned=turned):
+                    plan = self.plan(paper=paper, orient=orient, turned=turned)
+                    self.assertGreaterEqual(plan['scale'] * 12 * 0.75, 8)
+                    if turned:
+                        self.assertEqual(plan['orient'], orient)
+                    for page in plan['pages']:
+                        self.assertLessEqual(page['share'], 1.0001)
+
+    def test_a_long_chart_is_cut_between_rows_and_loses_nobody(self):
+        plan = self.plan()
+        self.assertGreater(len(plan['pages']), 2)
+        self.assertEqual(plan['orient'], 'portrait')
+        seen = []
+        for page in plan['pages']:
+            _, top, _, height = map(float, re.search(r'viewBox="([^"]+)"', page['svg']).group(1).split())
+            boxes = self.rows_on(page)
+            for _key, y in boxes:
+                self.assertGreaterEqual(y, top)
+                self.assertLessEqual(y + 36, top + height)
+            seen += boxes
+        whole = self.rows_on({'svg': node(CHARTS_JS, """out(M.draw({people: %s}, {type: 'descendants', root: 'r', gen: 3, dates: true}).svg);"""
+                                          % json.dumps(_big_family()))})
+        self.assertEqual(sorted(seen), sorted(whole))
+
+    def test_each_page_says_whose_chart_and_whose_family_it_is(self):
+        pages = self.plan()['pages']
+        self.assertEqual(pages[0]['title'], 'Descendants of Ira Hartley, 3 generations')
+        self.assertEqual(pages[0]['note'], '')
+        for page in pages[1:]:
+            self.assertEqual(page['title'], 'Descendants of Ira Hartley, continued')
+            self.assertRegex(page['note'], r'^Children of (Ira Hartley and Rosa Marr, continued|'
+                                           r'Bartholomew Hartley \d+ and (Harriet Webb \d+|a living relative)(, continued)?)$')
+
+    def test_a_page_that_starts_on_a_later_marriage_says_so(self):
+        # Seventeen children by the first wife fill the page to her row.
+        people = {'r': {'n': 'Ira Hartley', 'y': '1876–1944', 's': 'm', 'sp': [['w', '1900'], ['w2', '1910']]},
+                  'w': {'n': 'Grace Cole'}, 'w2': {'n': 'Rosa Marr'},
+                  'z': {'n': 'Last Hartley', 'p': [['r', '', ''], ['w2', '', '']]}}
+        notes = []
+        for n in range(12, 24):
+            more = dict(people, **{f'k{i:02}': {'n': f'Child {i}', 'p': [['r', '', ''], ['w', '', '']]} for i in range(n)})
+            notes += [p['note'] for p in self.plan(more, turned=True, orient='landscape')['pages']]
+        self.assertIn('Ira Hartley, 1876 to 1944, his marriages continued', notes)
+
+    def test_a_small_family_prints_on_one_sheet(self):
+        self.assertEqual(len(self.plan(gen=1)['pages']), 1)
+
+    def test_paper_has_the_counts_and_no_buttons(self):
+        page = self.plan(gen=2)['pages'][0]['svg']
+        self.assertIn('+ 2 below', page)
+        for word in ('role="button"', 'tabindex', 'chart-fold-open', 'href'):
+            self.assertNotIn(word, page)
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')
@@ -536,3 +628,66 @@ class TreeFrameTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def _pdf(self, cdp, setup=''):
+        """The page on paper as a reader's own print window makes it: the
+        sheets as [(width, height, [(points, text)])]."""
+        if not importlib.util.find_spec('pypdf'):
+            self.skipTest('pypdf is not installed')
+        import base64
+        import pypdf
+        if setup:
+            cdp.value(setup)
+        raw = base64.b64decode(cdp.send('Page.printToPDF', displayHeaderFooter=False, preferCSSPageSize=True)['data'])
+        sheets = []
+        for page in pypdf.PdfReader(io.BytesIO(raw)).pages:
+            texts = []
+
+            def seen(text, cm, tm, _font, size, texts=texts):
+                if text.strip():
+                    texts.append((abs(size * (tm[2] * cm[1] + tm[3] * cm[3])), text.strip()))
+            page.extract_text(visitor_text=seen)
+            sheets.append((float(page.mediabox.width) / 72, float(page.mediabox.height) / 72, texts))
+        return sheets
+
+    OPEN_ALL = """(function () { var f, n = 0; while ((f = document.querySelector('.tree-frame [data-fold][aria-expanded="false"]')) && n++ < 99)
+        f.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1})); })()"""
+
+    def test_a_printed_descendants_chart_reads_at_arms_length(self):
+        for phone in (False, True):
+            with self.subTest(phone=phone):
+                cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants&gen=6', phone)
+                cdp.value(self.OPEN_ALL)
+                want = set(cdp.value("[...document.querySelectorAll('.tree-frame .chart-node')].map(n => FHA_CHART.people[n.dataset.id].n || 'Private')"))
+                view = cdp.value(f'[{SVG}.getAttribute("viewBox"), {BOX}.scrollLeft]')
+                sheets = self._pdf(cdp, "document.querySelector('[data-chart-orient=landscape]').click()")
+                self.assertGreater(len(sheets), 1)
+                root = cdp.value(f"FHA_CHART.people['{self.FELIX}'].n")
+                every = ' '.join(t for s in sheets for _, t in s[2])
+                for name in want:
+                    self.assertIn(name, every)
+                for n, (width, height, texts) in enumerate(sheets, 1):
+                    self.assertAlmostEqual(width, 11, places=1)
+                    self.assertIn(f'Descendants of {root}', texts[0][1])
+                    self.assertIn(f'Page {n} of {len(sheets)}.', ' '.join(t for _, t in texts))
+                    for size, text in texts:
+                        self.assertGreaterEqual(size, 7.95 if text in want else 6.95, text)
+                # The chart on the screen is as the reader left it.
+                self.assertEqual(cdp.value(f'[{SVG}.getAttribute("viewBox"), {BOX}.scrollLeft]'), view)
+                self.assertFalse(cdp.value("document.body.classList.contains('chart-leaves')"))
+
+    def test_the_preview_shows_the_sheets_that_print(self):
+        for phone in (False, True):
+            with self.subTest(phone=phone):
+                cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants&gen=6', phone)
+                got = cdp.value("""(function () { document.querySelector('[data-chart-opt=preview]').click();
+                    var l = [...document.querySelectorAll('.chart-leaf')], r = l[0].getBoundingClientRect();
+                    return [l.length, r.right <= innerWidth && r.width > 200, document.querySelector('[data-chart-sheet]').offsetHeight,
+                            document.querySelector('[data-chart-across]').hidden, document.querySelector('[data-chart-paper-note]').textContent]; })()""")
+                sheets = self._pdf(cdp)
+                self.assertEqual(got[0], len(sheets))
+                self.assertEqual(got[1:4], [True, 0, True])
+                self.assertIn('on one page' if len(sheets) == 1 else f'on {len(sheets)} pages', got[4])
+                cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
+                self.assertTrue(cdp.value(f'{SVG}.getBoundingClientRect().height > 50'))
+
