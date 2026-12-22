@@ -104,7 +104,7 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "b49501ce6fd7a07884aea0e266ef155a92bb1bacfdefd17aeb814dbbc050269f",
+      "sha256": "433e88dd08b70031c2fab87639fac9fb04e3456fc080f006da49ad8651988906",
       "spec_version": "2.94",
       "src": ".claude/skills/process-source/SKILL.md"
     },
@@ -321,7 +321,7 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "b49501ce6fd7a07884aea0e266ef155a92bb1bacfdefd17aeb814dbbc050269f",
+      "sha256": "433e88dd08b70031c2fab87639fac9fb04e3456fc080f006da49ad8651988906",
       "spec_version": "2.94"
     },
     {
@@ -1639,7 +1639,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "db3bce00bb1a44d3c57796c818c69849f8d3d564c294e8eda29827f4f7b198d0",
+      "sha256": "7f09322ff58a1471d73179f8380b25460e36da61d46d1395c2ffa812321e6e8d",
       "spec_version": "2.94",
       "src": "tools/process.py"
     },
@@ -2752,7 +2752,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "9fc8707602aa0cdbd61509d06ba288c692619ee816b0f13e2eff1bb93c68b744",
+      "sha256": "c45d6b0cf7662dc0af48e7ed878bd387c981d8392399df3530c01e0edd539681",
       "spec_version": "2.94"
     },
     {
@@ -2777,7 +2777,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "1546029d02dddc6778c35485459c7aa3da4a42518f0c7c452e73fa064a82bdca",
+      "sha256": "7b24a41dc3f0a6868605eae5e0d879b25f928276e767341b1f3007e496d758e4",
       "spec_version": "2.94"
     },
     {
@@ -2844,7 +2844,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "e9c9139400ba40d450bcccaeca31a137b6f5bc46bfa7ace34111509f649048e3",
+      "sha256": "e1f0148d410a2ae1ceb0a5c568ec56adfe600e388d1d7e0014637d940339803b",
       "spec_version": "2.94",
       "src": "TOOLING.md"
     },

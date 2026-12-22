@@ -35,8 +35,8 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
    ```
    fha process <file|folder> --dry-run     # preview the rename/keyword/scaffold plan
    fha process <file|folder>
-   fha process "inbox/scans/*" --dry-run   # many at once: show him the one preview,
-   fha process "inbox/scans/*" --yes       # and file them all on his one yes
+   fha process "inbox/scans/*" --dry-run   # many at once: show him the one preview, and on his yes
+                                           # run the command it ends with, exactly as printed
    ```
    This mints the `s-id`, files the asset (documents root: rename to the `{slug}_{s-id}` grammar; photos root: write the `SOURCE: s-id` keyword and **never rename**), and scaffolds the `sources/…` record.
 

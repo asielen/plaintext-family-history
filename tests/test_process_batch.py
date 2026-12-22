@@ -9,6 +9,7 @@ import contextlib
 import io
 import os
 import re
+import shlex
 import signal
 import sqlite3
 import sys
@@ -138,8 +139,15 @@ class OnePreviewOneYes(BatchBase):
             rc, out, err = self.run_cli(*names)
             self.assertEqual(rc, EXIT_ERRORS)
             self.assertIn('3 items to file', out)
-            self.assertIn('--yes', err)
+            self.assertIn('--yes --expect 3', err)
         self.assertEqual(self.tree(), before)
+
+    def test_it_says_what_it_is_doing_before_the_long_look(self):
+        said = []
+        with mock.patch.object(process, 'scan_ids_in_tree', side_effect=lambda _root: said.append(
+                sys.stdout.getvalue()) or set()):
+            self.run_cli(*self.three_letters())
+        self.assertEqual(said, ['Looking at 3 files and comparing them with your archive...\n'])
 
     def test_yes_files_without_asking(self):
         rc, _out, _err = self.run_cli(*self.three_letters(), '--yes')
@@ -181,6 +189,76 @@ class OnePreviewOneYes(BatchBase):
         for flag in (['--type', 'lettr'], ['--people', 'p-aaaaaaaaaa'], ['--date', 'someday']):
             rc, out, err = self.run_cli(*names, *flag)
             self.assertEqual((rc, out, err.count('ERROR')), (EXIT_ERRORS, '', 1))
+
+
+class WhatHeSawIsWhatIsFiled(BatchBase):
+    """His inbox gets new files on a schedule, so the yes to a preview is
+    given with the number of files it showed."""
+
+    def command(self, said):
+        """What the command the output ends with gives to `fha process`."""
+        line = said.strip().splitlines()[-1].strip()
+        self.assertTrue(line.startswith(process.fha_launcher() + ' process '), line)
+        return [word.strip('"') for word in shlex.split(line, posix=os.name != 'nt')[2:]]
+
+    def test_the_preview_ends_with_the_command_that_files_it(self):
+        self.person()
+        self.three_letters()
+        self.file("inbox/scans/Ada's lodge.txt", b'Ada')
+        self.file('inbox/farm.png', _png(1))
+        self.file('inbox/farm-back.png', _png(2))
+        for names, flags, count in (
+                (['inbox/scans/*.txt', "inbox/scans/Ada's lodge.txt"],
+                 ['--type', 'letter', '--date', 'about 1880', '--people', THOMAS, '--physical-location', 'Aunt Ruth'], 4),
+                (['inbox/farm*'], ['--dest', 'Farm visit', '--variants', 'separate'], 2)):
+            _rc, out, _err = self.run_cli(*names, *flags, '--dry-run')
+            self.assertRegex(out, r'process ["\']inbox/\S*\*\S*["\'] ')
+            typed = self.command(out)
+            self.assertEqual(typed, [*names, *flags, '--root', str(self.archive), '--yes', '--expect', str(count)])
+            before = len(self.records())
+            rc, _out, err = self.run_cli(*typed)
+            self.assertEqual((rc, self.asked, len(self.records()) - before), (EXIT_CLEAN, [], count), err)
+
+    def test_a_scan_that_came_in_since_is_not_filed_unseen(self):
+        self.three_letters()
+        self.file('inbox/scans/deed/notes.md', b'---\ntitle: Farm deed\n---\nMine.\n')
+        self.file('inbox/scans/deed/one.txt', b'one')
+        _rc, out, _err = self.run_cli('inbox/scans/*', '--dry-run')
+        for what, change, now in (
+                ('one more', lambda: self.file('inbox/scans/dogwood.txt', b'dogwood'), 5),
+                ('a page in a folder', lambda: self.file('inbox/scans/deed/two.txt', b'two'), 6),
+                ('some gone', lambda: [(self.archive / f'inbox/scans/{name}.txt').unlink()
+                                       for name in ('ash', 'birch', 'cedar')], 3)):
+            with self.subTest(what):
+                change()
+                rc, listed, err = self.run_cli(*self.command(out))
+                self.assertEqual((rc, self.records()), (EXIT_ERRORS, []))
+                self.assertIn(f'nothing was filed. The yes was for 4 files, and now {now} would be filed', err)
+                self.assertIn('to file', listed)
+        rc, _out, _err = self.run_cli(*self.command(err))
+        self.assertEqual((rc, len(self.records())), (EXIT_CLEAN, 2))
+
+    def test_the_number_of_files_is_shown_when_it_is_not_the_number_of_items(self):
+        self.file('inbox/will.pdf', b'%PDF-1 front')
+        self.file('inbox/will-back.pdf', b'%PDF-1 the back')
+        self.file('inbox/ash.txt')
+        _rc, out, _err = self.run_cli('inbox/*', '--dry-run')
+        self.assertIn('2 items to file (3 files):', out)
+        self.assertEqual(self.command(out)[-1], '3')
+
+    def test_a_double_that_came_in_since_does_not_hold_it_up(self):
+        names = self.three_letters()
+        _rc, out, _err = self.run_cli('inbox/scans/*', '--dry-run')
+        self.file('inbox/scans/dogwood.txt', (self.archive / names[0]).read_bytes())
+        rc, _out, _err = self.run_cli(*self.command(out))
+        self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 3))
+
+    def test_a_number_for_one_file_must_be_one(self):
+        self.file('inbox/ash.txt')
+        rc, _out, err = self.run_cli('inbox/ash.txt', '--expect', '2')
+        self.assertEqual((rc, self.records()), (EXIT_ERRORS, []))
+        self.assertIn('you named one', err)
+        self.assertEqual(self.run_cli('inbox/ash.txt', '--expect', '1')[0], EXIT_CLEAN)
 
 
 class WhatIsOneItem(BatchBase):
@@ -392,6 +470,41 @@ class PartWay(BatchBase):
         self.assertTrue((self.archive / 'inbox/IMG_2.png').is_file())
         self.assertFalse((self.archive / 'photos/_from-archive/IMG_2.png').exists())
         self.assertFalse((self.archive / 'inbox/processed/IMG_2.png').exists())
+
+    def test_what_changed_after_the_preview_is_left_and_the_rest_go_in(self):
+        names = self.three_letters()
+        self.file('inbox/scans/elm.txt', b'elm')
+        self.file('inbox/scans/deed/notes.md', b'---\ntitle: Farm deed\n---\nMine.\n')
+        self.file('inbox/scans/deed/one.txt', b'one')
+
+        def answer(_question):
+            (self.archive / names[0]).unlink()
+            self.file(names[1], b'scanned again')
+            self.file('inbox/scans/deed/two.txt', b'two')
+            return 'y'
+        with mock.patch.object(process, '_prompt', answer):
+            rc, out, _err = self.run_cli('inbox/scans/*')
+        self.assertEqual((rc, len(self.records()), len(self.indexed)), (EXIT_WARNINGS, 2, 1), out)
+        self.assertIn('Filed 2 of 5.', out)
+        self.assertNotIn('put back', out)
+        left = out.split('Left alone, because they changed after the preview')[1]
+        for said in ('ash.txt is gone', 'birch.txt has changed', 'two.txt was added'):
+            self.assertIn(said, left)
+        self.assertEqual((self.archive / names[1]).read_bytes(), b'scanned again')
+        self.assertTrue((self.archive / 'inbox/scans/deed/one.txt').is_file())
+
+    def test_a_file_that_goes_while_the_ones_before_it_are_filed(self):
+        names = self.three_letters()
+        real = process.process_document
+
+        def meanwhile(root, config, path, **kwargs):
+            if path.name == 'ash.txt' and not kwargs['dry_run']:
+                (self.archive / names[1]).unlink()
+            return real(root, config, path, **kwargs)
+        with mock.patch.object(process, 'process_document', meanwhile):
+            rc, out, _err = self.run_cli(*names, '--yes')
+        self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 2))
+        self.assertIn('birch.txt is gone', out)
 
     def test_an_error_nobody_planned_for_undoes_its_item_too(self):
         names = self.three_letters()

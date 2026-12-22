@@ -286,6 +286,7 @@ from _lib import (
     format_exiftool_error,
     format_exiftool_tmp_error,
     format_source_type_error,
+    fha_launcher,
     fmt_id_display,
     frontmatter_fence_span,
     grouping_stem,
@@ -326,6 +327,7 @@ from _lib import (
     source_documents_folder,
     source_documents_type_folder,
     select_variation_primary,
+    shell_quote,
     files_entry_is_main,
     files_entry_role,
     is_working_copy,
@@ -7400,6 +7402,8 @@ class _BatchItem:
     files: list[Path] = dataclasses.field(default_factory=list)     # every file it takes, to compare
     others: list[Path] = dataclasses.field(default_factory=list)    # notes that leave with them
     folder: bool = False                                            # a folder with a notes.md
+    seen: dict = dataclasses.field(default_factory=dict)            # `state` when it was looked at
+    copies: dict = dataclasses.field(default_factory=dict)          # its file -> the copy he has of it
     report: dict = dataclasses.field(default_factory=dict)          # filled by the engine that ran
     why: str = ''                                                   # why it was not filed
 
@@ -7415,6 +7419,28 @@ class _BatchItem:
         """Where its files go, but for one that is keyworded where it lies."""
         here = {os.path.normcase(p) for p in self.files}
         return [dest for _name, dest in self.report.get('files', ()) if os.path.normcase(dest) not in here]
+
+    def state(self) -> dict[Path, tuple[int, int] | None]:
+        """The size and time of each file of it, notes and all; None when one is not there."""
+        paths = {*self.files, *self.others}
+        if self.folder:
+            with contextlib.suppress(OSError):
+                paths |= set(self.path.iterdir())
+        state: dict[Path, tuple[int, int] | None] = dict.fromkeys(paths)
+        for path in paths:
+            with contextlib.suppress(OSError):
+                now = path.stat()
+                state[path] = (now.st_size, now.st_mtime_ns)
+        return state
+
+    def changed(self) -> str | None:
+        """What about it is not as it was in the preview, or None."""
+        now = self.state()
+        for path in sorted({*self.seen, *now}):
+            if now.get(path) != self.seen.get(path):
+                return f'{path.name} ' + ('is gone' if now.get(path) is None else
+                                          'has changed' if path in self.seen else 'was added')
+        return None
 
 
 def _filing_many(args: argparse.Namespace) -> bool:
@@ -7542,6 +7568,8 @@ def _batch_items(
     # What lies in his library goes first: of a photo there and a copy of it in
     # the inbox, the copy is the one left out.
     inbox = resolve_path('inbox', fha_config, archive_root)
+    for item in items.values():
+        item.seen = item.state()
     return sorted(items.values(), key=lambda i: _is_under(i.path, inbox)), skipped
 
 
@@ -7600,33 +7628,34 @@ def _left_half_done(item: _BatchItem) -> bool:
     return any(p.exists() for p in left)
 
 
-def _the_same_as(item: _BatchItem, held: HeldFiles, going: dict[Path, str],
-                 archive_root: Path) -> tuple[str | None, list[str]]:
-    """(why this item is a double, or None; notes on what in it is held already).
-
-    An item is a double only when every file of it is: a capture folder that
-    brings one new page beside a scan he has is still filed, with a note.
-    """
-    found: list[tuple[Path, str]] = []
+def _look_for_copies(item: _BatchItem, held: HeldFiles) -> list[str]:
+    """Fill `item.copies` with the copy he has of each of its files; returns
+    what to say of a file that came in once before but is not held now."""
     notes: list[str] = []
     for path in item.files:
         try:
             size = path.stat().st_size
         except OSError:
             continue
-        copy = held.find(path, size) if size else None
-        if copy is not None:
-            exact = path.suffix.lower() == '.pdf' or same_file_bytes(path, copy)
-            where = (f'{going[copy]}, which is in this batch too' if copy in going
-                     else f'{_rel(copy, archive_root)}, which you already have')
-            found.append((path, f'the same {"file" if exact else "picture"} as {where}'))
+        if size and (copy := held.find(path, size)) is not None:
+            item.copies[path] = copy
         elif size and ((earlier := held.came_before(path, size)) is not None or path in held.edited):
             notes.append(f'{item.shown}: {held.before_words(path, earlier)}')
-    if found and len(found) == len(item.files):
-        same = (f'it is {found[0][1]}' if len(found) == 1 else
-                '; '.join(f'{path.name} is {what}' for path, what in found))
-        return f'{same}. To file it all the same, name it on its own: `fha process "{item.shown}"`', []
-    return None, notes + [f'{item.shown}: {path.name} is {same}.' for path, same in found]
+    return notes
+
+
+def _same_as_words(path: Path, copy: Path, going: dict[Path, str], archive_root: Path) -> str:
+    exact = path.suffix.lower() == '.pdf' or same_file_bytes(path, copy)
+    where = (f'{going[copy]}, which is in this batch too' if copy in going
+             else f'{_rel(copy, archive_root)}, which you already have')
+    return f'the same {"file" if exact else "picture"} as {where}'
+
+
+def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, archive_root: Path) -> str:
+    """Why an item he has already is left out, and what he can do."""
+    said = {path: _same_as_words(path, copy, going, archive_root) for path, copy in item.copies.items()}
+    why = '; '.join(f'{path.name if len(said) > 1 else "it"} is {words}' for path, words in said.items())
+    return f'{why}. To file it all the same, name it on its own: `fha process "{item.shown}"`'
 
 
 def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
@@ -7716,9 +7745,13 @@ def process_batch(args: argparse.Namespace) -> int:
         return EXIT_ERRORS
 
     try:
-        _RUN = _BatchRun(archive_root, fha_config, people)
         try:
-            answer, ready, skipped, told = _preview_and_ask(args, archive_root, fha_config, source_type)
+            items, skipped = _batch_items(args, archive_root, fha_config, source_type)
+            if files := sum(len(item.files) for item in items):
+                print(f'Looking at {files} {"file" if files == 1 else "files"} and comparing '
+                      f'{"it" if files == 1 else "them"} with your archive...', flush=True)
+            _RUN = _BatchRun(archive_root, fha_config, people)
+            answer, ready, told = _preview_and_ask(args, items, skipped, archive_root, fha_config)
         except KeyboardInterrupt:
             print('\nStopped. Nothing was filed.')
             return EXIT_WARNINGS
@@ -7727,18 +7760,41 @@ def process_batch(args: argparse.Namespace) -> int:
         _RUN = None
 
 
+def _files_in(items: list[_BatchItem]) -> int:
+    """How many files these are: the number `--expect` is held to. Notes with
+    no file of their own count as one."""
+    return sum(max(1, len(item.files)) for item in items)
+
+
+def _command_to_file(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
+    """The command that files what the preview showed, to paste or to run for
+    him. `--expect` holds it to that: his inbox may have new files by then."""
+    words = [*args.file]
+    for flag, value in (('--type', args.source_type), ('--date', args.source_date), ('--people', args.people),
+                        ('--physical-location', args.physical_location), ('--dest', args.dest),
+                        ('--variants', args.variants), ('--root', args.root)):
+        if value is not None:
+            words += [flag, value]
+    typed = [shell_quote(word) for word in words]
+    # A pattern is for fha to work out, whichever shell this is pasted into.
+    typed = [f'"{word}"' if set(word) & set('*?') and word[0] not in '"\'' else word for word in typed]
+    return ' '.join([fha_launcher(), 'process', *typed, '--yes', '--expect', str(_files_in(ready))])
+
+
 def _preview_and_ask(
-    args: argparse.Namespace, archive_root: Path, fha_config: dict, source_type: str | None,
-) -> tuple[int | None, list[_BatchItem], list[tuple[str, str]], set[str]]:
+    args: argparse.Namespace, items: list[_BatchItem], skipped: list[tuple[str, str]],
+    archive_root: Path, fha_config: dict,
+) -> tuple[int | None, list[_BatchItem], set[str]]:
     """Show what the batch would do and get the one yes.
 
     Returns (exit code to stop with, or None to go on and file; the items that
-    can be filed; what is left out and why; the warnings already shown).
+    can be filed; the warnings already shown). `skipped` gains what is left
+    out, and why.
     """
     told: set[str] = set()
     photos = resolve_path(_PHOTO_DIR, fha_config, archive_root)
-    items, skipped = _batch_items(args, archive_root, fha_config, source_type)
     ready: list[_BatchItem] = []
+    doubles: list[_BatchItem] = []
     notes: list[str] = []
     held = HeldFiles(archive_root, fha_config, resolve_path('inbox', fha_config, archive_root),
                      inbox=False, every_kind=True)
@@ -7748,10 +7804,12 @@ def _preview_and_ask(
         going: dict[Path, str] = {}         # a file being filed -> the item it is in
         claimed: dict[str, _BatchItem] = {}     # a place a file goes to -> the item that takes it
         for item in items:
-            double, said = _the_same_as(item, held, going, archive_root)
+            said = _look_for_copies(item, held)
             held.turn_over(item.files)
-            if double is not None:
-                skipped.append((item.name, double))
+            # A double only when he has every file of it: a folder that brings
+            # one new page beside a scan he has is still filed.
+            if item.files and len(item.copies) == len(item.files):
+                doubles.append(item)
                 continue
             rc = _run_batch_item(args, item, dry_run=True, told=told)
             if rc == EXIT_CLEAN and _RUN.no_exiftool and any(
@@ -7771,15 +7829,19 @@ def _preview_and_ask(
             claimed.update(dict.fromkeys(places, item))
             going.update(dict.fromkeys(item.files, item.shown))
             held.taken += [(p.stat().st_size, p) for p in item.files]
-            notes += said
+            notes += said + [f'{item.shown}: {path.name} is {_same_as_words(path, copy, going, archive_root)}.'
+                             for path, copy in item.copies.items()]
             ready.append(item)
+        skipped += [(item.name, _why_a_double(item, going, fha_config, archive_root)) for item in doubles]
         if ready:
             notes += held.notes
     finally:
         held.close()
 
     if ready:
-        print(f'{len(ready)} {"item" if len(ready) == 1 else "items"} to file:')
+        count = _files_in(ready)
+        print(f'\n{len(ready)} {"item" if len(ready) == 1 else "items"} to file'
+              + (f' ({count} files):' if count != len(ready) else ':'))
         for number, item in enumerate(ready, 1):
             _show_item(number, item, archive_root)
         if _RUN.people:
@@ -7802,9 +7864,14 @@ def _preview_and_ask(
         print('\nNothing here can be filed.')
         stop = EXIT_ERRORS
     elif args.dry_run:
-        print('\nThis was a preview: nothing was written. Run it again without --dry-run to file '
-              f'{"it" if len(ready) == 1 else "them"}.')
+        print(f'\nThis was a preview: nothing was written. To file {"it" if len(ready) == 1 else "them"}, run:\n'
+              f'  {_command_to_file(args, ready)}')
         stop = EXIT_WARNINGS if skipped else EXIT_CLEAN
+    elif args.expect is not None and args.expect != count:
+        print(f'\nERROR: nothing was filed. The yes was for {args.expect} {"file" if args.expect == 1 else "files"}, '
+              f'and now {count} would be filed: something came in or went away since the preview. Look at the '
+              f'list above, and if it is right, run:\n  {_command_to_file(args, ready)}', file=sys.stderr)
+        stop = EXIT_ERRORS
     elif not args.yes:
         answer = None
         if _stdin_is_interactive():
@@ -7812,13 +7879,22 @@ def _preview_and_ask(
                 answer = _prompt(f'\nFile {"this item" if len(ready) == 1 else f"these {len(ready)} items"}? '
                                  '[y/N] ').strip().lower()
         if answer is None:
-            print('\nERROR: there is no one here to answer, so nothing was filed. Run it again with --yes '
-                  'to file what is listed above.', file=sys.stderr)
+            print('\nERROR: there is no one here to answer, so nothing was filed. To file what is listed '
+                  f'above, run:\n  {_command_to_file(args, ready)}', file=sys.stderr)
             stop = EXIT_ERRORS
         elif answer not in ('y', 'yes'):
             print('Nothing was filed.')
             stop = EXIT_CLEAN
-    return stop, ready, skipped, told
+    return stop, ready, told
+
+
+def _remember_keywords(paths: list[Path]) -> None:
+    """Read these files' keywords by one exiftool run, for `_RUN` to hand out."""
+    try:
+        for path, values in (_read_many_keywords(paths) if paths else {}).items():
+            _RUN.remember(path, values)
+    except ExiftoolUnavailableError as e:
+        _RUN.no_exiftool = str(e)
 
 
 def _read_ahead(items: list[_BatchItem], held: HeldFiles) -> None:
@@ -7828,13 +7904,9 @@ def _read_ahead(items: list[_BatchItem], held: HeldFiles) -> None:
     keyworded = [p for p in files if _is_photo_ext(p) or _document_takes_keyword(p)]
     pictures = [p for p in files if p.suffix.lower() in PHOTO_EXTENSIONS]
     with concurrent.futures.ThreadPoolExecutor(max_workers=_BATCH_READERS) as readers:
-        reading = readers.submit(_read_many_keywords, keyworded) if keyworded else None
+        reading = readers.submit(_remember_keywords, keyworded)
         held.fingerprints.update(zip(pictures, readers.map(picture_fingerprint, pictures)))
-        try:
-            for path, values in (reading.result() if reading else {}).items():
-                _RUN.remember(path, values)
-        except ExiftoolUnavailableError as e:
-            _RUN.no_exiftool = str(e)
+        reading.result()
 
 
 def _same_name_in_batch(item: _BatchItem, first: _BatchItem, place: Path,
@@ -7856,6 +7928,7 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
     were filed and which were not."""
     filed: list[_BatchItem] = []
     failed: list[tuple[str, str]] = []
+    altered: list[tuple[str, str]] = []
     worst, reached, unsafe = EXIT_CLEAN, 0, False
     print()
     with _finish_the_item_first() as stopping:
@@ -7863,6 +7936,10 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
             if stopping() or unsafe:
                 break
             reached = number
+            if (what := item.changed()) is not None:
+                altered.append((item.name, what))
+                print(f'{number:>3} of {len(ready)}  {item.name} was left alone: {what}')
+                continue
             rc = _run_batch_item(args, item, dry_run=False, told=told)
             if rc == EXIT_CLEAN:
                 filed.append(item)
@@ -7888,6 +7965,9 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
         if failed:
             print('\nFailed, and left where they were:')
             _list_with_reasons(failed)
+    if altered:
+        print('\nLeft alone, because they changed after the preview. Run the command again to look at them:')
+        _list_with_reasons(altered)
     if waiting:
         print('\nNot reached, and left where they were:')
         for item in waiting:
@@ -7896,7 +7976,7 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
         print('\nLeft out, for the reasons in the preview:')
         for name, _why in skipped:
             print(f'  {name}')
-    return worst or (EXIT_WARNINGS if waiting or skipped else EXIT_CLEAN)
+    return worst or (EXIT_WARNINGS if altered or waiting or skipped else EXIT_CLEAN)
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
@@ -8260,6 +8340,9 @@ def _cmd_process(args: argparse.Namespace) -> int:
     calls `run_process` and does its own reindex."""
     if _filing_many(args):
         return process_batch(args)          # it updates the index itself, once
+    if getattr(args, 'expect', None) not in (None, 1):
+        print(f'ERROR: --expect says {args.expect} files, and you named one. Nothing was changed.', file=sys.stderr)
+        return EXIT_ERRORS
     rc = _run_process(args)
     if getattr(args, 'dry_run', False) or rc not in (EXIT_CLEAN, EXIT_WARNINGS):
         return rc
@@ -8318,6 +8401,10 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--yes', action='store_true',
                    help='With several files: file them without asking, after the preview. '
                         'One file is never asked about')
+    p.add_argument('--expect', metavar='N', type=int,
+                   help='With several files: file them only if N files are there to file, as in the '
+                        'preview you looked at. If one has come in or gone since, nothing is filed. '
+                        'The preview of --dry-run ends with the command that has the right number in it')
     p.add_argument('--dry-run', action='store_true', help='Preview without writing')
 
 

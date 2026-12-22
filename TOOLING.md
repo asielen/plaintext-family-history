@@ -1032,7 +1032,7 @@ Non-UTF-8 files are skipped with one warning naming them and how to re-save. Nev
 ```
 fha process <file|folder> [--type TYPE --title "…" --slug …] [--variants one|separate]
             [--dest SUBPATH] [--people P-ID,…] [--physical-location HOLDER] [--dry-run]
-fha process <file|bundle|pattern> … [--yes] [--dry-run] [the options above but --title, --slug]
+fha process <file|bundle|pattern> … [--yes] [--expect N] [--dry-run] [the options above but --title, --slug]
 fha process <s-id | one of its files> --more FILE ROLE[:copy] [--type TYPE] [--dry-run]
 fha process refile <S-id> [--file NAME] --to photos|documents [--type TYPE] [--dest SUBPATH] [--yes] [--dry-run]
 ```
@@ -1181,18 +1181,18 @@ Runs the triage scorer (§15b), lists ranked candidates with signals, processes 
 Two or more names, or one name with `*` or `?` in it. One name is filed as above, with no preview and no question. The names come before the options (argparse).
 
 1. **Names to items.** A pattern is looked for where a name is (as typed, under its root, under the archive), leaving out hidden and system files, `_TEMPLATE` files and `inbox/processed/`. A notes file stands for its asset, a document's `-back` goes with its front, a file in a bundle folder stands for the bundle, and a name given twice counts once. A folder with no `notes.md` is left out, with the pattern that names its files.
-2. **Read once** (`_BatchRun`): the keywords in every file by one exiftool run, picture fingerprints beside it (three readers at most), the archive's IDs by one scan. A file whose size or time changed since is read again by itself.
+2. **Read once** (`_BatchRun`), after a line saying how many files are being compared, because this can take half a minute: the keywords in every file by one exiftool run, picture fingerprints beside it (three readers at most), the archive's IDs by one scan. A file whose size or time changed since is read again by itself.
 3. **Doubles** (`_lib.HeldFiles`, the check `fha capture --ingest` uses, with the inbox left out): an item whose every file is held already, in the archive or earlier in the batch, is left out and says where the other copy is. A bundle with one held page is filed, with a note. What already lies in a root goes before what waits in the inbox. It is never a copy of itself, whether the root is a link or a mapped drive, nor of a file whose turn is still to come: of two copies in the library, the first is filed.
 4. **Preview:** each item's dry run, so the reasons are the ones a single file gets. It lists what each item becomes and where each file goes, then what is left where it is and why, then notes. Two items that would take one place: the second is left out, with the `--dest` command. Variations of one photo are left out unless `--variants` says which.
-5. **One yes:** `File these N items? [y/N]`. `--yes` files without asking. With no one to answer, the preview is shown and nothing is filed (exit 2). `--dry-run` stops after the preview.
-6. **File**, strictly one after another, each by the code a single file goes through, under the id its preview showed.
+5. **One yes:** `File these N items? [y/N]`. `--yes` files without asking. With no one to answer, the preview is shown and nothing is filed (exit 2). `--dry-run` stops after the preview. Both end with the command that files what was shown: the names and options as typed, then `--yes --expect N`. N is the number of files to file: the pages of a bundle and a back count, notes with no file count as one. The folder is looked at again when that command runs, and the inbox may have gained a file by then, so any other number files nothing, shows the preview as it is now, and ends with the new command (exit 2).
+6. **File**, strictly one after another, each by the code a single file goes through, under the id its preview showed. Just before its turn an item is compared with what the preview saw (size and time of every file, notes too). When one is gone, has changed or was added, the item is left alone and named, and the rest go on.
 7. **One index update**, then the closing report: how many were filed, which failed and why, which were not reached, which were left out.
 
 `--type`, `--date`, `--people`, `--dest`, `--physical-location` and `--variants` apply to every item; an item one does not fit is left out with the reason (`--variants` is passed over for documents). `--title`, `--slug` and `--more` are refused. No item asks who keeps the original.
 
 **When something goes wrong.** An item that fails is undone and stays where it was, and the rest go on. The run stops early only when an item could not be put back, and names it. Ctrl+C finishes the item in hand, then stops; at the preview or the question it files nothing. What was filed stays filed and is in the index.
 
-Exit: 0 all filed, or he said no; 1 something was left out or not reached; 2 or 3 an item failed, or nothing could be filed.
+Exit: 0 all filed, or he said no; 1 something was left out, had changed or was not reached; 2 or 3 an item failed, or nothing could be filed.
 
 ### `--more FILE ROLE[:copy]`
 

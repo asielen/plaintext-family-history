@@ -1358,6 +1358,7 @@ reviewing them come after, through the process-source and review-claims skills.
 | `--physical-location` `HOLDER` | Who keeps the paper original of a scanned document, e.g. "Aunt Ruth". It is recorded on the source with the current month as the date. Without it you are asked when filing a scan (press Enter to skip) |
 | `--variants` `{one,separate}` | When the photo has variations beside it (a back, a second print, a crop), process them as one source or as separate sources without being asked: the answer to the [one / separate / skip] question, for scripts and agents |
 | `--yes` | With several files: file them without asking, after the preview. One file is never asked about |
+| `--expect` `N` | With several files: file them only if N files are there to file, as in the preview you looked at. If one has come in or gone since, nothing is filed. The preview of --dry-run ends with the command that has the right number in it |
 | `--dry-run` | Preview without writing |
 
 ### `fha process refile`
