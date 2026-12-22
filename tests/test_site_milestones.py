@@ -643,7 +643,7 @@ class DoingRowTests(_Seeded):
         lines = self._page()
         school = [x for x in lines if 'Kansas State' in x or 'school' in x.lower()]
         self.assertEqual(school, ["1862 Graduated from Kansas State University, BA; "
-                                  "master's degree 1865"], lines)
+                                  "master’s degree 1865"], lines)
 
     def test_a_wide_service_summary_does_not_date_the_enlistment(self):
         self._thomas()

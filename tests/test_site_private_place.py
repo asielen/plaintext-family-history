@@ -184,9 +184,9 @@ class SharedSitePagesTests(_Built):
     def test_person_page_summary_names_the_town(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')
         self.assertNotIn(PRIVATE, page)
-        self.assertTown(page, '1 June 1866</time> - ')          # married at the house (by id)
-        self.assertTown(page, '6 May 1901</time> - ')          # died there (whole path written)
-        self.assertTown(self.page(f'persons/{EDITH}.html'), '4 March 1872</time> - ')
+        self.assertTown(page, '1 June 1866</time>, ')           # married at the house (by id)
+        self.assertTown(page, '6 May 1901</time>, ')           # died there (whole path written)
+        self.assertTown(self.page(f'persons/{EDITH}.html'), '4 March 1872</time>, ')
 
     def test_timeline_lines_name_the_town(self) -> None:
         page = self.page(f'persons/{THOMAS}.html')

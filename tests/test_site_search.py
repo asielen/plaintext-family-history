@@ -569,20 +569,33 @@ class OccupationTests(_Base):
         self.claim('c-0000000005', 's-dddddddddd', 'occupation', '1890', [MARGARET, self.LIVING],
                    roles={self.LIVING: 'employer'})
         self.job('c-0000000004', THOMAS, 'farmhand', date=None)
+        # The living woman who told it is in the claim's `roles:` alone, so
+        # the page keeps the claim and leaves its words out.
+        self.job('c-0000000006', THOMAS, 'kept the store, Ruth says')
+        self.conn.execute("INSERT INTO claim_role_people(claim_id, person_id, role) "
+                          "VALUES ('c-0000000006', ?, 'informant')", (self.LIVING,))
+        # And one that also names a private person.
+        self.claim('c-0000000007', 's-eeeeeeeeee', 'occupation', '1885', [THOMAS, self.PRIVATE],
+                   roles={self.PRIVATE: 'employer'})
 
     def test_the_words_are_the_pages_and_nobody_living_or_restricted_gives_any(self):
         self.seed()
-        want = {'Thomas Edward Hartley': ['Bookkeeper, Plains Junction Railroad']}
-        # "farmhand" has no date, so with no Roles panel no page says it.
+        # "farmhand" has no date: his page gives it under Records alone.
+        want = {'Thomas Edward Hartley': ['Bookkeeper, Plains Junction Railroad', 'farmhand']}
         self.assertEqual(self.jobs(), want)
         self.assertEqual(self.jobs(linked=True), want)
+        page = (self.root / 'shared' / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertIn('ookkeeper, Plains Junction Railroad', page)
+        self.assertIn('farmhand', page)
 
     def test_an_occupation_the_owner_left_off_the_page_is_not_searched(self):
         self.seed()
         path = next((self.root / 'people').glob(f'*{THOMAS}.md'))
         path.write_text(path.read_text(encoding='utf-8').replace(
-            'living: false\n', 'living: false\nsite:\n  hide: [timeline]\n'), encoding='utf-8')
+            'living: false\n', 'living: false\nsite:\n  hide: [timeline, records]\n'), encoding='utf-8')
         self.assertEqual(self.jobs(), {})
+        page = (self.root / 'shared' / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertNotIn('ookkeeper', page)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_typing_the_work_finds_the_person_and_says_why(self):

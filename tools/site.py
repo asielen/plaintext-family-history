@@ -35636,6 +35636,10 @@ class _SiteBuilder:
         worked = {r[0] for r in self.conn.execute(
             "SELECT DISTINCT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id "
             "WHERE c.type = 'occupation' AND c.status = 'accepted'")}
+        # The people a claim's `roles:` names and its `persons:` leaves out.
+        only_in_roles: dict[str, list[str]] = {}
+        for cid, other, _role in self._claim_role_people():
+            only_in_roles.setdefault(cid, []).append(other)
         people = []
         for pid in sorted(self.person_pages):
             row = self.person_meta[pid]
@@ -35652,7 +35656,7 @@ class _SiteBuilder:
             spouses = married(pid, set(tokens.split()))
             if spouses:
                 entry['m'] = spouses
-            jobs = self._search_occupations(pid, row) if pid in worked else []
+            jobs = self._search_occupations(pid, row, only_in_roles) if pid in worked else []
             if jobs:
                 entry['o'] = jobs
             # What the People index and the pickers show beside the name:
@@ -35752,37 +35756,44 @@ class _SiteBuilder:
         self._index_entries = out
         return out
 
-    def _search_occupations(self, pid: str, row) -> list[dict]:
+    def _search_occupations(self, pid: str, row, only_in_roles: dict[str, list[str]]) -> list[dict]:
         """The work a person can be found by, so "bookkeeper" finds Thomas
         Hartley: one `{'t': its search words, 'label': the words his page
         gives}` per occupation, in date order.
 
         Read through the roles panel's own filters (`_person_role_claims`),
-        and only while his page says it: in the Roles panel when that is on,
-        or on the timeline, which needs a date. The file must add nothing
-        about anyone it should be careful of, so a living, unknown or
-        restricted person, a restricted claim or source, and a claim that
-        also names someone held back give nothing. The preview's own pages
-        hold nothing back, so the shared export reader is asked in every
-        build (`_shared_export_privacy`)."""
+        and only while his page gives it: among a record's facts under
+        Records, in the Roles panel when that is on, or on the timeline,
+        which needs a date. The file must add nothing about anyone it should
+        be careful of, so a living, unknown or restricted person, a
+        restricted claim or source, and a claim that also names someone held
+        back (in its `persons:` or, `only_in_roles`, in its `roles:` alone)
+        give nothing. The preview's own pages hold nothing back, so the
+        shared export reader is asked in every build
+        (`_shared_export_privacy`)."""
         privacy = self._shared_export_privacy()
-        if self._person_is_redacted(row) or person_withheld(self.conn, row, privacy, self.person_meta.get):
+
+        def held_back(person) -> bool:
+            return (person is None or self._person_is_redacted(person)
+                    or person_withheld(self.conn, person, privacy, self.person_meta.get,
+                                       carried=self._living_survivors()))
+        if held_back(row):
             return []
         hidden = self._hidden_sections('person.html', Path(_page_filename(pid)))
-        panel = 'roles' not in hidden and 'roles' in self._person_page_sections(pid)
+        listed = 'records' not in hidden or ('roles' not in hidden and 'roles' in self._person_page_sections(pid))
         timeline = 'timeline' not in hidden
         out: list[dict] = []
         seen: set[str] = set()
-        for claim, key in self._person_role_claims(pid):
-            if (claim['type'] != 'occupation' or not (panel or (timeline and claim['date_min']))
+        for claim, _key in self._person_role_claims(pid):
+            if (claim['type'] != 'occupation' or not (listed or (timeline and claim['date_min']))
                     or normalize_id(str(claim['id'])) in privacy.restricted_claims
                     or claim['source_id'] in privacy.restricted_sources
                     or not self.conn.execute(f'SELECT 1 FROM sources s WHERE s.id = ? AND {public_source_sql("s")}',
                                              (claim['source_id'],)).fetchone()):
                 continue
-            named = (self.person_meta.get(r[0]) for r in self.conn.execute(
-                'SELECT person_id FROM claim_persons WHERE claim_id = ?', (claim['id'],)))
-            if any(p is None or self._person_is_redacted(p) for p in named):
+            named = [r[0] for r in self.conn.execute(
+                'SELECT person_id FROM claim_persons WHERE claim_id = ?', (claim['id'],))]
+            if any(held_back(self.person_meta.get(p)) for p in named + only_in_roles.get(claim['id'], [])):
                 continue
             words = _role_detail_words(str(claim['value'] or ''), claim['type'], self._person_name_forms(pid))
             label = self._value_words(words).strip()
