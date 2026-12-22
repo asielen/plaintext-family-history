@@ -293,8 +293,14 @@ class StylesheetTests(unittest.TestCase):
         self.assertRegex(CSS, r'\.map-label\s*\{[^}]*font-size:\s*calc\([^)]*var\(--map-px')
         self.assertIn("'--map-px'", (VENDOR / 'fha-map.js').read_text(encoding='utf-8'))
 
-    def test_the_print_button_reads_as_a_quiet_word(self):
-        self.assertRegex(CSS, r'\.print-button\s*\{[^}]*border:\s*0;\s*background:\s*none')
+    def test_the_print_button_is_the_button_the_family_sheet_has(self):
+        # One control for one job: a person page's "Print this page" and a
+        # family sheet's "Print this sheet" are the same bordered button.
+        templates = ROOT / 'tools' / 'templates'
+        button = '<button type="button" class="ctl" data-fha-print>{{ icon(\'print\') }}Print this '
+        for page in ('person.html', 'family.html'):
+            self.assertIn(button, (templates / page).read_text(encoding='utf-8'), page)
+        self.assertNotIn('.print-button', CSS)
 
     def test_a_key_fact_icon_sits_on_the_first_line(self):
         self.assertRegex(CSS, r'\.summary dt \.icon\s*\{\s*align-self:\s*flex-start')

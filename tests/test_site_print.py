@@ -170,9 +170,9 @@ class PrintSiteTests(unittest.TestCase):
         for page in self._person_pages():
             html = page.read_text(encoding='utf-8')
             self.assertIn('<noscript><style>.print-page { display: none; }</style></noscript>', html)
-            self.assertRegex(html, r'<p class="print-page"><button type="button" class="print-button" '
-                                   r'data-fha-print><span class="print-button-label"><svg class="icon icon-print"[^>]*>.*?</svg>'
-                                   r'Print this page</span></button></p>')
+            self.assertRegex(html, r'<p class="print-page"><button type="button" class="ctl" '
+                                   r'data-fha-print><svg class="icon icon-print"[^>]*>.*?</svg>'
+                                   r'Print this page</button></p>')
         self.assertIn('.print-page', _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8'))))
         js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
         self.assertIn('data-fha-print', js)

@@ -3280,16 +3280,6 @@ a.ctl:hover { border-color: var(--ink); }
    opened on screen, so it is left off paper. */
 
 .print-only, .print-only-inline { display: none; }
-/* "Print this page" on a person page: a plain underlined word with a
-   printer before it, like every other control. */
-.print-button { display: inline-block; min-height: 24px; padding: 0; border: 0; background: none;
-                font: inherit; font-size: var(--text-sm); color: var(--ink-soft); cursor: pointer; }
-.print-button-label { display: inline-flex; align-items: center; gap: var(--space-2);
-                      text-decoration: underline; text-decoration-color: var(--rule-strong);
-                      text-underline-offset: 3px; }
-.print-button:hover { color: var(--ink); }
-.print-button:hover .print-button-label { text-decoration-color: var(--ink); }
-.print-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* The wall calendar page (calendar.html): the same grid markup as the private
    printed calendar, in the site's colours. */
 .wall-calendar { max-width: none; }
