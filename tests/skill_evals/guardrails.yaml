@@ -178,3 +178,19 @@
   rule: summarize-recording quotes the speaker word for word and writes nothing without a yes
   phrase: "Quotes are quoted exactly as the transcript gives them"
   files: [.claude/skills/summarize-recording/SKILL.md]
+- id: NP-01
+  rule: normalize-places never changes what a record says about a place, a misspelling included
+  phrase: "`place_text` is what the record says and is never changed"
+  files: [.claude/skills/normalize-places/SKILL.md]
+- id: NP-02
+  rule: normalize-places never adds an alternate name that fits two registered places
+  phrase: "Never add a name that fits two registered places."
+  files: [.claude/skills/normalize-places/SKILL.md]
+- id: NP-03
+  rule: normalize-places writes nothing without his yes, and previews each write
+  phrase: "Nothing is written without his yes"
+  files: [.claude/skills/normalize-places/SKILL.md]
+- id: NP-04
+  rule: normalize-places passes the whole alternate-name or history list again, since the command replaces it
+  phrase: "`--aka` and `--history` replace the whole list."
+  files: [.claude/skills/normalize-places/SKILL.md]
