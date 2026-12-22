@@ -428,6 +428,112 @@ class FootnoteOpensItsRecordTests(unittest.TestCase):
             c.close()
 
 
+class FootnoteInALongListTests(pr._Records):
+    """A person with 130 records: a source number shows its own record beside
+    the list whichever page the row is on, however often it is chosen."""
+
+    CHOSEN = "((document.querySelector('ul.rrows-person > li.is-chosen') || {}).id || '')"
+    SHOWN = "!document.querySelector('[data-records] .says').hidden"
+    TITLE = "document.querySelector('[data-records] .says .says-title').textContent"
+
+    def _long(self):
+        self.seed()
+        for i in range(130):
+            sid = f's-m{i:09d}'
+            self.source(sid, f'Fairview Herald notice {i}', source_type='newspaper', date=str(1700 + i))
+            self.dated(f'c-m{i:09d}', sid, 'residence', str(1700 + i), f'{1700 + i}-01-01', f'{1700 + i}-12-31')
+        self.build()
+        return self.out / 'persons' / f'{pr.THOMAS}.html'
+
+    def _strip(self, page, n):
+        """The same page with record `n` saying nothing about the person."""
+        text = page.read_text(encoding='utf-8')
+        at = text.index(f'id="fn-{n}"')
+        start = text.index('<template class="rrow-says">', at)
+        end = text.index('</template>', start) + len('</template>')
+        self.assertNotIn('id="fn-', text[at + 4:start], 'the facts are of another record')
+        page.write_text(text[:start] + text[end:], encoding='utf-8')
+
+    def _open(self, c, uri):
+        c.open('about:blank')
+        c.open(uri)
+        c.wait_for("!!document.querySelector('[data-drawn] ul.rrows-person')", 20, 'the list')
+
+    def _number(self, c, n):
+        """Choose footnote `n` the way a reader does (a click, or Enter)."""
+        c.value("(function () { var a = document.querySelector('a[href=\"#fn-%d\"]');"
+                " if (!a) { a = document.createElement('a'); a.href = '#fn-%d'; a.textContent = '%d';"
+                " document.querySelector('main').prepend(a); } a.focus(); a.click(); })()" % (n, n, n))
+
+    def _shows(self, c, n):
+        c.wait_for(f"{self.CHOSEN} === 'fn-{n}' && {self.SHOWN}", 10, f'record {n} beside the list')
+        self.assertEqual(c.value(self.TITLE), c.value(
+            f"document.querySelector('#fn-{n} .rrow-main > a').textContent"))
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_each_number_shows_its_own_record(self):
+        from _cdp import Cdp
+        page = self._long()
+        self._strip(page, 60)
+        self._strip(page, 61)
+        c = Cdp(idx.CHROME, 1440, 900, shared=True)
+        try:
+            self._open(c, page.as_uri())
+            first = c.value(self.CHOSEN)
+            on_first = c.value("Array.from(document.querySelectorAll('ul.rrows-person > li.has-says')).map(l => l.id)")
+            # A row on a later page: the list turns, then its record shows.
+            self.assertIsNone(c.value("document.getElementById('fn-104')"))
+            self._number(c, 104)
+            self._shows(c, 104)
+            # The same number again, after closing and after another row.
+            c.value("document.querySelector('[data-says-close]').click()")
+            self.assertFalse(c.value(self.SHOWN))
+            self._number(c, 104)
+            self._shows(c, 104)
+            self._number(c, 104)
+            self._shows(c, 104)
+            c.value("document.querySelector('ul.rrows-person > li.has-says:not(.is-chosen) .rrow-says-btn').click()")
+            self.assertNotEqual(c.value(self.CHOSEN), 'fn-104')
+            self._number(c, 104)
+            self._shows(c, 104)
+            # A record that says nothing about him: nobody else's words stay.
+            self._number(c, 60)
+            c.wait_for("!!document.getElementById('fn-60')", 10, 'the page of record 60')
+            c.wait_for(f"!({self.SHOWN})", 10, 'the panel put away')
+            self.assertEqual(c.value(self.CHOSEN), '')
+
+            # Back, between two rows of the page shown.
+            self._open(c, page.as_uri())
+            a, b = [int(i[3:]) for i in on_first if i != first][:2]
+            self._number(c, a)
+            self._shows(c, a)
+            self._number(c, b)
+            self._shows(c, b)
+            c.value('history.back()')
+            self._shows(c, a)
+
+            # Straight to an address, on the first page, on a later one, and
+            # to a record with nothing to show.
+            self._open(c, page.as_uri() + f'#fn-{b}')
+            self._shows(c, b)
+            self._open(c, page.as_uri() + '#fn-104')
+            self._shows(c, 104)
+            self._open(c, page.as_uri() + '#fn-61')
+            c.wait_for("!!document.getElementById('fn-61')", 10, 'the page of record 61')
+            self.assertFalse(c.value(self.SHOWN))
+
+            # The keyboard: Enter on the number.
+            self._open(c, page.as_uri())
+            c.value("(function () { var a = document.createElement('a'); a.href = '#fn-104'; a.textContent = '104';"
+                    " document.querySelector('main').prepend(a); a.focus(); })()")
+            for kind in ('keyDown', 'keyUp'):
+                c.send('Input.dispatchKeyEvent', type=kind, key='Enter', code='Enter',
+                       windowsVirtualKeyCode=13, **({'text': '\r'} if kind == 'keyDown' else {}))
+            self._shows(c, 104)
+        finally:
+            c.close()
+
+
 class AvatarFocusTests(lists._Lists):
     """A list row's round face shows the tagged face of a wide portrait."""
 

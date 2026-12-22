@@ -2186,7 +2186,7 @@
     {
       "path": ".fha/tools/templates/born.html",
       "category": "operating",
-      "sha256": "29b8c4c08c62835a633306fc868c8489f3893d942ebbc85f906cc464441bf6bc",
+      "sha256": "c0fdcdd32c7099cdab2443dabc21ca880592c64cab52c00c3018cab9a63f895f",
       "spec_version": "2.90",
       "src": "tools/templates/born.html"
     },
@@ -2494,7 +2494,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "0d67e8fba4d4e2c3312e0cc5f0a7ef92a2eb978a67b452a8b3a5ac228f390103",
+      "sha256": "f0ccd52e9f24b0850631d457b66c94219c60316e8360b3f98a4f8139511ec507",
       "spec_version": "2.90",
       "src": "tools/templates/vendor/fha-index.js"
     },
@@ -2522,7 +2522,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-records.js",
       "category": "operating",
-      "sha256": "a1f06fc96df68a57a57d2df5066f6df8a7b924d80ed9f27d1a750a596c827e4b",
+      "sha256": "e44014c8f311af640cb32c80391f6a632fa5cdb5d5e413982531f7951d900195",
       "spec_version": "2.90",
       "src": "tools/templates/vendor/fha-records.js"
     },

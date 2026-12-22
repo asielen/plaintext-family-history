@@ -214,7 +214,7 @@ class ReadsAsOneSiteTests(unittest.TestCase):
                                r'&amp; Margaret A\. Cole, family group\. Last updated')
 
     def test_the_link_after_a_list_stands_clear_of_its_last_row(self):
-        for name, words in (('born/1850.html', 'Everyone, by family name'),
+        for name, words in (('born/1850.html', 'People by when they were born'),
                             ('people-by-time.html', 'Everyone, by family name'),
                             ('surnames/hartley.html', 'All family names'),
                             ('tags/freemason.html', 'Everyone on this site'),
