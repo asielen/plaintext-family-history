@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
 import _lib
-from _lib import (FileScanCache, LinkWriter, mint_ids, scan_ids_in_tree,
+from _lib import (FileScanCache, LinkWriter, locate_claim_records, mint_ids, scan_ids_in_tree,
                   scan_person_merge_survivors, source_alias_ids)
 
 # An hour ago: old enough that a scan caches the file (not "racy").
@@ -266,6 +266,95 @@ class MergedRecordScanTests(unittest.TestCase):
             self.assertEqual(warm.survivor_of('s-000000000m'), 's-000000000k')
             self.assertEqual(warm.survivor_of('p-000000000t'), 'p-0000000002')
             self.assertEqual(warm.survivor_of('s-0000000001'), 's-0000000001')
+
+
+class ClaimLookupTests(unittest.TestCase):
+    """Accepting one claim must not open every source in the archive."""
+
+    @staticmethod
+    def _source(root: Path, n: int, *claims: str, old: bool = True) -> Path:
+        body = ''.join(f'- id: {c}\n  value: from {n}\n' for c in claims)
+        return _write(root, f'sources/letter-{n:03d}_s-00000001{n:02d}.md',
+                      f'---\nid: s-00000001{n:02d}\n---\n\n## Claims\n```yaml\n{body}```\n',
+                      old=old)
+
+    @staticmethod
+    def _lookup(root: Path, *ids: str) -> tuple[dict, int]:
+        """What the lookup answers, and how many source files it opened."""
+        opened: set[str] = set()
+        real = Path.read_bytes
+
+        def counting(path):
+            if path.suffix == '.md':
+                opened.add(path.name)
+            return real(path)
+
+        with mock.patch.object(Path, 'read_bytes', counting):
+            found = locate_claim_records(root, list(ids))
+        return {k: (p.name, c['value']) for k, (p, c) in found.items()}, len(opened)
+
+    def _same_as_a_full_read(self, root: Path, *ids: str) -> dict:
+        got, _ = self._lookup(root, *ids)
+        with mock.patch.object(FileScanCache, '_load', lambda self: {}):
+            full, _ = self._lookup(root, *ids)
+        self.assertEqual(got, full)
+        return got
+
+    def test_a_second_claim_opens_only_the_source_that_holds_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _archive(tmp)
+            for n in range(40):
+                self._source(root, n, f'c-00000002{n:02d}')
+            scan_ids_in_tree(root)
+            found, opened = self._lookup(root, 'c-0000000239')
+            self.assertEqual(found, {'c-0000000239': ('letter-039_s-0000000139.md', 'from 39')})
+            self.assertEqual(opened, 1)
+
+    def test_a_claim_in_a_file_that_kept_its_size_and_time_is_not_called_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _archive(tmp)
+            paths = [self._source(root, n, f'c-00000002{n:02d}') for n in range(5)]
+            scan_ids_in_tree(root)
+            before = paths[3].stat()
+            paths[3].write_bytes(paths[3].read_bytes().replace(b'c-0000000203', b'c-0000000299'))
+            os.utime(paths[3], ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual(self._lookup(root, 'c-0000000299')[0],
+                             {'c-0000000299': (paths[3].name, 'from 3')})
+
+    def test_the_lookup_fills_the_cache_itself_and_keeps_the_other_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _archive(tmp)
+            scan_ids_in_tree(root)
+            for n in range(40):
+                self._source(root, n, f'c-00000002{n:02d}')
+            self.assertGreaterEqual(self._lookup(root, 'c-0000000239')[1], 40)
+            self.assertEqual(self._lookup(root, 'c-0000000238')[1], 1)
+            files = json.loads((root / '.cache' / 'id_scan.json').read_text(encoding='utf-8'))['files']
+            self.assertIn('people/hartley__thomas_p-0000000002.md', files)
+            self.assertEqual(scan_ids_in_tree(root), _full_read(root))
+
+    def test_the_answer_is_a_full_reads_after_every_kind_of_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _archive(tmp)
+            for n in range(30):
+                self._source(root, n, f'c-00000002{n:02d}')
+            scan_ids_in_tree(root)
+            wanted = 'c-0000000205'
+            # Hand-moved to a later source, seconds ago.
+            self._source(root, 5, 'c-0000000299')
+            self._source(root, 20, 'c-0000000220', wanted, old=False)
+            self.assertEqual(self._same_as_a_full_read(root, wanted)[wanted][1], 'from 20')
+            # Written in two sources: the first in path order answers.
+            self._source(root, 2, wanted, old=False)
+            self.assertEqual(self._same_as_a_full_read(root, wanted)[wanted][1], 'from 2')
+            # Only named in a note, or gone, or not a standard id.
+            (root / 'sources' / 'letter-002_s-0000000102.md').write_text(
+                f'---\nid: s-0000000102\n---\n\n## Notes\n{wanted}\n', encoding='utf-8')
+            self.assertEqual(self._same_as_a_full_read(root, wanted)[wanted][1], 'from 20')
+            (root / 'sources' / 'letter-020_s-0000000120.md').unlink()
+            self.assertEqual(self._same_as_a_full_read(root, wanted), {})
+            self._source(root, 3, 'c-draft', old=False)
+            self.assertEqual(self._same_as_a_full_read(root, 'c-draft')['c-draft'][1], 'from 3')
 
 
 if __name__ == '__main__':

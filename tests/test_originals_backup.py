@@ -56,7 +56,8 @@ class FakeExiftool:
         path = Path(cmd[-1])
         if '-j' in cmd:
             self.reads.append(path)
-            return SimpleNamespace(returncode=0, stdout=json.dumps([{}]), stderr='')
+            rows = json.dumps([{}])         # bytes unless text was asked for, as from a real run
+            return SimpleNamespace(returncode=0, stdout=rows if kwargs.get('text') else rows.encode(), stderr='')
         self.writes.append(path)
         if path.name in self.fail_paths:
             return SimpleNamespace(returncode=1, stdout='', stderr='exiftool: write failed')

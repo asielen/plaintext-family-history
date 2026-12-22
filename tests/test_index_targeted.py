@@ -17,6 +17,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -25,6 +26,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _lib  # noqa: E402
 import index  # noqa: E402
 from _lib import (  # noqa: E402
     EXIT_FAILURE, index_manifest_path, load_fha_yaml, pending_rebuild_path,
@@ -178,6 +180,166 @@ class TargetedIndexTests(unittest.TestCase):
 
     def assert_equivalent(self) -> None:
         assert_matches_full_rebuild(self, self.root, self.config)
+
+    # ── The full rebuild opens each record once ──────────────────────────────
+
+    def test_a_full_rebuild_reads_each_record_once_and_writes_the_same_rows(self) -> None:
+        reads: dict[str, int] = {}
+        real = Path.read_text
+
+        def counting(path, *a, **k):
+            if path.suffix == '.md':
+                rel = _posix_rel(path, self.root)
+                reads[rel] = reads.get(rel, 0) + 1
+            return real(path, *a, **k)
+
+        # A record saved with Windows line ends, and one that is not UTF-8.
+        cody = self.root / CODY_FILE
+        cody.write_bytes(cody.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
+        (self.root / LETTER_FILE).write_bytes(_LETTER.encode('utf-8') + b'\n[[p-2bwevp9s1c]] \xe9\n')
+        with mock.patch.object(Path, 'read_text', counting):
+            index.build_index(self.root, self.config)
+        for rel in (THOMAS_FILE, MARGARET_FILE, CODY_FILE, ROSTER_FILE):
+            self.assertEqual(reads[rel], 1, rel)
+        got = index_table_rows(self.root / '.cache' / 'index.sqlite')
+
+        # The plain way: nothing read ahead, and the citation scan opens every file.
+        real_scan = index._index_citations
+        with mock.patch.object(index, 'read_ahead', iter), \
+                mock.patch.object(index, '_index_citations',
+                                  lambda *a, texts=None, **k: real_scan(*a, **k)):
+            index.build_index(self.root, self.config)
+        self.assertEqual(got, index_table_rows(self.root / '.cache' / 'index.sqlite'))
+
+    def test_reading_ahead_keeps_the_order_and_leaves_problems_to_the_build(self) -> None:
+        paths = [self.root / f'sources/none-{n}.md' for n in range(3)]
+        paths += sorted((self.root / 'people').rglob('*.md')) * 3
+        self.assertGreater(len(paths), _lib._READ_AHEAD_FILES)
+        self.assertEqual(list(_lib.read_ahead(paths)), paths)
+        self.assertEqual(list(_lib.read_ahead([])), [])
+        some = _lib.read_ahead(paths)
+        next(some)
+        some.close()   # a build that stops part way leaves no helper running
+        self.assertFalse([t for t in threading.enumerate() if t.name.startswith('fha-read-ahead')])
+
+    def _helpers_running(self) -> list[threading.Thread]:
+        return [t for t in threading.enumerate() if t.name.startswith('fha-read-ahead')]
+
+    def test_ctrl_c_or_an_error_part_way_stops_the_build_with_no_helper_left(self) -> None:
+        real = index._index_source
+        for stop in (KeyboardInterrupt(), PermissionError('locked'), ValueError('odd')):
+            with self.subTest(type(stop).__name__):
+                index.build_index(self.root, self.config)
+                stamp = index_manifest_path(self.root).read_bytes()
+                calls = []
+
+                def third(*a, **k):
+                    calls.append(1)
+                    if len(calls) == 3:
+                        raise stop
+                    return real(*a, **k)
+
+                with mock.patch.object(index, '_index_source', third), \
+                        self.assertRaises(type(stop)) as caught:
+                    index.build_index(self.root, self.config)
+                self.assertIs(caught.exception, stop)
+                self.assertEqual(len(calls), 3)
+                self.assertEqual(self._helpers_running(), [])
+                self.assertEqual(index_manifest_path(self.root).read_bytes(), stamp)
+
+    def test_a_file_a_helper_cannot_read_fails_in_the_build_itself(self) -> None:
+        # Whatever a helper meets, the file is still handed over in its turn.
+        paths = sorted((self.root / 'people').rglob('*.md'))
+        for problem in (PermissionError('locked'), MemoryError(), ValueError('odd')):
+            with self.subTest(type(problem).__name__), \
+                    mock.patch.object(_lib, 'open', side_effect=problem, create=True):
+                self.assertEqual(list(_lib.read_ahead(paths)), paths)
+
+    def test_reading_ahead_stays_a_few_files_ahead_and_holds_a_piece_at_a_time(self) -> None:
+        big = self.root / 'notes' / 'big.md'
+        big.write_bytes(b'x' * (_lib._READ_AHEAD_CHUNK * 3))
+        sizes: list[int] = []
+        taken = [0]
+        real = open
+
+        class Spy:
+            def __init__(self, *a):
+                self.fh = real(*a)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.fh.close()
+
+            def read(self, n):
+                sizes.append(n)
+                return self.fh.read(n)
+
+        def listed():
+            for _ in range(200):
+                taken[0] += 1
+                yield big
+
+        with mock.patch.object(_lib, 'open', Spy, create=True):
+            for done, _path in enumerate(_lib.read_ahead(listed()), 1):
+                self.assertLessEqual(taken[0] - done, _lib._READ_AHEAD_FILES)
+        self.assertEqual(set(sizes), {_lib._READ_AHEAD_CHUNK})
+
+    def test_a_record_edited_after_it_was_read_ahead_is_indexed_as_it_now_stands(self) -> None:
+        self._edited_during_a_build('before its turn')
+
+    def test_a_record_edited_after_the_build_read_it_counts_as_changed(self) -> None:
+        self._edited_during_a_build('after its turn')
+
+    def _edited_during_a_build(self, when: str) -> None:
+        """Margaret's record is edited while a full build runs. The build may
+        hold the old words or the new, never the old words under the new
+        file's time: `fha index --changed` must end with what the file says."""
+        target = self.root / MARGARET_FILE
+        real = index._index_person
+        seen: list[str] = []
+
+        def edit() -> None:
+            target.write_text(target.read_text(encoding='utf-8')
+                              + '\nSee [[p-de957bcda1]] and quillwort.\n', encoding='utf-8')
+
+        def ahead(paths):
+            # Every file is read ahead before the first one is handed over.
+            return iter(list(real_ahead(list(paths))))
+
+        def person(conn, path, *a, **k):
+            if when == 'before its turn' and not seen:
+                edit()
+            seen.append(path.name)
+            real(conn, path, *a, **k)
+            if when == 'after its turn' and path == target:
+                edit()
+
+        real_ahead = _lib.read_ahead
+        with mock.patch.object(index, 'read_ahead', ahead), \
+                mock.patch.object(index, '_index_person', person):
+            index.build_index(self.root, self.config)
+        if when == 'before its turn':
+            self.assertNotEqual(seen[0], target.name)
+        stale = index.manifest_diff(
+            index.read_path_manifest(index_manifest_path(self.root)),
+            index.record_path_manifest(self.root))
+        self.assertIn(MARGARET_FILE, str(stale))
+        self.update(changed=True)
+        self.assert_equivalent()
+
+    def test_the_text_kept_for_the_citation_scan_has_a_limit(self) -> None:
+        index.build_index(self.root, self.config)
+        want = index_table_rows(self.root / '.cache' / 'index.sqlite')
+        for limit in (0, 3000):
+            with mock.patch.object(index, '_KEPT_TEXT_LIMIT', limit):
+                kept = index._KeptTexts()
+                for n in range(10):
+                    kept[Path(str(n))] = 'x' * 1000
+                self.assertEqual(sum(map(len, kept.values())), limit)
+                index.build_index(self.root, self.config)
+            self.assertEqual(index_table_rows(self.root / '.cache' / 'index.sqlite'), want)
 
     # ── The edits the targeted update must handle ────────────────────────────
 

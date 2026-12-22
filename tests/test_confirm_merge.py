@@ -646,6 +646,21 @@ class MergeArchiveTests(unittest.TestCase):
         self.assertEqual(aka[0]['value'], 'Quenby')
         self.assertEqual(str(aka[0]['restricted']), 'true')
 
+    def test_a_merge_reads_every_record_ahead(self) -> None:
+        # A merge must look in every person and source file, one after another;
+        # on a large archive most of its ten minutes was waiting for each to open.
+        ahead: list[str] = []
+
+        def spy(paths):
+            ahead.extend(p.name for p in paths)
+            return iter(paths)
+
+        with mock.patch.object(confirm, 'read_ahead', spy):
+            result = run_merge(self.root, dry_run=True)
+        self.assertEqual(result['status'], 'ok')
+        wanted = [p.name for top in ('people', 'sources') for p in (self.root / top).rglob('*.md')]
+        self.assertEqual(sorted(ahead), sorted(wanted))
+
     def test_merging_a_pair_noted_as_two_people_warns_and_names_the_undo(self) -> None:
         notes = self.root / 'notes'
         notes.mkdir(exist_ok=True)

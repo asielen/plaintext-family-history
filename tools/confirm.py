@@ -238,6 +238,7 @@ from _lib import (
     parse_frontmatter_strict,
     open_index_db,
     read_dismissed_file,
+    read_ahead,
     read_record,
     read_text_exact,
     reapply_newline,
@@ -3751,7 +3752,7 @@ def _scan_person_profiles(archive_root: Path, on_error=None) -> dict[str, tuple[
     out: dict[str, tuple[Path, dict]] = {}
     if not people_dir.is_dir():
         return out
-    for path in sorted(walk_files(people_dir, suffix='.md', on_error=on_error)):
+    for path in read_ahead(sorted(walk_files(people_dir, suffix='.md', on_error=on_error))):
         parsed = parse_filename(path)
         if not parsed or parsed.get('id_type') != 'P' or parsed.get('is_companion'):
             continue
@@ -4471,7 +4472,8 @@ def run_confirm_merge(
     edited_claim_meta: list[dict] = []
     sources_dir = archive_root / 'sources'
     if sources_dir.is_dir():
-        for path in sorted(walk_files(sources_dir, suffix='.md', on_error=on_error)):
+        for path in read_ahead(
+                sorted(walk_files(sources_dir, suffix='.md', on_error=on_error))):
             try:
                 before = read_text_exact(path)
             except OSError as e:
