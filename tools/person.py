@@ -300,6 +300,7 @@ from _lib import (
     page_notes,
     comments_dropped,
     external_page_comments,
+    without_main_page_comments,
     fm_key_pattern,
     EXTERNAL_DUPLICATES,  # a person's other pages on a site (SPEC A.7)
     external_id_adds_tree,
@@ -1804,6 +1805,16 @@ def _write_external_edit(result: Result, path: Path, text: str, new_text: str, s
     return result
 
 
+def _comments_left(text: str, new_text: str, key: str, held: str | None = None) -> list[str]:
+    """The line that tells him a comment above a page taken off stayed in the
+    record, since it may be about the whole list; none when there is none."""
+    gone = comments_dropped(text, new_text)
+    left = [c for _line, _col, c, about_list in external_page_comments(text, key, held)
+            if about_list and c not in gone]
+    return [f'The comment above it may be about the whole list, so it was left there: '
+            f'{"; ".join(left)}'] if left else []
+
+
 def _set_extra_page(path: Path, text: str, key: str, held: str | None,
                     entry: dict | None) -> tuple[str | None, str | None]:
     """`_lib.set_duplicate_page` as (new text, None) or (None, why not)."""
@@ -1855,7 +1866,8 @@ def _make_main_page(path: Path, text: str, key: str, main: dict | None, extra: d
     for page, held in ((extra, extra['id']), (main, None)):
         if problem is not None or page is None:
             continue
-        wrote = [w for w in (page_notes(page), *external_page_comments(text, key, held)) if w]
+        wrote = [w for w in (page_notes(page), *(
+            c[2] for c in external_page_comments(text, key, held))) if w]
         if wrote:
             problem = (f'{label}: you wrote this beside {key} page {page["id"] or "(none found)"}: '
                        f'{"; ".join(wrote)}. It is about that page alone, and this change would '
@@ -1977,6 +1989,8 @@ def run_set_external_id(
             extra = {'id': value, 'entry': repeat}
         if extra is not None:
             new_text, problem = _set_extra_page(path, text, key, extra['id'], None)
+            if problem is None:
+                mentions += _comments_left(text, new_text, key, extra['id'])
             left = [p['id'] for p in extras if p['id'] != extra['id']]
             said = (f'{label} no longer has {key} page {extra["id"]}. '
                     + (f'The main page is {old}.' if old else
@@ -2031,8 +2045,10 @@ def run_set_external_id(
         if problem is None and not is_main:
             problem = _unreadable_look(path, key, main, label)
         if problem is None:
+            # What he typed beside the page this one replaces is not about it.
             new_text, problem = _set_external_entry(
-                path, text, 'external_ids', key, value, label)
+                path, text if is_main else without_main_page_comments(text, key),
+                'external_ids', key, value, label)
         said = f'{label} now has {key}: {value} (was {old or "(absent)"}).'
         if problem is None and main and main['day'] and not is_main:
             # A look at the page it replaces, or one that found no page, says
@@ -2042,6 +2058,8 @@ def run_set_external_id(
             said += (f' The last look on record, {main["day"]}, was at {old}, so it is taken off.'
                      if old else _empty_look_dropped(main))
         if problem is None:
+            if not is_main:
+                mentions += _comments_left(text, new_text, key)
             return _write_external_edit(
                 result, path, text, new_text, said,
                 f'Would set {label} {key}: {old or "(absent)"} -> {value}.'

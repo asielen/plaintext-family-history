@@ -16069,12 +16069,16 @@ def comments_dropped(before: str, after: str) -> list[str]:
     return gone
 
 
-def external_page_comments(text: str, site: str, held: str | None = None) -> list[str]:
+def external_page_comments(
+    text: str, site: str, held: str | None = None,
+) -> list[tuple[int, int, str, bool]]:
     """The comments the human typed beside one page on another site (SPEC
-    A.7): on its lines, on a line of their own just above it, or indented under
-    it. `held` is an extra page's id; None is the main page, whose lines are the
-    `site` ones under `external_ids:` and `external_reviewed:`. Like
-    `page_notes`, they are about that page alone."""
+    A.7), placed as `frontmatter_comments` places them: on its lines, on a line
+    of their own just above it, or indented under it. `held` is an extra page's
+    id; None is the main page, whose lines are the `site` ones under
+    `external_ids:` and `external_reviewed:`. Like `page_notes`, they are about
+    that page alone, except where the last item is True: a line above the first
+    entry of a list, which may be about the whole list."""
     comments = frontmatter_comments(text)
     if not comments:
         return []
@@ -16088,35 +16092,37 @@ def external_page_comments(text: str, site: str, held: str | None = None) -> lis
             return last_line(child[1] if isinstance(child, tuple) else child)
         return node.end_mark.line
 
-    def entry(node, key: str, before: int = -1) -> tuple[int, int, object] | None:
-        """(line the entry before `key` ends on, or `before`; line of `key`; value)."""
+    def entry(node, key: str, before: int = -1) -> tuple[int, object, object] | None:
+        """(line the entry before `key` ends on, or `before`; the name; the value)."""
         if not isinstance(node, yaml.MappingNode):
             return None
         for name, value in node.value:
             if name.value == key:
-                return before, name.start_mark.line, value
+                return before, name, value
             before = last_line(value)
         return None
 
-    def beside(before: int, first: int, last: int, deep: int | None) -> list[str]:
-        """`deep` is the column of a list's dashes; a comment indented past
-        it is about the page above it."""
+    def beside(before: int, first: int, last: int, deep: int, top_of: int) -> list[tuple]:
+        """`deep` is the column the entries start in; a comment indented past
+        it is about the page above it. `top_of` is the line of the list's name."""
         stop = last + 1
         while stop < len(lines) and (not lines[stop].strip()
                                      or lines[stop].lstrip().startswith('#')):
             stop += 1
-        return [c for line, col, c in comments
+        return [(line, col, c, before == top_of and line < first) for line, col, c in comments
                 if first <= line <= last
-                or before < line < first and (deep is None or col <= deep)
-                or deep is not None and last < line < stop and col > deep]
+                or before < line < first and (col <= deep or before == top_of)
+                or last < line < stop and col > deep]
 
     if held is None:
-        found: list[str] = []
+        found: list[tuple] = []
         for field in ('external_ids', 'external_reviewed'):
             block = entry(top, field)
-            mine = block and entry(block[2], site, block[1])
+            top_of = block[1].start_mark.line if block else -1
+            mine = block and entry(block[2], site, top_of)
             if mine:
-                found += beside(mine[0], mine[1], last_line(mine[2]), None)
+                found += beside(mine[0], mine[1].start_mark.line, last_line(mine[2]),
+                                mine[1].start_mark.column, top_of)
         return found
     block = entry(top, EXTERNAL_DUPLICATES)
     pages = block and entry(block[2], site)
@@ -16128,9 +16134,27 @@ def external_page_comments(text: str, site: str, held: str | None = None) -> lis
     if at is None:
         return []
     nodes = pages[2].value
-    before = last_line(nodes[at - 1]) if at else pages[1]
-    return beside(before, nodes[at].start_mark.line, last_line(nodes[at]),
-                  pages[2].start_mark.column)
+    top_of = pages[1].start_mark.line
+    return beside(last_line(nodes[at - 1]) if at else top_of, nodes[at].start_mark.line,
+                  last_line(nodes[at]), pages[2].start_mark.column, top_of)
+
+
+def without_main_page_comments(text: str, site: str) -> str:
+    """`text` without the comments about the main page on `site`, for a
+    different page put in its place. One that may be about the whole list
+    stays."""
+    lines = text.split('\n')
+    fm = FRONT_RE.match(text)
+    top = text[:fm.start(1)].count('\n') if fm else 0
+    for line, col, _comment, about_list in sorted(external_page_comments(text, site), reverse=True):
+        if about_list:
+            continue
+        kept = lines[top + line][:col].rstrip()
+        if kept:
+            lines[top + line] = kept + ('\r' if lines[top + line].endswith('\r') else '')
+        else:
+            del lines[top + line]
+    return '\n'.join(lines)
 
 
 def external_pages(
@@ -16146,8 +16170,8 @@ def external_pages(
     main page comes first, from `external_ids:` and `external_reviewed:`; its
     'id' is None when someone looked and found no page. The others come from
     `external_duplicates:`, 'entry' being the mapping there. `problems` are
-    (site, what is wrong, whether that leaves an entry out of the pages) for
-    that field only. Site names are lower-cased unless `fold_case` is off."""
+    (site, what is wrong, whether that leaves a page out) for that field
+    only; a page listed twice is still there once. Site names are lower-cased unless `fold_case` is off."""
     today = today or datetime.date.today().isoformat()
     pages: dict[str, list[dict]] = {}
     problems: list[tuple[str, str, bool]] = []
@@ -16190,7 +16214,7 @@ def external_pages(
                 problems.append((str(site), f'{str(row)!r} does not give the id of a page', True))
                 continue
             if any(p['id'] and same_external_id(str(site), p['id'], ext_id) for p in here):
-                problems.append((str(site), f'{ext_id} is on this record twice', True))
+                problems.append((str(site), f'{ext_id} is on this record twice', False))
                 continue
             day = iso_day(row['reviewed']) if row.get('reviewed') is not None else None
             written = None
