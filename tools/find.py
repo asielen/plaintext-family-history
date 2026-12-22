@@ -15,6 +15,9 @@ find.py - fha find: the universal locator.
   fha find --not-looked-at-since DATE [--site SITE]
                                       People whose pages on other sites were last looked at
                                        before DATE, or never (external_reviewed:, SPEC A.7)
+  fha find --duplicate-pages [--site SITE]
+                                      People with more than one page on another site
+                                       (external_duplicates:, SPEC A.7)
 
 Detects ID type from its prefix letter and prints structured output.
 Uses the SQLite index when present.  If the index is stale, it prints a
@@ -102,7 +105,10 @@ from _lib import (
     Result,
     configure_utf8_stdout,
     edtf_bounds, edtf_bounds_strict,
-    external_reviewed_days,
+    EXTERNAL_DUPLICATES,
+    external_pages,
+    external_profile_links,
+    pages_to_clean_up,
     FRONT_RE,
     iso_day,
     is_merged_meta,
@@ -3829,35 +3835,22 @@ def _cmd_find_spelling_groups(result: Result, as_json: bool, limit: int) -> int:
     return result.exit_code
 
 
-# ── --not-looked-at-since: whose pages on other sites to look at again ───────
+# ── --not-looked-at-since, --duplicate-pages: people's pages on other sites ──
 
-def run_find_not_looked_at(archive_root: Path, since: str, site: str | None = None) -> Result:
-    """`fha find --not-looked-at-since DATE [--site SITE]`: each person and site
-    where the last look (SPEC A.7 `external_reviewed:`) was before DATE, or
-    where the person has a page there (`external_ids:`) and no look is noted.
+def _read_outside_pages(
+    archive_root: Path,
+) -> tuple[list[tuple[str, str, dict]], list[str], list[dict]]:
+    """Every person's pages on other sites, as (p-id, name, {site: pages})
+    (`_lib.external_pages`), the files and folders that could not be read, and
+    each entry in a readable file that names no page a list can show, as
+    {path, site ('' for the whole field), problem}.
 
     Read from the person files, so it needs no index and is never behind.
-    Merged-away records are left out; people set aside are not in `people/`.
-    A day that cannot be read counts as no look, with what is written beside
-    it. Exit codes: 0 with or without anyone to list; 1 when a file or folder
-    could not be read, since the list may be short; 2 a date or site it cannot
-    use. `data`: `{looks: [{id, type, label, site, ext_id, last_looked,
-    written}], sites: [every site on record], unreadable: [path]}`,
-    never-looked-at first, then oldest first."""
-    day = iso_day(since)
-    if day is None:
-        return Result(ok=False, exit_code=EXIT_ERRORS).add(
-            'error', f'{since!r} is not a date this can use. Write it as year-month-day, '
-                     'for example `fha find --not-looked-at-since 2026-06-01`.')
-    if site is not None:
-        site = site.strip().lower()
-        if not site:
-            return Result(ok=False, exit_code=EXIT_ERRORS).add(
-                'error', '--site needs a site name, for example --site wikitree.')
+    Merged-away records are left out; people set aside are not in `people/`."""
     folders: list[Path] = []
     unreadable: list[str] = []
-    looks: list[dict] = []
-    sites: set[str] = set()
+    people: list[tuple[str, str, dict]] = []
+    skipped: list[dict] = []
     people_dir = archive_root / 'people'
     walk = (walk_files(people_dir, suffix='.md', on_error=unreadable_dir_recorder(folders))
             if people_dir.is_dir() else ())
@@ -3866,8 +3859,7 @@ def run_find_not_looked_at(archive_root: Path, since: str, site: str | None = No
         if not parsed or parsed.get('id_type') != 'P':
             continue
         try:
-            text = read_text_exact(path)
-            fm = FRONT_RE.match(text)
+            fm = FRONT_RE.match(read_text_exact(path))
             if fm is None or 'external_' not in fm.group(1):
                 continue
             meta = safe_load_yaml(fm.group(1))
@@ -3876,30 +3868,165 @@ def run_find_not_looked_at(archive_root: Path, since: str, site: str | None = No
             continue
         if not isinstance(meta, dict) or is_merged_meta(meta):
             continue
-        days, bad = external_reviewed_days(meta)
-        ids = meta.get('external_ids')
-        ids = {str(k).lower(): str(v).strip() for k, v in ids.items()
-               if v is not None and str(v).strip()} if isinstance(ids, dict) else {}
-        # A site name typed with capitals is the same site; the newest look counts.
-        last: dict[str, str] = {}
-        for name, looked in days.items():
-            last[name.lower()] = max(looked, last.get(name.lower(), ''))
-        written = {name.lower(): text for name, text in bad.items() if name}
-        pid = normalize_id(parsed['id_str'])
-        on_record = set(ids) | set(last) | set(written)
-        sites |= on_record
-        for name in sorted(on_record):
-            if (site is not None and name != site) or last.get(name, '') >= day:
+        pid = fmt_id_display(normalize_id(parsed['id_str']))
+        pages, problems = external_pages(meta)
+        people.append((pid, str(meta.get('name') or '').strip() or pid, pages))
+        skipped += [{'path': path.relative_to(archive_root).as_posix(),
+                     'site': site.strip().lower(), 'problem': wrong}
+                    for site, wrong, left_out in problems if left_out]
+    return people, sorted([*unreadable, *(f'{p} (the whole folder)' for p in folders)]), skipped
+
+
+def _outside_pages_result(data: dict, unreadable: list[str], skipped: list[dict],
+                          site: str | None) -> Result:
+    """A list of pages as a Result: exit 1, with a warning for each entry it
+    had to leave out, when something could not be read, since a page missing
+    from the list would otherwise look like a page that is fine."""
+    skipped = [s for s in skipped if site is None or s['site'] in ('', site)]
+    result = Result(ok=True, exit_code=EXIT_WARNINGS if unreadable or skipped else EXIT_CLEAN,
+                    data={**data, 'unreadable': unreadable, 'skipped': skipped})
+    for s in skipped:
+        result.add('warning', f'{s["path"]}: {EXTERNAL_DUPLICATES}: '
+                   f'{s["site"] + ": " if s["site"] else ""}{s["problem"]}, so it is not in this '
+                   'list. Run `fha lint` to see how to write it.', next_step='fha lint')
+    return result
+
+
+def _site_filter(site: str | None) -> tuple[str | None, Result | None]:
+    """`--site` as the lower-case site name, or the refusal of an empty one."""
+    if site is None or site.strip():
+        return site and site.strip().lower(), None
+    return None, Result(ok=False, exit_code=EXIT_ERRORS).add(
+        'error', '--site needs a site name, for example --site wikitree.')
+
+
+def run_find_not_looked_at(archive_root: Path, since: str, site: str | None = None) -> Result:
+    """`fha find --not-looked-at-since DATE [--site SITE]`: each person's page on
+    a site whose last look (SPEC A.7) was before DATE, or was never noted. A
+    person with two pages there has a line for each one that is due.
+
+    A day that cannot be read counts as no look, with what is written beside
+    it. Exit codes: 0 with or without anyone to list; 1 when a file, a folder
+    or an entry in a file could not be read, since the list may be short; 2 a
+    date or site it cannot use. `data`: `{looks: [{id, type, label, site, ext_id, main, last_looked,
+    written}], sites: [every site on record], unreadable: [path],
+    skipped: [{path, site, problem}]}`,
+    never-looked-at first, then oldest first."""
+    day = iso_day(since)
+    if day is None:
+        return Result(ok=False, exit_code=EXIT_ERRORS).add(
+            'error', f'{since!r} is not a date this can use. Write it as year-month-day, '
+                     'for example `fha find --not-looked-at-since 2026-06-01`.')
+    site, refused = _site_filter(site)
+    if refused is not None:
+        return refused
+    people, unreadable, skipped = _read_outside_pages(archive_root)
+    looks = [{'id': pid, 'type': 'person', 'label': label, 'site': name, 'ext_id': page['id'],
+              'main': page['main'], 'last_looked': page['day'], 'written': page['written']}
+             for pid, label, sites in people for name, pages in sites.items()
+             if site in (None, name) for page in pages if (page['day'] or '') < day]
+    looks.sort(key=lambda x: (x['last_looked'] or '', x['label'].casefold(), x['id'], x['site'],
+                              not x['main']))
+    on_record = sorted({name for _pid, _label, sites in people for name in sites})
+    return _outside_pages_result({'looks': looks, 'sites': on_record}, unreadable, skipped, site)
+
+
+def run_find_duplicate_pages(archive_root: Path, site: str | None = None,
+                             ancestry_tree: str | None = None) -> Result:
+    """`fha find --duplicate-pages [--site SITE]`: people with more than one
+    page on a site (SPEC A.7 `external_duplicates:`), so the owner can merge
+    them there. Pages of one ancestor in different Ancestry trees are no
+    mistake and are left out (`_lib.pages_to_clean_up`), but counted.
+
+    `ancestry_tree` (fha.yaml) is the tree of an Ancestry number with none. Exit
+    codes as `run_find_not_looked_at`. `data`: `{people: [{id, type, label,
+    site, pages: [{ext_id, main, url, last_looked, written}]}], other_trees:
+    how many people have pages only in different trees, unreadable, skipped}`."""
+    site, refused = _site_filter(site)
+    if refused is not None:
+        return refused
+    read, unreadable, skipped = _read_outside_pages(archive_root)
+    people: list[dict] = []
+    other_trees = 0
+    for pid, label, sites in read:
+        for name, pages in sites.items():
+            if site not in (None, name):
                 continue
-            looks.append({'id': fmt_id_display(pid), 'type': 'person',
-                          'label': str(meta.get('name') or '').strip() or fmt_id_display(pid),
-                          'site': name, 'ext_id': ids.get(name), 'last_looked': last.get(name),
-                          'written': None if name in last else written.get(name)})
-    looks.sort(key=lambda x: (x['last_looked'] or '', x['label'].casefold(), x['id'], x['site']))
-    unreadable += [f'{p} (the whole folder)' for p in folders]
-    return Result(ok=True, exit_code=EXIT_WARNINGS if unreadable else EXIT_CLEAN,
-                  data={'looks': looks, 'sites': sorted(sites),
-                        'unreadable': sorted(unreadable)})
+            wrong = pages_to_clean_up(name, pages, ancestry_tree)
+            if not wrong:
+                other_trees += sum(bool(p['id']) for p in pages) > 1
+                continue
+            rows = []
+            for page in wrong:
+                links = external_profile_links({name: page['id']}, ancestry_tree)
+                rows.append({'ext_id': page['id'], 'main': page['main'],
+                             'url': links[0]['url'] if links else None,
+                             'last_looked': page['day'], 'written': page['written']})
+            people.append({'id': pid, 'type': 'person', 'label': label, 'site': name,
+                           'pages': rows})
+    people.sort(key=lambda x: (x['site'], x['label'].casefold(), x['id']))
+    return _outside_pages_result({'people': people, 'other_trees': other_trees}, unreadable,
+                                 skipped, site)
+
+
+def _note_unreadable(unreadable: list[str]) -> None:
+    if unreadable:
+        print(f'NOTE: could not read {len(unreadable)} person file(s) or folder(s), so this list '
+              f'may be short: {", ".join(unreadable)}. Run `fha lint` to see what is wrong.',
+              file=sys.stderr)
+
+
+def _print_json_page(rows: list[dict], limit: int) -> None:
+    print(json.dumps(rows[:limit]))
+    if len(rows) > limit:
+        print(f'NOTE: {len(rows) - limit} more left off. Add --limit {len(rows)} to get them '
+              'all.', file=sys.stderr)
+
+
+def _cmd_find_duplicate_pages(result: Result, site: str | None, as_json: bool, limit: int) -> int:
+    """The only layer that prints a --duplicate-pages result. `--json`: the
+    array on stdout, notes on stderr."""
+    for m in result.messages:
+        print(f'{m.level.upper()}: {m.text}', file=sys.stderr)
+    if 'people' not in result.data:
+        return result.exit_code
+    people = result.data['people']
+    _note_unreadable(result.data['unreadable'])
+    if as_json:
+        _print_json_page(people, limit)
+        return result.exit_code
+    where = f' on {site.strip().lower()}' if site else ' on the same site'
+    if people:
+        count = len({x['id'] for x in people})
+        print(f'{count} {"person has" if count == 1 else "people have"} more than one page'
+              f'{where}:')
+    else:
+        print(f'Nobody on record has more than one page to clean up{where}.')
+    for x in people[:limit]:
+        print(f'\n  {x["label"]} [{x["id"]}]  {x["site"]}')
+        for page in x['pages']:
+            print(f'    {page["ext_id"]}{" (main page)" if page["main"] else ""}  '
+                  f'{_last_look_words(page)}' + (f'  {page["url"]}' if page['url'] else ''))
+    if len(people) > limit:
+        print(f'\n  {len(people) - limit} more not shown. Add --limit {len(people)} to see '
+              'them all.')
+    if result.data['other_trees']:
+        n = result.data['other_trees']
+        print(f'\n{n} {"person" if n == 1 else "people"} with pages in different Ancestry trees '
+              'left out: each tree there keeps its own page, so that is no mistake.')
+    if people:
+        print('\nOnce the site has merged two, take the page that is gone off the record with '
+              '`fha person set-external-id <p-id> SITE ID --remove`.')
+    return result.exit_code
+
+
+def _last_look_words(page: dict) -> str:
+    """`last looked at 2026-06-11`, or that no look is on record."""
+    if page['last_looked']:
+        return f'last looked at {page["last_looked"]}'
+    if page['written'] is None:
+        return 'never looked at'
+    return f'never looked at (the date on record cannot be read: {page["written"] or "empty"})'
 
 
 def _cmd_find_not_looked_at(result: Result, since: str, site: str | None, as_json: bool,
@@ -3907,19 +4034,13 @@ def _cmd_find_not_looked_at(result: Result, since: str, site: str | None, as_jso
     """The only layer that prints a --not-looked-at-since result. `--json`: the
     array on stdout, notes on stderr."""
     for m in result.messages:
-        print(f'ERROR: {m.text}', file=sys.stderr)
+        print(f'{m.level.upper()}: {m.text}', file=sys.stderr)
     if 'looks' not in result.data:
         return result.exit_code
     looks, unreadable = result.data['looks'], result.data['unreadable']
-    if unreadable:
-        print(f'NOTE: could not read {len(unreadable)} person file(s) or folder(s), so this list '
-              f'may be short: {", ".join(unreadable)}. Run `fha lint` to see what is wrong.',
-              file=sys.stderr)
+    _note_unreadable(unreadable)
     if as_json:
-        print(json.dumps(looks[:limit]))
-        if len(looks) > limit:
-            print(f'NOTE: {len(looks) - limit} more left off. Add --limit {len(looks)} to get them '
-                  'all.', file=sys.stderr)
+        _print_json_page(looks, limit)
         return result.exit_code
     where = f' on {site.strip().lower()}' if site else ''
     sites = result.data['sites']
@@ -3937,14 +4058,13 @@ def _cmd_find_not_looked_at(result: Result, since: str, site: str | None, as_jso
     print(f'{people} {"person" if people == 1 else "people"} not looked at{where} since '
           f'{since}, never looked at first:\n')
     for x in looks[:limit]:
-        when = (f'last looked at {x["last_looked"]}' if x['last_looked'] else
-                'never looked at' if x['written'] is None else
-                f'never looked at (the date on record cannot be read: {x["written"] or "empty"})')
         page = x['ext_id'] or '(no page on record)'
-        print(f'  {x["label"]} [{x["id"]}]  {x["site"]} {page}  {when}')
+        extra = '' if x['main'] else ' (extra page)'
+        print(f'  {x["label"]} [{x["id"]}]  {x["site"]} {page}{extra}  {_last_look_words(x)}')
     if len(looks) > limit:
         print(f'\n  {len(looks) - limit} more not shown. Add --limit {len(looks)} to see them all.')
-    print('\nAfter you look, run `fha person set-external-reviewed <p-id> SITE`.')
+    print('\nAfter you look, run `fha person set-external-reviewed <p-id> SITE`'
+          + (', with --id ID for an extra page.' if any(not x['main'] for x in looks) else '.'))
     return result.exit_code
 
 
@@ -4133,6 +4253,8 @@ Locate anything in the archive, or search its full text.
   fha find --spelling-groups          Surnames in your records that sound alike (changes nothing)
   fha find --not-looked-at-since 2026-06-01 --site wikitree
                              People whose page there you have not looked at since then, or ever
+  fha find --duplicate-pages --site wikitree
+                             People with two pages on one site, to clean up there
 
 This is your search box. For plain word search, `fha search <words>` is the same
 as `fha find --text`."""
@@ -4178,9 +4300,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
              'looked at before DATE (YYYY-MM-DD), or never. Works with --site, --json and '
              '--limit.',
     )
+    mode.add_argument(
+        '--duplicate-pages', action='store_true', dest='duplicate_pages',
+        help='People with more than one page on the same other site, with the id and link of '
+             'each, for cleaning up that site. Works with --site, --json and --limit.',
+    )
     p.add_argument(
         '--site', metavar='SITE',
-        help='With --not-looked-at-since: only this site, e.g. wikitree.',
+        help='With --not-looked-at-since or --duplicate-pages: only this site, e.g. wikitree.',
     )
 
     p.add_argument(
@@ -4209,7 +4336,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument(
         '--limit', type=int, default=None, metavar='N',
         help='Maximum number of results: with --json (default 20), or the people '
-             '--sounds-like and --not-looked-at-since list (default 50).',
+             '--sounds-like, --not-looked-at-since and --duplicate-pages list (default 50).',
     )
 
     p.add_argument(
@@ -4308,10 +4435,10 @@ def _find_command(args: argparse.Namespace) -> int:
     related_id = related if (related_requested and related) else None
 
     since = getattr(args, 'not_looked_at_since', None)
-    if since is not None:
-        return _not_looked_at_command(args, archive_root, since)
+    if since is not None or getattr(args, 'duplicate_pages', False):
+        return _outside_pages_command(args, archive_root, since, fha_config)
     if getattr(args, 'site', None) is not None:
-        print('ERROR: --site only works with --not-looked-at-since, for example '
+        print('ERROR: --site only works with --not-looked-at-since and --duplicate-pages, for example '
               '`fha find --not-looked-at-since 2026-06-01 --site wikitree`.', file=sys.stderr)
         return EXIT_ERRORS
     if getattr(args, 'spelling_groups', False):
@@ -4444,14 +4571,18 @@ def _spelling_groups_command(args: argparse.Namespace, archive_root: Path) -> in
     return _cmd_find_spelling_groups(result, getattr(args, 'use_json', False), limit)
 
 
-def _not_looked_at_command(args: argparse.Namespace, archive_root: Path, since: str) -> int:
-    """`fha find --not-looked-at-since DATE`: refuse the flags that mean nothing
-    here (exit 2, so a filter he asked for is never silently dropped), then
-    run the engine and print."""
+def _outside_pages_command(args: argparse.Namespace, archive_root: Path, since: str | None,
+                           fha_config: dict) -> int:
+    """`fha find --not-looked-at-since DATE`, or `--duplicate-pages` when
+    `since` is None: refuse the flags that mean nothing here (exit 2, so a
+    filter he asked for is never silently dropped), then run the engine and
+    print."""
+    mode = '--duplicate-pages' if since is None else '--not-looked-at-since'
     for flag, what in (('date', '--date'), ('kind', '--kind'), ('query', 'a name or ID')):
         if getattr(args, flag, None) is not None:
-            print(f'ERROR: {what} does not work with --not-looked-at-since. Give it a date, and '
-                  '--site, --json or --limit if you need them.', file=sys.stderr)
+            print(f'ERROR: {what} does not work with {mode}. Give it '
+                  f'{"" if since is None else "a date, and "}--site, --json or --limit if you '
+                  'need them.', file=sys.stderr)
             return EXIT_ERRORS
     limit = getattr(args, 'limit', None)
     if limit is None:
@@ -4459,9 +4590,15 @@ def _not_looked_at_command(args: argparse.Namespace, archive_root: Path, since: 
     if limit < 1:
         print('ERROR: --limit must be 1 or more, for example --limit 100.', file=sys.stderr)
         return EXIT_ERRORS
-    site = getattr(args, 'site', None)
-    return _cmd_find_not_looked_at(run_find_not_looked_at(archive_root, since, site),
-                                   since, site, getattr(args, 'use_json', False), limit)
+    site, as_json = getattr(args, 'site', None), getattr(args, 'use_json', False)
+    if since is not None:
+        return _cmd_find_not_looked_at(run_find_not_looked_at(archive_root, since, site),
+                                       since, site, as_json, limit)
+    site_config = fha_config.get('site')
+    tree = site_config.get('ancestry_tree') if isinstance(site_config, dict) else None
+    return _cmd_find_duplicate_pages(
+        run_find_duplicate_pages(archive_root, site, str(tree).strip() if tree else None),
+        site, as_json, limit)
 
 
 def _run_search(args: argparse.Namespace) -> int:
@@ -4510,6 +4647,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     mode.add_argument('--sounds-like', metavar='NAME', dest='sounds_like')
     mode.add_argument('--spelling-groups', action='store_true', dest='spelling_groups')
     mode.add_argument('--not-looked-at-since', metavar='DATE', dest='not_looked_at_since')
+    mode.add_argument('--duplicate-pages', action='store_true', dest='duplicate_pages')
     parser.add_argument('--site', metavar='SITE')
 
     parser.add_argument(

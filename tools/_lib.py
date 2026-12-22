@@ -9532,7 +9532,7 @@ PERSON_FRONTMATTER_KEY_ORDER: tuple[str, ...] = (
     'living', 'birth', 'birth_place', 'death', 'death_place', 'tags',
     'summary', 'page_sections', 'site', 'restricted', 'relationships', 'created', 'tier',
     'no_known_marriages', 'no_known_children', 'gender', 'external_ids',
-    'external_reviewed',
+    'external_reviewed', 'external_duplicates',
 )
 
 # The research-status words an old template put in tags: ("brick-wall",
@@ -15956,22 +15956,18 @@ def ancestry_id_parts(value: object) -> tuple[str | None, str] | None:
     return m.group(1), m.group(2)
 
 
-# Sites whose ids read the same in any case: FamilySearch writes its ids in
-# capitals and finds them either way. Any other site's id may tell AbC from
-# abc, so two such values are two profiles until the owner says otherwise.
-_CASELESS_ID_SITES = frozenset({'familysearch'})
-
-
 def same_external_id(site: str, a: object, b: object) -> bool:
-    """Do two `external_ids:` values for one site name the same profile?
-    The same text (spaces around it aside; case aside only for a site in
-    `_CASELESS_ID_SITES`), or for Ancestry the same person number when at
-    most one of them says which tree (a bare number and `tree/number`)."""
+    """Do two ids for one site name the same page there? The one answer for
+    every tool: the verbs, the merge, the lists and the linter.
+
+    The same text, spaces around it and capitals aside (`Cole-1` and `cole-1`
+    are one page typed twice, never two), or for Ancestry the same person
+    number when at most one of them says which tree (a bare number and
+    `tree/number`)."""
     sa, sb = str(a).strip(), str(b).strip()
-    key = str(site).strip().lower()
-    if sa == sb or (key in _CASELESS_ID_SITES and sa.casefold() == sb.casefold()):
+    if sa.casefold() == sb.casefold():
         return True
-    if key != 'ancestry':
+    if str(site).strip().lower() != 'ancestry':
         return False
     pa, pb = ancestry_id_parts(sa), ancestry_id_parts(sb)
     if pa is None or pb is None or pa[1] != pb[1]:
@@ -16033,6 +16029,391 @@ def external_reviewed_days(
         else:
             days[str(site)] = day
     return days, bad
+
+
+EXTERNAL_DUPLICATES = 'external_duplicates'
+
+
+def fm_key_pattern(key: str) -> str:
+    """The regex text for one frontmatter key as YAML reads it at the start of
+    a line: bare or in either kind of quotes, with or without a space before
+    the colon. For every tool that finds a field in a record's text, so a
+    quoted field is never missed (or left in a copy it must stay out of)."""
+    key = re.escape(key)
+    return rf"""(?:{key}|"{key}"|'{key}')[ \t]*:"""
+
+
+def frontmatter_comments(text: str) -> list[tuple[int, int, str]]:
+    """Every `# comment` in a record's frontmatter, as (line, column, comment),
+    lines counted from the one under the opening `---`. YAML's own scanner says
+    where the values are, so a `#` in quotes or inside an address is none."""
+    fm = FRONT_RE.match(text)
+    if fm is None:
+        return []
+    src, found, at = fm.group(1), [], 0
+    for token in yaml.scan(src, Loader=yaml.SafeLoader):
+        for m in re.finditer(r'#[^\r\n]*', src[at:max(at, token.start_mark.index)]):
+            start = at + m.start()
+            found.append((src.count('\n', 0, start), start - src.rfind('\n', 0, start) - 1,
+                          m.group(0).rstrip()))
+        at = max(at, token.end_mark.index)
+    return found
+
+
+def comments_dropped(before: str, after: str) -> list[str]:
+    """The frontmatter comments `before` has and `after` does not."""
+    left = [c for _line, _col, c in frontmatter_comments(after)]
+    gone = []
+    for _line, _col, comment in frontmatter_comments(before):
+        if comment in left:
+            left.remove(comment)
+        else:
+            gone.append(comment)
+    return gone
+
+
+def external_page_comments(
+    text: str, site: str, held: str | None = None,
+) -> list[tuple[int, int, str, bool]]:
+    """The comments the human typed beside one page on another site (SPEC
+    A.7), placed as `frontmatter_comments` places them: on its lines, on a line
+    of their own just above it, or indented under it. `held` is an extra page's
+    id; None is the main page, whose lines are the `site` ones under
+    `external_ids:` and `external_reviewed:`. Like `page_notes`, they are about
+    that page alone, except where the last item is True: a line above the first
+    entry of a list, which may be about the whole list."""
+    comments = frontmatter_comments(text)
+    if not comments:
+        return []
+    src = FRONT_RE.match(text).group(1)
+    lines = src.split('\n')
+    top = yaml.compose(src, Loader=yaml.SafeLoader)
+
+    def last_line(node) -> int:
+        if isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value:
+            child = node.value[-1]
+            return last_line(child[1] if isinstance(child, tuple) else child)
+        return node.end_mark.line
+
+    def entry(node, key: str, before: int = -1) -> tuple[int, object, object] | None:
+        """(line the entry before `key` ends on, or `before`; the name; the value)."""
+        if not isinstance(node, yaml.MappingNode):
+            return None
+        for name, value in node.value:
+            if name.value == key:
+                return before, name, value
+            before = last_line(value)
+        return None
+
+    def beside(before: int, first: int, last: int, deep: int, top_of: int) -> list[tuple]:
+        """`deep` is the column the entries start in; a comment indented past
+        it is about the page above it. `top_of` is the line of the list's name."""
+        stop = last + 1
+        while stop < len(lines) and (not lines[stop].strip()
+                                     or lines[stop].lstrip().startswith('#')):
+            stop += 1
+        return [(line, col, c, before == top_of and line < first) for line, col, c in comments
+                if first <= line <= last
+                or before < line < first and (col <= deep or before == top_of)
+                or last < line < stop and col > deep]
+
+    if held is None:
+        found: list[tuple] = []
+        for field in ('external_ids', 'external_reviewed'):
+            block = entry(top, field)
+            top_of = block[1].start_mark.line if block else -1
+            mine = block and entry(block[2], site, top_of)
+            if mine:
+                found += beside(mine[0], mine[1].start_mark.line, last_line(mine[2]),
+                                mine[1].start_mark.column, top_of)
+        return found
+    block = entry(top, EXTERNAL_DUPLICATES)
+    pages = block and entry(block[2], site)
+    if not pages or not isinstance(pages[2], yaml.SequenceNode):
+        return []
+    rows = safe_load_yaml(src)[EXTERNAL_DUPLICATES][site]
+    at = next((i for i, row in enumerate(rows) if isinstance(row, dict)
+               and str(row.get('id')).strip() == held), None)
+    if at is None:
+        return []
+    nodes = pages[2].value
+    top_of = pages[1].start_mark.line
+    return beside(last_line(nodes[at - 1]) if at else top_of, nodes[at].start_mark.line,
+                  last_line(nodes[at]), pages[2].start_mark.column, top_of)
+
+
+def without_main_page_comments(text: str, site: str) -> str:
+    """`text` without the comments about the main page on `site`, for a
+    different page put in its place. One that may be about the whole list
+    stays."""
+    lines = text.split('\n')
+    fm = FRONT_RE.match(text)
+    top = text[:fm.start(1)].count('\n') if fm else 0
+    for line, col, _comment, about_list in sorted(external_page_comments(text, site), reverse=True):
+        if about_list:
+            continue
+        kept = lines[top + line][:col].rstrip()
+        if kept:
+            lines[top + line] = kept + ('\r' if lines[top + line].endswith('\r') else '')
+        else:
+            del lines[top + line]
+    return '\n'.join(lines)
+
+
+def external_pages(
+    meta: dict, today: str | None = None, *, fold_case: bool = True,
+) -> tuple[dict[str, list[dict]], list[tuple[str, str, bool]]]:
+    """Every page a person has on every other site (SPEC A.7), as ({site:
+    pages}, problems). The one reader of the three fields together, so the
+    list to look at again, the cleanup list, the merge and the check that a
+    page belongs to one person can never disagree about what pages there are.
+
+    A page is {'id', 'raw' (as YAML read it), 'day' (last looked at, or None),
+    'written' (what stands where a day should, or None), 'main', 'entry'}. The
+    main page comes first, from `external_ids:` and `external_reviewed:`; its
+    'id' is None when someone looked and found no page. The others come from
+    `external_duplicates:`, 'entry' being the mapping there. `problems` are
+    (site, what is wrong, whether that leaves a page out) for that field
+    only; a page listed twice is still there once. Site names are lower-cased unless `fold_case` is off."""
+    today = today or datetime.date.today().isoformat()
+    pages: dict[str, list[dict]] = {}
+    problems: list[tuple[str, str, bool]] = []
+
+    def name_of(site: object) -> str:
+        return str(site).strip().lower() if fold_case else str(site)
+
+    def main_page(site: object) -> dict:
+        return pages.setdefault(name_of(site), [
+            {'id': None, 'raw': None, 'day': None, 'written': None, 'main': True,
+             'entry': None}])[0]
+
+    ids = meta.get('external_ids')
+    for site, value in (ids.items() if isinstance(ids, dict) else ()):
+        if value is not None and str(value).strip():
+            main_page(site).update(id=str(value).strip(), raw=value)
+    days, bad = external_reviewed_days(meta, today)
+    for site, day in days.items():
+        page = main_page(site)
+        page['day'] = max(day, page['day'] or '')
+    for site, written in bad.items():
+        if site and not main_page(site)['day']:
+            main_page(site)['written'] = written
+
+    block = meta.get(EXTERNAL_DUPLICATES)
+    if block in (None, ''):
+        return pages, problems
+    if not isinstance(block, dict):
+        return pages, [('', f'reads {str(block)!r}, not a list of sites', True)]
+    for site, rows in block.items():
+        if rows in (None, ''):
+            continue
+        if not isinstance(rows, list):
+            problems.append((str(site), f'reads {str(rows)!r}, not a list of pages', True))
+            continue
+        here = pages.setdefault(name_of(site), [])
+        for row in rows:
+            ext_id = row.get('id') if isinstance(row, dict) else None
+            if ext_id is None or isinstance(ext_id, (dict, list)) or not str(ext_id).strip():
+                problems.append((str(site), f'{str(row)!r} does not give the id of a page', True))
+                continue
+            if any(p['id'] and same_external_id(str(site), p['id'], ext_id) for p in here):
+                problems.append((str(site), f'{ext_id} is on this record twice', False))
+                continue
+            day = iso_day(row['reviewed']) if row.get('reviewed') is not None else None
+            written = None
+            if 'reviewed' in row and (day is None or day > today):
+                day, written = None, str(row['reviewed'] or '')
+                problems.append((str(site), f'{ext_id} was last looked at '
+                                 f'{written or "(nothing)"}, which is not a past day', False))
+            here.append({'id': str(ext_id).strip(), 'raw': ext_id, 'day': day,
+                         'written': written, 'main': False, 'entry': row})
+    return {site: found for site, found in pages.items() if found}, problems
+
+
+def page_notes(page: dict) -> str:
+    """What the human wrote beside an extra page's `id` and `reviewed`, as
+    `note: ask Joan`, or ''. It is about that page alone, so no tool moves it
+    to another page or drops it without saying so."""
+    return '; '.join(f'{k}: {" ".join(str(v).split())}' for k, v in (page['entry'] or {}).items()
+                     if k not in ('id', 'reviewed'))
+
+
+def pages_to_clean_up(site: str, pages: list[dict],
+                      ancestry_tree: str | None = None) -> list[dict]:
+    """The pages of one person on one site that are a mistake to fix there:
+    all of them when there are two or more, and none for a single page.
+
+    Ancestry is different: each family tree there keeps its own page for the
+    same ancestor, so pages in different trees are no mistake, and only two or
+    more in one tree are. A number with no tree is in the owner's own tree
+    (`ancestry_tree`, fha.yaml `site: ancestry_tree:`); when that is not set
+    it counts with the others that have none."""
+    named = [p for p in pages if p['id']]
+    if str(site).strip().lower() != 'ancestry':
+        return named if len(named) > 1 else []
+    trees = [(ancestry_id_parts(p['id']) or (None, ''))[0] or ancestry_tree for p in named]
+    return [p for p, tree in zip(named, trees) if trees.count(tree) > 1]
+
+
+def _flow_scalar(value: object) -> str:
+    """A value safe inside `{key: value}` on one line."""
+    shown = iso_day(value) or yaml_inline(value)
+    if not isinstance(value, str) or '\n' not in shown and shown[:1] in ('"', "'") or re.fullmatch(r'[\w./:-]+', shown):
+        return shown
+    return json.dumps(value, ensure_ascii=False)
+
+
+def set_duplicate_page(text: str, site: str, held: str | None, entry: dict | None) -> str:
+    """`text` with one page under `external_duplicates:` (SPEC A.7) added
+    (`held` None), changed, or removed (`entry` None). `held` is the id the
+    record has for the page now; `entry` is {'id', 'reviewed'} and whatever
+    else the human wrote there. Raises ValueError, saying why in plain words,
+    when the record cannot be edited safely.
+
+    Text surgery: only that page's own lines change, his comments and line
+    endings stay, and the result is read back before it is returned."""
+    field = EXTERNAL_DUPLICATES
+    lines = text.split('\n')
+    bounds = frontmatter_fence_span(lines)
+    fm = FRONT_RE.match(text)
+    before = safe_load_yaml(fm.group(1)) if fm else None
+    if bounds is None or not isinstance(before, dict):
+        raise ValueError('the header of the record could not be read')
+    start, end = bounds
+    body = lines[end + 1:]
+    cr = '\r' if lines[0].endswith('\r') else ''
+    lines = [line.removesuffix('\r') for line in lines[:end + 1]]
+    block = before.get(field) or {}
+    rows = (block.get(site) or []) if isinstance(block, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError(f'{field}: does not list its pages under each site')
+    at = next((i for i, row in enumerate(rows) if held is not None and isinstance(row, dict)
+               and str(row.get('id')).strip() == held), None)
+    if held is not None and at is None:
+        raise ValueError(f'{site} page {held} is not under {field}:')
+
+    def span_of(key: str, lo: int, hi: int, indent: str) -> tuple[int, int] | None:
+        """The line of `key:` at `indent` and the end of what is under it."""
+        for i in range(lo, hi):
+            if re.match(rf"""^{indent}(["']?){re.escape(key)}\1\s*:""", lines[i]):
+                j = last = i + 1
+                while j < hi:
+                    line = lines[j]
+                    own = line.strip() and not line.lstrip().startswith('#')
+                    if own and not line.startswith((indent + ' ', indent + '\t')) and not (
+                            indent and line.startswith(f'{indent}-')):
+                        break
+                    if own:
+                        last = j + 1
+                    j += 1
+                return i, last
+        return None
+
+    def open_line(i: int, what: str) -> None:
+        if not re.search(r':\s*(#.*)?$', lines[i]):
+            raise ValueError(f'{what}: is written on one line, which this tool will not rewrite')
+
+    shown = '- {' + ', '.join(f'{k}: {_flow_scalar(v)}' for k, v in (entry or {}).items()) + '}'
+    whole = span_of(field, start + 1, end, '')
+    if whole is None:
+        place = end
+        for other in ('external_ids', 'external_reviewed'):
+            found = span_of(other, start + 1, end, '')
+            place = found[1] if found else place
+        lines[place:place] = [f'{field}:', f'  {site}:', f'    {shown}']
+    else:
+        open_line(whole[0], field)
+        first = next((ln for ln in lines[whole[0] + 1:whole[1]]
+                      if ln.strip() and not ln.lstrip().startswith('#')), '  x')
+        indent = re.match(r'\s*', first).group(0)
+        here = span_of(site, whole[0] + 1, whole[1], indent)
+        if here is None:
+            lines[whole[1]:whole[1]] = [f'{indent}{site}:', f'{indent}  {shown}']
+        else:
+            open_line(here[0], site)
+            dashes = [i for i in range(here[0] + 1, here[1]) if re.match(r'\s*-(\s|$)', lines[i])]
+            deep = min((len(lines[i]) - len(lines[i].lstrip()) for i in dashes), default=0)
+            dashes = [i for i in dashes if len(lines[i]) - len(lines[i].lstrip()) == deep]
+            if len(dashes) != len(rows):
+                raise ValueError(f'the pages under {site}: could not be told apart')
+            if at is None:
+                pad = lines[dashes[0]][:deep] if dashes else f'{indent}  '
+                lines[here[1]:here[1]] = [f'{pad}{shown}']
+            else:
+                lo, hi = dashes[at], (dashes + [here[1]])[at + 1]
+                while hi > lo + 1 and (not lines[hi - 1].strip()
+                                       or lines[hi - 1].lstrip().startswith('#')):
+                    hi -= 1
+                if entry is None:
+                    # His comments about the page go with it, never to the next one:
+                    # those indented under it, and those just above it (above the
+                    # first page they may be about the whole list, and stay).
+                    while hi < end and re.match(rf'\s{{{deep + 1},}}#', lines[hi]):
+                        hi += 1
+                    while at and re.match(rf'\s{{0,{deep}}}#', lines[lo - 1]):
+                        lo -= 1
+                if entry is None and len(rows) > 1:
+                    del lines[lo:hi]
+                elif entry is None:
+                    gone = here if len(block) > 1 else whole
+                    del lines[gone[0]:max(gone[1], hi)]
+                else:
+                    lines[lo:hi] = _edited_page_lines(lines[lo:hi], rows[at], entry, shown)
+    closing = text.split('\n')[end]
+    new_text = '\n'.join([*(line + cr for line in lines[:-1]), closing, *body])
+
+    def plain(pages: list) -> list:
+        return [{k: str(v) for k, v in p.items()} if isinstance(p, dict) else p for p in pages]
+
+    new_rows = [row for i, row in enumerate(rows) if i != at or entry is not None]
+    if entry is not None:
+        new_rows = (new_rows + [entry]) if at is None else (
+            new_rows[:at] + [entry] + new_rows[at + 1:])
+    want = {k: v for k, v in {**block, site: new_rows}.items() if k != site or v}
+    fm = FRONT_RE.match(new_text)
+    try:
+        after = safe_load_yaml(fm.group(1)) if fm else None
+    except (yaml.YAMLError, ValueError):
+        after = None
+    got = after.get(field) or {} if isinstance(after, dict) else None
+    if (not isinstance(got, dict) or set(got) != set(want)
+            or plain(got.get(site) or []) != plain(want.get(site) or [])
+            or any(got[k] != want[k] for k in want if k != site)
+            or {k: v for k, v in after.items() if k != field}
+            != {k: v for k, v in before.items() if k != field}):
+        raise ValueError(f'the edit to {field}: would not have read back as asked')
+    return new_text
+
+
+def _edited_page_lines(old: list[str], was: dict, entry: dict, shown: str) -> list[str]:
+    """One page's own lines, changed from `was` to `entry`: a `- {...}` line is
+    written again with its comment kept; a page the human wrote one key per
+    line keeps that shape."""
+    m = re.match(r'(\s*)-(\s+)(.*)$', old[0])
+    if m is None:
+        raise ValueError('a page there is laid out in a way this tool will not rewrite')
+    if m.group(3).startswith('{'):
+        if len(old) > 1:
+            raise ValueError('a page there runs over several lines')
+        return [f'{m.group(1)}{shown}' + scalar_line_comment('x: ' + m.group(3))]
+    out = list(old)
+    pad = ' ' * (len(m.group(1)) + 1 + len(m.group(2)))
+    for key in [*was, *(k for k in entry if k not in was)]:
+        if key in was and key in entry and str(was[key]) == str(entry[key]):
+            continue
+        i = next((i for i, line in enumerate(out) if re.match(
+            rf"""\s*(-\s+)?(["']?){re.escape(str(key))}\2\s*:""", line)), None)
+        if key not in entry:
+            if not i:
+                raise ValueError('a page there is laid out in a way this tool will not rewrite')
+            del out[i]
+        elif i is None:
+            out.append(f'{pad}{key}: {_flow_scalar(entry[key])}')
+        else:
+            head = re.match(r'\s*(?:-\s+)?', out[i]).group(0)
+            out[i] = (f'{head}{key}: {_flow_scalar(entry[key])}'
+                      + scalar_line_comment(out[i][len(head):]))
+    return out
 
 
 # The other sites whose person pages a person page links under "Elsewhere"
