@@ -143,6 +143,32 @@ class OneLookTests(ArchiveCase):
         self.assertEqual(self.set(THOMAS, 'ancestry', value='192837465').data['status'], 'ok')
         self.assertEqual(self.meta(THOMAS)['external_ids']['ancestry'], '382013742308/192837465')
 
+    def test_an_ancestry_id_that_names_the_tree_takes_the_place_of_the_bare_number(self) -> None:
+        self.put(SUSAN, f'external_ids:\n  ancestry: "55"  # her tree\n'
+                        f'external_reviewed:\n  ancestry: {day(1)}\n')
+        preview = self.set(SUSAN, 'ancestry', day=day(4), value='10/55', dry_run=True)
+        self.assertIn('ancestry id 55 is now 10/55', said(preview))
+        result = self.set(SUSAN, 'ancestry', day=day(4), value='10/55')
+        self.assertEqual((result.data['status'], result.data['id_added']), ('ok', '10/55'))
+        self.assertIn('ancestry id 55 is now 10/55', said(result))
+        self.assertEqual(self.meta(SUSAN)['external_ids'], {'ancestry': '10/55'})
+        self.assertIn('# her tree', self.path(SUSAN).read_text(encoding='utf-8'))
+        self.assertEqual(self.look(SUSAN, 'ancestry'), day(1))
+        for other in ('20/55', '10/56'):
+            self.assertEqual(self.set(SUSAN, 'ancestry', value=other).data['status'],
+                             'needs-replace')
+        self.assertEqual(self.meta(SUSAN)['external_ids'], {'ancestry': '10/55'})
+
+    def test_a_site_name_typed_in_quotes_is_updated_in_place(self) -> None:
+        for quote in ('"', "'"):
+            with self.subTest(quote):
+                self.setUp()
+                self.put(SUSAN, f'external_reviewed:\n  {quote}wikitree{quote}: {day(9)}\n')
+                self.assertEqual(self.set(SUSAN, 'wikitree', day=day(2)).data['status'], 'ok')
+                self.assertEqual(self.look(SUSAN, 'wikitree'), day(2))
+                text = self.path(SUSAN).read_text(encoding='utf-8')
+                self.assertEqual(text.count('wikitree'), 1)
+
     def test_an_id_someone_else_holds_is_refused_naming_them(self) -> None:
         before = self.snapshot()
         result = self.set(SUSAN, 'wikitree', value='Hartley-6084')
@@ -247,6 +273,24 @@ class FromFileTests(ArchiveCase):
         self.assertEqual(result.data['status'], 'refused')
         self.assertIn('line 3', said(result))
         self.assertIn('Cole-1', said(result))
+
+    def test_one_page_given_to_two_people_is_refused_whatever_its_capitals(self) -> None:
+        before = self.snapshot()
+        result = self.apply(f'{SUSAN},wikitree,Cole-1,{day(1)}',
+                            f'{LOUISA},wikitree,cole-1,{day(1)}')
+        self.assertEqual((result.exit_code, result.data['status']), (3, 'refused'))
+        self.assertIn('line 3', said(result))
+        self.assertIn('One profile is one person', said(result))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_ancestry_id_with_its_tree_is_kept_in_either_row_order(self) -> None:
+        for ids in (('55', '10/55'), ('10/55', '55')):
+            with self.subTest(ids):
+                self.setUp()
+                result = self.apply(*(f'{SUSAN},ancestry,{i},{day(1)}' for i in ids))
+                self.assertEqual(result.data['status'], 'ok')
+                self.assertIn('ancestry id 10/55 added', said(result))
+                self.assertEqual(self.meta(SUSAN)['external_ids'], {'ancestry': '10/55'})
 
     def test_a_file_it_cannot_read_is_refused_plainly(self) -> None:
         for rows, header, words in (
@@ -418,6 +462,14 @@ class MergeTests(unittest.TestCase):
                 self.assertEqual(self.days(survivor), {'wikitree': mine})
                 self.assertEqual(self.days(tomb), {'wikitree': theirs})
                 self.assertIn('external_reviewed: wikitree', said(result))
+
+    def test_words_where_the_survivor_should_list_sites_do_not_stop_the_merge(self) -> None:
+        result, survivor, tomb = self.merge(
+            'external_reviewed: last June\n',
+            f'external_reviewed:\n  wikitree: {day(1)}\n')
+        self.assertEqual(survivor['external_reviewed'], 'last June')
+        self.assertEqual(self.days(tomb), {'wikitree': day(1)})
+        self.assertIn('Each record keeps what it has', said(result))
 
 
 class LintTests(ArchiveCase):

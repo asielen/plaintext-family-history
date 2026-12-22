@@ -1311,7 +1311,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "6e1ed975af3ff0a42e2de86089923bd69bbd9dd48f6f5bb787a27d54a01249ef",
+      "sha256": "dd882f3c83fc79b889a1f057b49641e7e9f5a486bc41ec0347f1d25ba4e626ae",
       "spec_version": "2.90",
       "src": "tools/_lib.py"
     },
@@ -1486,7 +1486,7 @@
     {
       "path": ".fha/tools/confirm.py",
       "category": "operating",
-      "sha256": "ef40927a91d14c362d2b6c31ef97fda98cdd33ac8bd5b7d80317938fb730ab93",
+      "sha256": "d8cf01cb01c766955eff344d07ec1f291e9b5393e2dfbe1157adf5920e9e971e",
       "spec_version": "2.90",
       "src": "tools/confirm.py"
     },
@@ -1605,7 +1605,7 @@
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "2cf7e8f0871f6c0fa999f66d54c53cc3de6ec123c4c1a15029c08baf21430ca5",
+      "sha256": "38fea76b47b6aac0e1bbea3a78118c40d6606bb8561ad4f070b0f380e1d9e60d",
       "spec_version": "2.90",
       "src": "tools/person.py"
     },
@@ -2831,7 +2831,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a785c0eda5b88e746f7a641eb38acb7b93798b9a1c3e374ba2befc67f9acfa89",
+      "sha256": "2898c07a0475a61a027ca23fa091b7075018350958c427fab3b5cfdd7871a43d",
       "spec_version": "2.90",
       "src": "TOOLING.md"
     },

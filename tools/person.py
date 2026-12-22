@@ -295,6 +295,7 @@ from _lib import (
     tag_text,
     index_after_write,
     relationship_nature_word,
+    external_id_adds_tree,
     same_external_id,     # an Ancestry bare number and tree/number are one profile
     parse_questions,      # question entries, to check a --working-answer h-id exists
     strip_link_wrapper,
@@ -1575,6 +1576,14 @@ def _people_external_ids(
     return people, unreadable
 
 
+def _same_outside_page(site: str, a: object, b: object) -> bool:
+    """Do two ids name one page on `site`, for the rule that one page belongs
+    to one person? Capitals never tell two pages apart here: a page given to a
+    second person is refused, so the doubt goes to asking."""
+    return (str(a or '').strip().casefold() == str(b or '').strip().casefold()
+            or same_external_id(site, a, b))
+
+
 def _external_id_taken(
     archive_root: Path, pid: str, key: str, value: str, label: str,
     scan: tuple[list[tuple[str, str, str, dict]], list[Path]] | None = None,
@@ -1588,12 +1597,10 @@ def _external_id_taken(
     the same person and does not count. `scan` is `_people_external_ids`'s
     answer, for a caller checking many ids in one run."""
     people, unreadable = scan if scan is not None else _people_external_ids(archive_root)
-    want = value.strip().casefold()
     for other, name, into, ext in people:
         if pid in (other, into):
             continue
-        if any(str(k).casefold() == key and (str(v or '').strip().casefold() == want
-                                             or same_external_id(key, v, value))
+        if any(str(k).casefold() == key and _same_outside_page(key, v, value)
                for k, v in ext.items()):
             who = f'{fmt_id_display(other)} ({name})' if name else fmt_id_display(other)
             return (f'{key}: {value} already belongs to {who}. One profile is one person: '
@@ -1691,7 +1698,7 @@ def _set_external_entry(path: Path, text: str, field: str, key: str, value: str,
         for j in range(key_line + 1, span_end):
             if lines[j].strip():
                 child_indent = re.match(r'^(\s*)', lines[j]).group(1)
-                if re.match(rf'^{re.escape(key)}\s*:', lines[j].lstrip()):
+                if re.match(rf'''^(["']?){re.escape(key)}\1\s*:''', lines[j].lstrip()):
                     child_line = j
                     break
         if child_line is not None:
@@ -1873,7 +1880,8 @@ def _plan_external_looks(
                            'the right one, run `fha person set-external-id '
                            f'{fmt_id_display(pid)} {site} {value} --replace` first. '
                            'Nothing was written.')
-            if problem is None and not held:
+            # An Ancestry id that names the tree the one on record leaves out.
+            if problem is None and (not held or external_id_adds_tree(site, held, value)):
                 problem = _external_id_taken(archive_root, pid, site, value, label, scan())
                 edits.append(('external_ids', value))
             if problem is not None:
@@ -1891,7 +1899,8 @@ def _plan_external_looks(
         else:
             said = []
             if ('external_ids', value) in edits:
-                said.append(f'{site} id {value} added')
+                said.append(f'{site} id {held} is now {value}, the same person with '
+                            'the tree named' if held else f'{site} id {value} added')
             if ('external_reviewed', day) in edits:
                 said.append(f'{site} last looked at {day} '
                             + (f'(before that, {old})' if old else '(the first look on record)')
@@ -2171,7 +2180,8 @@ def _plan_looks_rows(archive_root: Path, rows: list[dict],
                             f'{row["id"]}, but line {kept["line"]} gives {kept["id"]}. '
                             'Keep the right one.')
             continue
-        if row['id'] and not kept['id']:
+        if row['id'] and (not kept['id'] or external_id_adds_tree(
+                row['site'], kept['id'], row['id'])):
             kept.update(id=row['id'], line=row['line'])
         kept['day'] = max(kept['day'], row['day'])
     given: dict[str, list[dict]] = {}   # site -> the looks that give an id there
@@ -2184,7 +2194,7 @@ def _plan_looks_rows(archive_root: Path, rows: list[dict],
                 f'line {look["line"]}: gives {look["person"]} the {look["site"]} id '
                 f'{look["id"]}, which line {other["line"]} gives to {other["person"]}. One '
                 'profile is one person.'
-                for other in earlier if same_external_id(look['site'], other['id'], look['id'])]
+                for other in earlier if _same_outside_page(look['site'], other['id'], look['id'])]
             earlier.append(look)
     plans: list[dict] = []
     for pid, sites in looks.items():

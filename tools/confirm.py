@@ -182,8 +182,8 @@ from _lib import (
     NARRATIVES_REL,
     narrative_paths,
     claim_status as read_claim_status,
-    ancestry_id_parts,
     external_reviewed_days,
+    external_id_adds_tree,
     same_external_id,
     event_files,
     LIVING_VALUES,
@@ -4104,10 +4104,7 @@ def run_confirm_merge(
             # and `tree/number`. The survivor keeps the form that names the
             # tree, since only that one opens the person's page there.
             strip_ext_keys.add(key_s)
-            survivor_parts = ancestry_id_parts(survivor_ext.get(key_s))
-            merged_parts = ancestry_id_parts(value)
-            if (survivor_parts and merged_parts and survivor_parts[0] is None
-                    and merged_parts[0] is not None):
+            if external_id_adds_tree(key_s, survivor_ext.get(key_s), value):
                 upgrade_ext_pairs.append((key_s, value))
                 folded['external_ids'] += 1
         else:
@@ -4123,14 +4120,15 @@ def run_confirm_merge(
     # The day each site was last looked at (SPEC A.7): the newer of the two
     # records' days, whichever record's id for that site was kept. An entry
     # either record holds that is not a readable day is left where it is, on
-    # the survivor and on the tombstone, and named.
+    # the survivor and on the tombstone, and named. A survivor whose whole
+    # field is not a list of sites (site '') can take no day at all.
     merged_days, merged_bad = external_reviewed_days(merged_meta)
     survivor_days, survivor_bad = external_reviewed_days(survivor_meta)
     fold_day_pairs: list[tuple[str, object]] = []
     newer_day_pairs: list[tuple[str, object]] = []
     strip_day_keys: set[str] = set()
     for site, day in merged_days.items():
-        if site in survivor_bad:
+        if site in survivor_bad or '' in survivor_bad:
             continue
         strip_day_keys.add(site)
         if site not in survivor_days:
@@ -4140,7 +4138,10 @@ def run_confirm_merge(
         else:
             continue
         folded['external_reviewed'] += 1
-    for site in sorted(set(merged_bad) | (set(survivor_bad) & set(merged_days))):
+    unmatched = set(merged_bad) | (set(survivor_bad) & set(merged_days))
+    if '' in survivor_bad and merged_days:
+        unmatched.add('')
+    for site in sorted(unmatched):
         result.add('warning',
                    f'external_reviewed: {(site + ": ") if site else ""}the day last looked '
                    'at could not be compared, because it is not a past day written like '

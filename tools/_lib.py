@@ -15976,6 +15976,17 @@ def same_external_id(site: str, a: object, b: object) -> bool:
     return pa[0] is None or pb[0] is None or pa[0] == pb[0]
 
 
+def external_id_adds_tree(site: str, held: object, new: object) -> bool:
+    """Is `new` the same Ancestry person as `held`, written with the tree that
+    `held` leaves out? Only the form with the tree opens the person's page
+    there (SPEC A.7), so it is the one to keep."""
+    if str(site).strip().lower() != 'ancestry' or not same_external_id(site, held, new):
+        return False
+    held_parts, new_parts = ancestry_id_parts(held), ancestry_id_parts(new)
+    return bool(held_parts and new_parts
+                and held_parts[0] is None and new_parts[0] is not None)
+
+
 _WHOLE_DAY_RE = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
 
 
