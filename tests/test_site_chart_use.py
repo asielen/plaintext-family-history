@@ -114,7 +114,7 @@ class AwkwardFamilyTests(unittest.TestCase):
         self.assertEqual(line.group(2).count('H'), 2)      # two lines, close together
         self.assertIn('chart-sex-m', out['svg'])
         self.assertIn('chart-sex-f', out['svg'])
-        self.assertIn('Blue: a man. Lilac: a woman.', out['key'])
+        self.assertIn('Blue: a man. Purple: a woman.', out['key'])
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')

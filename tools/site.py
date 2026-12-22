@@ -5973,7 +5973,7 @@ def _hourglass_key(model: dict) -> str:
     plain = [b for b in boxes if b['kind'] not in ('private', 'empty')]
     out = []
     if any(b.get('sex') in ('m', 'f') for b in plain):
-        out.append('Pale blue boxes are men and lilac boxes women.')
+        out.append('Blue boxes are men and purple boxes women.')
     if any(b.get('step') for b in boxes):
         out.append('A dashed box is a stepchild or a husband’s or wife’s other family.')
     if any(b['kind'] == 'private' for b in boxes):

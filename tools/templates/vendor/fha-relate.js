@@ -1460,7 +1460,7 @@
   function keyLine(marks, direct) {
     var out = [];
     if (direct) out.push('A direct line.');
-    if (marks.sex) out.push('Blue: a man. Lilac: a woman.');
+    if (marks.sex) out.push('Blue: a man. Purple: a woman.');
     if (marks.priv) out.push('Private: a living relative.');
     if (marks.other) out.push('Dashed line: a step, adoptive or foster tie.');
     return out.join(' ');

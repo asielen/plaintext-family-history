@@ -1517,7 +1517,7 @@
   /* The legend names only what the chart drew. */
   function legend(marks, state) {
     var out = [];
-    if (marks.sex) out.push('Blue: a man. Lilac: a woman.');
+    if (marks.sex) out.push('Blue: a man. Purple: a woman.');
     if (marks.step) out.push('Dashed: a stepchild, or a husband’s or wife’s other family.');
     if (marks.empty) out.push('Dashed: a parent not recorded yet.');
     if (marks.priv) out.push('Private: a living relative.');
@@ -1588,7 +1588,7 @@
   /* The words under a person page's family tree, naming only what it drew. */
   function personKey(marks) {
     var out = [];
-    if (marks.sex) out.push('Pale blue boxes are men and lilac boxes women.');
+    if (marks.sex) out.push('Blue boxes are men and purple boxes women.');
     if (marks.step) out.push('A dashed box is a stepchild or a husband’s or wife’s other family.');
     if (marks.priv) out.push('“Private” is a relative who is living, or whose living status is not known.');
     if (marks.empty) out.push('“Not recorded” is a parent or partner the records do not name yet.');

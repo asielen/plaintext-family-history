@@ -582,7 +582,7 @@ class TwoMarriagesTests(_TreeBase):
         self.assertIn('“Not recorded”', anc)   # her mother
         hour = draw(page, 'hourglass')['key']
         self.assertIn('A dashed box is a stepchild', hour)
-        self.assertIn('Pale blue boxes', hour)
+        self.assertIn('Blue boxes are men and purple boxes women.', hour)
         # With the step-family hidden, the key no longer explains it.
         self.assertNotIn('A dashed box', draw(page, 'hourglass', step=False)['key'])
 
