@@ -2534,8 +2534,12 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
   cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong); }
 .chart-link:hover { text-decoration-color: var(--link); }
 .chart-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: baseline; }
+/* Who is chosen stays in sight while a long chart scrolls, so a click low in
+   the chart is seen to do something: at the top of the window, or at the
+   bottom on a phone, where the line comes after the chart. */
 .chart-selection { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2);
-                   display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; }
+                   display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline;
+                   position: sticky; top: 0; z-index: 2; background: var(--paper); max-width: none; }
 .chart-sheet { margin: var(--space-3) 0; }
 /* A chart wider than the screen scrolls sideways with the family tree's
    soft shadow at the edge it runs past, so it never looks cut off. */
@@ -2556,6 +2560,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
   .chart-page > * { min-width: 0; }
   .chart-page > .chart-selection, .chart-page > .chart-zoom { order: 1; }
   .chart-page > .chart-sheet ~ * { order: 2; }
+  .chart-selection { top: auto; bottom: 0; padding-bottom: var(--space-2); }
 }
 /* On screen a chart keeps its own size and scrolls sideways when the
    screen is narrower, so names stay readable on a phone; the preview and

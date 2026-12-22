@@ -25003,10 +25003,11 @@ class _SiteBuilder:
                 if g['children']:
                     kids = [dict(c['box'], step=True, stepfam=True) for c in g['children']]
                     given = self._tree_given(u['spouse'])
+                    whose = 'child' if len(kids) == 1 else 'children'
                     out.append({'type': 'union', 'kind': 'step', 'label': '',
                                 'children': kids,
                                 'caption': step_caption(len(kids))
-                                + (f', children of {given}' if given else ''),
+                                + (f', {whose} of {given}' if given else ''),
                                 'stepfam': True})
             return out
 
@@ -25174,10 +25175,19 @@ class _SiteBuilder:
             if e is None:
                 continue
             # The child hangs under the marriage of a parent tied to them by
-            # birth, as the person is: never under a stepmother's marriage.
+            # birth, else of the one tied to them as the person is (the two
+            # who adopted the child together): never under a stepmother's
+            # marriage.
             natures = self._shown_parent_natures(ch['id'])
-            home = next((s for s in spouse_ids if s in ch.get('co_parents', [])
-                         and s in natures and natures[s] is None), None)
+            mine_is = natures.get(pid)
+            married = [s for s in spouse_ids if s in ch.get('co_parents', []) and s in natures]
+            home = next((s for s in married if natures[s] is None), None)
+            if home is None and mine_is:
+                home = next((s for s in married if natures[s] == mine_is), None)
+            # A child adopted or fostered says so on the box, as in
+            # Descendants; a Private box says nothing.
+            if mine_is and e['box']['kind'] in ('shown', 'stub'):
+                e['box']['tie'] = 'adopted' if mine_is == 'adoptive' else mine_is
             if not home:
                 # The other parent, never recorded married to the person,
                 # when the two have a family group sheet: the plain list

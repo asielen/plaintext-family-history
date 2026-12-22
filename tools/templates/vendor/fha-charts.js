@@ -651,11 +651,24 @@
    * the row hangs from, `knot` the row of the marriage a child hangs from
    * (-1 for a child who hangs from the person's own box), `beside` the
    * first union when it sits on the person's own row; `unwed` marks
-   * parents never recorded married. */
+   * parents never recorded married.
+   *
+   * A person met a second time (cousins who married are both on the chart
+   * already) is marked `again`, and a couple's children are drawn once: the
+   * second box says "shown above", so two boxes never read as two people. */
   function descendantRows(data, state) {
     var kids = childrenIndex(data);
     var rows = [];
     var seen = {};
+    var boxed = {}, familyDrawn = {};
+    // Is this the person's second box? A Private card says nothing of who it is.
+    function again(key) {
+      if (isPrivate(data, key, state)) return false;
+      if (boxed[key]) return true;
+      boxed[key] = true;
+      return false;
+    }
+    function pair(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
     function marriage(owner, sp) {
       var shown = state.dates && !isPrivate(data, sp[0], state) && !isPrivate(data, owner, state);
       // The year to order by, read out of the label whatever its words
@@ -665,7 +678,7 @@
     }
     function walk(key, depth, nature, mark, from, knot) {
       var row = { kind: 'person', key: key, depth: depth, nature: nature || '', mark: mark || '',
-                  from: from, knot: knot == null ? -1 : knot, beside: null };
+                  from: from, knot: knot == null ? -1 : knot, beside: null, again: again(key) };
       var at = rows.length;
       rows.push(row);
       // The line of a child of a couple starts at their knot: tell the
@@ -720,12 +733,20 @@
           groups.splice(at, 0, u.kids);
         });
       var first = 0;
-      if (!direct.length && spouses.length) { row.beside = spouses[0]; first = 1; }
+      if (!direct.length && spouses.length) { row.beside = spouses[0]; row.beside.again = again(spouses[0].key); first = 1; }
+      // The children of a couple already drawn from the other partner's side
+      // are above: not drawn a second time.
+      groups = groups.map(function (list, i) {
+        var both = pair(key, spouses[i].key);
+        if (familyDrawn[both]) return [];
+        if (list.length) familyDrawn[both] = true;
+        return list;
+      });
       function under(list, knot) { list.forEach(function (k) { walk(k[0], depth + 1, k[1], k[2], at, knot); }); }
       under(row.beside ? groups[0] : direct, row.beside ? at : -1);
       for (var i = first; i < spouses.length; i++) {
         rows.push({ kind: 'wed', key: spouses[i].key, depth: depth, owner: key, from: at,
-                    year: spouses[i].year, tie: spouses[i].tie, unwed: !!spouses[i].unwed });
+                    year: spouses[i].year, tie: spouses[i].tie, unwed: !!spouses[i].unwed, again: again(spouses[i].key) });
         under(groups[i], rows.length - 1);
       }
       return row;
@@ -751,15 +772,27 @@
       var m = row.kind === 'wed' ? row : row.beside;
       if (m) mw = Math.max(mw, Math.ceil(words(m).length * DESC.cw) + 10);
     });
+    // Boxes wide enough for the longest name whole, up to half as wide again.
+    rows.forEach(function (row) {
+      [row.key, row.beside && row.beside.key].forEach(function (key) {
+        var name = key ? nameOf(data, key, state) : '';
+        if (name.length > 28) bw = Math.min(300, Math.max(bw, Math.ceil(20 + textWidth(name, 12))));
+      });
+    });
+    var chars = 28 + Math.floor((bw - DESC.bw) / (12 * 0.56));
     function box(key, x, y, extra, flags, note) {
       var yrs = wordYears(yearsOf(data, key, state));
       var tags = nodeTags(data, key, state, extra, marks, flags);
+      if (flags.again) {
+        yrs = yrs ? yrs + ' (shown above)' : 'shown above';
+        tags[0] = tags[0].replace(/ aria-label="([^"]*)"/, ' aria-label="$1, shown above"');
+      }
       note = note || '';
       // The name is shortened to fit, never the word for the tie.
       boxes.push(tags[0] + '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + bh + '" rx="6"/>' +
         '<text x="' + (x + 10) + '" y="' + (y + (yrs ? 15 : 22)) + '" font-size="12"' +
         (/chart-root/.test(extra) ? ' font-weight="700"' : '') + '>' +
-        esc(fit(nameOf(data, key, state), 28 - note.length) + note) + '</text>' +
+        esc(fit(nameOf(data, key, state), chars - note.length) + note) + '</text>' +
         (yrs ? '<text class="chart-years" x="' + (x + 10) + '" y="' + (y + 29) + '" font-size="10">' + esc(yrs) + '</text>' : '') +
         tags[1]);
     }
@@ -775,7 +808,7 @@
         lines.push('<path class="chart-line" d="M' + (x + bw + mw / 2) + ' ' + mark.below +
           'V' + (y + bh + (rh - bh) / 2) + 'H' + (x + DESC.trunk) + '"/>');
       }
-      box(m.key, x + bw + mw, y, 'chart-spouse', { weak: m.tie === 'w', guess: m.tie === 'h' });
+      box(m.key, x + bw + mw, y, 'chart-spouse', { weak: m.tie === 'w', guess: m.tie === 'h', again: m.again });
       if (mark.sheet) boxes.push(mark.sheet);
       W = Math.max(W, x + 2 * bw + mw + 10);
     }
@@ -813,7 +846,7 @@
           '" d="M' + (p.x + DESC.trunk) + ' ' + start + 'V' + (y + bh / 2) + 'H' + x + '"/>');
       }
       var note = row.nature && !isPrivate(data, row.key, state) ? ' (' + (row.nature === 'adoptive' ? 'adopted' : row.nature) + ')' : '';
-      box(row.key, x, y, row.depth === 0 ? 'chart-root' : '', { weak: row.mark === 'w', guess: row.mark === 'h' }, note);
+      box(row.key, x, y, row.depth === 0 ? 'chart-root' : '', { weak: row.mark === 'w', guess: row.mark === 'h', again: row.again }, note);
       W = Math.max(W, x + bw + 10);
       if (row.beside) wed(row.key, row.beside, x, y);
     });
@@ -934,6 +967,20 @@
   }
 
 
+  /* A child who is not the person's by birth: the word after the name
+   * ("Arno Hartley (adopted)"), as Descendants writes it. A long name is
+   * shortened, never the word. */
+  function hgLines(b, text) {
+    if (!b.tie) return nameLines(text, HG.bw, 12);
+    var note = '(' + b.tie + ')', chars = Math.floor((HG.bw - 14) / (12 * 0.55));
+    var lines = nameLines(text, HG.bw, 12);
+    var last = lines[lines.length - 1];
+    if (last.length + 1 + note.length <= chars) lines[lines.length - 1] = last + ' ' + note;
+    else if (lines.length < 2) lines.push(note);
+    else lines[1] = fit(last, chars - note.length - 1) + ' ' + note;
+    return lines;
+  }
+
   function hgBox(b, x, y, marks) {
     var cls = 'chart-node';
     var text = b.name || '';
@@ -946,7 +993,7 @@
     if (b.me) cls += ' chart-root';
     if (b.step) { cls += ' chart-step'; marks.step = true; }
     var link = b.kind === 'shown' && b.url && !b.me;
-    var lines = b.kind === 'shown' || b.kind === 'stub' ? nameLines(text, HG.bw, 12) : [text];
+    var lines = b.kind === 'shown' || b.kind === 'stub' ? hgLines(b, text) : [text];
     var yrs = b.kind === 'shown' || b.kind === 'stub' ? (b.years || '') : '';
     var n = lines.length + (yrs ? 1 : 0);
     var cx = x + HG.bw / 2;
@@ -962,7 +1009,7 @@
     }
     if (b.kind === 'empty') body += '<title>Not recorded yet</title>';
     if (b.hypothesis) body += '<title>An unsourced hypothesis</title>';
-    var label = text + (yrs ? ', ' + yrs : '');
+    var label = text + (b.tie ? ' (' + b.tie + ')' : '') + (yrs ? ', ' + yrs : '');
     if (link) return '<a href="' + esc(b.url) + '" class="' + cls + '" aria-label="' + esc(label) + '">' + body + '</a>';
     return '<g class="' + cls + '"' + (b.me ? ' aria-current="page"' : '') + '>' + body + '</g>';
   }
@@ -998,7 +1045,10 @@
       var bar = y - HG.drop;
       lastBar = bar;
       var first = x0 + HG.bw / 2, last = x0 + w - HG.bw / 2;
-      var tie = from != null ? cx : mid;
+      // Only the first bar reaches over to the marriage: the rows below it
+      // hang from the middle of the block, between two boxes, so no line runs
+      // through a child and makes the next row look like their children.
+      var tie = from != null && r === 0 ? cx : mid;
       out.lines.push('<path class="' + line + '" d="M' + Math.min(first, tie) + ' ' + bar + 'H' + Math.max(last, tie) + '"/>');
       row.forEach(function (b, i) {
         var bx = x0 + i * (HG.bw + HG.gap);
@@ -1007,7 +1057,11 @@
       });
       left = Math.min(left, x0); right = Math.max(right, x0 + w); bottom = y + HG.bh;
     }
-    if (from != null) out.lines.push('<path class="' + line + '" d="M' + cx + ' ' + from + 'V' + lastBar + '"/>');
+    var firstBar = top - HG.drop;
+    if (from != null) {
+      out.lines.push('<path class="' + line + '" d="M' + cx + ' ' + from + 'V' + (mid === cx ? lastBar : firstBar) + '"/>');
+      if (mid !== cx && lastBar > firstBar) out.lines.push('<path class="' + line + '" d="M' + mid + ' ' + firstBar + 'V' + lastBar + '"/>');
+    }
     return { left: left, right: right, bottom: bottom };
   }
 
@@ -1342,10 +1396,8 @@
     return Math.max(MIN_NAME_PX / (name || 12), Math.min(fitScale, 1.4));
   }
 
-  /* The chart for the state, and what it drew (for the legend). */
-  function draw(data, state) {
-    var marks = newMarks();
-    var fn = state.type === 'pedigree' ? pedigreeSvg : state.type === 'descendants' ? descendantsSvg : fanSvg;
+  /* The state a chart is drawn in, on the screen and on paper. */
+  function shaded(state) {
     // "Shade" colours each box by the person's sex on every chart, as the
     // person page's family tree does: blue a man, lilac a woman. Blue and
     // lilac never mean the father's and mother's side; on a pedigree or a
@@ -1353,7 +1405,14 @@
     var own = {};
     for (var k in state) { if (state.hasOwnProperty(k)) own[k] = state[k]; }
     own.sexes = !!state.shade;
-    state = own;
+    return own;
+  }
+
+  /* The chart for the state, and what it drew (for the legend). */
+  function draw(data, state) {
+    var marks = newMarks();
+    var fn = state.type === 'pedigree' ? pedigreeSvg : state.type === 'descendants' ? descendantsSvg : fanSvg;
+    state = shaded(state);
     return { svg: fn(data, state, marks), marks: marks };
   }
 
@@ -1567,7 +1626,7 @@
     printLines: printLines, tileLines: tileLines,
     slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords,
     // The box parts the relationship page (fha-relate.js) draws with.
-    esc: esc, fit: fit, nameOf: nameOf, yearsOf: yearsOf };
+    esc: esc, fit: fit, nameOf: nameOf, yearsOf: yearsOf, nameLines: nameLines };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (!global.document) return;
   global.FhaCharts = api;
@@ -1741,12 +1800,21 @@
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-zoom]'), function (b) {
       b.addEventListener('click', function () {
         var how = b.getAttribute('data-chart-zoom');
+        // The part of the chart in the middle of the box stays there, and
+        // the button stays under the pointer, for the next press.
+        var svg = holder.querySelector('svg'), box = holder.getBoundingClientRect(), at = b.getBoundingClientRect().top;
+        var was = svg && svg.getBoundingClientRect(), mid = box.left + holder.clientWidth / 2;
+        var part = was && was.width ? (mid - was.left) / was.width : 0.5;
         if (how === 'fit') state.zoom = 'fit';
         else {
           var now = typeof state.zoom === 'number' && state.zoom ? state.zoom : currentScale();
           state.zoom = Math.max(0.25, Math.min(4, now * (how === 'in' ? 1.25 : 0.8)));
         }
         applyZoom();
+        if (!svg) return;
+        var now2 = svg.getBoundingClientRect();
+        holder.scrollLeft += now2.left + part * now2.width - mid;
+        global.scrollBy(0, b.getBoundingClientRect().top - at);
       });
     });
     var gen = q('[data-chart-gen]');
@@ -1813,12 +1881,12 @@
       if (state.type !== 'pedigree' || state.tiles > 1) return;
       printing = true;
       var plan = pedigreePrintPlan(data, state);
-      var marks = newMarks();
-      holder.innerHTML = pedigreeSvg(data, state, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw });
+      var marks = newMarks(), paperState = shaded(state);
+      holder.innerHTML = pedigreeSvg(data, paperState, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw });
       body.setAttribute('data-orient', plan.orient);
       if (plan.halves) {
         var box = q('[data-chart-tiles-print]');
-        box.innerHTML = '<div class="chart-tile">' + pedigreeSvg(data, state, newMarks(), { paper: true, half: 2, bw: plan.bw }) +
+        box.innerHTML = '<div class="chart-tile">' + pedigreeSvg(data, paperState, newMarks(), { paper: true, half: 2, bw: plan.bw }) +
           '<div class="chart-print-head"><p class="chart-print-title">' + esc(chartTitle(data, state)) +
           ', continued: the mother’s side</p></div></div>';
         body.classList.add('chart-halves');
