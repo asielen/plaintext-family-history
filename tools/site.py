@@ -223,7 +223,8 @@ CODE MAP
   Drawn symbols (design/symbols/; the builder copies them, `_symbol_href`)
     _PAGE_SYMBOLS: which page symbol each kind of page shows
     _SYMBOL_SIZES: the width and height each kind is drawn at
-    record_tag: a source page's tag, from its source_type
+    record_tag: a source page's tag, from its source_type and a subtype the tools know
+    record_kind_words: the same kind in words, for the page and its rows
     timeline_mark: a timeline line's mark, from its claim or event type
 
   Source pages (census answers, SPEC §14)
@@ -929,26 +930,42 @@ def _hero_phone_size(original: tuple[int, int]) -> tuple[int, int] | None:
         return None
     return max(1, round(w * scale)), max(1, round(h * scale))
 
-# A person with no photo gets one of five ready-drawn pictures on their page,
+# A person with no photo gets one of eight ready-drawn pictures on their page,
 # in the version for a man, a woman, or a person whose sex is not recorded
-# (design/placeholders/{design}-{version}.svg). The order is fixed: the
-# pictures were drawn and picked against it, so reordering it would give every
-# person in every archive a different picture.
+# (design/placeholders/{design}-{version}.svg). Both lists only ever grow, at the
+# end of the second: reordering either, or moving a name between them, would give
+# people in every archive a different picture.
 _PLACEHOLDER_DESIGNS = ('map', 'astrolabe', 'silhouette', 'theatre', 'hoop')
+# Designs added later. Each takes an even share of people from those before it
+# and moves nobody else, so a relative who knows Ida by her hoop keeps finding it
+# unless she is one of the few who got the new picture.
+_PLACEHOLDER_ADDED = ('screen', 'window', 'card')
 
 
 def placeholder_picture(person_id: str, sex: str | None) -> str:
     """Which picture a person with no photo gets: a file stem such as
     'hoop-female'. The design comes from the SHA-1 of the person's ID, so
     across a family it looks random while one person gets the same picture on
-    every build and every machine. `sex` is the record's `sex:` (SPEC §9,
+    every build and every machine. The ID picks one of the first five designs;
+    then each design added since, in order, takes one person in N, where N is
+    the number of designs with it counted. That leaves every design with an
+    equal share, and a person either keeps the picture they had or gets a new
+    design, never another of the old ones. `sex` is the record's `sex:` (SPEC §9,
     M | F | intersex | unknown): M and F pick the man's and woman's versions,
     and anything else, or nothing, the unfinished one drawn for a sex not
     recorded. The ID is lowercased first, since IDs match without regard to
     case (SPEC §10)."""
     key = {'M': 'male', 'F': 'female'}.get(str(sex or '').strip().upper(), 'unknown')
-    n = int(hashlib.sha1(person_id.strip().lower().encode('utf-8')).hexdigest(), 16)
-    return f'{_PLACEHOLDER_DESIGNS[n % len(_PLACEHOLDER_DESIGNS)]}-{key}'
+    pid = person_id.strip().lower()
+
+    def draw(text: str) -> int:
+        return int(hashlib.sha1(text.encode('utf-8')).hexdigest(), 16)
+
+    design = _PLACEHOLDER_DESIGNS[draw(pid) % len(_PLACEHOLDER_DESIGNS)]
+    for count, added in enumerate(_PLACEHOLDER_ADDED, start=len(_PLACEHOLDER_DESIGNS) + 1):
+        if draw(f'{added}:{pid}') % count == 0:
+            design = added
+    return f'{design}-{key}'
 
 
 # The drawn pictures a story with no photo of its own shows on its card
@@ -9487,8 +9504,8 @@ _SYMBOL_SIZES = {
     'mark': (15, 15),       # viewBox 24 x 24, the text's own size
 }
 
-# A source page's tag, by its `source_type` (SPEC §14's vocabulary). A type
-# with no tag of its own (dna, website, ephemera, or none) shows the general
+# A source page's tag, by its `source_type` (SPEC §14's vocabulary). Every
+# type has its own; a word outside the vocabulary, or none, shows the general
 # source symbol.
 _RECORD_TAGS = {
     'census': 'record-census',
@@ -9498,13 +9515,57 @@ _RECORD_TAGS = {
     'interview': 'record-interview',
     'letter': 'record-letter',
     'military-record': 'record-military',
-    'land-record': 'record-will-or-deed',
+    'land-record': 'record-land',
     'probate': 'record-will-or-deed',
-    'directory': 'record-book',
+    'directory': 'record-directory',
+    'dna': 'record-dna',
     'book': 'record-book',
+    'website': 'record-website',
     'artifact': 'record-keepsake',
+    'creative-work': 'record-creative-work',
     'proof-argument': 'record-proof-argument',
+    'ephemera': 'record-ephemera',
     'other': 'record-other',
+}
+
+# A kind of record inside a type, by the exact word in the record's
+# `subtype:` (case, and a hyphen for a space, aside). These are the words SPEC
+# §14 fixes, in its order; a test holds the two lists together. Never read from a title,
+# a filename or part of a longer phrase: "obituary index" is not an obituary.
+_SUBTYPE_TAGS = {
+    'immigration': 'record-passenger-list',
+    'naturalization': 'record-naturalization',
+    'passport': 'record-passport',
+    'draft card': 'record-draft-card',
+    'school record': 'record-school',
+    'yearbook': 'record-school',
+    'church register': 'record-church-record',
+    'family bible': 'record-family-bible',
+    'gravestone': 'record-gravestone',
+    'obituary': 'record-obituary',
+    'postcard': 'record-postcard',
+    'map': 'record-map',
+    'audio recording': 'record-recording',
+    'home movie': 'record-film',
+}
+
+# The types whose subtype may change the tag, and to which: a postcard is
+# filed as a letter, an obituary as a newspaper cutting. `other` takes them
+# all; a type not listed (a census, a DNA test) always keeps its own.
+_SUBTYPES_READ = {
+    'other': frozenset(_SUBTYPE_TAGS.values()),
+    'vital-record': frozenset({'record-church-record'}),
+    'newspaper': frozenset({'record-obituary'}),
+    'letter': frozenset({'record-postcard'}),
+    'photo': frozenset({'record-gravestone', 'record-postcard'}),
+    'military-record': frozenset({'record-draft-card'}),
+    'land-record': frozenset({'record-map'}),
+    'website': frozenset({'record-gravestone', 'record-obituary'}),
+    'ephemera': frozenset({'record-postcard', 'record-map'}),
+    'creative-work': frozenset({'record-recording', 'record-film'}),
+    'book': frozenset({'record-family-bible', 'record-church-record', 'record-school'}),
+    'artifact': frozenset({'record-family-bible', 'record-gravestone', 'record-postcard'}),
+    'interview': frozenset({'record-recording', 'record-film'}),
 }
 
 # A timeline line's mark, by the claim type it shows (SPEC §8.2). A type not
@@ -9533,16 +9594,36 @@ _EVENT_KIND_MARKS = {
 }
 
 
-def record_tag(source_type, subtype=None) -> str:
-    """The symbol a source page shows beside its title: the tag for its
-    `source_type`, else the general source symbol. SPEC §14 files a passenger
-    list or other immigration record as `other` with `subtype: immigration`,
-    so that one subtype gets the passenger-list tag; every other subtype is
-    free text and is not read."""
+def _tag_and_kind(source_type, subtype=None) -> tuple[str, str]:
+    """(a record's tag, the word that chose it): the tag for its
+    `source_type`, with '' for the word, or for the kind of record its `subtype:` names when that
+    is one of the words in `_SUBTYPE_TAGS` and the type can hold one
+    (`_SUBTYPES_READ`). A record filed as `other` whose subtype is itself a
+    source type ("letter") shows that type's tag. Any other subtype is free
+    text and changes nothing."""
     kind = str(source_type or '').strip().lower()
-    if kind == 'other' and str(subtype or '').strip().lower() == 'immigration':
-        return 'record-passenger-list'
-    return _RECORD_TAGS.get(kind, 'page-source')
+    word = ' '.join(str(subtype or '').lower().replace('-', ' ').split())
+    tag = _SUBTYPE_TAGS.get(word)
+    if tag in _SUBTYPES_READ.get(kind, ()):
+        return tag, word
+    if kind == 'other' and word.replace(' ', '-') in _RECORD_TAGS:
+        return _RECORD_TAGS[word.replace(' ', '-')], word
+    return _RECORD_TAGS.get(kind, 'page-source'), ''
+
+
+def record_tag(source_type, subtype=None) -> str:
+    """The symbol a source page shows beside its title (`_tag_and_kind`)."""
+    return _tag_and_kind(source_type, subtype)[0]
+
+
+def record_kind_words(source_type, subtype=None) -> str:
+    """What kind of record it is, in the words that go with its tag:
+    "Passport" where the subtype chose the tag, else the type ("Census").
+    The tag is hidden from a screen reader and left off paper, so without
+    the word a passport filed as `other` would read only "Other". Filters
+    and the "By kind" sort go by the type (`_source_type_label`)."""
+    word = _tag_and_kind(source_type, subtype)[1].replace('bible', 'Bible')
+    return word[:1].upper() + word[1:] if word else _source_type_label(source_type)
 
 
 def relationship_role_key(subtype, pairs, pid: str) -> str | None:
@@ -15092,6 +15173,11 @@ class _SiteBuilder:
         years_later = _years_told_later(
             row['date_edtf'], [c['date_max'] or c['date_edtf'] for c in shown_rows])
 
+        subtype = ''
+        try:
+            subtype = str(rec['meta'].get('subtype') or '').strip()
+        except Exception:  # noqa: BLE001 - an unreadable record has no subtype to show
+            pass
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
             # The owner's `display_note:` under the title, and the line that
@@ -15101,7 +15187,7 @@ class _SiteBuilder:
             'lead_line': self._lead_line(sid, source_type),
             'filing_title': (row['filing_title'] or '') if row['filing_title'] != row['title'] else '',
             'source_type': source_type, 'citation': citation,
-            'kind_line': f'Source, {_source_type_label(source_type)}' if source_type else 'Source',
+            'kind_line': f'Source, {record_kind_words(source_type, subtype)}' if source_type else 'Source',
             'date': self._date_html(row['date_edtf']), 'repository': _unless_unknown(row['repository']),
             # `repository:` is where the record is kept or was found
             # (an archive, a website, "family collection"), for a newspaper
@@ -15184,11 +15270,6 @@ class _SiteBuilder:
         # A photo that is this record shows the same facts on its own page,
         # read from here so the two pages never disagree. Its folder is one
         # level down like sources/, so the claims' links work there as-is.
-        subtype = ''
-        try:
-            subtype = str(rec['meta'].get('subtype') or '').strip()
-        except Exception:  # noqa: BLE001 - an unreadable record has no subtype to show
-            pass
         self._source_page_ctx[sid] = {
             'title': ctx['title'], 'note': ctx['note'], 'date': ctx['date'],
             'repository': ctx['repository'],
@@ -23450,8 +23531,8 @@ class _SiteBuilder:
             also = []
         kinds: dict[str, int] = {}
         for r in rows:
-            if r['kind']:
-                kinds[r['kind']] = kinds.get(r['kind'], 0) + 1
+            if r['type']:
+                kinds[r['type']] = kinds.get(r['type'], 0) + 1
         # Sorts by kind and by where held read a number (the list's own
         # rule), so each row carries its rank in those orders.
         kind_rank = {k: i for i, k in enumerate(sorted(kinds, key=_index_plain))}
@@ -23461,7 +23542,7 @@ class _SiteBuilder:
         # holds, what the record says (vendor/fha-records.js joins them in
         # the browser), so the page carries those words once.
         for r in rows:
-            r['kind_rank'] = kind_rank.get(r['kind'])
+            r['kind_rank'] = kind_rank.get(r['type'])
             r['held_rank'] = held_rank.get(r['held'])
         decades = sorted({r['decade'] for r in rows if r['decade'] != 'undated'})
         all_rows = rows + restricted
@@ -35995,7 +36076,9 @@ class _SiteBuilder:
         many differ from a person's page. The list file carries what the
         row needs in short keys: `dt` the date in words when it says more
         than the year, `n` the facts, `x` those that differ, `th` the small
-        picture, `nt` the owner's `display_note:` and `g` the tag, a position in the file's `tags`."""
+        picture, `nt` the owner's `display_note:`, `k` its kind in words when
+        that is not its type ("Passport"), and `g` the tag, a position in the
+        file's `tags`."""
         self._page_label = 'sources.html'
         entries = self._search_entries()
         sources = entries['sources']
@@ -36017,6 +36100,8 @@ class _SiteBuilder:
                 e['th'] = r['thumb']
             if r['note']:
                 e['nt'] = r['note']
+            if r['kind'] != e['type']:
+                e['k'] = r['kind']
             if r['tag']:
                 if r['tag'] not in tag_at:
                     tag_at[r['tag']] = len(tags)
@@ -36069,9 +36154,13 @@ class _SiteBuilder:
             'nav_current': 'sources'})
 
     def _record_tag_href(self, sid: str, page_dir: Path) -> str | None:
-        """The link to a record's tag (`record_tag`: its `source_type`, and
-        for `other` its subtype, read when its page was built), the picture
-        a record row shows when it has no scan and as a badge when it has.
+        """The link to a record's tag (`record_tag`), the picture a record
+        row shows when it has no scan and as a badge when it has."""
+        return self._symbol_href(record_tag(*self._record_type_words(sid)), page_dir)
+
+    def _record_type_words(self, sid: str) -> tuple[str, str | None]:
+        """A record's (`source_type`, `subtype`), read when its page was
+        built: what its tag and its kind in words are picked from.
 
         The kind and subtype come from the record itself, the same on both
         sites wherever both give it a page: in `fha site --both` they are
@@ -36084,7 +36173,7 @@ class _SiteBuilder:
                 self._held_back('record tag not known')
         row = self.source_meta.get(sid)
         source_type = ctx.get('source_type', row['source_type'] if row is not None else '')
-        return self._symbol_href(record_tag(source_type, ctx.get('subtype')), page_dir)
+        return source_type, ctx.get('subtype')
 
     # - copies of one record (`copy_of:`, SPEC Appendix A.6) -
 
@@ -36191,8 +36280,9 @@ class _SiteBuilder:
     def _record_row(self, sid: str, page_dir: Path, counts: bool = True) -> dict:
         """One record as a record row (`record_row` in _parts.html,
         `recordRow` in vendor/fha-index.js) on a page in `page_dir`:
-        href, title, date (in words, as exact as known), kind, held (where
-        it is held), facts (how many its page gives), differ (how many of
+        href, title, date (in words, as exact as known), kind (what it is,
+        `record_kind_words`), type (its `source_type` in words, which the
+        filters go by), held (where it is held), facts (how many its page gives), differ (how many of
         those differ from a person's page), thumb (its scan's small picture,
         `_record_thumb`) and tag (its record tag). `people` is left for the
         caller, who knows whose names belong in the line; a person's page
@@ -36207,7 +36297,8 @@ class _SiteBuilder:
             # The owner's `display_note:`, a sentence under the title.
             'note': (row['display_note'] or '').strip(),
             'date': _humanize_edtf(date) if date else '',
-            'kind': _source_type_label(row['source_type']),
+            'kind': record_kind_words(*self._record_type_words(sid)),
+            'type': _source_type_label(row['source_type']),
             'held': _unless_unknown(row['repository']),
             'people': '',
             'facts': self._source_claim_counts.get(sid, 0) if counts else 0,
@@ -37141,7 +37232,7 @@ class _SiteBuilder:
             records, more_records = self._surname_records(pids, page_dir)
             kinds: dict[str, int] = {}
             for r in records:
-                kinds[r['kind']] = kinds.get(r['kind'], 0) + 1
+                kinds[r['type']] = kinds.get(r['type'], 0) + 1
             self._write_page(page_dir / f'{grp["slug"]}.html', 'surname.html', {
                 'root_prefix': '..', 'linked': self.linked, 'display': grp['display'],
                 'also': grp['also'], 'count': len(rows), 'first': first, 'last': last,

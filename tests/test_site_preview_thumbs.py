@@ -397,12 +397,19 @@ class OldPreviewAfterASharedBuildTests(unittest.TestCase):
         self.assertEqual(self._left(), [])
 
     def test_a_changed_original_lets_its_old_copies_go(self):
-        rel = next(self.old[p] for p in sorted(self._drawn()))
-        [original] = [p for p in self.root.rglob(rel.rsplit('/', 1)[1])
-                      if p.as_posix().endswith(rel) and '.cache' not in p.parts]
-        tg.Image.new('RGB', (900, 700), (3, 90, 40)).save(original)
+        # Picked by the original's own path: the copies' names hold its file
+        # time, so their order differs from one machine to the next. One in a
+        # folder, and one straight under photos/ whose path has no folder.
+        rels = sorted({self.old[p] for p in self._drawn()})
+        changed = {next(r for r in rels if '/' in r), next(r for r in rels if '/' not in r)}
+        for rel in changed:
+            [original] = [p for p in self.root.rglob(rel.rsplit('/', 1)[-1])
+                          if p.as_posix().endswith('/' + rel) and '.cache' not in p.parts]
+            tg.Image.new('RGB', (900, 700), (3, 90, 40)).save(original)
         self._shared()
-        self.assertEqual([p for p in self._left() if self.old[p] == rel], [])
+        left = {self.old[p] for p in self._left()}
+        self.assertEqual(left & changed, set())
+        self.assertTrue(left, 'a picture nobody changed keeps its copy')
 
 
 if __name__ == '__main__':
