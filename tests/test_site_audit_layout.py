@@ -186,6 +186,49 @@ class PageMarkupTests(unittest.TestCase):
             self.assertNotIn('See the photo', tpl, name)
 
 
+class ReadsAsOneSiteTests(unittest.TestCase):
+    """The December 2026 look at the whole site: a record page that ran off a
+    phone, and lines that read or sat differently from the same line elsewhere."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = _site()
+
+    def test_the_long_line_of_the_marks_key_wraps_on_a_phone(self):
+        page = (self.out / 'sources' / 's-7k2m9q4w1e.html').read_text(encoding='utf-8')
+        legend = re.search(r'mark-legend">(.*?)</p>', page, re.S).group(1)
+        self.assertIn('no mark: a fact', legend)
+        for kept_whole in re.findall(r'<span class="legend-item">(.*?)</span>\s*(?:&middot;|$)', legend, re.S):
+            self.assertNotIn('no mark', kept_whole)
+
+    def test_one_grave_is_not_said_to_be_sorted_by_place(self):
+        page = (self.out / 'graves.html').read_text(encoding='utf-8')
+        self.assertIn('1 grave in the family\'s records.</p>', page)
+
+    def test_every_page_is_cited_in_the_same_form(self):
+        page = (self.out / 'families' / 'p-cd795c61e0_p-de957bcda1.html').read_text(encoding='utf-8')
+        self.assertIn('<p class="cite-page family-cite">Cite this page: "Thomas Edward Hartley &amp; Margaret A. Cole, '
+                      'family group." The Hartley Family Archive. Last updated', page)
+        # The citation line is for the screen; the paper's own line says the same.
+        self.assertRegex(page, r'print-only">Printed from The Hartley Family Archive: Thomas Edward Hartley '
+                               r'&amp; Margaret A\. Cole, family group\. Last updated')
+
+    def test_the_link_after_a_list_stands_clear_of_its_last_row(self):
+        for name, words in (('born/1850.html', 'Everyone, by family name'),
+                            ('people-by-time.html', 'Everyone, by family name'),
+                            ('surnames/hartley.html', 'All family names'),
+                            ('tags/freemason.html', 'Everyone on this site'),
+                            ('index.html', 'All stories &amp; events')):
+            page = (self.out / name).read_text(encoding='utf-8')
+            self.assertRegex(page, r'<p class="after-list"><a href="[^"]+">' + words + '</a></p>', name)
+        self.assertRegex(CSS, r'\.after-list \{ margin: var\(--space-3\) 0 0; \}')
+
+    def test_years_in_a_town_read_in_words_when_pointed_at(self):
+        page = (self.out / 'places' / 'l-7c1a9f4e22.html').read_text(encoding='utf-8')
+        self.assertIn('lived 1880 to 1885', page)
+        self.assertNotIn('1880–1885', page)
+
+
 class FileKindTests(unittest.TestCase):
 
     def test_a_role_reads_as_words(self):

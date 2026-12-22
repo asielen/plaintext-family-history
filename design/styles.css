@@ -1108,7 +1108,9 @@ ul.pcards > li { margin: 0; }
    instead of leaving half of it empty. */
 ul.pcards.home-lines { grid-template-columns: repeat(auto-fit, minmax(min(var(--card-min), 100%), 1fr));
                        max-width: calc(var(--lines, 4) * 18rem + (var(--lines, 4) - 1) * var(--space-3)); }
-.home-lines-all { margin: var(--space-3) 0 0; }
+/* The one link after a list ("All 20 family names", "Everyone on this site")
+   stands clear of its last row, on every page. */
+.home-lines-all, .after-list { margin: var(--space-3) 0 0; }
 .pcard { display: flex; flex-direction: column; height: 100%; overflow: hidden; text-decoration: none; color: var(--ink);
          background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-md); }
 .pcard:hover { border-color: var(--ink); }
@@ -1927,6 +1929,8 @@ article.source .proof-argument .prose h3 { font-family: var(--font-sans); font-s
 article.source ul.prows, article.source ul.rrows { max-width: none; }
 /* A place's Sources end where its Photographs heading and its facts end. */
 article.place ul.rrows { max-width: none; }
+/* A mark stays with its words; the long "no mark" sentence wraps, so it never
+   pushes a phone's page sideways. */
 .mark-legend .legend-item { white-space: nowrap; }
 /* The citation: a soft box, the small Copy button at its corner. */
 .cite-box { display: flex; gap: var(--space-3); align-items: flex-start; margin: var(--space-4) 0;
@@ -2005,7 +2009,7 @@ td.claim-mark { font-weight: 700; width: 1.5em; padding-right: var(--space-2); }
 .mark-agrees { color: var(--status-accepted-fg); }
 .mark-less { color: var(--muted); }
 .mark-conflicts { color: var(--accent); }
-.mark-legend span { font-weight: 700; }
+.mark-legend .legend-item > span { font-weight: 700; }
 dl.people-named dt { font-weight: 400; }
 
 /* Inline states */
@@ -2511,7 +2515,6 @@ a.fha-name:hover { color: var(--accent); }
    family group sheet, the two still side by side. */
 .family-children td:first-child { width: 3rem; }
 table.claims.family-children td { vertical-align: middle; padding-top: var(--space-2); padding-bottom: var(--space-2); }
-.family-cite { margin-top: var(--space-6); }
 
 /* The Charts page (charts.html, vendor/fha-charts.js): one style for the
    fan, pedigree and descendants. Boxes are tree boxes on --surface; with

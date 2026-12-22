@@ -28901,7 +28901,8 @@ class _SiteBuilder:
         for pid, entry in found.items():
             ordered = sorted(entry['ties'].items(), key=tie_key)
             ties = ', '.join(
-                f'{word} {_place_tie_when(word, spans)}'.rstrip() for word, (spans, _o) in ordered)
+                f"{word} {_place_tie_when(word, spans).replace('–', ' to ')}".rstrip()
+                for word, (spans, _o) in ordered)
             first = first_year([y for spans, _o in entry['ties'].values() for y in spans])
             name = self.person_meta[pid]['name'] or ''
             people.append(((first is None, first or 0, fold_accents(name).lower(), pid), {
