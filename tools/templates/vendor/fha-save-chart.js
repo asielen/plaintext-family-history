@@ -9,10 +9,9 @@
  *
  * Page contract: the chart's root <svg> carries data-fha-chart="{name}" and a
  * <div class="chart-save" data-for="{name}"> sits under it. The buttons look
- * the chart up when clicked, so a chart drawn later (the descendant explorer)
- * works too. The chart's full size comes from data-fha-viewbox (the static
- * charts, set by fha-tree.js's wrapStatic) or data-fha-save-viewbox (the
- * explorer), so a chart zoomed on screen still saves whole.
+ * the chart up when clicked, so a chart drawn later works too. The chart's
+ * full size is its viewBox, which zooming on screen never changes
+ * (vendor/fha-frame.js), so a zoomed chart still saves whole.
  *
  * Approach adapted from topola-viewer, Apache License 2.0 (its
  * copyComputedStyles in src/chart/chart_export.ts): copy the computed styles
@@ -56,9 +55,7 @@
   }
 
   function viewBoxOf(live) {
-    var raw = live.getAttribute('data-fha-viewbox') || live.getAttribute('data-fha-save-viewbox') ||
-              live.getAttribute('viewBox') || '';
-    var vb = raw.split(/\s+/).map(Number);
+    var vb = (live.getAttribute('viewBox') || '').split(/\s+/).map(Number);
     if (vb.length !== 4 || vb.some(function (n) { return !isFinite(n); }) || vb[2] <= 0 || vb[3] <= 0) {
       return null;
     }

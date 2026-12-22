@@ -69,11 +69,6 @@ class PrintStylesheetTests(unittest.TestCase):
         self.assertIn('.site-nav', hide.group(1))
         self.assertRegex(block, r'\.print-only\s*\{[^}]*display:\s*block')
 
-    def test_print_hides_the_chart_buttons_and_the_explorer(self):
-        block = _print_block(STYLES.read_text(encoding='utf-8'))
-        self.assertIn('.fha-tree-controls', block)
-        self.assertIn('.fha-tree-explorer', block)
-
     def test_view_css_has_print_rules_and_stays_self_contained(self):
         css = VIEW_CSS.read_text(encoding='utf-8')
         self.assertTrue(_print_block(css), 'design/view.css has no @media print block')
@@ -87,19 +82,14 @@ class PrintStylesheetTests(unittest.TestCase):
 
 
 class PrintHelperScriptTests(unittest.TestCase):
-    def test_tree_records_its_full_view_box(self):
-        js = (VENDOR / 'fha-tree.js').read_text(encoding='utf-8')
-        wrap = js[js.index('function wrapStatic'):]
-        self.assertIn('dataset.fhaViewbox', wrap)
-
-    def test_helper_opens_charts_and_restores_the_view(self):
+    def test_helper_opens_what_is_folded(self):
         js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
-        for needle in ('beforeprint', 'afterprint', 'data-fha-viewbox', 'fha-tree-explorer'):
+        for needle in ('beforeprint', 'afterprint', 'details:not([open])'):
             self.assertIn(needle, js)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_scripts_parse(self):
-        for name in ('fha-site.js', 'fha-tree.js'):
+        for name in ('fha-site.js', 'fha-frame.js', 'fha-charts.js'):
             r = subprocess.run(['node', '--check', str(VENDOR / name)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name + ': ' + r.stderr)

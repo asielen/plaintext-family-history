@@ -5,11 +5,9 @@
  * their section comes near or once the page has finished loading.
  *
  * For someone printing a page: a "Print this page" button where a page
- * offers one, which first waits for a chart still on its way, and charts and sections folded shut on screen are opened so
- * they reach the paper, and a chart zoomed or dragged on screen prints
- * whole. All of it is
- * put back afterwards. The interactive descendant explorer is left
- * alone: it draws itself only when opened on screen, so it is not printed.
+ * offers one, which first waits for a chart still on its way, and charts
+ * and sections folded shut on screen are opened so they reach the paper.
+ * All of it is put back afterwards.
  * No network, no storage; it only reads and sets attributes on this page. */
 
 /* The chart and map scripts a page lists as
@@ -148,10 +146,6 @@ document.addEventListener('focusin', function (e) {
     }
     opened.forEach(function (d) { d.open = false; });
     opened = [];
-    document.querySelectorAll('svg[data-fha-viewbox-screen]').forEach(function (s) {
-      s.setAttribute('viewBox', s.getAttribute('data-fha-viewbox-screen'));
-      s.removeAttribute('data-fha-viewbox-screen');
-    });
   }
 
   window.addEventListener('beforeprint', function () {
@@ -165,13 +159,8 @@ document.addEventListener('focusin', function (e) {
       footMoved = true;
     }
     document.querySelectorAll('details:not([open])').forEach(function (d) {
-      if (d.closest('.fha-tree-explorer')) return;
       d.open = true;
       opened.push(d);
-    });
-    document.querySelectorAll('svg[data-fha-viewbox]').forEach(function (s) {
-      s.setAttribute('data-fha-viewbox-screen', s.getAttribute('viewBox') || '');
-      s.setAttribute('viewBox', s.getAttribute('data-fha-viewbox'));
     });
   });
 

@@ -46,8 +46,8 @@ layer, Jinja2, source page), the curated person page, place and
 discoveries pages, the home page (the ways in: a featured ancestor, a
 featured newspaper article, family lines, places, periods of birth; the
 standalone link/page symmetry is enforced by the page-set design below),
-interactive trees (a vendored, dependency-free renderer fed the neutral tree
-JSON through a single adapter seam), and the family chart page (`charts.html`:
+family trees drawn in the browser (vendor/fha-charts.js, in the one frame of
+vendor/fha-frame.js), and the family chart page (`charts.html`:
 a marriage-aware ancestor pedigree, the same static SVG engine the person
 page uses, scaled to a configurable depth and re-seeded per build mode; see
 `_SiteBuilder._build_home_pedigree`).
@@ -277,8 +277,7 @@ CODE MAP
                                  the records and friend, associate and neighbor
                                  ties join, from `_lib.connection_graph` through
                                  the site's privacy rules (`_connect_keep`)
-    _make_tree_ctx             - build a tree, write data/tree_*.json, return template ctx
-    _copy_vendor               - copy the vendored renderer/adapter into the site
+    _copy_vendor               - copy the vendored scripts into the site
 
   Builder
     _SiteBuilder               - holds conn, mode, maps, page sets, jinja env
@@ -322,8 +321,6 @@ CODE MAP
       ._source_people_named    - "People named": part in the record and tie
       ._related_sources        - same event, same head of household
       .build_person_page       - person page; also builds `family_tree`
-                                 (#115: the interactive explorer, demoted here
-                                 as a per-person opt-in link)
       ._home_pedigree_depth    - #115: site.home_pedigree_generations, clamped
       ._build_home_pedigree    - #115: resolve the redaction-safe hub, build
                                  and render the home page's ancestor pedigree
@@ -1546,40 +1543,11 @@ def _period_bar(periods: list[dict]) -> list[dict]:
             for p in rows]
 
 
-# Server-side hop SAFETY NET for each curated person's descendant-explorer
-# BFS (#152 review fix, P2 - performance; raised + re-scoped by a second
-# #152 follow-up review after the first cut of this fix - see below).
-# `build_person_page` used to call `_make_tree_ctx` with `max_hops=None`
-# (fully unbounded) for every curated person's opt-in descendant tree, even
-# though the disclosure is collapsed by default and the client only ever
-# PAINTS `initial_depth` generations at once. Because descendant subtrees
-# overlap heavily along one lineage (a person's descendants include their
-# children's descendants, and so on), an unbounded walk per page made a
-# lineage of N curated people redo roughly O(N^2) worth of `relationships`
-# queries across one site build - each ancestor's page re-issuing almost the
-# same SELECTs the page below it already ran in full.
-#
-# The first cut of this fix used this constant as a hard TRUNCATION bound,
-# which silently dropped any descendant more than 12 hops from the seed from
-# BOTH the embedded tree and the reusable `data/tree_*.json` artifact -
-# contradicting `tools/README.md`'s own promise that "only the initial paint
-# is bounded while the data stays complete and the reader expands forward."
-# The real O(N^2) cost was the repeated `relationships` SELECT per shared
-# descendant, not the size of any one page's JSON, so `_tree_edges_cache`
-# (memoized in `__init__`, read via `_tree_relationship_rows`) now caches
-# those rows for the whole build: a person reached by many overlapping
-# walks is queried once, however many pages' trees pass through them. That
-# turns the real cost from O(N^2) queries into O(N) queries (plus O(N^2)
-# cheap in-memory dict/edge construction, which is orders of magnitude
-# cheaper than the SQL round trips it replaces, and trivial at any archive
-# size a human genealogy actually reaches).
-#
-# With the query cost solved, this constant goes back to being what a hop
-# bound like this should be: a generous safety net against a pathological
-# or corrupt dataset, not a visible content limit - raised far past any
-# depth a real family tree reaches, with `_build_tree_data` warning loudly
-# (never silently) if a walk ever actually hits it. See `build_person_page`'s
-# `descendants_tree` context and `_build_tree_data`'s `truncated` handling.
+# How many steps `_build_tree_data` walks from its seed at most: a safety net
+# against a corrupt dataset, far past any depth a real family reaches, never a
+# visible limit. A walk that hits it warns. The rows each person needs are read
+# once for the whole build (`_tree_edges_cache`), however many trees pass
+# through them.
 _DESCENDANT_TREE_MAX_HOPS = 500
 
 # The family map's panel names this many people per pin, most placed there
@@ -7405,9 +7373,7 @@ def _render_pedigree_svg(labels: dict, spouses: list[dict] | None = None,
     if home:
         # The home pedigree (#115) is deliberately wider than the person-page
         # cap (design/styles.css) - the deeper default depth needs more room
-        # than a compact per-person chart, and it is always wrapped by the
-        # pan/zoom viewport (fha-tree.js's `wrapStatic`) rather than read at
-        # full natural size.
+        # than a compact per-person chart.
         svg_cls += ' pedigree-home'
     label = 'Family chart' if (spouses or children or siblings) else 'Ancestor pedigree'
     return (f'<svg class="{svg_cls}" viewBox="0 0 {W} {H}" preserveAspectRatio="xMidYMid meet" '
@@ -11769,7 +11735,7 @@ class _SiteBuilder:
         self.stories_dir = out_dir / 'stories'
         self.media_dir = out_dir / 'media'
         self.data_dir = out_dir / 'data'       # neutral tree JSON artifacts
-        self.vendor_dir = out_dir / 'vendor'    # vendored tree renderer + adapter
+        self.vendor_dir = out_dir / 'vendor'    # the vendored scripts
         self.assets_dir = out_dir / 'assets'    # design system: stylesheet, override, fonts
 
     # - preparation -
@@ -17283,7 +17249,7 @@ class _SiteBuilder:
         vitals = self._vitals_cached(pid)
         # The Family section: one family tree with up to four views (#606, #612). The
         # old person-page charts (family chart, ancestor fan, "Where the
-        # family came from", "Who overlapped", the family explorer) are gone
+        # family came from", "Who overlapped") are gone
         # from the page; a Charts page of its own is the place for charts.
         family_tree = self._person_family_tree(pid, page_dir)
         portrait_href = self._profile_photo_href(pid, page_dir)
@@ -23631,7 +23597,7 @@ class _SiteBuilder:
         a person's record), where there is no tie record to judge.
 
         Every place the site draws a family tie asks this one rule, so the
-        tree explorer, the home tree, the family chart and the family lists
+        tree data, the home tree, the family chart and the family lists
         cannot disagree about a tie. The caller handles `--linked` (which
         shows every tie)."""
         if r['status'] is None:
@@ -31062,7 +31028,7 @@ class _SiteBuilder:
 
         An id the index does not hold is 'omit' too. `--linked` (the local
         preview and workbench) always answers 'shown'. The home tree, the
-        person page's family chart and fan, and the descendant explorer
+        person page's family chart and fan, and the tree data
         (`_build_tree_data`) all ask it (chart plan 13-2); person pages,
         timelines and search keep their own rules. The answer depends on the build date (`_today`):
         a child who turns 18 appears on the next rebuild."""
@@ -31578,10 +31544,8 @@ class _SiteBuilder:
 
         Before #115 this walked ALL THE WAY to the single deepest recorded
         ancestor (ties broken low-id) and was the home page's DESCENDANTS-mode
-        seed, fanning the old collapsible-tree explorer forward across the
-        whole line; that explorer moved to a per-person opt-in link (see
-        `build_person_page`'s `descendants_tree`), so this function lost its
-        only caller and is repurposed here rather than deleted, per #115's
+        seed, fanning an older collapsible tree forward across the whole
+        line; that tree is gone, so this function lost its only caller and is repurposed here rather than deleted, per #115's
         design. The graph walk (BFS over `parent` edges) is UNCHANGED; only
         the selection rule (closest-eligible instead of deepest-of-all) and
         the redaction check are new.
@@ -31708,7 +31672,7 @@ class _SiteBuilder:
         edge, not one per record, so the person no longer appears twice.
 
         Each parent, child and spouse edge names its family (`family`, chart
-        plan 08-8), so the explorer can keep the children of a man's first
+        plan 08-8), so a tree can keep the children of a man's first
         and second marriages under the right wife. For that, a descendant
         tree also carries each child's other parents and each descendant's
         husbands and wives, as one-hop leaves the walk never follows, the
@@ -31917,7 +31881,7 @@ class _SiteBuilder:
 
     def _tree_families(self, ties: dict, shown_id: dict, tie_shown) -> dict:
         """{child: {parent: family key}} for every child in the walk's parent
-        and child ties, so the explorer can keep the children of a first and
+        and child ties, so a tree can keep the children of a first and
         a second marriage under the right couple (`_lib.family_keys`, chart
         plan 08-8). Keys are written in the ids the build shows (a Private
         card's placeholder), and only from what the build shows: a parent
@@ -33249,48 +33213,18 @@ class _SiteBuilder:
                        'pairs': pairs},
         })
 
-    def _make_tree_ctx(self, seed: str, mode: str, max_hops: int | None,
-                       page_dir: Path, caption: str, *, initial_depth: int | None = None,
-                       home_id: str | None = None, chart_name: str = '') -> dict | None:
-        """Build a tree, write its `data/tree_{seed}_{mode}.json` artifact, and
-        return the template context (inline-embeddable JSON + caption). Returns
-        None when the tree has no parent or child edges (a lone node, or a
-        person with a wife but no children, is not worth rendering), so the
-        page simply omits the tree section. `initial_depth` bounds the
-        renderer's initial paint (deeper nodes start collapsed) for potentially
-        large descendant explorers; None shows every generation expanded."""
-        tree = self._build_tree_data(seed, mode, max_hops, page_dir)
-        if not any(e['type'] in ('parent', 'child') for e in tree['edges']):
-            return None
-        try:
-            self.data_dir.mkdir(parents=True, exist_ok=True)
-            # Each site's words are put in before the data is written as
-            # JSON, so a slot's words are escaped as JSON escapes them.
-            self._put_both(self.data_dir / f'tree_{normalize_id(seed)}_{mode}.json',
-                           lambda site: json.dumps(self._site_value(tree, site, 'tree data'),
-                                                   indent=2, ensure_ascii=False))
-        except OSError as e:
-            self.messages.append(f'WARNING: could not write tree data for {fmt_id_display(seed)} ({e}).')
-            self.copy_failures.append(f'tree data {seed}')
-        return {'data_json': self._site_json(tree, _json_for_script), 'caption': caption,
-                'initial_depth': initial_depth,
-                'has_weak': any(n.get('line_confidence') == 'low' for n in tree['nodes']),
-                'weak_key': _WEAK_LINE_KEY,
-                'home_id': fmt_id_display(home_id) if home_id else None,
-                'chart_name': chart_name}
-
     def _copy_vendor(self) -> None:
-        """Copy the vendored tree renderer + adapter into the site so it stays
+        """Copy the vendored scripts into the site so it stays
         self-contained and offline (no CDN). The bundle lives beside the
         templates; a missing bundle is a packaging error, surfaced plainly."""
         src = Path(__file__).parent / 'templates' / 'vendor'
         if not src.is_dir():
-            self.messages.append('WARNING: tools/templates/vendor is missing; interactive trees will not load.')
+            self.messages.append('WARNING: tools/templates/vendor is missing; the charts will not draw.')
             return
         try:
             shutil.copytree(src, self.vendor_dir, dirs_exist_ok=True)
         except OSError as e:
-            self.messages.append(f'WARNING: could not copy the tree library into the site ({e}).')
+            self.messages.append(f'WARNING: could not copy the chart scripts into the site ({e}).')
             self.copy_failures.append('vendor')
 
     def _copy_assets(self) -> None:
@@ -33427,7 +33361,7 @@ class _SiteBuilder:
 
     def _build_home_pedigree(self, seed: str, page_dir: Path, site_cfg: dict) -> dict:
         """Build the home page's marriage-aware ancestor pedigree (#115): the
-        static SVG that replaced the descendant explorer as the home page's
+        static SVG that replaced the descendant tree as the home page's
         centrepiece. `seed` is the already-validated configured hub
         (`site.home_person`, falling back to `root_person` - resolved and
         checked against the index by the caller, `build_index_page`); this
@@ -40292,7 +40226,7 @@ def _unowned_output_reason(out_dir: Path) -> str | None:
 
     Back-compat: a site built before the marker existed carries no
     `.fha-site`, but is recognizable by its own output shape - an index.html
-    plus the vendored `vendor/fha-tree.js` renderer. Such a folder is
+    plus `vendor/fha-tree.js`, a script those builds shipped. Such a folder is
     accepted, and gains the marker when this rebuild finishes.
     """
     if not out_dir.exists():

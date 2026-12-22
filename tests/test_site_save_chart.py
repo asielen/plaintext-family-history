@@ -184,7 +184,7 @@ class SaveChartSiteTests(unittest.TestCase):
             names = re.findall(r'<svg[^>]*\bdata-fha-chart="([^"]+)"', html)
             spots = re.findall(r'<div class="chart-save" data-for="([^"]+)"></div>', html)
             seen += len(names)
-            # The family explorer draws its svg in the browser, so only
+            # A chart drawn by script has its svg only in the browser, so only
             # its save spot is in the file.
             for n in names:
                 self.assertIn(n, spots, page.name)

@@ -6888,8 +6888,8 @@ class TreeTests(_Base):
     def test_vendor_copied_and_offline(self):
         self._seed_person('p-aaaaaaaaaa', 'Solo')
         self._run(linked=True)
-        self.assertTrue((self.out_dir / 'vendor' / 'fha-tree.js').exists())
-        self.assertTrue((self.out_dir / 'vendor' / 'tree-adapter.js').exists())
+        self.assertTrue((self.out_dir / 'vendor' / 'fha-charts.js').exists())
+        self.assertTrue((self.out_dir / 'vendor' / 'fha-frame.js').exists())
         # No CDN / remote-loading references in the vendored bundle, so the
         # charts keep working from a USB stick with no network.
         for js in (self.out_dir / 'vendor').glob('*.js'):
@@ -7401,163 +7401,6 @@ class TreeFamilyKeyTests(_Base):
 
 
 _NODE = shutil.which('node')
-_TREE_HARNESS = ROOT / 'tests' / 'js' / 'tree_harness.js'
-
-
-class TreeExplorerCouplesTests(_Base):
-    """The family explorer draws a husband and wife side by side, a later
-    marriage beside the first with a dotted link, each child under their own
-    mother and father, and a person met twice as a small "already in the
-    tree" card (chart plan 08-9). The explorer runs in the reader's browser,
-    so most of these run the real scripts under node with
-    tests/js/tree_harness.js; CI has no node and skips them, so run them by
-    hand before changing tree-adapter.js or fha-tree.js. The tests that read
-    the built page run everywhere."""
-
-    TODAY = '2026-06-01'
-
-    def setUp(self):
-        super().setUp()
-        patcher = unittest.mock.patch.object(site, '_today', return_value=self.TODAY)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def _case(self, name, *, linked=True):
-        self.tearDown()
-        self.setUp()
-        case = chart_cases.build_case(self.conn, self.archive_root, name)
-        self._run(linked=linked)
-        return case
-
-    def _tree(self, seed):
-        path = self.out_dir / 'data' / f'tree_{seed}_descendants.json'
-        return json.loads(path.read_text(encoding='utf-8'))
-
-    def _explore(self, tree, options=None):
-        import subprocess
-        path = self.archive_root / 'tree-under-test.json'
-        path.write_text(json.dumps(tree), encoding='utf-8')
-        args = [_NODE, str(_TREE_HARNESS), str(path)]
-        if options is not None:
-            args.append(json.dumps(options))
-        r = subprocess.run(args, capture_output=True, text=True, encoding='utf-8', timeout=60)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return json.loads(r.stdout)
-
-    @staticmethod
-    def _units(model):
-        out = []
-
-        def walk(u, parent):
-            out.append((u, parent))
-            for c in u['children']:
-                walk(c, u)
-        walk(model, None)
-        return out
-
-    @staticmethod
-    def _ids(unit):
-        return [c['id'] for c in unit['people']]
-
-    @staticmethod
-    def _first_ids(units):
-        return [u['people'][0]['id'] for u in units]
-
-    def _unit_headed_by(self, model, pid):
-        for u, _ in self._units(model):
-            if (u['kind'] in ('family', 'single') and u['main'] >= 0
-                    and u['people'][u['main']]['id'] == pid):
-                return u
-        self.fail(f'no unit headed by {pid}')
-
-    # - couples (node) -
-
-
-    # - drawing (node) -
-
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_a_weak_line_keeps_its_faded_card_and_thin_tie(self):
-        # The fields chart plan 08-7 draws by: a child linked only through a
-        # family story is faded, and the tie to them is thin.
-        tree = {'version': 2, 'seed': 'p-aaaaaaaaaa', 'mode': 'descendants',
-                'nodes': [{'p_id': 'p-aaaaaaaaaa', 'name': 'Tom Webb', 'vitals': {},
-                           'url': None, 'line_confidence': None},
-                          {'p_id': 'p-bbbbbbbbbb', 'name': 'Sam Webb', 'vitals': {},
-                           'url': None, 'line_confidence': 'low'}],
-                'edges': [{'type': 'child', 'from': 'p-aaaaaaaaaa', 'to': 'p-bbbbbbbbbb',
-                           'kind': 'genetic', 'confidence': 'low',
-                           'family': 'fam:p-aaaaaaaaaa'}]}
-        out = self._explore(tree)
-        sam = out['model']['children'][0]
-        self.assertTrue(sam['people'][0]['weak'])
-        self.assertTrue(sam['edgeWeak'])
-        classes = [d['cls'] for d in out['drawn']]
-        self.assertIn('fha-tree-edge fha-tree-edge-weak', classes)
-        self.assertIn('fha-node fha-node-nolink fha-node-weak', classes)
-
-    # - privacy (node) -
-
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_our_vendor_scripts_parse(self):
-        import subprocess
-        for name in ('fha-tree.js', 'tree-adapter.js', 'd3-flextree.js'):
-            r = subprocess.run([_NODE, '--check', str(ROOT / 'tools' / 'templates' / 'vendor' / name)],
-                               capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, name + ': ' + r.stderr)
-
-    # - the built page (runs everywhere) -
-
-
-    def test_a_page_with_no_explorer_loads_no_explorer_script(self):
-        # D3 itself may load for the "Who shares records" chart; the
-        # explorer's own layout and renderer do not.
-        case = self._case('C6')
-        page = self._read(f"persons/{case['seed']}.html")
-        for name in ('d3-flextree.js', 'fha-tree.js', 'tree-adapter.js'):
-            self.assertNotIn(name, page)
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_a_private_couple_is_two_blank_cards_c13(self):
-        case = self._case('C13', linked=False)
-        out = self._explore(self._tree(case['seed']), {'initialDepth': 4})
-        couple = [u for u, _ in self._units(out['model'])
-                  if any(c['private'] for c in u['people'])]
-        self.assertEqual(len(couple), 1)
-        for c in couple[0]['people']:
-            self.assertEqual((c['name'], c['dates'], c['url'], c['photo'], c['weak']),
-                             ('Private', '', None, None, False))
-        private = [d for d in out['drawn'] if 'fha-node-private' in d['cls']]
-        self.assertEqual(len(private), 2)
-        for d in private:
-            # No line colour and no tooltip on a Private card.
-            self.assertNotIn('data-branch', d['attrs'])
-            self.assertNotIn('title', d['attrs'])
-        text = ''.join(d['text'] + json.dumps(d['attrs']) for d in out['drawn'])
-        for pid in case['living']:
-            self.assertNotIn(pid, text)
-        for word in ('Jessamy', 'Fenwick', '1985'):
-            self.assertNotIn(word, text)
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_a_withheld_partner_leaves_no_card_and_no_gap(self):
-        TreeFamilyKeyTests._tom_and_partners(self)
-        self._run(linked=False)
-        out = self._explore(self._tree('p-aaaaaaaaaa'))
-        model = out['model']
-        # Tom's children by the two withheld women hang straight from his
-        # own card: no partner card, no blank, no "unknown" placeholder.
-        self.assertEqual((model['kind'], self._ids(model)), ('family', ['p-aaaaaaaaaa']))
-        self.assertEqual(sorted(self._first_ids(model['children'])),
-                         ['p-dddddddddd', 'p-eeeeeeeeee'])
-        cards = {c['id'] for u, _ in self._units(model) for c in u['people']}
-        self.assertEqual(cards, {'p-aaaaaaaaaa', 'p-dddddddddd', 'p-eeeeeeeeee'})
-        self.assertEqual(len([d for d in out['drawn'] if d['tag'] == 'foreignObject']), 3)
-        self.assertNotIn('fha-tree-couple', [d['cls'] for d in out['drawn']])
-
-    _run = _run_with_tree_data
-
 
 
 class WeakLineDrawingTests(unittest.TestCase):
@@ -7609,29 +7452,15 @@ class WeakLineDrawingTests(unittest.TestCase):
         self.assertIn('low-confidence record', site._WEAK_LINE_KEY)
         self.assertIn('dashed', site._WEAK_LINE_KEY)
 
-    def test_the_explorer_files_draw_faded_cards_and_thin_broken_edges(self):
-        vendor = ROOT / 'tools' / 'templates' / 'vendor'
-        js = (vendor / 'fha-tree.js').read_text(encoding='utf-8')
-        adapter = (vendor / 'tree-adapter.js').read_text(encoding='utf-8')
-        self.assertIn('fha-node-weak', js)
-        self.assertIn('fha-tree-edge-weak', js)
-        self.assertIn("line_confidence === 'low'", adapter)
-        self.assertIn("confidence === 'low'", adapter)
+    def test_the_stylesheet_fades_a_weak_line_and_breaks_its_outline(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
-        for rule in ('.fha-tree-edge-weak', '.fha-node.fha-node-weak',
-                     '.ped-node.ped-weak', '.fan-seg-weak'):
-            self.assertIn(rule, css)
-        self.assertRegex(css, r'\.fha-tree-edge-weak[^}]*stroke-dasharray')
+        self.assertRegex(css, r'\.ped-node\.ped-weak[^}]*dotted')
         self.assertRegex(css, r'\.fan-seg-weak[^}]*stroke-dasharray')
 
 
 class TreeHourglassTests(_Base):
-    """On a person's page the family explorer shows where they came from
-    above them and who came after them below, in one picture (chart plan
-    08-10): his grandparents' couple sits over his parents' couple, which
-    sits over him and his wife, with their children below. The node tests
-    run the real scripts (tests/js/tree_harness.js); CI has no node and
-    skips them."""
+    """The tree data (`_build_tree_data`, mode hourglass) of a woman whose
+    parents are living and whose grandfather's line is sealed."""
 
     TODAY = '2026-06-01'
 
@@ -7641,27 +7470,9 @@ class TreeHourglassTests(_Base):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    _case = TreeExplorerCouplesTests._case
-    _explore = TreeExplorerCouplesTests._explore
-    _units = staticmethod(TreeExplorerCouplesTests._units)
-    _ids = staticmethod(TreeExplorerCouplesTests._ids)
-
     def _tree(self, seed, mode='hourglass'):
         path = self.out_dir / 'data' / f'tree_{seed}_{mode}.json'
         return json.loads(path.read_text(encoding='utf-8'))
-
-    def _up(self, model):
-        """Every ancestor unit, with the unit drawn below it (None for the
-        ones directly over the seed)."""
-        out = []
-
-        def walk(u, below):
-            out.append((u, below))
-            for c in u['children']:
-                walk(c, u)
-        for u in model.get('up') or []:
-            walk(u, None)
-        return out
 
     def _private_line(self):
         """Wren, dead, with a dead son Kit; her parents are living (Private
@@ -7701,58 +7512,6 @@ class TreeHourglassTests(_Base):
             encoding='utf-8')
         return c.result('wren')
 
-    # - the built page (runs everywhere) -
-
-
-    def test_a_person_with_no_children_gets_no_explorer(self):
-        case = self._case('C16')
-        k = case['people']['k']
-        self.assertFalse((self.out_dir / 'data' / f'tree_{k}_hourglass.json').exists())
-        page = self._read(f'persons/{k}.html')
-        for name in ('d3-flextree.js', 'fha-tree.js', 'tree-adapter.js'):
-            self.assertNotIn(name, page)
-
-
-    # - the drawing (node) -
-
-
-    def _tree_of_seed_with_children(self, case):
-        # Kit has no children, so no explorer of his own: give him a son.
-        p = case['people']
-        self.conn.execute(
-            'INSERT INTO persons(id, name, surname, sex, living, tier, status, path) '
-            "VALUES ('p-0000004999','Sam Hartley','Hartley','M','false','curated','active',"
-            "'people/hartley__test_p-0000004999.md')")
-        (self.archive_root / 'people' / 'hartley__test_p-0000004999.md').write_text(
-            '---\nid: p-0000004999\nname: Sam Hartley\n---\n# Sam Hartley\n', encoding='utf-8')
-        self.conn.execute(
-            'INSERT INTO claims(id, source_id, type, value, status, confidence, negated) '
-            "VALUES ('c-0000004999','s-0000000001','relationship','parent','accepted','high',0)")
-        for pid, role in (('p-0000004999', 'child'), (p['k'], 'parent')):
-            self.conn.execute('INSERT INTO claim_persons(claim_id, person_id, position, role) '
-                              "VALUES ('c-0000004999', ?, 0, ?)", (pid, role))
-        self.conn.execute("INSERT INTO relationships(person_id, rel, other_id, claim_id) "
-                          "VALUES ('p-0000004999','parent',?,'c-0000004999')", (p['k'],))
-        self.conn.execute("INSERT INTO relationships(person_id, rel, other_id, claim_id) "
-                          "VALUES (?,'child','p-0000004999','c-0000004999')", (p['k'],))
-        self._run(linked=True)
-        return self._tree(p['k'])
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_a_stepfather_stands_beside_the_birth_parents_with_a_long_dash_c17(self):
-        case = self._case('C17')
-        p = case['people']
-        # Kit has no children of his own, so no page explorer: draw his
-        # hourglass from `fha views tree`, the same contract.
-        import views
-        nodes, edges = views._traverse_tree(self.conn, p['child'], 'hourglass', None)
-        tree = json.loads(views._tree_to_json(p['child'], 'hourglass', nodes, edges))
-        model = self._explore(tree)['model']
-        tops = [u for u, below in self._up(model) if below is None]
-        self.assertEqual([self._ids(u) for u in tops], [[p['father'], p['mother']],
-                                                        [p['stepfather']]])
-        self.assertEqual([u['edgeKind'] for u in tops], ['genetic', 'legal'])
-
     def test_the_shared_site_never_names_the_living_or_the_sealed_line(self):
         case = self._private_line()
         self._run(linked=False)
@@ -7771,19 +7530,6 @@ class TreeHourglassTests(_Base):
         self.assertEqual(sorted(i for i in ids if i.startswith('private-')),
                          ['private-1', 'private-2'])
         self.assertEqual(len(ids), 5)
-
-    @unittest.skipUnless(_NODE, 'node is not installed')
-    def test_living_parents_are_blank_cards_above_her_c90(self):
-        case = self._private_line()
-        self._run(linked=False)
-        out = self._explore(self._tree(case['people']['wren']))
-        (parents, _), = [x for x in self._up(out['model']) if x[1] is None]
-        self.assertEqual([c['name'] for c in parents['people']], ['Private', 'Private'])
-        self.assertEqual(len([d for d in out['drawn'] if 'fha-node-private' in d['cls']]), 2)
-        text = ''.join(d['text'] + json.dumps(d['attrs']) for d in out['drawn'])
-        self.assertIn('Calvin Hartley', text)
-        for word in ('Jessamy', 'Fenwick', 'Silas', 'Abel'):
-            self.assertNotIn(word, text)
 
     _run = _run_with_tree_data
 
@@ -10397,6 +10143,7 @@ class OutputGuardTests(_Base):
         self._seed_person('p-aaaaaaaaaa', 'Jane')
         self.assertEqual(self._run_to(self.out_dir)['status'], 'ok')
         (self.out_dir / '.fha-site').unlink()            # simulate the pre-marker build
+        (self.out_dir / 'vendor' / 'fha-tree.js').write_text('// old\n', encoding='utf-8')
         res = self._run_to(self.out_dir)
         self.assertEqual(res['status'], 'ok')
         self.assertTrue((self.out_dir / '.fha-site').exists())
@@ -10425,7 +10172,7 @@ class OutputGuardTests(_Base):
         finally:
             site._SiteBuilder.build_index_page = original
         self.assertFalse(out.exists())
-        self.assertTrue((staging / 'vendor' / 'fha-tree.js').exists())
+        self.assertTrue((staging / 'vendor' / 'fha-charts.js').exists())
         # The real home page is not written; a linked build's early look
         # holds the "still being built" page in its place (closest first).
         home = staging / 'index.html'
@@ -14165,72 +13912,6 @@ class KnownAdultTests(_Base):
         self.assertTrue(self._adult('p-aaaaaaaaaa'), 'read by its year, 1950')
 
 
-class TreeFitScaleTests(unittest.TestCase):
-    """#152 review fix (P2): `fha-tree.js`'s `fit()` (both the collapsible-
-    tree `render()` copy and the `wrapStatic()` copy for the static home
-    pedigree) must be able to compute a scale BELOW `MIN_SCALE` for a chart
-    tall/wide enough to need one - `MIN_SCALE` bounds manual zoom-out only
-    (the -/+ buttons, wheel, pinch), not what "Fit chart to view" is allowed
-    to compute. At the deep end of a configured home pedigree
-    (`home_pedigree_generations` 7-8, the documented max) with a
-    substantially-populated tree, the drawn chart can need a scale under 0.1
-    to fit the at-most-620px viewport - clamping fit()'s own computation
-    through `clampScale()` (as before this fix) left part of the chart
-    permanently out of view with no way to zoom out any further. A
-    regression here textually reintroduces exactly that clamp."""
-
-    def test_fit_does_not_clamp_through_min_scale(self):
-        js = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-tree.js').read_text(encoding='utf-8')
-        # The pre-fix shape, in both fit() copies: the whole Math.min(...)
-        # fit computation wrapped in clampScale(...), which floors it at
-        # MIN_SCALE. Must not appear anywhere in the file.
-        self.assertEqual(js.count('clampScale(Math.min(vpW / (contentW + FIT_PAD * 2)'), 0)
-        # The fixed shape: MAX_SCALE is still respected as a ceiling (so a
-        # tiny chart does not over-zoom on Fit), MIN_SCALE is not consulted
-        # at all - present once in render()'s fit() and once in
-        # wrapStatic()'s.
-        self.assertEqual(js.count('Math.min(MAX_SCALE, vpW / (contentW + FIT_PAD * 2)'), 2)
-
-    def test_zoom_out_does_not_reverse_direction_below_min_scale(self):
-        # #152 follow-up review fix (P2, finding 2): zoomAt() used to run its
-        # computed next scale through clampScale() unconditionally - fine
-        # normally, but once fit() (fixed above) parks the view BELOW
-        # MIN_SCALE for a very deep pedigree, that plain clamp RAISES a
-        # further zoom-OUT request back up to MIN_SCALE, reversing the
-        # requested direction (e.g. an outward 0.8x zoom from 0.05 computes
-        # 0.04, clampScale(0.04) returns 0.1 - zoom out actually zooms in
-        # 2x). zoomAt() must instead route through the shared
-        # nextZoomScale() helper, which only re-applies the floor for the
-        # opposite (zoom-in) direction. Checked in both fit()/zoomAt() copies
-        # (render() and wrapStatic()) and in both committed example-site
-        # copies, alongside the template.
-        for path in (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-tree.js',
-                     ROOT / 'example-archive' / 'generated' / 'site' / 'vendor' / 'fha-tree.js',
-                     ROOT / 'example-archive' / 'generated' / 'site-workbench' / 'vendor' / 'fha-tree.js'):
-            with self.subTest(path):
-                js = path.read_text(encoding='utf-8')
-                self.assertIn('function nextZoomScale(sc, factor)', js)
-                # The pre-fix shape must be gone from both zoomAt() copies.
-                self.assertEqual(js.count('var next = clampScale(sc * factor);'), 0)
-                # The fixed shape: present once per zoomAt() copy.
-                self.assertEqual(js.count('var next = nextZoomScale(sc, factor);'), 2)
-
-    def test_committed_showcase_vendor_copies_match_the_template(self):
-        # The same staleness class #153 already fixed once for the
-        # workbench showcase's stylesheet (CommittedShowcaseAssetTests): the
-        # two example sites under example-archive/generated/ are committed,
-        # browsable snapshots, so a fix that only touches
-        # tools/templates/vendor/fha-tree.js still ships the old bug to
-        # anyone reading those unless the committed copies are synced too.
-        template = (ROOT / 'tools' / 'templates' / 'vendor' / 'fha-tree.js').read_text(encoding='utf-8')
-        for rel in ('example-archive/generated/site/vendor/fha-tree.js',
-                    'example-archive/generated/site-workbench/vendor/fha-tree.js'):
-            with self.subTest(rel):
-                self.assertEqual(
-                    (ROOT / rel).read_text(encoding='utf-8'), template,
-                    f'{rel} is stale - copy tools/templates/vendor/fha-tree.js over it verbatim.')
-
-
 class VendoredLibraryTests(_Base):
     """Third-party code in tools/templates/vendor/ ships pinned and unmodified,
     with its licence beside it, so a reader of the site (or the person who
@@ -14244,7 +13925,7 @@ class VendoredLibraryTests(_Base):
     # needs no third-party licence file.
     OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-frame.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-popup.js',
                 'fha-records.js', 'fha-save-chart.js', 'fha-relate.js', 'fha-results.js', 'fha-search.js', 'fha-site.js', 'fha-source.js', 'fha-swarm.js',
-                'fha-tree.js', 'fha-viewer.js', 'tree-adapter.js'}
+                'fha-viewer.js'}
 
     def _readme_entries(self):
         # Lines of licenses/README.txt that name a vendored file and its licence,
@@ -14278,20 +13959,6 @@ class VendoredLibraryTests(_Base):
         digest = hashlib.sha256((self.VENDOR / 'd3.min.js').read_bytes()).hexdigest()
         self.assertEqual(m.group(1), digest,
                          'd3.min.js does not match the sha256 pinned in d3-ISC.txt')
-
-    def test_flextree_is_vendored_with_its_licence(self):
-        # The explorer's couple layout (chart plan 08-9): d3-flextree 2.1.2,
-        # WTFPL, ported from its source file to load from a script tag. It
-        # must not bundle a second, older D3 (the published build does).
-        js = (self.VENDOR / 'd3-flextree.js').read_text(encoding='utf-8')
-        self.assertIn('af196220927218bbe7ac6cad8e059f56430befb6', js)
-        self.assertIn("var version = '2.1.2';", js)
-        self.assertIn('global.d3.hierarchy', js)
-        self.assertIsNone(re.search(r'^\s*(import|export)\b', js, flags=re.MULTILINE))
-        self.assertEqual(self._readme_entries().get('d3-flextree.js'), 'd3-flextree-WTFPL.txt')
-        licence = (self.LICENCES / 'd3-flextree-WTFPL.txt').read_text(encoding='utf-8')
-        self.assertIn('Version 2, December 2004', licence)
-        self.assertIn('Changed for Plaintext Family History', licence)
 
     def test_every_licence_records_the_checksum_of_the_file_it_covers(self):
         # A notice says "Shipped as vendor/NAME, ... sha256 HEX"; the shipped
