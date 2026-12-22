@@ -251,6 +251,7 @@ from _lib import (
     PERSON_SOURCES_PLACEHOLDER,
     SUMMARY_REGION,
     strip_generated_region,
+    research_template_text,
     strip_purpose_block,
     strip_unfilled_person_sections,
     person_restricted_names,
@@ -3808,6 +3809,30 @@ def _merged_companion_views(
     return generated, lookalike
 
 
+def _merged_written_files(archive_root: Path, person_id: str, record: Path) -> list[Path]:
+    """The merged person's other files that hold the owner's words: the
+    separate research file, and any file named for the person that no tool
+    generated. A research file with nothing but the template's words in it is
+    left out; one that cannot be read is listed."""
+    template = {line.strip() for line in
+                strip_purpose_block(research_template_text(archive_root)).splitlines()}
+    written: list[Path] = []
+    for path in sorted(walk_files(archive_root / 'people', suffix='.md')):
+        parsed = parse_filename(path)
+        if (path == record or not parsed or parsed.get('id_type') != 'P'
+                or normalize_id(parsed['id_str']) != person_id or is_generated_file(path)):
+            continue
+        try:
+            text = path.read_text(encoding='utf-8-sig')
+        except (OSError, UnicodeDecodeError):
+            written.append(path)
+            continue
+        body = strip_purpose_block(FRONT_RE.sub('', text, count=1))
+        if any(line.strip() and line.strip() not in template for line in body.splitlines()):
+            written.append(path)
+    return written
+
+
 def _final_survivor(profiles: dict[str, tuple[Path, dict]], person_id: str) -> str:
     """Follow a `merged_into` chain to its living end (cycle-safe).
 
@@ -4624,6 +4649,8 @@ def run_confirm_merge(
     left_behind = _merge_left_behind(
         survivor_meta, merged_meta, FRONT_RE.sub('', survivor_before, count=1),
         FRONT_RE.sub('', merged_before, count=1))
+    left_behind += [f'the file {p.name}'
+                    for p in _merged_written_files(archive_root, pm, merged_path)]
     result.data['left_behind'] = left_behind
 
     # ── Dry-run: the complete, honest preview ───────────────────────────────

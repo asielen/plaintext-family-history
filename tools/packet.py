@@ -1357,7 +1357,7 @@ def _strip_emptied_sections(text: str) -> str:
     private-fence and draft passes have run - a `## Research Notes` that held
     only fenced prose must ship like a section never written, not as a bare
     heading promising the relative something. Body-bounded, and ONLY the
-    unfilled-section rule: the purpose block is already gone by then."""""
+    unfilled-section rule: the purpose block is already gone by then."""
     fm = FRONT_RE.match(text)
     body_start = fm.end() if fm else 0
     return text[:body_start] + strip_unfilled_person_sections(text[body_start:])

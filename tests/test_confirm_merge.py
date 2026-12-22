@@ -971,7 +971,11 @@ class MergeArchiveTests(unittest.TestCase):
         self.assertIn('Would delete the generated companion view', text)
         self.assertIn(t.name, text)
         self.assertIn(s.name, text)
-        self.assertNotIn(h.name, text)
+        # His own file is named only as staying, never for deletion.
+        deletions = [ln for ln in text.splitlines() if 'Would delete' in ln]
+        self.assertEqual(2, len(deletions))
+        self.assertNotIn(h.name, '\n'.join(deletions))
+        self.assertIn(f'the file {h.name}', text)
 
     def test_rollback_restores_deleted_views_on_rename_failure(self) -> None:
         t, s, h, keep = self._write_companions()
@@ -1217,6 +1221,25 @@ class MergeLeftBehindTests(unittest.TestCase):
                   '- A list the tool wrote\n<!-- GENERATED-END sources-index -->\n\n'
                   '- His pension file, not yet scanned\n')
         self.assertIn('the words under the title, the lines typed under "Sources"', self._messages())
+
+    def test_his_separate_research_file_is_listed(self) -> None:
+        self._set(body='')
+        research = self.merged.with_name('hartley__thos_research_P-bbbbbbbbbb.md')
+        research.write_text('---\nid: P-bbbbbbbbbb\n---\n\n## Research Notes\n\n'
+                            'Try the Breton Co. deeds.\n', encoding='utf-8')
+        mine = self.merged.with_name('hartley__thos_view_timeline_P-bbbbbbbbbb.md')
+        mine.write_text('# My own timeline\n\n1890 moved west.\n', encoding='utf-8')
+        words = f'the file {research.name}, the file {mine.name}'
+        self.assertIn(words, self._messages(dry_run=True))
+        self.assertIn(words, self._messages())
+        self.assertTrue(research.is_file() and mine.is_file())
+
+    def test_a_research_file_nobody_wrote_in_is_not_listed(self) -> None:
+        from _lib import render_research_content
+        self._set(body='')
+        self.merged.with_name('hartley__thos_research_P-bbbbbbbbbb.md').write_text(
+            render_research_content('p-bbbbbbbbbb', self.root), encoding='utf-8')
+        self.assertNotIn('on the old record', self._messages())
 
     def test_the_tools_own_words_are_not_listed(self) -> None:
         from _lib import render_person_body_scaffold

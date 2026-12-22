@@ -274,6 +274,45 @@ class WikitreeRenderTests(unittest.TestCase):
             strip_purpose_block(
                 "> **This person's record - yours to write.** Ask Rose first.\n"))
 
+    def test_a_comment_stays_home_and_is_named(self) -> None:
+        for body, kept in (
+                ('John kept bees <!-- ask Rose --> in 1901.', 'John kept bees in 1901.'),
+                ('John kept bees.<!-- ask Rose\n(TODO: her address) ![[a.jpg]] -->',
+                 'John kept bees.'),
+                ('John kept bees.\n\n- <!-- ask Rose -->', 'John kept bees.')):
+            with self.subTest(body=body):
+                text, said = self._export_with(body)
+                self.assertIn(kept, text)
+                self.assertNotIn('ask Rose', text)
+                self.assertNotIn('--', text)
+                self.assertIn('Left out', said)
+                self.assertIn('ask Rose', said)
+                self.assertNotIn('a.jpg)', said)
+                self.assertNotIn('as not finished', said)
+
+    def test_a_comment_shown_as_code_is_not_a_comment(self) -> None:
+        for body in ('John typed:\n\n```html\n<!-- ask Rose -->\n```',
+                     'John typed `<!-- ask Rose -->` here.'):
+            with self.subTest(body=body):
+                text, said = self._export_with(body)
+                self.assertIn('<!-- ask Rose -->', text)
+                self.assertNotIn('Left out', said)
+
+    def test_the_templates_own_comments_go_without_a_word(self) -> None:
+        import re
+        from pathlib import Path
+        template = (Path(__file__).resolve().parents[1]
+                    / 'archive-template/people/_TEMPLATE.person.md').read_text(encoding='utf-8')
+        comments = re.findall(r'<!--.*?-->', template, re.S)
+        self.assertGreater(len(comments), 3)
+        text, said = self._export_with('John kept bees.\n\n' + '\n\n'.join(comments))
+        self.assertNotIn('--', text)
+        self.assertNotIn('Left out', said)
+        # His own words added inside one are his, so that one is named.
+        _, said = self._export_with(
+            'John kept bees.\n\n' + comments[-1].replace(' -->', ' Ask Rose. -->'))
+        self.assertIn('Left out', said)
+
     def test_a_line_marked_todo_stays_home_and_is_named(self) -> None:
         text, said = self._export_with(
             'John was born in 1875.\n- He kept bees. (TODO: import source)\n\n'
