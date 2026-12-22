@@ -1554,8 +1554,9 @@ def _people_external_ids(
     archive_root: Path,
 ) -> tuple[list[tuple[str, str, str, dict]], list[Path]]:
     """Every person's pages on other sites, main and extra (`external_ids:` and
-    `external_duplicates:`), as (p-id, name, merged-into p-id or '', {site:
-    ids}), and the person files that could not be read.
+    `external_duplicates:`), as (p-id, name, merged-into p-id, {site: ids}),
+    and the person files that could not be read. The merged-into p-id is ''
+    for a record that is not merged and '?' for a merged one that names nobody.
 
     Reads the person files, never the index, so a stale index cannot let the
     same profile land on two people."""
@@ -1578,16 +1579,16 @@ def _people_external_ids(
             continue
         ids = {site: [p['id'] for p in pages if p['id']]
                for site, pages in external_pages(meta)[0].items()}
-        if not any(ids.values()):
-            continue
-        into = normalize_id(str(meta.get('merged_into') or '')) if is_merged_meta(meta) else ''
+        into = ''
+        if is_merged_meta(meta):
+            into = normalize_id(str(meta.get('merged_into') or '')) or '?'
         people.append((normalize_id(parsed['id_str']), str(meta.get('name') or '').strip(),
                        into, ids))
     return people, unreadable
 
 
 def _external_id_taken(
-    archive_root: Path, pid: str, key: str, value: str, label: str,
+    archive_root: Path, pid: str, key: str, value: str, label: str, mentions: list[str],
     scan: tuple[list[tuple[str, str, str, dict]], list[Path]] | None = None,
 ) -> str | None:
     """Why `key: value` may not go on `pid`, or None when no one else has it.
@@ -1595,15 +1596,32 @@ def _external_id_taken(
     One profile is one person, so an id ANOTHER person holds is refused,
     naming them. A person file that could not be read is a refusal too, since
     it may be the one holding this id. Site keys match without case (a
-    hand-typed `WikiTree:` is the same site). A tombstone merged into `pid` is
-    the same person and does not count. `scan` is `_people_external_ids`'s
-    answer, for a caller checking many ids in one run."""
+    hand-typed `WikiTree:` is the same site). A record merged away holds
+    nothing: only the person it ended up in can. When it still lists the page
+    (a merge that could not move it), a line saying so is added to `mentions`,
+    for the caller to show. `scan` is `_people_external_ids`'s answer, for a
+    caller checking many ids in one run."""
     people, unreadable = scan if scan is not None else _people_external_ids(archive_root)
-    for other, name, into, ids in people:
-        if pid in (other, into):
+    by_id = {person[0]: person for person in people}
+
+    def shown(who: str) -> str:
+        name = by_id[who][1] if who in by_id else ''
+        return f'{fmt_id_display(who)} ({name})' if name else fmt_id_display(who)
+
+    for other, _name, into, ids in people:
+        if other == pid:
             continue
         if any(same_external_id(key, held, value) for held in ids.get(key, ())):
-            who = f'{fmt_id_display(other)} ({name})' if name else fmt_id_display(other)
+            who = shown(other)
+            if into:
+                seen = {other}
+                while into in by_id and by_id[into][2] and into not in seen:
+                    seen.add(into)
+                    into = by_id[into][2]
+                merged = f'merged into {shown(into)}' if into != '?' else 'merged away'
+                mentions.append(f'The old record {who}, {merged}, still mentions {key} page '
+                                f'{value}. An old record does not count as holding it.')
+                continue
             return (f'{key}: {value} already belongs to {who}. One profile is one person: '
                     f'if {who} and {label} are the same person, merge them with '
                     '`fha confirm merge`; if not, check the id. Nothing was written.')
@@ -1747,12 +1765,15 @@ def _set_external_entry(path: Path, text: str, field: str, key: str, value: str 
 
 
 def _write_external_edit(result: Result, path: Path, text: str, new_text: str, said: str,
-                         would: str, dry_run: bool, next_line: str) -> Result:
+                         would: str, dry_run: bool, next_line: str,
+                         mentions: list[str] | tuple = ()) -> Result:
     """Finish a one-person edit of the pages on other sites: show it (a dry
-    run, `would` first) or write it (`said`)."""
+    run, `would` first) or write it (`said`), then each line of `mentions`."""
     if dry_run:
         result.data['status'] = 'dry-run'
         result.add('info', f'[dry-run] {would}')
+        for line in mentions:
+            result.add('info', f'[dry-run] {line}')
         for dline in difflib.unified_diff(
             text.splitlines(), new_text.splitlines(),
             fromfile=f'{path} (before)', tofile=f'{path} (after)', lineterm='',
@@ -1770,6 +1791,8 @@ def _write_external_edit(result: Result, path: Path, text: str, new_text: str, s
     result.data['status'] = 'ok'
     result.note_changed(path)
     result.add('info', said, path=path)
+    for line in mentions:
+        result.add('info', line)
     result.add('info', f'Next: run `fha index` so {next_line}.', next_step='fha index')
     return result
 
@@ -1901,9 +1924,10 @@ def run_set_external_id(
     # The same page as the main one, whatever its capitals or Ancestry form.
     is_main = old is not None and same_external_id(key, old, value)
     adds_tree = is_main and external_id_adds_tree(key, old, value)
+    mentions: list[str] = []        # old records that still list the page
 
     if adds_tree and not remove:
-        problem = _external_id_taken(archive_root, pid, key, value, label)
+        problem = _external_id_taken(archive_root, pid, key, value, label, mentions)
         if problem is None:
             new_text, problem = _set_external_entry(path, text, 'external_ids', key, value, label)
         said = f'{label}: {key} id {old} is now {value}, the same person with the tree named.'
@@ -1925,7 +1949,7 @@ def run_set_external_id(
             result.data['status'] = 'already'
             result.add('info', f'{label} already has {key} page {extra["id"]} - nothing to change.')
             return result
-        problem = _external_id_taken(archive_root, pid, key, value, label)
+        problem = _external_id_taken(archive_root, pid, key, value, label, mentions)
         if problem is None:
             new_text, problem = _set_extra_page(
                 path, text, key, extra['id'] if extra else None,
@@ -1971,7 +1995,8 @@ def run_set_external_id(
     elif extra is not None and (replace or old is None):
         problem, page = None, extra['id']
         if external_id_adds_tree(key, page, value):
-            page, problem = value, _external_id_taken(archive_root, pid, key, value, label)
+            page = value
+            problem = _external_id_taken(archive_root, pid, key, value, label, mentions)
         if problem is None:
             new_text, problem = _make_main_page(path, text, key, main, extra, True, label, page)
         result.data['new'] = page
@@ -1989,7 +2014,7 @@ def run_set_external_id(
                    f'If {value} is the right one, run {command} --replace`. If both pages are '
                    f'this person, run {command} --duplicate`. ')
                 + 'Nothing was written.')
-        problem = _external_id_taken(archive_root, pid, key, value, label)
+        problem = _external_id_taken(archive_root, pid, key, value, label, mentions)
         if problem is None and not is_main:
             problem = _unreadable_look(path, key, main, label)
         if problem is None:
@@ -2007,10 +2032,11 @@ def run_set_external_id(
             return _write_external_edit(
                 result, path, text, new_text, said,
                 f'Would set {label} {key}: {old or "(absent)"} -> {value}.'
-                + said.partition(').')[2], dry_run, index_line)
+                + said.partition(').')[2], dry_run, index_line, mentions)
     if problem is not None:
         return _refuse_result(result, 'refused', problem)
-    return _write_external_edit(result, path, text, new_text, said, said, dry_run, index_line)
+    return _write_external_edit(result, path, text, new_text, said, said, dry_run, index_line,
+                                mentions)
 
 
 def _look_day(raw: str | None, today: str) -> tuple[str | None, str | None]:
@@ -2032,23 +2058,24 @@ def _plan_external_looks(
     """Work out one person's new record text from a list of looks, one per
     site: `{'site', 'id' (or None), 'day'}`. Writes nothing.
 
-    Returns ({'path', 'text', 'new_text', 'label', 'pid', 'lines', 'changes'},
-    problems), each problem `(look, status, message)`; the plan is only good
+    Returns ({'path', 'text', 'new_text', 'label', 'pid', 'lines', 'mentions',
+    'changes'}, problems), each problem `(look, status, message)`; the plan is only good
     with no problems. A look with the id of an extra page dates that page;
     any other dates the main one, and one with no id on a site with no page on
     record means someone looked and found none. That is never a look at a page
-    added later, so those come first and an id drops the day. `scan` gives
-    `_people_external_ids`'s answer, called only when a look brings a new id,
-    since it reads every person."""
+    added later, so an id drops the day. `scan` gives `_people_external_ids`'s
+    answer, called only when a look brings a new id, since it reads every
+    person."""
     path, text, meta, pid = located
     name = str(meta.get('name') or '').strip()
     label = f'{fmt_id_display(pid)} ({name})' if name else fmt_id_display(pid)
     new_text = text
     given: dict[str, str] = {}      # site -> an id an earlier look here adds
     lines: list[str] = []
+    mentions: list[str] = []        # old records that still list a page added here
     changes: list[dict] = []
     problems: list[tuple[dict, str, str]] = []
-    for look in sorted(looks, key=lambda look: look['id'] is not None):
+    for look in looks:
         site, value, day = look['site'], look['id'], look['day']
         if changes and new_text != text:      # an earlier look here may be for the same site
             meta = safe_load_yaml(FRONT_RE.match(new_text).group(1))
@@ -2057,7 +2084,8 @@ def _plan_external_looks(
                       and same_external_id(site, p['id'], value)), None)
         if extra is not None:
             edited, change, problem = _date_extra_page(
-                archive_root, path, new_text, pid, label, site, extra, value, day, today, scan)
+                archive_root, path, new_text, pid, label, site, extra, value, day, today, scan,
+                mentions)
             if problem is not None:
                 problems.append((look, 'refused', problem))
                 continue
@@ -2098,7 +2126,8 @@ def _plan_external_looks(
                            'Nothing was written.')
             # An Ancestry id that names the tree the one on record leaves out.
             if problem is None and (not held or external_id_adds_tree(site, held, value)):
-                problem = _external_id_taken(archive_root, pid, site, value, label, scan())
+                problem = _external_id_taken(
+                    archive_root, pid, site, value, label, mentions, scan())
                 edits.append(('external_ids', value))
             if problem is not None:
                 problems.append((look, status, problem))
@@ -2137,12 +2166,12 @@ def _plan_external_looks(
                             'new': max(day, old or day),
                             'id_added': value if ('external_ids', value) in edits else None})
     return ({'path': path, 'text': text, 'new_text': new_text, 'label': label, 'pid': pid,
-             'lines': lines, 'changes': changes}, problems)
+             'lines': lines, 'mentions': mentions, 'changes': changes}, problems)
 
 
 def _date_extra_page(
     archive_root: Path, path: Path, text: str, pid: str, label: str, site: str, extra: dict,
-    value: str, day: str, today: str, scan: Callable[[], tuple],
+    value: str, day: str, today: str, scan: Callable[[], tuple], mentions: list[str],
 ) -> tuple[str | None, dict, str | None]:
     """One look at an extra page (`external_duplicates:`), as (new text, the
     change, None) or (None, {}, why not). The main page's own last look is
@@ -2155,7 +2184,8 @@ def _date_extra_page(
     old, change = extra['day'], {}
     said = []
     if external_id_adds_tree(site, extra['id'], value):
-        problem = _external_id_taken(archive_root, pid, site, value, label, scan())
+        problem = _external_id_taken(
+            archive_root, pid, site, value, label, mentions, scan())
         if problem is not None:
             return None, {}, problem
         change['id'] = value
@@ -2226,7 +2256,7 @@ def run_set_external_reviewed(
         return result
     said = plan['lines'][0]
     return _write_external_edit(result, path, text, new_text, said, said, dry_run,
-                                'searches read the changed record')
+                                'searches read the changed record', plan['mentions'])
 
 
 _LOOKS_HEADER = ('person', 'site', 'site_id', 'date')
@@ -2307,13 +2337,16 @@ def run_set_external_reviewed_from_file(
 
     The rows for one person become one edit of that person's file, the newest
     day winning for each site. Every row is checked before anything is written
-    and one bad row refuses the file, naming its line. `confirm` is shown what
+    and one bad row refuses the file, naming its line. A row with no id dates
+    no page: for a person with a page on that site it is skipped and named, so
+    applying a log again changes nothing. `confirm` is shown what
     would change and answers whether to go on (None goes on). A write that
     fails puts back the files already written, and a person file changed by
     someone else since it was read stops the run before the first write.
     `data` is {'status': 'ok'|'already'|'dry-run'|'declined'|'refused',
-    'changes': [{'person_id', 'site', 'old', 'new', 'id_added'}]}."""
-    result = Result(data={'status': None, 'changes': []})
+    'changes': [{'person_id', 'site', 'old', 'new', 'id_added'}], 'skipped':
+    [line numbers of the rows that date no page]}."""
+    result = Result(data={'status': None, 'changes': [], 'skipped': []})
     file_path = Path(file_path)
     today = datetime.date.today().isoformat()
     rows, problems = _read_looks_file(file_path, today)
@@ -2331,7 +2364,8 @@ def run_set_external_reviewed_from_file(
             + '\nCorrect them and run the same command again.')
 
     result.data['changes'] = [c for plan in plans for c in plan['changes']]
-    preview = [line for plan in plans for line in plan['lines']]
+    result.data['skipped'] = [n for plan in plans for n in plan['skipped']]
+    preview = [line for plan in plans for line in plan['lines'] + plan['mentions']]
     writes = [plan for plan in plans if plan['new_text'] != plan['text']]
     if not writes:
         result.data['status'] = 'already'
@@ -2420,8 +2454,9 @@ def _plan_looks_rows(archive_root: Path, rows: list[dict],
             same_external_id(row['site'], k['id'], row['id']) if k['id'] and row['id']
             else k['id'] == row['id'])), None)
         if kept is None:
-            mine.append(dict(row))
+            mine.append({**row, 'rows': [(row['line'], row['day'])]})
             continue
+        kept['rows'].append((row['line'], row['day']))
         if row['id'] and external_id_adds_tree(row['site'], kept['id'], row['id']):
             kept.update(id=row['id'], line=row['line'])
         kept['day'] = max(kept['day'], row['day'])
@@ -2447,8 +2482,21 @@ def _plan_looks_rows(archive_root: Path, rows: list[dict],
         if located is None:
             problems.append(f'line {first}: {why.messages[-1].text}')
             continue
+        # A row with no id is a look that found no page. Once there is a page,
+        # it must not turn into a look at it, however often the log is applied.
+        paged = {look['site'] for look in mine if look['id']} | {
+            site for site, pages in external_pages(located[2], today)[0].items()
+            if any(page['id'] for page in pages)}
+        dated = [look for look in mine if look['id'] or look['site'] not in paged]
         plan, refused = _plan_external_looks(
-            archive_root, located, mine, today, scan)
+            archive_root, located, dated, today, scan)
+        skipped = [(line, day, look['site']) for look in mine if look not in dated
+                   for line, day in look['rows']]
+        plan['skipped'] = [line for line, _day, _site in skipped]
+        plan['lines'] += [
+            f'line {line}: skipped. {plan["label"]} has a {site} page, and this row does not '
+            f'say which page was looked at on {day}: give the page id to date it.'
+            for line, day, site in skipped]
         problems += [f'line {look["line"]}: {message}' for look, _status, message in refused]
         if refused:
             continue
@@ -6052,13 +6100,15 @@ ignored, and the command says so. A date with no id for that site means you
 looked and found no page. --id adds the id too when the person has none,
 with the checks set-external-id makes. When the person has more than one page
 there, --id says which page you looked at; without it the main page is dated.
-An id that is on neither is refused. It is your research note: it never reaches the family site
-or an export.
+An id that is on neither is refused. It is your research note: it never
+reaches the family site or an export.
 
 --from-file takes a CSV list whose first line is person,site,site_id,date
 (site_id may be empty, or the column left out). Every row is checked first,
-so one bad row means nothing is written. It shows what would change and asks
-once; --yes answers for you.
+so one bad row means nothing is written. In a list, a row with no site_id
+dates no page: if the person has a page on that site, the row is skipped and
+named by its line, so you can apply the same list again safely. It shows what
+would change and asks once; --yes answers for you.
 
 `fha find --not-looked-at-since 2026-06-01` lists whom to look at again."""
 

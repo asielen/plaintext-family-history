@@ -1605,7 +1605,7 @@
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "daef1f255409b73929c66b18d9500c829c15f6e9f90ba1da5140cc8e334f0c3c",
+      "sha256": "7ea649a104c1ccb0985f9caf612f7f532f8e6bb207df9be29c7e7bb0eeb59fe4",
       "spec_version": "2.91",
       "src": "tools/person.py"
     },
@@ -2764,7 +2764,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "3126b3b3c6035aac097550787a799baa532ddcc51625f7d990fe37b46f6bfff9",
+      "sha256": "eea1c06ca21c43445a1b2fc6cabc344622c93a568a385093010f72bfc189d066",
       "spec_version": "2.91"
     },
     {
@@ -2831,7 +2831,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "60ca1b9de9f9f427564d0b2810f3fa5f7afe81f9fc9fb71cedbf2a94bc990745",
+      "sha256": "adf5fc5f42238d8efc522a05ea8b39e6a4f43c17dfcea9e520dae731d2e14fba",
       "spec_version": "2.91",
       "src": "TOOLING.md"
     },

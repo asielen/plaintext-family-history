@@ -1956,13 +1956,15 @@ ignored, and the command says so. A date with no id for that site means you
 looked and found no page. --id adds the id too when the person has none,
 with the checks set-external-id makes. When the person has more than one page
 there, --id says which page you looked at; without it the main page is dated.
-An id that is on neither is refused. It is your research note: it never reaches the family site
-or an export.
+An id that is on neither is refused. It is your research note: it never
+reaches the family site or an export.
 
 --from-file takes a CSV list whose first line is person,site,site_id,date
 (site_id may be empty, or the column left out). Every row is checked first,
-so one bad row means nothing is written. It shows what would change and asks
-once; --yes answers for you.
+so one bad row means nothing is written. In a list, a row with no site_id
+dates no page: if the person has a page on that site, the row is skipped and
+named by its line, so you can apply the same list again safely. It shows what
+would change and asks once; --yes answers for you.
 
 `fha find --not-looked-at-since 2026-06-01` lists whom to look at again.
 ```

@@ -272,7 +272,7 @@ class ExtraPageTests(ArchiveCase):
                 self.setUp()
                 result = person.run_set_external_reviewed_from_file(
                     self.root, self.write_rows(*lines))
-                self.assertIn(f'the look on {day(2)} found no page', said(result))
+                self.assertEqual(result.data['skipped'], [lines.index(rows[0]) + 2])
                 self.assertEqual(self.pages(SUSAN), ('Cole-1', day(30), None))
 
     def test_what_he_wrote_beside_a_page_never_moves_or_goes_unsaid(self) -> None:
@@ -360,6 +360,31 @@ class ExtraPageTests(ArchiveCase):
     def set(self, pid, site, **kw):
         return person.run_set_external_reviewed(self.root, pid, site, **kw)
 
+    def test_a_record_merged_away_holds_no_page(self) -> None:
+        self.put(LOUISA, f'status: merged\nmerged_into: {SUSAN}\n'
+                         'external_ids:\n  wikitree: Cole-1\n')
+        for chain in (False, True):      # then Susan is merged into Thomas as well
+            if chain:
+                self.put(SUSAN, f'status: merged\nmerged_into: {THOMAS}\n')
+            end = 'Thomas Edward Hartley' if chain else 'Susan Cole'
+            for dry_run in (True, False):
+                with self.subTest(chain=chain, dry_run=dry_run):
+                    result = self.set_id('Cole-1', duplicate=True, dry_run=dry_run)
+                    self.assertEqual(result.exit_code, 0, said(result))
+                    line = next(m.text for m in result.messages if 'The old record' in m.text)
+                    self.assertIn('Louisa May Denton', line)
+                    self.assertIn(f'{end}), still mentions wikitree page Cole-1', line)
+            self.assertEqual(self.pages()[2], [('Cole-1', None)])
+            self.set_id('Cole-1', remove=True)
+
+    def test_a_log_may_name_a_page_a_merged_record_still_mentions(self) -> None:
+        self.put(LOUISA, f'status: merged\nmerged_into: {THOMAS}\n'
+                         'external_ids:\n  wikitree: Cole-1\n')
+        rows = self.write_rows(f'{SUSAN},wikitree,Cole-1,{day(1)}')
+        result = person.run_set_external_reviewed_from_file(self.root, rows)
+        self.assertEqual(self.pages(SUSAN), ('Cole-1', day(1), None), said(result))
+        self.assertIn('still mentions wikitree page Cole-1', said(result))
+
     def test_a_look_dates_the_page_named_and_no_other(self) -> None:
         self.put(THOMAS, self.looked)
         self.set_id('Hartley-7001', duplicate=True)
@@ -374,7 +399,7 @@ class ExtraPageTests(ArchiveCase):
     def test_a_log_dates_each_page_on_its_own_and_the_newest_row_wins(self) -> None:
         self.set_id('Hartley-7001', duplicate=True)
         rows = self.write_rows(
-            f'{THOMAS},wikitree,Hartley-7001,{day(6)}', f'{THOMAS},wikitree,,{day(3)}',
+            f'{THOMAS},wikitree,Hartley-7001,{day(6)}', f'{THOMAS},wikitree,Hartley-6084,{day(3)}',
             f'{THOMAS},wikitree,Hartley-7001,{day(8)}', f'{THOMAS},wikitree,Hartley-6084,{day(4)}')
         result = person.run_set_external_reviewed_from_file(self.root, rows)
         self.assertEqual(result.data['status'], 'ok', said(result))
@@ -570,6 +595,30 @@ class FromFileTests(ArchiveCase):
         self.assertEqual(self.look(SUSAN, 'wikitree'), day(1))
         self.assertEqual(self.apply(f'{SUSAN},wikitree,,{day(2)}').data['status'], 'already')
 
+    def test_a_log_applied_again_never_dates_a_page_no_row_names(self) -> None:
+        found_none = f'{SUSAN},wikitree,,{day(2)}'
+        self.apply(found_none)
+        person.run_set_external_id(self.root, SUSAN, 'wikitree', 'Cole-1')
+        before = self.snapshot()
+        result = self.apply(found_none, f'{SUSAN},wikitree,,{day(1)}')
+        self.assertEqual((result.exit_code, result.data['status']), (0, 'already'))
+        self.assertEqual(result.data['skipped'], [2, 3])
+        self.assertIn('line 2: skipped', said(result))
+        self.assertIn('give the page id to date it', said(result))
+        self.assertEqual(self.snapshot(), before)
+        # A skipped row does not hold up the others, and a second time changes nothing.
+        rows = (f'{THOMAS},familysearch,KWCD-4PQ,{day(3)}', f'{THOMAS},familysearch,,{day(1)}',
+                f'{THOMAS},wikitree,,{day(1)}', f'{LOUISA},wikitree,,{day(4)}')
+        self.assertEqual(self.apply(*rows).data['status'], 'ok')
+        self.assertEqual((self.look(THOMAS, 'familysearch'), self.look(THOMAS, 'wikitree'),
+                          self.look(LOUISA, 'wikitree')), (day(3), None, day(4)))
+        before = self.snapshot()
+        self.assertEqual(self.apply(*rows).data['status'], 'already')
+        self.assertEqual(self.snapshot(), before)
+        # One person at a time, no id still means the main page.
+        person.run_set_external_reviewed(self.root, SUSAN, 'wikitree', day=day(2))
+        self.assertEqual(self.look(SUSAN, 'wikitree'), day(2))
+
     def test_columns_may_come_in_any_order_and_the_id_column_may_be_left_out(self) -> None:
         self.apply(f'{day(1)},wikitree,{SUSAN}', header='Date,Site,Person')
         self.assertEqual(self.look(SUSAN, 'wikitree'), day(1))
@@ -639,7 +688,7 @@ class FromFileTests(ArchiveCase):
                 raise OSError('disk full')
             real(path, text)
         with mock.patch.object(person, 'write_text_exact_atomic', second_fails):
-            result = self.apply(f'{THOMAS},wikitree,,{day(1)}', f'{SUSAN},wikitree,,{day(1)}')
+            result = self.apply(f'{LOUISA},wikitree,,{day(1)}', f'{SUSAN},wikitree,,{day(1)}')
         self.assertEqual((result.exit_code, result.data['status']), (3, 'refused'))
         self.assertGreater(len(calls), 2)
         self.assertEqual(result.changed, [])
