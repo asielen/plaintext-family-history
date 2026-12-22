@@ -1,8 +1,8 @@
 """test_site_placeholder_pictures.py - a person with no photo gets a picture.
 
 What a relative sees: Ida Mae Castle has no photo, so her page shows one of
-five ready-drawn pictures (a wall map, an astrolabe, a silhouette, a toy
-theatre, an embroidery hoop) where her portrait would be, in the version for a
+eight ready-drawn pictures (a wall map, an astrolabe, a silhouette, a toy
+theatre, an embroidery hoop, a vector screen, a leaded window, a playing card) where her portrait would be, in the version for a
 woman. The same person always gets the same design, worked out from the
 person's ID; a person whose sex is not recorded gets the unfinished version;
 a real portrait always wins; and only the pictures a build uses are copied
@@ -20,15 +20,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_site import ROOT, _Base, site  # noqa: E402
 
-DESIGNS = ('map', 'astrolabe', 'silhouette', 'theatre', 'hoop')
+FIRST = ('map', 'astrolabe', 'silhouette', 'theatre', 'hoop')
+ADDED = ('screen', 'window', 'card')
+DESIGNS = FIRST + ADDED
 PLACEHOLDERS = ROOT / 'design' / 'placeholders'
 
 
 def expected_stem(pid: str, version: str) -> str:
     """The rule the pictures were drawn for, written out independently: the
-    SHA-1 of the person's ID, modulo five designs in a fixed order."""
-    n = int(hashlib.sha1(pid.encode('utf-8')).hexdigest(), 16)
-    return f'{DESIGNS[n % 5]}-{version}'
+    SHA-1 of the person's ID, modulo the first five designs in a fixed order,
+    then one person in six for the screen, one in seven for the window and one
+    in eight for the card, each decided by the design's name and the ID."""
+    def sha(text):
+        return int(hashlib.sha1(text.encode('utf-8')).hexdigest(), 16)
+    design = FIRST[sha(pid) % 5]
+    design = 'screen' if sha(f'screen:{pid}') % 6 == 0 else design
+    design = 'window' if sha(f'window:{pid}') % 7 == 0 else design
+    design = 'card' if sha(f'card:{pid}') % 8 == 0 else design
+    return f'{design}-{version}'
 
 
 class PickerTests(unittest.TestCase):
@@ -45,6 +54,23 @@ class PickerTests(unittest.TestCase):
                          expected_stem('p-agg57k0gwy', 'female'))
         self.assertEqual(site.placeholder_picture('p-s5a8g87at3', None),
                          expected_stem('p-s5a8g87at3', 'unknown'))
+
+    def test_a_new_design_never_swaps_one_old_picture_for_another(self):
+        # A relative who knows a person by their picture finds it again after
+        # the tools are updated, or finds one of the new ones: never a
+        # different old one.
+        for i in range(500):
+            pid = f'p-{i:010d}'
+            before = FIRST[int(hashlib.sha1(pid.encode('utf-8')).hexdigest(), 16) % 5]
+            now = site.placeholder_picture(pid, 'F').removesuffix('-female')
+            self.assertIn(now, (before,) + ADDED, pid)
+
+    def test_every_design_gets_an_even_share(self):
+        counts = dict.fromkeys(DESIGNS, 0)
+        for i in range(8000):
+            counts[site.placeholder_picture(f'p-{i:010d}', 'M').removesuffix('-male')] += 1
+        for design, n in counts.items():
+            self.assertTrue(850 < n < 1150, f'{design}: {n} of 8000')
 
     def test_an_id_typed_in_capitals_is_the_same_person(self):
         self.assertEqual(site.placeholder_picture('P-DE957BCDA1', 'M'),
