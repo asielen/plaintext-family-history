@@ -17,6 +17,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -25,6 +26,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _lib  # noqa: E402
 import index  # noqa: E402
 from _lib import (  # noqa: E402
     EXIT_FAILURE, index_manifest_path, load_fha_yaml, pending_rebuild_path,
@@ -178,6 +180,47 @@ class TargetedIndexTests(unittest.TestCase):
 
     def assert_equivalent(self) -> None:
         assert_matches_full_rebuild(self, self.root, self.config)
+
+    # ── The full rebuild opens each record once ──────────────────────────────
+
+    def test_a_full_rebuild_reads_each_record_once_and_writes_the_same_rows(self) -> None:
+        reads: dict[str, int] = {}
+        real = Path.read_text
+
+        def counting(path, *a, **k):
+            if path.suffix == '.md':
+                rel = _posix_rel(path, self.root)
+                reads[rel] = reads.get(rel, 0) + 1
+            return real(path, *a, **k)
+
+        # A record saved with Windows line ends, and one that is not UTF-8.
+        cody = self.root / CODY_FILE
+        cody.write_bytes(cody.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
+        (self.root / LETTER_FILE).write_bytes(_LETTER.encode('utf-8') + b'\n[[p-2bwevp9s1c]] \xe9\n')
+        with mock.patch.object(Path, 'read_text', counting):
+            index.build_index(self.root, self.config)
+        for rel in (THOMAS_FILE, MARGARET_FILE, CODY_FILE, ROSTER_FILE):
+            self.assertEqual(reads[rel], 1, rel)
+        got = index_table_rows(self.root / '.cache' / 'index.sqlite')
+
+        # The plain way: nothing read ahead, and the citation scan opens every file.
+        real_scan = index._index_citations
+        with mock.patch.object(index, 'read_ahead', iter), \
+                mock.patch.object(index, '_index_citations',
+                                  lambda *a, texts=None, **k: real_scan(*a, **k)):
+            index.build_index(self.root, self.config)
+        self.assertEqual(got, index_table_rows(self.root / '.cache' / 'index.sqlite'))
+
+    def test_reading_ahead_keeps_the_order_and_leaves_problems_to_the_build(self) -> None:
+        paths = [self.root / f'sources/none-{n}.md' for n in range(3)]
+        paths += sorted((self.root / 'people').rglob('*.md')) * 3
+        self.assertGreater(len(paths), _lib._READ_AHEAD_FILES)
+        self.assertEqual(list(_lib.read_ahead(paths)), paths)
+        self.assertEqual(list(_lib.read_ahead([])), [])
+        some = _lib.read_ahead(paths)
+        next(some)
+        some.close()   # a build that stops part way leaves no helper running
+        self.assertFalse([t for t in threading.enumerate() if t.name.startswith('fha-read-ahead')])
 
     # ── The edits the targeted update must handle ────────────────────────────
 

@@ -661,6 +661,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #  Walking a tree that might not open
 #    unreadable_dir_recorder   - os.walk onerror collector: the folders it failed on
 #    walk_files                - rglob replacement WITH that error seam
+#    read_ahead                - the same files in the same order, read ahead by helper threads
 #    walk_documents            - walk_files over a documents root, its _set-aside/ folder left out
 #    unreadable_dir_hold_mtimes - times to hold a cache behind so it reads 'stale'
 #
@@ -8693,7 +8694,8 @@ def _coerce_yaml(obj: Any) -> Any:
     return obj
 
 
-def read_record(path: str | Path, on_decode_error=None) -> dict:
+def read_record(path: str | Path, on_decode_error=None,
+                keep_text: dict[Path, str] | None = None) -> dict:
     """
     Parse a markdown archive record file.
 
@@ -8750,6 +8752,9 @@ def read_record(path: str | Path, on_decode_error=None) -> dict:
     `fha index` (the build's undecodable-files warning). The rest of #68's
     sites are fixed by giving them a channel, one at a time - not by making
     this function quietly hand every existing guard an empty record.
+
+    `keep_text`, when supplied, is given the file's whole text under its path,
+    for a caller that needs the raw lines too and must not open it twice.
     """
     path = Path(path)
     errors: list[tuple[str, str]] = []
@@ -8777,6 +8782,8 @@ def read_record(path: str | Path, on_decode_error=None) -> dict:
             'unfenced_claims': False, 'undecodable': True,
             'parse_errors': [],
         }
+    if keep_text is not None:
+        keep_text[path] = text
 
     # Frontmatter
     meta: dict = {}
@@ -24840,6 +24847,47 @@ def walk_files(root: Path, suffix: str | None = None, on_error=None,
             if want is not None and not name.lower().endswith(want):
                 continue
             yield here / name
+
+
+# How many files `read_ahead` reads at once, and how far ahead of the caller.
+_READ_AHEAD_THREADS = 4
+_READ_AHEAD_FILES = 32
+
+
+def read_ahead(paths: Iterable[Path]) -> Iterator[Path]:
+    """`paths`, in the same order, each read once by a helper thread shortly
+    before it is handed out.
+
+    For a command that must read every record in the archive (a full `fha
+    index`): on a busy disk most of its time goes on waiting for one small
+    file after another to open. The helpers only bring the next files into
+    the system's memory and throw the bytes away; the caller still reads each
+    file itself, one at a time and in order, so its result is the same with
+    or without them. A file they cannot read is left for the caller to
+    report."""
+    from concurrent.futures import ThreadPoolExecutor   # few commands need it
+
+    def warm(path: Path) -> None:
+        try:
+            path.read_bytes()
+        except OSError:
+            pass
+
+    waiting: deque = deque()
+    helpers = ThreadPoolExecutor(_READ_AHEAD_THREADS, thread_name_prefix='fha-read-ahead')
+    try:
+        for path in paths:
+            waiting.append((path, helpers.submit(warm, path)))
+            if len(waiting) >= _READ_AHEAD_FILES:
+                ready, job = waiting.popleft()
+                job.result()
+                yield ready
+        while waiting:
+            ready, job = waiting.popleft()
+            job.result()
+            yield ready
+    finally:
+        helpers.shutdown(wait=True, cancel_futures=True)
 
 
 def walk_documents(documents_root: Path, suffix: str | None = None, on_error=None):

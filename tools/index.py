@@ -126,6 +126,7 @@ from _lib import (
     place_kind_text,
     person_file_kind,
     read_events,
+    read_ahead,
     read_record,
     RECORD_PRIVACY_TABLE,
     TOOLS_FINGERPRINT_KEY,
@@ -1229,6 +1230,7 @@ def _index_person(
     archive_root: Path,
     on_parse_error=None,
     on_decode_error=None,
+    texts: dict[Path, str] | None = None,
 ) -> None:
     """
     Index one person .md file into persons and person_files.
@@ -1290,7 +1292,7 @@ def _index_person(
         return   # `_TEMPLATE.*` is a teaching template, not a record
     _index_privacy_facts(conn, path, archive_root)
     stat_key = privacy_stat_key(path)   # before the read: see `_privacy_row`
-    rec = read_record(path, on_decode_error=on_decode_error)
+    rec = read_record(path, on_decode_error=on_decode_error, keep_text=texts)
     if rec['undecodable']:
         # Nothing was read (the build reports it, #68); keep the row the
         # filename can give (see docstring) so exporters can withhold it.
@@ -1590,8 +1592,12 @@ def _index_source(
     text_stats: dict | None = None,
     on_text_warning=None,
     rec_stat: tuple[int, int] | None = None,
+    texts: dict[Path, str] | None = None,
 ) -> None:
     """Index one source markdown file.
+
+    `texts`, when given, keeps the file's text for the full build's citation
+    scan (`_index_citations`), so it is not opened a second time.
 
     `text_stats`, when given, collects each transcript's time and size,
     taken before its text is read (`refresh_index` compares them later).
@@ -1639,7 +1645,7 @@ def _index_source(
     stat_key = rec_stat
     if rec is None:
         stat_key = privacy_stat_key(path)
-        rec = read_record(path, on_decode_error=on_decode_error)
+        rec = read_record(path, on_decode_error=on_decode_error, keep_text=texts)
     privacy_row = _privacy_row(path, archive_root, stat_key, rec)
     if rec['undecodable']:
         return   # nothing was read; the build reports it (#68)
@@ -2282,6 +2288,7 @@ def _index_citations(
     archive_root: Path,
     alias_map: dict[str, str] | None = None,
     on_error=None,
+    texts: dict[Path, str] | None = None,
 ) -> None:
     """Scan all .md files for citation tokens and record the RESOLVED canonical ID.
 
@@ -2301,7 +2308,12 @@ def _index_citations(
     table is rebuilt from nothing each time, so a folder that will not list
     drops every `[[S-…]]` written inside it and `fha find --related` quietly
     shows fewer connections than the archive really holds.
+
+    `texts` holds the record files this build has already read: those are
+    scanned from memory and let go. Opening every person and source file a
+    second time was a third of a full rebuild's wait on a busy disk.
     """
+    texts = {} if texts is None else texts
     # archive_root/out/ is fha packet's default, gitignored output directory
     # (TOOLING §8) - disposable export copies, not archive truth, so they
     # must not become citation sites in the index. Only the root-level out/
@@ -2329,7 +2341,8 @@ def _index_citations(
         if is_place_note_path(path, archive_root) and path not in pages:
             continue
         cited_cids |= _index_citations_for_file(conn, path, archive_root, alias_map,
-                                                place_page=path in pages)
+                                                place_page=path in pages,
+                                                text=texts.pop(path, None))
 
     _register_cited_claim_aliases(conn, cited_cids)
 
@@ -2340,6 +2353,7 @@ def _index_citations_for_file(
     archive_root: Path,
     alias_map: dict[str, str] | None = None,
     place_page: bool = False,
+    text: str | None = None,
 ) -> set[str]:
     """Scan one .md file for citation tokens, inserting one citations row per
     occurrence (resolved canonical ID), and return the set of C-ids it cites.
@@ -2352,13 +2366,15 @@ def _index_citations_for_file(
     With `place_page`, only the owner's prose is scanned
     (`_lib.place_page_prose_lines`): the page's lists name a source for every
     claim at the place, and counting them would make his Fairview page look
-    as if it cites every record in the town."""
+    as if it cites every record in the town. `text` is the file's text when
+    the caller has it; without it the file is read here."""
     if is_template_file(path):
         return set()   # `_TEMPLATE.*` placeholder tokens are not citations
-    try:
-        text = path.read_text(encoding='utf-8', errors='ignore')
-    except OSError:
-        return set()
+    if text is None:
+        try:
+            text = path.read_text(encoding='utf-8', errors='ignore')
+        except OSError:
+            return set()
     lines = place_page_prose_lines(text) if place_page else text.splitlines()
     rel = str(path.relative_to(archive_root))
     rows = citation_rows(lines, alias_map)
@@ -2783,6 +2799,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     text_stats: dict = {}
     # Sources whose transcript would not decode (`_WARN_FILES_KEY`).
     warned_files: set[str] = set()
+    # Each record's text as it was read, for the citation scan at the end.
+    record_texts: dict[Path, str] = {}
     # The files outside the record folders, taken before the read for the
     # same reason (`refresh_index` compares against them).
     outside_before_read = None if preview else _outside_md_snapshot(archive_root)
@@ -2811,9 +2829,10 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             people_root = archive_root / 'people'
             person_count = 0
             if people_root.exists():
-                for path in walk_files(people_root, suffix='.md', on_error=on_error):
+                for path in read_ahead(
+                        walk_files(people_root, suffix='.md', on_error=on_error)):
                     _index_person(conn, path, archive_root, on_parse_error,
-                                  on_decode_error)
+                                  on_decode_error, texts=record_texts)
                     person_count += 1
             if verbose:
                 print(f'  indexed {person_count} person files')
@@ -2832,14 +2851,15 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             sources_root = archive_root / 'sources'
             source_count = 0
             if sources_root.exists():
-                for path in walk_files(sources_root, suffix='.md', on_error=on_error):
+                for path in read_ahead(
+                        walk_files(sources_root, suffix='.md', on_error=on_error)):
                     def text_warning(text: str, path: Path = path) -> None:
                         printed_warnings.append(text)
                         warned_files.add(_archive_relative(path, archive_root))
                     _index_source(conn, path, archive_root, fha_config,
                                   link_alias_map, on_parse_error, on_decode_error,
                                   survivors=survivors, text_stats=text_stats,
-                                  on_text_warning=text_warning)
+                                  on_text_warning=text_warning, texts=record_texts)
                     source_count += 1
             if verbose:
                 print(f'  indexed {source_count} source files')
@@ -2864,7 +2884,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             # `[[grandmas-album]]` prose link resolves to its S-id and a cited
             # `[[C-…]]` registers its on-demand source alias.
             _index_citations(
-                conn, archive_root, _resolve_map_from_aliases(conn), on_error)
+                conn, archive_root, _resolve_map_from_aliases(conn), on_error,
+                texts=record_texts)
 
             # Relationship derivation
             _derive_relationships(conn)
