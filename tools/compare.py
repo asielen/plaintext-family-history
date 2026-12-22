@@ -66,6 +66,7 @@ from _lib import (
     resolve_root_arg,
     role_meaning,
     same_fact_records_disagree,
+    PlaceReader,
     same_record_subject,
     source_copy_groups,
     site_data_reader,
@@ -323,11 +324,13 @@ def _rows(conn, claims: list[dict], pid: str, archive_root: Path, fha_config: di
 def _disagree(rows: list[dict], conn) -> bool:
     """Two rows that rule each other out, by the shared same-fact rule
     (`_lib.same_fact_records_disagree`: same type, same couple for a
-    marriage, dates that cannot overlap or places that differ)."""
+    marriage, dates that cannot overlap or places that differ). Places the
+    words cannot tell apart are not a disagreement."""
     facts = [{'type': r['type'], 'couple': r['_couple'], 'date_min': r['_date_min'],
               'date_max': r['_date_max'], 'place_id': r['place_id'],
               'place_text': r['place_text']} for r in rows]
-    return any(same_fact_records_disagree(conn, a, b)
+    places = PlaceReader(conn)
+    return any(same_fact_records_disagree(conn, a, b, places)
                for i, a in enumerate(facts) for b in facts[i + 1:])
 
 

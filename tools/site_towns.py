@@ -110,7 +110,10 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping
 
-from _lib import (PLACE_KINDS, _CENSUS_STATE_NAMES, _names_a_county, fold_place_words,
+from _lib import (PLACE_COUNTRIES as _COUNTRIES, PLACE_KINDS,
+                  PLACE_STATE_COUNTRY_KEYS as _STATE_COUNTRIES,
+                  STATE_ABBREVIATIONS as _OLD_ABBREVIATIONS, STATE_POSTAL_CODES as _POSTAL,
+                  _CENSUS_STATE_NAMES, _names_a_county, fold_place_words,
                   normalize_id, place_part_key)
 
 
@@ -159,82 +162,6 @@ _STATES.update({'upper canada': 'Ontario', 'canada west': 'Ontario',
                 'lower canada': 'Quebec', 'canada east': 'Quebec',
                 'dakota': 'Dakota Territory'})
 
-# Postal codes, read only when written in capitals ("CA", "NY").
-_POSTAL = {
-    'AL': 'Alabama', 'AK': 'Alaska', 'AZ': 'Arizona', 'AR': 'Arkansas', 'CA': 'California',
-    'CO': 'Colorado', 'CT': 'Connecticut', 'DE': 'Delaware', 'FL': 'Florida', 'GA': 'Georgia',
-    'HI': 'Hawaii', 'ID': 'Idaho', 'IL': 'Illinois', 'IN': 'Indiana', 'IA': 'Iowa', 'KS': 'Kansas',
-    'KY': 'Kentucky', 'LA': 'Louisiana', 'ME': 'Maine', 'MD': 'Maryland', 'MA': 'Massachusetts',
-    'MI': 'Michigan', 'MN': 'Minnesota', 'MS': 'Mississippi', 'MO': 'Missouri', 'MT': 'Montana',
-    'NE': 'Nebraska', 'NV': 'Nevada', 'NH': 'New Hampshire', 'NJ': 'New Jersey', 'NM': 'New Mexico',
-    'NY': 'New York', 'NC': 'North Carolina', 'ND': 'North Dakota', 'OH': 'Ohio', 'OK': 'Oklahoma',
-    'OR': 'Oregon', 'PA': 'Pennsylvania', 'RI': 'Rhode Island', 'SC': 'South Carolina',
-    'SD': 'South Dakota', 'TN': 'Tennessee', 'TX': 'Texas', 'UT': 'Utah', 'VT': 'Vermont',
-    'VA': 'Virginia', 'WA': 'Washington', 'WV': 'West Virginia', 'WI': 'Wisconsin', 'WY': 'Wyoming',
-    'DC': 'District of Columbia',
-    'ON': 'Ontario', 'QC': 'Quebec', 'PQ': 'Quebec', 'NS': 'Nova Scotia', 'NB': 'New Brunswick',
-    'MB': 'Manitoba', 'SK': 'Saskatchewan', 'AB': 'Alberta', 'BC': 'British Columbia',
-    'PE': 'Prince Edward Island', 'NL': 'Newfoundland', 'NF': 'Newfoundland',
-}
-# The older written abbreviations, read with or without their dots ("Calif.",
-# "Mass", "W. Va."). A two-letter one counts only written with a dot ("Pa.").
-_OLD_ABBREVIATIONS = {
-    'ala': 'Alabama', 'ariz': 'Arizona', 'ark': 'Arkansas', 'cal': 'California',
-    'calif': 'California', 'colo': 'Colorado', 'conn': 'Connecticut', 'del': 'Delaware',
-    'fla': 'Florida', 'ill': 'Illinois', 'ind': 'Indiana', 'kan': 'Kansas', 'kans': 'Kansas',
-    'mass': 'Massachusetts', 'mich': 'Michigan', 'minn': 'Minnesota', 'miss': 'Mississippi',
-    'mont': 'Montana', 'neb': 'Nebraska', 'nebr': 'Nebraska', 'nev': 'Nevada', 'okla': 'Oklahoma',
-    'ore': 'Oregon', 'oreg': 'Oregon', 'penn': 'Pennsylvania', 'penna': 'Pennsylvania',
-    'tenn': 'Tennessee', 'tex': 'Texas', 'wash': 'Washington', 'wis': 'Wisconsin',
-    'wisc': 'Wisconsin', 'wyo': 'Wyoming', 'wva': 'West Virginia',
-    'sdak': 'South Dakota', 'ndak': 'North Dakota', 'dak': 'Dakota Territory',
-    'ont': 'Ontario', 'que': 'Quebec', 'man': 'Manitoba', 'sask': 'Saskatchewan',
-    'alta': 'Alberta',
-}
-_OLD_ABBREVIATIONS.update({code.lower(): name for code, name in _POSTAL.items()})
-
-# Countries as people write them at the end of a place, compared with their
-# spaces and punctuation gone (`_country_key`): today's countries, their
-# common short forms, and the older states and empires a record of the
-# family's time names. The U.S. and Canada have states; elsewhere the part
-# before the country is its region. Georgia is left out: at the end of a
-# place it is the U.S. state far more often than the country. A registered
-# `kind: country` place ends a place too (`TownReader`).
-_COUNTRY_NAMES = """
-usa | us | u.s. | u.s.a. | united states | united states of america | america | canada
-england | eng | wales | scotland | ireland | eire | northern ireland | uk | united kingdom
-great britain | britain | gb | isle of man | channel islands | jersey | guernsey
-france | germany | deutschland | italy | italia | spain | espana | portugal | netherlands
-holland | the netherlands | belgium | luxembourg | switzerland | schweiz | suisse | austria
-osterreich | liechtenstein | monaco | andorra | san marino | malta | vatican | vatican city
-denmark | danmark | sweden | sverige | norway | norge | finland | suomi | iceland
-poland | polska | czech republic | czechia | slovakia | hungary | magyarorszag | romania
-bulgaria | greece | albania | serbia | croatia | slovenia | bosnia | bosnia and herzegovina
-montenegro | macedonia | north macedonia | kosovo | moldova | ukraine | belarus | russia
-lithuania | latvia | estonia | armenia | azerbaijan | turkey | turkiye | cyprus
-israel | palestine | lebanon | syria | jordan | iraq | iran | saudi arabia | yemen | oman
-kuwait | qatar | bahrain | united arab emirates | uae | afghanistan | pakistan | india
-bangladesh | sri lanka | nepal | bhutan | myanmar | thailand | laos | cambodia | vietnam
-malaysia | singapore | indonesia | philippines | china | taiwan | hong kong | macau | japan
-korea | south korea | north korea | mongolia | kazakhstan | uzbekistan | turkmenistan
-kyrgyzstan | tajikistan | australia | new zealand | fiji | papua new guinea | samoa | tonga
-mexico | guatemala | belize | honduras | el salvador | nicaragua | costa rica | panama
-cuba | jamaica | haiti | dominican republic | puerto rico | bahamas | barbados | trinidad
-trinidad and tobago | bermuda | colombia | venezuela | ecuador | peru | bolivia | brazil
-chile | argentina | uruguay | paraguay | guyana | suriname | egypt | libya | tunisia
-algeria | morocco | sudan | ethiopia | eritrea | somalia | kenya | uganda | tanzania
-rwanda | congo | nigeria | ghana | liberia | sierra leone | senegal | cameroon | angola
-zambia | zimbabwe | mozambique | malawi | botswana | namibia | south africa | madagascar
-greenland | faroe islands
-prussia | bohemia | moravia | silesia | austria-hungary | austro-hungarian empire
-austrian empire | russian empire | ottoman empire | german empire | holy roman empire
-czechoslovakia | yugoslavia | soviet union | ussr | persia | siam | ceylon | burma
-east germany | west germany | east prussia | west prussia | kingdom of prussia
-"""
-_COUNTRIES = frozenset(''.join(fold_place_words(n))
-                       for n in re.split(r'[|\n]', _COUNTRY_NAMES) if n.strip())
-_STATE_COUNTRIES = frozenset(('usa', 'us', 'unitedstates', 'unitedstatesofamerica',
-                              'america', 'canada'))
 # The United Kingdom's four parts: under "UK" the part is the region, so
 # "Edinburgh, Scotland, United Kingdom" and "Edinburgh, Scotland" are one town.
 _UK = frozenset(('uk', 'unitedkingdom', 'greatbritain', 'britain', 'gb'))
@@ -371,7 +298,7 @@ _DIVISION_WORDS = frozenset(('colony', 'province', 'territory'))
 
 
 def _country_name(part: str, registered: frozenset[str] = frozenset()) -> bool:
-    """Whether a part names a country: one of `_COUNTRY_NAMES`, or a place
+    """Whether a part names a country: one of `_COUNTRIES`, or a place
     the registry holds as `kind: country` (`registered`, keys as
     `_country_key` gives them)."""
     key = _country_key(part)

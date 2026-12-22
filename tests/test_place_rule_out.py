@@ -2,8 +2,11 @@
 
 Registered places need no `within:` link. With none, a birth at Fairview and
 a census that says only "Kansas" used to print "The records disagree" and
-could change the headline date. The written `hierarchy:` settles it the way
-two written-out places are settled.
+could change the headline date. The written `hierarchy:` settles it.
+
+A place written out in words is held against another, or against a registered
+place's path, level by level: "Kans." is Kansas, a town in another state is a
+different place, and a pair the words cannot settle is neither.
 """
 import sqlite3
 import sys
@@ -12,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
 
+import _lib  # noqa: E402
 from _lib import claim_places_rule_out, fact_certainty, place_is_coarser, vital_pick_order  # noqa: E402
 
 TOWN = 'Fairview, Breton County, Kansas, USA'
@@ -217,6 +221,217 @@ class HeadlineTests(unittest.TestCase):
         before_15th = self._row('c-b', 's-2', 'county', '1840-01-01', '1840-02-15')
         cert = fact_certainty(self.c, thirteenth, [before_15th])
         self.assertNotEqual(cert['level'], 'disagree')
+
+
+LARKSPUR = 'Larkspur, Breton County, Kansas, USA'
+
+
+def _words(text):
+    return {'place_id': None, 'place_text': text}
+
+
+class _WrittenPlaces(unittest.TestCase):
+    alternates = [('lark', 'Hartley Landing')]
+
+    def setUp(self):
+        self.c = _conn([('town', 'Fairview', TOWN, None), ('lark', 'Larkspur', LARKSPUR, None),
+                        ('easton', 'Easton', OTHER_STATE, None), ('bare', None, None, None)])
+        self.c.execute('create table place_names(place_id text, alt_name text)')
+        self.c.executemany('insert into place_names values(?,?)', self.alternates)
+
+    def verdict(self, a, b):
+        a, b = (x if isinstance(x, dict) else _words(x) for x in (a, b))
+        found = _lib.compare_claim_places(self.c, a, b)
+        self.assertEqual(found, _lib.compare_claim_places(self.c, b, a), 'the order changed the answer')
+        return found
+
+    def assertAgree(self, a, b):
+        self.assertEqual(self.verdict(a, b), 'agree', (a, b))
+
+    def assertDisagree(self, a, b):
+        self.assertEqual(self.verdict(a, b), 'disagree', (a, b))
+
+    def assertNotCompared(self, a, b):
+        self.assertEqual(self.verdict(a, b), 'not-compared', (a, b))
+        self.assertFalse(claim_places_rule_out(self.c, *(x if isinstance(x, dict) else _words(x)
+                                                         for x in (a, b))))
+
+
+class WrittenOutTests(_WrittenPlaces):
+    def test_a_state_reads_the_same_however_it_is_shortened(self):
+        self.assertAgree('Fairview, Kans.', 'Fairview, Kansas')
+        self.assertAgree('Kansas', 'Fairview, Kans.')
+        for a, b in (('Easton, N. Y.', 'Easton, New York'), ('Easton, NY', 'Easton, New York, USA'),
+                     ('Topeka, KS', 'Topeka, Kan.'), ('Lakeside, W. Va.', 'Lakeside, West Virginia'),
+                     ('Lakeside, Ont.', 'Lakeside, Ontario, Canada'), ('Lakeside, Ga.', 'Georgia, USA'),
+                     ('Lakeside, Que.', 'Québec')):
+            self.assertAgree(a, b)
+
+    def test_one_country_two_spellings(self):
+        self.assertAgree('USA', 'United States')
+        self.assertAgree('Elm Hill Cemetery, Fairview, Kansas, USA',
+                         'Elm Hill Cemetery, Fairview, Kansas, United States')
+        self.assertAgree('U.S.A.', 'Fairview, Kansas')
+
+    def test_a_county_named_without_the_word(self):
+        self.assertAgree('Lakeside, Marsh', 'Lakeside, Marsh County')
+        self.assertAgree('Lakeside, Marsh, Kansas', 'Lakeside, Marsh County, Kansas')
+        self.assertAgree('Lakeside, Marsh Co., Kans.', 'Lakeside, Marsh County, Kansas, USA')
+
+    def test_a_town_or_a_state_is_not_the_county_of_its_name(self):
+        self.assertNotCompared('Fairview', 'Fairview County')
+        self.assertNotCompared('Fairview, Kansas', 'Fairview County, Kansas')
+        self.assertNotCompared('Washington', 'Washington County')
+        self.assertNotCompared('Easton, Washington', 'Easton, Washington County')
+        self.assertDisagree('Easton, Washington', 'Easton, Washington County, New York')
+
+    def test_two_towns_counties_states_or_countries_disagree(self):
+        self.assertDisagree('Fairview, Kansas', 'Fairview, Missouri')
+        self.assertDisagree('Fairview, Kansas', 'Millbrook, Kansas')
+        self.assertDisagree('Breton County, Kansas', 'Marsh County, Kansas')
+        self.assertDisagree('Lakeside, Marsh County, Kansas', 'Lakeside, Breton County, Kansas')
+        self.assertDisagree('Kansas', 'New York')
+        self.assertDisagree('Germany', 'Kansas')
+        self.assertDisagree('London, Ontario', 'London, England')
+
+    def test_a_county_beside_a_town_with_no_county_is_not_compared(self):
+        self.assertNotCompared('Breton County, Kansas', 'Fairview, Kans.')
+
+    def test_a_record_that_names_no_place_contradicts_nothing(self):
+        self.assertAgree('', 'Fairview, Kansas')
+        self.assertAgree(None, _p('bare'))
+
+
+class AlternateNameTests(_WrittenPlaces):
+    def test_an_alternate_name_is_its_place(self):
+        self.assertAgree('Hartley Landing, Kansas', 'Larkspur, Kansas')
+        self.assertAgree('Hartley Landing, Kans.', _p('lark'))
+        self.assertAgree('Elm Hill Cemetery, Hartley Landing, Kansas', 'Larkspur, Kansas')
+
+    def test_the_same_words_in_another_state_are_another_place(self):
+        self.assertDisagree('Hartley Landing, Ohio', 'Larkspur, Ohio')
+
+    def test_without_the_alternate_name_they_are_two_towns(self):
+        self.c.execute('delete from place_names')
+        self.assertDisagree('Hartley Landing, Kansas', 'Larkspur, Kansas')
+
+    def test_a_name_two_places_answer_to_is_not_resolved(self):
+        self.c.execute("insert into place_names values('town', 'Hartley Landing')")
+        self.assertDisagree('Hartley Landing, Kansas', 'Larkspur, Kansas')
+
+    def test_a_name_another_place_has_as_its_own_is_not_resolved(self):
+        self.c.execute("insert into places values('own', 'Hartley Landing', null, null)")
+        self.assertDisagree('Hartley Landing, Kansas', 'Larkspur, Kansas')
+
+    def test_an_index_without_alternate_names_still_compares(self):
+        self.c.execute('drop table place_names')
+        self.assertAgree('Fairview, Kans.', _p('town'))
+        self.assertDisagree('Hartley Landing, Kansas', 'Larkspur, Kansas')
+
+
+class RegisteredAgainstWordsTests(_WrittenPlaces):
+    def test_by_the_registered_places_whole_path(self):
+        self.assertAgree(_p('town'), 'Breton County, Kansas')
+        self.assertAgree(_p('town'), 'Fairview, Breton, Kans.')
+        self.assertDisagree(_p('town'), 'Easton, Washington County, New York')
+        self.assertDisagree(_p('town'), 'Millbrook, Marsh County, Kansas')
+
+    def test_a_registered_place_with_no_name_is_not_compared(self):
+        self.assertNotCompared(_p('bare'), 'Fairview, Kansas')
+
+    def test_the_registry_is_read_once_for_many_records(self):
+        reader = _lib.PlaceReader(self.c)
+        asked = []
+        self.c.set_trace_callback(asked.append)
+        texts = [f'Lakeside {n}, Kansas' for n in range(40)]
+        for text in texts:
+            _lib.compare_claim_places(self.c, _p('town'), _words(text), reader)
+            _lib.compare_claim_places(self.c, _words(texts[0]), _words(text), reader)
+        self.c.set_trace_callback(None)
+        self.assertLessEqual(len(asked), 4, asked)
+
+
+class NotComparedFactTests(_WrittenPlaces):
+    """A record whose place could not be compared counts neither for nor
+    against the version a page shows."""
+
+    def _birth(self, n, place, **kw):
+        return {'id': f'c-{n}', 'type': 'birth', 'date_min': '1861-03-04', 'date_max': '1861-03-04',
+                'place_id': None, 'place_text': place, 'source_id': f's-{n}', 'confidence': 'medium',
+                'source_class': 'original', 'source_type': 'register', 'original_source': '', **kw}
+
+    def _ids(self, recs):
+        return sorted(r['id'] for r in recs)
+
+    def test_it_is_neither_support_nor_a_disagreement(self):
+        found = fact_certainty(self.c, self._birth(1, 'Fairview, Kans.'),
+                               [self._birth(2, 'Breton County, Kansas')])
+        self.assertEqual(found['level'], 'one-record')
+        self.assertEqual(found['pieces'], 1)
+        self.assertEqual(found['disagreeing'], [])
+        self.assertEqual(self._ids(found['uncompared']), ['c-2'])
+
+    def test_records_that_agree_are_counted_beside_it(self):
+        found = fact_certainty(self.c, self._birth(1, 'Fairview, Kans.'),
+                               [self._birth(2, 'Breton County, Kansas'), self._birth(3, 'Kansas'),
+                                self._birth(4, 'Fairview, Kansas, USA')])
+        self.assertEqual(self._ids(found['agreeing']), ['c-1', 'c-3', 'c-4'])
+        self.assertEqual(self._ids(found['uncompared']), ['c-2'])
+        self.assertNotEqual(found['level'], 'disagree')
+
+    def test_a_town_and_its_county_both_support_the_registered_town(self):
+        found = fact_certainty(self.c, self._birth(1, '', place_id='town'),
+                               [self._birth(2, 'Fairview, Kansas'), self._birth(3, 'Breton County, Kansas')])
+        self.assertEqual(self._ids(found['agreeing']), ['c-1', 'c-2', 'c-3'])
+
+    def test_two_that_rule_each_other_out_still_disagree(self):
+        found = fact_certainty(self.c, self._birth(1, 'Fairview, Kans.'),
+                               [self._birth(2, 'Breton County, Kansas'),
+                                self._birth(3, 'Marsh County, Kansas')])
+        self.assertEqual(found['level'], 'disagree')
+        self.assertEqual(self._ids(found['disagreeing']), ['c-2', 'c-3'])
+
+    def test_one_set_aside_settles_nothing(self):
+        found = fact_certainty(self.c, self._birth(1, 'Fairview, Kans.'), (),
+                               [self._birth(2, 'Breton County, Kansas')])
+        self.assertEqual(found['set_aside'], [])
+
+    def test_it_adds_no_weight_to_the_headline(self):
+        # Two records agree on 4 March in Fairview; one county record that
+        # could not be compared with it does not make a third.
+        rows = [self._birth(1, 'Breton County, Kansas'), self._birth(2, 'Fairview, Kans.'),
+                self._birth(3, 'Fairview, Kansas')]
+        self.assertEqual(min(rows, key=vital_pick_order(self.c, rows))['id'], 'c-2')
+
+    def test_dates_that_do_not_overlap_decide_on_their_own(self):
+        a = self._birth(1, 'Fairview, Kans.')
+        for place in ('Fairview, Kansas', 'Breton County, Kansas'):
+            b = self._birth(2, place, date_min='1862-01-01', date_max='1862-12-31')
+            self.assertTrue(_lib.same_fact_records_disagree(self.c, a, b), place)
+
+    def test_a_registered_place_leads_among_otherwise_equal_records(self):
+        written = self._birth(1, 'Fairview, Kansas')
+        registered = self._birth(2, '', place_id='town')
+        self.assertEqual(min([written, registered], key=_lib.vital_pick_key)['id'], 'c-2')
+        rows = [written, registered]
+        self.assertEqual(min(rows, key=vital_pick_order(self.c, rows))['id'], 'c-2')
+        sure = dict(written, confidence='high')
+        self.assertEqual(min([sure, registered], key=_lib.vital_pick_key)['id'], 'c-1')
+        vague = dict(registered, date_max='1861-03-31')
+        self.assertEqual(min([written, vague], key=_lib.vital_pick_key)['id'], 'c-1')
+
+
+class LintReadsAlternateNamesTests(unittest.TestCase):
+    def test_an_event_at_a_place_agrees_with_a_claim_by_its_other_name(self):
+        import lint
+        reg = lint.Registry(Path("."), {})
+        reg.place_ids.add('l-1111111111')
+        reg.place_rows['l-1111111111'] = {'id': 'l-1111111111', 'name': 'Larkspur',
+                                          'hierarchy': LARKSPUR, 'alt_names': ['Hartley Landing']}
+        conn = lint._registry_places_conn(reg)
+        stored = _p('l-1111111111')
+        self.assertFalse(claim_places_rule_out(conn, stored, _words('Hartley Landing, Kansas')))
+        self.assertTrue(claim_places_rule_out(conn, stored, _words('Easton, New York')))
 
 
 if __name__ == '__main__':

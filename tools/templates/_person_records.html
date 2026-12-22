@@ -29,7 +29,7 @@
 <template class="rrow-says"><ul class="says-list">
   {%- for x in r.says %}<li class="says-{{ x.mark or 'plain' }}"><span class="says-what">{% if x.supports %}<b>{{ x.supports }}.</b> {% endif %}{{ x.value }}</span>
       {%- if x.where %}<small>{{ x.where }}</small>{% endif %}
-      {%- if x.page_has %}<small class="says-page">This page has {{ x.page_has }}.</small>{% endif %}</li>
+      {%- if x.page_has %}<small class="says-page">This page has {{ x.page_has }}</small>{% endif %}</li>
   {%- endfor %}</ul></template>
 {%- endmacro %}
 

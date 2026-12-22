@@ -248,6 +248,14 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 ---
 
+### Two places written in words can be "not compared"
+
+**The rule.** Two places agree, disagree, or are not compared (TOOLING §7d). A pair that is not compared gets no mark on a record page, no "records differ", and no weight as support.
+
+**Why.** "Breton County, Kansas" and "Fairview, Kans." may be one place or two, and the words do not say. A warning sends the reader looking for a conflict that may not exist, and a tick says a check was made that was not.
+
+**Rejected.** Reading "Marsh" as "Marsh County" wherever it stands: many counties share a town's name, or a state's. Guessing the town's county from the registry when the record does not name a registered place: two towns of one name are common, and the owner settles that by linking the claim to its place.
+
 ## 6. Events earn a record; organizations stay values
 
 **The rule.** An event is a claim type, and an event record is optional. An organization is a value.

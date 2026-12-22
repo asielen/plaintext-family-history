@@ -516,10 +516,12 @@ from _lib import (
     claim_subjects,
     claim_role_pairs,
     claim_place_parts,
-    place_is_coarser,
     claim_has_dates,
     roles_by_person,
-    same_fact_records_disagree,
+    compare_same_fact,
+    PLACES_AGREE,
+    PLACES_DISAGREE,
+    PlaceReader,
     fact_certainty,
     evidence_copy_group,
     fact_evidence_key,
@@ -9913,6 +9915,13 @@ _CLAIM_MARKS = {
 }
 _CLAIM_MARK_RANK = {'': 0, 'agrees': 1, 'less': 2, 'conflicts': 3}
 
+
+def _full_stop(text: str) -> str:
+    """The full stop that ends a sentence whose last words are `text` (plain
+    or HTML): none when they bring their own, as "Fairview, Kans." does."""
+    return '' if re.sub(r'<[^>]+>', '', str(text)).rstrip().endswith('.') else '.'
+
+
 # A role on a record, as the "People named" list says it (SPEC §8.3). Any
 # other word is shown as written, underscores read as spaces.
 _ROLE_WORDS = {
@@ -15332,10 +15341,12 @@ class _SiteBuilder:
         The conclusion is what the person's page shows: for a birth, death,
         baptism, burial or marriage the one accepted claim its Key facts pick
         (`_person_picked_vitals`), compared by `fha compare`'s own rule
-        (`_lib.same_fact_records_disagree`), so the page and the tool never
-        disagree about a conflict. Any other claim (a residence, an
-        occupation, a note) is compared with nothing, so it has no mark. Only accepted claims about
-        a person with a page are marked; a confirmed absence never is."""
+        (`_lib.compare_same_fact`), so the page and the tool never disagree
+        about a conflict. Two places the words cannot tell apart ("Breton
+        County, Kansas" beside "Fairview, Kansas") get no mark. Any other
+        claim (a residence, an occupation, a note) is compared with nothing,
+        so it has no mark. Only accepted claims about a person with a page
+        are marked; a confirmed absence never is."""
         if c['status'] != 'accepted' or c['negated']:
             return {}
         marks = {}
@@ -15372,9 +15383,19 @@ class _SiteBuilder:
                 'couple': frozenset(spouse_parties(picked_pairs))}
         if c['type'] == 'marriage' and mine['couple'] != page['couple']:
             return 'agrees'   # another of his marriages, not the one in Key facts
-        if same_fact_records_disagree(self.conn, mine, page):
+        held = compare_same_fact(self.conn, mine, page, self._place_reader())
+        if held == PLACES_DISAGREE:
             return 'conflicts'
+        if held != PLACES_AGREE:
+            return ''   # the words cannot say: neither a warning nor a tick
         return 'less' if self._says_less(mine, page) else 'agrees'
+
+    def _place_reader(self) -> PlaceReader:
+        """The one `PlaceReader` this build compares places with, so the
+        registry is read once however many records are compared."""
+        if '_place_reader_cache' not in self.__dict__:
+            self._place_reader_cache = PlaceReader(self.conn)
+        return self._place_reader_cache
 
     def _claim_instead(self, c, pairs, about: list[str], page_dir: Path) -> dict | None:
         """For a claim that differs from a person's page, what that page has
@@ -15392,7 +15413,7 @@ class _SiteBuilder:
             date = self._date_html(picked['date_edtf'])
             place = self._place_html(picked['place_text'], picked['place_id'], page_dir)
             return {'who': self._markup(self._person_link(pid, page_dir)),
-                    'date': date, 'place': place}
+                    'date': date, 'place': place, 'stop': _full_stop(place or date)}
         return None
 
     def _says_less(self, mine: dict, page: dict) -> bool:
@@ -15404,15 +15425,7 @@ class _SiteBuilder:
         plo, phi = page['date_min'] or '0001-01-01', page['date_max'] or '9999-12-31'
         if str(lo) < str(plo) or str(hi) > str(phi):
             return True
-        has = bool(mine['place_id'] or (mine['place_text'] or '').strip())
-        page_has = bool(page['place_id'] or (page['place_text'] or '').strip())
-        if page_has and not has:
-            return True
-        if mine['place_id'] and page['place_id'] and mine['place_id'] != page['place_id']:
-            return place_is_coarser(self.conn, normalize_id(str(mine['place_id'])), page['place_id'])
-        if not mine['place_id'] and not page['place_id']:
-            return len(claim_place_parts(mine['place_text'])) < len(claim_place_parts(page['place_text']))
-        return False
+        return self._place_reader().says_less(mine, page)
 
     def _source_listed_names(self, sid: str) -> list[tuple[str, str, str]]:
         """What the record's own `people:` list says about each entry, in
@@ -18343,7 +18356,8 @@ class _SiteBuilder:
         reading a derivative's original the way the facts' notes do, so the
         record a page leads with is the one its note calls shown."""
         return vital_pick_order(self.conn, rows, obtained=self._source_obtained,
-                                copy_groups=self._source_copy_map())
+                                copy_groups=self._source_copy_map(),
+                                places=self._place_reader())
 
     def _person_vital_rows(self, pid: str, statuses: tuple[str, ...] = ('accepted',)) -> list:
         """A person's own vital records (birth, death, marriage, baptism,
@@ -19339,7 +19353,7 @@ class _SiteBuilder:
                 gone = {rec['id'] for rec in quiet}
                 these = [dict(rec, couple=picked.get('couple')) if rec['id'] in folded else rec
                          for rec in these if rec['id'] not in gone]
-            found = fact_certainty(self.conn, picked, these, aside)
+            found = fact_certainty(self.conn, picked, these, aside, self._place_reader())
             found['folded'] = quiet   # one that conflicts is in the note, not the row's numbers
             out.append((row, fkey, picked, found))
         return out
@@ -19381,7 +19395,7 @@ class _SiteBuilder:
             # What the Key facts row itself shows: the picked record's date
             # and place, not the fullest reading of its version.
             shown = self._version_label([picked], start=False)
-            tail = (f'The page shows {_escape(shown)}. ' if shown else '') + 'Not settled yet.'
+            tail = (f'The page shows {_escape(shown)}{_full_stop(shown)} ' if shown else '') + 'Not settled yet.'
         else:
             when = _long_date(found['settled_on'])
             proof = shows['proof']
@@ -20938,7 +20952,8 @@ class _SiteBuilder:
         mine = next((rec for rec in recs if rec['id'] == pick['id']), None)
         if mine is None:
             return [pick]
-        ids = {rec['id'] for rec in fact_certainty(self.conn, mine, recs, ())['agreeing']}
+        ids = {rec['id'] for rec in fact_certainty(self.conn, mine, recs, (),
+                                                  self._place_reader())['agreeing']}
         ids.add(pick['id'])
         return [x for x in group if x['id'] in ids]
 
@@ -23388,7 +23403,7 @@ class _SiteBuilder:
 
     def _page_has_html(self, pid: str, ctype: str | None, page_dir: Path):
         """What the person's page shows for a vital a record differs on
-        ("3 March 1840, Easton"), for the Records panel: the date and place
+        ("3 March 1840, Easton."), for the Records panel: the date and place
         of the record its Key facts pick, or '' when it picks none."""
         cache = self.__dict__.setdefault('_picked_vitals_cache', {})
         if pid not in cache:
@@ -23399,7 +23414,7 @@ class _SiteBuilder:
         bits = [str(b) for b in (self._date_html(picked['date_edtf']),
                                  self._place_html(picked['place_text'], picked['place_id'], page_dir))
                 if str(b)]
-        return self._markup(', '.join(bits)) if bits else ''
+        return self._markup(', '.join(bits) + _full_stop(bits[-1])) if bits else ''
 
     def _footnote_list(self, page_dir: Path) -> list[dict]:
         """The numbered sources list under a page's footnoted prose, in
@@ -30334,7 +30349,7 @@ class _SiteBuilder:
                 pick = next((rec for rec in records if rec['id'] == picked[ftype]['id']), None)
                 if pick is None:
                     continue
-                found = fact_certainty(self.conn, pick, records)
+                found = fact_certainty(self.conn, pick, records, places=self._place_reader())
                 if found['level'] != CERTAINTY_DISAGREE:
                     continue
                 versions = sorted(found['versions'], key=lambda v: (

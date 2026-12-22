@@ -235,8 +235,8 @@ class ReviewFixTests(_CollapseBase):
             f'  within: {KANSAS.lower()}\n', encoding='utf-8')
 
     def test_a_registered_birthplace_and_a_written_one_stay_apart(self):
-        # "Fairview" (registered) and "Ohio" (written out) cannot be weighed
-        # against each other; folding them hid the conflict behind a count.
+        # "Fairview" (registered) and "Ohio" (written out) are two places;
+        # folding them would hide the conflict behind a count.
         self._places()
         self._write(
             _claim('C-1000000001', 'birth', 'Cur born 1840 at Fairview', '1840',
@@ -246,6 +246,26 @@ class ReviewFixTests(_CollapseBase):
         births = self._lines(self._timeline(), '- birth:')
         self.assertEqual(len(births), 2, births)
         self.assertTrue(any('Ohio' in ln for ln in births), births)
+
+    def test_a_registered_birthplace_and_the_same_one_written_out_are_one_line(self):
+        self._places()
+        self._write(
+            _claim('C-1000000001', 'birth', 'Cur born 1840 at Fairview', '1840',
+                   place=FAIRVIEW.lower()),
+            _claim('C-1000000002', 'birth', 'Cur born 1840 at Fairview', '1840',
+                   place_text='Fairview, Kans.'))
+        births = self._lines(self._timeline(), '- birth:')
+        self.assertEqual(len(births), 1, births)
+        self.assertIn('(2 records)', births[0])
+
+    def test_places_the_words_cannot_settle_keep_their_own_lines(self):
+        self._places()
+        self._write(
+            _claim('C-1000000001', 'birth', 'Cur born 1840 at Fairview', '1840',
+                   place_text='Fairview, Kans.'),
+            _claim('C-1000000002', 'birth', 'Cur born 1840 in Breton County', '1840',
+                   place_text='Breton County, Kansas'))
+        self.assertEqual(len(self._lines(self._timeline(), '- birth:')), 2)
 
     def test_a_negated_record_is_not_counted_as_support(self):
         self._write(

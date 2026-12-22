@@ -172,10 +172,11 @@ from _lib import (
     repeats_family_event, # an own line that only repeats a family line,
     claim_about_fact,     # is a residence/occupation claim about this person? (compare's rule),
     claim_has_dates,
-    claim_place_parts,    # a written-out place, part by part,
     claim_places_match,   # two residence records at exactly one place (timeline spans),
     claim_role_pairs,
-    same_fact_records_disagree,  # the fha compare rule: two records of one fact that cannot both be true,
+    compare_same_fact,    # the fha compare rule: do two records of one fact agree,
+    PLACES_AGREE,
+    PlaceReader,
     spouse_parties,       # which couple a marriage record is of,
     couple_folder_dirs,   # digit-prefixed dirs under people/ (not stubs/connections),
     couple_folder_for_prefix,   # canonical on-disk couple folder for a number, or None,
@@ -1384,14 +1385,14 @@ def _collapse_timeline_rows(
 
       - Birth, baptism, death, burial and marriage (per couple): the records
         of his own event (`claim_is_own_vital`) that agree become one line.
-        "Agree" is `fha compare`'s rule (`_lib.same_fact_records_disagree`:
+        "Agree" is `fha compare`'s rule (`_lib.compare_same_fact`:
         dates that can overlap, places that do not rule each other out), not
         `corroborates:` links, which in real archives often join records that
         cannot be one event. A record joins the first line it agrees with in
         full; one that disagrees starts its own line, so a conflict stays in
-        sight; so does a registered place against a written-out one
-        (`_places_not_comparable`), and a negated record never folds. The
-        line shows its most exact record (`vital_pick_key`), the one the
+        sight; so does one whose place could not be compared ("Breton County,
+        Kansas" beside "Fairview, Kansas"), and a negated record never folds.
+        The line shows its most exact record (`vital_pick_key`), the one the
         site would headline for that version.
       - Residence and occupation: records about him (`claim_about_fact`) in a
         row, in date order, become a span ("1870 to 1880", to the latest date
@@ -1423,6 +1424,7 @@ def _collapse_timeline_rows(
     # Vitals: agreeing records of one event.
     clusters: dict[tuple, list[list[int]]] = {}
     facts: dict[int, dict] = {}
+    places = PlaceReader(conn)
     for i, r in enumerate(rows):
         # A negated record ("no death record found") is not evidence for the
         # thing it denies (SPEC §8), so it never counts toward a folded line.
@@ -1434,8 +1436,8 @@ def _collapse_timeline_rows(
                   if r['type'] == 'marriage' else None)
         facts[i] = dict(r, couple=couple)
         for cluster in clusters.setdefault((r['type'], couple, standing(r)), []):
-            if not any(same_fact_records_disagree(conn, facts[i], facts[j])
-                       or _places_not_comparable(facts[i], facts[j]) for j in cluster):
+            if all(compare_same_fact(conn, facts[i], facts[j], places) == PLACES_AGREE
+                   for j in cluster):
                 cluster.append(i)
                 break
         else:
@@ -1507,17 +1509,6 @@ def _same_span(a: dict, b: dict) -> bool:
     va = ' '.join(str(a['value'] or '').casefold().split())
     vb = ' '.join(str(b['value'] or '').casefold().split())
     return bool(va) and va == vb
-
-
-def _places_not_comparable(a: dict, b: dict) -> bool:
-    """One record names a registered place and the other only writes one
-    out: `fha compare`'s rule cannot weigh them (a registered Fairview
-    against "Ohio"), so the timeline keeps them on their own lines rather
-    than hide a birthplace conflict behind a record count."""
-    if bool(a['place_id']) == bool(b['place_id']):
-        return False
-    written = b if a['place_id'] else a
-    return bool(claim_place_parts(written['place_text']))
 
 
 def _person_events(conn: sqlite3.Connection, person_id: str) -> list[dict]:
