@@ -1099,6 +1099,7 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places lint                    Check the place registry for problems
   fha places candidates              Place text that recurs often enough for a registry entry
   fha places candidates --register   Register all of them at once (one list, one yes)
+  fha places candidates --unsettled  Every unlinked name, the ones records disagree over first
   fha places link [--apply]          Link claims to the registered places their text names
   fha places geocode (--place l-id | --all)  Fill in coordinates from GeoNames (one table, one yes)
   fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
@@ -1132,7 +1133,9 @@ Detect recurring unlinked place_text and GPS clusters
 | Argument | What it does |
 |---|---|
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
-| `--threshold` `N` | Minimum occurrences for a candidate cluster (default: 3). |
+| `--threshold` `N` | Minimum occurrences for a candidate cluster (default: 3, or 1 with --unsettled). |
+| `--unsettled` | List every unlinked place name, one-offs too: first the names that make two records of one birth, death or marriage disagree, then those that could not be compared, then the rest. Lists only. |
+| `--all` | With --unsettled: print every name of the last section, not only the first 40. |
 | `--include-suggested` | Also cluster place_text on status: suggested claims (normally excluded): a one-time scan of a backlog not yet reviewed, e.g. right after a fresh `fha gedcom import`, not the everyday view. |
 | `--register` | Register a place for every cluster listed and link its claims: one list, one yes. Coordinates come from GeoNames data already saved; nothing is downloaded. |
 | `--dry-run` | With --register: show the list without asking or writing. |

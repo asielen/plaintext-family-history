@@ -65,7 +65,7 @@ ALLOWED_PROPER_WORDS = {
     'familysearch', 'ancestry', 'gazette', 'index', 'register', 'lodge',
     'church', 'bible', 'will', 'estate', 'abstract', 'deed', 'book',
     'federal', 'schedule', 'death', 'tree', 'trees', 'online', 'family',
-    'notes', 'letter', 'interview', 'transcript', 'tape',
+    'notes', 'questions', 'war', 'letter', 'interview', 'transcript', 'tape',
     # calendar
     'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
     'september', 'october', 'november', 'december', 'monday', 'tuesday',

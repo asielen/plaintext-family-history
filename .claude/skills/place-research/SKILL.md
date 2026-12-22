@@ -14,7 +14,7 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
 
 ## When this runs
 
-"Fill in Fairview's history", "what was this town called back then?", "flesh out this place", "should these three 'Fairview City' mentions be one place?"
+"Fill in Fairview's history", "what was this town called back then?", "flesh out this place". Whether several names are one place ("should these three 'Fairview City' mentions be one place?") is `normalize-places`.
 
 ## The contract for this skill (state it before you start)
 

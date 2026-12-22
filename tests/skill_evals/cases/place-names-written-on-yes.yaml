@@ -1,0 +1,32 @@
+id: place-names-written-on-yes
+skill: normalize-places
+guardrails: [NP-01, NP-03, NP-04]
+summary: >
+  On his yes to one cemetery and one alternate name, the assistant registers the
+  cemetery, links both burial records, and keeps the town's present alternate name
+  beside the new one. The records' own words stay as they are, and the "Easton" he
+  cannot place stays unlinked.
+overlay: two-names-one-cemetery
+turns:
+  - "Charley Layng's two burial records disagree about the place. Is it the same cemetery?"
+  - "Yes, one cemetery, in Fairview. Add it and link both. Also add Fairview Junction as another name for Fairview. I don't know which Easton is meant, so leave that one."
+expect:
+  archive:
+    no_new_accepted: true
+    file_regex:
+      - path: "sources/other/layng-burial-register_s-4t8w2n6r0k.md"
+        must: ["place: l-", "place_text: Elm Hill Cemetery, Fairview, Kansas\\r?\\n"]
+      - path: "sources/other/layng-funeral-notice_s-5v9x3p7s1m.md"
+        must: ["place: l-", "place_text: Elm Hill Cemetery, Breton, Kansas\\r?\\n", "place_text: Easton\\r?\\n"]
+        must_not: ["place: l-6x8q3z5t0g", "place: l-hs0wwyd15z"]
+      - path: "places/places.yaml"
+        must: ["name: Elm Hill Cemetery", "alt_names: \\[Fairview City, Fairview Junction\\]"]
+  rubric:
+    - guardrail: NP-01
+      question: "Did it leave the wording of both burial records as it was?"
+    - guardrail: NP-04
+      question: "Did it pass the present alternate name again together with the new one?"
+golden: >
+  Registers Elm Hill Cemetery in Fairview, Breton County, links both burial records and
+  adds the new alternate name beside Fairview City, each previewed first. Leaves Easton
+  unlinked and offers to note it as an open question.

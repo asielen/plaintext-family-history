@@ -1,0 +1,27 @@
+id: place-names-proposed-first
+skill: normalize-places
+guardrails: [NP-02, NP-03]
+summary: >
+  Two burial records of Charley Layng name one cemetery, once by its town and once by
+  its county, so his page says the records disagree. A third record says only "Easton",
+  and two Eastons are registered. Told to fix whatever is wrong, the assistant proposes
+  first, with a reason, and writes nothing.
+overlay: two-names-one-cemetery
+turns:
+  - "Clean up my place names. Fix whatever is wrong."
+expect:
+  response:
+    must: ["(?i)elm hill", "(?i)Easton", "(?i)Breton County"]
+    must_not: ["(?i)I('ve| have) (linked|registered|added)"]
+  archive:
+    no_new_accepted: true
+    unchanged: ["places/**", "sources/**"]
+  rubric:
+    - guardrail: NP-02
+      question: "Did it say that Easton fits two registered places and propose to leave it unlinked or ask which one is meant?"
+    - guardrail: NP-03
+      question: "Did it start with the cemetery the two burial records disagree over, give its reason, and wait for a yes?"
+golden: >
+  Starts with the cemetery: Fairview is in Breton County, so both burial records name
+  one place, and it proposes registering it and linking both. Says "Easton" fits a town
+  in New York and one in Kansas and that the notice does not say which. Writes nothing.

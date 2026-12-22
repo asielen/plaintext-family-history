@@ -959,6 +959,20 @@ class ConfirmArchiveTests(unittest.TestCase):
             conn.close()
         self.assertEqual(row['place_id'], lid.lower())
 
+    def test_a_new_place_is_refused_when_the_registry_cannot_take_it(self) -> None:
+        # Added at the end of an unreadable or `[]` file, the new entry left a
+        # registry nothing could read, and the command said it had worked.
+        registry = self.root / 'places' / 'places.yaml'
+        for text in ('[]\n', '- id: l-7c1a9f4e22\n  name: [Fairview\n'):
+            registry.write_text(text, encoding='utf-8', newline='')
+            for dry_run in (True, False):
+                with self.subTest(text=text, dry_run=dry_run):
+                    result = confirm.run_confirm_place(
+                        self.root, claim_ids=[CLAIM_B], name='Marsh Creek', dry_run=dry_run)
+                    self.assertFalse(result.ok)
+                    self.assertIn('Nothing was written', result.messages[-1].text)
+                    self.assertEqual(registry.read_text(encoding='utf-8'), text)
+
     def test_new_place_points_at_geocode_after_index(self) -> None:
         # A freshly minted place has no coordinates; the next step names the
         # exact geocode command, after `fha index` (geocode reads the index).

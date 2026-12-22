@@ -286,6 +286,9 @@ fha places link [--apply]    link claims written before their place was register
                             whose other parts are in its hierarchy (dry run; --apply writes)
 fha places candidates --register [--dry-run]   register every recurring place text at
                             once, GeoNames coordinates where saved; one list, one [y/N]
+fha places candidates --unsettled    every unlinked place name, one-offs too: first the
+                            names two records of one fact disagree over, then those that
+                            could not be compared, then the rest (lists only)
 fha places set <l-id> --coords|--kind|--aka|--history …   human-directed place registry edit
                             (each field a full replace; dry-run diff first)
 fha places note <l-id> --text …                    append a dated research note to a place
@@ -402,7 +405,7 @@ Record the issue number against the local entry, and the local entry in the issu
 
 ### Playbooks (workflow skills)
 
-Twenty-five workflow playbooks live at `.claude/skills/{name}/SKILL.md` (where Claude Code finds them; an installed archive carries identical copies at `.agents/skills/`, where Codex finds them). They are portable markdown procedures: `fha` invocations and judgment only, no harness APIs (the standard they follow is `.claude/skills/_STANDARD.md`). Each one's frontmatter `description` states its trigger in the human's own words ("process the inbox", "review the census claims", "are these the same person?", "what should I work on?").
+Twenty-six workflow playbooks live at `.claude/skills/{name}/SKILL.md` (where Claude Code finds them; an installed archive carries identical copies at `.agents/skills/`, where Codex finds them). They are portable markdown procedures: `fha` invocations and judgment only, no harness APIs (the standard they follow is `.claude/skills/_STANDARD.md`). Each one's frontmatter `description` states its trigger in the human's own words ("process the inbox", "review the census claims", "are these the same person?", "what should I work on?").
 
 If your harness loads skills natively, prefer the matching skill over improvising. If it does not (any harness reading this file without a skill loader), treat them as documentation: when a request matches a playbook's trigger, **read that SKILL.md and follow it** before doing the task freehand. The playbooks restate the contract above; they never relax it, and they bind the same in every harness.
 

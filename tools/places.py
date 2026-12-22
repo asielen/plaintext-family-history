@@ -6,6 +6,7 @@ human-directed registry edits (TOOLING §10, SPEC §15).
   fha places lint [--root PATH]
   fha places candidates [--root PATH] [--threshold N] [--include-suggested]
                         [--register [--dry-run]]
+  fha places candidates --unsettled [--threshold N] [--include-suggested]
   fha places link [--apply] [--root PATH]
   fha places geocode [--place L-id] [--all] [--offline] [--root PATH]
   fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
@@ -37,6 +38,16 @@ right after a fresh `fha gedcom import` (which mints everything as
 `suggested`), not everyday use. A second, independent detector clusters
 geotagged photos (`.cache/photos.sqlite`) that have no known place within
 ~150m of them.
+
+`fha places candidates --unsettled` is the same place names put in the order a
+reader is hurt by them, for settling which names mean one place: first the
+names that make two accepted records of one birth, baptism, death, burial or
+marriage disagree, then the names those records could not be compared on, then
+the rest by count. One-offs are listed too (the threshold is 1 unless given),
+each with every wording it covers, its claims, the person and the other
+record. The records are held together by the rule `fha compare` and the site
+use (`_lib.fact_rules_out`), on the place alone, so a difference in dates
+never puts a name on the list. It reads only.
 
 `fha places link` applies the write-time rule (SPEC §15) to claims written
 before their place was registered: a claim whose `place_text` fits exactly
@@ -84,6 +95,9 @@ CODE MAP
     _place_text_candidates                 - unlinked place_text clusters
     _haversine_meters, _gps_clusters        - photo-GPS clusters
     run_candidates
+    _place_pairs                           - records of one fact whose places disagree or
+                                             could not be compared
+    run_unsettled, _print_unsettled        - --unsettled: names in the order readers meet them
 
   Geocode
     _fold, _geo_key, _hierarchy_parts      : name comparison forms; hierarchy split
@@ -100,6 +114,9 @@ CODE MAP
     _filled_hierarchy, _proposed_alt_names : what a hit adds besides coordinates
     _locate_place_block                    : one `- id:` block's line span (shared grammar)
     _value_is_empty, _apply_geocode_to_yaml : surgical places.yaml block edit
+    _place_spans, _place_block_end         : every block's span in one pass, for a batch
+    _geocode_registry, _geocode_edits      : every proposal written in, and checked
+    _geocode_split                         : the proposals that can be written, and why not the rest
     _place_block_text                      : block snapshot, rechecked after the yes
     _hierarchy_is_one_plain_line           : is a hierarchy safe to rewrite (no comment)
     _prepare_gazetteer, _load_countries    : download/import what the places need
@@ -112,6 +129,7 @@ CODE MAP
     _write_all_or_nothing, _failed_write_message : per-file atomic writes, put back on failure,
                                              naming any file that could not be put back
     run_link                               : fha places link: the write-time rule over old claims
+    _appended_registry                     : new entries at the registry's end, checked
     _new_place_block, _register_table      : a new places.yaml block; the one list shown
     run_register_candidates                : fha places candidates --register: one list, one yes
 
@@ -121,6 +139,13 @@ CODE MAP
 
   Registry write-backs (set / note)
     _key_span, _set_block_key              - one key's span within a block; replace/insert
+    _bracket_list                          - a list written in brackets, and its comments
+    _note_text_problem                     - a pasted note the file cannot hold, said plainly
+    _same_note, _entry_field               - what an edit must leave, for the check every
+                                             write passes (_lib.places_registry_edit_problem)
+    _list_lines, _history_value            - a list's new lines, kept entries word for word
+    _history_period                        - a period, open at one end or not, as stored
+    _names_of_other_places                 - new alternate names another place answers to
     _parse_coords_text, _parse_history_lines - human-typed field values → stored shapes
     _parse_coords_detail, _parse_coord_half - decimal or degrees-minutes-seconds coordinates
     _place_write_result, _finish_place_write - shared head (validate/read) and tail (diff/write)
@@ -159,6 +184,15 @@ from _lib import (
     write_through_index,  # `places link` writes source records the index can re-read (#658)
     index_after_write,    # set/note/edit-note: the index reads places.yaml itself (#699)
     PARKED_CLAIM_SQL,
+    PLACES_AGREE,
+    PLACES_DISAGREE,
+    PLACES_NOT_COMPARED,
+    PlaceReader,
+    claim_role_pairs,
+    compare_claim_places,
+    fact_rules_out,
+    spouse_parties,
+    vital_subjects,
     PLACE_DIVISION_WORDS,
     _names_a_county,
     add_places_to_claims,
@@ -167,6 +201,7 @@ from _lib import (
     mint_ids,
     place_part_key,
     place_first_key,
+    places_registry_edit_problem,
     prepare_place_registry,
     read_places_registry,
     indexed_places,
@@ -227,6 +262,8 @@ configure_utf8_stdout()
 
 _LINT_REQUIRED_TABLES = ('places', 'place_names', 'place_history', 'claims')
 _CANDIDATES_REQUIRED_TABLES = ('claims', 'places')
+_UNSETTLED_REQUIRED_TABLES = ('claims', 'places', 'place_names', 'place_history',
+                              'claim_persons', 'persons')
 _GEOCODE_REQUIRED_TABLES = ('places', 'place_names')
 _PAGE_REQUIRED_TABLES = ('places', 'place_names', 'place_history', 'claims',
                          'claim_persons', 'persons', 'sources')
@@ -477,6 +514,7 @@ def _place_text_candidates(
         out.append({
             'label': label,
             'key': key,
+            'wordings': sorted(group['labels'].items(), key=lambda kv: (-kv[1], kv[0])),
             'claim_ids': sorted(group['claim_ids']),
             'claim_count': len(group['claim_ids']),
             'date_min': date_min,
@@ -677,6 +715,158 @@ def run_candidates(
         'place_text_groups': place_text_groups,
         'gps_clusters': gps_clusters,
     })
+
+
+# ── Candidates: names in the order readers meet them (--unsettled, #942) ─────
+
+# The facts whose records are held against each other. A person lives in many
+# places, so two residences that differ are no question about a name.
+_ONE_PLACE_TYPES = ('birth', 'baptism', 'death', 'burial', 'marriage')
+
+_REST = 'rest'
+_STANDING_ORDER = (PLACES_DISAGREE, PLACES_NOT_COMPARED, _REST)
+
+
+def _place_pairs(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """{claim id: its pairs} for each unlinked accepted record whose place
+    disagrees with, or could not be compared with, another record of the same
+    fact of the same person.
+
+    Dates are left out of every record compared: two birth years that cannot
+    both be right would otherwise put a place name on the list that nobody
+    needs to settle."""
+    people: dict[str, list] = {}
+    marks = ','.join('?' * len(_ONE_PLACE_TYPES))
+    of_a_fact = (f"c.type IN ({marks}) AND c.status = 'accepted' "
+                 "AND COALESCE(c.negated, 0) = 0")
+    for row in conn.execute(
+            f'SELECT cp.claim_id, cp.person_id, cp.role FROM claim_persons cp '
+            f'JOIN claims c ON c.id = cp.claim_id WHERE {of_a_fact} '
+            f'ORDER BY cp.claim_id, cp.position', _ONE_PLACE_TYPES):
+        people.setdefault(row['claim_id'], []).append((row['person_id'], row['role']))
+
+    facts: dict[tuple, list[dict]] = {}
+    for row in conn.execute(
+            f'SELECT c.id, c.type, c.place_id, c.place_text FROM claims c '
+            f'WHERE {of_a_fact} ORDER BY c.id', _ONE_PLACE_TYPES):
+        pairs = claim_role_pairs(people.get(row['id'], []))
+        if not pairs or not (row['place_id'] or row['place_text']):
+            continue
+        rec = {'id': row['id'], 'type': row['type'], 'place_id': row['place_id'],
+               'place_text': row['place_text'], 'date_min': None, 'date_max': None}
+        if row['type'] == 'marriage':
+            rec['couple'] = frozenset(spouse_parties(pairs))
+            if len(rec['couple']) >= 2:
+                # One entry per couple, so a wedding is not listed once per spouse.
+                facts.setdefault(('marriage', rec['couple']), []).append(rec)
+                continue
+            # A spouse with no record here leaves no couple to go by: the two
+            # records are then his alone, as `fha compare` and his page read them.
+        subjects = vital_subjects(row['type'], pairs)
+        if subjects is None:
+            subjects = [pairs[0][0]] if len({pid for pid, _ in pairs}) == 1 else []
+        for pid in subjects:
+            facts.setdefault((row['type'], pid), []).append(rec)
+
+    names = {r['id']: r['name'] for r in conn.execute('SELECT id, name FROM persons')}
+    place_names = {r['id']: r['name'] for r in conn.execute('SELECT id, name FROM places')}
+
+    def place_label(rec: dict) -> str:
+        if rec['place_id']:
+            name = place_names.get(rec['place_id']) or rec['place_text'] or 'a place'
+            return f"{name} [{fmt_id_display(rec['place_id'])}]"
+        return f"\"{rec['place_text']}\""
+
+    places = PlaceReader(conn)
+    out: dict[str, list[dict]] = {}
+    for (ctype, whose), recs in facts.items():
+        if len(recs) < 2 or all(r['place_id'] for r in recs):
+            continue
+        pids = sorted(whose) if isinstance(whose, frozenset) else [whose]
+        rules_out = fact_rules_out(conn, recs, places)
+        for i, a in enumerate(recs):
+            for b in recs[i + 1:]:
+                if a['place_id'] and b['place_id']:
+                    continue
+                standing = compare_claim_places(conn, a, b, places)
+                if standing == PLACES_AGREE:
+                    continue
+                if standing == PLACES_DISAGREE and not rules_out(a, b):
+                    standing = PLACES_NOT_COMPARED   # another record shows they may be one
+                for mine, other in ((a, b), (b, a)):
+                    if mine['place_id']:
+                        continue
+                    out.setdefault(mine['id'], []).append({
+                        'standing': standing, 'type': ctype, 'person_id': pids[0],
+                        'people': [(pid, names.get(pid) or pid) for pid in pids],
+                        'claim_id': mine['id'], 'other_id': other['id'],
+                        'other_place': place_label(other)})
+    return out
+
+
+def run_unsettled(archive_root: Path, threshold: int = 1, *,
+                  include_suggested: bool = False) -> Result:
+    """Every unlinked place name, the ones that cost a reader most first.
+
+    `data` is {'status', 'groups': [dict, ...]}: the groups of
+    `_place_text_candidates`, each with `standing` ('disagree',
+    'not-compared' or 'rest') and `pairs`, the records that put it there."""
+    conn = open_index_db(archive_root, _UNSETTLED_REQUIRED_TABLES)
+    if conn is None:
+        return Result(ok=False, exit_code=EXIT_FAILURE, data={'status': 'failed', 'groups': []})
+    try:
+        groups = _place_text_candidates(conn, threshold, include_suggested=include_suggested)
+        pairs = _place_pairs(conn)
+    except sqlite3.OperationalError:
+        print('ERROR: .cache/index.sqlite is unreadable or has an incompatible schema. '
+              'Run `fha index` to rebuild.', file=sys.stderr)
+        return Result(ok=False, exit_code=EXIT_FAILURE, data={'status': 'failed', 'groups': []})
+    finally:
+        conn.close()
+
+    for g in groups:
+        mine = [p for cid in g['claim_ids'] for p in pairs.get(cid, [])]
+        g['standing'] = next((s for s in _STANDING_ORDER
+                              if any(p['standing'] == s for p in mine)), _REST)
+        g['pairs'] = [p for p in mine if p['standing'] == g['standing']]
+    groups.sort(key=lambda g: _STANDING_ORDER.index(g['standing']))   # stable: count order kept
+    return Result(exit_code=EXIT_CLEAN, data={'status': 'ok', 'groups': groups})
+
+
+# How many names of the last section the command prints before "and N more":
+# an imported archive holds hundreds of one-offs that bother nobody yet.
+_REST_SHOWN = 40
+
+
+def _print_unsettled(groups: list[dict], show_all: bool = False) -> None:
+    headings = {
+        PLACES_DISAGREE: 'Names the records disagree over',
+        PLACES_NOT_COMPARED: 'Names that could not be compared with another record of the same fact',
+        _REST: 'Every other unlinked name, most used first',
+    }
+    if not groups:
+        print('No unlinked place names to settle.')
+        return
+    for standing in _STANDING_ORDER:
+        section = [g for g in groups if g['standing'] == standing]
+        if not section:
+            continue
+        print(f'{headings[standing]} ({len(section)}):')
+        shown = section if show_all or standing != _REST else section[:_REST_SHOWN]
+        for g in shown:
+            words = '; '.join(f'"{text}"' + (f' x{n}' if n > 1 else '') for text, n in g['wordings'])
+            spread = format_date_spread(g['date_min'], g['date_max'])
+            print(f"  {words} - {g['claim_count']} claim(s), {spread}")
+            print(f"    claims: {', '.join(fmt_id_display(c) for c in g['claim_ids'])}")
+            for p in g['pairs']:
+                who = ' and '.join(f'{name} [{fmt_id_display(pid)}]' for pid, name in p['people'])
+                print(f"    {p['type']} of {who}: {fmt_id_display(p['claim_id'])} beside "
+                      f"{fmt_id_display(p['other_id'])}, {p['other_place']}")
+        if len(shown) < len(section):
+            print(f'  … and {len(section) - len(shown)} more. To see them all: '
+                  f'{fha_launcher()} places candidates --unsettled --all')
+        print()
+    print('Listed only; nothing was written.')
 
 
 # ── Geocode ─────────────────────────────────────────────────────────────────────
@@ -1437,6 +1627,12 @@ def _block_indent(lines: list[str], start: int, end: int) -> str:
     return '  '
 
 
+# A file saved with a byte-order mark carries it before the first entry.
+_PLACE_ID_LINE_RE = re.compile(
+    r'^(?:\N{ZERO WIDTH NO-BREAK SPACE})?\s*-\s+id:\s*'
+    r'([PSCLHpsclh]-[0-9a-hjkmnp-tv-z]{10})\s*(?:#.*)?$')
+
+
 def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | None:
     """[start, end) line span of the `- id:` block for `place_id`, or None.
 
@@ -1447,26 +1643,34 @@ def _locate_place_block(lines: list[str], place_id: str) -> tuple[int, int] | No
     (both valid YAML). A deeper-indented dash is a nested alt_names/history
     item inside the block, never a sibling, so it never ends the block."""
     pid = normalize_id(place_id)
-    # A file saved with a byte-order mark carries it before the first entry.
-    id_re = re.compile(r'^(?:\N{ZERO WIDTH NO-BREAK SPACE})?\s*-\s+id:\s*([PSCLHpsclh]-[0-9a-hjkmnp-tv-z]{10})\s*(?:#.*)?$')
-    start = None
     for i, line in enumerate(lines):
-        m = id_re.match(line)
+        m = _PLACE_ID_LINE_RE.match(line)
         if m and normalize_id(m.group(1)) == pid:
-            start = i
-            break
-    if start is None:
-        return None
+            return i, _place_block_end(lines, i)
+    return None
+
+
+def _place_spans(lines: list[str]) -> dict[str, tuple[int, int]]:
+    """Every place's `_locate_place_block` span by id, in one pass, for a
+    batch: looking each place up on its own reads the file once per place."""
+    out: dict[str, tuple[int, int]] = {}
+    for i, line in enumerate(lines):
+        m = _PLACE_ID_LINE_RE.match(line)
+        if m and (pid := normalize_id(m.group(1))) not in out:
+            out[pid] = (i, _place_block_end(lines, i))
+    return out
+
+
+def _place_block_end(lines: list[str], start: int) -> int:
+    """Where the block whose `- id:` line is `start` ends (`_locate_place_block`)."""
     # Measured after the byte-order mark: before it, an indented list reads
     # as indent 0 and the next entries would fall inside this one's block.
     start_indent = len(re.match(r'^(\s*)', lines[start].lstrip(chr(0xFEFF))).group(1))
-    end = len(lines)
     for j in range(start + 1, len(lines)):
         m = re.match(r'^(\s*)-\s', lines[j])
         if m and len(m.group(1)) <= start_indent:
-            end = j
-            break
-    return start, end
+            return j
+    return len(lines)
 
 
 _EMPTY_VALUE_COMMENT_RE = re.compile(
@@ -1555,6 +1759,51 @@ def _apply_geocode_to_yaml(
     new_lines = lines[:start] + block + lines[end:]
     trailing_nl = '\n' if text.endswith('\n') else ''
     return '\n'.join(new_lines) + trailing_nl, True
+
+
+def _geocode_registry(text: str, proposals: list[dict]) -> tuple[str, str | None]:
+    """The registry with every proposal written into it, and why that must not
+    be written (`_lib.places_registry_edit_problem`) or None."""
+    lines = text.splitlines()
+    changes: dict[str, dict] = {}
+    # From the last block up, so the spans above stay true.
+    for (start, end), _old, new_block, pid, change in sorted(
+            _geocode_edits(lines, proposals), key=lambda e: e[0], reverse=True):
+        lines[start:end] = new_block.splitlines()
+        changes[pid] = change
+    new_text = '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
+    return new_text, places_registry_edit_problem(text, new_text, changes)
+
+
+def _geocode_edits(lines: list[str], proposals: list[dict]) -> list[tuple]:
+    """(span, block, new block, place id, {field: wanted}) for each proposal,
+    each worked out on its own block and never on the whole file."""
+    spans = _place_spans(lines)
+    out = []
+    for p in proposals:
+        span = spans.get(normalize_id(p['place_id']))
+        if span is None:
+            continue
+        block = '\n'.join(lines[span[0]:span[1]]) + '\n'
+        new_block, _ = _apply_geocode_to_yaml(
+            block, p['place_id'], p['lat'], p['lon'], p['alt_names'], p['hierarchy'])
+        change = {'coords': [p['lat'], p['lon']]}
+        if p['hierarchy']:
+            change['hierarchy'] = p['hierarchy']
+        if p['alt_names'] and not _entry_field(block, p['place_id'], 'alt_names'):
+            change['alt_names'] = list(p['alt_names'])
+        out.append((span, block, new_block, p['place_id'], change))
+    return out
+
+
+def _geocode_split(text: str, proposals: list[dict]) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """(the proposals this can write, [(proposal, why not)]), asked when the
+    whole batch may not be written. Each entry is checked as a registry of
+    its own, so finding the odd one out never reads the whole file again."""
+    why = {pid: places_registry_edit_problem(old, new, {pid: change})
+           for _span, old, new, pid, change in _geocode_edits(text.splitlines(), proposals)}
+    return ([p for p in proposals if not why.get(p['place_id'])],
+            [(p, why[p['place_id']]) for p in proposals if why.get(p['place_id'])])
 
 
 def _place_block_text(text: str, place_id: str) -> str | None:
@@ -1915,17 +2164,31 @@ def run_geocode(
         # run began (the index the proposals came from matched it then).
         text = start_text
         kept = []
+        lines = text.splitlines()
+        spans = _place_spans(lines)
         for p in proposals:
-            if p['hierarchy'] and not _hierarchy_is_one_plain_line(text, p['place_id']):
+            span = spans.get(normalize_id(p['place_id']))
+            p['block'] = None if span is None else '\n'.join(lines[span[0]:span[1]])
+            if p['hierarchy'] and not _hierarchy_is_one_plain_line(p['block'] or '', p['place_id']):
                 # A hierarchy carrying a hand comment, or written over several
                 # lines, is not rewritten: the comment would be lost.
                 p['hierarchy'] = None
-            p['block'] = _place_block_text(text, p['place_id'])
             if p['block'] is not None:
                 kept.append(p)
             else:
                 messages.append(f'{p["place_id"]} ({p["name"]}) is in the index but not in '
                                 'places.yaml; run `fha index` and try again.')
+        if kept and _geocode_registry(text, kept)[1]:
+            # One entry written in a way this cannot edit must not stop the
+            # rest; a file unreadable as it stands stops them all.
+            problem = places_registry_edit_problem(text, text)
+            if problem is None:
+                kept, refused = _geocode_split(text, kept)
+                messages.extend(f'{p["place_id"]} ({p["name"]}): {why}' for p, why in refused)
+                problem = _geocode_registry(text, kept)[1] if kept else None
+            if problem:
+                messages.append(f'ERROR: {problem}')
+                return _geo_result('failed', 0, messages)
         report['proposals'] = proposals = kept
 
     if proposals:
@@ -1950,18 +2213,23 @@ def run_geocode(
                 messages.append(f'ERROR: cannot read {places_yaml}: {e}. Nothing was '
                                 'changed; check the file is not open elsewhere and retry.')
                 return _geo_result('failed', 0, messages)
-            new_text = text
+            still = []
+            lines = text.splitlines()
+            spans = _place_spans(lines)
             for p in proposals:
-                if _place_block_text(text, p['place_id']) != p['block']:
+                start, end = spans.get(normalize_id(p['place_id']), (0, 0))
+                if '\n'.join(lines[start:end]) != p['block']:
                     messages.append(f'{p["place_id"]} ({p["name"]}) changed in places.yaml '
                                     'while the question was open, so it was left as it is. '
                                     f'Run `fha index`, then `fha places geocode --place '
                                     f'{p["place_id"]}` to look again.')
                     continue
-                new_text, _ = _apply_geocode_to_yaml(
-                    new_text, p['place_id'], p['lat'], p['lon'], p['alt_names'],
-                    p['hierarchy'])
-                written += 1
+                still.append(p)
+            written = len(still)
+            new_text, problem = _geocode_registry(text, still)
+            if problem:
+                messages.append(f'ERROR: {problem}')
+                return _geo_result('failed', 0, messages)
             if written:
                 try:
                     # The registry for every place in the archive, rewritten
@@ -2335,6 +2603,16 @@ def _new_place_block(place_id: str, plan: dict) -> list[str]:
     if plan.get('alt_names'):
         lines.append(f'  alt_names: {yaml_inline(list(plan["alt_names"]))}')
     return lines
+
+
+def _appended_registry(text: str, blocks: list[str]) -> tuple[str, str | None]:
+    """The registry with new entries at its end, and why it must not be written
+    or None. The new lines take the registry's own line ending, so a
+    places.yaml saved by a Windows editor stays all CRLF."""
+    nl = '\r\n' if '\r\n' in text else '\n'
+    sep = '' if (not text or text.endswith('\n')) else nl
+    new_text = text + sep + nl.join(blocks) + nl
+    return new_text, places_registry_edit_problem(text, new_text, added='\n'.join(blocks))
 
 
 def _register_table(new_places: list[dict], joins: list[dict]) -> list[str]:
@@ -2737,6 +3015,13 @@ def run_register_candidates(
         messages.extend(_skipped_lines(skipped))
         return Result(exit_code=EXIT_CLEAN, data=data)
 
+    if new_places:
+        # Can this registry take an entry at its end at all? Asked before the
+        # list is shown, so he never answers a question that cannot be kept.
+        problem = _appended_registry(start_text, _new_place_block('l-0000000000', new_places[0]))[1]
+        if problem:
+            return _failed(problem)
+
     table = [f'Register {_plural(len(new_places), "new place")} and link '
              f'{_plural(len(linked), "claim")}:', *_register_table(new_places, data['joins'])]
     question = (f'Register {_plural(len(new_places), "place")} and link '
@@ -2792,11 +3077,10 @@ def run_register_candidates(
         blocks.extend(_new_place_block(pid, p))
     writes: list[tuple[Path, str, str | None, str]] = []
     if blocks:
-        # The new blocks take the registry's own line ending, so a places.yaml
-        # saved by a Windows editor stays all CRLF.
-        nl = '\r\n' if '\r\n' in now_text else '\n'
-        sep = '' if (not now_text or now_text.endswith('\n')) else nl
-        writes.append((places_yaml, now_text + sep + nl.join(blocks) + nl,
+        new_registry, problem = _appended_registry(now_text, blocks)
+        if problem:
+            return _failed(problem)
+        writes.append((places_yaml, new_registry,
                        now_text if places_yaml.exists() else None,
                        'the newly registered places'))
     writes.extend((path, new, old, 'its new place: lines') for path, (old, new) in plans.items())
@@ -2852,7 +3136,11 @@ def _key_span(block: list[str], key: str, indent: str) -> tuple[int, int] | None
     """[start, end) span of `key:` plus its continuation lines within a block.
 
     A mapping value may continue over following lines (a block scalar, a
-    multi-line list) - every continuation line is MORE indented than the key.
+    multi-line list) - every continuation line is MORE indented than the key,
+    or is a list item at the key's own indent. A value opened with a bracket
+    on the key's line runs to the bracket that closes it, at any indent. A `#` comment at the key's
+    indent or left of it belongs to the value only when more of the value
+    follows: one after the last item may be about the next field.
     An internal blank line belongs to the value only when more-indented
     content follows it, so the span ends after the LAST more-indented line
     and a trailing blank separator between registry entries is never
@@ -2861,13 +3149,25 @@ def _key_span(block: list[str], key: str, indent: str) -> tuple[int, int] | None
     for k, line in enumerate(block):
         if not key_re.match(line):
             continue
+        if re.match(r'\s*[\[{]', line[len(indent) + len(key) + 1:]):
+            for j in range(k, len(block)):
+                try:
+                    safe_load_yaml('\n'.join(block[k:j + 1]))
+                    return k, j + 1
+                except yaml.YAMLError:
+                    continue          # not closed yet
         last_content = k
         for j in range(k + 1, len(block)):
             if not block[j].strip():
                 continue
-            if len(re.match(r'^(\s*)', block[j]).group(1)) > len(indent):
+            depth = len(re.match(r'^(\s*)', block[j]).group(1))
+            # YAML lets a list sit at its key's own indent ("history:" with
+            # "- {...}" straight below it). Left out of the span, those lines
+            # stayed behind a rewrite and the registry no longer parsed.
+            if depth > len(indent) or (depth == len(indent)
+                                       and re.match(r'\s*-(\s|$)', block[j])):
                 last_content = j
-            else:
+            elif not block[j].lstrip().startswith('#'):
                 break
         return k, last_content + 1
     return None
@@ -2888,6 +3188,77 @@ def _set_block_key(block: list[str], key: str, indent: str, value_lines: list[st
     while insert_at > 0 and not block[insert_at - 1].strip():
         insert_at -= 1
     block[insert_at:insert_at] = value_lines
+
+
+def _list_lines(block: list[str], key: str, indent: str, values: list, read, render) -> list[str]:
+    """The lines for `key:` holding `values`, each value already there keeping
+    its own lines: its comments, and any `source:` or `note:` beside it.
+
+    `--history` and `--aka` are given the whole list again, and the one new
+    entry must not cost the others what he wrote on them. `read` turns a
+    parsed item into the form `values` uses, `render` writes a new one. A
+    list in brackets (`[A, B]`) has no lines to keep: `_bracket_list` reads it."""
+    out = [f'{indent}{key}:']
+    dash = f'{indent}  '
+    items: list[list[str]] = []
+    waiting: list[str] = []           # comments and blanks: they go with the item below
+    span = _key_span(block, key, indent)
+    if span is not None and re.match(rf'^{re.escape(indent)}{key}:\s*(#.*)?$', block[span[0]]):
+        out = [block[span[0]]]
+        body = block[span[0] + 1:span[1]]
+        first = next((m for ln in body if (m := re.match(r'^(\s*)-(\s|$)', ln))), None)
+        if first:
+            dash = first.group(1)
+        for line in body:
+            if re.match(rf'^{re.escape(dash)}-(\s|$)', line):
+                items.append([*waiting, line])
+                waiting = []
+            elif items and line.strip() and len(line) - len(line.lstrip()) > len(dash):
+                items[-1] += [*waiting, line]
+                waiting = []
+            else:
+                waiting.append(line)
+
+    def value_of(item: list[str]):
+        try:
+            loaded = safe_load_yaml('\n'.join(item))
+            return read(loaded[0]) if isinstance(loaded, list) and loaded else None
+        except yaml.YAMLError:
+            return None
+    held = [(value_of(item), item) for item in items]
+    for value in values:
+        at = next((i for i, (was, _) in enumerate(held) if was == value), None)
+        out += held.pop(at)[1] if at is not None else [f'{dash}- {render(value)}']
+    return out + waiting
+
+
+def _bracket_list(lines: list[str]) -> tuple[list, str, bool] | None:
+    """A `key: [...]` span read as (its items, the comment after the closing
+    bracket, whether a comment sits inside it), or None when the value is not
+    a bracketed list. A comment inside has no place to go in a rewrite."""
+    text = '\n'.join(lines)
+    try:
+        value = next(iter(safe_load_yaml(text).values()))
+        tokens = [t for t in yaml.scan(text) if t.end_mark.index > t.start_mark.index]
+    except (yaml.YAMLError, AttributeError, StopIteration):
+        return None
+    if not isinstance(value, list) or not isinstance(tokens[-1], yaml.FlowSequenceEndToken):
+        return None
+    inside = any('#' in text[a.end_mark.index:b.start_mark.index]
+                 for a, b in zip(tokens, tokens[1:]))
+    after = text[tokens[-1].end_mark.index:].strip()
+    return value, after.split('\n')[0], inside or '\n' in after
+
+
+def _history_value(item) -> dict | None:
+    """A `history:` entry as `_parse_history_lines` would give it."""
+    if not isinstance(item, dict):
+        return None
+    out = {}
+    if period := str(item.get('period') or '').strip():
+        out['period'] = _history_period(period) or period
+    out['hierarchy'] = str(item.get('hierarchy') or '').strip()
+    return out
 
 
 # Minutes start only after a degree mark or a space, seconds only after a
@@ -3043,6 +3414,24 @@ def _parse_coords_text(raw: str) -> tuple[float, float] | str:
     return parsed[0], parsed[1]
 
 
+def _history_period(text: str) -> str | None:
+    """A period in the form the registry stores, or None when it cannot be
+    read: a claim date, or a span open at one end ("1861/..", "../1858"), which
+    is how a name still in use, or one used from the start, is written. Dots
+    with no slash ("..1858") are refused: `normalize_date` reads past them,
+    and "until 1858" would be stored as that one year."""
+    if re.search(r'(^|/)\s*\.\.\s*[^\s/]', text.strip()):
+        return None
+    if m := re.fullmatch(r'(?:(\.\.)\s*/)?([^/\[\]]+?)(?:/\s*(\.\.))?', text.strip()):
+        since, date, until = m.groups()
+        if bool(since) != bool(until):
+            known = normalize_date(date.strip())
+            if known is None or '/' in known or '[' in known:
+                return None
+            return f'../{known}' if since else f'{known}/..'
+    return normalize_date(text)
+
+
 def _parse_history_lines(entries: list[str]) -> list[dict] | str:
     """Parse "PERIOD | HIERARCHY" lines into SPEC §15 history entries, or
     return a plain error string (the `_parse_coords_text` contract).
@@ -3078,10 +3467,11 @@ def _parse_history_lines(entries: list[str]) -> list[dict] | str:
             if not entry['period']:
                 entry.pop('period')
             else:
-                normalized = normalize_date(entry['period'])
+                normalized = _history_period(entry['period'])
                 if normalized is None:
                     return (format_edtf_error(entry['period'], field='history period')
-                            + ' Periods may also be a range like "1858/1861".')
+                            + ' Periods may also be a range like "1858/1861", or '
+                            'open at one end like "1861/.." or "../1858".')
                 entry['period'] = normalized
         else:
             entry = {'hierarchy': line}
@@ -3129,9 +3519,38 @@ def _place_write_result(archive_root: Path, place_id: str) -> tuple[Result, str 
     return result, text, None
 
 
+def _note_text_problem(notes: str) -> str | None:
+    """Why `notes:` cannot hold this text, or None. A pasted note may carry a
+    character the file reads as a line break or cannot hold at all, and a first
+    line that starts with spaces sets the indent of the whole block."""
+    if odd := re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]|\r(?!\n)', notes):
+        near = ' '.join(notes[max(0, odd.start() - 20):odd.start()].split())
+        return ("the note's text holds a hidden character (U+%04X%s) that places.yaml cannot "
+                'keep. Nothing was written. Type that spot again as an ordinary space or a new '
+                'line.' % (ord(odd.group()[0]), f', after "{near}"' if near else ''))
+    if notes[:1].isspace():
+        return ("the note's text starts with spaces. Nothing was written. Take the spaces at "
+                'its start away, then run this again.')
+    return None
+
+
+def _same_note(wanted: str):
+    """A test for `notes:`: the wanted text, line ends aside (a block scalar
+    is written without trailing spaces and reads back with a last newline)."""
+    def plain(value) -> str:
+        return '\n'.join(ln.rstrip() for ln in str(value or '').split('\n')).strip()
+    return lambda now: plain(now) == plain(wanted)
+
+
 def _finish_place_write(result: Result, path: Path, old_text: str, new_text: str,
-                        summary: str, dry_run: bool) -> Result:
-    """The shared tail of run_place_set/run_place_note: diff preview or write."""
+                        summary: str, dry_run: bool, changes: dict) -> Result:
+    """The shared tail of run_place_set/run_place_note: diff preview or write.
+    Neither happens unless the new text changes `changes` ({field: wanted}) on
+    this place and nothing else (`_lib.places_registry_edit_problem`)."""
+    problem = places_registry_edit_problem(old_text, new_text,
+                                           {result.data['place_id']: changes})
+    if problem:
+        return result_fail(result, 'refused', problem)
     if dry_run:
         result.data['status'] = 'dry-run'
         result.add('info', f'[dry-run] {summary}')
@@ -3165,6 +3584,48 @@ def _finish_place_write(result: Result, path: Path, old_text: str, new_text: str
     return result
 
 
+def _entry_field(text: str, place_id: str, field: str):
+    """One field of a place as YAML reads it, or None (an unreadable registry
+    is refused by `_finish_place_write`)."""
+    try:
+        entries = safe_load_yaml(text)
+    except yaml.YAMLError:
+        return None
+    pid = normalize_id(place_id)
+    return next((e.get(field) for e in (entries if isinstance(entries, list) else [])
+                 if isinstance(e, dict) and normalize_id(str(e.get('id') or '')) == pid), None)
+
+
+def _names_of_other_places(text: str, place_id: str, names: list[str]) -> list[str]:
+    """A line for each of `names` this place does not have yet and another
+    registered place answers to: an alternate name joins the two on every page."""
+    try:
+        entries = [e for e in safe_load_yaml(text) or [] if isinstance(e, dict)]
+    except (yaml.YAMLError, TypeError):
+        return []
+    pid = normalize_id(place_id)
+    mine: set[str] = set()
+    theirs: dict[str, dict] = {}
+    for e in entries:
+        alts = e.get('alt_names')
+        for name in [e.get('name'), *(alts if isinstance(alts, list) else [])]:
+            key = normalize_place_text(str(name or ''))
+            if key and normalize_id(str(e.get('id') or '')) == pid:
+                mine.add(key)
+            elif key:
+                theirs.setdefault(key, e)
+    out = []
+    for name in names:
+        key = normalize_place_text(name)
+        if key not in mine and key in theirs:
+            other = theirs[key]
+            where = other.get('hierarchy') or other.get('name')
+            out.append(f'WARNING: "{name}" is already a name of {where} '
+                       f'[{fmt_id_display(str(other.get("id")))}]. With it here too, a record '
+                       'that says only that name fits both places.')
+    return out
+
+
 def run_place_set(
     archive_root: Path, place_id: str, *,
     coords: str | None = None, aka: list[str] | None = None,
@@ -3181,7 +3642,7 @@ def run_place_set(
 
     Each given field is a FULL replacement of that key (the workbench form
     shows the current value and the human rewrites it); an omitted field is
-    untouched. `coords` is the human's "lat, lon" text, `aka` the complete
+    untouched. A list entry given again keeps its own lines (`_list_lines`). `coords` is the human's "lat, lon" text, `aka` the complete
     alt-names list, `history` "PERIOD | HIERARCHY" lines. The write is the
     same one-block text surgery geocode does; see the section comment above
     for why no [y/N] gate applies to these human-supplied values."""
@@ -3245,7 +3706,24 @@ def run_place_set(
     block = lines[start:end]
 
     changed_fields: list[str] = []
+    changes: dict[str, object] = {}   # what the finished text must hold (checked below)
+    shared: list[str] = []
+    in_brackets: dict[str, tuple[list, str, bool]] = {}
+    for field, given in (('alt_names', aka), ('history', history)):
+        span = _key_span(block, field, indent) if given is not None else None
+        held = _bracket_list(block[span[0]:span[1]]) if span is not None else None
+        if held is None:
+            continue
+        if held[2] and any(str(v).strip() for v in given):
+            return result_fail(
+                result, 'refused',
+                f'the `{field}:` list of {result.data["place_id"]} has a comment inside its '
+                'brackets that this command would lose. Nothing was written. Put each item on '
+                f'a line of its own under `{field}:` in places/places.yaml, starting with a '
+                'dash and with its comment after it, then run this again.')
+        in_brackets[field] = held
     if latlon is not None:
+        changes['coords'] = [latlon[0], latlon[1]]
         _set_block_key(block, 'coords', indent,
                        [f'{indent}coords: [{latlon[0]}, {latlon[1]}]'])
         changed_fields.append(f'coordinates -> [{latlon[0]}, {latlon[1]}]'
@@ -3258,27 +3736,54 @@ def run_place_set(
         # field even untouched, by design - data-wb-allowempty).
         if cleaned or any(re.match(rf'^{re.escape(indent)}alt_names:', ln)
                           for ln in block):
-            _set_block_key(block, 'alt_names', indent,
-                           [f'{indent}alt_names: {yaml_inline(cleaned)}'])
+            shared = _names_of_other_places(text, place_id, cleaned)
+            # Compared as trimmed text: a hand-written `- 1905` reads as a number.
+            changes['alt_names'] = lambda now: (
+                isinstance(now, list) and [str(n).strip() for n in now] == cleaned)
+            span = _key_span(block, 'alt_names', indent)
+            if cleaned and span is not None and span[1] - span[0] > 1 and re.match(
+                    r'\s*alt_names:\s*(#.*)?$', block[span[0]]):
+                value_lines = _list_lines(block, 'alt_names', indent, cleaned,
+                                          lambda item: str(item).strip(), yaml_inline)
+            else:
+                note = in_brackets['alt_names'][1] if 'alt_names' in in_brackets else ''
+                value_lines = [f'{indent}alt_names: {yaml_inline(cleaned)}'
+                               + (f'  {note}' if note else '')]
+            _set_block_key(block, 'alt_names', indent, value_lines)
             changed_fields.append('also-known-as -> ' + (', '.join(cleaned) or '(none)'))
     if history_entries is not None:
         # Each entry is dumped as ONE flow mapping by yaml itself (not
         # hand-spliced from yaml_inline'd scalars: a hierarchy's own commas
         # would break a hand-built `{...}`). sort_keys=False keeps the
         # spec's period-first shape.
-        value_lines = [f'{indent}history:']
+        # An entry given again keeps all it holds, a `source:` or `note:` beside
+        # the two fields the command line can say included.
+        held = _entry_field(text, place_id, 'history')
+        held = [(_history_value(h), h) for h in held] if isinstance(held, list) else []
+        wanted_history = []
         for entry in history_entries:
-            rendered = yaml.safe_dump(
-                entry, default_flow_style=True, allow_unicode=True,
-                width=10 ** 9, sort_keys=False).strip()
-            value_lines.append(f'{indent}  - {rendered}')
+            at = next((i for i, (was, _) in enumerate(held) if was == entry), None)
+            wanted_history.append(held.pop(at)[1] if at is not None else entry)
+
+        def dumped(entry: dict) -> str:
+            return yaml.safe_dump(entry, default_flow_style=True, allow_unicode=True,
+                                  width=10 ** 9, sort_keys=False).strip()
+        if 'history' in in_brackets:
+            note = in_brackets['history'][1]
+            value_lines = [f'{indent}history:' + (f'  {note}' if note else ''),
+                           *(f'{indent}  - {dumped(entry)}' for entry in wanted_history)]
+        else:
+            value_lines = _list_lines(block, 'history', indent, history_entries,
+                                      _history_value, dumped)
         if not history_entries:
-            value_lines = [f'{indent}history: []']
+            note = in_brackets['history'][1] if 'history' in in_brackets else ''
+            value_lines = [f'{indent}history: []' + (f'  {note}' if note else '')]
         # Same no-op guard as alt_names above: clearing a history that was
         # never recorded writes nothing.
         if history_entries or any(re.match(rf'^{re.escape(indent)}history:', ln)
                                   for ln in block):
             _set_block_key(block, 'history', indent, value_lines)
+            changes['history'] = wanted_history
             changed_fields.append(f'names-over-time -> {len(history_entries)} entr'
                                   + ('y' if len(history_entries) == 1 else 'ies'))
 
@@ -3294,6 +3799,7 @@ def run_place_set(
             span = _key_span(block, 'kind', indent)
             if span is not None:
                 block[span[0]:span[1]] = []
+                changes['kind'] = None
                 changed_fields.append('kind -> (none)')
         elif place_kind_key(old_kind) != kind_value or _key_span(block, 'kind', indent) is None:
             value_lines = [f'{indent}kind: {kind_value}']
@@ -3304,6 +3810,7 @@ def run_place_set(
             else:
                 _set_block_key(block, 'kind', indent, value_lines)
             changed_fields.append(f'kind -> {kind_value}')
+            changes['kind'] = kind_value
 
     new_text = '\n'.join(lines[:start] + block + lines[end:])
     if text.endswith('\n'):
@@ -3314,8 +3821,10 @@ def run_place_set(
         return result
     summary = (f'Update {result.data["place_id"]} in places/places.yaml: '
                + '; '.join(changed_fields) + '.')
+    for line in shared:
+        result.add('warning', line)
     result = _finish_place_write(result, Path(result.data['path']), text, new_text,
-                                 summary, dry_run)
+                                 summary, dry_run, changes)
     if kind_value is not None and result.data.get('status') == 'ok':
         result.data['old_kind'] = old_kind
         back = (shell_quote(old_kind) if old_kind else '-')
@@ -3376,6 +3885,8 @@ def run_place_edit_note(
     notes_entries[found] = '\n'.join(
         ln.rstrip('\r') for ln in text.strip('\n').split('\n'))
     new_value = '\n\n'.join(notes_entries)
+    if problem := _note_text_problem(new_value):
+        return result_fail(result, 'refused', problem)
 
     lines = registry_text.splitlines()
     start, end = _locate_place_block(lines, pid)
@@ -3391,7 +3902,7 @@ def run_place_edit_note(
         new_text += '\n'
     summary = f'Rewrite one research note on {result.data["place_id"]} in places/places.yaml.'
     return _finish_place_write(result, Path(result.data['path']), registry_text,
-                               new_text, summary, dry_run)
+                               new_text, summary, dry_run, {'notes': _same_note(new_value)})
 
 
 def run_place_note(
@@ -3431,6 +3942,8 @@ def run_place_note(
 
     stamp = datetime.date.today().isoformat()
     new_value = (old_notes + '\n\n' if old_notes else '') + f'{stamp}: {note_body}'
+    if problem := _note_text_problem(new_value):
+        return result_fail(result, 'refused', problem)
 
     lines = registry_text.splitlines()
     start, end = _locate_place_block(lines, pid)
@@ -3446,7 +3959,7 @@ def run_place_note(
         new_text += '\n'
     summary = f'Add a research note to {result.data["place_id"]} in places/places.yaml.'
     return _finish_place_write(result, Path(result.data['path']), registry_text,
-                               new_text, summary, dry_run)
+                               new_text, summary, dry_run, {'notes': _same_note(new_value)})
 
 
 # ── Place page (SPEC §15) ─────────────────────────────────────────────────────
@@ -3618,14 +4131,29 @@ def _cmd_places_candidates(args: argparse.Namespace) -> int:
         print(f'ERROR: {exc}', file=sys.stderr)
         return EXIT_FAILURE
 
+    unsettled = bool(getattr(args, 'unsettled', False))
     threshold = getattr(args, 'threshold', None)
     if threshold is None:
-        threshold = 3
+        threshold = 1 if unsettled else 3
     if threshold < 1:
         print('ERROR: --threshold must be a positive integer.', file=sys.stderr)
         return EXIT_FAILURE
 
     include_suggested = bool(getattr(args, 'include_suggested', False))
+    if unsettled:
+        if getattr(args, 'register', False) or getattr(args, 'dry_run', False):
+            print('ERROR: --unsettled only lists names, so it does not go with --register or '
+                  '--dry-run. Run `fha places candidates --unsettled` on its own.',
+                  file=sys.stderr)
+            return EXIT_FAILURE
+        result = run_unsettled(archive_root, threshold, include_suggested=include_suggested)
+        if result['status'] == 'ok':
+            _print_unsettled(result['groups'], bool(getattr(args, 'show_all', False)))
+        return result.exit_code
+    if getattr(args, 'show_all', False):
+        print('ERROR: --all goes with --unsettled. Run `fha places candidates --unsettled --all`.',
+              file=sys.stderr)
+        return EXIT_FAILURE
     if getattr(args, 'register', False):
         result = run_register_candidates(
             archive_root, fha_config, threshold=threshold, include_suggested=include_suggested,
@@ -3795,6 +4323,7 @@ Keep your places tidy, fill in their coordinates, and record what you learn.
   fha places lint                    Check the place registry for problems
   fha places candidates              Place text that recurs often enough for a registry entry
   fha places candidates --register   Register all of them at once (one list, one yes)
+  fha places candidates --unsettled  Every unlinked name, the ones records disagree over first
   fha places link [--apply]          Link claims to the registered places their text names
   fha places geocode (--place l-id | --all)  Fill in coordinates from GeoNames (one table, one yes)
   fha places set l-id [--coords "LAT, LON"] [--kind WORD] [--aka NAME]... [--history "PERIOD | HIERARCHY"]...
@@ -3826,8 +4355,17 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
 
     candidates_p = deferred.add_parser('candidates', help='Detect recurring unlinked place_text and GPS clusters')
     candidates_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (auto-detected if omitted).')
-    candidates_p.add_argument('--threshold', type=int, default=3, metavar='N',
-                               help='Minimum occurrences for a candidate cluster (default: 3).')
+    candidates_p.add_argument('--threshold', type=int, default=None, metavar='N',
+                               help='Minimum occurrences for a candidate cluster '
+                                    '(default: 3, or 1 with --unsettled).')
+    candidates_p.add_argument('--unsettled', action='store_true',
+                               help='List every unlinked place name, one-offs too: first the names '
+                                    'that make two records of one birth, death or marriage '
+                                    'disagree, then those that could not be compared, then the '
+                                    'rest. Lists only.')
+    candidates_p.add_argument('--all', action='store_true', dest='show_all',
+                               help='With --unsettled: print every name of the last section, '
+                                    f'not only the first {_REST_SHOWN}.')
     candidates_p.add_argument('--include-suggested', action='store_true', dest='include_suggested',
                                help='Also cluster place_text on status: suggested claims (normally '
                                     'excluded): a one-time scan of a backlog not yet reviewed, e.g. right after '
@@ -3961,7 +4499,9 @@ def _standalone_main(argv: list[str] | None = None) -> int:
 
     candidates_p = subs.add_parser('candidates')
     candidates_p.add_argument('--root', metavar='PATH')
-    candidates_p.add_argument('--threshold', type=int, default=3)
+    candidates_p.add_argument('--threshold', type=int, default=None)
+    candidates_p.add_argument('--unsettled', action='store_true')
+    candidates_p.add_argument('--all', action='store_true', dest='show_all')
     candidates_p.add_argument('--include-suggested', action='store_true', dest='include_suggested')
     candidates_p.add_argument('--register', action='store_true')
     candidates_p.add_argument('--dry-run', action='store_true', dest='dry_run')
