@@ -938,6 +938,7 @@ def _redact_frontmatter_files_field(fm_text: str) -> tuple[str, int] | None:
     return fm_text[:key_end] + new_block + fm_text[block_end:], redacted
 
 
+_NEEDS_INFO_KEY_RE = re.compile(f'{fm_key_pattern("needs_info")}|{fm_key_pattern("needs_info_reason")}')
 _ORIGINAL_KEY_RE = re.compile(fm_key_pattern('original'))
 _EXTERNAL_NOTES_KEY_RE = re.compile(
     f'{fm_key_pattern("external_reviewed")}|{fm_key_pattern("external_duplicates")}')
@@ -958,6 +959,12 @@ def _strip_source_original(text: str) -> str:
     what it costs, and may name the cousin who is paying; a relative's packet
     carries the record, not his shopping list."""
     return _strip_top_level_key(text, _ORIGINAL_KEY_RE)
+
+
+def _strip_needs_info(text: str) -> str:
+    """Leave `needs_info:` and its reason (SPEC §14) out of the packet copy: a
+    reminder to himself to describe the source, not something about it."""
+    return _strip_top_level_key(text, _NEEDS_INFO_KEY_RE)
 
 
 def _strip_top_level_key(text: str, key_re: re.Pattern) -> str:
@@ -3425,7 +3432,7 @@ def _copy_redacted_source(
     # is_person_profile=False here.
     new_text = _strip_scaffolding_blocks(new_text, is_person_profile=False)
     # Where to order the original, and what he pays, stays home.
-    new_text = _strip_source_original(new_text)
+    new_text = _strip_needs_info(_strip_source_original(new_text))
     # Notes the genealogist fenced `<!-- private -->` stay home too.
     new_text, private_count = _drop_private_fences(new_text)
     # And so does a relative he linked who is kept out of the packet.
@@ -3549,7 +3556,7 @@ def _copy_source_with_scaffolding_stripped(
     text, asset_paths_redacted = files_redacted
     new_text = _strip_scaffolding_blocks(text, is_person_profile=False)
     # Where to order the original, and what he pays, stays home.
-    new_text = _strip_source_original(new_text)
+    new_text = _strip_needs_info(_strip_source_original(new_text))
     # A source record's notes and a research file are both prose the
     # genealogist writes, so a `<!-- private -->` fence in either stays home.
     new_text, private_count = _drop_private_fences(new_text)

@@ -262,7 +262,7 @@ class StagedCapturesDegradeTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_report_completes_when_staged_bundles_raises(self) -> None:
-        def _boom(fha_config):
+        def _boom(fha_config, **_kwargs):
             raise RuntimeError('bundles exploded')
 
         orig = capture.staged_bundles
@@ -1853,7 +1853,7 @@ class CopyMeNextStepsNameTheLauncherTests(unittest.TestCase):
         orig_lint = lint_mod.run_lint_silent
         orig_bundles = capture.staged_bundles
         lint_mod.run_lint_silent = lambda root, cfg: (2, 1, [])
-        capture.staged_bundles = lambda cfg: (staging, [staging / 'bundle-1'])
+        capture.staged_bundles = lambda cfg, **_kwargs: (staging, [staging / 'bundle-1'])
         try:
             result = doctor.run_doctor(self.root, fha_config)
         finally:
