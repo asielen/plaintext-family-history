@@ -3536,10 +3536,11 @@ class SetExternalIdTests(unittest.TestCase):
 
     def test_a_quoted_external_ids_key_never_loses_the_other_ids(self) -> None:
         self._put_ext_block(self.curated, "'external_ids':\n  ancestry: '123456'\n")
-        before = self.curated.read_bytes()
         result = self._set()
-        self.assertEqual(result.exit_code, EXIT_FAILURE)
-        self.assertEqual(self.curated.read_bytes(), before)
+        self.assertEqual(result.exit_code, EXIT_CLEAN)
+        text = self.curated.read_text(encoding='utf-8')
+        self.assertEqual(text.count('external_ids'), 1)
+        self.assertIn("  ancestry: '123456'\n  wikitree: ", text)
 
     def test_an_unreadable_person_file_stops_the_write(self) -> None:
         self._set(pid=TARGET_PID)

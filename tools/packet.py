@@ -288,6 +288,7 @@ from _lib import (
     EXIT_FAILURE,
     EXIT_WARNINGS,
     FRONT_RE,
+    fm_key_pattern,
     FhaConfigError,
     Result,
     apply_private_fence,
@@ -936,15 +937,17 @@ def _redact_frontmatter_files_field(fm_text: str) -> tuple[str, int] | None:
     return fm_text[:key_end] + new_block + fm_text[block_end:], redacted
 
 
-_ORIGINAL_KEY_RE = re.compile(r'original[ \t]*:')
-_EXTERNAL_REVIEWED_KEY_RE = re.compile(r'external_reviewed[ \t]*:')
+_ORIGINAL_KEY_RE = re.compile(fm_key_pattern('original'))
+_EXTERNAL_NOTES_KEY_RE = re.compile(
+    f'{fm_key_pattern("external_reviewed")}|{fm_key_pattern("external_duplicates")}')
 
 
-def _strip_external_reviewed(text: str) -> str:
-    """Leave `external_reviewed:` (SPEC A.7) out of the profile copy: the days
-    he last looked at other sites are his research notes, and mean nothing
+def _strip_external_notes(text: str) -> str:
+    """Leave `external_reviewed:` and `external_duplicates:` (SPEC A.7) out of
+    the profile copy: the days he last looked at other sites, and the second
+    pages he means to clean up there, are his research notes and mean nothing
     to the relative who gets the packet."""
-    return _strip_top_level_key(text, _EXTERNAL_REVIEWED_KEY_RE)
+    return _strip_top_level_key(text, _EXTERNAL_NOTES_KEY_RE)
 
 
 def _strip_source_original(text: str) -> str:
@@ -1035,7 +1038,7 @@ def _strip_frontmatter_list_entries(
     present but its entries cannot be safely matched to their lines - the
     caller must fail closed."""
     lines = fm_text.splitlines(keepends=True)
-    key_re = re.compile(rf'^{re.escape(key)}\s*:\s*(.*)$')
+    key_re = re.compile(rf'^{fm_key_pattern(key)}\s*(.*)$')
     key_idx = None
     key_start = 0
     inline_rest = ''
@@ -1150,7 +1153,7 @@ def _strip_frontmatter_scalar_key(fm_text: str, key: str, should_strip) -> tuple
     absent or kept; None when the key's lines do not read as YAML (the
     caller fails closed)."""
     lines = fm_text.splitlines(keepends=True)
-    key_re = re.compile(rf'^{re.escape(key)}\s*:')
+    key_re = re.compile(rf'^{fm_key_pattern(key)}')
     offset = 0
     for i, line in enumerate(lines):
         if not line.startswith((' ', '\t')) and key_re.match(line):
@@ -3286,7 +3289,7 @@ def _rewrite_people_key(text: str, fm, kept: list, key: str = 'people') -> str |
     nl = '\r\n' if '\r\n' in fm_text else '\n'
     lines = fm_text.split('\n')
     start = next((k for k, line in enumerate(lines)
-                  if re.match(rf'{re.escape(key)}\s*:', line)), None)
+                  if re.match(fm_key_pattern(key), line)), None)
     if start is None:
         return None
     end = start + 1
@@ -4174,7 +4177,7 @@ def _packet_payload(
                     'will point at the problem), then rebuild the packet.'
                 )
             redacted_profile_text, hidden_name_count, guess_count = profile_redaction
-            redacted_profile_text = _strip_external_reviewed(redacted_profile_text)
+            redacted_profile_text = _strip_external_notes(redacted_profile_text)
             # #75/#76/#125: the purpose block, the `## Sources` region and
             # never-written sections are scaffolding for the working
             # archive, not content for the family. Cut FIRST, from the
