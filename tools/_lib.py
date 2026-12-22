@@ -429,7 +429,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    render_stub_content       - the stub frontmatter text `fha stubs`/`fha person new` write
 #
 #  Purpose blocks (SPEC §16a, #75) - the visible "what is this file" blockquote
-#    PERSON_PURPOSE_BLOCK, SOURCE_PURPOSE_BLOCK, RESEARCH_PURPOSE_BLOCK,
+#    PERSON_PURPOSE_BLOCK, SOURCE_PURPOSE_BLOCK, PROOF_PURPOSE_BLOCK, RESEARCH_PURPOSE_BLOCK,
 #    VIEW_PURPOSE_BLOCKS - the wording, one per record/view kind (RESEARCH_
 #                                 PURPOSE_BLOCK is folded into the research
 #                                 template/fallback below, not stamped by a
@@ -445,6 +445,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 never actually written (#125) - the site/export publish check
 #    strip_unfilled_person_sections - cut every such section (heading and all) out of a
 #                                 profile body about to be published (`fha wikitree`/`fha packet`)
+#    strip_purpose_block        - cut the notice at the top of a person, source, proof or
+#                                 research record, however it is wrapped, and nothing he
+#                                 typed beside it
 #    render_person_body_scaffold - full body for a BRAND-NEW record (`fha person new`/`fha stubs`)
 #    ensure_person_body_sections - ADDITIVELY backfill a pre-#76 record's missing pieces
 #                                 (`fha person promote`); never touches what is already there
@@ -18811,6 +18814,18 @@ def _split_written_link(m: re.Match) -> tuple[str, str, str | None, bool]:
     return written, fragment, display, escaped
 
 
+def _linked_claim_ids(matches: Iterable[re.Match]) -> list[str]:
+    """The claim IDs that `_WRITE_LINK_RE` matches point at, as written,
+    whichever form the link has (`[[c-…]]`, `[[source_stem#Claims|c-…]]`)."""
+    claims: list[str] = []
+    for m in matches:
+        written, _f, display, _e = _split_written_link(m)
+        tid, _d = link_parts(written, display)
+        if id_type_of(tid) == 'C':
+            claims.append(tid)
+    return claims
+
+
 class LinkWriter:
     """THE link formatter every writing tool shares (SPEC §18 link mode).
 
@@ -18997,6 +19012,24 @@ class LinkWriter:
                     sid = parsed['id_str']
             self._claim_sources[cid] = sid
 
+    def find_claim_links(self, texts: Iterable[str]) -> None:
+        """Look up every claim the links in `texts` name, in one pass over
+        sources/ (no pass at all when they name none).
+
+        A verb about to rewrite the links of many files calls this first.
+        Without it each line with a claim not seen yet starts a pass of its
+        own, and on an archive of thousands of sources one `fha source merge`
+        took many minutes. The answers are the ones the line-by-line lookups
+        would give, so call it at the moment the rewriting starts: a claim
+        looked up here is not looked up again if its source is written later."""
+        if not self.obsidian or self._claims_complete:
+            return
+        cids: set[str] = set()
+        for text in texts:
+            if '[[' in text:
+                cids.update(_linked_claim_ids(_WRITE_LINK_RE.finditer(text)))
+        self.find_claims(cids)
+
     def person_name(self, pid: str) -> str | None:
         """The usable `name:` of a person record, read from its file."""
         pid = normalize_id(str(pid))
@@ -19138,12 +19171,7 @@ class LinkWriter:
         matches = list(_WRITE_LINK_RE.finditer(text))
         if not matches:
             return text, 0, []
-        claims = []
-        for m in matches:
-            written, _f, display, _e = _split_written_link(m)
-            tid, _d = link_parts(written, display)
-            if id_type_of(tid) == 'C':
-                claims.append(tid)
+        claims = _linked_claim_ids(matches)
         if claims:
             self.find_claims(claims)
         if table is None:
@@ -20029,7 +20057,7 @@ def plan_rename_links(archive_root: str | Path, links: LinkWriter | None, *,
     paths = link_record_files(archive_root)
     seen = set(paths)
     paths += [p for p in pending if p not in seen]
-    edits: list[RenameLinkEdit] = []
+    texts: list[tuple[Path, str]] = []
     for path in paths:
         if path in skip:
             continue
@@ -20040,8 +20068,13 @@ def plan_rename_links(archive_root: str | Path, links: LinkWriter | None, *,
                 text = read_text_exact(path)
             except (OSError, UnicodeDecodeError):
                 continue
-        if '[[' not in text:
-            continue
+        if '[[' in text:
+            texts.append((path, text))
+    # Every file is read before any is rewritten, so the claims they all link
+    # are found in one pass over sources/, not one pass per file.
+    links.find_claim_links(text for _path, text in texts)
+    edits: list[RenameLinkEdit] = []
+    for path, text in texts:
         new, count, _worded = rewrite_record_links_to_stems(text, links)
         if count:
             edits.append(RenameLinkEdit(path, text, new, count))
@@ -26711,6 +26744,15 @@ def record_claims_by_id(path: Path) -> dict[str, dict]:
     return out
 
 
+# Up to this many ids, looking for each one in a file is quicker than reading
+# off every claim id the file names (the two cost the same at about 40).
+_CLAIM_SCAN_MANY = 40
+_CLAIM_ID_BYTES_RE = re.compile(rb'c-[0-9a-hjkmnp-tv-z]{10}')
+# The lookahead finds an id that starts inside another run of id characters,
+# as a plain substring search would.
+_CLAIM_ID_IN_BYTES_RE = re.compile(rb'(?=(c-[0-9a-hjkmnp-tv-z]{10}))')
+
+
 def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tuple[Path, dict]]:
     """One pass over `sources/` finding every claim id in `targets`.
 
@@ -26726,12 +26768,20 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     to hand-editing `status:` lines, skipping this tool's safety checks. A
     claim can only live in a file whose text names its id, so each file's raw
     bytes are checked first and only the files that mention a wanted id are
-    parsed - a plain byte scan of that archive takes ~0.4 s. The parse-and-
+    parsed: a plain byte scan of that archive takes ~0.4 s. The parse-and-
     match below still decides, so an id that merely appears in some Notes
     paragraph costs one extra parse, never a wrong answer. Ids are ASCII; an id
     that is not skips the byte check and is looked for in every parsed file.
+
+    A long list (every claim an archive's prose cites, when a merge re-points
+    links) is checked the other way round: the ids a file names are read off
+    once and compared with the list, because looking for thousands of ids one
+    by one in thousands of files would itself take minutes. Both ways pick
+    the same files.
     """
     remaining = {t for t in targets if t}
+    many = len(remaining) > _CLAIM_SCAN_MANY and all(
+        t.isascii() and _CLAIM_ID_BYTES_RE.fullmatch(t.encode('ascii')) for t in remaining)
     found: dict[str, tuple[Path, dict]] = {}
     sources_dir = archive_root / 'sources'
     if not remaining or not sources_dir.is_dir():
@@ -26741,7 +26791,11 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
             blob = path.read_bytes().lower()
         except OSError:
             continue
-        wanted = [t for t in remaining if not t.isascii() or t.encode('ascii') in blob]
+        if many:
+            named = {t.decode('ascii') for t in _CLAIM_ID_IN_BYTES_RE.findall(blob)}
+            wanted = list(remaining & named)
+        else:
+            wanted = [t for t in remaining if not t.isascii() or t.encode('ascii') in blob]
         if not wanted:
             continue
         claims = record_claims_by_id(path)          # one parse, however many ids
@@ -28740,6 +28794,16 @@ SOURCE_PURPOSE_BLOCK = (
     "below is yours to correct and add to."
 )
 
+# The first thing he reads in a new proof. The ordinary source block says
+# `fha process` made the file for one piece of evidence, which is not true
+# here.
+PROOF_PURPOSE_BLOCK = (
+    "> **This proof argument - yours to write.** Your reasoning, in your own "
+    "words, on one question the records do not answer by themselves. "
+    "`fha source new` started this file; everything below is yours to write "
+    "and correct."
+)
+
 # #75's stated scope names the `_research` companion explicitly alongside
 # person/source records - it is optional (#76: no longer auto-created), but
 # when one does exist it is scaffolding for the working archive exactly like
@@ -29084,6 +29148,55 @@ def strip_unfilled_person_sections(body: str) -> str:
 # (which would false-NEGATIVE on a block a human lightly reworded, and insert
 # a confusing duplicate).
 _PERSON_PURPOSE_SIGNATURE = "This person's record"
+
+
+# The notices as records carry them: today's words, and for a person the
+# first form (#76) and the short one SPEC §16's example shows; a source also
+# has the one its template opens with. Records also have them wrapped by hand
+# or by an editor, so they are matched on their words.
+_PURPOSE_TEXTS = (
+    PERSON_PURPOSE_BLOCK.removeprefix('> '),
+    "**This person's record - yours to write.** The main page for this person: "
+    "summary, biography, relationships. The `## Sources` list below is generated - "
+    "regenerate it with `fha views sources-index`, never edit it by hand. Everything "
+    "else here is yours; working notes go in `## Research Notes` below, or in a "
+    "separate `_research` file if this person's research grows large enough to want "
+    "one of its own.",
+    "**This person's record - yours to write.** The main page for this person: "
+    "summary, biography, relationships. The summary lines under this note and the "
+    "`## Sources` list are generated; everything else here is yours.",
+    SOURCE_PURPOSE_BLOCK.removeprefix('> '),
+    "**This source's record - yours to write.** The citation and claims for one piece "
+    "of evidence. Everything below is yours to correct and add to.",
+    PROOF_PURPOSE_BLOCK.removeprefix('> '),
+    RESEARCH_PURPOSE_BLOCK.removeprefix('> '),
+)
+_PURPOSE_END = r'[ \t]*(?:(?P<end>\r?\n|\Z)(?P<gap>[ \t]*\r?\n)?)?'
+_PURPOSE_RE = re.compile(
+    r'^>[ \t]*(?:' + '|'.join(
+        r'(?:[ \t]+|[ \t]*\r?\n>[ \t]*)'.join(re.escape(w) for w in text.split())
+        for text in _PURPOSE_TEXTS)
+    + ')' + _PURPOSE_END, re.M)
+_PURPOSE_OPENING_RE = re.compile(
+    r"^>[ \t]*\*\*This (?:person's record|source's record|person's research workspace|"
+    r"proof argument) - yours to write\.\*\*" + _PURPOSE_END, re.M)
+
+
+def strip_purpose_block(body: str) -> str:
+    """`body` without the notice tools write at the top of a person, source,
+    proof or research record, for a copy that leaves the archive.
+
+    Only the notice's own words go: a quotation typed on the next `>` line is
+    his, and stays with its citation. A notice someone reworded loses its
+    opening words and keeps the rest."""
+    def _cut(m: re.Match) -> str:
+        if m['end'] is None:
+            return '> '     # his words follow on the same line
+        # One blank line is left where there was one on each side.
+        above = m.string[:m.start()].split('\n')[-2:-1]
+        return '' if not above or not above[0].strip() else m['gap'] or ''
+
+    return _PURPOSE_OPENING_RE.sub(_cut, _PURPOSE_RE.sub(_cut, body))
 
 
 def render_person_body_scaffold(name: str) -> str:

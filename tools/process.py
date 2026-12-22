@@ -3729,6 +3729,8 @@ def process_bundle(
     source_date: str | None,
     dry_run: bool,
     source_type: str | None = None,
+    title: str | None = None,
+    slug: str | None = None,
     backup: OriginalBackup | None = None,
     photo_dest_dir: Path | None = None,
     offer_dest: bool = True,
@@ -3758,6 +3760,10 @@ def process_bundle(
     which outranks the all-photos inference, and it decides each asset's root
     as well as the record's type - so a bundle of census page scans is filed
     as records whatever their suffix (#59).
+
+    `title` and `slug` are `--title` and `--slug`: what he types for this
+    folder outranks the title a web capture left in the notes. They name a
+    new source only, so with `attach_to:` they are not used, and it says so.
 
     Transactional: every move/rename/keyword-embed registers an undo and the
     record write is last; any failure unwinds everything so a failed dissolution
@@ -3807,9 +3813,17 @@ def process_bundle(
                                    source_type=source_type, source_date=source_date,
                                    fha_config=fha_config, assets=assets)
 
-    final_title = str(sidecar_meta['title']) if sidecar_meta.get('title') \
-        else _slugify(folder.name).replace('-', ' ')
-    final_slug = _derive_slug(None, final_title, folder)
+    if attach is not None and (title or slug):
+        # That source keeps its own title; the files and the note added to it
+        # go by the capture's, so he can tell which capture they came from.
+        print(f'--title and --slug name a new source, so they were not used: these files join '
+              f'{fmt_id_display(attach["sid"])}, which keeps its title. To change that, run '
+              f'`fha source set-title {fmt_id_display(attach["sid"])} "New title"`.')
+        title = slug = None
+    final_title = title or (
+        str(sidecar_meta['title']) if sidecar_meta.get('title')
+        else _slugify(folder.name).replace('-', ' '))
+    final_slug = _derive_slug(slug, final_title, folder)
 
     photos_root = resolve_path(_PHOTO_DIR, fha_config, archive_root)
     documents_root = resolve_path('documents', fha_config, archive_root)
@@ -7344,6 +7358,9 @@ def _run_process(args: argparse.Namespace) -> int:
     # existing tests call it directly and expect a bare int back).
     source_id_override = getattr(args, 'source_id', None)
     mint_report: dict = {}
+    # A title or slug of spaces is no title.
+    args.title = (getattr(args, 'title', None) or '').strip() or None
+    args.slug = (getattr(args, 'slug', None) or '').strip() or None
     source_date = getattr(args, 'source_date', None)
     normalized_source_date = normalize_date(source_date) if source_date else None
     if source_date and normalized_source_date is None:
@@ -7444,8 +7461,8 @@ def _run_process(args: argparse.Namespace) -> int:
                 return process_bundle(
                     archive_root, fha_config, file_path,
                     source_date=source_date, dry_run=dry_run,
-                    source_type=source_type, photo_dest_dir=photo_dest_dir,
-                    offer_dest=offer_dest,
+                    source_type=source_type, title=args.title, slug=args.slug,
+                    photo_dest_dir=photo_dest_dir, offer_dest=offer_dest,
                 )
             refusal = _triage_folder_refusal(
                 archive_root, fha_config, file_path, dest=dest, source_type=source_type)
