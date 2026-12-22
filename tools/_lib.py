@@ -13913,6 +13913,11 @@ class FileScanCache:
             self._new[rel] = [st.st_mtime_ns, st.st_size, answer]
             self._stored = True
 
+    def keep_unseen(self) -> None:
+        """Before `save`: also keep the entries of files this scan did not
+        look at, for a scan of only part of the tree the cache covers."""
+        self._new = {**self._old, **self._new}
+
     def save(self) -> None:
         """Write the cache when this scan changed it: only the files this
         scan saw, so a deleted file's entry goes with it."""
@@ -14049,11 +14054,17 @@ def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
                 text = fh.read()
         except OSError:
             continue
-        here = {m.group(0).lower() for m in ID_RE.finditer(text)}
-        found |= here
-        cache.put(rel, st, ' '.join(sorted(here)))
+        here = _ids_in_text(text)
+        found.update(here.split())
+        cache.put(rel, st, here)
     cache.save()
     return found
+
+
+def _ids_in_text(text: str) -> str:
+    """Every ID token in one file's text, as `.cache/id_scan.json` keeps it:
+    lowercase, sorted, separated by spaces."""
+    return ' '.join(sorted({m.group(0).lower() for m in ID_RE.finditer(text)}))
 
 
 # ── Set-aside records (SPEC §9 "Setting aside", TOOLING §3g) ─────────────────
@@ -26349,17 +26360,44 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     match below still decides, so an id that merely appears in some Notes
     paragraph costs one extra parse, never a wrong answer. Ids are ASCII; an id
     that is not skips the byte check and is looked for in every parsed file.
+
+    Opening every file still kept a reviewer waiting over a minute for each
+    accepted claim when the disk was busy (7,500 sources). The IDs each file
+    holds are already kept for minting (`scan_ids_in_tree`,
+    `.cache/id_scan.json`), so a file unchanged since then that does not name a
+    wanted id is passed over unopened; a changed or unknown file, and every
+    file when an id is not a standard one, is read as before. What this scan
+    learns is saved once it is more than a few files: reading a few again
+    costs less than writing the whole cache after every claim.
     """
     remaining = {t for t in targets if t}
     found: dict[str, tuple[Path, dict]] = {}
     sources_dir = archive_root / 'sources'
     if not remaining or not sources_dir.is_dir():
         return found
-    for path in _claim_scan_paths(sources_dir):
+    known = (FileScanCache(archive_root, 'id_scan.json')
+             if all(ID_RE.fullmatch(t) for t in remaining) else None)
+    learned = 0
+    # The files `_claim_scan_paths` lists, in its order, each with the size
+    # and time its folder listing gave.
+    listed = sorted(
+        ((Path(entry.path), rel, entry) for rel, entry in _scan_entries(
+            os.fspath(sources_dir), lambda name: os.path.normcase(name).endswith('.md'))),
+        key=lambda item: item[0])
+    for path, rel, entry in listed:
+        st = _entry_stat(entry) if known is not None else None
+        if st is not None:
+            hit, ids = known.get(f'sources/{rel}', st)
+            if hit and isinstance(ids, str) and remaining.isdisjoint(ids.split()):
+                continue
         try:
-            blob = path.read_bytes().lower()
+            raw = path.read_bytes()
         except OSError:
             continue
+        if st is not None and not hit:
+            known.put(f'sources/{rel}', st, _ids_in_text(raw.decode('utf-8', 'ignore')))
+            learned += 1
+        blob = raw.lower()
         wanted = [t for t in remaining if not t.isascii() or t.encode('ascii') in blob]
         if not wanted:
             continue
@@ -26370,7 +26408,15 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
                 remaining.discard(target)
         if not remaining:
             break
+    if learned > _CLAIM_SCAN_SAVE_AFTER:
+        known.keep_unseen()
+        known.save()
     return found
+
+
+# How many files `locate_claim_records` reads anew before it saves what it
+# learned to `.cache/id_scan.json`.
+_CLAIM_SCAN_SAVE_AFTER = 20
 
 
 def _claim_scan_paths(sources_dir: Path) -> list[Path]:
