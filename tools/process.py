@@ -3762,7 +3762,8 @@ def process_bundle(
     as records whatever their suffix (#59).
 
     `title` and `slug` are `--title` and `--slug`: what he types for this
-    folder outranks the title a web capture left in the notes.
+    folder outranks the title a web capture left in the notes. They name a
+    new source only, so with `attach_to:` they are not used, and it says so.
 
     Transactional: every move/rename/keyword-embed registers an undo and the
     record write is last; any failure unwinds everything so a failed dissolution
@@ -3812,6 +3813,13 @@ def process_bundle(
                                    source_type=source_type, source_date=source_date,
                                    fha_config=fha_config, assets=assets)
 
+    if attach is not None and (title or slug):
+        # That source keeps its own title; the files and the note added to it
+        # go by the capture's, so he can tell which capture they came from.
+        print(f'--title and --slug name a new source, so they were not used: these files join '
+              f'{fmt_id_display(attach["sid"])}, which keeps its title. To change that, run '
+              f'`fha source set-title {fmt_id_display(attach["sid"])} "New title"`.')
+        title = slug = None
     final_title = title or (
         str(sidecar_meta['title']) if sidecar_meta.get('title')
         else _slugify(folder.name).replace('-', ' '))
@@ -7350,6 +7358,9 @@ def _run_process(args: argparse.Namespace) -> int:
     # existing tests call it directly and expect a bare int back).
     source_id_override = getattr(args, 'source_id', None)
     mint_report: dict = {}
+    # A title or slug of spaces is no title.
+    args.title = (getattr(args, 'title', None) or '').strip() or None
+    args.slug = (getattr(args, 'slug', None) or '').strip() or None
     source_date = getattr(args, 'source_date', None)
     normalized_source_date = normalize_date(source_date) if source_date else None
     if source_date and normalized_source_date is None:
