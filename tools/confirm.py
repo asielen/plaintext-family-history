@@ -244,7 +244,7 @@ from _lib import (
     PERSON_SOURCES_PLACEHOLDER,
     SUMMARY_REGION,
     strip_generated_region,
-    strip_person_purpose_block,
+    strip_purpose_block,
     strip_unfilled_person_sections,
     person_restricted_names,
     PERSON_OTHER_NAME_FIELDS,
@@ -4700,7 +4700,7 @@ def _merge_body_parts(body: str) -> tuple[str, str, list[tuple[str, str]]]:
     placeholders."""
     body = strip_generated_region(body.replace('\r\n', '\n'), SUMMARY_REGION)
     body = strip_unfilled_person_sections(
-        strip_person_purpose_block(strip_generated_region(body, _SOURCES_REGION)))
+        strip_purpose_block(strip_generated_region(body, _SOURCES_REGION)))
     parts = re.split(r'^## +(.+?) *$', body, flags=re.M)
     placeholders = {'*(none yet)*', '(none yet)', PERSON_SOURCES_PLACEHOLDER}
 

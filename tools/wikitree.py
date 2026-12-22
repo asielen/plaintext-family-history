@@ -146,7 +146,7 @@ from _lib import (
     read_record,
     read_restriction_marker,
     resolve_root_arg,
-    strip_person_purpose_block,
+    strip_purpose_block,
     strip_unfilled_person_sections,
     strip_generated_region,  # cut the profile's generated summary region (SPEC §16)
     SUMMARY_REGION,
@@ -961,7 +961,7 @@ def _strip_archive_only_lines(body: str) -> tuple[str, list[str]]:
     `![[portrait.jpg]]` of a picture WikiTree does not have. The Sources list
     itself stays: each entry keeps its title and its citation.
     """
-    body = strip_person_purpose_block(body.replace('\r\n', '\n'))
+    body = strip_purpose_block(body.replace('\r\n', '\n'))
     body = _SOURCES_LIST_RE.sub(
         lambda m: _RECORD_PATH_TAIL_RE.sub('', _SOURCES_LIST_NOTE_RE.sub('', m.group(0))), body)
     return _strip_embeds(body)
@@ -1643,10 +1643,13 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
         used_sources: list[str] = []
         person_cache: dict = {}
         body_lines: list[str] = []
+        todo_lines: list[str] = []
         for raw in body.splitlines():
             if _PLACEHOLDER_RE.match(raw):
                 continue
             if _TODO_MARKER_RE.search(raw):
+                line = _BARE_LINE_RE.sub('', raw, count=1).strip()
+                todo_lines.append(line if len(line) <= 100 else line[:97].rstrip() + '...')
                 continue
             if raw.lstrip().startswith('#'):
                 converted = _convert_heading(raw)
@@ -1744,6 +1747,10 @@ def _wikitree_payload(archive_root: Path, pid: str) -> dict:
             messages.append(
                 'Left out, because WikiTree cannot show what is kept in your archive: '
                 + ', '.join(left_out) + '. Add a picture on WikiTree itself if you want it there.')
+        if todo_lines:
+            messages.append(
+                'Left out, because you marked them (TODO: ...) as not finished: '
+                + ' | '.join(todo_lines) + '. Settle the note and take the mark off to publish them.')
         if not used_sources:
             messages.append('Note: the profile body cites no sources - references block is empty.')
         return {'status': 'ok', 'text': text, 'messages': messages}

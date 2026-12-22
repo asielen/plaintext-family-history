@@ -261,18 +261,28 @@ class WikitreeRenderTests(unittest.TestCase):
                 self.assertIn('> "A kind man," the paper said <ref name="s-0000000002"/>.', text)
 
     def test_the_notice_goes_in_every_form_and_his_words_beside_it_stay(self) -> None:
-        from _lib import _PERSON_PURPOSE_TEXTS, strip_person_purpose_block
-        for text in _PERSON_PURPOSE_TEXTS:
-            wrapped = '> ' + textwrap.fill(text, 78).replace('\n', '\n> ')
+        from _lib import _PURPOSE_TEXTS, strip_purpose_block
+        for text in _PURPOSE_TEXTS:
+            wrapped = '> ' + textwrap.fill(text, 78, break_on_hyphens=False).replace('\n', '\n> ')
             for notice in ('> ' + text, wrapped):
                 with self.subTest(notice=notice[:120]):
                     self.assertEqual(
                         '# T\n\n> He was kind.\n\nx',
-                        strip_person_purpose_block(f'# T\n\n{notice}\n> He was kind.\n\nx'))
+                        strip_purpose_block(f'# T\n\n{notice}\n> He was kind.\n\nx'))
         self.assertEqual(
             '> Ask Rose first.\n',
-            strip_person_purpose_block(
+            strip_purpose_block(
                 "> **This person's record - yours to write.** Ask Rose first.\n"))
+
+    def test_a_line_marked_todo_stays_home_and_is_named(self) -> None:
+        text, said = self._export_with(
+            'John was born in 1875.\n- He kept bees. (TODO: import source)\n\n'
+            '<!-- private -->\nA secret. (TODO: ask Rose)\n<!-- /private -->')
+        self.assertIn('John was born in 1875.', text)
+        self.assertNotIn('bees', text)
+        self.assertIn('Left out', said)
+        self.assertIn('He kept bees. (TODO: import source)', said)
+        self.assertNotIn('secret', said)
 
     def test_only_the_tools_own_placeholder_is_left_out(self):
         text, _ = self._export_with(
