@@ -715,7 +715,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 33. A person with no photo gets a drawn picture, chosen from the ID
 
-**The rule.** A person page with no portrait shows one of five ready-drawn pictures that ship with the tools, in the version for the recorded sex (M or F) or the version for a sex not recorded. The design is the SHA-1 of the person's ID modulo five. A shared build gives a person it withholds the version for a sex not recorded. The picture is linked as an image file with empty alt text, and only the pictures the pages use are copied into the site. The tree squares and the calendar keep their monograms and plain names.
+**The rule.** A person page with no portrait shows one of eight ready-drawn pictures that ship with the tools, in the version for the recorded sex (M or F) or the version for a sex not recorded. The SHA-1 of the person's ID modulo five picks one of the first five designs. Each design added since then takes one person in N, where N is the number of designs with it counted: the SHA-1 of its name and the ID, modulo N, is zero. So every design has an equal share, and adding one moves only the people who get it. A shared build gives a person it withholds the version for a sex not recorded. The picture is linked as an image file with empty alt text, and only the pictures the pages use are copied into the site. The tree squares and the calendar keep their monograms and plain names.
 
 **Why.** For most ancestors there is no photo, and a page of blank boxes reads as missing people. A picture worked out from the ID looks random across a family and stays the same for one person on every build and machine, with nothing to store. A picture tells no more than the page does. An image file keeps each drawing's internal ids (its clip paths and patterns) out of the page, where they could clash with other ids.
 
@@ -723,6 +723,8 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 - **A picture drawn per person** (a birth-month mark, family colours). That is new drawing work and its own decision.
 - **Choosing by name, or by position in the tree.** A name changes with a correction and a position with a new relative, and the picture would change with them.
+- **The ID modulo the number of designs.** Going from five designs to eight would change the picture of about seven people in eight, most of them from one old picture to another. The rule above changes three in eight, and each of those gets a new design.
+- **New designs only for people added later.** Nobody already in the archive would ever show one, and the tools would have to record who was there before.
 - **Inlining the SVG.** The same drawing twice on one page repeats its ids, and an id that clashes sends a clip path or pattern to the wrong element.
 - **The pictures in the 38px tree square.** They do not read at that size.
 

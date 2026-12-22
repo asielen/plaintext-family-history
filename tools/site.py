@@ -928,26 +928,42 @@ def _hero_phone_size(original: tuple[int, int]) -> tuple[int, int] | None:
         return None
     return max(1, round(w * scale)), max(1, round(h * scale))
 
-# A person with no photo gets one of five ready-drawn pictures on their page,
+# A person with no photo gets one of eight ready-drawn pictures on their page,
 # in the version for a man, a woman, or a person whose sex is not recorded
-# (design/placeholders/{design}-{version}.svg). The order is fixed: the
-# pictures were drawn and picked against it, so reordering it would give every
-# person in every archive a different picture.
+# (design/placeholders/{design}-{version}.svg). Both lists only ever grow, at the
+# end of the second: reordering either, or moving a name between them, would give
+# people in every archive a different picture.
 _PLACEHOLDER_DESIGNS = ('map', 'astrolabe', 'silhouette', 'theatre', 'hoop')
+# Designs added later. Each takes an even share of people from those before it
+# and moves nobody else, so a relative who knows Ida by her hoop keeps finding it
+# unless she is one of the few who got the new picture.
+_PLACEHOLDER_ADDED = ('screen', 'window', 'card')
 
 
 def placeholder_picture(person_id: str, sex: str | None) -> str:
     """Which picture a person with no photo gets: a file stem such as
     'hoop-female'. The design comes from the SHA-1 of the person's ID, so
     across a family it looks random while one person gets the same picture on
-    every build and every machine. `sex` is the record's `sex:` (SPEC §9,
+    every build and every machine. The ID picks one of the first five designs;
+    then each design added since, in order, takes one person in N, where N is
+    the number of designs with it counted. That leaves every design with an
+    equal share, and a person either keeps the picture they had or gets a new
+    design, never another of the old ones. `sex` is the record's `sex:` (SPEC §9,
     M | F | intersex | unknown): M and F pick the man's and woman's versions,
     and anything else, or nothing, the unfinished one drawn for a sex not
     recorded. The ID is lowercased first, since IDs match without regard to
     case (SPEC §10)."""
     key = {'M': 'male', 'F': 'female'}.get(str(sex or '').strip().upper(), 'unknown')
-    n = int(hashlib.sha1(person_id.strip().lower().encode('utf-8')).hexdigest(), 16)
-    return f'{_PLACEHOLDER_DESIGNS[n % len(_PLACEHOLDER_DESIGNS)]}-{key}'
+    pid = person_id.strip().lower()
+
+    def draw(text: str) -> int:
+        return int(hashlib.sha1(text.encode('utf-8')).hexdigest(), 16)
+
+    design = _PLACEHOLDER_DESIGNS[draw(pid) % len(_PLACEHOLDER_DESIGNS)]
+    for count, added in enumerate(_PLACEHOLDER_ADDED, start=len(_PLACEHOLDER_DESIGNS) + 1):
+        if draw(f'{added}:{pid}') % count == 0:
+            design = added
+    return f'{design}-{key}'
 
 
 # The drawn pictures a story with no photo of its own shows on its card
