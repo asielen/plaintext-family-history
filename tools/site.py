@@ -5330,8 +5330,9 @@ class _DerivativeCache:
     `prune` runs once at the end of a standalone build and removes entries
     whose original is gone or has changed, that were made under another
     recipe or Pillow version (a recipe 2 copy stays until a current one
-    replaces it), or whose key a `roots:` change has replaced (an
-    alias renamed or removed, a nested or same-folder alias added) - entries
+    replaces it and no preview on disk draws it), or whose key a `roots:`
+    change has replaced (an alias renamed or removed, a nested or
+    same-folder alias added) - entries
     no future build could reuse. An entry whose original's whole folder is
     missing is kept: that is an unplugged photo drive far more often than a
     deleted folder, and pruning it would make the next build with the drive
@@ -5339,6 +5340,7 @@ class _DerivativeCache:
 
     def __init__(self, archive_root: Path, fha_config: dict) -> None:
         self.dir = archive_root / _DERIVATIVE_CACHE_DIR
+        self.journals = archive_root / site_journal.JOURNAL_DIR
         self.damaged: set[str] = set()         # keys whose entry could not be read back
         self.write_error: str | None = None    # first failure to save; saving stops
         self.prune_error: str | None = None    # could not list the folder to prune
@@ -5655,12 +5657,13 @@ class _DerivativeCache:
         except OSError as e:
             self.prune_error = e.strerror or str(e)
             return
+        previews = site_journal.preview_copies(self.journals)
         keep: set[str] = set()
         for name in names:
             key, ext = os.path.splitext(name)
             if not _CACHE_KEY_RE.fullmatch(key):
                 continue
-            if ext == '.json' and self._still_reusable(self.dir / name):
+            if ext == '.json' and self._still_reusable(self.dir / name, previews):
                 keep.add(key)
             elif ext == '.failed' and self._failure_still_relevant(self.dir / name):
                 keep.add(key)
@@ -5678,7 +5681,7 @@ class _DerivativeCache:
             except OSError:
                 pass   # removed already, or locked: try again next build
 
-    def _still_reusable(self, note_path: Path) -> bool:
+    def _still_reusable(self, note_path: Path, previews: set[str] | None) -> bool:
         """Could a future build still hit this entry? A malformed note never
         can (`_read_note`), so it is discarded with its picture - and so is a
         note from before #240: the build that just ran carried over every one
@@ -5689,7 +5692,10 @@ class _DerivativeCache:
         A recipe 2 copy is kept on the same terms until a current copy has
         taken its place, so the first build after an update loses nothing it
         could not replace: a photo drive that is unplugged, or a picture only
-        the owner's preview shows.
+        the owner's preview shows. A replaced one stays while a preview
+        already on disk draws it (`previews`, the keys its build record
+        names; None when a preview cannot say), so building the shared site
+        never breaks the pictures in the preview he has open.
         (`is_file`/`is_dir` raise on some errors on Python 3.10/3.11, so each
         probe is guarded.)"""
         try:
@@ -5705,8 +5711,9 @@ class _DerivativeCache:
             return False
         if fields['recipe'] == _DERIVATIVE_RECIPE_WITH_COMMENTS:
             current = {**fields, 'recipe': _DERIVATIVE_RECIPE_VERSION}
-            if self.has(self.entry_key(current), current):
-                return False                     # replaced (`fetch_legacy`, or made again)
+            if (previews is not None and note_path.stem not in previews
+                    and self.has(self.entry_key(current), current)):
+                return False                     # replaced, and no preview draws it
         elif fields['recipe'] != _DERIVATIVE_RECIPE_VERSION:
             return False
         try:
@@ -39449,6 +39456,7 @@ def _site_payload(
                 'photos': made.photos_sig, 'photos_digest': made.photos_digest,
                 'decisions': decisions, 'reach': site_changes.record_reach(made),
                 'ancestry': made.ancestry_by_source, 'staged': staged,
+                'out': os.path.abspath(out_dir),
             }, carried)
 
         if resume:
