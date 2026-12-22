@@ -2390,9 +2390,18 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
    tokens, so custom.css can retint them. */
 .swarm { margin-top: var(--space-6); }
 .swarm-lede { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
-.swarm-chart { position: relative; max-width: 56rem; margin: var(--space-4) auto 0; }
-/* The words, key and size note first, then the chart across the whole
-   column, so its names are drawn large enough to read (fha-swarm.js drops
+.swarm-chart { position: relative; flex: 999 1 26rem; min-width: 0; max-width: 56rem; margin: 0 auto; }
+/* The ten who share most by name, a narrow column left of the bubbles; with
+   no room for both (a phone) the names come first and the bubbles under
+   them, across the column. */
+.swarm-show { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-4) var(--space-6); margin-top: var(--space-4); }
+.swarm-top { flex: 1 1 17rem; min-width: 0; }
+.swarm-top-head { margin: 0 0 var(--space-1); font-weight: 700; font-size: var(--text-sm); }
+.swarm-top ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.swarm-top li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-3); align-items: baseline;
+                margin: 0; padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
+.swarm-top-line { display: block; color: var(--muted); font-size: var(--text-sm); }
+/* The words, key and size note first, then the names and the chart, so its names are drawn large enough to read (fha-swarm.js drops
    any name that would come out under 12px; the tip and the list carry
    them all). */
 .swarm-lede-plain { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }

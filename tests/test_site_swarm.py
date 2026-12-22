@@ -431,10 +431,47 @@ class SwarmPageTests(_SwarmBase):
         for part in ('class="swarm-lede"', 'class="swarm-key"', 'class="note swarm-size"'):
             self.assertLess(side, body.index(part))
             self.assertLess(body.index(part), body.index('class="swarm-chart"'))
+        # Then the names of those who share most, then the bubbles.
+        self.assertLess(body.index('class="note swarm-size"'), body.index('class="swarm-top"'))
+        self.assertLess(body.index('class="swarm-top"'), body.index('class="swarm-chart"'))
         css = (Path(__file__).resolve().parent.parent / 'design' / 'styles.css').read_text(encoding='utf-8')
         # The chart is never squeezed beside the words (audit S6): at 1440
         # it drew 408px wide and its names came out 5 to 7px tall.
         self.assertNotIn('grid-template-areas: "chart side"', css)
+
+    def _top(self):
+        page = self._read(f'persons/{T}.html')
+        part = page[page.index('<div class="swarm-top">'):page.index('<div class="swarm-chart"')]
+        rows = re.findall(r'<li>(.*?)</li>', part, re.S)
+        return part, [' '.join(re.sub(r'<[^>]+>', ' ', r).split()) for r in rows]
+
+    def test_the_ten_who_share_most_are_named_with_their_counts(self):
+        # On a phone a bubble has no name on it, and a tap opened the page of
+        # someone the reader could not identify.
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        ids = [f'p-{chr(98 + i) * 10}' for i in range(12)]
+        for i, pid in enumerate(ids):
+            self._seed_person(pid, f'Neighbour {i:02}', surname='Layng')
+        for n in range(12):
+            self._seed_source(f's-{n:010}', f'Record {n}', people=(T, *ids[n:]))
+        self._run(linked=False)
+        part, rows = self._top()
+        self.assertIn('The 10 who share most', part)
+        self.assertEqual(rows, [f'Neighbour {i:02} {i + 1} shared sources' for i in range(11, 1, -1)])
+        self.assertEqual(part.count('<a href='), 10)
+        # Script off: everyone is in the whole list, so the ten are not repeated.
+        page = self._read(f'persons/{T}.html')
+        self.assertRegex(page, r'<noscript><style>[^<]*\.swarm-top \{ display: none; \}')
+
+    def test_a_few_people_are_all_in_the_list(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._spouses(T, W)
+        self._seed_source('s-1111111111', '1880 census', people=(T, W))
+        self._run(linked=False)
+        part, rows = self._top()
+        self.assertNotIn('who share most<', part)
+        self.assertEqual(rows, ['Margaret Cole wife, 1 shared source'])
 
     def test_without_a_family_tree_the_chart_has_a_section_of_its_own(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')

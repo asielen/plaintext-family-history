@@ -857,6 +857,67 @@ class FinalAuditChartsInChromeTests(_Site):
         w.__fhaSwarmSame = same ? (w.__fhaSwarmSame || 0) + 1 : 0;
         return w.__fhaSwarmSame >= 5; })()'''
 
+    def _swarm_tab(self, width, height, phone):
+        cdp = Cdp(CHROME, width, height, shared=True)
+        self.addCleanup(cdp.close)
+        if phone:
+            cdp.phone()
+        cdp.open((self.out / f'persons/{THOMAS}.html').as_uri())
+        cdp.value("document.querySelector('.swarm').scrollIntoView()")
+        cdp.wait_for(f'(function (w, d) {{ return {self.SWARM_AT_REST}; }})(window, document)', 60, 'the bubbles to settle')
+        cdp.value("document.querySelector('.swarm-chart').scrollIntoView({block: 'center', behavior: 'instant'})")
+        cdp.frames(3)
+        return cdp
+
+    BUBBLE = '''(function (n) { var g = [].filter.call(document.querySelectorAll('.swarm-chart .swarm-node[role="link"]'),
+        function (g) { return g.querySelector('circle').getBoundingClientRect().width > 14; })[n].querySelector('circle').getBoundingClientRect();
+        return [g.left + g.width / 2, g.top + g.height / 2]; })'''
+
+    def test_a_first_tap_names_the_bubble_and_a_second_opens_it(self):
+        cdp = self._swarm_tab(390, 844, True)
+
+        def tap(x, y):
+            cdp.send('Input.dispatchTouchEvent', type='touchStart', touchPoints=[{'x': x, 'y': y}])
+            cdp.send('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+            cdp.frames(8)
+        tip = "(function () { var t = document.querySelector('.swarm-tip'); return t.hidden ? '' : t.textContent; })()"
+        tap(*cdp.value(self.BUBBLE + '(0)'))
+        first = cdp.value(tip)
+        self.assertIn('Tap again to open the page', first)
+        self.assertIn(THOMAS, cdp.value('location.href'))
+        # Another bubble is named in turn, and a tap beside them closes it.
+        tap(*cdp.value(self.BUBBLE + '(1)'))
+        second = cdp.value(tip)
+        self.assertIn('Tap again', second)
+        self.assertNotEqual(first, second)
+        x, y = cdp.value("(function () { var r = document.querySelector('.swarm-chart').getBoundingClientRect(); return [r.left + 3, r.top + 3]; })()")
+        tap(x, y)
+        self.assertEqual(cdp.value(tip), '')
+        self.assertIn(THOMAS, cdp.value('location.href'))
+        x, y = cdp.value(self.BUBBLE + '(1)')
+        tap(x, y)
+        tap(x, y)
+        cdp.wait_for(f"location.href.indexOf('{THOMAS}') < 0", 10, "the person's page to open")
+
+    def test_a_mouse_click_on_a_bubble_opens_the_page_at_once(self):
+        cdp = self._swarm_tab(1440, 900, False)
+        x, y = cdp.value(self.BUBBLE + '(0)')
+        cdp.send('Input.dispatchMouseEvent', type='mouseMoved', x=x, y=y)
+        cdp.frames(2)
+        self.assertNotIn('Tap', cdp.value("document.querySelector('.swarm-tip').textContent"))
+        for kind, held in (('mousePressed', 1), ('mouseReleased', 0)):
+            cdp.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=held, clickCount=1)
+        cdp.wait_for(f"location.href.indexOf('{THOMAS}') < 0", 10, "the person's page to open")
+
+    def test_the_names_stand_beside_the_bubbles_and_over_them_on_a_phone(self):
+        where = '''(function () { var a = document.querySelector('.swarm-top').getBoundingClientRect(),
+            b = document.querySelector('.swarm-chart').getBoundingClientRect(); return [a.right <= b.left, a.bottom <= b.top, b.width]; })()'''
+        beside, over, width = self._swarm_tab(1440, 900, False).value(where)
+        self.assertEqual((beside, over), (True, False))
+        self.assertGreater(width, 480)
+        beside, over, width = self._swarm_tab(390, 844, True).value(where)
+        self.assertEqual((beside, over), (False, True))
+
     def test_the_largest_bubbles_carry_names_that_touch_nothing(self):
         # The audit's phone saw nine dots and no names, the whole chart 120px
         # tall, and a lede telling a reader to "click or tap".

@@ -7,7 +7,10 @@
  * groups (immediate family, close family, other family, other
  * connections); hovering or focusing a bubble gives the name, the
  * relationship and the counts, and clicking it (or pressing Enter) opens
- * that person's page. A bubble with no page is faded and does nothing.
+ * that person's page. A finger cannot hover, so its first tap gives the
+ * same words and a second tap on the bubble opens the page. A bubble with
+ * no page is faded and does nothing. The ten who share most are also a
+ * plain list beside the bubbles, which the page itself carries.
  *
  * The data sits in the page itself, in a <script type="application/json"
  * class="swarm-data"> written by fha site: {name, nodes: [{id, n name,
@@ -383,7 +386,7 @@
         .attr('x', s.dx).attr('y', s.dy).style('text-anchor', s.anchor).text(s.text);
     });
 
-    function show(ev, d) {
+    function show(ev, d, tapped) {
       var lines = tipLines(d);
       tip.textContent = '';
       var b = document.createElement('b');
@@ -401,6 +404,12 @@
         i.textContent = lines.nopage;
         tip.appendChild(i);
       }
+      if (tapped && d.u) {
+        tip.appendChild(document.createElement('br'));
+        var again = document.createElement('i');
+        again.textContent = 'Tap again to open the page';
+        tip.appendChild(again);
+      }
       tip.hidden = false;
       var rect = chart.getBoundingClientRect();
       var x = ev.clientX - rect.left, y = ev.clientY - rect.top;
@@ -408,14 +417,29 @@
       tip.style.top = (y + 14) + 'px';
     }
     function open(d) { var href = target(d); if (href) global.location.href = href; }
-    node.on('mousemove', show)
+    // Under a bubble, for a reader with no pointer over it.
+    function showAt(el, d, tapped) {
+      var r = el.getBoundingClientRect();
+      show({ clientX: r.left + r.width / 2, clientY: r.bottom }, d, tapped);
+    }
+    // The bubble a finger has named, and whether the last press was a finger's.
+    var named = null, finger = false;
+    document.addEventListener('pointerdown', function (ev) {
+      finger = ev.pointerType === 'touch';
+      if (named && !(ev.target.closest && ev.target.closest('.swarm-node') === named)) { named = null; tip.hidden = true; }
+    }, true);
+    node.on('mousemove', function (ev, d) { if (!finger) show(ev, d); })
       .on('mouseleave', function () { tip.hidden = true; })
-      .on('focus', function (ev, d) {
-        var r = ev.currentTarget.getBoundingClientRect();
-        show({ clientX: r.left + r.width / 2, clientY: r.bottom }, d);
-      })
+      .on('focus', function (ev, d) { if (!finger) showAt(ev.currentTarget, d); })
       .on('blur', function () { tip.hidden = true; })
-      .on('click', function (ev, d) { open(d); })
+      .on('click', function (ev, d) {
+        if (finger && named !== ev.currentTarget) {
+          named = ev.currentTarget;
+          showAt(named, d, true);
+          return;
+        }
+        open(d);
+      })
       .on('keydown', function (ev, d) {
         if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(d); }
       });
