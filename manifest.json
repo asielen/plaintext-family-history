@@ -69,7 +69,7 @@
     {
       "path": ".agents/skills/mine-transcript/SKILL.md",
       "category": "operating",
-      "sha256": "ec51e6af507c239f90f071abae81e4344142e0551ed0aa22b3565ad151da9e54",
+      "sha256": "299cdc33e7b283e4c3d6f7cef58ee1e4fe6c96a620c761455d89d2796f507bde",
       "spec_version": "2.90",
       "src": ".claude/skills/mine-transcript/SKILL.md"
     },
@@ -97,7 +97,7 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "6d606760d58608e8b86fbe9a7346987af2af2a03768c551d10a14ad0f126c2c9",
+      "sha256": "6664c50dc1df7065ed94fa41d17f396e41b65ee2b85abc30bdc6250100d0e716",
       "spec_version": "2.90",
       "src": ".claude/skills/process-source/SKILL.md"
     },
@@ -284,7 +284,7 @@
     {
       "path": ".claude/skills/mine-transcript/SKILL.md",
       "category": "operating",
-      "sha256": "ec51e6af507c239f90f071abae81e4344142e0551ed0aa22b3565ad151da9e54",
+      "sha256": "299cdc33e7b283e4c3d6f7cef58ee1e4fe6c96a620c761455d89d2796f507bde",
       "spec_version": "2.90"
     },
     {
@@ -308,7 +308,7 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "6d606760d58608e8b86fbe9a7346987af2af2a03768c551d10a14ad0f126c2c9",
+      "sha256": "6664c50dc1df7065ed94fa41d17f396e41b65ee2b85abc30bdc6250100d0e716",
       "spec_version": "2.90"
     },
     {
@@ -2739,7 +2739,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "57ff8eeba879db03412e7657a74ecfba1b5c427fe2e7cc1af35ced481d0b7696",
+      "sha256": "11f40d00f7a48a43ce19708c3034b0b0f55412104000c30a2cc960e61310fc87",
       "spec_version": "2.90"
     },
     {
@@ -2831,7 +2831,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "ceab330b3232a407e1eee7820eeae8a05128f325bc227a4a5603202ee4c5b9c7",
+      "sha256": "03e3981808092a102b28dcfc059d466db8ac3ff64e1be72dc0f7788350ae1379",
       "spec_version": "2.90",
       "src": "TOOLING.md"
     },
