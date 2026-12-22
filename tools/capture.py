@@ -2140,7 +2140,7 @@ class _HeldFiles:
         self._earlier: list[tuple[int, Path]] | None = None
         self._fingerprints: dict[Path, str | None] = {}
         self._entries: list[tuple[str, set[str]]] | None = None
-        self._filed_as: dict[Path, str] = {}
+        self._maybe: dict[Path, tuple[list[str], list[str]]] = {}
         self._library_unsure = True         # until the library is known to hold no photo
         self._documents_unsure = False
         self._spent = 0.0
@@ -2187,26 +2187,41 @@ class _HeldFiles:
         A photo filed with `--dest`, or moved since, may be in a folder the
         catalog has not read. Its source record names it, by the name the
         inbox gave it, so the records' own `files:` lines are looked at for
-        that name. When the filed copy is of a kind whose picture cannot be
-        compared (a TIFF with a keyword added), `before_words` names it.
+        that name. The name counts with its number (`scan-003`, not `scan-001`);
+        only when no record has that name does one without the number do.
+        `before_words` names every file that may be the copy: one of a kind
+        whose picture cannot be compared (a TIFF with a keyword added), and one
+        that is not there now, such as on a drive that is not plugged in.
         """
-        name = _plain_stem(earlier.name)
-        near: list[tuple[int, Path]] = []
+        names = {_plain_stem(held.name) for held_size, held in self._earlier or []
+                 if held == earlier or (held_size == size and _same_bytes(path, held))}
+        loose = names | {_without_number(name) for name in names}
+        exact, near = [], []
         for alias, stems in self._filed_entries():
-            if name not in stems:
-                continue
-            other = resolve_path(alias, self.fha_config, self.archive_root)
-            try:
-                near.append((other.stat().st_size, other))
-            except OSError:
-                continue
-        match = self._match(path, size, near)
-        if match is None and self._fingerprint(path) is None:
-            maybe = [other for held_size, other in near if abs(held_size - size) <= _KEYWORD_ROOM
-                     and other.suffix.lower() == path.suffix.lower()]
-            if maybe:
-                self._filed_as[path] = _shown(maybe[0], self.archive_root, self.fha_config)
-        return match
+            if names & stems:
+                exact.append(alias)
+            elif loose & (stems | {_without_number(stem) for stem in stems}):
+                near.append(alias)
+        for aliases in (exact, near):
+            there: list[tuple[int, Path, str]] = []
+            gone: list[str] = []
+            for alias in aliases:
+                other = resolve_path(alias, self.fha_config, self.archive_root)
+                try:
+                    there.append((other.stat().st_size, other, alias))
+                except OSError:
+                    if (other.suffix.lower() == '.pdf') == (path.suffix.lower() == '.pdf'):
+                        gone.append(alias)
+            match = self._match(path, size, [(held_size, other) for held_size, other, _alias in there], limited=False)
+            if match is not None:
+                self._maybe.pop(path, None)
+                return match
+            unlike = [] if self._fingerprint(path) is not None or path.suffix.lower() == '.pdf' else [
+                alias for held_size, other, alias in there
+                if abs(held_size - size) <= _KEYWORD_ROOM and other.suffix.lower() == path.suffix.lower()]
+            if (unlike or gone) and path not in self._maybe:
+                self._maybe[path] = (unlike, gone)
+        return None
 
     def _filed_entries(self) -> list[tuple[str, set[str]]]:
         """Every file the source records list, with the plain names it goes by."""
@@ -2224,9 +2239,18 @@ class _HeldFiles:
     def before_words(self, path: Path, earlier: Path) -> str:
         """What to say of a file that came in before and is coming in again."""
         said = f'It came in once before (the original is kept at {_rel(earlier, self.archive_root)})'
-        if path in self._filed_as:
-            return (f'{said}, and {self._filed_as[path]} may be its filed copy: the two could not be compared, because '
-                    'filing changes this kind of file. Look at both before you process this one, and if they are the '
+        if path in self._maybe:
+            unlike, gone = self._maybe[path]
+            told = []
+            if unlike:
+                told.append((f'{unlike[0]} may be its filed copy: the two' if len(unlike) == 1 else
+                             f'one of these may be its filed copy: {", ".join(unlike)}. They')
+                            + ' could not be compared, because filing changes this kind of file')
+            if gone:
+                told.append(f'your source records list {", ".join(gone)}, which may be its filed copy but '
+                            + ('is' if len(gone) == 1 else 'are') + ' not there now. If that is on a drive that is '
+                            'not plugged in, plug it in')
+            return (f'{said}, and {". Also, ".join(told)}. Look there before you process this one, and if it is the '
                     'same, delete the new item from the inbox.')
         if path.suffix.lower() != '.pdf' and self._library_unsure:
             return (f'{said}, and a filed copy may be in your photo library, where not every photo could be checked. '
@@ -2275,7 +2299,11 @@ class _HeldFiles:
             self._fingerprints[path] = picture_fingerprint(path)
         return self._fingerprints[path]
 
-    def _match(self, path: Path, size: int, held: list[tuple[int, Path]]) -> Path | None:
+    def _match(self, path: Path, size: int, held: list[tuple[int, Path]],
+               *, limited: bool = True) -> Path | None:
+        """The one of `held` that is the same file, or None. Reading pictures
+        stops after a time, except with `limited` off: the few files a record
+        names are always compared."""
         for held_size, other in held:
             if held_size == size and _same_bytes(path, other):
                 return other
@@ -2289,13 +2317,15 @@ class _HeldFiles:
         near = sorted((abs(held_size - size), other) for held_size, other in held
                       if abs(held_size - size) <= _KEYWORD_ROOM and other.suffix.lower() != '.pdf')
         for _gap, other in near:
-            if other not in self._fingerprints and self._spent > _COMPARE_BUDGET_SECONDS:
-                self._note('Some documents of about the same size were not compared, because that was taking too '
+            if limited and other not in self._fingerprints and self._spent > _COMPARE_BUDGET_SECONDS:
+                self._note('Some files of about the same size were not compared, because that was taking too '
                            'long. An exact copy would still have been found.')
+                self._documents_unsure = True
                 return None
             began = time.monotonic()
             same = self._fingerprint(other) == mine
-            self._spent += time.monotonic() - began
+            if limited:
+                self._spent += time.monotonic() - began
             if same:
                 return other
         return None
@@ -2349,20 +2379,16 @@ class _HeldFiles:
 
 
 def _plain_stem(name: str) -> str:
-    """A file name as filing words it, without its ending, a source code or a
-    number added to a name already taken: `Thomas_Hartley-farm.png` and
-    `thomas-hartley-farm-2.png` are one. Only picks what to compare."""
+    """A file name as filing words it, without its ending or a source code:
+    `Thomas_Hartley-farm.png` and `thomas-hartley-farm.tif` are one. Only
+    picks what to compare."""
     stem = re.sub(r'(?i)_s-[0-9a-z]{10}$', '', Path(name.replace('\\', '/')).stem)
-    return re.sub(r'-\d+$', '', _slugify(_title_from_file_name(Path(stem + '.x'))))
+    return _slugify(_title_from_file_name(Path(stem + '.x')))
 
 
-def _shown(path: Path, archive_root: Path, fha_config: dict) -> str:
-    """A photo as the records write it (`photos/1880s/farm.tif`), else its path."""
-    photos = resolve_path('photos', fha_config, archive_root)
-    try:
-        return 'photos/' + path.resolve().relative_to(photos.resolve()).as_posix()
-    except (ValueError, OSError):
-        return _rel(path, archive_root)
+def _without_number(stem: str) -> str:
+    """A plain name without the number a name already taken is given (`farm-2`)."""
+    return re.sub(r'-\d+$', '', stem)
 
 
 def _not_checked(what: str, folder: Path) -> str:

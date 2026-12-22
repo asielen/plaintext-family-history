@@ -441,6 +441,73 @@ class DuplicateTests(LooseBase):
         self.assertIn('photos/_from-archive/farm.tif may be its filed copy', out)
         self.assertNotIn('no copy was found', out)
 
+    def _numbered_scans(self, ending: str) -> dict[str, bytes]:
+        """File scan-001 to scan-003, each changed by filing, and return what was dropped."""
+        head = b'II*\0' if ending == '.tif' else b'\0\0\0\x18ftypheic'
+        scans = {f'scan-00{n}{ending}': head + bytes([n]) * 60 for n in (1, 2, 3)}
+        for name, data in scans.items():
+            self.filed(name, data)
+            (self.archive / 'photos' / '_from-archive' / name).write_bytes(data + b'keyword')
+        return scans
+
+    def test_of_numbered_scans_the_one_with_the_same_number_is_named(self) -> None:
+        for ending in ('.tif', '.heic'):
+            with self.subTest(ending=ending):
+                self.setUp()
+                scans = self._numbered_scans(ending)
+                self.drop(f'scan-003{ending}', scans[f'scan-003{ending}'])
+                _res, out, _err = self.ingest()
+                self.assertIn(f'photos/_from-archive/scan-003{ending} may be its filed copy', out)
+                self.assertNotIn('scan-001', out)
+                self.assertNotIn('scan-002', out)
+
+    def test_every_scan_is_named_when_no_record_has_the_number(self) -> None:
+        for ending in ('.tif', '.heic'):
+            with self.subTest(ending=ending):
+                self.setUp()
+                scans = self._numbered_scans(ending)
+                for record in (self.archive / 'sources').rglob('*.md'):
+                    if f'scan-003{ending}' in record.read_text(encoding='utf-8'):
+                        record.unlink()
+                self.drop(f'scan-003{ending}', scans[f'scan-003{ending}'])
+                _res, out, _err = self.ingest()
+                self.assertIn('one of these may be its filed copy: '
+                              f'photos/_from-archive/scan-001{ending}, photos/_from-archive/scan-002{ending}. ', out)
+
+    def test_a_filed_copy_on_a_drive_that_is_not_there_is_named(self) -> None:
+        for name, data, held in (('deed.pdf', PDF, 'documents'), ('farm.png', _png(1), 'photos')):
+            with self.subTest(name=name):
+                self.setUp()
+                record = self.filed(name, data)
+                listed = read_record(record)['meta']['files'][0]['file']
+                (self.archive / listed).unlink()
+                if held == 'documents':         # a drive of its own, while the documents folder is there
+                    self.config['roots']['scans'] = str(self.archive / 'unplugged')
+                    text = record.read_text(encoding='utf-8')
+                    record.write_text(text.replace(listed, 'scans/deed.pdf'), encoding='utf-8')
+                    listed = 'scans/deed.pdf'
+                self.drop(name, data)
+                _res, out, _err = self.ingest()
+                self.assertIn(f'your source records list {listed}, which may be its filed copy but is not there', out)
+                self.assertNotIn('no copy was found', out)
+
+    def test_a_file_a_record_names_is_compared_however_long_the_rest_took(self) -> None:
+        self._filed_then_dropped_again(_png(1), 'photos/1880s')
+        with mock.patch.object(capture, '_COMPARE_BUDGET_SECONDS', -1):
+            self.assert_duplicate_of('farm (1).png', 'photos/1880s/farm.png')
+
+    def test_no_copy_was_found_is_not_said_when_the_time_ran_out(self) -> None:
+        self.drop('farm.png', _png(1))
+        self.ingest()
+        for item in self.inbox.iterdir():
+            item.unlink()
+        (self.archive / 'documents' / 'deed.png').write_bytes(_png(9))
+        self.drop('farm.png', _png(1))
+        with mock.patch.object(capture, '_COMPARE_BUDGET_SECONDS', -1):
+            _res, out, _err = self.ingest()
+        self.assertIn('Some files of about the same size were not compared', out)
+        self.assertNotIn('no copy was found', out)
+
     def test_no_copy_was_found_is_said_only_when_everything_was_looked_at(self) -> None:
         for library, said in ((None, 'no copy was found'), ('photo', 'a filed copy may be in your photo library'),
                               ('gone', 'a filed copy may be in your photo library')):
