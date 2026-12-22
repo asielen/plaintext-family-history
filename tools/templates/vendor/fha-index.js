@@ -1142,9 +1142,9 @@
     if (r.differ) {
       var mark = el('span', 'rrow-differ', '⚠ ' + r.differ);
       mark.title = r.differ + (r.differ === 1 ? ' fact here differs' : ' facts here differ') +
-        " from what a person's page says";
+        " from what a person’s page says";
       mark.appendChild(el('span', 'visually-hidden', (r.differ === 1 ? ' differs' : ' differ') +
-        " from a person's page"));
+        " from a person’s page"));
       if (r.facts) n.appendChild(document.createTextNode(' '));
       n.appendChild(mark);
     }

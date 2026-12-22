@@ -137,7 +137,7 @@ class HouseholdTableTests(_SourcePage):
         self.assertIn(f'persons/{THOMAS}.html">Thomas Edward Hartley</a>', table)
         # How Roland is related to the home person is the relationship
         # page's answer, not the table's.
-        self.assertNotIn("Thomas Edward Hartley&#39;s son", table)
+        self.assertNotIn('Thomas Edward Hartley’s son', table)
         # Roland's last two answers were never typed in: a dot, and a note.
         self.assertEqual(table.count('title="Not transcribed yet"'), 2)
         self.assertIn('has not been typed in from the page yet', page)
@@ -441,7 +441,7 @@ class TranscriptionTests(_SourcePage):
         _s, shared_page, _l, linked_page = self.both_sites()
         self.assertIn('My parents were living in Fairview', shared_page)
         for words in ('c-0000000001', 'siblings for him', "Transcriber's notes",
-                      'Transcriber&#39;s notes', 'corrected 2026-08-16'):
+                      'Transcriber&#39;s notes', 'Transcriber’s notes', 'corrected 2026-08-16'):
             self.assertNotIn(words, shared_page)
         self.assertNotIn('transcript-notes', shared_page)
 
@@ -1374,12 +1374,12 @@ class ClaimMarkTests(_SourcePage):
         self.assertEqual(_marks(self.page('s-aaaaaaaaaa')), {'birth 1840-03-03': 'agrees'})
         census = self.page(CENSUS)
         self.assertEqual(_marks(census), {'birth 1840~': 'less', 'residence 1850': ''})
-        self.assertIn('agrees, but less exact than the person&#39;s page', census)
+        self.assertIn('agrees, but less exact than the person’s page', census)
         self.assertEqual(_marks(self.page('s-eeeeeeeeee')), {'birth 1838': 'conflicts'})
         obituary = self.page('s-eeeeeeeeee')
         # Never colour alone: the words are there for a screen reader, and a
         # legend names only the marks the table uses.
-        self.assertIn('<span class="visually-hidden">differs from the person&#39;s page</span>', obituary)
+        self.assertIn('<span class="visually-hidden">differs from the person’s page</span>', obituary)
         legend = re.search(r'<p class="note mark-legend">(.*?)</p>', obituary, re.S).group(1)
         self.assertIn('differs from', legend)
         self.assertNotIn('agrees', legend)
@@ -1489,7 +1489,7 @@ class ClaimMarkTests(_SourcePage):
         self.build()
         legend = re.search(r'<p class="note mark-legend">(.*?)</p>',
                            self.page(CENSUS), re.S).group(1)
-        self.assertIn("no mark: a fact the person's page does not check", legend)
+        self.assertIn('no mark: a fact the person’s page does not check', legend)
         self.assertIn('a job', legend)
         # A record whose every row is marked does not explain a blank.
         legend = re.search(r'<p class="note mark-legend">(.*?)</p>',

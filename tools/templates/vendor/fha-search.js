@@ -706,7 +706,7 @@
         if (!data || !longEnough(query, data.fold)) return [];
         var found = suggestions(data, query);
         found.push({ extra: true, search: true, text: found.length
-          ? 'Every match for "' + query.trim() + '"'
+          ? 'Every match for “' + query.trim() + '”'
           : 'Nothing here is spelled like that. Open the search page' });
         return found;
       },

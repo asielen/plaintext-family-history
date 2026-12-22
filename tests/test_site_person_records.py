@@ -584,7 +584,7 @@ class RecordsInChromeTests(_Records):
         self.assertIn('<p class="says-when">3 March 1840 · Vital record</p>', panel)
         self.assertIn('<li class="says-agrees"><span class="says-mark" aria-hidden="true">✓</span>'
                       '<span class="visually-hidden">Agrees with this page: </span><span class="says-what">', panel)
-        self.assertIn(f'<p class="says-open"><a href="../sources/{REGISTER}.html">Open the record\'s page →</a></p>',
+        self.assertIn(f'<p class="says-open"><a href="../sources/{REGISTER}.html">Open the record’s page →</a></p>',
                       panel)
         self.assertFalse(out['chosenAfterPaging'])   # page 2: that row is gone
         self.assertTrue(out['panelHidden'])

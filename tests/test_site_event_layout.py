@@ -178,7 +178,7 @@ class SharedEventTests(unittest.TestCase):
         cards = _section(self.wedding, 'who-was-there')
         rows = [_text(r) for r in re.findall(r'<li class="prow">(.*?)</li>', cards, re.S)]
         margaret = next(r for r in rows if r.startswith('Margaret A.'))
-        self.assertNotIn("Thomas Edward Hartley's wife", margaret)
+        self.assertNotIn('Thomas Edward Hartley’s wife', margaret)
         self.assertNotIn('no page yet', margaret.lower())
         self.assertIn('persons/p-cd795c61e0.html">Margaret A.', cards)
         self.assertNotIn('Not in the tree', self.wedding)
@@ -250,7 +250,7 @@ class SharedEventTests(unittest.TestCase):
         self.assertIn('id="fn-1"', _section(self.wedding, 'records'))
 
     def test_the_page_ends_with_how_to_cite_it(self):
-        self.assertIn('<p class="cite-page">Cite this page: "Hartley-Cole wedding."', self.wedding)
+        self.assertIn('<p class="cite-page">Cite this page: “Hartley-Cole wedding.”', self.wedding)
 
 
 class SeriesWithOneShownEventTests(unittest.TestCase):

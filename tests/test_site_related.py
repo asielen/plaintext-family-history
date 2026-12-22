@@ -788,9 +788,9 @@ class RelatedPageTests(_RelatedBase):
         self.assertIn('data-relate-fallback', page)
         fallback = html.unescape(page[page.index('data-relate-fallback'):])
         self.assertIn('Ellen Hartley', fallback)
-        self.assertIn("Thomas Hartley's daughter", fallback)
+        self.assertIn('Thomas Hartley’s daughter', fallback)
         self.assertIn('Baby Hartley', fallback)
-        self.assertIn("Thomas Hartley's granddaughter", fallback)
+        self.assertIn('Thomas Hartley’s granddaughter', fallback)
         for leak in ('Walter', 'Ruth', 'Little Hartley', 'Hidden'):
             self.assertNotIn(leak, page)
         # The note names the home person once and says it plainly.
@@ -798,7 +798,7 @@ class RelatedPageTests(_RelatedBase):
         self.assertEqual(note.count('Thomas Hartley'), 1)
         # His wife is near family: listed with his daughter, before his
         # granddaughter.
-        self.assertIn("Thomas Hartley's wife", fallback)
+        self.assertIn('Thomas Hartley’s wife', fallback)
         self.assertLess(fallback.index('Margaret Cole'), fallback.index('Baby Hartley'))
 
     def test_a_person_page_leaves_the_answer_to_this_page(self):
@@ -1246,7 +1246,7 @@ class NoScriptWordsTests(unittest.TestCase):
         for row in rows:
             self.assertIn('class="prow-face', row)
             self.assertLess(row.index('prow-main'), row.index('prow-years'))
-        self.assertIn("Thomas Edward Hartley's", fallback)
+        self.assertIn('Thomas Edward Hartley’s', fallback)
 
     def test_the_charts_fallback_writes_its_years_in_words(self):
         page = self._read('charts.html')

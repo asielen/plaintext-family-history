@@ -8824,7 +8824,7 @@ class HomePedigreeTests(_Base):
         self._run(linked=True)
         home = self._read('charts.html')
         self.assertIn('ped-axis-label', home)
-        self.assertIn("Hub Person&#39;s family, tracing back through the generations", home)
+        self.assertIn("Hub Person’s family, tracing back through the generations", home)
 
     def test_wrap_static_enhancement_script_included(self):
         self._seed_person('p-aaaaaaaaaa', 'Hub Person')
@@ -8853,7 +8853,7 @@ class HomePedigreeTests(_Base):
         home = self._read('charts.html')
         self.assertIn('Deceased Parent', self._pedigree_section(home))
         self.assertNotIn('Living Owner', home)   # nowhere on the page - never gets a page
-        self.assertIn("Deceased Parent&#39;s family", home)
+        self.assertIn("Deceased Parent’s family", home)
 
     def test_redaction_safe_hub_skips_a_parent_tie_backed_only_by_a_restricted_source(self):
         # D16 (2026-11-22) keeps this: a tie through a living person may
@@ -9255,7 +9255,7 @@ class HomeTreePrivateCardTests(_Base):
                      'Frank Cole', 'Ida Cole'):
             self.assertIn(name, ped)
         self.assertIn('The family, tracing back through the generations', ped)
-        self.assertNotIn('Calvin Hartley&#39;s family', ped)
+        self.assertNotIn('Calvin Hartley’s family', ped)
         self._assert_nowhere('Alex Hartley', 'p-aaaaaaaaaa', '1960')
 
     def test_living_adult_parents_are_private_cards_with_named_grandparents(self):
@@ -9589,7 +9589,7 @@ class HomeTreePrivateCardTests(_Base):
         self._home()
         self._run(linked=False)
         ped = self._ped()
-        self.assertIn('Calvin Hartley&#39;s family', ped)
+        self.assertIn('Calvin Hartley’s family', ped)
         self.assertNotIn('tree-card-private', ped)
         self._assert_nowhere('Robin Hartley', 'p-aaaaaaaaaa')
 
@@ -9736,7 +9736,7 @@ class HomeTreeExampleArchiveTests(unittest.TestCase):
             self.assertEqual(res['status'], 'ok', res['messages'])
             page = (out / 'charts.html').read_text(encoding='utf-8')
             ped = re.search(r'<section id="pedigree".*?</section>', page, re.S).group(0)
-            self.assertIn('James Robert Bradford&#39;s family', ped)
+            self.assertIn('James Robert Bradford’s family', ped)
             self.assertEqual(ped.count('tree-card-private'), 1)     # Carol, his wife
             text = '\n'.join(p.read_text(encoding='utf-8', errors='replace')
                              for p in out.rglob('*')
@@ -10286,7 +10286,7 @@ class UnfilledPlaceholderSectionTests(_Base):
         self.assertEqual(res['status'], 'ok')
         html = self._read('persons/p-aaaaaaaaaa.html')
         self.assertIn('Life story</h2>', html)
-        self.assertIn("father's farm", html)
+        self.assertIn('father’s farm', html)
         self.assertNotIn('Research notes</h2>', html)
         self.assertNotIn('Open questions, hunches, and brick walls', html)
 
@@ -14777,7 +14777,7 @@ class TimelineFamilyRowsTests(_Base):
         # The row needs no pronoun: it opens on the tie, not on her.
         self.assertIn('Father <a', tl)
         self.assertIn('Margaret was 5 or 6', tl)
-        self.assertNotIn("Margaret's father", tl)
+        self.assertNotIn('Margaret’s father', tl)
 
     def test_legend_only_with_family_rows(self):
         self._family()
@@ -16375,7 +16375,7 @@ class PersonPageHeadTests(_Base):
         self._run()
         html = self._read(f'persons/{self.PID}.html')
         cite = re.search(r'<p class="cite-page">(.*?)</p>', html, re.S).group(1)
-        self.assertIn('"Thomas Hartley (1840 to 1941)."', cite)
+        self.assertIn('“Thomas Hartley (1840 to 1941).”', cite)
         self.assertIn('Facts last checked 15 July 2026.', cite)
 
     def test_the_page_menu_lists_only_sections_on_the_page(self):

@@ -150,7 +150,7 @@
     var title = el('h2', 'popup-title');
     title.setAttribute('id', 'fha-popup-title');
     var date = el('p', 'popup-date');
-    var open = el('a', 'ctl popup-open', "See the photo's page");
+    var open = el('a', 'ctl popup-open', 'See the photo’s page');
     var versionsNote = el('p', 'popup-sub');
     var versions = el('span', 'seg popup-versions');
     versions.setAttribute('role', 'group');

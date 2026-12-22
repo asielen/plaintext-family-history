@@ -337,7 +337,7 @@ class QuestionsTests(base._Base):
         self.questions(('Who were Margaret A. Cole\'s parents?', [THOMAS, STUB]))
         res = self.build()
         text = _words(self.page())
-        self.assertIn("Who were Margaret A. Cole's parents?", text)
+        self.assertIn('Who were Margaret A. Cole’s parents?', text)
         self.assertIn('Margaret A. Cole', text.split('About', 1)[1])
         # A stub has a page of her own on the shared site (TOOLING §12).
         about = self.page().split('About', 1)[1]

@@ -32,7 +32,7 @@
   {% if s.quotes %}
   <h3>In their own words</h3>
   {% for q in s.quotes %}
-  <blockquote class="voice-quote">"{{ q.text }}" {{ q.who }}{% if q.play %} <a class="play-from" href="{{ q.play.href }}#t={{ q.play.seconds }}" data-audio="{{ q.play.audio_id }}" data-t="{{ q.play.seconds }}">hear it</a>{% endif %}</blockquote>
+  <blockquote class="voice-quote">&ldquo;{{ q.text }}&rdquo; {{ q.who }}{% if q.play %} <a class="play-from" href="{{ q.play.href }}#t={{ q.play.seconds }}" data-audio="{{ q.play.audio_id }}" data-t="{{ q.play.seconds }}">hear it</a>{% endif %}</blockquote>
   {% endfor %}
   {% endif %}
   </section>

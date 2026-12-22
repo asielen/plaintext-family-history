@@ -99,7 +99,7 @@ class StoryPageTests(_Stories):
         self.assertIn('1880 census of Fairview', page)
         self.assertIn('<h3>The trip</h3>', page)     # his sub-heading, under the page's own
         self.assertIn('In this story', page)
-        self.assertIn('Cite this page: "The hunting story."', page)
+        self.assertIn('Cite this page: “The hunting story.”', page)
 
     def test_a_story_not_marked_shared_stays_home(self):
         self.story('quiet', 'Words.', share=None)

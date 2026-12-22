@@ -232,8 +232,8 @@ class SharedFairviewTests(unittest.TestCase):
         self.assertNotIn('#photos', menu)             # no photo here on this build
 
     def test_the_page_ends_with_how_to_cite_it(self):
-        self.assertIn('<p class="cite-page">Cite this page: "Fairview, Breton County, '
-                      'Kansas, USA."', self.page)
+        self.assertIn('<p class="cite-page">Cite this page: “Fairview, Breton County, '
+                      'Kansas, USA.”', self.page)
         self.assertRegex(self.page, r'Facts last checked \d{1,2} [A-Z][a-z]+ 2026\.')
 
 

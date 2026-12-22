@@ -450,7 +450,7 @@ class FamilyMapTests(_Shared):
     def test_the_plain_lists_are_place_rows_and_moves_in_words(self):
         page = self.page('map.html')
         self.assertIn('<ul class="prows', page)
-        self.assertIn("Each person's moves, in words", page)
+        self.assertIn('Each person’s moves, in words', page)
 
     def test_the_map_page_sits_under_places_in_the_menu(self):
         page = self.page('map.html')

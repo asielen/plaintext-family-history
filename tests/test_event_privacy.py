@@ -518,6 +518,9 @@ FAIRVIEW = 'l-aaaaaaaaaa'
 LETTER, LETTER_CLAIM = 's-6666666666', 'c-6666666666'
 E_FALLBACK = 'e-sssssssss0'
 SECRET_TITLE = "Livia's surprise party"
+# As a page or a list would hold it: typed, curled on the way out, or escaped.
+SECRET_TITLE_FORMS = (SECRET_TITLE, 'Livia’s surprise party', 'Livia&#39;s surprise party',
+                      'Livia\\u2019s surprise party')
 
 
 class _BuiltSite(_FixtureArchive):
@@ -644,7 +647,8 @@ class EventLinksInProseTests(_BuiltSite):
         # A link whose text is only the code: the public title, or nothing.
         self.assertIn(f'Recall <a href="../events/{E1}.html">Hartley-Cole wedding</a> and too.',
                       thomas)
-        self.assertNotIn(SECRET_TITLE, thomas)
+        for title in SECRET_TITLE_FORMS:
+            self.assertNotIn(title, thomas)
         self.assertNotIn(E3, thomas)
         self.assertNotIn(E9, thomas)
         self.assertNotIn('  ', thomas.split('He went to', 1)[1].split('</p>', 1)[0])
@@ -673,8 +677,8 @@ class Fixture15WithheldLeavesNoTraceTests(_BuiltSite):
         for rel, text in self.files.items():
             for eid in self.WITHHELD + (E_FALLBACK,):
                 self.assertNotIn(eid, text, f'{eid} in {rel}')
-            self.assertNotIn(SECRET_TITLE, text, rel)
-            self.assertNotIn("Livia&#39;s surprise party", text, rel)
+            for title in SECRET_TITLE_FORMS:
+                self.assertNotIn(title, text, rel)
 
     def test_the_events_index_lists_and_counts_only_the_shown_events(self) -> None:
         # The Events section of Stories & events (TOOLING 12) is one more

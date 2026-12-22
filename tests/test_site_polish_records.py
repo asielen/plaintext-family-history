@@ -272,7 +272,7 @@ class PhotoRecordTests(tpp._PhotoPages):
     def test_a_photos_record_leads_back_to_the_photo(self):
         page = self.page(f'sources/{tpp.PORCH}.html')
         href = '../photos/' + site.photo_page_name('g-porch')
-        self.assertIn(f'<p class="record-photo-link"><a href="{href}">See the photo\'s page</a></p>', page)
+        self.assertIn(f'<p class="record-photo-link"><a href="{href}">See the photo’s page</a></p>', page)
         self.assertTrue((self.out / 'photos' / site.photo_page_name('g-porch')).is_file())
 
     def test_without_script_each_version_line_says_which_version(self):

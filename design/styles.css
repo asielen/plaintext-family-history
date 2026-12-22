@@ -2768,7 +2768,8 @@ ul.tl .tl-label { font-size: var(--text-xs); font-style: normal; font-weight: 70
 @media print { .records-by-date { display: none; } }
 /* Key facts: the wedding's page after the Married line, and the places
    lived joined by arrows. */
-.fact-event::before { content: "\00b7"; color: var(--muted); padding-right: 0.45em; }
+/* The dot stays with the words before it, so it never opens a line. */
+.fact-dot { color: var(--muted); }
 .fact-arrow { color: var(--muted); }
 /* Friends & associates beside the Family section on a wide screen (plan F):
    a ruled list, each name with how they knew the person in small type

@@ -121,7 +121,7 @@ class TraceTests(unittest.TestCase):
         self.assertIn(f'fha person edit {THOMAS} --section biography', answer['edit'])
 
     def test_key_facts_birth_traces_to_the_accepted_claim_and_its_source(self):
-        for element in ('#fact-birth', 'about 1840 - New York'):
+        for element in ('#fact-birth', 'about 1840, New York'):
             with self.subTest(element=element):
                 got = self._trace(f'persons/{THOMAS}.html', element)
                 self.assertTrue(got['ok'], got)

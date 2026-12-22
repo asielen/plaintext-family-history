@@ -57,7 +57,7 @@
   <p class="kin-line"><span class="ahnentafel-no" title="In the family numbering each father is twice his child's number and each mother is twice plus one.">ancestor no. {{ person.ancestor_number }}</span></p>
   {% endif %}
   {% if person.quote %}
-  <blockquote class="voice-quote">"{{ person.quote.text }}" {{ person.quote.source_html }}{% if person.quote.play %} <a class="play-from" href="{{ person.quote.play.href }}"{% if person.quote.play.audio_id %} data-audio="{{ person.quote.play.audio_id }}" data-t="{{ person.quote.play.seconds }}"{% endif %}>hear it</a>{% endif %}</blockquote>
+  <blockquote class="voice-quote">&ldquo;{{ person.quote.text }}&rdquo; {{ person.quote.source_html }}{% if person.quote.play %} <a class="play-from" href="{{ person.quote.play.href }}"{% if person.quote.play.audio_id %} data-audio="{{ person.quote.play.audio_id }}" data-t="{{ person.quote.play.seconds }}"{% endif %}>hear it</a>{% endif %}</blockquote>
   {% endif %}
   {% if workbench and person.open_review_count %}
   <p class="wb-pointer">{{ person.open_review_count }} open review item{{ 's' if person.open_review_count != 1 else '' }} involve{{ '' if person.open_review_count != 1 else 's' }} this person -
@@ -104,7 +104,7 @@
     <dd><span class="empty">not recorded</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-fill="mtype={{ row.label }}">add</a>{% endif %}</dd>
     {%- else %}
-    <dd>{% if row.spouse %}{{ row.spouse }}{% if row.value or row.place %}, {% endif %}{% endif %}{{ row.value }}{% if row.place %}{% if row.value %} - {% endif %}{{ row.place }}{% endif %}{% if row.source_html %}&nbsp;{{ row.source_html }}{% endif %}{% if row.event %} <span class="fact-event">{{ row.event }}</span>{% endif %}{% if row.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if row.identity %}{{ identity_flag(row.identity) }}{% endif %}{% if row.provisional %}<span class="wb-estimate">estimate - unsourced</span>{% if workbench %}
+    <dd>{% if row.spouse %}{{ row.spouse }}{% if row.value or row.place %}, {% endif %}{% endif %}{{ row.value }}{% if row.place %}{% if row.value %}, {% endif %}{{ row.place }}{% endif %}{% if row.source_html %}&nbsp;{{ row.source_html }}{% endif %}{% if row.event %}&nbsp;<span class="fact-dot">&middot;</span> <span class="fact-event">{{ row.event }}</span>{% endif %}{% if row.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if row.identity %}{{ identity_flag(row.identity) }}{% endif %}{% if row.provisional %}<span class="wb-estimate">estimate - unsourced</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-prefill='{{ {"mtype": row.label, "mdate": row.date_raw, "mplace": row.place_raw} | tojson }}'>edit</a>{% endif %}{% endif %}
       {%- if workbench and not row.provisional and row.claim_id -%}
       {#- A sourced vital's edit opens the CLAIM editor prefilled with the

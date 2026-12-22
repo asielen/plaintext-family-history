@@ -676,6 +676,7 @@ import site_noop  # noqa: E402 - the quick build that stops when nothing changed
 import site_sections  # noqa: E402 - the published names of every page and section
 import site_towns  # noqa: E402 - which town a place is in
 import site_milestones  # noqa: E402 - the timeline as one row per fact
+import site_punct  # noqa: E402 - curly quotes and apostrophes on the finished pages
 
 configure_utf8_stdout()
 
@@ -15907,6 +15908,8 @@ class _SiteBuilder:
                         rec['no_catalog'] = sorted(set(rec['no_catalog']) | unit['asked'])
                 rows_html = site_sections.label_sections(
                     self._filled(tmpl.render(rows=rows).strip(), path.name))
+                if not self.workbench:
+                    rows_html = site_punct.curl_page(rows_html)
                 self._put_text(path, text.replace(marker, rows_html, 1))
         finally:
             # A page left unwritten by a failure above is still written.
@@ -37328,7 +37331,10 @@ class _SiteBuilder:
         quick build leaves a page that came out the same with its old time,
         so a copy or a sync of the folder sends only what changed
         (`site_shared`). The records a photo page or gallery names are
-        noted for the next quick build (`_shared_refs`)."""
+        noted for the next quick build (`_shared_refs`). A list file's words
+        (`data/`) get the pages' quotation marks (`site_punct`)."""
+        if path.parent == self.data_dir and not self.workbench:
+            text = site_punct.curl_data(text)
         self._no_preview_writes(path)
         if self._shared_refs is not None:
             self._shared_refs |= site_shared.refs_in(text)
@@ -37351,6 +37357,8 @@ class _SiteBuilder:
             return
         try:
             text = words(site_slots.LINKED)
+            if path.parent == self.data_dir and not self.workbench:
+                text = site_punct.curl_data(text)
         except site_slots.MissingSlotText:
             unit['why'] = unit['why'] or 'preview words missing'
             return
@@ -37824,7 +37832,10 @@ class _SiteBuilder:
         if hidden:
             filled = site_hide.strip_hidden(filled, hidden)
         # Labelled once filled: a section a slot holds is labelled too.
-        return site_sections.label_sections(_drop_unneeded_dates_legend(filled))
+        filled = site_sections.label_sections(_drop_unneeded_dates_legend(filled))
+        # Book quotation marks, last of all, so every word on the page has
+        # them. The workbench keeps the owner's own marks: he edits there.
+        return filled if self.workbench else site_punct.curl_page(filled)
 
     def _menu_links_here(self) -> dict:
         """The menu and footer links that hang on a list the whole site
