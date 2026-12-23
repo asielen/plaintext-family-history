@@ -269,20 +269,19 @@ class TestAnotherProgram(SmallArchive):
     # change his files behind the recorder's back.
     READS = 'it only reads'
     PROGRAMS = {
-        ('_lib.py', 'write_embedded_keywords'): 'outside_write',
-        ('photoindex.py', '_run_exiftool_write_comment'): 'outside_write',
+        ('_lib.py', '_write_in_place'): 'outside_write',
+        ('_lib.py', '_run_exiftool'): 'the functions that call this one are here as well',
         ('_lib.py', '_bx_git_tracked'): READS,
+        ('_lib.py', '_exiftool_row'): READS,
         ('_lib.py', 'copy_recording_without_tags'): 'it writes a copy for the site, in generated/',
         ('_lib.py', 'iptc_charset_plan'): READS,
-        ('_lib.py', 'read_keyword_row'): READS,
+        ('_lib.py', 'read_keyword_rows'): READS,
         ('doctor.py', '_check_sources_gitignore'): READS,
         ('doctor.py', 'run_doctor'): READS,
-        ('lint.py', '_run_exiftool_keyword_rows'): READS,
         ('lint.py', '_texts_at_ref'): READS,
         ('lint.py', 'git'): READS,
         ('media.py', '_probe_with_ffprobe'): READS,
         ('photoindex.py', '_run_exiftool'): READS,
-        ('photoindex.py', '_run_exiftool_read_comments'): READS,
         ('process.py', '_read_folder_metas'): READS,
         ('process.py', '_run_exiftool_read_meta'): READS,
         ('scaffold.py', '_warn_unmatched_style_rules'): READS,
@@ -299,8 +298,10 @@ class TestAnotherProgram(SmallArchive):
         """{(file, function): whether every start in it is inside `outside_write`}."""
         found: dict[tuple[str, str], bool] = {}
 
-        def starts_one(call: ast.Call) -> bool:
+        def starts_one(call: ast.Call, name: str) -> bool:
             f = call.func
+            if name == '_lib.py' and isinstance(f, ast.Name):
+                return f.id == '_run_exiftool'
             return isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and (
                 (f.value.id == 'subprocess' and f.attr in ('run', 'Popen', 'call', 'check_call',
                                                           'check_output', 'getoutput'))
@@ -314,7 +315,7 @@ class TestAnotherProgram(SmallArchive):
                 said = said or any(isinstance(i.context_expr, ast.Call)
                                    and getattr(i.context_expr.func, 'id', '') == 'outside_write'
                                    for i in node.items)
-            if isinstance(node, ast.Call) and starts_one(node):
+            if isinstance(node, ast.Call) and starts_one(node, name):
                 found[name, function] = found.get((name, function), True) and said
             for child in ast.iter_child_nodes(node):
                 walk(child, name, function, said)
@@ -322,7 +323,7 @@ class TestAnotherProgram(SmallArchive):
             # Only the functions with one of these words in them: reading all
             # of the tools this way takes a while.
             for part in re.split(r'(?m)^(?=(?:async )?def |class )', path.read_text(encoding='utf-8')):
-                if re.search(r'\bsubprocess\b|\bos\.(system|popen|startfile|exec|spawn|posix)', part):
+                if re.search(r'\bsubprocess\b|_run_exiftool\(|\bos\.(system|popen|startfile|exec|spawn|posix)', part):
                     walk(ast.parse(part), path.name, '(the file itself)', False)
         return found
 

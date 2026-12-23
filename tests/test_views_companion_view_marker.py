@@ -24,7 +24,7 @@ code read:
      it, since ownership is decided by the GENERATED header alone, never the
      filename (_owned_by_views).
 
-Run: py -3.14 -m unittest tests.test_views_companion_view_marker -v
+Run: py -3.14 -m pytest tests/test_views_companion_view_marker.py -q
 """
 
 import sys

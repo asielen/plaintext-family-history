@@ -66,8 +66,7 @@ class WallCalendarTests(_Base):
         self.assertIn('Ada', listed)
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         self.assertRegex(css, r'\.wall-list\s*\{\s*display:\s*none')
-        phone = css[css.index('@media screen and (max-width: 40rem)'):]
-        phone = phone[:phone.index('\n}\n')]
+        phone = '\n'.join(re.findall(r'@media screen and \(max-width: 40rem\) \{\n(.*?)\n\}\n', css, re.S))
         self.assertRegex(phone, r'\.wall-month,\s*\.wall-calendar \.wall-all\s*\{\s*display:\s*none')
         self.assertRegex(phone, r'\.wall-list\s*\{\s*display:\s*block')
 

@@ -57,7 +57,7 @@
   <p class="kin-line"><span class="ahnentafel-no" title="In the family numbering each father is twice his child's number and each mother is twice plus one.">ancestor no. {{ person.ancestor_number }}</span></p>
   {% endif %}
   {% if person.quote %}
-  <blockquote class="voice-quote">"{{ person.quote.text }}" {{ person.quote.source_html }}{% if person.quote.play %} <a class="play-from" href="{{ person.quote.play.href }}"{% if person.quote.play.audio_id %} data-audio="{{ person.quote.play.audio_id }}" data-t="{{ person.quote.play.seconds }}"{% endif %}>hear it</a>{% endif %}</blockquote>
+  <blockquote class="voice-quote">&ldquo;{{ person.quote.text }}&rdquo; {{ person.quote.source_html }}{% if person.quote.play %} <a class="play-from" href="{{ person.quote.play.href }}"{% if person.quote.play.audio_id %} data-audio="{{ person.quote.play.audio_id }}" data-t="{{ person.quote.play.seconds }}"{% endif %}>hear it</a>{% endif %}</blockquote>
   {% endif %}
   {% if workbench and person.open_review_count %}
   <p class="wb-pointer">{{ person.open_review_count }} open review item{{ 's' if person.open_review_count != 1 else '' }} involve{{ '' if person.open_review_count != 1 else 's' }} this person -
@@ -70,7 +70,7 @@
       the style in <noscript> leaves it out from the start, so there is no
       button that does nothing; the browser's own Print still works. #}
   <noscript><style>.print-page { display: none; }</style></noscript>
-  <p class="print-page"><button type="button" class="print-button" data-fha-print><span class="print-button-label">{{ icon('print') }}Print this page</span></button></p>
+  <p class="print-page"><button type="button" class="ctl" data-fha-print>{{ icon('print') }}Print this page</button></p>
 
   {# A page with almost nothing on it (#606) shows just what there is: the
      header, the family and the records. It carries no line about how little
@@ -104,7 +104,7 @@
     <dd><span class="empty">not recorded</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-fill="mtype={{ row.label }}">add</a>{% endif %}</dd>
     {%- else %}
-    <dd>{% if row.spouse %}{{ row.spouse }}{% if row.value or row.place %}, {% endif %}{% endif %}{{ row.value }}{% if row.place %}{% if row.value %} - {% endif %}{{ row.place }}{% endif %}{% if row.source_html %}&nbsp;{{ row.source_html }}{% endif %}{% if row.event %} <span class="fact-event">{{ row.event }}</span>{% endif %}{% if row.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if row.identity %}{{ identity_flag(row.identity) }}{% endif %}{% if row.provisional %}<span class="wb-estimate">estimate - unsourced</span>{% if workbench %}
+    <dd>{% if row.spouse %}{{ row.spouse }}{% if row.value or row.place %}, {% endif %}{% endif %}{{ row.value }}{% if row.place %}{% if row.value %}, {% endif %}{{ row.place }}{% endif %}{% if row.source_html %}&nbsp;{{ row.source_html }}{% endif %}{% if row.event %}&nbsp;<span class="fact-dot">&middot;</span> <span class="fact-event">{{ row.event }}</span>{% endif %}{% if row.confidence == 'low' %} <span class="claim-flag flag-low">low confidence</span>{% endif %}{% if row.identity %}{{ identity_flag(row.identity) }}{% endif %}{% if row.provisional %}<span class="wb-estimate">estimate - unsourced</span>{% if workbench %}
       <a class="wb-vital-edit" href="#" data-wb-open="tpl-milestone" data-wb-args='{{ {"person_id": person.display_id, "subject_name": person.name} | tojson }}' data-wb-prefill='{{ {"mtype": row.label, "mdate": row.date_raw, "mplace": row.place_raw} | tojson }}'>edit</a>{% endif %}{% endif %}
       {%- if workbench and not row.provisional and row.claim_id -%}
       {#- A sourced vital's edit opens the CLAIM editor prefilled with the
@@ -489,17 +489,27 @@
   {% macro shared_records_block(sr, level) -%}
   {{ section_open('shared-records', 'swarm', {'data-swarm': true}) }}
   <h{{ level }} class="section-heading">Who shares records with {{ sr.name }}</h{{ level }}>
-  {#- On a wide screen the chart sits at the left and the words beside it;
-      on a phone the words come first, then the chart. #}
+  {#- The words first, then the bubbles, then the ten who share most by
+      name in a fold under them. The fold starts closed on every page, and
+      prints only when the reader has opened it (data-print-shut). #}
   <div class="swarm-body">
   <div class="swarm-side">
-  <p class="swarm-lede">Each bubble is someone named in the same records or photographs as {{ person.given }}. The bigger the bubble, the more records they share. Choose a bubble to open that person's page.</p>
-  {#- Without script there are no bubbles: the list below says the same. #}
-  <noscript><style>.swarm-lede { display: none; }</style><p class="swarm-lede-plain">The people named in the same records or photographs as {{ person.given }}, with how many they share.</p></noscript>
+  <p class="swarm-lede">Everyone named in the same records or photographs as {{ person.given }}: the bigger the bubble, the more they share.</p>
+  {#- Without script there are no bubbles: the list below names everyone,
+      so the ten are not said twice. #}
+  <noscript><style>.swarm-lede, .swarm-top { display: none; }</style><p class="swarm-lede-plain">The people named in the same records or photographs as {{ person.given }}, with how many they share.</p></noscript>
   <ul class="swarm-key" hidden aria-label="Key">{% for g in sr.groups %}<li><span class="swarm-dot swarm-{{ g.id }}" aria-hidden="true"></span>{{ g.label }}</li>{% endfor %}</ul>
-  <p class="note swarm-size" hidden>Size grows with shared sources and photographs together, and a fact naming both counts more than a mention in a long list of names. Immediate and close family start a little larger. A faded bubble has no page of its own yet.</p>
   </div>
   <div class="swarm-chart" hidden></div>
+  <details class="stories-more swarm-top" data-print-shut>
+  <summary class="ctl"><span class="screen-only">{{ sr.top_line }}</span><span class="print-only-inline">{{ sr.top_title }}</span>{{ icon('down') }}</summary>
+  <ol>
+  {%- for n in sr.top %}
+    <li><span class="swarm-dot swarm-{{ n.g }}" aria-hidden="true"></span><span>{% if n.u %}<a href="{{ n.u }}">{{ n.n }}</a>{% else %}{{ n.n }}{% endif %}
+      <span class="swarm-top-line">{% if n.rel %}{{ n.rel }}, {% endif %}{{ n.counts }}</span></span></li>
+  {%- endfor %}
+  </ol>
+  </details>
   </div>
   <noscript>
   <ol class="swarm-list">
@@ -509,7 +519,7 @@
   </ol>
   </noscript>
   {%- if sr.more %}
-  <p class="note swarm-more">and {{ sr.more }} more</p>
+  <p class="note swarm-more">The {{ sr.nodes | length }} who share most are shown, and {{ sr.more }} more {{ 'is' if sr.more == 1 else 'are' }} not.</p>
   {%- endif %}
   <script type="application/json" class="swarm-data">{{ sr.json | safe }}</script>
   </section>
@@ -649,6 +659,7 @@
     smallest and the nearest the top. -#}
 {%- set near = ('.family-tree, ' if person.family_tree else '') ~ '.swarm, .person-map' %}
 {%- if person.family_tree %}
+<script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-frame.js" data-near="{{ near }}"></script>
 <script type="fha/lazy" data-src="{{ root_prefix }}/vendor/fha-charts.js" data-near="{{ near }}"></script>
 {%- endif %}
 {%- if person.shared_records or person.life_map %}

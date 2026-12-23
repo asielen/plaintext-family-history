@@ -4633,7 +4633,7 @@ def _edge_to_json_dict(edge: dict) -> dict:
     dates.start / dates.end are populated only for spouse edges; all other
     relationship types use null per TOOLING §7.  The claim_id and P-ids are
     written in the one all-lowercase ID form (SPEC §10). `kind` is the one
-    the site's explorer draws by (SPEC §12.2): 'genetic', 'legal' for an
+    a tree tells its lines apart by (SPEC §12.2): 'genetic', 'legal' for an
     adoptive, step, foster or guardian parent tie, 'other' for a friend,
     associate or neighbour. `family` (parent, child and spouse edges only)
     names the couple the tie belongs to (`_lib.family_key`).

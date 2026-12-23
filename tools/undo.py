@@ -169,7 +169,7 @@ _COMPARE_BYTES = 64 * 1024 * 1024             # a bigger file is known by size a
 _COMPARE_MOVED_BYTES = 256 * 1024             # and one that was only moved from this size on
 _UNDO_KEEPS_BYTES = 64 * 1024 * 1024          # a bigger file is not kept for --redo
 _SPARE_BYTES = 8 * 1024 * 1024                # what is always left free of the drive
-_BESIDE = _lib._EXIFTOOL_TMP_SUFFIX           # exiftool makes the new version in <photo>_exiftool_tmp
+_BESIDE = _lib.EXIFTOOL_TMP_SUFFIX            # exiftool makes the new version in <photo>_exiftool_tmp
 
 # Folders at the top of the archive that hold nothing an undo should touch: what
 # is made again from the records, and the tools themselves. The files in them

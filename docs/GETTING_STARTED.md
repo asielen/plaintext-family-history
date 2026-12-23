@@ -173,6 +173,8 @@ In your assistant, say:
 
 It runs `fha process`, which gives the source a permanent ID, files the scan in the right place and creates a record for it. Then it reads the document, works out the names, dates and places, and **drafts each one as a suggested fact**. It shows you what it found.
 
+With a stack of scans, put them all in `inbox/` and say "File all the scans in my inbox." You see one list of what each scan becomes and where it goes, and you say yes once. A scan you already have is left where it is, and the list says where the other copy is.
+
 ### Step 3: Review and accept
 
 The assistant shows you each suggested fact next to the words in the document it came from. You decide. Reply in plain English:

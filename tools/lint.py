@@ -202,6 +202,8 @@ from _lib import (
     source_named_as, identified_by_near_miss,   # W216: a source's `named_as:` (SPEC §14)
     read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
     unfinished_set_aside_text, unfinished_set_asides,  # E022: a set-aside cut off part way
+    lost_source_words, source_id_held,  # W218: a file with the id of a source that is not there
+    leftover_words, photo_of_exiftool_tmp,  # W219: what exiftool left beside a photo or document
     is_generated_text,
     SET_ASIDE_DIR,
     DOCUMENTS_SET_ASIDE_DIR,
@@ -241,6 +243,7 @@ from _lib import (
     yaml_alias_entry,
     reconcile_bracket_entries,
     parentage_parties,
+    photo_alias_is_ignored,
     photos_ignore_matcher,
     photos_ignore_patterns,
     pending_rebuild_logs,
@@ -283,7 +286,6 @@ from _lib import (
     carries_person_record_fields,
     fmt_id_display,
     format_edtf_error,
-    format_exiftool_error,
     format_roots_orphan_warning,
     format_source_type_error,
     format_w120_message,
@@ -299,7 +301,7 @@ from _lib import (
     files_entry_is_main,
     flag_true,
     is_valid_id,
-    KEYWORD_READ_ARGS,
+    read_keyword_rows,
     keyword_values_from_row,
     FhaConfigError,
     load_fha_yaml,
@@ -432,7 +434,7 @@ configure_utf8_stdout()
 #    _check_reverse_inventory    - E011: document files vs source inventory lists
 #    _check_embedded_source_keywords - E012: exiftool SOURCE: keyword vs inventory;
 #                                   also runs W131 off the same exiftool pass
-#    _run_exiftool_keyword_rows  - ONE exiftool keyword read (_lib.KEYWORD_READ_ARGS) over
+#    _run_exiftool_keyword_rows  - ONE exiftool keyword read (_lib.read_keyword_rows) over
 #                                   one batch of files (monkeypatchable seam,
 #                                   mirrors photoindex.py's own _run_exiftool -
 #                                   tools never import tools)
@@ -510,6 +512,10 @@ configure_utf8_stdout()
 #                                   (its journal still there); `--resume-undo` puts it back
 #    _check_set_aside_references - W217: a record that still names someone or something
 #                                   the owner set aside (SPEC §9), never E004/E005
+#    _check_files_of_no_source   - W218: a photo or document that carries the id of a
+#                                   source that is not there (a filing cut short, a lost record)
+#    _left_by_exiftool           - W219: the second file beside a photo or document whose
+#                                   last change was cut off, which is no page of anything
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
 #    _check_question_priority    - W190: a question's priority: that is not
@@ -2460,8 +2466,8 @@ def _check_frontmatter_text_cut_by_hash(path: Path, block: str, fields: dict,
                     'and the site show' if hit['kept'] else
                     'Nothing is read, so every page, the index and the site show it empty')
         findings.append(Finding('W', 'W157', path,
-            f'{what} stops at the "#". {read}; "{hit["dropped"]}" is read as a '
-            f'hidden comment and dropped. If it is all part of the {key}, {fix}. If the '
+            f'{what} stops at the "#". {read}; "{hit["dropped"]}" is read as a hidden comment'
+            f'{"" if record == "notes" else " and dropped"}. If it is all part of the {key}, {fix}. If the '
             'part after # is a note to yourself, it can simply be deleted, or kept by '
             'leaving two spaces before the # and one after it.'))
 
@@ -8326,28 +8332,34 @@ def _w137_owned_paths(registry: Registry) -> set[str]:
     return owned
 
 
-def _w137_keyworded_photos(registry: Registry) -> set[str]:
-    """Photos the photo index says already carry a `SOURCE:` keyword.
-
-    Only read when lint has found a photos-root path no `files:` entry owns,
-    and only if the index exists - lint never needs `fha photoindex` to have
-    run. A photo carrying the keyword IS processed (its record is a different
-    finding, E011/E012, if missing), so it is not this warning's business.
-    """
+def _photos_with_a_source(registry: Registry) -> dict[str, str]:
+    """{photo: source id} of the photos the photo catalog says carry a
+    `SOURCE:` keyword; empty when there is no catalog, for lint never needs
+    `fha photoindex` to have run."""
     db = registry.archive_root / '.cache' / 'photos.sqlite'
     if not db.is_file():
-        return set()
+        return {}
     try:
         conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
         try:
             rows = conn.execute(
-                "SELECT path FROM photos WHERE source_id IS NOT NULL AND source_id != ''"
+                "SELECT path, source_id FROM photos WHERE source_id IS NOT NULL AND source_id != ''"
             ).fetchall()
         finally:
             conn.close()
     except sqlite3.Error:
-        return set()
-    return {_w137_key(path) for (path,) in rows if path}
+        return {}
+    return {path: normalize_id(sid) for path, sid in rows if path}
+
+
+def _w137_keyworded_photos(registry: Registry) -> set[str]:
+    """Photos the photo index says already carry a `SOURCE:` keyword.
+
+    Only read when lint has found a photos-root path no `files:` entry owns.
+    A photo carrying the keyword IS processed (a record that is missing is a
+    different finding, W218), so it is not this warning's business.
+    """
+    return {_w137_key(path) for path in _photos_with_a_source(registry)}
 
 
 def _check_evidence_paths(registry: Registry, findings: list[Finding]) -> None:
@@ -8550,31 +8562,75 @@ def _check_undecodable_files(registry: Registry, findings: list[Finding]) -> Non
             'Encoding menu), then run `fha lint` again.'))
 
 
+def _left_by_exiftool(path: Path) -> Finding | None:
+    """W219: what exiftool left beside a photo or document when it was stopped;
+    None for any other file. It carries the same id, and is no page of anything."""
+    photo = photo_of_exiftool_tmp(path)
+    return photo and Finding('W', 'W219', path, leftover_words(photo, ''))
+
+
 def _check_reverse_inventory(
     registry: Registry,
     findings: list[Finding],
     with_exif: bool,
 ) -> None:
-    """Detect files carrying known S-ids that are absent from source inventories."""
+    """Detect files carrying known S-ids that are absent from source inventories,
+    and those carrying the S-id of a source that is not there (W218)."""
+    of_no_source: dict[str, dict[str, Path]] = {}
     documents_root = _mapped_root('documents', registry)
     if documents_root.exists():
         # A set-aside source's files sit in `_set-aside/` (SPEC §12.1): not
         # the archive's documents, never an inventory finding.
         for file_path in sorted(p for p in walk_documents(documents_root) if p.is_file()):
+            if left := _left_by_exiftool(file_path):
+                findings.append(left)
+                continue
             parsed = parse_filename(file_path)
             if not parsed or parsed.get('id_type') != 'S':
                 continue
             sid = normalize_id(parsed['id_str'])
             source_path = registry.source_paths.get(sid)
-            if not source_path:
-                continue
             alias_path = _path_to_alias(file_path, 'documents', registry)
+            if not source_path:
+                if alias_path and not is_template_file(file_path):
+                    of_no_source.setdefault(sid, {})[alias_path] = file_path
+                continue
             if alias_path and alias_path not in registry.source_inventory.get(sid, set()):
                 findings.append(Finding('E', 'E011', source_path,
                     f'On-disk document carries {sid} but is absent from files: {alias_path!r}'))
 
+    _check_files_of_no_source(registry, findings, of_no_source)
+
     if with_exif:
         _check_embedded_source_keywords(registry, findings)
+
+
+def _check_files_of_no_source(
+    registry: Registry, findings: list[Finding], carried: dict[str, dict[str, Path]],
+) -> None:
+    """W218: a file that carries the id of a source that is not there.
+
+    A filing that was cut short leaves one, and so does a lost record. It is in
+    no list and on no page, so he thinks it was filed. `carried` holds the
+    documents, by their names; the photos come from the photo catalog, so no
+    photo folder is walked and no photo is read for this. An id that some record
+    holds in any way, or that was set aside, is none of this check's business
+    (`_lib.source_id_held`; what the registry knows of already keeps that quick).
+    """
+    try:
+        is_ignored = photos_ignore_matcher(photos_ignore_patterns(registry.fha_config))
+    except RuntimeError:
+        return      # `fha photoindex` says what is wrong with that setting
+    for alias, sid in _photos_with_a_source(registry).items():
+        if (sid not in registry.source_paths and sid not in registry.set_aside
+                and not photo_alias_is_ignored(alias, is_ignored) and not is_template_file(alias)):
+            carried.setdefault(sid, {})[alias] = Path(_photo_finding_path(registry, alias))
+    for sid, files in sorted(carried.items()):
+        files = {alias: path for alias, path in files.items() if path.is_file()}
+        if (files and sid not in registry.set_aside
+                and not _retired_source_holder(sid, registry.alias_map, registry)
+                and not source_id_held(registry.archive_root, sid)):
+            findings.append(Finding('W', 'W218', files[min(files)], lost_source_words(sid, files)))
 
 
 def _files_to_keyword_scan(alias: str, root: Path, registry: Registry):
@@ -8630,6 +8686,10 @@ def _check_embedded_source_keywords(registry: Registry, findings: list[Finding])
         root = _mapped_root(alias, registry)
         if root.exists():
             for file_path in _files_to_keyword_scan(alias, root, registry):
+                if left := _left_by_exiftool(file_path):
+                    if alias == 'photos':       # `_check_reverse_inventory` named those of the documents
+                        findings.append(left)
+                    continue
                 resolved = file_path.resolve()
                 scan_paths.add(resolved)
                 alias_path = _path_to_alias(file_path, alias, registry)
@@ -8685,37 +8745,16 @@ _KEYWORD_BATCH_SIZE = 50
 
 
 def _run_exiftool_keyword_rows(paths: list[Path]) -> list[dict]:
-    """One exiftool keyword read (`_lib.KEYWORD_READ_ARGS`: IPTC Keywords, XMP
-    dc:subject, Lightroom's lr:hierarchicalSubject - #252) over this BATCH.
+    """The keywords of this BATCH of files, by one exiftool run (`_lib.read_keyword_rows`).
 
     A monkeypatchable seam (tests substitute canned JSON rows so `--with-exif`
-    is exercised with no real exiftool binary on PATH) - mirrors the same
-    split photoindex.py keeps for its own `_run_exiftool`. Batching across a
-    whole scan is the CALLER's job (`_read_exif_keywords`, immediately below)
-    - this function makes exactly one exiftool call for whatever `paths` it
-    is given (the caller keeps that at or under `_KEYWORD_BATCH_SIZE`) and
-    returns that call's rows, nothing more. Raises RuntimeError when exiftool
-    itself is missing, or when the batch's JSON cannot be parsed - both
-    environment problems the caller (`_check_embedded_source_keywords`) turns
-    into one E012 finding rather than crashing the whole lint run.
+    is exercised with no real exiftool binary on PATH). Batching across a whole
+    scan is the CALLER's job (`_read_exif_keywords`, immediately below), which
+    keeps `paths` at or under `_KEYWORD_BATCH_SIZE`. Raises RuntimeError when
+    exiftool is missing or gave no answer, which `_check_embedded_source_keywords`
+    turns into one E012 finding rather than crashing the whole lint run.
     """
-    cmd = ['exiftool', '-j', *KEYWORD_READ_ARGS] + [str(p) for p in paths]
-    try:
-        proc = subprocess.run(
-            cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-        )
-    except FileNotFoundError as e:
-        raise RuntimeError(format_exiftool_error('fha lint --with-exif')) from e
-    if proc.returncode not in (0, 1):
-        raise RuntimeError(f'exiftool failed while reading embedded metadata: {proc.stderr.strip()}')
-    try:
-        return json.loads(proc.stdout or '[]')
-    except json.JSONDecodeError as e:
-        raise RuntimeError(f'exiftool returned invalid JSON: {e}') from e
+    return read_keyword_rows(paths, command='fha lint --with-exif')
 
 
 def _source_ids_in_keywords(values: list[str]) -> set[str]:

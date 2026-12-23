@@ -23,7 +23,7 @@ What these tests hold the faster lookups to:
     tests fail against the old code, which parsed everything every time.
   * A damaged or unwritable cache costs speed, never a wrong answer.
 
-Run: python -m unittest tests.test_capture_host_lookups -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_capture_host_lookups.py -q
 """
 
 import json

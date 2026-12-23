@@ -82,6 +82,34 @@ Moving files around within the documents or photos folder is a different thing: 
 
 ---
 
+## The computer went off while my scans were being filed
+
+**What happened.** The scans filed before that are in the archive, and the ones after it are still in your inbox. Only the one that was being filed can be half done: the scan itself in `inbox/processed/`, a copy of it in your library, and no record yet. Nothing puts it back by itself, so that no file of yours is ever moved or deleted behind your back.
+
+**Fix.** Run `fha doctor`, or `fha process` for whatever you file next. Either one names the scan it was at, says where its files are now and which of them is the original, and gives the command that files it once you have moved them back. It says so until that scan is filed or back in your inbox. For the rest, run your first command again. It leaves out what belongs to that scan, its back for instance, so the two never become two sources.
+
+**If it was one scan, or one folder, that you filed by itself,** neither command names it. `fha lint` does (W218), but only once a file of it has its new id. So look yourself:
+
+- **A scan from the inbox.** The scan, its back and your notes may be in `inbox/processed/` by now, with a copy of each in your library. Put them back in the inbox, move the copies to a folder outside your archive (and the file beside one that ends in `_exiftool_tmp`, if there is one), and file the scan again.
+- **A folder.** Some of its pages may be in your library by now: a document with the new id at the end of its name, a photo under its own name. Put them back in the folder before you file it again, or the rest becomes a source without them.
+
+---
+
+## A file beside my photo ends in `_exiftool_tmp`
+
+**What happened.** The computer went off, or a window was closed, while fha was writing a keyword or a caption into the photo. The new photo is written to a second file first (`farm.jpg_exiftool_tmp`) and then copied over the old one. Cut off during that copy, the photo itself is damaged and the second file is the only whole one. So fha changes neither, and says so when you next use that photo.
+
+**Fix.** If fha says that the two are the same, the copy was finished: delete the file that ends in `_exiftool_tmp`. Otherwise don't delete it before you have looked at both:
+
+1. Copy it to another folder, your desktop for instance, and rename that copy to the photo's own name, `farm.jpg`.
+2. Look at the copy and the photo side by side. Both may open, so look at the lower part of the picture (in a PDF, the last pages). Grey, smeared or missing means that one is damaged.
+3. If the photo is the damaged one, put the good copy in its place.
+4. Move the file that ends in `_exiftool_tmp` out of the folder, and do again what you were doing.
+
+If neither is whole, take the photo from your backup, or from the folder `originals_backup:` names in `fha.yaml` if you set one: it holds each photo as it was before fha first wrote into it.
+
+---
+
 ## I edited a record and now something's broken (bad YAML)
 
 **What happened.** The top of each record is structured text called YAML. A stray quote, a tab or a missing colon can make a record unreadable. It's easy to do and easy to undo.

@@ -13,7 +13,7 @@ Expected texts here are written out from the TOOLING §6/§9 suffix grammar
 role), never captured from the implementation's own output.
 
 Fixtures only (AGENTS_TOOLING §5): temp trees; the real archive is never
-touched. Run from tests/: py -3.14 -m unittest test_source_set_primary
+touched. Run: py -3.14 -m pytest tests/test_source_set_primary.py -q
 """
 
 import contextlib
