@@ -500,7 +500,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    format_relationship_entry / append_relationship_entry / add_relationship_entry
 #                                 write one entry, folded into one for the same tie, at
 #                                 the list's own indent (dashes may stand at the margin)
-#    relationship_entry_support: how far one claim bears out an entry as written
+#    relationship_entry_support / relationship_entry_proofs: how far one claim bears out
+#                                 an entry as written; the accepted claims that make its tie
 #    accepted_claims_naming: the accepted claims naming two people, as the files read now
 #    RecordedKin / recorded_kin_between: are two people already parent and child, or
 #                                 brother and sister (asked before a marriage makes
@@ -513,7 +514,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 worked out in memory before anything is written. Only a
 #                                 correction removes an entry, and only one that says
 #                                 line for line what a tool writes (_tie_entry_lines)
-#    relationship_plan_lines: the plain lines that say which records changed
+#    relationship_plan_lines: the plain lines that say which records changed (_ties_taken:
+#                                 what the command it prints takes away)
 #
 #  Ahnentafel derivation + stub promotion (the shared promote engine)
 #    resolve_root_generation   - validate fha.yaml root_generation: 'self'|'children' (#72)
@@ -6125,12 +6127,15 @@ def open_index_db(
 
 def open_index_quietly(
     archive_root: str | Path, required_tables: tuple[str, ...],
+    written: Iterable[str | Path] = (),
 ) -> tuple[sqlite3.Connection | None, bool]:
     """`.cache/index.sqlite` for a command that writes records and works
     without an index: `(connection, current)`. The connection is None when
     there is no index this version can read; `current` is False when a record
-    file is newer than it, or gone. Nothing is printed: what an old answer
-    means is the caller's to say. The caller closes the connection."""
+    file is newer than it, or gone. `written` are files the command has just
+    changed itself, which do not count: it knows what it wrote. Nothing is
+    printed: what an old answer means is the caller's to say. The caller closes
+    the connection."""
     archive_root = Path(archive_root)
     db_path = archive_root / '.cache' / 'index.sqlite'
     if sqlite_cache_schema_status(db_path, INDEX_SCHEMA_VERSION, required_tables)[0] != 'fresh':
@@ -6139,8 +6144,10 @@ def open_index_quietly(
     if mtime is None:
         return None, False
     snapshot = record_freshness_snapshot(archive_root)
-    current = (snapshot.newest <= mtime
-               and not record_manifest_is_stale(archive_root, snapshot.manifest))
+    ours = {_manifest_relpath(Path(p), archive_root) for p in written}
+    now, then = ({rel: t for rel, t in files.items() if rel not in ours} for files in (
+        snapshot.manifest, read_path_manifest(index_manifest_path(archive_root)) or {}))
+    current = not snapshot.unreadable and now == then and max(now.values(), default=0.0) <= mtime
     try:
         return sqlite3.connect(str(db_path)), current
     except sqlite3.Error:
@@ -18957,40 +18964,45 @@ def claim_owed_relationship_entries(
 
 
 def accepted_claims_naming(
-    archive_root: str | Path, a: str, b: str, alias_map: dict[str, str] | None,
-    also: Iterable[str] = (), *, read_all: bool = False,
+    archive_root: str | Path, pairs: Iterable[tuple[str, str]], alias_map: dict[str, str] | None,
+    also: Iterable[str] = (), *, read_all: bool = False, written: Iterable[str | Path] = (),
 ) -> list[tuple[str, dict]]:
-    """`(source id, claim)` for each accepted claim naming both people, read
-    from the source files as they stand, in claim-id order.
+    """`(source id, claim)` for each accepted claim naming both people of one
+    of `pairs`, read from the source files as they stand, in claim-id order.
 
     A tool asking whether a tie is proven must not be answered by an old
     index, so the index only says where to look, and a claim that has since
     been corrected or set aside is left out. When the index is missing or has
     not seen every file, `read_all` reads each source that could name both
     (every record of a large archive, so only for a question that needs it).
-    `also` adds claim ids to look at whatever the index says."""
-    archive_root = Path(archive_root)
+    Whatever the index says, the claims with an id in `also` are looked at, and
+    those in the files this command has `written`, which do not make the index
+    old (`open_index_quietly`)."""
+    archive_root, pairs = Path(archive_root), {frozenset(pair) for pair in pairs}
     wanted = {normalize_id(c) for c in also}
-    conn, current = open_index_quietly(archive_root, ('claims', 'claim_persons'))
+    conn, current = open_index_quietly(archive_root, ('claims', 'claim_persons'), written)
     if conn is not None:
         with contextlib.closing(conn), contextlib.suppress(sqlite3.Error):
-            wanted |= {normalize_id(r[0]) for r in conn.execute(
+            wanted |= {normalize_id(r[0]) for pair in pairs for r in conn.execute(
                 "SELECT DISTINCT c.id FROM claims c "
                 "JOIN claim_persons x ON x.claim_id = c.id AND x.person_id = ? "
                 "JOIN claim_persons y ON y.claim_id = c.id AND y.person_id = ? "
-                "WHERE c.status = 'accepted'", (a, b))}
-    found: dict[str, tuple[Path, dict]] = {}
+                "WHERE c.status = 'accepted'", tuple(pair))}
+    found = {cid: (Path(path), claim) for path in written
+             for cid, claim in record_claims_by_id(Path(path)).items()}
     if read_all and not current:
-        spelled = [{pid, *(key for key, value in (alias_map or {}).items()
-                           if through_survivors(value, alias_map) == pid)} for pid in (a, b)]
+        spelled = {pid: [pid] for pair in pairs for pid in pair}
+        for key, value in (alias_map or {}).items():
+            spelled.get(through_survivors(value, alias_map), []).append(key)
         for path in walk_files(archive_root / 'sources', suffix='.md'):
             try:
                 text = path.read_bytes().decode('utf-8', 'ignore').lower()
             except OSError:
                 continue
-            if all(any(word in text for word in words) for words in spelled):
+            if any(all(any(word in text for word in spelled[pid]) for pid in pair) for pair in pairs):
                 for cid, claim in record_claims_by_id(path).items():
-                    if cid in wanted or {a, b} <= set(claim_person_pids(claim, alias_map)):
+                    named = set(claim_person_pids(claim, alias_map))
+                    if cid in wanted or any(pair <= named for pair in pairs):
                         found[cid] = (path, claim)
     found |= locate_claim_records(archive_root, sorted(wanted - set(found)))
     out = []
@@ -19228,14 +19240,15 @@ def _item_without_claims(item: list[str]) -> list[str]:
 
 def remove_claims_from_relationships(
     text: str, claim_ids: Iterable[str], *, only: Callable[[dict], bool] | None = None,
+    instead: Callable[[dict], list[str]] | None = None,
 ) -> tuple[str, list[tuple[dict, str]]] | None:
     """Take `claim_ids` out of every `claims:` list in a person record's
     `relationships:` block, or out of the entries `only` picks.
 
-    No entry is ever removed. An entry whose last claim leaves loses its
-    `claims:` key and keeps every other line, because a plain `to:`/`type:`
-    entry carries nothing that says whether the owner typed it. Everything
-    else in the block is kept as written.
+    No entry is ever removed. An entry whose last claim leaves cites the ones
+    `instead` gives for it, else loses its `claims:` key; it keeps every other
+    line, because a plain `to:`/`type:` entry carries nothing that says whether
+    the owner typed it. Everything else in the block is kept as written.
 
     Returns `(new_text, changes)`, where each change is `(entry, what)` and
     `what` is 'unlinked' (the claim left the list), 'bare' (the entry is left
@@ -19264,7 +19277,7 @@ def remove_claims_from_relationships(
                 or (only is not None and not only(entry))):
             new_lines.extend(lines[s:tail_end])
             continue
-        kept = [c for c in cited if c not in drop]
+        kept = [c for c in cited if c not in drop] or (instead(entry) if instead else [])
         # An entry is never deleted here: nothing in a plain `to:`/`type:`
         # entry says whether the owner typed it. Only the claim goes, and an
         # entry left citing no evidence is named for the owner.
@@ -19408,6 +19421,22 @@ def relationship_entry_support(
         return 1 if said and shown and said != shown else 2
     named = claim_pids_in_role(claim, role, alias_map)
     return 2 if owner in named and (other is None or other in named) else 0
+
+
+def relationship_entry_proofs(
+    entry: dict, owner: str, claims: Iterable[tuple[str, dict]], alias_map: dict[str, str] | None,
+) -> list[str]:
+    """The ids of the accepted `claims` (`accepted_claims_naming`) that make the
+    tie one entry on `owner`'s record states. While there is one, `fha person
+    relate --remove` leaves the entry. A claim of another nature (a birth, for an
+    entry saying step parent) makes it only when the entry cites it: lint names
+    that disagreement, he settles it."""
+    cited = relationship_entry_claim_ids(entry)
+    source = normalize_id(strip_link_wrapper(str(entry.get('source') or '')))
+    return [cid for sid, claim in claims
+            for cid in [normalize_id(str(claim.get('id') or ''))]
+            if relationship_entry_support(claim, owner, entry, alias_map)
+            > (0 if cid in cited or (source and source == sid) else 1)]
 
 
 def _entry_can_take(
@@ -19586,7 +19615,8 @@ def plan_relationship_removals(
     claim_ids: Iterable[str],
     people: dict[str, tuple[Path, dict]],
     alias_map: dict[str, str] | None = None,
-    *, only: Callable[[str, dict], bool] | None = None,
+    *, naming: Callable[..., list[tuple[str, dict]]] | None = None,
+    only: Callable[[str, dict], bool] | None = None,
     written: Callable[[str, dict], list[str]] | None = None,
 ) -> dict:
     """The `relationships:` edits that take claims out of every person
@@ -19596,15 +19626,38 @@ def plan_relationship_removals(
     `written(owner, entry)`, the text a tool writes for that tie, is what it
     says line for line (`_drop_tool_entries`).
 
+    `naming(pairs, also=claim ids)` finds the accepted claims that name both
+    people of a pair (`accepted_claims_naming`). It is asked once, about
+    everybody the entries tie. A tie about to lose its last claim cites the
+    others that make it instead, and stays.
+
     Same shape as `plan_relationship_entries`; each line is `(other name,
     phrase, what, cid, other p-id)` with `what` 'unlinked' (the claim left
     the entry), 'bare' (that left it citing no evidence) or 'dropped' (the
     entry went, and no other says the same). The p-id is None when the entry
     names nobody on record. An entry written in a form not edited here is in
-    `problems`, by name, with the hand fix."""
+    `problems`, by name, with the hand fix. `others` are the claims found, and
+    `aliases` the alias map (`_ties_taken`)."""
     drop = [normalize_id(str(c)) for c in claim_ids]
     edits: dict[Path, dict] = {}
     problems: list[str] = []
+    pairs: set[tuple[str, str]] = set()
+    also: set[str] = set()
+    for pid, (_path, meta) in people.items():
+        for entry in block if isinstance(block := meta.get('relationships'), list) else ():
+            cited = relationship_entry_claim_ids(entry)
+            other = relationship_entry_target(entry, alias_map) if set(cited) & set(drop) else None
+            if other not in (None, pid):
+                pairs.add((pid, other))
+                also.update(cited)
+    others = [(sid, c) for sid, c in (naming(pairs, also=also) if naming and pairs else ())
+              if normalize_id(str(c.get('id') or '')) not in drop]
+
+    def instead(pid: str, entry: dict) -> list[str]:
+        if relationship_entry_is_guess(entry) or set(relationship_entry_claim_ids(entry)) - set(drop):
+            return []
+        return relationship_entry_proofs(entry, pid, others, alias_map)
+
     for pid, (path, meta) in people.items():
         def chosen(entry: Any, pid: str = pid) -> bool:
             return (isinstance(entry, dict)
@@ -19626,10 +19679,11 @@ def plan_relationship_removals(
         kept, dropped = before, []
         if written is not None:
             kept, dropped = _drop_tool_entries(
-                before, lambda e: written(pid, e) if chosen(e) else [])
+                before, lambda e: written(pid, e) if chosen(e) and not instead(pid, e) else [])
         # A list with nothing left in it (`relationships: []`) has no more to take.
         removed = ((kept, []) if dropped and _strict_meta(kept).get('relationships') == []
-                   else remove_claims_from_relationships(kept, drop, only=chosen))
+                   else remove_claims_from_relationships(
+                       kept, drop, only=chosen, instead=functools.partial(instead, pid)))
         after, changes = removed or (before, [])
         harm = None if after == before else frontmatter_edit_problem(
             after, before_meta=_strict_meta(before), changed_keys={'relationships'})
@@ -19662,8 +19716,9 @@ def plan_relationship_removals(
                 what = 'unlinked'
             cited = [c for c in relationship_entry_claim_ids(entry) if c in drop]
             lines.append((other_name, phrase, what, cited[0] if cited else drop[0], other))
+            lines += [(other_name, phrase, c) for c in instead(pid, entry)]
         edits[path] = {'pid': pid, 'before': before, 'after': after, 'lines': lines}
-    return {'edits': edits, 'problems': problems}
+    return {'edits': edits, 'problems': problems, 'others': others, 'aliases': alias_map}
 
 
 def _entry_in_words(
@@ -19729,32 +19784,32 @@ def _claim_puts_them_so(
 
 
 def plan_relationship_corrections(
-    before: dict, after: dict, beside: Iterable[dict],
+    before: dict, after: dict,
     people: dict[str, tuple[Path, dict]], alias_map: dict[str, str] | None,
-    *, claim_sources: dict[str, str] | None = None, links: LinkWriter | None = None,
+    *, naming: Callable[..., list[tuple[str, dict]]] | None = None,
+    claim_sources: dict[str, str] | None = None, links: LinkWriter | None = None,
 ) -> dict:
     """The `relationships:` edits an accepted claim calls for when it is
     corrected and stays accepted, worked out in memory before anything is
     written: the parents leave Ada's record and reach John's.
 
-    `before` is the claim as it was, `after` as it now is, `beside` every claim
-    of its source as they now are. It undoes only what this claim made: on a
-    record that keeps a list,
+    `before` is the claim as it was, `after` as it now is. It undoes only what
+    this claim made: on a record that keeps a list,
       - an entry the claim bore out as it was, and does not (or does less) as
-        it is (`relationship_entry_support`), stops citing it. The entry goes
-        too when its text is exactly what a tool writes for that tie
+        it is (`relationship_entry_support`), stops citing it. Another accepted
+        claim that makes the tie is cited in its place (`naming`, as
+        `plan_relationship_removals` takes it). With none, the entry goes too
+        when its text is exactly what a tool writes for that tie
         (`_drop_tool_entries`, in the link form of `links`); any other stays,
         and one left with no evidence is named;
       - the entries the claim owes now are added as on an accept
         (`plan_relationship_entries`);
-      - every other entry is left as it is. One that rests on this claim, or
-        on its source with `source:`, is named in `stranded` when the claim
-        does not say what the entry says.
+      - every other entry is left as it is, and one that cites this claim for
+        what it does not say is named in `stranded`.
 
     Returns the shape of `plan_relationship_entries`, with `stranded` as
-    `[(owner, name, phrase, why, other p-id)]`; the p-id is '' where removing
-    the tie is no answer: the entry cites other claims too, which may prove
-    it, or only its `subtype:` is out of date."""
+    `[(owner, name, phrase, why, other p-id)]`; the p-id is '' where another
+    accepted claim makes the tie, so removing it is no answer."""
     cid = normalize_id(str(after.get('id') or ''))
     sources = {normalize_id(k): normalize_id(v) for k, v in (claim_sources or {}).items()}
 
@@ -19771,25 +19826,8 @@ def plan_relationship_corrections(
             return []
         return _tie_entry_lines(people, other, role, claim_relationship_nature(before, role), cid, links)
 
-    def unsaid(pid: str, entry: dict) -> tuple[str, bool] | None:
-        """(what an entry left as it is has that the claim does not say, whether
-        the command that removes the tie is an answer), or None."""
-        role = str(entry.get('type') or '').strip().lower()
-        cited, sid = relationship_entry_claim_ids(entry), normalize_id(
-            strip_link_wrapper(str(entry.get('source') or '')))
-        if cid in cited and not lost(pid, entry):
-            if not support(after, pid, entry) and not _claim_puts_them_so(after, pid, entry, alias_map):
-                return f'citing {fmt_id_display(cid)}, which does not say so', len(cited) < 2
-            word = claim_relationship_nature(before, role)
-            if (word and word == relationship_entry_nature(entry)
-                    and not claim_relationship_nature(after, role)):
-                return f'with the word {word}, which {fmt_id_display(cid)} does not have', False
-        if not cited and sid and sid == sources.get(cid) and lost(pid, entry) and not any(
-                support(c, pid, entry) for c in beside):
-            return f'resting on {fmt_id_display(sid)}, whose accepted claims no longer say so', True
-        return None
-
-    plan = plan_relationship_removals([cid], people, alias_map, only=lost, written=written)
+    plan = plan_relationship_removals([cid], people, alias_map, naming=naming, only=lost,
+                                      written=written)
     edits = plan['edits']
     added = plan_relationship_entries(
         [after], people, alias_map, claim_sources=sources, links=links,
@@ -19797,17 +19835,41 @@ def plan_relationship_corrections(
     for path, edit in added['edits'].items():
         edits[path] = {**edit, 'before': edits[path]['before'],
                        'lines': edits[path]['lines'] + edit['lines']} if path in edits else edit
+    others = [*plan['others'], (sources.get(cid, ''), after)]
     stranded = []
     for pid, (path, meta) in people.items():
         block = (_strict_meta(edits[path]['after']) if path in edits else meta).get('relationships')
         for entry in block if isinstance(block, list) and not is_merged_meta(meta) else []:
-            found = (unsaid(pid, entry) if isinstance(entry, dict)
-                     and not relationship_entry_is_guess(entry) else None)
-            if found:
-                other, name, phrase = _entry_in_words(entry, people, alias_map)
-                stranded.append((pid, name, phrase, found[0], other if found[1] else ''))
-    return {'edits': edits, 'problems': plan['problems'] + added['problems'],
-            'no_list': added['no_list'], 'stranded': stranded}
+            if (cid not in relationship_entry_claim_ids(entry) or relationship_entry_is_guess(entry)
+                    or lost(pid, entry) or support(after, pid, entry)
+                    or _claim_puts_them_so(after, pid, entry, alias_map)):
+                continue
+            other, name, phrase = _entry_in_words(entry, people, alias_map)
+            if relationship_entry_proofs(entry, pid, others, alias_map):
+                other = ''
+            stranded.append((pid, name, phrase, f'citing {fmt_id_display(cid)}, which does not say so',
+                             other))
+    return {**plan, 'problems': plan['problems'] + added['problems'],
+            'no_list': added['no_list'], 'stranded': stranded, 'others': others}
+
+
+def _ties_taken(plan: dict, people: dict[str, tuple[Path, dict]], pid: str, other: str) -> str:
+    """`the tie`, or `the spouse and cousin ties` when there is more than one:
+    what `fha person relate --remove` takes from between two people once a plan
+    is carried out, as `pid` would say it."""
+    said = []
+    for me, them in ((pid, other), (other, pid)):
+        path, meta = people[me]
+        edit = plan['edits'].get(path)
+        block = (_strict_meta(edit['after']) if edit else meta).get('relationships')
+        for entry in block if isinstance(block, list) else ():
+            if relationship_entry_target(entry, plan['aliases']) == them and (
+                    relationship_entry_is_guess(entry)
+                    or not relationship_entry_proofs(entry, me, plan['others'], plan['aliases'])):
+                role = str(entry.get('type') or '').strip().lower()
+                said.append(role if me == pid else RECIPROCAL_RELATIONSHIP_TYPE.get(role, role))
+    words = [*dict.fromkeys(said)]
+    return f'the {", ".join(words[:-1])} and {words[-1]} ties' if len(words) > 1 else 'the tie'
 
 
 def relationship_plan_lines(
@@ -19817,16 +19879,21 @@ def relationship_plan_lines(
     under `dry_run`, would change), as `(level, text, path)`: one line per
     tie added or claim taken out, a warning per problem, and, for a tie
     written on one side only, one line saying the other record has no
-    `relationships:` list and was left alone. An entry left with no evidence
-    is named, and after them all comes the command that takes each such tie
-    off both records, once per pair. Shared by `fha claim` and
+    `relationships:` list and was left alone. After the entries that went comes
+    one line for a tie of his own that an older version of the tools joined a
+    claim to: nothing in the file tells it from a tool's. An entry left with no
+    evidence is named, and after them all comes the command that takes each such
+    tie off both records, once per pair. Shared by `fha claim` and
     `fha lint --fix-applied`, so both say it the same way."""
     out: list[tuple[str, str, Path | None]] = []
     given_entry: set[str] = set()      # people whose record gains an entry
     unproven: dict[frozenset, tuple[str, str]] = {}   # pairs left with no evidence
+    went = False
 
     def still_lists(pid: str, other_name: str, phrase: str, why: str, other: str | None,
                     path: Path | None) -> None:
+        if other == pid:
+            return      # two records since merged: there is nobody to take off
         still = 'would still list' if dry_run else 'still lists'
         by_hand = '; remove that entry by hand if it is wrong' if other is None else ''
         out.append(('info', f"{_person_label(people, pid)}'s record {still} {other_name} as "
@@ -19850,8 +19917,12 @@ def relationship_plan_lines(
                     if what == 'dropped' else
                     f"{name}'s record {lead} cite{s} claim {fmt_id_display(cid)} for {other} ({phrase}).")
             out.append(('info', said, path))
+            went = went or what == 'dropped'
             if what == 'bare':
                 still_lists(edit['pid'], other, phrase, 'with no evidence now', other_pid, path)
+    if went:
+        out.append(('info', 'If you had typed one of these ties yourself before the claim was accepted, '
+                            f'type it in again{" afterwards" if dry_run else ""}.', None))
     for pid, other, phrase, why, other_pid in plan.get('stranded', []):
         still_lists(pid, other, phrase, why, other_pid, people[pid][0])
     for text in plan.get('problems', []):
@@ -19859,7 +19930,8 @@ def relationship_plan_lines(
     lead = ('If that would be wrong, run this afterwards to take' if dry_run
             else 'If that is wrong, this takes')
     for pid, other in unproven.values():
-        out.append(('info', f'{lead} the tie between {_person_label(people, pid)} and '
+        out.append(('info', f'{lead} {_ties_taken(plan, people, pid, other)} between '
+                            f'{_person_label(people, pid)} and '
                             f'{_person_label(people, other)} off both records: '
                             f'`{fha_launcher()} person relate {fmt_id_display(pid)} --remove '
                             f'{fmt_id_display(other)}`', people[pid][0]))

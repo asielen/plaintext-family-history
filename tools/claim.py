@@ -184,7 +184,8 @@ parking an accepted one at suggested, takes it back out of every `claims:`
 list. Correcting one that stays accepted undoes only what the claim itself
 made, and adds what it makes now (`_lib.plan_relationship_corrections`): an
 entry goes only when it says, line for line, what a tool writes for that tie;
-anything else is his, and only loses the claim. An entry that cites the claim
+anything else is his, and only loses the claim. Where another accepted claim
+makes the tie, the entry stays and cites that one. An entry that cites the claim
 for a tie it never made is left as it is, and named, and so is an event record
 that still names someone the claim has dropped (`_say_events_still_naming`).
 
@@ -312,6 +313,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import difflib
+import functools
 import io
 import itertools
 import math
@@ -397,6 +399,7 @@ from _lib import (
     question_ref_ids,
     read_record,
     read_text_exact,
+    accepted_claims_naming,       # another accepted claim that makes the same tie
     KIN_CLAIM_TYPES,              # relationships: entries an accepted claim owes (SPEC §9)
     person_alias_map,
     plan_relationship_corrections,
@@ -2880,7 +2883,7 @@ _TIE_FIELDS = ('type', 'subtype', 'negated', 'persons', 'roles')
 def _apply_relationships(
     archive_root: Path, result: Result, *,
     accepted: list[dict] = (), uncited: list[str] = (),
-    corrected: tuple[dict, dict, list[dict]] | None = None,
+    corrected: tuple[dict, dict] | None = None,
     sources: dict[str, str] | None = None, dry_run: bool = False,
 ) -> None:
     """Keep the person records' `relationships:` lists in step with the decision.
@@ -2905,11 +2908,12 @@ def _apply_relationships(
     left citing no evidence is named in a plain line for the owner, with the
     command that takes it away.
 
-    `corrected` is `(the claim as it was, as written, every claim of its
-    source as written)`, for one that was and stays accepted: only the ties it
-    made and does not make now leave the records
-    (`_lib.plan_relationship_corrections`). One line says it is still accepted
-    and whose records changed. A batch only sets a status, so it corrects none.
+    `corrected` is `(the claim as it was, as written)`, for one that was and
+    stays accepted: only the ties it made and does not make now leave the
+    records (`_lib.plan_relationship_corrections`). One line says it is still
+    accepted and whose records changed. A batch only sets a status, so it
+    corrects none. Either way, a tie another accepted claim makes stays, citing
+    that one.
     `sources` maps a claim id to its source, so an entry citing that source
     with `source:` counts as already applying the claim.
 
@@ -2920,7 +2924,7 @@ def _apply_relationships(
     `data['relationships_updated']` lists the people whose records changed
     (or would), so `fha serve` rebuilds the person rows."""
     uncited = [normalize_id(c) for c in uncited]
-    was, now = corrected[:2] if corrected else ({}, {})
+    was, now = corrected or ({}, {})
     named = [*accepted, was, now]
     people, plan = {}, {'edits': {}, 'problems': []}
     links = None
@@ -2932,14 +2936,16 @@ def _apply_relationships(
         # The entries name people and claims as links: in the file-name form
         # when fha.yaml says links: obsidian (SPEC §18).
         links = link_writer(archive_root)
+        naming = functools.partial(accepted_claims_naming, archive_root, alias_map=aliases,
+                                   read_all=True, written=result.changed)
         if corrected:
-            plan = plan_relationship_corrections(*corrected, people, aliases,
+            plan = plan_relationship_corrections(*corrected, people, aliases, naming=naming,
                                                  claim_sources=sources, links=links)
         elif accepted:
             plan = plan_relationship_entries(accepted, people, aliases, claim_sources=sources,
                                              links=links)
         else:
-            plan = plan_relationship_removals(uncited, people, aliases)
+            plan = plan_relationship_removals(uncited, people, aliases, naming=naming)
         for pid in sorted({p for c in named for p in claim_person_pids(c, aliases)} - set(people)):
             path = find_person_record_path(archive_root, pid)
             if path is not None:
@@ -2977,11 +2983,9 @@ def _apply_relationships(
     for path, error in failed.items():
         result.add('warning',
                    f'{path.name} could not be written ({error}), so it was left as it was. Check '
-                   'that it is not open in another program or set to read-only, then run '
-                   + ('the same command again: it names what is left there, with the commands.'
-                      if corrected else '`fha lint`, which lists what is left to put right there '
-                                        '(`fha lint --fix-applied` adds the missing entries).'),
-                   path=path)
+                   'that it is not open in another program or set to read-only, then run `fha lint`, '
+                   'which lists what is left to put right there (`fha lint --fix-applied` adds the '
+                   'missing entries).', path=path)
     if failed or plan['problems']:
         result.exit_code = max(result.exit_code, EXIT_WARNINGS)
 
@@ -3651,8 +3655,7 @@ def run_claim(
                 accepted=[accepted_now] if accepted_now is not None else [],
                 uncited=[cid] if status in _UNCITE_STATUSES or (
                     status == 'suggested' and was_accepted) else [],
-                corrected=(read_claim, written_claim, claims_in_text(new_text) or [])
-                if is_correction else None,
+                corrected=(read_claim, written_claim) if is_correction else None,
                 sources={cid: result.data['source_id']} if result.data.get('source_id') else {})
 
     if not _in_batch:

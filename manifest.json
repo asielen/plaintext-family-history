@@ -1324,7 +1324,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "2167eccaf697ae0f646f32a6617fe1e0db7b6c56cce0e1f639c482a598074b4b",
+      "sha256": "9cbb5256a9ce3648c19d7d7cdb9a61423fd5d119b73761adcaa0114790d10e9b",
       "spec_version": "2.99",
       "src": "tools/_lib.py"
     },
@@ -1485,7 +1485,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "f6741ba7236d43e7dbe7b5bd19323932c00562fcbc605dccb07873119423a4f7",
+      "sha256": "bf8e2675c96c817d7571e1b6c33c02cb82d9b6f9035f51c5c9504fa391dd1690",
       "spec_version": "2.99",
       "src": "tools/claim.py"
     },
@@ -1618,7 +1618,7 @@
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "e95e17236f0004cb869963d0d363381404ba4a491b426ac69647a6271a515b64",
+      "sha256": "3f743d3d05ed35fac26e006442bd0ddbfa26c89eeb1244b78b2dc0a07f4b442e",
       "spec_version": "2.99",
       "src": "tools/person.py"
     },
@@ -2795,7 +2795,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "15a18405783369a12056a1d0678abf44eb00a38554e1e3d3c2c331b736533fd7",
+      "sha256": "2ddd08b0a0cdb1b563c375c65b59dc0759eee1f3cde35fcac56e537a2c7ad817",
       "spec_version": "2.99"
     },
     {
@@ -2837,14 +2837,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "bab25718455d128ba8fd5f806a21bdcd92f2b3c923385f225c3c26b06b9a714b",
+      "sha256": "5398cbb518c6efd4dd287787300b8741cb182cdf11f01c5c885f03f27e7eb0e8",
       "spec_version": "2.99",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "3598fb35e2dee394e6eb426b8d7432b288b603d1d919774e2649d42fab53b69f",
+      "sha256": "e58ea019b8e311178997e54438e333e6148ee8947a7931bf7e87d7c2f7c64406",
       "spec_version": "2.99",
       "src": "TOOLING.md"
     },

@@ -250,10 +250,11 @@ class BatchAcceptTests(unittest.TestCase):
 class UncitingTests(unittest.TestCase):
     """Disputing, rejecting or superseding takes the claim out of the lists."""
 
-    def _setup(self, margaret_block: str, thomas_block: str) -> tuple[Path, str, str]:
+    def _setup(self, margaret_block: str, thomas_block: str,
+               older: str = 'suggested') -> tuple[Path, str, str]:
         thomas, t_text = _person('Thomas Hartley', THOMAS, thomas_block)
         margaret, m_text = _person('Margaret Cole', MARGARET, margaret_block)
-        src, s_text = _source(_rel_claim('accepted'), _rel_claim('accepted', cid=OLDER))
+        src, s_text = _source(_rel_claim('accepted'), _rel_claim(older, cid=OLDER))
         root = _build({thomas: t_text, margaret: m_text, src: s_text})
         return root, thomas, margaret
 
@@ -323,7 +324,7 @@ class UncitingTests(unittest.TestCase):
 
     def test_parking_in_a_batch_takes_them_out_too(self) -> None:
         block = 'relationships:\n' + _entry(MARGARET, 'Margaret Cole', 'parent', [OLDER, REL])
-        root, thomas, _margaret = self._setup('', block)
+        root, thomas, _margaret = self._setup('', block, 'accepted')
         claim.run_claim_batch(root, claim_ids=[REL, OLDER], status='suggested')
         self.assertIn(_entry(MARGARET, 'Margaret Cole', 'parent') + '---', _read(root, thomas))
 
@@ -370,7 +371,7 @@ class UncitingTests(unittest.TestCase):
                       _read(root, thomas))
 
     def test_an_empty_list_is_still_a_kept_list(self) -> None:
-        root, thomas, _margaret = self._setup('', 'relationships: []\n')
+        root, thomas, _margaret = self._setup('', 'relationships: []\n', 'accepted')
         # Lint still asks for the accepted ties, and the writers open it up.
         self.assertTrue([f for f in _codes(root, 'W115') if REL in f.message])
         lint.run_lint(root, {}, fix_applied=True)

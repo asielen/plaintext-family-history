@@ -308,6 +308,7 @@ from _lib import (
     person_alias_map,
     read_person_records,
     relationship_entry_claim_ids,
+    relationship_entry_proofs,
     relationship_entry_is_guess,
     relationship_entry_support,
     relationship_entry_target,
@@ -4843,25 +4844,15 @@ def run_unrelate(
                for (path, text, meta, me), other in ((owner, tid), (target, pid))]
     listed = [e for _record, _other, found in between for _n, e in found]
     claims = accepted_claims_naming(
-        archive_root, pid, tid, alias_map,
+        archive_root, [(pid, tid)], alias_map,
         [c for e in listed for c in relationship_entry_claim_ids(e)],
         read_all=not all(map(relationship_entry_is_guess, listed)))
-
-    def proofs(me: str, entry: dict) -> list[str]:
-        """The accepted claims that make one entry's tie. A claim of another
-        nature (a birth, for an entry saying step parent) makes it only when
-        the entry cites it: lint names that disagreement, he settles it."""
-        cited = relationship_entry_claim_ids(entry)
-        source = normalize_id(strip_link_wrapper(str(entry.get('source') or '')))
-        return [cid for sid, claim in claims
-                for cid in [normalize_id(str(claim.get('id') or ''))]
-                if relationship_entry_support(claim, me, entry, alias_map)
-                > (0 if cid in cited or (source and source == sid) else 1)]
 
     sides: list[dict] = []
     for (path, text, meta, me), other, found in between:
         going = [(n, e) for n, e in found
-                 if relationship_entry_is_guess(e) or not proofs(me, e)]
+                 if relationship_entry_is_guess(e)
+                 or not relationship_entry_proofs(e, me, claims, alias_map)]
         if not going:
             continue
         dropped = drop_relationship_entries(text, [n for n, _e in going])
@@ -4882,8 +4873,9 @@ def run_unrelate(
     ties = [{'to': tid, 'type': role} for role in (*RELATIONSHIP_ENTRY_ROLES, 'sibling')]
     proof = [fmt_id_display(str(claim.get('id'))) for _sid, claim in claims
              if any(relationship_entry_support(claim, pid, tie, alias_map) for tie in ties)]
-    proof += [fmt_id_display(c) for (_p, _t, _m, me), _other, found in between
-              for _n, e in found for c in proofs(me, e) if fmt_id_display(c) not in proof]
+    proof += [fmt_id_display(c) for (_p, _t, _m, me), _other, found in between for _n, e in found
+              for c in relationship_entry_proofs(e, me, claims, alias_map)
+              if fmt_id_display(c) not in proof]
     if not sides:
         pair = f'{names[pid]} and {names[tid]}'
         if proof:
