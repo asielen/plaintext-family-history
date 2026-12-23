@@ -1208,7 +1208,7 @@ Two or more names, or one name with `*` or `?` in it. One name is filed as above
 
 - **The note.** Before each item the run writes `.cache/filing-<process id>.json`, whole each time, and deletes it when it ends by itself. It has when the run started, the command, how many of how many are filed, the item with the id it was given, and each of its files with the places the filing takes it. Places are written as he knows them (`inbox/...`, `photos/...`), never as a path of one computer, so a copy of the archive looks at its own files.
 - **What he is told** (`_lib.filings_cut_short`). While a note is there and its run is over, `fha process`, for one file or many, and `fha doctor` name the item, how many were filed before it, that nothing was put back, where each of its files is now (found by looking), and the command that files it once they are back. This stops no run and changes no exit code of `fha process`.
-- **Settled.** Nothing is said, and the next `fha process` that is not a preview deletes the note, once the item has its record (for a folder that joins a source, once that record lists its files), or its files are back where they were with no id in them and no copy left over, or he filed it under another id.
+- **Settled.** Nothing is said, and the next `fha process` that is not a preview deletes the note, once the item has its record, or its files are back where they were with no id in them and no copy left over, or he filed it under another id. In a folder that joins a source, each page counts by itself: one the record lists by now is not named, and one that is back in the folder may have the id in it.
 
 One file filed by itself leaves no note. Lint names what that leaves (W218).
 
