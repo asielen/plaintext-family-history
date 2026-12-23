@@ -58,16 +58,17 @@ class _Recorder:
         self.calls: list[list[str]] = []
         self.result = SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
-    def __call__(self, cmd, **_kwargs):
+    def __call__(self, cmd, **kwargs):
         # The writer passes its arguments in a UTF-8 argument file (`-@`, so
         # non-ASCII values survive Windows' command line); unfold it here so a
         # test reads the arguments exiftool would see.
         cmd = list(cmd)
-        if '-@' in cmd:
+        if '-@' in cmd and '-' not in cmd:      # `-` stands for stdin, which has the names of the files
             i = cmd.index('-@')
             cmd = cmd[:i] + Path(cmd[i + 1]).read_text(encoding='utf-8').splitlines() + cmd[i + 2:]
         self.calls.append(cmd)
-        return self.result
+        return self.result if kwargs.get('text') else SimpleNamespace(
+            returncode=self.result.returncode, stdout=self.result.stdout.encode(), stderr=self.result.stderr.encode())
 
 
 def _CLEAN_IPTC(*_a, **_k) -> dict:
@@ -525,6 +526,12 @@ class RealNonAsciiTests(unittest.TestCase):
                 self.assertEqual(_lib.read_embedded_keywords(path, command='t'), [f'SOURCE: {SID}'])
                 self.assertEqual([p.name for p in self.tmp.iterdir()], [name])
                 path.unlink()
+
+    def test_lint_reads_the_keywords_of_such_files_too(self) -> None:
+        paths = [write_fixture(self.tmp / name) for name in ('Łódź farm.jpg', '家.tif', 'Müller.png', 'farm.jpg')]
+        for path in paths:
+            self.assertIsNone(self._write(path, add=[f'SOURCE: {SID}']))
+        self.assertEqual(lint._read_exif_keywords(paths, set())[0], {p.resolve(): {SID.lower()} for p in paths})
 
     def test_a_summary_goes_into_a_photo_whatever_its_name(self) -> None:
         # The name and the words went on exiftool's command line, which Windows

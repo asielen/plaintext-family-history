@@ -286,7 +286,6 @@ from _lib import (
     carries_person_record_fields,
     fmt_id_display,
     format_edtf_error,
-    format_exiftool_error,
     format_roots_orphan_warning,
     format_source_type_error,
     format_w120_message,
@@ -302,7 +301,7 @@ from _lib import (
     files_entry_is_main,
     flag_true,
     is_valid_id,
-    KEYWORD_READ_ARGS,
+    read_keyword_rows,
     keyword_values_from_row,
     FhaConfigError,
     load_fha_yaml,
@@ -435,7 +434,7 @@ configure_utf8_stdout()
 #    _check_reverse_inventory    - E011: document files vs source inventory lists
 #    _check_embedded_source_keywords - E012: exiftool SOURCE: keyword vs inventory;
 #                                   also runs W131 off the same exiftool pass
-#    _run_exiftool_keyword_rows  - ONE exiftool keyword read (_lib.KEYWORD_READ_ARGS) over
+#    _run_exiftool_keyword_rows  - ONE exiftool keyword read (_lib.read_keyword_rows) over
 #                                   one batch of files (monkeypatchable seam,
 #                                   mirrors photoindex.py's own _run_exiftool -
 #                                   tools never import tools)
@@ -8746,37 +8745,16 @@ _KEYWORD_BATCH_SIZE = 50
 
 
 def _run_exiftool_keyword_rows(paths: list[Path]) -> list[dict]:
-    """One exiftool keyword read (`_lib.KEYWORD_READ_ARGS`: IPTC Keywords, XMP
-    dc:subject, Lightroom's lr:hierarchicalSubject - #252) over this BATCH.
+    """The keywords of this BATCH of files, by one exiftool run (`_lib.read_keyword_rows`).
 
     A monkeypatchable seam (tests substitute canned JSON rows so `--with-exif`
-    is exercised with no real exiftool binary on PATH) - mirrors the same
-    split photoindex.py keeps for its own `_run_exiftool`. Batching across a
-    whole scan is the CALLER's job (`_read_exif_keywords`, immediately below)
-    - this function makes exactly one exiftool call for whatever `paths` it
-    is given (the caller keeps that at or under `_KEYWORD_BATCH_SIZE`) and
-    returns that call's rows, nothing more. Raises RuntimeError when exiftool
-    itself is missing, or when the batch's JSON cannot be parsed - both
-    environment problems the caller (`_check_embedded_source_keywords`) turns
-    into one E012 finding rather than crashing the whole lint run.
+    is exercised with no real exiftool binary on PATH). Batching across a whole
+    scan is the CALLER's job (`_read_exif_keywords`, immediately below), which
+    keeps `paths` at or under `_KEYWORD_BATCH_SIZE`. Raises RuntimeError when
+    exiftool is missing or gave no answer, which `_check_embedded_source_keywords`
+    turns into one E012 finding rather than crashing the whole lint run.
     """
-    cmd = ['exiftool', '-j', *KEYWORD_READ_ARGS] + [str(p) for p in paths]
-    try:
-        proc = subprocess.run(
-            cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-        )
-    except FileNotFoundError as e:
-        raise RuntimeError(format_exiftool_error('fha lint --with-exif')) from e
-    if proc.returncode not in (0, 1):
-        raise RuntimeError(f'exiftool failed while reading embedded metadata: {proc.stderr.strip()}')
-    try:
-        return json.loads(proc.stdout or '[]')
-    except json.JSONDecodeError as e:
-        raise RuntimeError(f'exiftool returned invalid JSON: {e}') from e
+    return read_keyword_rows(paths, command='fha lint --with-exif')
 
 
 def _source_ids_in_keywords(values: list[str]) -> set[str]:

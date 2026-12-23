@@ -274,7 +274,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES - documents-root formats that hold a keyword
 #    keyword_fields_from_row / keyword_values_from_row - one exiftool row -> keywords
 #    read_keyword_row / read_embedded_keywords - the shared keyword read
-#    read_many_keywords        - the same for many files, by one exiftool run
+#    read_keyword_rows / read_many_keywords - the same for many files, by one exiftool run
 #    clear_read_only_bit       - an original off read-only media can be written into (#110)
 #    size_and_time             - is a file still the one it was a moment ago?
 #    exiftool_tmp_of / half_written - a photo whose last change was cut off half way is
@@ -8623,6 +8623,28 @@ def read_embedded_keywords(path: str | Path, *, command: str) -> list[str]:
 _KEYWORDS_READ_AT_ONCE = 500
 
 
+def read_keyword_rows(paths: Iterable[Path], *, command: str) -> list[dict]:
+    """The keyword fields of many files, by one exiftool run: a JSON row for each.
+
+    Their names go in on stdin, as UTF-8 (see `_run_exiftool`): one name such as
+    `Łódź.jpg` on the command line cost the answer for all of them. Raises
+    `ExiftoolUnavailableError` when exiftool is not installed, and a plain
+    RuntimeError when it gave no answer.
+    """
+    try:
+        proc = subprocess.run(
+            ['exiftool', '-charset', 'filename=utf8', '-@', '-', '-j', '-Error', *KEYWORD_READ_ARGS],
+            check=False, capture_output=True, input=b''.join(os.fsencode(p) + b'\n' for p in paths))
+        if proc.returncode in (0, 1):
+            return json.loads(proc.stdout.decode('utf-8', 'replace') or '[]')
+        why = proc.stderr.decode('utf-8', 'replace').strip()
+    except FileNotFoundError as e:
+        raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
+    except (OSError, ValueError) as e:
+        why = str(e)
+    raise RuntimeError(f'exiftool failed while reading keywords: {why}')
+
+
 def read_many_keywords(paths: list[Path], *, command: str) -> dict[Path, list[str]]:
     """The keywords in each of `paths`, by one exiftool run for many of them.
 
@@ -8634,17 +8656,10 @@ def read_many_keywords(paths: list[Path], *, command: str) -> dict[Path, list[st
     for start in range(0, len(paths), _KEYWORDS_READ_AT_ONCE):
         chunk = paths[start:start + _KEYWORDS_READ_AT_ONCE]
         try:
-            proc = subprocess.run(
-                ['exiftool', '-charset', 'filename=utf8', '-@', '-', '-j', '-Error', *KEYWORD_READ_ARGS],
-                check=False, capture_output=True,
-                input=b''.join(os.fsencode(p) + b'\n' for p in chunk))
-        except FileNotFoundError as e:
-            raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
-        except OSError:
-            return out
-        try:
-            rows = json.loads(proc.stdout.decode('utf-8', 'replace') or '[]')
-        except ValueError:
+            rows = read_keyword_rows(chunk, command=command)
+        except ExiftoolUnavailableError:
+            raise
+        except RuntimeError:
             continue
         wanted = set(chunk)
         for row in rows:
