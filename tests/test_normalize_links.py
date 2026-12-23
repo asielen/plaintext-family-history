@@ -305,6 +305,29 @@ class NamesBesideIdsTests(unittest.TestCase):
             [p for p, _ in resolve_claim_persons_with_roles(before['claims'][0])],
             [p for p, _ in resolve_claim_persons_with_roles(after['claims'][0])])
 
+    # Header shapes the rewrite would spoil: a comment on a line of its own
+    # between two people whose dashes stand at another indent than the tool's,
+    # and a letter quoted in the header that has a `people:` line of its own.
+    SPOILED = {
+        'dashes at the margin': 'people:\n- P-1111111111\n# Thomas signed too\n- P-2222222222\n',
+        'dashes further in': 'people:\n    - P-1111111111\n# Thomas signed too\n    - P-2222222222\n',
+        'a quoted text': 'people: [P-1111111111]\nprovenance: "Aunt Ruth wrote:\n\npeople: [[Maggie]]\n"\n',
+    }
+
+    def test_a_header_the_rewrite_would_spoil_is_left_alone_and_named(self) -> None:
+        for shape, lines in self.SPOILED.items():
+            for write in (False, True):
+                with self.subTest(shape, write=write):
+                    text = f'---\nid: S-5555555555\ntitle: Census\n{lines}---\n\nSee [S-fa00000001].\n'
+                    self.record.write_text(text, encoding='utf-8')
+                    result = normalize_links.run_normalize_links(self.archive, {}, write=write)
+                    said = ' '.join(m.text for m in result.messages)
+                    self.assertEqual(self.record.read_text(encoding='utf-8'), text)
+                    self.assertEqual(result.exit_code, EXIT_WARNINGS, said)
+                    self.assertIn('sources/other/census_S-5555555555.md: nothing in it was changed', said)
+                    self.assertNotIn('sources/other/census_S-5555555555.md', result.data['diffs'])
+        self.assertNotIn('already in canonical form', said)   # it is not
+
 
 if __name__ == '__main__':
     unittest.main()

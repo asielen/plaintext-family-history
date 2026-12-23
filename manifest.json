@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.99",
-  "generated": "2026-12-22",
+  "generated": "2026-12-23",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1604,7 +1604,7 @@
     {
       "path": ".fha/tools/normalize_links.py",
       "category": "operating",
-      "sha256": "ec8debbe315c56e73f72b3c9e8381a8890e648265534a89cbe93c274aced807a",
+      "sha256": "118b171995fb1a85a28903ebd2a99d18cf32c8124dd2d0525ac65f97171e0fc9",
       "spec_version": "2.99",
       "src": "tools/normalize_links.py"
     },
@@ -2844,7 +2844,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "e12123b41e4b735df7f11198c9a33d9215e352d9742c0b6eb7c3dd26af0cfa02",
+      "sha256": "dbe6e3d943944855771535821e93b23bfdc565066c12c0ff1f7d62aaa1c4c91c",
       "spec_version": "2.99",
       "src": "TOOLING.md"
     },
