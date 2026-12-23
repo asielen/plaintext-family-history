@@ -5,7 +5,7 @@ and feeds each through `run_capture` wholesale, then parks the bundle in
 `.ingested/`. No network, no browser: bundles are built in a temp staging dir
 here, reusing the committed capture-samples HTML as the raw `page.html`.
 
-Run: python -m unittest tests.test_capture_ingest -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_capture_ingest.py -q
 """
 
 import io

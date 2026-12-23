@@ -23,24 +23,37 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
 from _lib import pid_is_running  # noqa: E402
 
-_REAL_TEMP = 'FHA_TESTS_REAL_TEMP'      # set by the first process, and inherited by its workers
-
 
 def move_in() -> Path:
     """Give this process its own temp folder, and return it."""
-    real = Path(os.environ.setdefault(_REAL_TEMP, tempfile.gettempdir()))
-    os.environ.setdefault('PYTEST_DEBUG_TEMPROOT', str(real))
+    # Where pytest puts its own folders. The workers of a parallel run inherit
+    # it, so theirs are here too and not inside the folder of the first process.
+    real = Path(os.environ.setdefault('PYTEST_DEBUG_TEMPROOT', tempfile.gettempdir()))
     homes = real / 'fha-tests'
     homes.mkdir(exist_ok=True)
-    for left in homes.iterdir():
-        if left.name == str(os.getpid()) or not pid_is_running(left.name):
-            remove(left)
+    clear(homes)
     home = homes / str(os.getpid())
     home.mkdir(exist_ok=True)
     os.environ.update(dict.fromkeys(('TMPDIR', 'TEMP', 'TMP'), str(home)))
     tempfile.tempdir = str(home)
-    atexit.register(remove, home)
+    atexit.register(move_out, home)
     return home
+
+
+def move_out(home: Path) -> None:
+    """Remove this process's folder, and what a worker of it left: pytest-xdist
+    stops one that is still tidying up ten seconds after the last test."""
+    remove(home)
+    clear(home.parent)
+
+
+def clear(homes: Path) -> None:
+    """Remove the folders of the runs that are over. Only a folder named after a
+    process is one of ours."""
+    with contextlib.suppress(OSError):
+        for left in homes.iterdir():
+            if left.name.isdecimal() and not pid_is_running(left.name):
+                remove(left)
 
 
 def remove(folder: Path) -> None:

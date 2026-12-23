@@ -7,7 +7,7 @@ the command every error in the suite points at - now has a line for it: on
 set up, with a ready-to-paste `originals_backup:` line naming a folder the
 safety-copy rule actually accepts.
 
-Run: py -3.14 -m unittest tests.test_doctor_originals_backup -v
+Run: py -3.14 -m pytest tests/test_doctor_originals_backup.py -q
 """
 
 from __future__ import annotations

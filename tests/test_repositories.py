@@ -10,7 +10,7 @@ period, and a period counts only when it wholly covers the date) and the
 ranking the doc states, never from the code's current output. Synthetic
 places only; the list is a small fixture file, not the shipped catalog.
 
-    py -3.14 -m unittest tests.test_repositories
+    py -3.14 -m pytest tests/test_repositories.py -q
 """
 
 import io

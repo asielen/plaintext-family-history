@@ -37,12 +37,18 @@ class TempHomeTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.temp = Path(temp.name)
         self.env = {**os.environ, 'TMPDIR': temp.name, 'TEMP': temp.name, 'TMP': temp.name}
-        for inherited in ('FHA_TESTS_REAL_TEMP', 'PYTEST_DEBUG_TEMPROOT'):
-            self.env.pop(inherited, None)
+        self.env.pop('PYTEST_DEBUG_TEMPROOT', None)   # set by the run this one is in
 
     def python(self, *args):
         return subprocess.run([sys.executable, *args], cwd=TESTS, env=self.env, text=True,
                               capture_output=True, timeout=300)
+
+    def live(self):
+        """A run that has made an archive and is still going, and that archive."""
+        run = subprocess.Popen([sys.executable, '-c', _MAKES_AN_ARCHIVE + 'sys.stdin.read()'], cwd=TESTS,
+                               env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(run.communicate)
+        return run, Path(run.stdout.readline().strip())
 
     def left(self):
         return sorted(p.name for p in (self.temp / 'fha-tests').iterdir())
@@ -56,13 +62,45 @@ class TempHomeTests(unittest.TestCase):
     def test_what_a_stopped_run_left_goes_with_the_next_and_a_live_run_keeps_its_own(self):
         stopped = self.python('-c', _MAKES_AN_ARCHIVE + 'os._exit(1)')
         self.assertTrue(Path(stopped.stdout.strip()).is_dir())
-        live = subprocess.Popen([sys.executable, '-c', _MAKES_AN_ARCHIVE + 'sys.stdin.read()'], cwd=TESTS,
-                                env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        self.addCleanup(live.communicate)
-        made = Path(live.stdout.readline().strip())
+        _, made = self.live()
         self.assertFalse(Path(stopped.stdout.strip()).exists())
         self.assertEqual(self.python('-c', _MAKES_AN_ARCHIVE).returncode, 0)
         self.assertEqual((made / 'people' / 'thomas.md').read_text(), 'Thomas Hartley')
+
+    def test_what_a_stopped_worker_left_goes_when_the_run_ends(self):
+        run, _ = self.live()
+        worker, made = self.live()
+        worker.kill()
+        worker.wait(30)
+        self.assertTrue(made.is_dir())
+        run.stdin.close()
+        run.wait(60)
+        self.assertEqual(self.left(), [])
+
+    def test_a_folder_that_is_not_a_runs_stays(self):
+        (self.temp / 'fha-tests' / 'notes').mkdir(parents=True)
+        self.assertEqual(self.python('-c', _MAKES_AN_ARCHIVE).returncode, 0)
+        self.assertEqual(self.left(), ['notes'])
+
+    def test_a_tool_a_test_starts_makes_its_files_there_too(self):
+        ran = self.python('-c', _MAKES_AN_ARCHIVE + 'import subprocess\nsubprocess.run([sys.executable, "-c", '
+                                '"import tempfile; print(tempfile.mkdtemp())"], check=True)')
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        made = Path(ran.stdout.splitlines()[-1])
+        self.assertTrue(made.is_relative_to(self.temp / 'fha-tests'), made)
+        self.assertEqual(self.left(), [])
+
+    def test_the_folders_pytest_keeps_stay_after_the_run(self):
+        # To look into after a failure; pytest removes them itself, three runs later.
+        # --rootdir, or it lists every folder above the file, the real Temp too.
+        one = self.temp / 'test_one.py'
+        one.write_text('def test_one(tmp_path):\n    (tmp_path / "page.html").write_text("Thomas Hartley")\n')
+        ran = self.python('-c', 'import _temp_home, sys, pytest\n_temp_home.move_in()\n'
+                                'sys.exit(pytest.main(["-q", "-p", "no:cacheprovider", "--rootdir", *sys.argv[1:]]))',
+                          str(self.temp), str(one))
+        self.assertEqual(ran.returncode, 0, ran.stdout[-2000:])
+        self.assertEqual(len(list(self.temp.glob('pytest-of-*/pytest-0/test_one0/page.html'))), 1)
+        self.assertEqual(self.left(), [])
 
     def test_a_link_goes_and_the_folder_it_points_to_stays(self):
         kept = self.temp / 'photos'

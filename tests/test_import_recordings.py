@@ -63,7 +63,7 @@ What is covered here:
      name of the root holding it - never an absolute path, never a `../..` climb,
      never a bare filename that cannot say which file matched.
 
-Run: python -m unittest tests.test_import_recordings -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_import_recordings.py -q
 """
 
 import hashlib
