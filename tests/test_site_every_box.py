@@ -307,5 +307,49 @@ class EveryBoxTests(_Built):
                          {way: len(rows) for way, rows in found.items()})
 
 
+# The two kinds of box in the workbench, and a server that answers when told to.
+WORKBENCH_BOXES = """<!DOCTYPE html><meta charset="utf-8">
+<form class="wb-search"><input name="wbq"><div class="wb-search-results" hidden><ul class="wb-lookup-results"></ul></div></form>
+<div class="wb-lookup"><input class="wb-lookup-q" data-wb-kind="person"><ul class="wb-lookup-results"></ul></div>
+<script>
+var asked = {};
+window.fetch = function (url) {
+  return new Promise(function (answer, fail) {
+    asked[new URL(url, 'http://localhost').searchParams.get('q')] = { fail: fail, answer: function (name) {
+      answer({ json: function () { return { results: [{ id: 'p-typ0000001', type: 'person', label: name }] }; } });
+    } };
+  });
+};
+</script>
+<script src="SCRIPT"></script>
+"""
+
+
+@unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+class WorkbenchBoxTests(unittest.TestCase):
+    def test_a_late_answer_does_not_replace_the_list(self):
+        # The workbench asks as he types, and "o" can take longer than "obrien".
+        c = Cdp(idx.CHROME, 800, 600, shared=True)
+        self.addCleanup(c.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / 'boxes.html'
+            page.write_text(WORKBENCH_BOXES.replace(
+                'SCRIPT', (TEMPLATES / 'workbench' / 'workbench.js').as_uri()), encoding='utf-8')
+            c.open(page.as_uri())
+            for box, found in (('.wb-search input', '.wb-search li'), ('.wb-lookup-q', '.wb-lookup-q + ul li')):
+                for late in ("answer('Olive Cole')", 'fail()'):
+                    with self.subTest(box=box, late=late):
+                        c.value('asked = {}; true')
+                        for words in ('o', 'obrien'):
+                            c.value(f'{TYPE_JS}(document.querySelector({json.dumps(box)}), {json.dumps(words)})')
+                            c.wait_for(f'!!asked[{json.dumps(words)}]', 10, 'the question to be asked')
+                        first = f'document.querySelector({json.dumps(found)}).textContent'
+                        c.value("asked.obrien.answer('Mary O’Brien')")
+                        c.wait_for(f"{first}.includes('Mary O’Brien')", 10, 'the answer')
+                        c.value(f'asked.o.{late}')
+                        c.frames()
+                        self.assertIn('Mary O’Brien', c.value(first))
+
+
 if __name__ == '__main__':
     unittest.main()

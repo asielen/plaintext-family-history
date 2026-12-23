@@ -430,6 +430,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    ACCENT_FOLD, fold_accents - fold accented letters to base letters for slugs and
 #                                 comparison keys (Wiśniewska -> Wisniewska, issue #279)
+#    fold_typed, TYPED_MARKS    - text as every search compares it with what was typed
+#                                 (O’Brien -> obrien), and the marks it reads past
 #    dm_soundex:                every Daitch-Mokotoff code of a name (from Mokotoff's chart)
 #    american_soundex:          the census Soundex code (National Archives' rules)
 #    translit, has_cyrillic:    Cyrillic name in passport/German/Polish Latin letters
@@ -21436,7 +21438,9 @@ def persons_named(conn: sqlite3.Connection, text: str) -> list[dict]:
 
     Reads the index's `aliases` table, the same surface `[[Name]]` links
     resolve through: a person's `name:`, `aliases:` and name variants, matched
-    whole and without regard to case. Returns [{'id', 'name', 'birth',
+    whole and without regard to case. When nobody has the name so, its marks
+    and accents are read past as well (`fold_typed`: O'Brien finds O’Brien,
+    Muller finds Müller). Returns [{'id', 'name', 'birth',
     'death'}] for every active (not merged) person carrying it, sorted by
     name and id. One match is the person meant; two or more is a choice the
     human makes (two John Smiths are normal, SPEC §7), so a caller never
@@ -21450,17 +21454,20 @@ def persons_named(conn: sqlite3.Connection, text: str) -> list[dict]:
     # way round. The LIKE narrows the rows (each space may stand for any
     # run of characters); the exact comparison is the collapsed one below.
     escaped = key.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-    rows = conn.execute(
-        "SELECT a.alias, p.id, p.name, p.birth, p.death FROM aliases a "
-        "JOIN persons p ON p.id = a.canonical_id "
-        "WHERE a.alias LIKE ? ESCAPE '\\' "
-        "AND COALESCE(p.status, 'active') != 'merged'",
-        ('%' + escaped.replace(' ', '%') + '%',)).fetchall()
     found: dict[str, dict] = {}
-    for alias, pid, name, birth, death in rows:
-        if id_type_of(str(pid)) == 'P' and ' '.join(str(alias).lower().split()) == key:
-            found[pid] = {'id': pid, 'name': name or '', 'birth': birth or '',
-                          'death': death or ''}
+    for like, read in ('%' + escaped.replace(' ', '%') + '%', str.lower), ('%', fold_typed):
+        typed = ' '.join(read(key).split())
+        rows = conn.execute(
+            "SELECT a.alias, p.id, p.name, p.birth, p.death FROM aliases a "
+            "JOIN persons p ON p.id = a.canonical_id "
+            "WHERE a.alias LIKE ? ESCAPE '\\' "
+            "AND COALESCE(p.status, 'active') != 'merged'", (like,)).fetchall()
+        for alias, pid, name, birth, death in rows:
+            if typed and id_type_of(str(pid)) == 'P' and ' '.join(read(str(alias)).split()) == typed:
+                found[pid] = {'id': pid, 'name': name or '', 'birth': birth or '',
+                              'death': death or ''}
+        if found:
+            break
     return sorted(found.values(), key=lambda m: (m['name'], m['id']))
 
 
@@ -27687,6 +27694,43 @@ def fold_accents(text: str) -> str:
     """
     folded = unicodedata.normalize('NFKD', str(text or '').translate(ACCENT_FOLD))
     return ''.join(c for c in folded if not unicodedata.combining(c))
+
+
+# The apostrophes, quotation marks and primes every search reads past, so
+# O'Brien is found with the keyboard's mark, the curly one or none. The same
+# marks as the site's boxes (vendor/fha-fold.js; tests/test_site_every_box.py
+# holds the two together).
+TYPED_MARKS = '\'"`´‘’‚‛“”„‟′″ʹʺʻʼʽ＇＂'
+
+
+class _TypedFold(dict):
+    """What `fold_typed` makes of each character, worked out the first time
+    it is met."""
+
+    def __missing__(self, code: int) -> str | None:
+        ch = chr(code)
+        plain = '' if ch in TYPED_MARKS else ''.join(
+            c for c in fold_accents(ch) if not unicodedata.category(c).startswith('M'))
+        self[code] = plain or None      # None: `str.translate` leaves it out
+        return self[code]
+
+
+_TYPED_FOLD = _TypedFold()
+
+
+def fold_typed(text: Any) -> str:
+    """`text` as a search compares it with what someone typed: lower case,
+    accents off, and no apostrophe or quotation mark, so O'Brien, O’Brien and
+    OBrien are one word and Muller finds Müller. The same steps as `fold()`
+    in vendor/fha-fold.js, so the terminal, the workbench and every box on
+    the site read a name the same way. For comparing only: a record's name is
+    always kept and shown as it is written."""
+    text = str(text or '')
+    if len(text) > 256 and not text.isascii():
+        # A whole file. Plain text folds many times faster, so only the
+        # pieces with an accent or a curly mark in them go the slow way.
+        return ''.join(fold_typed(text[i:i + 256]) for i in range(0, len(text), 256))
+    return text.translate(_TYPED_FOLD).lower()
 
 
 # ── Records to get (SPEC §12, §17d) ───────────────────────────────────────────

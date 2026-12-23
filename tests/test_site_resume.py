@@ -35,6 +35,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import index as index_mod  # noqa: E402
+import test_site_changed as changed  # noqa: E402  (its interview)
 from site_equivalence import full_build_files, site_differences, site_files  # noqa: E402
 
 from fha import _load_site_module  # noqa: E402
@@ -576,6 +577,31 @@ class WordsAndTimingsTests(_Case):
         self.assertTrue(carried['full'])
         self.assertEqual(carried['phases']['persons']['pages'],
                          whole['phases']['persons']['pages'])
+
+
+class RecordingTests(_Case):
+    """A speaker's page plays the recordings he is heard on, whose players
+    are made with their own page. Stopped between the two, the build that
+    carries on must still have them."""
+
+    def test_a_speakers_page_built_after_the_stop_has_its_recording(self):
+        which = shutil.which
+        for patch in (
+                unittest.mock.patch.object(site.shutil, 'which', lambda name, *a, **k: (
+                    '/fake/bin/ffmpeg' if name == 'ffmpeg' else which(name, *a, **k))),
+                unittest.mock.patch.object(site._SiteBuilder, '_remux_audio', changed._fake_remux)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        for rel, text in ((changed.INTERVIEW_AUDIO, 'not really audio'),
+                          (changed.INTERVIEW, changed._interview(['p-2b3c4d5e6f'], recording_ok=True))):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text(text, encoding='utf-8', newline='\n')
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        self.stop('persons')
+        self.build()
+        page = (self.out / 'persons' / 'p-2b3c4d5e6f.html').read_text(encoding='utf-8')
+        self.assertTrue('<audio id="rec-s-zz33333333-1"' in page, 'no player on the page')
+        self.assert_same(full_build_files(site, self.root, self.out))
 
 
 class LinkedResumeTests(_Case):

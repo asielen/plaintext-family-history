@@ -1414,6 +1414,21 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(r.exit_code, EXIT_CLEAN, typed)
             self.assertEqual(r.data['person']['person'], OTHER.lower())
 
+    def test_a_name_is_found_with_other_marks_and_accents(self):
+        self.a.person(OTHER, 'José O’Brien', sex='M')
+        self.a.build()
+        for typed in ("José O'Brien", 'jose obrien', 'JOSE  O’BRIEN'):
+            self.assertEqual(self._run(person=typed).data['person']['person'], OTHER.lower(), typed)
+        self.assertEqual(self._run(person="'").exit_code, EXIT_ERRORS)
+        # A second man whose name differs only in its marks: the name typed
+        # exactly is his, and any other spelling offers both.
+        self.a.person(DAD, 'Jose OBrien', sex='M')
+        self.a.build()
+        self.assertEqual(self._run(person='Jose OBrien').data['person']['person'], DAD.lower())
+        r = self._run(person="Jose O'Brien")
+        self.assertEqual(r.data['error'], 'ambiguous-name')
+        self.assertEqual(sorted(r.data['candidates']), sorted([DAD.lower(), OTHER.lower()]))
+
     def test_unknown_person_is_not_found_exit_1(self):
         self.assertEqual(self._run(person='p-0000000000').exit_code, EXIT_WARNINGS)
 
