@@ -7023,6 +7023,7 @@ def process_refile(
     # `sources/{type}/`). Both are planned here, before any byte moves, so a
     # collision refuses with the archive untouched.
     new_record_path: Path | None = None
+    dna_marked = False
     if resolved_type != current_type:
         rewritten, type_matched = _rewrite_source_type_line(
             rewritten, current_type, resolved_type)
@@ -7032,6 +7033,9 @@ def process_refile(
                 f'{current_type}` line to rewrite - the record may spell it '
                 'differently, or list it twice. Fix it by hand (`fha lint` names '
                 'the spot), then re-run. Nothing was moved.')
+        if resolved_type == 'dna':
+            rewritten, dna_marked = _force_dna_restriction_text(
+                rewritten, record_label=_rel(record_path, archive_root))
         new_record_path = (archive_root / 'sources' / _record_subdir(resolved_type)
                            / record_path.name)
         if new_record_path.exists():
@@ -7141,6 +7145,8 @@ def process_refile(
         if new_record_path is not None:
             print(f'[dry-run] Would retype the record {current_type} -> {resolved_type} '
                   f'and move it to {_rel(new_record_path, archive_root)}')
+        if dna_marked:
+            print('[dry-run] Would set restricted: dna on it, which keeps a DNA record out of what you share')
         print(f'[dry-run] Would add a Notes line: {note}')
         return EXIT_CLEAN
 
@@ -7491,6 +7497,8 @@ def process_refile(
     if record_moved and new_record_path is not None:
         print(f'Retyped the source {current_type} -> {resolved_type} and moved its '
               f'record to {_rel(new_record_path, archive_root)}')
+    if dna_marked:
+        print('Set restricted: dna on it, which keeps a DNA record out of what you share')
     for move in retype_moved:
         print(f'Moved {move["old_alias"]} -> {move["new_alias"]} with it')
     # The source's old folder, emptied by the moves above, goes too: an empty

@@ -677,7 +677,8 @@ Show how two people are related.
   fha relate P-A P-B --cm 450 Does 450 cM of shared DNA fit their recorded tie?
   fha relate --cm 450         Which relationships 450 cM fits (no people needed)
 
-A read-only view over accepted relationship claims: nothing is written.
+A read-only view over accepted relationship claims: nothing is written. Two
+people joined only by a guess (`fha person relate`) read as a guess.
 ```
 
 | Argument | What it does |
@@ -1456,13 +1457,17 @@ Record your verdict on a suggested fact.
   fha claim c-a c-b c-c --status accepted   One verdict for several claims at once
   fha claim <c-id> --place l-baba9801fa   Correct a field without touching status
   fha claim <c-id> --clear place_text     Remove an optional field (repeatable)
+  fha claim <c-id> --role child:p-a --role parent:p-b,p-c --status accepted
+                                       Say who is who on it, and accept it
 
 Only you move a claim to accepted. Nothing becomes a fact until you decide here.
 Accepting a death or burial claim also marks the person who died as no longer
 living, so shared exports and the site can include them (--keep-living to
 leave the flag alone); someone marked as living is never changed.
+Correcting who is on an accepted claim moves its family ties too: person
+records that list them are changed to match, and each one is named.
 At least one of --status/--value/--date/--type/--place/--place-text/--persons/
---confidence/--information/--evidence/--anchor/--notes/--clear is required.
+--role/--confidence/--information/--evidence/--anchor/--notes/--clear is required.
 --clear FIELD removes an optional field (place, place_text, date, information,
 evidence, anchor, notes); an empty --place-text/--anchor/--notes is refused
 rather than written as an empty line, and --value can be corrected but never
@@ -1477,22 +1482,23 @@ To mint a brand-new claim onto a source, use `fha claim new` (`fha claim new --h
 | Argument | What it does |
 |---|---|
 | `c-id [c-id ...]` | The claim(s) to review (e.g. c-fd0000001a). Several c-ids apply one status move to each. Batches are status-only, and any bad id stops the whole batch before anything is written. |
-| `--status` `{accepted,disputed,rejected,superseded,suggested}` | The review status to set; `suggested` parks a claim you looked at but cannot settle yet (it stays suggested, dated today). At least one of --status/--value/--date/--type/--place/--place-text/--persons/--confidence/--information/--evidence/--anchor/--notes/--clear is required. |
+| `--status` `{accepted,disputed,rejected,superseded,suggested}` | The review status to set; `suggested` parks a claim you looked at but cannot settle yet (it stays suggested, dated today). At least one of --status/--value/--date/--type/--place/--place-text/--persons/--role/--confidence/--information/--evidence/--anchor/--notes/--clear is required. |
 | `--reviewed` `DATE` | Review date (YYYY-MM-DD); defaults to today. Only takes effect together with --status. |
 | `--reviewed-by` `NAME` | Who made this review decision, written as reviewed_by: on the claim (SPEC §8.4). Defaults to "human"; give a name when several researchers share the archive. Only takes effect together with --status. |
 | `--value` `TEXT` | Optionally correct the claim value (single-line scalar only). |
 | `--date` `EDTF` | Optionally correct the claim's date (EDTF, e.g. 1880 or 1880-06-15). |
-| `--type` `TYPE` | Optionally correct the claim type (SPEC §8.2). Changing TO relationship is refused (see `fha claim --help`). |
+| `--type` `TYPE` | Optionally correct the claim type (SPEC §8.2). A relationship claim must say who is who, with --role. A subtype: that means nothing on the new type is taken off, and you are told which. |
 | `--place` `l-id` | Optionally set the normalized place link. An existing place_text: (the place as the source wrote it) is left untouched; the two coexist (SPEC §15). |
 | `--place-text` `TEXT` | Optionally set the place as written in the source. An existing place: link is left untouched. |
 | `--persons` `p-id[,p-id...]` | Optionally replace the whole persons: list, comma-separated p-ids (every id must already have a person record). |
+| `--role` `PART:p-id[,p-id...]` | Say who is who on the record, once for each part: --role child:p-… --role parent:p-…,p-…. The parts are child, parent, spouse, deceased, associate, employee, employer, enslaved, enslaver, friend, head, household_member, informant, member, midwife, neighbor, physician, witness; mother, father, son, daughter, husband and wife are read as parent, child and spouse (SPEC §8.3). The two people on a marriage are both spouses without it, unless the archive already has them as parent and child, or brother and sister: then you are asked. Each marriage is a claim of its own, so more than two spouses are refused. On a claim that already says who is who this replaces every part, so give them all. |
 | `--confidence` `{high,medium,low}` | Optionally set the evidence-quality level (SPEC §8.5; separate from --status, the review state). |
 | `--information` `{primary,secondary,undetermined}` | Optionally set the Mills information value (SPEC §8.5): was the informant behind this assertion there at the time (primary), reporting secondhand (secondary), or unknown. |
 | `--evidence` `{direct,indirect,negative}` | Optionally set the Mills evidence value (SPEC §8.5): does the source answer the question directly (direct), only through correlation (indirect), or is it evidence of an absence (negative). |
 | `--anchor` `TEXT` | Optionally set the position inside the source this claim rests on (a timestamp, page, or line, e.g. "00:14:32" or "p. 12"). |
 | `--notes` `TEXT` | Optionally replace the claim's notes: (the context or detail behind it). Safe even when the existing notes: is a multi-line block (notes: > or notes: \|); the whole field is replaced, never appended. |
 | `--clear` `FIELD` | Remove an optional field from the claim (repeatable): one of place, place_text, date, information, evidence, anchor, notes. The field goes whole (a multi-line value with it); comments and the other keys stay as written. Required fields (value, type, persons, status, confidence) cannot be cleared; correct them with their own flag. |
-| `--confirm-deceased` | Accept a death or burial claim for a person marked living: true, after you have checked the record really is their death. The claim is accepted and the person marked as no longer living. Without it such a claim is refused, so a record put on the wrong person never marks someone living as dead. |
+| `--confirm-deceased` | Accept a death or burial claim for a person marked living: true, or correct an accepted one onto them, after you have checked the record really is their death. The person is marked as no longer living too. Without it such a claim is refused, so a record put on the wrong person never marks someone living as dead. |
 | `--keep-living` | Accepting a death or burial claim normally marks the person who died as no longer living (living: false), so shared exports and the site can include them. Pass this to accept the claim and leave their living flag as it is. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the YAML change without writing. |
@@ -1504,12 +1510,15 @@ Mint a brand-new claim onto an existing source record.
 
   fha claim new --source s-… --type occupation --value "Bookkeeper, 1874 directory" \
       --persons p-… --date 1874 --status accepted
+  fha claim new --source s-… --type birth --value "Born to Thomas and Margaret" \
+      --role child:p-… --role parent:p-…,p-… --date 1888-03-02
 
 Defaults to --status accepted (typing this command is the review). Pass
 --status suggested for an AI-drafted claim awaiting human review.
---type relationship is refused because it needs a roles: map this command does not
-build; use `fha person relate` (hypothesis) or `fha confirm cooccur` (sourced)
-instead. --information/--evidence/--anchor/--notes (SPEC §8.4/§8.5) mint the
+--role says who is who, so a birth or a relationship puts the parents in the family
+tree; the two people on a marriage are both spouses without it, unless the archive
+already has them as parent and child, or brother and sister. For a tie you only
+suspect, use `fha person relate`. --information/--evidence/--anchor/--notes (SPEC §8.4/§8.5) mint the
 Mills analysis fields and context note in the same step, instead of needing a
 hand-edit right after minting. Preview any change first with --dry-run.
 ```
@@ -1517,12 +1526,13 @@ hand-edit right after minting. Preview any change first with --dry-run.
 | Argument | What it does |
 |---|---|
 | `--source` `s-id` | The source this claim is cited to (e.g. s-fa1234567b). |
-| `--type` `TYPE` | The claim type (SPEC §8.2). relationship is refused (see below). |
+| `--type` `TYPE` | The claim type (SPEC §8.2). A relationship claim must say who is who, with --role. |
 | `--value` `TEXT` | The human-readable summary of the assertion. |
 | `--date` `DATE` | When it happened: EDTF (1880-06-15) or plain words like "about 1880". |
 | `--place` `l-id` | The place, by its registry id (e.g. l-baba9801fa). |
 | `--place-text` `TEXT` | The place as written in the source: alone when it has no l-id yet, or beside --place to keep the wording too. |
-| `--persons` `p-id[,p-id...]` | Who the claim is about, comma-separated p-ids. Optional, but lint will flag the claim until at least one is linked. |
+| `--persons` `p-id[,p-id...]` | Who the claim is about, comma-separated p-ids. Optional, but lint will flag the claim until at least one is linked. Anyone given a --role is added for you. |
+| `--role` `PART:p-id[,p-id...]` | Say who is who on the record, once for each part: --role child:p-… --role parent:p-…,p-…. The parts are child, parent, spouse, deceased, associate, employee, employer, enslaved, enslaver, friend, head, household_member, informant, member, midwife, neighbor, physician, witness; mother, father, son, daughter, husband and wife are read as parent, child and spouse (SPEC §8.3). The two people on a marriage are both spouses without it, unless the archive already has them as parent and child, or brother and sister: then you are asked. Each marriage is a claim of its own, so more than two spouses are refused. |
 | `--negated` | Mint a confirmed absence (SPEC §8.6): "we researched and it did not happen". For example --type marriage --negated --value "no marriage found" records confirmed-never-married. Writes negated: true and its pairing evidence: negative on the claim. |
 | `--subtype` `WORD` | Free-text refinement of the type (e.g. deacon for occupation). |
 | `--status` `{suggested,accepted}` | Review state to mint at (default: accepted, because a person typing this command is the review; AI callers must pass --status suggested). |
@@ -1717,7 +1727,7 @@ Update a person's record directly, one field or section at a time.
   fha person tag <p-id> --add TAG | --remove TAG | --list
   fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
-  fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
+  fha person relate <p-id> --parent|--child|--sibling|--spouse|--remove <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
   fha person edit <p-id> --section biography|stories|research|questions --text TEXT [--first]
   fha person note <p-id> --section stories|research|questions --text TEXT [--first]
@@ -1731,7 +1741,8 @@ set-living marks a person as living, passed away, or unknown (drives
 export privacy). set-external-reviewed notes the day you last looked at
 someone on another site. tag adds or removes the labels under a name, aka adds or
 removes a nickname or other name (and keeps aliases: in step), and
-restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
+restrict keeps a person out of what you share (a privacy change). relate jots an unsourced
+family-tie belief, or removes one. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
 sections.
@@ -2043,7 +2054,7 @@ Add or remove one of the other names of a person (a nickname, a married name, th
 
 ### `fha person relate`
 
-Jot an unsourced family-tie belief (parent/child/sibling/spouse).
+Jot an unsourced family-tie belief (parent/child/sibling/spouse), or remove one.
 
 ```text
 Jot an unsourced family-tie belief, always recorded as a hypothesis.
@@ -2052,6 +2063,7 @@ Jot an unsourced family-tie belief, always recorded as a hypothesis.
   fha person relate p-2b3c4d5e6f --spouse p-cd795c61e0 --reciprocal
   fha person relate p-2b3c4d5e6f --child p-c4b26bb4bc --subtype adoptive
   fha person relate p-2b3c4d5e6f --parent p-de957bcda1 --working-answer h-4f20aa91c3
+  fha person relate p-2b3c4d5e6f --remove p-de957bcda1     Take it away again
 
 Appends one entry to the first person's relationships: list, naming the
 second person and the role (parent/child/sibling/spouse). --subtype names
@@ -2060,8 +2072,13 @@ adoptive, step, foster, guardian, and more). --reciprocal also writes the
 mirrored entry on the second person (parent<->child flips; sibling/spouse
 mirror as themselves). --working-answer names the question entry that says
 why the guess is believed and what would settle it. This is always an
-unsourced belief; a sourced tie comes from an accepted relationship claim,
-written in that source's record and accepted with `fha claim`.
+unsourced belief; a sourced tie comes from an accepted claim that says who is
+who (`fha claim new ... --role`).
+
+--remove takes every guess between the two people off both their records, and
+any other entry whose tie no accepted claim makes (the claim was rejected, or
+corrected). A tie an accepted claim makes is never removed here: the claim is
+named instead, since that is where it is corrected.
 ```
 
 | Argument | What it does |
@@ -2071,6 +2088,7 @@ written in that source's record and accepted with `fha claim`.
 | `--child` `p-id2` | p-id2 is this person's child. |
 | `--sibling` `p-id2` | p-id2 is this person's sibling. |
 | `--spouse` `p-id2` | p-id2 is this person's spouse. |
+| `--remove` `p-id2` | Take the tie to p-id2 off both records: a guess, or one no accepted claim makes (never one a claim proves). |
 | `--subtype` `WORD` | The nature of the bond (SPEC §8.2), e.g. biological (default), adoptive, step, foster, guardian. |
 | `--reciprocal` | Also write the mirrored entry on p-id2's record. |
 | `--working-answer` `h-id` | The working answer this guess rests on (the h- id of its question entry); written as the entry's hypothesis: line. |
@@ -2193,7 +2211,7 @@ entry stays a hand edit to the record file.
 
 ## `fha source`
 
-Change a source record: note (append), edit-note (rewrite one), extract (PDF text layer), clear-keyword (fix a stray keyword), set-primary (choose the main image), set-title (rename it), set-display-title and set-display-note (what a relative reads), restrict (keep it out of what you share), merge (two records into one)
+Change a source record: note (append), edit-note (rewrite one), extract (PDF text layer), clear-keyword (fix a stray keyword), set-primary (choose the main image), set (its date, type, citation, repository, people and web links), set-title (rename it), set-display-title and set-display-note (what a relative reads), restrict (keep it out of what you share), merge (two records into one)
 
 ```text
 Update a source record directly, one field or section at a time, or merge
@@ -2376,6 +2394,40 @@ first with --dry-run.
 | `--file` `NAME` | The photo to make the main image: its filename, or its full files: path when two photos share a name. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the change without writing. |
+
+### `fha source set`
+
+Correct a source's date, type, citation, repository, people or web links.
+
+```text
+Correct a source's date, type, citation, repository, people or web links.
+
+  fha source set s-2b3c4d5e6f --date 1888-03-02
+  fha source set s-2b3c4d5e6f --type vital-record --repository "Breton County Clerk"
+  fha source set s-2b3c4d5e6f --add-person p-de957bcda1 --remove-person p-075114a0f8
+
+Give as many as you like at once; they are written together, and the command
+that puts them back is printed, with anything it cannot bring back (the date and
+note of a web link you take off, a comment beside it). --type also moves the
+record and its documents to the folders for that type (photos stay where they
+are). Something that looks odd is written as you gave it, with a warning.
+Preview with --dry-run. For the title use set-title.
+```
+
+| Argument | What it does |
+|---|---|
+| `s-id` | The source to correct (e.g. s-2b3c4d5e6f). |
+| `--date` `DATE` | When the record was made: 1888-03-02, 1888, or words like "about 1880". |
+| `--type` `TYPE` | What kind of source it is: artifact, book, census, creative-work, directory, dna, ephemera, interview, land-record, letter, military-record, newspaper, other, photo, probate, proof-argument, vital-record, website. The record and its documents move to that type's folders. |
+| `--citation` `TEXT` | The whole citation, replacing the old one. |
+| `--repository` `TEXT` | Who holds the original. |
+| `--add-person` `P-IDS` | Someone the source is about (repeatable, or comma-separated p-ids). |
+| `--remove-person` `P-IDS` | Take someone off its people list. Claims that name them are not changed. |
+| `--add-link` `URL` | A web page that shows the record, dated today as when you looked at it (repeatable). |
+| `--remove-link` `URL` | Take a web page off (repeatable). |
+| `--clear` `FIELD` | Leave a field with no value: date, citation or repository (repeatable). |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
+| `--dry-run` | Preview the change without writing or moving anything. |
 
 ### `fha source set-title`
 

@@ -478,6 +478,27 @@ def _settle_claims_block(block: list[str], alias_map, names) -> tuple[list[str],
     return out, edits
 
 
+def _header_reads_the_same(before: str, after: str, alias_map: dict[str, str]) -> bool:
+    """True when the rewritten header still reads, and reads as it did in
+    everything but its links: what `_settle_claims_block` asks of a claims
+    block. A `people:` line is found by its text, so a comment line between
+    two people, or a letter quoted in the header, can take the rewrite for
+    something it is not."""
+    def read(text: str):
+        fm = FRONT_RE.match(text)
+        meta = _yaml_value(WIKILINK_RE.sub('link', fm.group(1))) if fm else None
+        for key in {'people', 'places'} & set(meta if isinstance(meta, dict) else ()):
+            entries = meta[key] if isinstance(meta[key], list) else [meta[key]]
+            meta[key] = ['link' if _resolve_list_item(x, _LINK_LIST_WANT[key], alias_map) else x
+                         for x in entries]
+        return meta
+
+    fm = FRONT_RE.match(after)
+    if fm and _yaml_value(fm.group(1)) is _UNPARSED:
+        return False
+    return read(before) == read(after)
+
+
 def settle_link_lists(text: str, alias_map: dict[str, str],
                       names: dict[str, str]) -> tuple[str, int]:
     """Settle a record's people:/places: and its claims' persons: (rewrites
@@ -615,7 +636,7 @@ def run_normalize_links(
 
     result = Result()
     result.data['diffs'] = {}
-    files_changed = 0
+    files_changed = left_alone = 0
     total_edits = 0
     ambiguous_seen: set[str] = set()
     worded_claim_links: list[tuple[str, str]] = []
@@ -660,6 +681,14 @@ def run_normalize_links(
 
         if new_text == original:
             continue
+        if not _header_reads_the_same(original, new_text, alias_map):
+            left_alone += 1
+            result.add('warning', f'{rel}: nothing in it was changed. With its links tidied, its '
+                       'header (the part between the two --- lines) would no longer read as it '
+                       'does now. A comment on a line of its own between two people or places '
+                       'does this: put it at the end of a line that names one, then run '
+                       '`fha normalize-links` again.')
+            continue
         files_changed += 1
         total_edits += edits
         diff = ''.join(difflib.unified_diff(
@@ -688,7 +717,8 @@ def run_normalize_links(
 
     write_cmd = 'fha normalize-links --obsidian --write' if obsidian else 'fha normalize-links --write'
     if files_changed == 0:
-        result.add('info', 'All citations are already in canonical form - nothing to normalize.')
+        if not left_alone:
+            result.add('info', 'All citations are already in canonical form - nothing to normalize.')
     elif write:
         result.add('info', f'Normalized {total_edits} citation(s) across {files_changed} file(s).')
     else:
@@ -734,7 +764,7 @@ def run_normalize_links(
             'Save As, then pick UTF-8 from the Encoding menu), '
             'then run `fha normalize-links` again.')
 
-    if ambiguous_seen or undecodable or worded_claim_links:
+    if ambiguous_seen or undecodable or worded_claim_links or left_alone:
         result.ok = False
         result.exit_code = EXIT_WARNINGS
     return result
