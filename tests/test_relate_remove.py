@@ -152,13 +152,57 @@ class RemoveTests(_Archive):
         # `relate` would say the parent is already there, so no command is offered.
         self.assertNotIn('To put it back', out)
 
-    def test_an_entry_not_marked_a_guess_is_left_to_the_owner(self):
-        self.build(ethel=f'  - to: "[[{FRANK}]]"\n    type: parent\n')
-        before = self.text(ETHEL)
-        code, out = self.fha('person', 'relate', ETHEL, '--remove', FRANK)
-        self.assertEqual(code, EXIT_FAILURE)
-        self.assertIn('not marked as a guess', out)
-        self.assertEqual(self.text(ETHEL), before)
+    def test_an_entry_no_accepted_claim_makes_goes_though_it_is_no_guess(self):
+        plain = f'  - to: "[[{FRANK}]]"\n    type: parent\n'
+        for block in (plain,                                            # nothing behind it
+                      plain + f'    claims: ["[[{CLAIM}]]"]\n',         # it names Thomas now
+                      plain + '    claims: ["[[c-n0where0aa]]"]\n',     # it is gone
+                      plain + f'    source: "[[{SOURCE}]]"\n'):
+            for indexed in (True, False):
+                with self.subTest(block=block, indexed=indexed):
+                    self.build(ethel=block, frank=_guess(ETHEL, 'child'))
+                    if not indexed:
+                        shutil.rmtree(self.root / '.cache')
+                    code, out = self.fha('person', 'relate', ETHEL, '--remove', FRANK)
+                    self.assertEqual(code, EXIT_CLEAN, out)
+                    self.assertEqual((self.ties(ETHEL), self.ties(FRANK)), ([], []))
+                    self.assertIn('which no accepted claim says', out)
+                    self.assertIn('    type: parent', out)      # what was written, to copy
+
+    def test_an_accepted_claim_keeps_the_tie_whether_or_not_the_entry_cites_it(self):
+        plain = f'  - to: "[[{THOMAS}]]"\n    type: parent\n'
+        for block in (plain, PROVEN, plain + f'    source: "[[{SOURCE}]]"\n',
+                      plain + f'    subtype: step\n    claims: ["[[{CLAIM}]]"]\n'):
+            for how in ('indexed', 'no index', 'by name'):
+                with self.subTest(block=block, how=how):
+                    self.build(ethel=block)
+                    if how == 'by name':
+                        (path,) = (self.root / 'sources').glob('*.md')
+                        text = path.read_text(encoding='utf-8')
+                        path.write_text(text.replace(ETHEL, '"[[Ethel Hartley]]"'), encoding='utf-8')
+                    if how != 'indexed':
+                        shutil.rmtree(self.root / '.cache')
+                    before = self.text(ETHEL)
+                    code, out = self.fha('person', 'relate', ETHEL, '--remove', THOMAS)
+                    self.assertEqual(code, EXIT_FAILURE, out)
+                    self.assertIn(f'rests on {CLAIM}', out)
+                    self.assertEqual(self.text(ETHEL), before)
+
+    def test_a_tie_of_another_nature_with_nothing_behind_it_goes(self):
+        self.build(ethel=PROVEN + f'  - to: "[[{THOMAS}]]"\n    type: parent\n    subtype: step\n')
+        code, out = self.fha('person', 'relate', ETHEL, '--remove', THOMAS)
+        self.assertEqual(code, EXIT_CLEAN, out)
+        self.assertEqual(len(self.ties(ETHEL)), 1)
+        self.assertIn(CLAIM, out)
+
+    def test_the_index_is_not_believed_over_the_claim(self):
+        self.build(ethel=PROVEN)
+        (path,) = (self.root / 'sources').glob('*.md')
+        text = path.read_text(encoding='utf-8')
+        path.write_text(text.replace('status: accepted', 'status: rejected'), encoding='utf-8')
+        code, out = self.fha('person', 'relate', ETHEL, '--remove', THOMAS)
+        self.assertEqual(code, EXIT_CLEAN, out)
+        self.assertEqual(self.ties(ETHEL), [])
 
     def test_only_that_guess_goes_and_his_own_words_are_shown(self):
         note = '    note: He lodged with them  # ask Ida\n'
@@ -180,7 +224,7 @@ class RemoveTests(_Archive):
         self.build()
         code, out = self.fha('person', 'relate', ETHEL, '--remove', FRANK)
         self.assertEqual(code, EXIT_CLEAN)
-        self.assertIn('No guess is recorded', out)
+        self.assertIn('No tie is written between', out)
 
     def test_an_inline_list_is_refused(self):
         self.build(ethel=_guess(FRANK, 'parent'))
@@ -236,6 +280,15 @@ class RelateSaysItIsAGuessTests(_Archive):
                               "Ethel Hartley's parent", out)
                 _code, out = self.fha('relate', FRANK, ETHEL)
                 self.assertIn("Ethel Hartley as Frank Odell's child", out)
+
+    def test_a_guess_naming_a_record_since_merged_into_the_other(self):
+        self.build(ethel=_guess(FRANK, 'parent').replace(FRANK, 'p-frank1bbbb'))
+        (self.root / 'people' / 'odell__frank_p-frank1bbbb.md').write_text(
+            '---\nid: p-frank1bbbb\nname: Frank Odell\nstatus: merged\n'
+            f'merged_into: {FRANK}\n---\n', encoding='utf-8')
+        self.index()
+        _code, out = self.fha('relate', ETHEL, FRANK)
+        self.assertIn("a guess, not proven: Frank Odell as Ethel Hartley's parent", out)
 
     def test_json_keeps_the_path_empty_and_lists_the_guess_once(self):
         self.build(ethel=_guess(FRANK, 'parent', f'    hypothesis: {ANSWER}\n'),

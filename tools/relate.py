@@ -92,6 +92,7 @@ from _lib import (
     expected_shared_cm,
     fmt_id_display,
     id_type_of,
+    index_merge_survivors,
     is_valid_id,
     kin_graph,
     kinship_relatives,
@@ -110,6 +111,7 @@ from _lib import (
     resolve_map_from_aliases,
     resolve_root_arg,
     shared_cm_table,
+    SurvivorAliasMap,
 )
 
 configure_utf8_stdout()
@@ -318,7 +320,8 @@ def run_relate(archive_root: Path, fha_config: dict, person_a: str | None,
 def _guesses_between(archive_root: Path, conn, pid_a: str, pid_b: str) -> list[dict]:
     """The guessed ties (`status: hypothesis`) the two people's records hold
     for each other. Read from the records, since the index holds only ties an
-    accepted claim proves; a record that does not read gives none."""
+    accepted claim proves; a record that does not read gives none. A guess
+    naming a record merged since then counts for the person it went into."""
     metas = []
     for pid in (pid_a, pid_b):
         row = conn.execute('SELECT path FROM persons WHERE id = ?', (pid,)).fetchone()
@@ -326,8 +329,9 @@ def _guesses_between(archive_root: Path, conn, pid_a: str, pid_b: str) -> list[d
             metas.append(read_record(archive_root / row[0])['meta'] if row and row[0] else {})
         except (OSError, ValueError):
             metas.append({})
-    return relationship_guesses_between(metas[0], metas[1], pid_a, pid_b,
-                                        resolve_map_from_aliases(conn))
+    return relationship_guesses_between(
+        metas[0], metas[1], pid_a, pid_b,
+        SurvivorAliasMap(resolve_map_from_aliases(conn), index_merge_survivors(conn)))
 
 
 def _guess_line(guess: dict, data: dict) -> str:

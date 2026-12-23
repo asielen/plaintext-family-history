@@ -180,6 +180,11 @@ shared rule (`_lib.claim_owed_relationship_entries`, the one lint W115 checks
 against) and writes each record once, after working every edit out in memory.
 Disputing, rejecting or superseding a claim, or parking an accepted one at
 suggested, takes it back out of every `claims:` list. A record with no list is never given one.
+Correcting who is on a claim that stays accepted, or what it records, moves
+its ties with it: the ones it no longer makes leave the records, the ones it
+makes now go on (`_lib.plan_relationship_corrections`), and the output names
+whose records changed. An event record that still names someone the claim has
+dropped is reported, never edited (`_say_events_still_naming`).
 
 **`fha claim new`** mints a brand-new claim onto an EXISTING source record - the
 CLI-driven counterpart to hand-typing a claim item under `## Claims`. It shares
@@ -234,7 +239,10 @@ CODE MAP
   Applying a kin claim to the person records (SPEC §9)
     _apply_relationships      : after an accept, write the relationships: entries the
                                 claim owes on records that keep the list; after a
-                                dispute/reject/supersede, take the claim back out
+                                dispute/reject/supersede, take the claim back out;
+                                after a correction, move the ties it changed
+    _say_events_still_naming  : an event record listing the claim and someone it no
+                                longer names (reported with the command, never edited)
 
   fha claim <c-id> [<c-id> ...] (review + field edit; batch = status-only)
     _find_claim_record        - scan sources/ for the .md holding one C-id
@@ -351,9 +359,14 @@ from _lib import (
     read_text_exact,
     KIN_CLAIM_TYPES,              # relationships: entries an accepted claim owes (SPEC §9)
     person_alias_map,
+    plan_relationship_corrections,
     plan_relationship_entries,
     plan_relationship_removals,
     read_person_records,
+    event_files,                  # an event listing a corrected claim (SPEC §15a)
+    read_event,
+    resolve_typed_ref,
+    claim_person_pids,
     relationship_plan_lines,
     reapply_newline,
     resolve_root_arg,
@@ -1989,10 +2002,11 @@ def _accept_refusal(archive_root: Path, claim: dict, *,
     return None
 
 
-def _event_reading_line(archive_root: Path, claim: dict) -> str | None:
+def _event_reading_line(archive_root: Path, claim: dict, *,
+                        dry_run: bool = False) -> str | None:
     """'c-… records the DEATH of Thomas Edward Hartley (p-…).' - said on every
-    accept of an event claim, so whoever accepts reads in plain words whose
-    event they just made a fact."""
+    accept of an event claim, and whenever who is on an accepted one changes,
+    so whoever types it reads in plain words whose event is now a fact."""
     found = _event_subjects(claim)
     if not found or not found[1]:
         return None
@@ -2003,10 +2017,12 @@ def _event_reading_line(archive_root: Path, claim: dict) -> str | None:
         name = str((meta or {}).get('name') or '').strip()
         names.append(f'{name} ({fmt_id_display(pid)})' if name else fmt_id_display(pid))
     who = " and ".join(names)
+    lead = f'[dry-run] {_claim_label(claim)} would record' if dry_run else \
+        f'{_claim_label(claim)} records'
     if str(claim.get('negated')).strip().lower() == 'true':
-        return (f'{_claim_label(claim)} records that there was NO {_EVENT_WORDS[ctype]} '
+        return (f'{lead} that there was NO {_EVENT_WORDS[ctype]} '
                 f'of {who} (a searched-for absence).')
-    return f'{_claim_label(claim)} records the {_EVENT_WORDS[ctype]} of {who}.'
+    return f'{lead} the {_EVENT_WORDS[ctype]} of {who}.'
 
 
 def _read_person(archive_root: Path, pid: str) -> tuple[Path | None, dict | None]:
@@ -2306,9 +2322,15 @@ def _people_may_cite(archive_root: Path, claim_ids: list[str]) -> bool:
     return False
 
 
+# The claim fields that say who is tied to whom. A change to any of them on an
+# accepted claim can move a tie.
+_TIE_FIELDS = ('type', 'subtype', 'negated', 'persons', 'roles')
+
+
 def _apply_relationships(
     archive_root: Path, result: Result, *,
     accepted: list[dict] = (), uncited: list[str] = (),
+    corrected: tuple[dict, dict, list[dict]] | None = None,
     sources: dict[str, str] | None = None, dry_run: bool = False,
 ) -> None:
     """Keep the person records' `relationships:` lists in step with the decision.
@@ -2330,7 +2352,16 @@ def _apply_relationships(
     `uncited` are claim ids this command moved to disputed, rejected or
     superseded, or from accepted back to suggested: each is taken out of
     every `claims:` list that cites it, and no entry is ever removed; one
-    left citing no evidence is named in a plain line for the owner.
+    left citing no evidence is named in a plain line for the owner, with the
+    command that takes it away.
+
+    `corrected` is a claim that was and stays accepted while who is on it, or
+    what it records, changed: `(as it was, as written, every claim of its
+    source as written)`. The ties it no longer makes leave the records it was
+    written on, the ones it makes now are added
+    (`_lib.plan_relationship_corrections`), and one line says the claim is
+    still accepted and whose records changed. A batch sets a status and
+    nothing else, so it never corrects a claim.
     `sources` maps a claim id to its source, so an entry citing that source
     with `source:` counts as already applying the claim.
 
@@ -2343,17 +2374,22 @@ def _apply_relationships(
     kin = [c for c in accepted
            if isinstance(c, dict) and str(c.get('type') or '') in KIN_CLAIM_TYPES]
     uncited = [normalize_id(c) for c in uncited]
-    if not kin and not uncited:
+    if not kin and not corrected and not (
+            uncited and _people_may_cite(archive_root, uncited)):
         return
-    if not kin and not _people_may_cite(archive_root, uncited):
-        return
-    people = read_person_records(archive_root)
-    if kin:
-        plan = plan_relationship_entries(kin, people, person_alias_map(people),
-                                         claim_sources=sources)
-    else:
-        plan = plan_relationship_removals(uncited, people)
-    if not plan['edits'] and not plan['problems']:
+    people, plan = {}, {'edits': {}, 'problems': []}
+    if not corrected or any(str(side.get('type') or '') in KIN_CLAIM_TYPES
+                            for side in corrected[:2]):
+        people = read_person_records(archive_root)
+        aliases = person_alias_map(people)
+        if kin:
+            plan = plan_relationship_entries(kin, people, aliases, claim_sources=sources)
+        elif corrected:
+            plan = plan_relationship_corrections([corrected], people, aliases,
+                                                 claim_sources=sources)
+        else:
+            plan = plan_relationship_removals(uncited, people, aliases)
+    if not corrected and not plan['edits'] and not plan['problems']:
         return
     # The entries name people and claims as links: in the file-name form
     # when fha.yaml says links: obsidian (SPEC §18).
@@ -2378,8 +2414,76 @@ def _apply_relationships(
     updated: list[str] = result.data.setdefault('relationships_updated', [])
     for edit in shown['edits'].values():
         updated.append(fmt_id_display(edit['pid']))
+    if corrected:
+        names = ', '.join(str(people[e['pid']][1].get('name') or '').strip()
+                          or fmt_id_display(e['pid']) for e in shown['edits'].values())
+        still, were, none = (('[dry-run] ', 'would still be', 'would be'), 'would be',
+                             'would be') if dry_run else (('', 'is still', 'were'), 'were', 'was')
+        result.add('info', f'{still[0]}{_claim_label(corrected[1])} {still[1]} accepted. '
+                   + (f'These person records {were} changed to match it: {names}.' if names
+                      else f'No person record {none} changed.'))
     for level, text, path in relationship_plan_lines(shown, people, dry_run=dry_run):
         result.add(level, ('[dry-run] ' if dry_run else '') + text, path=path)
+
+
+def _say_events_still_naming(
+    archive_root: Path, result: Result, before: dict, after: dict, *, dry_run: bool = False,
+) -> None:
+    """Name each event record that lists this claim and still names someone
+    the claim no longer does.
+
+    An event (SPEC §15a) lists everyone who was there, and he may have put
+    them there for his own reasons, so it is never changed from here: he is
+    told, with the command that takes them off. Whose event it is
+    (`subjects:`) has no command, so that part names the file. Somebody
+    another claim of the same event names is there on that claim's word."""
+    was, now = (set((_event_subjects(c) or ('', []))[1]) for c in (before, after))
+    written = [set(map(str.lower, link_field_refs(c.get('persons')))) for c in (before, after)]
+    if written[0] <= written[1] and was <= now:
+        return   # nobody has left it, so there is no event to look for
+    cid = normalize_id(str(after.get('id') or before.get('id') or ''))
+    events = []
+    for path in event_files(archive_root):
+        try:
+            if cid.encode('ascii') not in path.read_bytes().lower():
+                continue
+        except OSError:
+            continue
+        found = read_event(path)
+        if found.readable and cid in {normalize_id(str(ref)) for ref in found.claims}:
+            events.append(found)
+    if not events:
+        return
+    people = read_person_records(archive_root)
+    aliases = person_alias_map(people)
+    left = set(claim_person_pids(before, aliases)) - set(claim_person_pids(after, aliases))
+    for found in events:
+        others = [normalize_id(str(ref)) for ref in found.claims]
+        located = locate_claim_records(archive_root, [c for c in others if c != cid]) \
+            if left or was - now else {}
+        there = {p for _path, c in located.values() for p in claim_person_pids(c, aliases)}
+        named = {field: [(pid, normalize_id(ref) if is_valid_id(ref) else pid)
+                         for ref in map(str, getattr(found, field))
+                         for pid in [resolve_typed_ref(ref, aliases, want='P')] if pid]
+                 for field in ('people', 'subjects')}
+        gone = [(p, ref) for p, ref in named['people'] if p in left - there]
+        whose = [(p, ref) for p, ref in named['subjects'] if p in (left | (was - now)) - there]
+        if not gone and not whose:
+            continue
+        who = ' and '.join(dict.fromkeys(
+            str(people.get(p, ('', {}))[1].get('name') or '').strip() or fmt_id_display(p)
+            for p, _ref in gone + whose))
+        said = (f'The event {found.title or fmt_id_display(found.id)} '
+                f'({fmt_id_display(found.id)}) lists this claim and still names {who}. '
+                f'It {"would not be" if dry_run else "was not"} changed.')
+        if whose:
+            said += (' It says whose event it is under subjects:, which is corrected by hand in '
+                     f'{found.path.relative_to(archive_root).as_posix()}.')
+        if gone:
+            said += (f' {"After that, this" if whose else "If that is wrong, this"} takes them '
+                     f'off it: `{fha_launcher()} event remove {fmt_id_display(found.id)} --person '
+                     f'{",".join(fmt_id_display(ref) for _p, ref in gone)}`')
+        result.add('warning', ('[dry-run] ' if dry_run else '') + said, path=found.path)
 
 
 # ── Top-level operation ───────────────────────────────────────────────────────
@@ -2926,6 +3030,11 @@ def run_claim(
     uncite_now = [cid] if (not _in_batch and (
         status in _UNCITE_STATUSES or (status == 'suggested' and was_accepted))) else []
     claim_source = {cid: result.data['source_id']} if result.data.get('source_id') else {}
+    # Who is on the claim, or what it records, changed. On a claim that stays
+    # accepted the ties move with it.
+    recast = any(read_claim.get(f) != written_claim.get(f) for f in _TIE_FIELDS)
+    corrected = ((read_claim, written_claim, claims_in_text(new_text) or [])
+                 if recast and was_accepted and status in (None, 'accepted') else None)
     if not _in_batch:
         if status == 'accepted' and not was_accepted:
             accepted_now = _effective_claim(written_claim)
@@ -2965,6 +3074,10 @@ def run_claim(
         result.add('info', f'[dry-run] Would set {summary}')
         for dline in diff:
             result.add('info', dline)
+        said = (_event_reading_line(archive_root, _effective_claim(written_claim), dry_run=True)
+                if corrected or (status == 'accepted' and not was_accepted) else None)
+        if said:
+            result.add('info', said)
         if registry_error_note is not None:
             result.add('warning', _place_registry_error_note(place_text, registry_error_note, dry_run=True))
         if accepted_now is not None:
@@ -2974,7 +3087,10 @@ def run_claim(
             _warn_still_marked(archive_root, result, [still_marked], status, dry_run=True)
         _apply_relationships(archive_root, result,
                              accepted=[accepted_now] if accepted_now is not None else [],
-                             uncited=uncite_now, sources=claim_source, dry_run=True)
+                             uncited=uncite_now, corrected=corrected, sources=claim_source,
+                             dry_run=True)
+        if recast:
+            _say_events_still_naming(archive_root, result, read_claim, written_claim, dry_run=True)
         result.add('info', _DRY_RUN_TRAILER)
         return result
 
@@ -3002,7 +3118,7 @@ def run_claim(
 
     result.data['status'] = 'ok'
     result.add('info', f'Set {summary}', path=record_path)
-    if status == 'accepted' and not was_accepted:
+    if corrected or (status == 'accepted' and not was_accepted):
         said = _event_reading_line(archive_root, _effective_claim(written_claim))
         if said:
             result.add('info', said)
@@ -3017,7 +3133,9 @@ def run_claim(
         _warn_still_marked(archive_root, result, [still_marked], status)
     _apply_relationships(archive_root, result,
                          accepted=[accepted_now] if accepted_now is not None else [],
-                         uncited=uncite_now, sources=claim_source)
+                         uncited=uncite_now, corrected=corrected, sources=claim_source)
+    if recast:
+        _say_events_still_naming(archive_root, result, read_claim, written_claim)
     result.add('info', _INDEX_REMINDER, next_step='fha index')
     return result
 

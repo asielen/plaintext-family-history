@@ -2053,7 +2053,7 @@ Jot an unsourced family-tie belief, always recorded as a hypothesis.
   fha person relate p-2b3c4d5e6f --spouse p-cd795c61e0 --reciprocal
   fha person relate p-2b3c4d5e6f --child p-c4b26bb4bc --subtype adoptive
   fha person relate p-2b3c4d5e6f --parent p-de957bcda1 --working-answer h-4f20aa91c3
-  fha person relate p-2b3c4d5e6f --remove p-de957bcda1     Take the guess away again
+  fha person relate p-2b3c4d5e6f --remove p-de957bcda1     Take it away again
 
 Appends one entry to the first person's relationships: list, naming the
 second person and the role (parent/child/sibling/spouse). --subtype names
@@ -2065,9 +2065,10 @@ why the guess is believed and what would settle it. This is always an
 unsourced belief; a sourced tie comes from an accepted claim that says who is
 who (`fha claim new ... --role`).
 
---remove takes every guess between the two people off both their records. A
-tie that a claim proves is never removed here: the claim is named instead,
-since that is where it is corrected.
+--remove takes every guess between the two people off both their records, and
+any other entry whose tie no accepted claim makes (the claim was rejected, or
+corrected). A tie an accepted claim makes is never removed here: the claim is
+named instead, since that is where it is corrected.
 ```
 
 | Argument | What it does |
@@ -2077,7 +2078,7 @@ since that is where it is corrected.
 | `--child` `p-id2` | p-id2 is this person's child. |
 | `--sibling` `p-id2` | p-id2 is this person's sibling. |
 | `--spouse` `p-id2` | p-id2 is this person's spouse. |
-| `--remove` `p-id2` | Take away the guessed tie to p-id2, on both records (guesses only, never a tie a claim proves). |
+| `--remove` `p-id2` | Take the tie to p-id2 off both records: a guess, or one no accepted claim makes (never one a claim proves). |
 | `--subtype` `WORD` | The nature of the bond (SPEC §8.2), e.g. biological (default), adoptive, step, foster, guardian. |
 | `--reciprocal` | Also write the mirrored entry on p-id2's record. |
 | `--working-answer` `h-id` | The working answer this guess rests on (the h- id of its question entry); written as the entry's hypothesis: line. |

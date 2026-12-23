@@ -270,7 +270,8 @@ class UncitingTests(unittest.TestCase):
         texts = ' '.join(m.text for m in result.messages)
         self.assertIn(f"Margaret Cole's record no longer cites claim {REL}", texts)
         self.assertIn("Margaret Cole's record still lists Thomas Hartley as a child, with no "
-                      "evidence now; remove that entry by hand if it is wrong.", texts)
+                      "evidence now. ", texts)
+        self.assertIn(f'fha person relate {MARGARET} --remove {THOMAS}`', texts)
         self.assertIn(f"Thomas Hartley's record no longer cites claim {REL}", texts)
         self.assertNotIn("Thomas Hartley's record still lists", texts)
 
