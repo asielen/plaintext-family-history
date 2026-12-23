@@ -12728,9 +12728,8 @@ class _SiteBuilder:
 
     def _noted_picture(self, ref: str) -> str | None:
         """So a picture placed by the ID of either of two records that were
-        merged (SPEC §9) stays the picture it was, or shows nothing: never
-        another one under his caption (`_lib.noted_picture`). None for an ID
-        no merge touched."""
+        merged (SPEC §9) stays the picture it was (`_lib.noted_picture`).
+        None for an ID no merge touched."""
         if self._joined_sources is None:
             self._joined_sources = {kept for alias, kept in self.alias_map.items()
                                     if alias != kept and id_type_of(alias) == 'S'}
@@ -28444,9 +28443,7 @@ class _SiteBuilder:
         except sqlite3.DatabaseError:
             return None
         noted = self._noted_picture(ref)
-        for p in [noted] if noted else [r['path'] for r in rows]:
-            if not p:
-                continue
+        for p in sorted((r['path'] for r in rows if r['path']), key=lambda p: p != noted):
             if Path(p).suffix.lower() not in _IMAGE_SUFFIXES:
                 continue
             try:
@@ -28461,6 +28458,8 @@ class _SiteBuilder:
             except OSError:
                 continue
             if self._withholds(lambda: self._is_living_tagged_photo(p)):
+                if p == noted:
+                    return None     # not another picture under its caption
                 continue
             return Path(cand)
         return None
@@ -28844,10 +28843,10 @@ class _SiteBuilder:
         """Map a `profile_photo:` value to a stored photo path via the catalog
         (`_lib.catalog_photo_named`): an S-id, the stored path, then the file
         name."""
+        source = None
         if id_type_of(ref) == 'S':
-            ref = self._noted_picture(ref) or self._kept_source(normalize_id(ref))
-            if ref.startswith('documents/'):    # a scan, never the photo that shares its name
-                return None
+            source = self._kept_source(normalize_id(ref))
+            ref = self._noted_picture(ref) or source
         if self.photos_conn is None:
             # A record's photo by its S-id: the catalog may pick another of
             # its files than the record's own list does. Any other reference
@@ -28857,7 +28856,7 @@ class _SiteBuilder:
             elif ref.strip():
                 self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
-        return catalog_photo_named(self.photos_conn, ref)
+        return catalog_photo_named(self.photos_conn, ref, source=source)
 
     def _photo_is_public(self, path: str) -> bool:
         """Standalone gate for a single photo: its source (if any) must be

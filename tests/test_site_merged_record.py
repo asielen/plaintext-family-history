@@ -279,9 +279,9 @@ class PlacedPictureTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.check(records, carried, (a, b), second)
 
-    def joined(self) -> None:
+    def joined(self, porch: str = PORCH, house: str = HOUSE) -> None:
         """The record of the porch, with the house's joined to it."""
-        self.archive({self.A: [self.PORCH], self.B: [self.HOUSE]}, {self.PORCH: self.A, self.HOUSE: self.B})
+        self.archive({self.A: [porch], self.B: [house]}, {porch: self.A, house: self.B})
         self.merge(self.A, self.B)
 
     def edit(self, old: str, new: str) -> None:
@@ -290,32 +290,61 @@ class PlacedPictureTests(unittest.TestCase):
         self.record(self.A).write_text(text.replace(old, new), encoding='utf-8')
 
     def test_a_photo_moved_since(self) -> None:
+        for porch, house in ((self.PORCH, self.HOUSE), ('photos/1950/scan1.jpg', 'photos/1880/scan1.jpg')):
+            with self.subTest(house=house):
+                self.joined(porch, house)
+                moved = house.replace('photos/', 'photos/fairview/')
+                (self.root / moved).parent.mkdir(parents=True)
+                (self.root / house).rename(self.root / moved)
+                self.edit(f'  - file: {house}\n', f'  - file: {moved}\n')
+                self.carried[moved] = self.carried.pop(house)
+                self.scan()
+                for catalog in (False, True):
+                    self.assertEqual(self.shown(catalog=catalog), {self.A: porch, self.B: house})
+
+    def test_a_photo_moved_and_its_record_not_told_yet(self) -> None:
+        """`fha photoindex` has read it in its new folder."""
         self.joined()
         moved = 'photos/fairview/House.jpg'
         (self.root / moved).parent.mkdir()
         (self.root / self.HOUSE).rename(self.root / moved)
-        self.edit(f'  - file: {self.HOUSE}\n', f'  - file: {moved}\n')
         self.carried[moved] = self.carried.pop(self.HOUSE)
         self.scan()
-        for catalog in (False, True):
-            self.assertEqual(self.shown(catalog=catalog), {self.A: self.PORCH, self.B: self.HOUSE})
+        self.assertEqual(self.shown(catalog=True), {self.A: self.PORCH, self.B: self.HOUSE})
 
-    def test_joined_before_the_note_said_which(self) -> None:
-        """The code that went shows the first page of its own letter, by the
-        names the pages had."""
-        self.archive({self.A: self.letter(self.A), self.B: self.letter(self.B)}, {}, scanned=False)
-        self.merge(self.A, self.B)
-        text = self.record(self.A).read_text(encoding='utf-8')
-        note = re.search(r'(?m)^    pictures:\n(?:      .*\n){2}', text)
-        self.edit(note.group(), '')
-        self.assertEqual(self.shown(catalog=False)[self.B], self.letter(self.B)[0])
-
-    def test_no_other_picture_takes_its_place(self) -> None:
-        """When the shared site leaves the photo out, or it is gone."""
+    def test_the_shared_site_leaves_it_out(self) -> None:
+        """Nothing is shown then, never another picture under its caption."""
         self.joined()
-        self.assertEqual(self.shown(catalog=False, withheld=self.HOUSE), {self.A: self.PORCH, self.B: ''})
+        for catalog in (False, True):
+            self.assertEqual(self.shown(catalog=catalog, withheld=self.HOUSE), {self.A: self.PORCH, self.B: ''})
+
+    def test_he_deletes_the_poorer_scan(self) -> None:
+        """Both codes show the one that is left, not a photo of the same name
+        from another year."""
+        self.joined()
+        other = 'photos/2001/house.jpg'
+        (self.root / other).parent.mkdir()
+        (self.root / other).write_text(other, encoding='utf-8')
+        self.carried[other] = ''
         (self.root / self.HOUSE).unlink()
-        self.assertEqual(self.shown(catalog=False), {self.A: self.PORCH, self.B: ''})
+        del self.carried[self.HOUSE]
+        self.scan()
+        for listed in (True, False):
+            if not listed:
+                self.edit(f'  - file: {self.HOUSE}\n', '')
+            for catalog in (False, True):
+                with self.subTest(listed=listed, catalog=catalog):
+                    self.assertEqual(self.shown(catalog=catalog), {self.A: self.PORCH, self.B: self.PORCH})
+
+    def test_joined_before_the_photos_were_scanned(self) -> None:
+        """The code keeps the front of the photo, as after `fha photoindex`,
+        though the name of its back sorts first."""
+        front, back = 'photos/rose.jpg', 'photos/rose-back.jpg'
+        self.archive({self.A: [back, front], self.B: [self.HOUSE]},
+                     {back: self.A, front: self.A, self.HOUSE: self.B}, scanned=False)
+        self.merge(self.A, self.B)
+        self.scan()
+        self.assertEqual(self.shown(catalog=True), {self.A: front, self.B: self.HOUSE})
 
 
 if __name__ == '__main__':

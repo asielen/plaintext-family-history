@@ -2551,7 +2551,7 @@ def _pictures_by_id(archive_root: Path, records: tuple, plans: list[dict],
               for _sid, meta in records for f in _as_list(meta.get('files'))]
     pictures = {p.casefold() for p in [*shown.values(), *listed]
                 if PurePosixPath(p).suffix.lower() in PICTURE_SUFFIXES}
-    return shown if len(pictures) > 1 else {}
+    return shown if len(shown) > 1 and len(pictures) > 1 else {}
 
 
 def _merge_notes_paragraph(

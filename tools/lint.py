@@ -680,6 +680,9 @@ class Registry:
 
         # All token IDs referenced in prose/frontmatter (value → list of (path, line))
         self.token_refs: dict[str, list[tuple[Path, int]]] = {}
+        # The same for pictures put in the writing (`![[s-…|caption]]`), which
+        # keep the ID they were placed by.
+        self.placed_pictures: set[tuple[str, Path, int]] = set()
         # Claim links written against a source (`[[s-…#Claims|c-…]]`):
         # (claim id, the source the link names, path, line), for the E004
         # check that the claim belongs to that source.
@@ -1585,8 +1588,10 @@ def _collect_token_refs(text: str, path: Path, registry: Registry,
     `line_offset` is added to each line number when `text` is a record body,
     so the number is the file's own."""
     for lineno, line in enumerate(text.splitlines(), start=1 + line_offset):
-        for tid, _disp, _frag, _span, named in extract_link_tokens(line):
+        for tid, _disp, _frag, span, named in extract_link_tokens(line):
             registry.token_refs.setdefault(tid, []).append((path, lineno))
+            if line[:span[0]].endswith('!'):
+                registry.placed_pictures.add((tid, path, lineno))
             if named:
                 registry.claim_link_sources.append((tid, named, path, lineno))
         for target, _disp, _frag, _span in extract_wikilinks(line):
@@ -4445,8 +4450,12 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
             # W107 (#300): a source id that a merge retired - it sits in the
             # survivor's `aliases:`, so the link still finds the right record.
             # Gradual cleanup, like a link to a merged person, not an orphan.
+            # A picture placed by it stays: by the survivor's id the site
+            # could show another of its pictures (SPEC §18 "Embeds").
             holder = _retired_source_holder(token_id, alias_map, registry)
             for ref_path, ref_line in refs:
+                if (token_id, ref_path, ref_line) in registry.placed_pictures:
+                    continue
                 findings.append(Finding('W', 'W107', ref_path,
                     f'[{fmt_id_display(token_id)}] at line {ref_line} names a merged '
                     f'source (now {fmt_id_display(holder)}, which lists it in its '

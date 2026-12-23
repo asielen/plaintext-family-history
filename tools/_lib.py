@@ -6861,7 +6861,7 @@ def open_photo_catalog(archive_root: str | Path) -> sqlite3.Connection | None:
     when there is none that this version can read."""
     db = Path(archive_root) / '.cache' / 'photos.sqlite'
     if sqlite_cache_schema_status(db, PHOTOINDEX_SCHEMA_VERSION, (
-            'photos', 'photo_keywords', 'photo_face_regions'))[0] != 'fresh':
+            'photos', 'photo_keywords', 'photo_people', 'photo_face_regions'))[0] != 'fresh':
         return None
     return sqlite3.connect(sqlite_readonly_uri(db), uri=True)
 
@@ -6869,40 +6869,35 @@ def open_photo_catalog(archive_root: str | Path) -> sqlite3.Connection | None:
 def noted_picture(meta: dict, sid: str) -> str | None:
     """The picture one of a source's codes stood for when two records were
     joined (`pictures:` in `merged_from:`, SPEC §14), or None when no join
-    noted one.
+    noted one, or the record no longer lists it.
 
     He put a photo under its caption by the code of one record, and the record
-    he kept lists the pictures of both now. A file a later join renamed is
-    followed, and one moved since is known by its file name. A join from before
-    the note held this: the code of the record that went stands for the first
-    picture, by name, that came over from it."""
+    he kept lists the pictures of both now. A file that a later join renamed
+    is followed, and one moved since is known by its file name."""
+    def entries(value: object) -> list:
+        return value if isinstance(value, list) else []
+
     def key(path: object) -> str:
         return str(path).replace('\\', '/').casefold()
 
-    def name(path: object) -> str:
+    def name(path: str) -> str:
         return key(path).rsplit('/', 1)[-1]
-    shown = None
-    merges, files = meta.get('merged_from'), meta.get('files')
-    for merge in merges if isinstance(merges, list) else []:
-        if not isinstance(merge, dict) or not merge.get('source'):
+    shown: dict[str, str] = {}          # what each code stood for
+    for merge in entries(meta.get('merged_from')):
+        if not isinstance(merge, dict):
             continue
-        moved = {key(f['from']): str(f['to']) for f in merge.get('files') or []
+        moved = {key(f['from']): str(f['to']) for f in entries(merge.get('files'))
                  if isinstance(f, dict) and f.get('from') and f.get('to')}
-        shown = moved.get(key(shown), shown) if shown else None
-        noted = merge.get('pictures')
-        if isinstance(noted, dict):
-            shown = {normalize_id(str(k)): str(v) for k, v in noted.items()}.get(sid, shown)
-        elif normalize_id(str(merge['source'])) == sid:
-            # Less the kept record's one scan, which goes into the new folder under its own name.
-            came = [was for was, to in moved.items() if PurePosixPath(was).suffix in PICTURE_SUFFIXES
-                    and (was == key(to) or name(was) != name(to))]
-            shown = moved[min(came)] if came else None
-    if shown is None:
+        shown = {code: moved.get(key(path), path) for code, path in shown.items()}
+        if isinstance(merge.get('pictures'), dict):
+            shown |= {normalize_id(str(code)): str(path) for code, path in merge['pictures'].items()}
+    if sid not in shown:
         return None
-    listed = [str(f.get('file') if isinstance(f, dict) else f)
-              for f in (files if isinstance(files, list) else [])]
-    return next((p for p in listed if key(p) == key(shown)),
-                next((p for p in listed if name(p) == name(shown)), shown))
+    path = shown.pop(sid)
+    others = {key(p) for p in shown.values()}
+    listed = [str(f.get('file') if isinstance(f, dict) else f) for f in entries(meta.get('files'))]
+    return next((p for p in listed if key(p) == key(path)),
+                next((p for p in listed if name(p) == name(path) and key(p) not in others), None))
 
 
 def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str | None:
@@ -6919,25 +6914,35 @@ def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str 
         return path.removeprefix('MISSING:')
     files = [f if isinstance(f, dict) else {'file': f}
              for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])]
-    pictures = [(flag_true(f.get('derived')), str(f.get('file')).replace('\\', '/')) for f in files]
-    return min((p for p in pictures if PurePosixPath(p[1]).suffix.lower() in PICTURE_SUFFIXES),
-               default=(False, None))[1]
+    pictures = sorted(p for p in ((flag_true(f.get('derived')), str(f.get('file')).replace('\\', '/'))
+                                  for f in files)
+                      if PurePosixPath(p[1]).suffix.lower() in PICTURE_SUFFIXES)
+    first = [p for derived, p in pictures if derived == pictures[0][0]]
+    if first and first[0].startswith('photos/'):
+        # The name of a photo's back can sort before that of its front, and
+        # the front is what shows once `fha photoindex` has read them.
+        return select_variation_primary(first, lambda p: parse_media_filename(PurePosixPath(p).stem))
+    return first[0] if first else None
 
 
-def catalog_photo_named(conn: sqlite3.Connection, ref: str) -> str | None:
+def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,
+                        source: str | None = None) -> str | None:
     """The photo a written reference means (`profile_photo:`, a picture put
     in a story), by its path in the photo catalog, or None: a record's photo
     by its S-id, the path as stored, else the file name, so a photo that was
     moved is still found. One on disk comes before one marked missing, then
     the main picture of its group: the answer is going to be opened, and a
-    vanished file's row keeps its `is_primary` flag.
+    vanished file's row keeps its `is_primary` flag. With `source`, a moved
+    photo is looked for among those of that record only.
 
     Shared by `fha site`, which shows the photo, and `fha set-aside`, which
     takes off the one the page shows."""
     ref = ref.strip().replace('\\', '/')
     tail = '/' + ref.rsplit('/', 1)[-1]     # literal: a `_` in the name is not a wildcard
     lookups = [('path = ?', (ref,)),
-               ('path = ? OR lower(substr(path, -?)) = lower(?)', (tail[1:], len(tail), tail))]
+               ('(path = ? OR lower(substr(path, -?)) = lower(?)) AND lower(source_id) = lower(?)' if source
+                else 'path = ? OR lower(substr(path, -?)) = lower(?)',
+                (tail[1:], len(tail), tail) + ((source,) if source else ()))]
     if re.match(r'(?i)^s-[0-9a-z]+$', ref):
         lookups.insert(0, ('lower(source_id) = lower(?)', (ref,)))
     for where, params in lookups:
