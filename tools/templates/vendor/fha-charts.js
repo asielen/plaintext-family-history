@@ -50,7 +50,9 @@
     return out;
   }
 
-  /* The state a page opens in: the address first, then the data's defaults. */
+  /* The state a page opens in: the address first, then the data's defaults.
+   * `chosen`: the reader picked the number of generations; until then each
+   * kind of chart opens at its own. */
   function initialState(data, hash, narrow) {
     var h = parseHash(hash);
     var start = String(h.start || '').toLowerCase();
@@ -60,7 +62,7 @@
     return {
       root: data.people[start] && !data.people[start].pv ? start : data.start,
       type: type,
-      gen: chosen ? gen : fanGen(type, data.generations || 4, narrow),
+      gen: chosen ? gen : fanGen(type, data.generations || 4, narrow), chosen: chosen,
       // "Hide living people" (owner's preview only) starts off.
       dates: true, hide: false, shade: true, walls: true,
       // The families the reader folded away (false) or opened (true) on
@@ -80,7 +82,7 @@
   }
 
   function hashFor(state) {
-    return 'start=' + encodeURIComponent(state.root) + '&type=' + state.type + '&gen=' + state.gen;
+    return 'start=' + encodeURIComponent(state.root) + '&type=' + state.type + (state.chosen ? '&gen=' + state.gen : '');
   }
 
   /* Is this person drawn as a Private card? Always for a card the shared
@@ -2031,7 +2033,6 @@
     var body = doc.body;
     var narrow = !!(global.matchMedia && global.matchMedia('(max-width: 40rem)').matches);
     var state = initialState(data, global.location.hash, narrow);
-    var genChosen = /(^|[#&])gen=/.test(global.location.hash || '');
     var q = function (sel) { return root.querySelector(sel); };
     var holder = q('[data-chart-body]'), sheet = q('[data-chart-sheet]');
     var msg = q('[data-chart-msg]');
@@ -2243,7 +2244,7 @@
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-type]'), function (b) {
       b.addEventListener('click', function () {
         state.type = b.getAttribute('data-chart-type');
-        if (!genChosen) { state.gen = fanGen(state.type, data.generations || 4, narrow); gen.value = String(state.gen); }
+        if (!state.chosen) { state.gen = fanGen(state.type, data.generations || 4, narrow); gen.value = String(state.gen); }
         remember(); render();
       });
     });
@@ -2268,12 +2269,12 @@
     });
     var gen = q('[data-chart-gen]');
     gen.value = String(state.gen);
-    gen.addEventListener('change', function () { state.gen = parseInt(gen.value, 10) || 4; state.folds = {}; genChosen = true; remember(); render(); });
+    gen.addEventListener('change', function () { state.gen = parseInt(gen.value, 10) || 4; state.folds = {}; state.chosen = true; remember(); render(); });
     q('[data-chart-paper]').addEventListener('change', function (ev) { state.paper = ev.target.value; render('.chart-root, .chart-hub'); });
     q('[data-chart-tiles]').addEventListener('change', function (ev) { state.tiles = parseInt(ev.target.value, 10) || 1; render('.chart-root, .chart-hub'); });
     global.addEventListener('hashchange', function () {
       var next = initialState(data, global.location.hash, narrow);
-      state.root = next.root; state.type = next.type; state.gen = next.gen; state.folds = {};
+      state.root = next.root; state.type = next.type; state.gen = next.gen; state.chosen = next.chosen; state.folds = {};
       gen.value = String(state.gen);
       render();
     });

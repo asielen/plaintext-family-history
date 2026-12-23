@@ -1087,6 +1087,44 @@ class TreeFrameTests(unittest.TestCase):
             self.assertEqual((seg[0], seg[1]), (person[0], gens[1]))
             self.assertAlmostEqual(person[1] - person[0], gens[1] - gens[0], delta=1)
 
+    def choose(self, cdp, kind=None, gen=None):
+        """Press a kind of chart, or pick a number of generations."""
+        if kind:
+            cdp.value(f"document.querySelector('[data-chart-type={kind}]').click()")
+        if gen:
+            cdp.value("(function (g) { g.value = '%s'; g.dispatchEvent(new Event('change', {bubbles: true})); })(document.querySelector('[data-chart-gen]'))" % gen)
+        cdp.frames(3)
+
+    def test_the_address_says_what_the_reader_chose(self):
+        # Going back to a chart from someone's page, the next kind of chart
+        # opened at 3 generations: the page had written its own number into
+        # the address, and read it back as the reader's.
+        now = "[document.querySelector('[data-chart-gen]').value, location.hash]"
+        cdp = self.tab(f'charts.html#start={BRADFORD}&type=pedigree')
+        def there_and_back():
+            cdp.open((self.out / f'persons/{THOMAS}.html').as_uri())
+            cdp.value('setTimeout(function () { history.back(); }, 0)')
+            cdp.wait_for(f"location.pathname.indexOf('charts.html') > 0 && document.readyState === 'complete' && !!{SVG}", 30, 'the chart again')
+            cdp.frames(3)
+        self.assertEqual(cdp.value(now)[0], '5')
+        self.choose(cdp, 'descendants')
+        self.assertEqual(cdp.value(now), ['3', f'#start={BRADFORD}&type=descendants'])
+        there_and_back()
+        self.assertEqual(cdp.value(now), ['3', f'#start={BRADFORD}&type=descendants'])
+        self.choose(cdp, 'pedigree')
+        self.assertEqual(cdp.value(now), ['5', f'#start={BRADFORD}&type=pedigree'])
+        # The reader's own number stays, there and back and on every kind.
+        self.choose(cdp, gen=4)
+        self.assertEqual(cdp.value(now), ['4', f'#start={BRADFORD}&type=pedigree&gen=4'])
+        there_and_back()
+        self.choose(cdp, 'fan')
+        self.assertEqual(cdp.value(now), ['4', f'#start={BRADFORD}&type=fan&gen=4'])
+        # And a link with no number is the page's own again.
+        cdp.value(f"location.hash = '#start={BRADFORD}&type=descendants'")
+        cdp.frames(3)
+        self.choose(cdp, 'pedigree')
+        self.assertEqual(cdp.value(now)[0], '5')
+
     def test_the_menus_open_inside_the_window_and_shut_on_escape(self):
         for phone in (False, True):
             cdp = self.tab(self.PAGES[0], phone)
