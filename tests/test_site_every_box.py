@@ -78,11 +78,12 @@ def _claim(cid: str, ctype: str, persons: str, date: str = '', place: str = '', 
             '  status: accepted\n  reviewed: 2026-01-01\n  information: primary\n  evidence: direct\n')
 
 
-def make_archive(root: Path) -> None:
+def make_archive(root: Path, more=None) -> None:
     """Sixteen O'Briens, sixteen places, eighteen newspaper pieces that all
     name Mary (their titles do not hold the name, so a list of records finds
     them only by the people they name), fourteen events and three photos, so
-    that every list on the site is long enough to have its box."""
+    that every list on the site is long enough to have its box. `more(root)`
+    writes what another test file needs beside them."""
     for folder in ('people', 'places', 'events', 'sources/newspaper'):
         (root / folder).mkdir(parents=True)
     (root / 'fha.yaml').write_text(
@@ -119,6 +120,8 @@ def make_archive(root: Path) -> None:
             f'date: {1901 + i}\nsubjects:\n  - "[[{MARY}]]"\npeople:\n  - "[[{MARY}]]"\n'
             f'sources:\n  - "[[{_sid(i)}]]"\ncreated: 2026-11-29\n---\n\n## Story\n\n## Notes\n',
             encoding='utf-8')
+    if more:
+        more(root)
     index_mod.build_index(root, load_fha_yaml(root))
     marks = [galleries.MARK, "ALBUM: O'Brien album", f'RELATED: {_lid(0)}', f'RELATED: {_lid(1)}']
     photos = [(f'photos/porch{i}.jpg', f'g-porch{i}', 1, None, marks, [MARY, _pid(i + 1)], str(1901 + i))

@@ -2270,10 +2270,10 @@ def _inline_html(text: str, render_token) -> str:
             scrubbed_bold = _scrub_internal_encoding(m.group('bold'))
             rendered = f'<strong>{_escape(scrubbed_bold)}</strong>'
         boundary = _rendered_boundary_char(rendered)
-        out.append(_escape(_scrub_internal_encoding(text[pos:m.start()], boundary)))
+        out.append(_words_html(_scrub_internal_encoding(text[pos:m.start()], boundary)))
         pos = m.end()
         out.append(rendered)
-    out.append(_escape(_scrub_internal_encoding(text[pos:])))
+    out.append(_words_html(_scrub_internal_encoding(text[pos:])))
     # Two record numbers side by side ("[c-a] [c-b]") read "3,6", as in Key
     # facts, so the stylesheet can space their tap targets apart.
     joined = _FN_RUN_RE.sub(r'\1<sup class="fn-sep">,</sup>', ''.join(out))
@@ -2281,6 +2281,16 @@ def _inline_html(text: str, render_token) -> str:
     # the line of the word before it: on a phone "2, 5" wrapped onto a line
     # of its own, with the full stop under it.
     return _FN_GAP_RE.sub(' ', joined)
+
+
+# Words in backticks stay exactly as he typed them, marks and all
+# (`data-verbatim`, tools/site_punct.py).
+_BACKTICK_RE = re.compile(r'`[^`\n]*[\'"][^`\n]*`')
+
+
+def _words_html(text: str) -> str:
+    """Plain words of a biography or story, escaped for the page."""
+    return _BACKTICK_RE.sub(r'<span data-verbatim>\g<0></span>', _escape(text))
 
 
 _FN_RUN_RE = re.compile(r'(<sup class="fn-ref"><a [^>]*>[^<]*</a></sup>)[ \t]+(?=<sup class="fn-ref">)')
@@ -3211,7 +3221,13 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
                and not (numbered and _NUMBERED_RE.match(lines[i]))):
             para.append(lines[i].strip())
             i += 1
-        blocks.append(f'<p>{_inline_html(" ".join(para), render_token)}</p>')
+        # From a line that begins with ">" on, he is quoting: those words
+        # stay exactly as he typed them (`data-verbatim`, tools/site_punct.py).
+        at = next((k for k, ln in enumerate(para) if ln.startswith('>')), len(para))
+        said = [_inline_html(' '.join(para[:at]), render_token)] if at else []
+        if para[at:]:
+            said.append(f'<span data-verbatim>{_inline_html(" ".join(para[at:]), render_token)}</span>')
+        blocks.append(f'<p>{" ".join(said)}</p>')
     return '\n'.join(blocks)
 
 
@@ -26912,7 +26928,8 @@ class _SiteBuilder:
                 'more': n > _GALLERY_PAGE_SIZE, 'page_size': _GALLERY_PAGE_SIZE,
                 # The Map view, when a photo here has a place on the map.
                 'has_map': bool(places),
-                'albums': ([{'value': a, 'label': a, 'count': album_counts[a]}
+                # A pill finds its photos by the words the list file holds.
+                'albums': ([{'value': self._file_words(a), 'label': a, 'count': album_counts[a]}
                             for a in sorted(albums, key=lambda a: (-album_counts[a], a.casefold()))]
                            if g['kind'] != 'album' else []),
                 'decades': [{'value': str(d), 'label': f'{d}s'} for d in decades]
@@ -33438,7 +33455,7 @@ class _SiteBuilder:
             # Each site's words are put in before the data is written as
             # JSON, so a slot's words are escaped as JSON escapes them.
             self._put_both(self.data_dir / f'tree_{normalize_id(seed)}_{mode}.json',
-                           lambda site: json.dumps(self._site_value(tree, site, 'tree data'),
+                           lambda site: json.dumps(self._file_words(tree, 'tree data', site),
                                                    indent=2, ensure_ascii=False))
         except OSError as e:
             self.messages.append(f'WARNING: could not write tree data for {fmt_id_display(seed)} ({e}).')
@@ -34584,9 +34601,10 @@ class _SiteBuilder:
                 # The headline the paper printed is the filing title, which
                 # a reader title may have replaced.
                 title = row['filing_title'] or row['title'] or ''
-                excerpt = _opening_lines(
+                # The paper's own words, marks and all.
+                excerpt = site_punct.Typed(_opening_lines(
                     _without_printed_headline(_article_words(transcript['text']), title),
-                    _WEEK_NEWS_OPENING_WORDS)
+                    _WEEK_NEWS_OPENING_WORDS))
                 # An AI reading no one has checked is quoted with the short
                 # note the source page's home line uses (owner ruling).
                 note = transcript['home_line'] if transcript['unchecked'] else ''
@@ -35912,6 +35930,14 @@ class _SiteBuilder:
         self._organizations_cache = out
         return out
 
+    def _file_words(self, data, where: str = 'list file', site: str | None = None):
+        """`data` (text, or the lists and dicts of a file under `data/`) with
+        the words `site` shows (this build's own by default): its slots
+        filled in, and every text with the pages' quotation marks
+        (`site_punct.curl_words`). The workbench keeps the owner's own."""
+        words = self._site_value(data, site, where)
+        return words if self.workbench else site_punct.curl_words(words)
+
     def _write_data_js(self, name: str, global_name: str, data: dict, lost: str) -> None:
         """Write one of the site's list files under `data/` (a script that
         sets `window.{global_name}`, so it loads from a USB stick). A file
@@ -35924,7 +35950,7 @@ class _SiteBuilder:
             # The words go in before the data is written out, so they are
             # escaped as its own text is (a slot filled in after would not be).
             self._put_text(path, self._filled(
-                _search_data_js(self._site_value(data, where=name), global_name), name), newline='\n')
+                _search_data_js(self._file_words(data, name), global_name), name), newline='\n')
         except OSError as e:
             self.messages.append(
                 f'WARNING: could not write {path.name} ({e}), so {lost}. '
@@ -37521,10 +37547,7 @@ class _SiteBuilder:
         quick build leaves a page that came out the same with its old time,
         so a copy or a sync of the folder sends only what changed
         (`site_shared`). The records a photo page or gallery names are
-        noted for the next quick build (`_shared_refs`). A list file's words
-        (`data/`) get the pages' quotation marks (`site_punct`)."""
-        if path.parent == self.data_dir and not self.workbench:
-            text = site_punct.curl_data(text)
+        noted for the next quick build (`_shared_refs`)."""
         self._no_preview_writes(path)
         if self._shared_refs is not None:
             self._shared_refs |= site_shared.refs_in(text)
@@ -37547,8 +37570,6 @@ class _SiteBuilder:
             return
         try:
             text = words(site_slots.LINKED)
-            if path.parent == self.data_dir and not self.workbench:
-                text = site_punct.curl_data(text)
         except site_slots.MissingSlotText:
             unit['why'] = unit['why'] or 'preview words missing'
             return

@@ -120,7 +120,7 @@ All visual decisions are CSS custom properties in the `:root` block at the top o
 
 The size scale is 13, 15, 17, 19, 26, 34, and 34 to 48 for the page title (`--text-xs` to `--text-3xl`).
 
-**Quotation marks and apostrophes** are a book's, curled when a page is written (`tools/site_punct.py`), so type a plain `'` or `"` in a template and never in a script's visible words, which are written curled (`’`, `“`). Feet and inches stay straight (5'10"). Words copied from a record stay exactly as typed: a transcription, a block quotation, a census answer, and any element marked `data-verbatim`. A fact joins its date and place with a comma ("about 1840, New York").
+**Quotation marks and apostrophes** are a book's, curled when a page is written (`tools/site_punct.py`), so type a plain `'` or `"` in a template and never in a script's visible words, which are written curled (`’`, `“`). Feet and inches stay straight (5'10", 3½" x 5½"), and nothing inside a web address changes. Words copied from a record stay exactly as typed: a transcription, a block quotation, a census answer, and any element marked `data-verbatim`. Words a script prints from an attribute are curled only when the attribute is named in `_SHOWN_RE`. A fact joins its date and place with a comma ("about 1840, New York").
 
 ### Spacing, shape and layout
 

@@ -302,7 +302,8 @@
       once vendor/fha-source.js runs). -#}
   {% if source.citation %}
   <div class="cite-box">
-    <p class="cite-text" data-cite-text>{{ source.citation }}</p>
+    {#- The page shows a book's quotation marks; Copy gives the words as typed. #}
+    <p class="cite-text" data-cite-text="{{ source.citation }}">{{ source.citation }}</p>
     <span class="cite-copy" data-cite-copy hidden>{{ parts.icon_button('copy', 'Copy the citation') }}<span class="cite-copied" aria-live="polite"></span></span>
   </div>
   {% endif %}
