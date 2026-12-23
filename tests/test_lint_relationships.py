@@ -766,6 +766,29 @@ class ClaimsListEntryTests(unittest.TestCase):
         self.assertTrue(new.endswith('living: false\n---\n# Bob\n'))
         self.assertEqual(collapse_relationship_entries(new), (new, 0))
 
+    def test_a_list_whose_dashes_stand_at_the_margin_is_fixed_alike(self) -> None:
+        child, child_t = _person(CHILD, 'kid', 'ann', relationships=(
+            f'relationships:\n- to: "[[{OTHERKID}|Cara Kid]]"\n  type: sibling\n'))
+        twice = f'- to: "[[{CHILD}|Ann Kid]]"\n  type: child\n'
+        parent, parent_t = _person(PARENT, 'kid', 'bob', relationships=(
+            f'relationships:\n{twice}{twice}  claims: ["[[{CLAIM}]]"]\n'))
+        src, src_t = _rel_source(SOURCE, CLAIM, CHILD, PARENT)
+        root = _build({child: child_t, parent: parent_t, src: src_t})
+        lint.run_lint(root, {}, fix_applied=True)
+        lint.run_lint(root, {}, fix_duplicates=True)
+        self.assertIn(f'- to: "[[{OTHERKID}|Cara Kid]]"\n  type: sibling\n'
+                      f'- to: "[[{PARENT.lower()}|bob kid]]"\n  type: parent\n'
+                      f'  claims: ["[[{CLAIM.lower()}]]"]\n---\n', (root / child).read_text('utf-8'))
+        self.assertIn(f'relationships:\n{twice}  claims: ["[[{CLAIM}]]"]\n---\n',
+                      (root / parent).read_text('utf-8'))
+        # And the other way about: the mirror goes in at the margin too.
+        child, child_t = _person(CHILD, 'kid', 'ann', relationships=_parent_entry(PARENT, 'Bob Kid'))
+        parent, parent_t = _person(PARENT, 'kid', 'bob', relationships=(
+            f'relationships:\n- to: "[[{OTHERKID}|Cara Kid]]"\n  type: child\n'))
+        root = _build({child: child_t, parent: parent_t, src: src_t})
+        lint.run_lint(root, {}, fix_reciprocal=True)
+        self.assertIn(f'- to: "[[{CHILD.lower()}|ann kid]]"\n  type: child\n',
+                      (root / parent).read_text('utf-8'))
 
 
 class OldClaimKeyW154Tests(unittest.TestCase):

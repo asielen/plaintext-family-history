@@ -59,6 +59,8 @@ Code map:
   _workbench_context        - the bar/CSRF/counts baked into every page
   gather_review / gather_inbox - the two serve-rendered pages' data
   VERBS + _verb_*           - the /api/run parity table (the one mutation door)
+  _asked_on_the_page        - a claim refused with a question this page has no
+                              field for: the whole command to run instead
   run_api_pickfile          - /api/pickfile: native OS file-picker, returns the
                               chosen path only (a browser page cannot read one)
   _reindex_after            - post-write reindex policy (upsert vs full)
@@ -1946,6 +1948,38 @@ def _coerce(schema: dict, args: dict) -> tuple[dict, str | None]:
     return out, None
 
 
+def _asked_on_the_page(result: Result) -> Result:
+    """Word the question a claim was refused with for this page.
+
+    `fha claim` will not put an event on the wrong person: it asks who is who,
+    and prints the command that says it. This page has no field for a part
+    yet, nor for confirming the death of someone marked as living, so telling
+    him to add a flag would leave him with nothing to do here. The page says
+    what it cannot do and shows the same command, whole and not as a preview,
+    to run in the archive folder. A batch leaves the question with the claim
+    it stopped at."""
+    for data in (result.data, *(result.data.get('results') or ())):
+        ask = data.pop('ask', None)
+        if not ask:
+            continue
+        cannot = ('record the death of someone marked as living' if ask['living']
+                  else 'change who is who on a claim')
+        lines = [ask['why']]
+        if ask['ways']:
+            lines.append(f'This page cannot {cannot} yet. Run '
+                         f'{"this" if len(ask["ways"]) == 1 else "the one that fits"} '
+                         'in the archive folder:')
+            for when, command in ask['ways']:
+                lines += [when, '  ' + command.removesuffix(' --dry-run')]
+        else:
+            lines.append(f'This page cannot {cannot} yet. Do it in the archive folder with '
+                         '`fha claim`, or in the source file.')
+        for msg in result.messages:
+            if msg.level == 'error' and msg.text.startswith(ask['why']):
+                msg.text = '\n'.join(lines)
+    return result
+
+
 def _verb_claim_review(state, kw, dry_run):
     # Grouped review (TOOLING §3b): a `claim_ids` list routes to run_claim_batch,
     # the same one-breath grouped verdict the CLI reaches - status-only gate,
@@ -1954,14 +1988,14 @@ def _verb_claim_review(state, kw, dry_run):
     # no `source_id`, so _reindex_after correctly falls through to a full rebuild.
     claim_ids = kw.get('claim_ids')
     if claim_ids:
-        return claim.run_claim_batch(
+        return _asked_on_the_page(claim.run_claim_batch(
             state.archive_root, claim_ids=list(claim_ids),
             status=kw.get('status'), value=kw.get('value'), date=kw.get('date'),
             claim_type=kw.get('claim_type'), place=kw.get('place'),
             place_text=kw.get('place_text'), persons=kw.get('persons'),
             confidence=kw.get('confidence'), information=kw.get('information'),
             evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
-            dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)))
+            dry_run=dry_run, keep_living=bool(kw.get('keep_living', False))))
     if 'persons' in kw and not kw['persons']:
         # The engine's own refusal names the CLI flag (`--persons was
         # empty`); an /api/run caller sent a field, not a flag, so it gets
@@ -1973,14 +2007,14 @@ def _verb_claim_review(state, kw, dry_run):
                              'the persons field out to keep the list as it is. Nothing '
                              'was changed.')
         return refused
-    return claim.run_claim(
+    return _asked_on_the_page(claim.run_claim(
         state.archive_root, claim_id=kw.get('claim_id', ''),
         status=kw.get('status'), value=kw.get('value'), date=kw.get('date'),
         claim_type=kw.get('claim_type'), place=kw.get('place'),
         place_text=kw.get('place_text'), persons=kw.get('persons'),
         confidence=kw.get('confidence'), information=kw.get('information'),
         evidence=kw.get('evidence'), anchor=kw.get('anchor'), notes=kw.get('notes'),
-        dry_run=dry_run, keep_living=bool(kw.get('keep_living', False)))
+        dry_run=dry_run, keep_living=bool(kw.get('keep_living', False))))
 
 
 def _echo_claim_review(kw):
@@ -2020,7 +2054,7 @@ def _echo_claim_review(kw):
 
 
 def _verb_claim_new(state, kw, dry_run):
-    return claim.run_claim_new(
+    return _asked_on_the_page(claim.run_claim_new(
         state.archive_root, source_id=kw.get('source_id', ''),
         claim_type=kw.get('claim_type', ''), value=kw.get('value', ''),
         date=kw.get('date'), place=kw.get('place'), place_text=kw.get('place_text'),
@@ -2042,7 +2076,7 @@ def _verb_claim_new(state, kw, dry_run):
         # CLI (`fha claim new`) never sends this - the schema key exists
         # only for this verb's own round-trip.
         claim_id=kw.get('claim_id'),
-        keep_living=bool(kw.get('keep_living', False)))
+        keep_living=bool(kw.get('keep_living', False))))
 
 
 def _echo_claim_new(kw):
