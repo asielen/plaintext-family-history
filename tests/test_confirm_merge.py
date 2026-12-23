@@ -782,6 +782,21 @@ class MergeArchiveTests(unittest.TestCase):
         self.assertIn('c-ff00000008', warnings)
         self.assertIn('sibling', warnings)     # the skipped survivor-self edge
 
+    def test_lists_whose_dashes_stand_at_the_margin_merge_alike(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            flush = build_archive(Path(tmp))
+            for path in (self.survivor_path, self.merged_path, self.other_path):
+                twin = flush / path.relative_to(self.root)
+                head, block = twin.read_text(encoding='utf-8').split('relationships:\n', 1)
+                block, rest = block.split('created:', 1)
+                twin.write_text(f'{head}relationships:\n' + block.replace('\n  ', '\n')[2:]
+                                + f'created:{rest}', encoding='utf-8')
+            for root in (self.root, flush):
+                self.assertEqual(run_merge(root)['status'], 'ok')
+            for path in (self.survivor_path, self.other_path, self.tombstone_path):
+                self.assertEqual(read_record(flush / path.relative_to(self.root))['meta'],
+                                 read_record(path)['meta'])
+
     # One entry per person and role (SPEC §9) -----------------------------------
 
     def test_a_tie_both_records_list_becomes_one_entry_with_both_claims(self) -> None:

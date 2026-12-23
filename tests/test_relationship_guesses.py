@@ -181,7 +181,10 @@ class FixReciprocalBesideAGuessTests(unittest.TestCase):
         self.assertEqual((root / parent_f).read_text(encoding='utf-8'), before)
         return '\n'.join(r.data.get('progress', []))
 
-    # Items at four spaces: the mirror lands at two, and the header no longer parses.
+    # A list in brackets on the line under its key: a dash below it does not parse.
+    BRACKETS = ('relationships:\n'
+                '  [{to: "[[P-dddddddddd|Cal Kid]]", type: child}]\n')
+    # Items at four spaces: the mirror joins them there.
     DEEP = ('relationships:\n'
             '    - to: "[[P-dddddddddd|Cal Kid]]"\n'
             '      type: child\n')
@@ -190,7 +193,7 @@ class FixReciprocalBesideAGuessTests(unittest.TestCase):
 
     def test_refusal_names_an_unreadable_header(self):
         for dry_run in (False, True):
-            progress = self._fix(self.DEEP, dry_run)
+            progress = self._fix(self.BRACKETS, dry_run)
             self.assertIn('would leave its header unreadable', progress, dry_run)
 
     def test_refusal_names_a_change_to_other_fields(self):
@@ -199,6 +202,14 @@ class FixReciprocalBesideAGuessTests(unittest.TestCase):
             self.assertIn('would change other fields', progress, dry_run)
             self.assertNotIn('unreadable', progress, dry_run)
             self.assertNotIn('would add', progress, dry_run)
+
+    def test_a_list_set_in_by_four_spaces_gains_the_mirror_there(self):
+        root, parent_f = self._root(self.DEEP)
+        lint.run_lint(root, {}, fix_reciprocal=True)
+        text = (root / parent_f).read_text(encoding='utf-8')
+        self.assertIn(self.DEEP + f'    - to: "[[{CHILD.lower()}|ann kid]]"\n', text)
+        entries = read_record(root / parent_f)['meta']['relationships']
+        self.assertEqual([bool(e.get('claims')) for e in entries], [False, True])
 
     def test_a_wide_dash_gap_still_saves_a_readable_record(self):
         # Valid YAML with keys at six spaces; the new entry must not break it.

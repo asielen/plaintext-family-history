@@ -13,6 +13,7 @@ Run: py -3.14 -m pytest tests/test_process_refile.py -q
 
 import contextlib
 import io
+import shutil
 import sys
 import tempfile
 import unittest
@@ -1621,6 +1622,24 @@ class ProcessRefileTestCase(unittest.TestCase):
                          f'documents/census/portrait_{SID.lower()}.jpg')
         self.assertIn('census', out)
         self.assertFalse((self.archive / 'documents' / 'photos').exists())
+
+    def test_a_scan_refiled_as_dna_is_marked_private(self) -> None:
+        self._install_photo_store()
+        for mark, after in (('', 'dna'), ('restricted: by-request\n', 'by-request')):
+            with self.subTest(mark=mark):
+                shutil.rmtree(self.archive / 'documents' / 'dna', ignore_errors=True)
+                shutil.rmtree(self.archive / 'sources' / 'dna', ignore_errors=True)
+                _asset, record = self._write_photo_source()
+                record.write_text(record.read_text(encoding='utf-8').replace(
+                    'source_type: photo\n', 'source_type: photo\n' + mark), encoding='utf-8')
+                argv = [SID, '--to', 'documents', '--yes', '--type', 'dna']
+                _rc, preview, _err = self._run_captured([*argv, '--dry-run'])
+                rc, out, err = self._run_captured(argv)
+                self.assertEqual(rc, EXIT_CLEAN, err)
+                moved = self.archive / 'sources' / 'dna' / f'portrait_{SID}.md'
+                self.assertEqual(read_record(moved)['meta']['restricted'], after)
+                self.assertEqual('restricted: dna' in out, not mark, out)
+                self.assertEqual('restricted: dna' in preview, not mark, preview)
 
     def test_dry_run_with_type_writes_nothing(self) -> None:
         self._install_photo_store()

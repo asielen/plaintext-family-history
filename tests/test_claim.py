@@ -28,7 +28,10 @@ one --dry-run previews every edit, and duplicate ids are deduped with a note.
 
 import contextlib
 import io
+import itertools
 import os
+import re
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -1006,15 +1009,14 @@ class RunClaimNewTests(unittest.TestCase):
         self.assertEqual(result['status'], 'not-found')
         self.assertTrue(any(m.next_step and 'fha find' in m.next_step for m in result.messages))
 
-    def test_relationship_type_refused_names_sanctioned_paths(self) -> None:
+    def test_relationship_without_roles_refused_names_the_flag(self) -> None:
         result = claim.run_claim_new(
             self.root, source_id='S-1111111111', claim_type='relationship', value='Friends')
         self.assertEqual(result.exit_code, EXIT_FAILURE)
         self.assertEqual(result['status'], 'refused')
         text = ' '.join(m.text for m in result.messages)
         self.assertIn('fha person relate', text)
-        self.assertIn('fha confirm cooccur', text)
-        self.assertIn('roles:', text)
+        self.assertIn('--role child:', text)
         # nothing written
         self.assertEqual(len(read_record(self.source)['claims']), 2)
 
@@ -1749,12 +1751,12 @@ class RunClaimFieldEditTests(unittest.TestCase):
         self.assertEqual(result['status'], 'not-found')
         self.assertEqual(self.source.read_text(encoding='utf-8'), before)
 
-    def test_type_relationship_refused(self) -> None:
+    def test_type_relationship_without_roles_refused(self) -> None:
         before = self.source.read_text(encoding='utf-8')
         result = claim.run_claim(self.root, claim_id='C-aa11bb22cc', claim_type='relationship')
         self.assertEqual(result.exit_code, EXIT_FAILURE)
         self.assertEqual(result['status'], 'refused')
-        self.assertIn('fha confirm cooccur', ' '.join(m.text for m in result.messages))
+        self.assertIn('--role child:', ' '.join(m.text for m in result.messages))
         self.assertEqual(self.source.read_text(encoding='utf-8'), before)
 
     def test_type_change_round_trips(self) -> None:
@@ -1796,8 +1798,7 @@ class RunClaimFieldEditTests(unittest.TestCase):
 
 class PersonsReplaceRolesGuardTests(unittest.TestCase):
     """`--persons` REPLACES the whole `persons:` list (issue #50's own scope
-    note). A claim minted by hand can already carry a `roles:` map, and this
-    file never amends `roles:` alongside it - so before this guard, a
+    note) and leaves the `roles:` map alone - so before this guard, a
     `--persons` replace that dropped someone the map still named would
     silently orphan that role target: the exact #126/#173 hand-edit mistake
     W133 (`fha lint`) exists to catch (`persons: [P-widow]`, `roles: {deceased:
@@ -1848,7 +1849,7 @@ class PersonsReplaceRolesGuardTests(unittest.TestCase):
         text = ' '.join(m.text for m in result.messages)
         self.assertIn(self.DEAD.lower(), text)
         self.assertIn('W133', text)
-        self.assertIn('#126', text)
+        self.assertIn('--role', text)
         # Nothing written.
         self.assertEqual(self.source.read_text(encoding='utf-8'), before)
 
@@ -1882,16 +1883,13 @@ class PersonsReplaceRolesGuardTests(unittest.TestCase):
         result = claim.run_claim(self.root, claim_id='C-3333333333', persons=[self.WIDOW])
         self.assertEqual(result.exit_code, EXIT_CLEAN)
 
-    def test_a_name_link_role_target_is_a_documented_blind_spot(self) -> None:
-        # This file edits one claim straight off sources/, never a built
-        # index/registry (_find_claim_record's own contract) - so there is no
-        # alias map here to resolve a name-link role value through. Same
-        # boundary W133 itself draws (an unresolvable NAME is a different,
-        # pre-existing problem); `fha lint` remains the backstop for this
-        # narrower shape.
-        self._write('  roles:\n    deceased: ["[[Dead Smith]]"]\n')
-        result = claim.run_claim(self.root, claim_id='C-3333333333', persons=[self.WIDOW])
-        self.assertEqual(result.exit_code, EXIT_CLEAN)
+    def test_a_part_given_by_name_counts_when_somebody_answers_to_it(self) -> None:
+        # The boundary W133 itself draws: a name that means nobody is another problem.
+        for name, code in (('Dead Smith', EXIT_FAILURE), ('Somebody Else', EXIT_CLEAN)):
+            with self.subTest(name):
+                self._write(f'  roles:\n    deceased: ["[[{name}]]"]\n')
+                result = claim.run_claim(self.root, claim_id='C-3333333333', persons=[self.WIDOW])
+                self.assertEqual(result.exit_code, code)
 
     def test_dry_run_still_refuses_and_writes_nothing(self) -> None:
         self._write(f'  roles:\n    deceased: [{self.DEAD}]\n')
@@ -3643,7 +3641,7 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
         text = self._text(self._accept('C-aa11bb22cc'))
         self.assertEqual(source.read_bytes(), before)
         self.assertIn('`subject:` rather than `deceased:`', text)
-        self.assertIn(f'deceased: [{_THOMAS.lower()}]', text.lower())
+        self.assertIn(f'--role deceased:{_THOMAS.lower()} --status accepted', text.lower())
         self.assertNotIn('everyone else', text)
 
     def test_a_subject_death_accepted_says_why_it_reads_as_theirs(self) -> None:
@@ -3679,7 +3677,7 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
             self.assertEqual(self._living(path), 'unknown')
         text = self._text(result)
         self.assertIn('does not say whose burial it is', text)
-        self.assertIn('deceased: [p-', text)
+        self.assertIn('--role deceased:p-', text)
 
     def test_a_death_read_only_by_elimination_is_not_accepted(self) -> None:
         # The older shape SPEC §8.3 still reads: nobody marked deceased:, the
@@ -3800,8 +3798,8 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
         self.assertEqual(self._living(self.ada), 'false')
 
     def test_claim_new_will_not_mint_an_accepted_death_without_saying_whose(self) -> None:
-        # `claim new` writes no roles:, so a death naming two people cannot
-        # say who died: it may be minted suggested, never straight to accepted.
+        # Two people and no --role: it does not say who died, so nothing is
+        # written and the refusal prints the whole command to paste.
         source = _death_source(self.root, '')
         before = source.read_bytes()
         result = claim.run_claim_new(self.root, source_id='S-1111111111',
@@ -3809,7 +3807,8 @@ class DeathClaimMarksNotLivingTests(_DeathFixture, unittest.TestCase):
                                      persons=[_ADA, _JOHN], status='accepted')
         self.assertNotEqual(result.exit_code, EXIT_CLEAN)
         self.assertEqual(source.read_bytes(), before)
-        self.assertIn('--status suggested', self._text(result))
+        self.assertIn(f'--role deceased:{_ADA.lower()} --role informant:{_JOHN.lower()}',
+                      self._text(result))
         self.assertEqual(self._living(self.ada), 'unknown')
 
     def test_an_accept_says_whose_event_it_records(self) -> None:
@@ -4024,6 +4023,94 @@ class DeathClaimReviewFixTests(_DeathFixture, unittest.TestCase):
         self.assertEqual(self._living(self.ada), 'false')
         self.assertEqual(self._living(self.john), 'false')
         self.assertEqual(self._living(self.mary), 'unknown')   # newly named: not marked
+
+    # 9b. Putting an accepted death on somebody marked living asks what
+    # accepting one asks, and his one yes settles both.
+    def test_an_accepted_death_moved_onto_someone_living_asks_first(self) -> None:
+        cases = (
+            ('who is on it', ('death', _ADA, ''), {'persons': [_THOMAS]}, ''),
+            ('who has which part', ('burial', f'{_ADA}, {_THOMAS}',
+                                    f'  roles:\n    deceased: [{_ADA}]\n    spouse: [{_THOMAS}]\n'),
+             {'roles': {'deceased': [_THOMAS], 'spouse': [_ADA]}},
+             'Puts Thomas Hartley in as deceased instead of spouse, and Ada Hartley in as spouse '
+             'instead of deceased. '),
+            ('what kind of record it is', ('residence', _THOMAS, ''), {'claim_type': 'death'}, ''),
+        )
+        (self.root / 'fha.yaml').write_text('roots:\n  documents: documents\n', encoding='utf-8')
+        for label, (ctype, people, roles), asked, loses in cases:
+            with self.subTest(label):
+                _death_person(self.root, _ADA, 'Ada Hartley', 'false')
+                _death_person(self.root, _THOMAS, 'Thomas Hartley', 'true', 'M')
+                source = _death_source(self.root, _claim_item(
+                    'C-aa11bb22cc', ctype, people, roles=roles, status='accepted'))
+                before = (self.thomas.read_bytes(), source.read_bytes())
+                for extra in ({'dry_run': True}, {'status': 'accepted'}, {}):
+                    result = claim.run_claim(self.root, claim_id='C-aa11bb22cc', **asked, **extra)
+                    text = self._text(result)
+                    self.assertEqual(result.exit_code, EXIT_FAILURE, text)
+                    self.assertEqual((self.thomas.read_bytes(), source.read_bytes()), before)
+                    self.assertIn('was not changed: it records the ', text)
+                    self.assertIn('of Thomas Hartley (p-bbbbbbbbbb), who is marked as living', text)
+                # Whoever gives up a part by it is named before the question.
+                above, line = next(two for two in itertools.pairwise(text.splitlines())
+                                   if '--confirm-deceased' in two[1])
+                self.assertTrue(above.startswith(f'{loses}If you have checked '), above)
+                words = shlex.split(re.sub(r'^\s*\S*fha claim ', '', line))
+                for dry in (['--dry-run'], []):
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                        code = claim._standalone_main([*words, *dry, '--root', str(self.root)])
+                    self.assertEqual(code, EXIT_CLEAN, out.getvalue())
+                    self.assertIn('Would mark Thomas Hartley as no longer living' if dry
+                                  else 'Thomas Hartley is now marked as no longer living',
+                                  out.getvalue())
+                    self.assertNotIn('No person record', out.getvalue())
+                    self.assertEqual(self._living(self.thomas), 'true' if dry else 'false')
+                self.assertEqual('fha person set-living p-aaaaaaaaaa unknown' in out.getvalue(),
+                                 ctype != 'residence', out.getvalue())
+
+    def test_nobody_is_asked_about_a_second_time(self) -> None:
+        # He accepted Thomas's death and kept him marked as living on purpose.
+        _death_source(self.root, _claim_item('C-aa11bb22cc', 'death', _THOMAS, status='accepted'))
+        for edit in ({'notes': 'Read twice.'},
+                     {'persons': [_THOMAS, _JOHN],
+                      'roles': {'deceased': [_THOMAS], 'informant': [_JOHN]}},
+                     {'roles': {'deceased': [_THOMAS], 'witness': [_JOHN]}, 'confirm_deceased': True}):
+            with self.subTest(edit=edit):
+                result = claim.run_claim(self.root, claim_id='C-aa11bb22cc', **edit)
+                self.assertEqual(result.exit_code, EXIT_CLEAN, self._text(result))
+                self.assertEqual(self._living(self.thomas), 'true')
+
+    def test_a_person_record_that_could_not_be_written_says_what_finishes_it(self) -> None:
+        import person
+        finishes = (f'This finishes it: `{re.escape(_lib_mod.fha_launcher())} person set-living '
+                    r'(\S+) (\S+)`')
+        _death_source(self.root, _claim_item('C-aa11bb22cc', 'death', _ADA)
+                      + _claim_item('C-bb22cc33dd', 'residence', _ADA))
+        with mock.patch.object(_lib_mod, 'write_text_exact_atomic',
+                               side_effect=PermissionError('open in another program')):
+            result = self._accept('C-aa11bb22cc')
+        self.assertEqual(result.exit_code, EXIT_WARNINGS, self._text(result))
+        self.assertEqual(self._living(self.ada), 'unknown')
+        self.assertIn('Ada Hartley could not be marked as no longer living', self._text(result))
+        self.assertRegex(self._text(result), finishes)
+        # The same command again says what is left, and leaves it to him.
+        for cids in (['C-aa11bb22cc'], ['C-aa11bb22cc', 'C-bb22cc33dd']):
+            for dry in (True, False):
+                with self.subTest(cids=cids, dry=dry):
+                    again = self._accept(*cids, dry_run=dry)
+                    self.assertEqual(again.exit_code, EXIT_CLEAN, self._text(again))
+                    self.assertEqual(self._text(again).count(
+                        f'Ada Hartley ({_ADA.lower()}) is still not marked as no longer living.'), 1)
+                    found = re.search(finishes, self._text(again))
+                    self.assertEqual(self._living(self.ada), 'unknown')
+        for more in ({'keep_living': True}, {'date': '1950'}):      # he means it, or asked something else
+            result = claim.run_claim(self.root, claim_id='C-aa11bb22cc', **more,
+                                     **({'status': 'accepted'} if 'keep_living' in more else {}))
+            self.assertNotIn('still not marked', self._text(result))
+        self.assertEqual(person.run_set_living(self.root, *found.groups()).exit_code, EXIT_CLEAN)
+        self.assertEqual(self._living(self.ada), 'false')
+        self.assertNotRegex(self._text(self._accept('C-aa11bb22cc')), finishes)
 
     def test_an_edit_that_still_names_the_deceased_says_nothing_extra(self) -> None:
         _death_source(self.root, _claim_item('C-aa11bb22cc', 'death', _ADA))

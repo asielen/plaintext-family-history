@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import claim  # noqa: E402
 import lint  # noqa: E402
-from _lib import EXIT_CLEAN, claim_owed_relationship_entries  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_WARNINGS, claim_owed_relationship_entries  # noqa: E402
 
 THOMAS = 'p-aaaaaaaaaa'     # the child
 MARGARET = 'p-bbbbbbbbbb'   # his mother
@@ -113,7 +113,8 @@ class AcceptWritesEntriesTests(unittest.TestCase):
         (self.root / src).write_bytes((s_text).encode('utf-8'))
         result = claim.run_claim(self.root, claim_id=REL, status='accepted')
         self.assertEqual(_read(self.root, self.john), before)
-        self.assertIn(f'claims: ["[[{REL}]]"]', _read(self.root, self.thomas))
+        # He typed that entry, so the claim joins it on a line of its own.
+        self.assertIn(f'    claims:\n      - "[[{REL}]]"\n', _read(self.root, self.thomas))
         texts = ' '.join(m.text for m in result.messages)
         self.assertIn("John Hartley's record has no relationships: list, so it was left alone",
                       texts)
@@ -155,7 +156,7 @@ class AcceptWritesEntriesTests(unittest.TestCase):
         path, text = _person('Thomas Hartley', THOMAS, inline)
         (self.root / path).write_bytes((text).encode('utf-8'))
         result = claim.run_claim(self.root, claim_id=REL, status='accepted')
-        self.assertEqual(result.exit_code, EXIT_CLEAN)
+        self.assertEqual((result.ok, result.exit_code), (True, EXIT_WARNINGS))
         self.assertEqual(_read(self.root, path), text)
         warnings = [m.text for m in result.messages if m.level == 'warning']
         self.assertTrue(any("Thomas Hartley's record" in w and 'by hand' in w
@@ -190,6 +191,7 @@ class AcceptWritesEntriesTests(unittest.TestCase):
         self.assertIn(f'claims: ["[[{REL}]]"]', _read(self.root, self.thomas))
         self.assertIn('status: accepted', _read(self.root, self.src))
         self.assertNotIn(str(self.root / self.margaret), result.changed)
+        self.assertEqual((result.ok, result.exit_code), (True, EXIT_WARNINGS))
         warnings = ' '.join(m.text for m in result.messages if m.level == 'warning')
         self.assertIn('fha lint --fix-applied', warnings)
         texts = ' '.join(m.text for m in result.messages)
@@ -225,7 +227,7 @@ class BatchAcceptTests(unittest.TestCase):
         m_after = _read(root, margaret)
         self.assertIn(f'  - to: "[[{JOHN}|John Hartley]]"\n    type: spouse\n'
                       f'    claims: ["[[{MARRIAGE}]]"]\n', m_after)
-        self.assertIn(f'    claims: ["[[{REL}]]"]\n', m_after)
+        self.assertIn(f'    type: child\n    claims:\n      - "[[{REL}]]"\n', m_after)
         self.assertIn(f'  - to: "[[{MARGARET}|Margaret Cole]]"\n    type: spouse\n'
                       f'    claims: ["[[{MARRIAGE}]]"]\n', _read(root, john))
         self.assertEqual(result.changed.count(str(root / margaret)), 1)
@@ -248,10 +250,11 @@ class BatchAcceptTests(unittest.TestCase):
 class UncitingTests(unittest.TestCase):
     """Disputing, rejecting or superseding takes the claim out of the lists."""
 
-    def _setup(self, margaret_block: str, thomas_block: str) -> tuple[Path, str, str]:
+    def _setup(self, margaret_block: str, thomas_block: str,
+               older: str = 'suggested') -> tuple[Path, str, str]:
         thomas, t_text = _person('Thomas Hartley', THOMAS, thomas_block)
         margaret, m_text = _person('Margaret Cole', MARGARET, margaret_block)
-        src, s_text = _source(_rel_claim('accepted'), _rel_claim('accepted', cid=OLDER))
+        src, s_text = _source(_rel_claim('accepted'), _rel_claim(older, cid=OLDER))
         root = _build({thomas: t_text, margaret: m_text, src: s_text})
         return root, thomas, margaret
 
@@ -270,7 +273,8 @@ class UncitingTests(unittest.TestCase):
         texts = ' '.join(m.text for m in result.messages)
         self.assertIn(f"Margaret Cole's record no longer cites claim {REL}", texts)
         self.assertIn("Margaret Cole's record still lists Thomas Hartley as a child, with no "
-                      "evidence now; remove that entry by hand if it is wrong.", texts)
+                      "evidence now. ", texts)
+        self.assertIn(f'fha person relate {MARGARET} --remove {THOMAS}`', texts)
         self.assertIn(f"Thomas Hartley's record no longer cites claim {REL}", texts)
         self.assertNotIn("Thomas Hartley's record still lists", texts)
 
@@ -281,7 +285,7 @@ class UncitingTests(unittest.TestCase):
         src = next((root / 'sources').rglob('*.md'))
         src.write_bytes(_source(_rel_claim())[1].encode('utf-8'))
         claim.run_claim(root, claim_id=REL, status='accepted')
-        self.assertIn(f'claims: ["[[{REL}]]"]', _read(root, margaret))
+        self.assertIn(f'    claims:\n      - "[[{REL}]]"\n', _read(root, margaret))
         claim.run_claim(root, claim_id=REL, status='rejected')
         self.assertEqual(_read(root, margaret), before)
 
@@ -320,7 +324,7 @@ class UncitingTests(unittest.TestCase):
 
     def test_parking_in_a_batch_takes_them_out_too(self) -> None:
         block = 'relationships:\n' + _entry(MARGARET, 'Margaret Cole', 'parent', [OLDER, REL])
-        root, thomas, _margaret = self._setup('', block)
+        root, thomas, _margaret = self._setup('', block, 'accepted')
         claim.run_claim_batch(root, claim_ids=[REL, OLDER], status='suggested')
         self.assertIn(_entry(MARGARET, 'Margaret Cole', 'parent') + '---', _read(root, thomas))
 
@@ -354,7 +358,8 @@ class UncitingTests(unittest.TestCase):
         self.assertEqual([f for f in _codes(root, 'W115') if 'links claim' in f.message], [])
         # Accepting again writes the claim back and keeps the comment.
         claim.run_claim(root, claim_id=REL, status='accepted')
-        self.assertIn(f'    claims: ["[[{REL}]]"]  # census 1900, p.4\n', _read(root, thomas))
+        self.assertIn(f'    claims:  # census 1900, p.4\n      - "[[{REL}]]"\n',
+                      _read(root, thomas))
 
     def test_a_comment_inside_a_block_claims_list_is_kept(self) -> None:
         block = ('relationships:\n  - to: "[[%s|Margaret Cole]]"\n    type: parent\n'
@@ -366,7 +371,7 @@ class UncitingTests(unittest.TestCase):
                       _read(root, thomas))
 
     def test_an_empty_list_is_still_a_kept_list(self) -> None:
-        root, thomas, _margaret = self._setup('', 'relationships: []\n')
+        root, thomas, _margaret = self._setup('', 'relationships: []\n', 'accepted')
         # Lint still asks for the accepted ties, and the writers open it up.
         self.assertTrue([f for f in _codes(root, 'W115') if REL in f.message])
         lint.run_lint(root, {}, fix_applied=True)
@@ -451,8 +456,8 @@ class AcceptJudgesEachOwedEntryTests(unittest.TestCase):
         claim.run_claim(root, claim_id=MARRIAGE, status='accepted')
         m_after = _read(root, margaret)
         self.assertEqual(m_after.count('John Hartley'), 1, m_after)
-        self.assertIn(f'    type: spouse\n    subtype: civil\n    claims: ["[[{MARRIAGE}]]"]\n',
-                      m_after)
+        self.assertIn(f'    type: spouse\n    subtype: civil\n    claims:\n'
+                      f'      - "[[{MARRIAGE}]]"\n', m_after)
         self.assertEqual([f for f in _codes(root, 'W115') if MARRIAGE in f.message], [])
 
     def test_a_claim_cited_on_one_entry_still_writes_the_others(self) -> None:
