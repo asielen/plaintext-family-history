@@ -19,6 +19,8 @@ Covers:
   * when somebody would be left with no part, the correction is printed first and
     the command that keeps them on the record second, and no printed command
     marries three people or gives one birth two children;
+  * every command a refusal prints runs, and does to the parts exactly what the
+    line above it says, over every small claim and every small `--role`;
   * the summary names people, so two swapped parts are seen;
   * the words: SPEC's list, kin synonyms, a near miss refused, a descriptive
     word kept with a note;
@@ -26,6 +28,7 @@ Covers:
 """
 
 import io
+import itertools
 import os
 import re
 import shlex
@@ -530,7 +533,7 @@ class EditingTests(_Archive):
         self.holding(text)
         code, said = self.run_cli(CID, '--persons', f'{JOHN},{MARGARET}')
         self.assertEqual(code, EXIT_CLEAN, said)
-        self.assertIn(f'taken off: Thomas Hartley ({THOMAS}), Ada Hartley ({ADA})', said)
+        self.assertIn(f'taken off: Ada Hartley ({ADA}), Thomas Hartley ({THOMAS})', said)
         self.assertIn('the comment by Ada Hartley went too: # the baby', said)
 
     def test_lists_whose_dashes_stand_level_with_their_key(self) -> None:
@@ -630,8 +633,11 @@ class WhoIsLeftOutTests(_Archive):
         self.assertEqual(printed, [
             ([MARGARET, JOHN], {'spouse': [MARGARET, JOHN]}),
             (None, {'spouse': [MARGARET, JOHN], 'witness': [THOMAS]})])
-        self.assertLess(said.index(f'If Thomas Hartley ({THOMAS}) is not on this record at all'),
-                        said.index('with another part, say which (witness is only an example)'))
+        self.assertLess(
+            said.index('Puts John Hartley in as spouse in place of Thomas Hartley, who comes off the '
+                       'record:\n'),
+            said.index('Puts John Hartley in as spouse, and Thomas Hartley in as witness instead of '
+                       'spouse (witness is only an example, say which part it was):\n'))
         self.assertEqual(self.run_cli(*self._printed(said)[0])[0], EXIT_CLEAN)
         self.assertEqual(self.roles(), {'spouse': [MARGARET, JOHN]})
         ties = self.ties(self.root)
@@ -649,8 +655,7 @@ class WhoIsLeftOutTests(_Archive):
         for name, claimed, typed, expected in (
             ('which of the two did John marry', self.WEDDING, [f'spouse:{JOHN}'], [
                 ([MARGARET, JOHN], {'spouse': [MARGARET, JOHN]}),
-                ([THOMAS, JOHN], {'spouse': [THOMAS, JOHN]}),
-                (None, {'spouse': [MARGARET, JOHN], 'witness': [THOMAS]})]),
+                ([THOMAS, JOHN], {'spouse': [THOMAS, JOHN]})]),
             ('one of the couple', self.WEDDING, [f'spouse:{MARGARET}'], [
                 ([MARGARET], {'spouse': [MARGARET]}),
                 (None, {'spouse': [MARGARET], 'witness': [THOMAS]})]),
@@ -671,8 +676,7 @@ class WhoIsLeftOutTests(_Archive):
                 (None, {'child': [ADA], 'mother': [MARGARET], 'father': [JOHN], 'witness': [THOMAS]})]),
             ('one parent was John', self.BIRTH, [f'parent:{JOHN}'], [
                 ([ADA, MARGARET, JOHN], {'child': [ADA], 'parent': [MARGARET, JOHN]}),
-                ([ADA, THOMAS, JOHN], {'child': [ADA], 'parent': [THOMAS, JOHN]}),
-                (None, {'child': [ADA], 'parent': [MARGARET, JOHN], 'witness': [THOMAS]})]),
+                ([ADA, THOMAS, JOHN], {'child': [ADA], 'parent': [THOMAS, JOHN]})]),
             # Where the record has room for both, whoever had the part keeps it in the second.
             ('the father is added', self.HALF_BIRTH, [f'parent:{THOMAS}'], [
                 ([ADA, THOMAS], {'child': [ADA], 'parent': [THOMAS]}),
@@ -686,8 +690,10 @@ class WhoIsLeftOutTests(_Archive):
             ('a census gains the informant', ('census', (THOMAS, ADA),
                                               {'head': [THOMAS], 'household_member': [ADA]}),
              [f'informant:{JOHN}'], [
-                (None, {'head': [THOMAS], 'household_member': [ADA], 'informant': [JOHN]}),
-                ([JOHN], {'informant': [JOHN]})]),
+                (None, {'head': [THOMAS], 'household_member': [ADA], 'informant': [JOHN]})]),
+            # The parts as they are, in another order, are no answer.
+            ('one of the two witnesses', ('marriage', (ADA, MARGARET), {'witness': [ADA, MARGARET]}),
+             [f'witness:{MARGARET}'], [([MARGARET], {'witness': [MARGARET]})]),
             ('the mother also gave the information', self.BIRTH, [f'informant:{MARGARET}'], [
                 (None, {'child': [ADA], 'parent': [MARGARET, THOMAS], 'informant': [MARGARET]})]),
             ('the parents are not on it', self.BIRTH, [f'child:{ADA}'], [
@@ -774,6 +780,58 @@ class WhoIsLeftOutTests(_Archive):
         said, printed = self._refused(f'spouse:{MARGARET}')
         self.assertEqual(printed, [(None, {'spouse': [MARGARET], 'witness': [THOMAS]})])
 
+    def test_the_line_above_a_command_names_whoever_loses_a_part(self) -> None:
+        # Thomas is the father and gave the information; or Ada is a daughter and a wife.
+        for claimed, typed, expected in (
+            (('birth', (ADA, THOMAS, MARGARET),
+              {'child': [ADA], 'parent': [THOMAS, MARGARET], 'informant': [THOMAS]}), f'parent:{JOHN}', [
+                'Puts John Hartley in as parent in place of Margaret Cole, who comes off the record:',
+                'Puts John Hartley in as parent in place of Thomas Hartley, who stays the informant:']),
+            (('relationship', (ADA, MARGARET, THOMAS),
+              {'child': [ADA], 'parent': [MARGARET], 'spouse': [ADA, THOMAS]}), f'spouse:{JOHN}', [
+                'Puts John Hartley in as spouse in place of Thomas Hartley, who comes off the record:',
+                'Puts John Hartley in as spouse in place of Ada Hartley, who stays the child:']),
+            (self.HALF_BIRTH, f'parent:{THOMAS}', [
+                'Puts Thomas Hartley in as parent in place of Margaret Cole, who comes off the record:',
+                'To add Thomas Hartley as parent, and keep every other part:']),
+        ):
+            with self.subTest(typed, claimed=claimed[0]):
+                self._written(*claimed)
+                said, _printed = self._refused(typed)
+                self.assertEqual([a for a, b in zip(said.splitlines(), said.splitlines()[1:])
+                                  if re.match(r'^\s+\S*fha claim ', b)], expected)
+
+    def test_two_people_of_one_name_are_told_apart(self) -> None:
+        self._written(*self.HALF_BIRTH)
+        john = self.root / f'people/stubs/hartley__john_{JOHN}.md'
+        john.write_text(john.read_text(encoding='utf-8').replace('John Hartley', 'Thomas Hartley'),
+                        encoding='utf-8')
+        said, _printed = self._refused(f'parent:{THOMAS},{JOHN}')
+        self.assertIn(f'Puts Thomas Hartley ({THOMAS}) and Thomas Hartley ({JOHN}) in as parent in '
+                      'place of Margaret Cole, who comes off the record:', said)
+
+    def test_a_part_held_by_a_name_is_not_lost_unsaid(self) -> None:
+        self.holding(_claim(f'  roles:\n    child: {ADA}\n    Parent: ["[[Grandpa Smith]]"]\n',
+                            people=(ADA,)))
+        said, printed = self._refused(f'parent:{MARGARET}', more=('--persons', f'{ADA},{MARGARET}'))
+        self.assertIn('Puts Margaret Cole in as parent in place of Grandpa Smith, who comes off the '
+                      'record:', said)
+        self.assertEqual(printed, [([ADA, MARGARET], {'child': [ADA], 'parent': [MARGARET]})])
+
+    def test_a_command_that_would_be_refused_is_not_printed(self) -> None:
+        # Margaret is marked as living, so a death would ask about her first.
+        self._written('death', (THOMAS, ADA), {'deceased': [THOMAS], 'informant': [ADA]},
+                      status='accepted')
+        margaret = self.root / f'people/stubs/cole__margaret_{MARGARET}.md'
+        margaret.write_text(margaret.read_text(encoding='utf-8').replace('false', 'true'),
+                            encoding='utf-8')
+        said, printed = self._refused(f'deceased:{MARGARET}')
+        self.assertFalse(printed, said)
+        self.assertIn('Give every part there is in one command', said)
+        code, said = self.mint('death', '--persons', f'{MARGARET},{THOMAS}')
+        self.assertEqual(code, EXIT_FAILURE, said)
+        self.assertFalse(self._printed(said), said)
+
     def test_three_people_never_marry_in_one_claim(self) -> None:
         for ctype in ('marriage', 'divorce'):
             for argv in ((f'spouse:{MARGARET},{THOMAS},{JOHN}',),
@@ -844,6 +902,160 @@ class WhoIsLeftOutTests(_Archive):
                 code, then = self.run_cli(*self._printed(said)[0])
                 self.assertEqual(code, EXIT_CLEAN, then)
                 self.assertEqual(self.roles(), expected)
+
+
+class EveryPrintedCommandTests(_Archive):
+    """Every small claim against every small `--role`: each command a refusal
+    prints runs, and does to the parts exactly what the line above it says. All
+    of them take most of an hour, so the suite runs one in SWEEP_EVERY;
+    `FHA_SWEEP_EVERY=1` runs them all."""
+
+    SWEEP_EVERY = int(os.environ.get('FHA_SWEEP_EVERY', 199))
+    RUTH, CALEB = 'p-eeeeeeeeee', 'p-ffffffffff'     # Caleb is whoever a `p-…` stands for
+
+    # The line, with `@a` for Ada: what it may say, and nothing else.
+    _WORD = ('(?:child|parent|spouse|informant|witness|deceased|head|household member|mother|father|'
+             'husband|wife)')
+    _WHO = r'@\w(?:(?:, | and )@\w)*'
+    _PARTS = rf'{_WORD}(?:(?:, | and ){_WORD})*'
+    _FATE = rf'{_WHO}, who (?:stays? (?:the|an?) {_WORD}(?:(?:, | and )(?:the|an?) {_WORD})*|comes? off the record)'
+    _FATES = rf'{_FATE}(?:, and {_FATE})*'
+    _PUT = rf'({_WHO}) in as ({_PARTS})(?: instead of ({_PARTS}),?)?(?: in place of ({_FATES}))?'
+    _TAKE = rf'[Tt]akes ({_PARTS}) from ({_FATES})'
+    _ADD = rf'({_WHO}) as ({_PARTS})'
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.names = {**_NAMES, self.RUTH: 'Ruth Cole', self.CALEB: 'Caleb Hartley'}
+        for pid in (self.RUTH, self.CALEB):
+            (self.root / f'people/stubs/someone__new_{pid}.md').write_text(
+                f'---\nid: {pid}\nname: {self.names[pid]}\nliving: false\ntier: stub\n---\n',
+                encoding='utf-8')
+
+    def _as_the_line_says(self, line: str, was: dict[str, set[str]]) -> dict[str, set[str]]:
+        """The parts everyone would have if the line above a command is true."""
+        for pid, name in self.names.items():
+            line = line.replace(name, f'@{pid[2]}')
+        line = re.sub(r' \(\w+(?: \w+)? is only an example, say which part it was\)', '', line)
+        people = {f'@{pid[2]}': pid for pid in self.names}
+        now = {pid: set(parts) for pid, parts in was.items()}
+
+        def listed(text: str) -> list[str]:
+            return [re.sub(r'^(?:the|an?) ', '', t) for t in re.split(', | and ', text) if t]
+
+        def fates(text: str, lost: list[str]) -> None:
+            for one in re.findall(self._FATE, text):
+                who, stays = re.fullmatch(rf'({self._WHO}), who (?:stays? (.*)|comes? off the record)',
+                                          one).groups()
+                for pid in map(people.get, listed(who)):
+                    left = set(listed(stays or ''))
+                    gone = {w for w in was[pid] - left
+                            if any(claim.role_meaning(w) == claim.role_meaning(p) for p in lost)}
+                    self.assertTrue(gone, f'{line}: {pid} had none of {lost}')
+                    now[pid] = now[pid] - gone if stays else set()
+                    self.assertEqual(now[pid], left, line)
+
+        added = re.fullmatch(rf'To add ({self._ADD}(?:(?:, | and ){self._ADD})*), and keep every other '
+                             'part:', line)
+        self.assertTrue(added or re.fullmatch(
+            rf'(?:Puts {self._PUT}(?:, and {self._PUT})*)?(?:(?:^|, and ){self._TAKE}(?:, and {self._TAKE})*)?:',
+            line), line)
+        for who, parts in re.findall(self._ADD, added[1] if added else ''):
+            for pid in map(people.get, listed(who)):
+                self.assertFalse(now.setdefault(pid, set()) & {*listed(parts)}, line)
+                now[pid] |= {*listed(parts)}
+        for who, parts, instead, out in re.findall(self._PUT, '' if added else line):
+            for pid in map(people.get, listed(who)):
+                self.assertLessEqual({*listed(instead)}, was.get(pid, set()), line)
+                now[pid] = now.get(pid, set()) - {*listed(instead)} | {*listed(parts)}
+            fates(out, listed(parts))
+        for parts, whose in re.findall(self._TAKE, '' if added else line):
+            fates(whose, listed(parts))
+        return now
+
+    def _parts_now(self) -> tuple[dict[str, set[str]], set[str]]:
+        """({person: their parts}, everyone listed), off the claim in the file."""
+        written = self.only_claim()
+        parts: dict[str, set[str]] = {}
+        for word, ids in (written.get('roles') or {}).items():
+            for pid in ids if isinstance(ids, list) else [ids]:
+                parts.setdefault(pid, set()).add(word.replace('_', ' '))
+        return parts, set(claim._claim_people(written)[0])
+
+    def _claims_and_roles(self, *words: str):
+        """Every claim of up to three people with up to two of these parts each, and every
+        `--role` of one or two people, or two of one person each."""
+        some = [ps for n in range(3) for ps in itertools.combinations(words, n)]
+        for count in (1, 2, 3):
+            on = (ADA, MARGARET, THOMAS)[:count]
+            people = [*on, JOHN]
+            ids = [*itertools.combinations(people, 1), *itertools.combinations(people, 2), (JOHN, self.RUTH)]
+            typed = [((word, who),) for word in words for who in ids]
+            typed += [((one, (a,)), (two, (b,))) for one, two in itertools.combinations(words, 2)
+                      for a, b in [*itertools.product(people, people), (JOHN, self.RUTH)]]
+            for parts in itertools.combinations_with_replacement(some, count):
+                roles = {w: [p for p, ws in zip(on, parts) if w in ws] for w in words}
+                yield from ((on, {w: ps for w, ps in roles.items() if ps}, t) for t in typed)
+
+    def _sweep(self, ctype: str, *words: str) -> None:
+        most = {'marriage': ('spouse', 2), 'birth': ('child', 1)}.get(ctype)
+        printed = 0
+        for people, roles, typed in itertools.islice(
+                self._claims_and_roles(*words), 0, None, self.SWEEP_EVERY):
+            text = f'---\nid: {SOURCE}\n---\n\n## Claims\n\n```yaml\n' + _claim(
+                '  roles:\n' * bool(roles) + ''.join(
+                    f'    {w}: [{", ".join(ids)}]\n' for w, ids in roles.items()),
+                ctype=ctype, people=people) + '```\n'
+            self.source.write_bytes(text.encode('utf-8'))
+            was = {p: ws for p in people if (ws := {w.replace('_', ' ') for w, ids in roles.items()
+                                                    if p in ids})}
+            code, said = self.run_cli(CID, *(w for word, who in typed
+                                             for w in ('--role', f'{word}:{",".join(who)}')))
+            lines = said.splitlines()
+            for line, command in zip(lines, lines[1:]):
+                if not re.match(r'^\s+\S*fha claim ', command):
+                    continue
+                command = command.replace('p-…', self.CALEB)
+                with self.subTest(roles=roles, typed=typed, command=command):
+                    self.assertEqual(code, EXIT_FAILURE, said)
+                    self.source.write_bytes(text.encode('utf-8'))
+                    ran, then = self.run_cli(*shlex.split(re.sub(r'^\s*\S*fha claim ', '', command)))
+                    self.assertEqual(ran, EXIT_CLEAN, then)
+                    now, listed = self._parts_now()
+                    if 'If the ' in line:       # a claim that does not say: every part is in the line
+                        for word, ids in self.only_claim()['roles'].items():
+                            self.assertIn(f'the {word} is {claim._and(self.names[p] for p in ids)}',
+                                          line.replace('someone not listed yet', 'Caleb Hartley'))
+                    else:
+                        expected = {p: ws for p, ws in self._as_the_line_says(line, was).items() if ws}
+                        self.assertEqual(expected, now, said)
+                    self.assertEqual({*was, *people} - listed, {*was} - {*now}, said)
+                    if most:
+                        self.assertLessEqual(sum(most[0] in map(claim.role_meaning, ws)
+                                                 for ws in now.values()), most[1], said)
+                    printed += 1
+        self.assertTrue(printed)
+
+    def test_births(self) -> None:
+        self._sweep('birth', 'child', 'parent', 'informant')
+
+    def test_births_with_a_mother_and_a_father(self) -> None:
+        self._sweep('birth', 'child', 'mother', 'father')
+
+    def test_marriages(self) -> None:
+        self._sweep('marriage', 'spouse', 'parent', 'witness')
+
+    def test_marriages_of_a_husband_and_a_wife(self) -> None:
+        self._sweep('marriage', 'husband', 'wife', 'witness')
+
+    def test_relationships(self) -> None:
+        self._sweep('relationship', 'child', 'parent', 'spouse')
+
+    def test_deaths(self) -> None:
+        self._sweep('death', 'deceased', 'spouse', 'informant')
+
+    def test_a_census(self) -> None:
+        self._sweep('census', 'head', 'household_member', 'informant')
 
 
 class WordsTests(_Archive):
