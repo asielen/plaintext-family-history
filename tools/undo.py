@@ -164,7 +164,7 @@ KEEP_BYTES = 300 * 1024 * 1024                # but never more than this in all
 _COMPARE_BYTES = 64 * 1024 * 1024             # a bigger file is known by size and time,
 _COMPARE_MOVED_BYTES = 256 * 1024             # and one that was only moved from this size on
 _UNDO_KEEPS_BYTES = 64 * 1024 * 1024          # a bigger file is not kept for --redo
-_SPARE_BYTES = 8 * 1024 * 1024                # an undo leaves this much of the drive free
+_SPARE_BYTES = 8 * 1024 * 1024                # what is always left free of the drive
 _BESIDE = _lib._EXIFTOOL_TMP_SUFFIX           # exiftool makes the new version in <photo>_exiftool_tmp
 
 # Folders at the top of the archive that hold nothing an undo should touch: what
@@ -1011,6 +1011,8 @@ class _Recorder(_Change):
         copy = self._good_copy(item, there)
         if copy is None:
             self._keep(item, there)
+        else:
+            _to_the_disk(copy.path)           # it is about to be the only one
         self._begin(_Step('remove', [(item, copy)]), me)
 
     def _on_rmtree(self, path: str, me: int) -> None:
@@ -1068,7 +1070,7 @@ class _Recorder(_Change):
             owner = self.original(item)
             if item.holds and 'aside' in (owner.kept or ()):
                 told |= {'from': os.path.basename(self.aside(owner)), 'sha': owner.kept['sha']}
-            else:                             # a copy it made, or it has written in this one before
+            elif self._has_room(2 * there[1]):     # a copy it made, or it has written in this one before
                 spare = self.aside(item, '.before')
                 told |= {'from': os.path.basename(spare),
                          'sha': self._spare(spare, _read(item.path, there[1]))[1]}
@@ -1235,7 +1237,8 @@ class _Recorder(_Change):
             data, size = self.earlier(owner, item.path), owner.kept['size']
         try:
             if outside:
-                self._put_aside(owner, data)
+                if self._has_room(2 * size):  # for exiftool to make a whole one as well
+                    self._put_aside(owner, data)
             elif self.finishing:
                 owner.lost = f'{item.shown} was too big to keep'
             elif self._like and item.holds and self._put_version(owner, item, data, size):
@@ -1250,12 +1253,18 @@ class _Recorder(_Change):
             self._note({'lost': owner.n, 'why': owner.lost})
 
     def _fits(self, size: int) -> bool:
-        """Whether there is room for this much more; if not, keep nothing."""
-        if self.log.size + size <= KEEP_BYTES:
-            return True
-        self._give_up('it is too big: the files it changed or deleted come to more than '
-                      f'{KEEP_BYTES // (1024 * 1024)} MB')
-        return False
+        """Whether this much more may be kept; if not, keep nothing."""
+        if self.log.size + size > KEEP_BYTES:
+            self._give_up('it is too big: the files it changed or deleted come to more than '
+                          f'{KEEP_BYTES // (1024 * 1024)} MB')
+        return self._has_room(size)
+
+    def _has_room(self, size: int) -> bool:
+        """Whether the drive can spare this much; if not, keep nothing. What
+        is left of it is for his command."""
+        if not self.stub and _free_at(self.path.parent) < size + _SPARE_BYTES:
+            self._give_up('there is too little room on the drive to keep the earlier files')
+        return not self.stub
 
     def _put_in_log(self, owner: _Item, data, size: int) -> None:
         """Keep a file whole."""
@@ -1305,9 +1314,13 @@ class _Recorder(_Change):
             _to_the_disk(photo.path)
         if not self.stub:
             self.log.sync()
-        with contextlib.suppress(OSError):    # a virus scanner has it open, perhaps: `close` tries again
-            os.unlink(path)
-            self._asides.discard(path)
+        self._delete_spares(path)             # (when a virus scanner has it open, `close` does that)
+
+    def _delete_spares(self, *paths: str) -> None:
+        for path in paths:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+                self._asides.discard(path)
 
     def _sum_up(self, item: _Item, owner: _Item) -> None:
         """exiftool is done with a photo: keep what it changed, and let go of
@@ -1491,6 +1504,7 @@ class _Recorder(_Change):
         if self.stub:
             return
         self.stub = why
+        self._delete_spares(*self._asides)
         if self.log is not None:
             try:
                 self.log.start_again()
@@ -1523,9 +1537,7 @@ class _Recorder(_Change):
     def close(self) -> None:
         """Let go of the log."""
         with self._ours():
-            for path in list(self._asides):
-                with contextlib.suppress(OSError):
-                    os.unlink(path)
+            self._delete_spares(*self._asides)
             if self.log is not None:
                 with contextlib.suppress(OSError):
                     self.log.close()
@@ -1756,8 +1768,8 @@ def _differences(want: str, have: str) -> tuple[dict, bytes] | None:
             end = size - tail
             while end - at > 65536:           # look for the middle of the picture
                 place = new.find(old[at:at + 64], head, other - tail)
-                if place < 0:
-                    at += 4096
+                if place < 0:                 # twice as far each time: in a big file, looking takes long
+                    at += max(4096, at - done)
                     if at - done > size // 2:
                         return None
                     continue
@@ -2831,7 +2843,7 @@ def _do(change: _Change, step: tuple, recorder: '_Recorder | None') -> None:
             _check(dst, there_too)
             _unlock(dst)
         os.makedirs(_long(os.path.dirname(dst)), exist_ok=True)
-        _move(path, dst)
+        _move(path, dst, recorder)
     elif what == 'delete':
         _check(path, rest[0])
         _unlock(path)
@@ -2844,7 +2856,7 @@ def _check(path: str, there: tuple) -> None:
         raise _Changed(f'{path} has just changed', path)
 
 
-def _move(src: str, dst: str) -> None:
+def _move(src: str, dst: str, recorder: '_Recorder | None') -> None:
     try:
         _patiently(os.replace, src, dst)
     except OSError as e:
@@ -2852,12 +2864,28 @@ def _move(src: str, dst: str) -> None:
             raise
         # Two drives: copy it, look at the copy, and only then let go of it.
         spare = _spare_beside(dst)
-        shutil.copy2(_long(src), _long(spare))
-        if _look(spare)[:2] != _look(src)[:2]:
-            raise OSError(errno.EIO, 'the copy came out different', dst) from None
-        _patiently(os.replace, spare, dst)
+        with _or_without(spare):
+            shutil.copy2(_long(src), _long(spare))
+            if _look(spare)[:2] != _look(src)[:2]:
+                raise OSError(errno.EIO, 'the copy came out different', dst) from None
+            _patiently(os.replace, spare, dst)
+        if recorder is None:                  # (else that is done by `_on_remove`)
+            _to_the_disk(dst)
         _unlock(src)
         _patiently(os.remove, src)
+
+
+@contextlib.contextmanager
+def _or_without(spare: str):
+    """Put a file in its place by way of a spare one. When that goes wrong the
+    spare one does not stay: the drive may be full."""
+    try:
+        yield
+    except BaseException:
+        with contextlib.suppress(OSError):
+            _unlock(spare)
+            os.unlink(_long(spare))
+        raise
 
 
 def _write_back(change: _Change, item: _Item, path: str, made_from: str | None,
@@ -2867,7 +2895,7 @@ def _write_back(change: _Change, item: _Item, path: str, made_from: str | None,
     os.makedirs(_long(os.path.dirname(path)), exist_ok=True)
     spare = _spare_beside(path)
     sha = hashlib.sha256()
-    try:
+    with _or_without(spare):
         with open(_long(spare), 'wb') as fh:
             for piece in change.earlier(item, made_from):
                 fh.write(piece)
@@ -2881,11 +2909,6 @@ def _write_back(change: _Change, item: _Item, path: str, made_from: str | None,
         with (contextlib.nullcontext() if recorder is None else
               recorder.replacing(spare, item if recorder is change else None, bool(made_from))):
             _patiently(os.replace, spare, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            _unlock(spare)
-            os.unlink(_long(spare))
-        raise
 
 
 # ── Whether it may be done ────────────────────────────────────────────────────

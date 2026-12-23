@@ -14,6 +14,7 @@ import ast
 import contextlib
 import errno
 import hashlib
+import mmap
 import os
 import random
 import re
@@ -232,6 +233,24 @@ class TestAnotherProgram(SmallArchive):
                 self.photo, 'import os; open(p, "wb").write(os.urandom(len(d)))')
         self.assert_undone_and_redone()
 
+    def test_the_picture_is_found_in_a_few_looks(self):
+        """Each look goes through the whole file. One at every few thousand
+        bytes would keep him waiting for minutes over a big scan."""
+        looks = []
+
+        class Counted(mmap.mmap):
+            def find(self, *args):
+                looks.append(args)
+                return super().find(*args)
+        self.photo.write_bytes(os.urandom(1_200_000))
+        self.before = self.look()
+        with mock.patch.object(mmap, 'mmap', Counted), self.command():
+            self.write_from_outside(self.photo, 'from os import urandom as new; open(p, "wb").write('
+                                                'new(150000) + d[200000:1100000] + new(80000))')
+        self.assertLess(self.kept_bytes(), 310_000)      # of the 900,000 in the middle nothing
+        self.assertLess(len(looks), 20)
+        self.assert_undone_and_redone()
+
     def test_a_photo_opened_first_to_see_whether_it_can_be_written(self):
         with self.command() as kept:
             with open(self.photo, 'r+b'):
@@ -360,6 +379,39 @@ class TestMoves(SmallArchive):
                 shutil.move(self.photo, self.root / 'sources' / 'wedding.jpg')
             self.assertLess(self.kept_bytes(), 5000)
             self.assert_undone_and_redone()
+
+    def test_the_copy_is_on_the_disk_before_the_file_goes(self):
+        """From then on it is the only one, and the power can go at any moment."""
+        moved, seen = self.root / 'sources' / 'moved.jpg', []
+
+        def note(path: str) -> None:
+            seen.append((Path(path).name, self.photo.exists() and moved.exists()))
+        with (two_drives(self.root, self.photos, self.elsewhere),
+              mock.patch.object(undo, '_to_the_disk', note)):
+            with self.command():
+                shutil.move(self.photo, moved)
+            self.assert_undone_and_redone()
+            self.assertEqual(seen, [('moved.jpg', True), ('wedding.jpg', True)] * 2)
+            undo._move(str(self.photo), str(moved), None)      # at the end of an undo that was cut off
+            self.assertEqual(seen[4:], [('moved.jpg', True)])
+
+    def test_the_other_drive_is_full(self):
+        """Half a copy does not stay there and take up the room he makes."""
+        def half(src, dst, copy=shutil.copy2):
+            copy(src, dst)
+            os.truncate(dst, 1000)
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        with (two_drives(self.root, self.photos, self.elsewhere),
+              mock.patch.object(undo, '_UNDO_KEEPS_BYTES', 10)):      # so there is no way back
+            with self.command():
+                shutil.move(self.photo, self.root / 'sources' / 'moved.jpg')
+                self.photo.write_bytes(b'another picture')
+            for said in ('Some of the files have been taken back', 'could not be put right just now'):
+                with self.subTest(said=said), mock.patch.object(shutil, 'copy2', half):
+                    self.assertRegex(self.take_back(), said)
+                    self.assertEqual(os.listdir(self.photo.parent), ['wedding.jpg'])
+            self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.look(), self.before)
 
     def test_a_folder_moved_to_another_drive(self):
         (self.photos / '1962' / 'more').mkdir()
@@ -532,6 +584,38 @@ class TestNothingHereStopsHisCommand(SmallArchive):
         with mock.patch.object(undo._Log, '_write', full), self.command() as kept:
             (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
         self.assertEqual((self.root / 'people' / 'a.md').read_text(encoding='utf-8'), 'one\n')
+        self.assertIn('No space left on device', kept.notice)
+
+    def test_a_drive_that_is_nearly_full(self):
+        """What room there is goes to his command: exiftool makes a whole new
+        photo before that takes the place of the old one."""
+        def caption() -> None:
+            with _lib.outside_write(self.photo), undo._recorder._ours():
+                self.photo.write_bytes(b'a caption' + picture)
+        picture = self.photo.read_bytes()
+        for change, needs in ((caption, 600_000), (self.photo.unlink, 300_000)):
+            for room in (needs, needs - 1):
+                self.photo.write_bytes(picture)
+                self.before = self.look()
+                with (mock.patch.object(undo, '_free_at', return_value=undo._SPARE_BYTES + room),
+                      self.command() as kept):
+                    change()
+                with self.subTest(change=change.__name__, room=room):
+                    if room == needs:
+                        self.assertIsNone(kept.notice)
+                        self.assert_undone_and_redone(self.numbers()[-1])
+                    else:
+                        self.assertRegex(kept.notice, 'too little room on the drive .* itself was made')
+                        self.assertIn('too little room', self.take_back(self.numbers()[-1]))
+
+    def test_it_fills_up_while_a_photo_is_put_aside(self):
+        """The room is given back at once, and not when the command is done."""
+        full = OSError(errno.ENOSPC, 'No space left on device')
+        with self.command() as kept:
+            with (mock.patch.object(os, 'fsync', side_effect=full),
+                  _lib.outside_write(self.photo), kept._ours()):
+                self.assertEqual(os.listdir(kept.path.parent), ['000001.change'])
+                self.photo.write_bytes(b'a caption')
         self.assertIn('No space left on device', kept.notice)
 
     def test_a_mistake_in_the_recorder_itself(self):
