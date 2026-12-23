@@ -533,6 +533,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 without staling the freshness watermark
 #    extract_tokens            - (id, display, fragment, span) per citation token
 #    extract_token_ids         - the IDs of all citation tokens in a text block
+#    sentence_spans            - where each sentence of a paragraph starts and ends
 #    cited_source_ids          - the source IDs a text cites, a claim link
 #                                 counted as its source (claim_source_lookup)
 #    extract_bare_ids          - all bare IDs from a text block
@@ -17879,8 +17880,7 @@ def sentence_spans(text: str) -> list[tuple[int, int]]:
     in two."""
     spans, start = [], 0
     for m in _SENTENCE_END_RE.finditer(text):
-        wm = re.search(r'(\S+)$', text[: m.start()])
-        word = wm.group(1) if wm else ''
+        word = re.search(r'\S*$', text[start:m.start()]).group()
         if len(word) == 1 and word.isalpha():        # single-letter initial
             continue
         if word.lower().rstrip('.') in _SENTENCE_ABBREVIATIONS:

@@ -515,6 +515,7 @@ class CitationTests(_Base):
             (f'{s} He stayed.', 'He stayed.'),
             (f'- {s} He stayed.', '- He stayed.'),
             (f'- {s} - the page', '- the page'),
+            (f'{s} 12.', '12.'),
             (f'Source: {s}', 'Source:'),
             (f'Source: {s}.', 'Source:'),
             (f'"He moved {s}," she wrote.', '"He moved," she wrote.'),
@@ -525,6 +526,40 @@ class CitationTests(_Base):
             (f'| 1880 | {s} |', '| 1880 | |'),
             (f'He moved [[{CENSUS_SRC}|by the census]].', 'He moved by the census.'),
             (f'He moved [[{CENSUS_SRC}|by the census]] {s}.', 'He moved by the census.'),
+        )
+        self.life_story(*(before for before, _after in cases))
+        now = self.out_and_back(CALVIN_FILE)[CALVIN_FILE].split('## Biography\n')[1]
+        for (before, after), got in zip(cases, now.split('\n\n'), strict=True):
+            with self.subTest(before=before):
+                self.assertEqual(got.rstrip('\n'), after)
+
+    def test_a_sentence_he_wrapped_reads_as_one(self) -> None:
+        # Each line stays as long as he made it, and none opens with a stop.
+        s, h = self.GOES, self.STAYS
+        cases = (
+            (f'He moved\n{s}. He stayed.', 'He moved.\nHe stayed.'),
+            (f'He moved\n{s}.\nHe stayed.', 'He moved.\nHe stayed.'),
+            (f'He moved.\n{s} He stayed.', 'He moved.\nHe stayed.'),
+            (f'He moved\n{s}, and stayed.', 'He moved,\nand stayed.'),
+            (f'He moved\n{s} and stayed.', 'He moved\nand stayed.'),
+            (f'He moved,  \n{s} {s} and stayed.', 'He moved,  \nand stayed.'),
+            (f'He moved\n{s}\nand stayed.', 'He moved\nand stayed.'),
+            (f'He moved\n{s} \u2013 and stayed.', 'He moved \u2013 and stayed.'),
+            (f'He moved\n({s}). He stayed.', 'He moved.\nHe stayed.'),
+            (f'He moved\n{s} {s}. He stayed.', 'He moved.\nHe stayed.'),
+            (f'He moved {h},\n{s}. He stayed.', f'He moved {h}.\nHe stayed.'),
+            (f'He moved {h}\nand {s}. He stayed.', f'He moved {h}.\nHe stayed.'),
+            (f'He moved {s} and\n{h}. He stayed.', f'He moved\n{h}. He stayed.'),
+            (f'He moved ({h};\n{s}). He stayed.', f'He moved ({h}).\nHe stayed.'),
+            (f'He moved ({s};\n{h}). He stayed.', f'He moved ({h}). He stayed.'),
+            (f'She wrote, "He moved\n{s}." He stayed.', 'She wrote, "He moved."\nHe stayed.'),
+            (f'He moved\n{s}', 'He moved'),
+            (f'- He moved\n  {s}.\n- He stayed.', '- He moved.\n- He stayed.'),
+            (f'- {s},\n  {h}', f'- {h}'),
+            (f'> He moved\n> {s}. He stayed.', '> He moved.\n> He stayed.'),
+            (f'> {s}\n> He moved.', '> He moved.'),
+            (f'He wrote:\n> {s}, and he moved\n> {s}. She stayed.',
+             'He wrote:\n> and he moved.\n> She stayed.'),
         )
         self.life_story(*(before for before, _after in cases))
         now = self.out_and_back(CALVIN_FILE)[CALVIN_FILE].split('## Biography\n')[1]
@@ -556,6 +591,7 @@ class CitationTests(_Base):
                 (f'Kept books \u2014 {s}; {h}.', f'Kept books \u2014 {h}.'),
                 (f'Kept books - {s}', 'Kept books'),
                 (f'{s}: kept books.', 'kept books.'),
+                (f'Kept books\n  {s}. Then moved.', 'Kept books.\n  Then moved.'),
                 (f'{s}, {h}', h)):
             with self.subTest(said=said):
                 self.life_story('He moved.', header=f'summary: "{said}"\n')
@@ -568,7 +604,8 @@ class CitationTests(_Base):
         s, h, title = self.GOES, self.STAYS, '1900 census, Fairview'
         said = (f'The page {s} puts him there {self.CLAIM}.\nHe farmed {s}, and Nora did {s} {h}.\n'
                 f'He stayed\n  {s} {s}.\nHe rode {h} {s}.\nHe moved ({s}).\nHe moved (a page, {s}).\n- {s}\n- See {s}\n'
-                f'- basis: {s}\nHe read {s} {h} {h} {h} before he moved.\n')
+                f'- basis: {s}\nHe read {s} {h} {h} {h} before he moved.\n\n'
+                f'He rode {h}\n{s}. He is named in\n{s}. He stayed {h} and\n{self.CLAIM}. He farmed.\n')
         self.a.write(PROOF, self.a.read(PROOF).replace(f'The page {self.GOES} puts him there.\n', said))
         self.a.write(NOTE, f'---\ntitle: The 1900 page\n---\n\n{said}')
         self.a.write(self.RESEARCH, f'---\nid: {CALVIN}\n---\n\n## Research Notes\n{said}')
@@ -578,7 +615,8 @@ class CitationTests(_Base):
                     f'The page {title} puts him there.\nHe farmed ({title}), and Nora did ({title}) {h}.\n'
                     f'He stayed\n  ({title}), ({title}).\nHe rode {h}, ({title}).\nHe moved ({title}).\nHe moved (a page, {title}).\n'
                     f'- {title}\n- See {title}\n- basis: {title}\n'
-                    f'He read {title} {h} {h} {h} before he moved.\n',
+                    f'He read {title} {h} {h} {h} before he moved.\n\n'
+                    f'He rode {h},\n({title}). He is named in\n{title}. He stayed {h}.\nHe farmed.\n',
                     text)
 
     def test_a_picture_of_it_goes_with_its_caption_and_a_line_left_empty_goes(self) -> None:
@@ -606,6 +644,8 @@ class CitationTests(_Base):
                  'is taken out of "He kept books.", which then has 1 record behind it'),
                 (f'He kept books\nin 1880 {s} and\nin 1882 {h}.', s,
                  'is taken out of "He kept books in 1880 and in 1882.", which then has 1 record behind it'),
+                (f'He kept books\n{s}. He moved.', s,
+                 'is taken out of "He kept books.", which then has no record behind it'),
                 (f'Margaret A. Cole of St. Louis was there {s}.', s,
                  'is taken out of "Margaret A. Cole of St. Louis was there.", which then has no record '
                  'behind it'),
@@ -638,7 +678,7 @@ class CitationTests(_Base):
         self.assertIn(f'{PROOF} line 10: {self.GOES} becomes its title in "The page 1900 census, Fairview '
                       'puts him there.", which then has no record behind it', lines)
         self.a.write(NOTE, f'He moved. {self.GOES}\n\nHe stayed. {self.GOES} says so.\n\n'
-                           f'He farmed {self.GOES}\nnear Fairview.\n')
+                           f'He farmed {self.GOES}\nnear Fairview.\n\n- He rode.\n  {self.GOES}\n')
         lines = self.mentions()
         self.assertIn(f'{NOTE} line 1: {self.GOES} becomes its title in "He moved. (1900 census, '
                       'Fairview)", which then has no record behind it', lines)
@@ -646,6 +686,8 @@ class CitationTests(_Base):
                       'so.", which then has no record behind it', lines)
         self.assertIn(f'{NOTE} line 5: {self.GOES} becomes its title in "He farmed (1900 census, '
                       'Fairview) near Fairview.", which then has no record behind it', lines)
+        self.assertIn(f'{NOTE} line 9: {self.GOES} becomes its title in "He rode. (1900 census, '
+                      'Fairview)", which then has no record behind it', lines)
 
     def test_a_long_sentence_is_cut_and_json_carries_it(self) -> None:
         self.life_story('He kept ' + 'very ' * 60 + f'neat books {self.GOES} {self.STAYS}.')

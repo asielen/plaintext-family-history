@@ -1348,121 +1348,139 @@ def _frontmatter_scalars(lines: list[str]) -> list[tuple[int, str, str]]:
 # A picture put in his writing, by its file or its record's code (SPEC §21).
 _PICTURE_RE = re.compile(r'!\[\[\s*([^\[\]|]+?)\s*(?:\|[^\[\]]*)?\]\]')
 
-# A line of his writing is read with its links covered, so that a comma or a
-# full stop in one is never taken for his: a citation or a picture, which
-# comes out, by `_CITED`, a record shown by its title by `_TITLED`, and any
-# other link by `x`.
+# A paragraph of his writing is read whole, however he wrapped it, and with its
+# links covered, so that a comma or a full stop in one is never taken for his:
+# a citation or a picture, which comes out, by `_CITED`, a record shown by its
+# title by `_TITLED`, and any other link by `x`.
 _CITED, _TITLED = '\x01', '\x02'
 _LIST_MARK = r'(?:[-*+]|\d{1,3}[.)])'
 _ONLY_MARKS_RE = re.compile(rf'\s*(?:>\s*)*(?:{_LIST_MARK}\s*)?')
-# What may stand before the first word of a line or of a header field.
-_LINE_START_RE = re.compile(rf'(?:[A-Za-z_][\w-]*:)?\s*(?:>\s*)*(?:{_LIST_MARK}\s+)?["\'“‘]?')
+# What may stand before the first word of a paragraph or of a header field.
+_START_RE = re.compile(rf'(?:[A-Za-z_][\w-]*:)?\s*(?:>\s*)*(?:{_LIST_MARK}\s+)?["\'“‘]?')
 _POINTS_AT_RE = re.compile(r'(?:[(\[:]|\b(?:and|as|at|by|from|in|is|of|on|or|per|see|the|to|via|was|with))'
                            r'\s*$', re.I)
 # What follows a title that ends a clause: more of them, then a stop or the
 # end of the line.
 _CLAUSE_ENDS = rf'[\s,;{_TITLED}]*(?:[.,;:!?"\']|(?m:$))'
 # What parts a citation from the words before it, or from the next citation.
-_PARTED = r'\s*(?:,?\s*\band\b|[,;·&–—]|(?<=\s)-(?=\s))\s*'
+_PARTED = r'\s*(?:,(?:\s*\band\b)?|\band\b|[;·&–—]|(?<=\s)-(?=\s))\s*'
+# What follows a citation before his next word: the stop that ends the words
+# above it, and the space.
+_GOES_ON_RE = re.compile(rf'([.,;:!?)\]]*["\'”’]?)[ \t]*(?=[^\W\d_]|[("“‘{_CITED}{_TITLED}])')
 
 
-def _covered(arch: _Archive, line: str, numbered: bool) -> tuple[str, list[tuple]]:
-    """A line with its links covered, and the links in order: (id, the words
-    he gave it, its span, what is done with it). `numbered`: the site shows a
-    record cited here as a small number, so a link with no words of its own
-    is a 'citation', as a link to a claim is everywhere."""
+def _covered(arch: _Archive, text: str, numbered: bool) -> tuple[str, list[tuple]]:
+    """A paragraph with its links covered, and spaces for the `>` marks of its
+    later lines; and the links in order: (id, the words he gave it, its span,
+    what is done with it). `numbered`: the site shows a record cited here as
+    a small number, so a link with no words of its own is a 'citation', as a
+    link to a claim is everywhere."""
     links = []
-    for rid, display, (a, b) in arch.line_links(line):
-        embed = line[:a].endswith('!')
+    for rid, display, (a, b) in arch.line_links(text):
+        embed = text[:a].endswith('!')
         kind = {'C': 'citation', 'S': 'picture' if embed else 'words' if display else
                 'citation' if numbered else 'title'}.get(id_type_of(rid), 'name')
         links.append((rid, display, (a - embed, b), kind))
     for _rid, _display, (a, b), kind in links:
         mark = {'citation': _CITED, 'picture': _CITED, 'title': _TITLED}.get(kind, 'x')
-        line = line[:a] + mark * (b - a) + line[b:]
-    return line, links
+        text = text[:a] + mark * (b - a) + text[b:]
+    return re.sub(r'(?<=\n)[ \t]*(?:>[ \t]*)+', lambda m: ' ' * len(m.group()), text), links
 
 
-def _ends_a_clause(line: str, a: int, b: int, starts: bool) -> bool:
-    """Does the title at `a` to `b` of a covered line stand after his words, at
-    the end of a sentence or a part of one? The site puts it in brackets there
-    in a proof ("born in New York (1880 U.S. Census …)."), or the title would
-    run on from the words before it. Words that point at the record ("see",
-    "from") take the title as it is."""
-    if starts if _LINE_START_RE.fullmatch(line[:a]) else _POINTS_AT_RE.search(line[:a]):
-        return False
-    return bool(re.match(_CLAUSE_ENDS, line[b:]))
+def _ends_a_clause(text: str, a: int, b: int) -> bool:
+    """Does the title at `a` to `b` of a covered paragraph stand after his
+    words, at the end of a sentence or a part of one? The site puts it in
+    brackets there in a proof ("born in New York (1880 U.S. Census …)."), or
+    the title would run on from the words before it. Words that point at the
+    record ("see", "from") take the title as it is."""
+    return bool(re.match(_CLAUSE_ENDS, text[b:])) and not (
+        _START_RE.fullmatch(text[:a]) or _POINTS_AT_RE.search(text[:a]))
 
 
-def _citation_span(line: str, a: int, b: int, starts: bool, ends: bool) -> tuple[int, int]:
-    """What comes out of a covered line with the citation at `a` to `b`: the
-    space before it, brackets that hold nothing else, and the comma, dash or
-    "and" that parts it from another citation or would be left hanging.
-    `starts`, `ends`: the paragraph does, with this line."""
-    while line[:a].rstrip().endswith('(') and line[b:].lstrip().startswith(')'):
-        a, b = line.rindex('(', 0, a), line.index(')', b) + 1
-    opens = _LINE_START_RE.fullmatch(line[:a])
-    first = opens or re.search(r'(?:[(\[“‘]|\s["\'])$', line[:a])
-    before = None if first else re.search(_PARTED + '$', line[:a])
-    after = re.compile(_PARTED).match(line, b)
-    rest = line[b:].lstrip()
-    if before and line[:before.start()].endswith(_CITED):
+def _citation_span(text: str, a: int, b: int) -> tuple[int, int, str]:
+    """What comes out of a covered paragraph with the citation at `a` to `b`:
+    the space before it, brackets that hold nothing else, and the comma, dash
+    or "and" that parts it from another citation or would be left hanging;
+    and what is put in its place. That is nothing, or, where the space before
+    it is a line break, the stop that follows it and the break, so the line
+    above ends the sentence and no line opens with a stop."""
+    while text[:a].rstrip().endswith('(') and text[b:].lstrip().startswith(')'):
+        a, b = text.rindex('(', 0, a), text.index(')', b) + 1
+    opens = _START_RE.fullmatch(text[:a])
+    first = opens or re.search(r'(?:[(\[“‘]|\s["\'])$', text[:a])
+    before = None if first else re.search(_PARTED + '$', text[:a])
+    after = re.compile(_PARTED).match(text, b)
+    rest = text[b:].lstrip()
+    if before and text[:before.start()].endswith(_CITED):
         a = before.start()
-    elif after and line[after.end():].startswith(_CITED):
-        return a, after.end()
-    elif before and (ends if rest in ('', '"', "'", '”', '’') else
-                     re.match(r'[.,;:!?)·–—|]|-\s', rest)):
+    elif after and text[after.end():].startswith(_CITED):
+        b = after.end()
+    elif before and (rest in ('', '"', "'", '”', '’') or re.match(r'[.,;:!?)·–—|]|-\s', rest)):
         a = before.start()
-    if first and rest:
-        stops = '.!?' if opens and starts else ''
-        b = len(line) - len(re.sub(rf'^(?:[{stops},;:·&–—]|-(?=\s))\s*', '', rest))
-    if b == len(line) or not (first or re.match(rf'[\w(\[{_CITED}]', line[b:])):
-        a = len(line[:a].rstrip())
-    return a, b
+    if first and rest and not text[b:].startswith(_CITED):
+        stops = '.!?' if opens else ''
+        b = len(text) - len(re.sub(rf'^(?:[{stops},;:·&–—]|-(?=\s))\s*', '', rest))
+    above = len(text[:a].rstrip())      # where his words before it end
+    goes_on = None if first else _GOES_ON_RE.match(text, b)
+    if goes_on and '\n' in text[above:b]:
+        if not goes_on[1] and '\n' in text[above:a]:
+            return a, goes_on.end(), ''         # it opened its line, and his words do now
+        return above, goes_on.end(), goes_on[1] + '\n'
+    if b == len(text) or not (first or re.match(rf'[\w(\[{_CITED}]', text[b:])):
+        a = above
+    return a, b, ''
 
 
-def _link_edits(arch: _Archive, line: str, numbered: bool, going: set[str] | None = None,
-                starts: bool = True, ends: bool = True) -> tuple[str, list[dict]]:
-    """A line as it reads without its links, and the edit for each of them, in
-    order: what comes out of the line (`link`, from column `at`), the words
-    put in its place (`plain`), and its `kind`. Each edit's column holds once
-    those to its right are made. `going` leaves every other link as it is."""
-    covered, links = _covered(arch, line, numbered)
+def _link_edits(arch: _Archive, text: str, numbered: bool,
+                going: set[str] | None = None) -> tuple[str, list[dict]]:
+    """A paragraph as it reads without its links, and the edit for each of
+    them, in order: what comes out of it (`link`, from `at`), the words put in
+    its place (`plain`), its `kind`, and where the link itself stood (`from`).
+    Each edit's place holds once those after it are made. `going` leaves
+    every other link as it is."""
+    covered, links = _covered(arch, text, numbered)
     edits = []
     for rid, display, (a, b), kind in reversed(links):
         if going is not None and rid not in going:
             continue
-        plain = ''
+        at, plain = a, ''
         if kind in ('citation', 'picture'):
-            a, b = _citation_span(covered, a, b, starts, ends)
+            a, b, plain = _citation_span(covered, a, b)
+            if plain:       # the break, with the marks of the line it opens
+                plain = plain[:-1] + re.findall(r'\n[ \t>]*', text[a:b])[-1]
+            seen = plain.replace('>', ' ')
         else:
-            plain = arch.plain(rid, display, line[a:b].lstrip('!'))
-            if kind == 'title' and _ends_a_clause(covered, a, b, starts):
+            plain = arch.plain(rid, display, text[a:b].lstrip('!'))
+            if kind == 'title' and _ends_a_clause(covered, a, b):
                 plain = f'({plain})'
                 if covered[:a].rstrip().endswith(_TITLED):
                     # With a comma after it, the site keeps the other's brackets.
-                    a, plain = len(covered[:a].rstrip()), f', {plain}'
-        edits.append({'at': a, 'id': rid, 'link': line[a:b], 'plain': plain, 'kind': kind,
+                    a = len(covered[:a].rstrip())
+                    plain = f",{text[a:at] or ' '}{plain}"
+            seen = (_TITLED if kind == 'title' else 'x') * len(plain)
+        edits.append({'at': a, 'from': at, 'id': rid, 'link': text[a:b], 'plain': plain, 'kind': kind,
                       **({'caption': display or ''} if kind == 'picture' else {})})
-        line = line[:a] + plain + line[b:]
-        covered = covered[:a] + (_TITLED if kind == 'title' else 'x') * len(plain) + covered[b:]
-    return line, edits[::-1]
+        text, covered = text[:a] + plain + text[b:], covered[:a] + seen + covered[b:]
+    return text, edits[::-1]
 
 
-def _only_words(line: str) -> str:
-    """A line with spaces for the `>` marks of a quoted letter and for a
+def _only_words(text: str) -> str:
+    """His lines with spaces for the `>` marks of a quoted letter and for a
     comment (`<!-- AI-DRAFT … -->`)."""
-    return re.sub(r'^\s*(?:>\s*)+|<!--.*?-->', lambda m: ' ' * len(m.group()), _bare(line))
+    return re.sub(r'(?m)^[ \t]*(?:>[ \t]*)+|<!--.*?-->', lambda m: ' ' * len(m.group()), text)
 
 
 def _paragraph(lines: list[str], i: int, top: int) -> tuple[int, int]:
     """The first and last line of the paragraph, list entry or header field
     that line `i` is in (`top`: the first line after the header)."""
     def apart(n: int) -> bool:
-        return not re.match(r'\s*(?!#{1,6}\s|---\s*$|```)\S', _only_words(lines[n]))
+        return not re.match(r'\s*(?!#{1,6}\s|---\s*$|```)\S', _only_words(lines[n])) \
+            or bool(_REFS_LINE_RE.match(lines[n]))
 
     def begins(n: int) -> bool:
-        return bool(re.match(r'[A-Za-z_][\w-]*:' if n < top else
+        if n > top and re.match(r'\s*>', lines[n]) and not re.match(r'\s*>', lines[n - 1]):
+            return True         # a letter he quotes, under his own words
+        return bool(re.match(rf'[A-Za-z_][\w-]*:|\s*{_LIST_MARK}\s' if n < top else
                              rf'\s*(?:{_LIST_MARK}\s|[a-z][\w-]*:\s|!\[\[|\||\*\*[^*]+:\*\*)',
                              _only_words(lines[n])))
     first = last = i
@@ -1475,20 +1493,17 @@ def _paragraph(lines: list[str], i: int, top: int) -> tuple[int, int]:
     return first, last
 
 
-def _sentence_left(arch: _Archive, lines: list[str], i: int, at: int, targets: set[str],
-                   numbered: bool, top: int) -> dict:
-    """The sentence a citation on line `i` stands in, as he will read it once
-    what goes is out (a citation after the full stop is of the sentence
-    before it; on a "**Children:** Ethel · Frances" line, the one entry), and
-    how many other records it still cites."""
-    first, last = _paragraph(lines, i, top)
-    text = ''
-    for n in range(first, last + 1):
-        at += len(text) if n == i else 0
-        text += _only_words(lines[n]) + '\n'
+def _sentence_left(arch: _Archive, text: str, at: int, targets: set[str],
+                   numbered: bool, header: bool) -> dict:
+    """The sentence of a paragraph, or of a `header` field, that the citation
+    taken out from `at` stands in, as he will read it once what goes is out
+    (a citation after the full stop is of the sentence before it; on a
+    "**Children:** Ethel · Frances" line, the one entry), and how many other
+    records it still cites."""
+    text = _only_words(text) + '\n'
     # What stands after a full stop and cites belongs to the sentence before.
     run = rf'{_CITED}[\s{_CITED}]*'
-    covered = re.sub(rf'{run}(?:{_PARTED}{run})*|(?<=[.!?]\s){_TITLED}+(?={_CLAUSE_ENDS})',
+    covered = re.sub(rf'{run}(?:{_PARTED}{run})*|(?<=[.!?])\s+{_TITLED}+(?={_CLAUSE_ENDS})',
                      lambda m: ' ' * len(m.group()), _covered(arch, text, numbered)[0])
     start, end = 0, len(text)
     for m in re.finditer(r'\s·\s', covered):
@@ -1501,9 +1516,9 @@ def _sentence_left(arch: _Archive, lines: list[str], i: int, at: int, targets: s
                  if start + b > at), (start, end))
     words, edits = _link_edits(arch, text[a:b], numbered)
     if a == 0:
-        words = re.sub(r'^[\w-]+:\s*(?:[>|][-+]?\s)?' if first < top else
-                       rf'^\s*(?:{_LIST_MARK}|#+)\s', '', words)
-    if first < top:
+        words = re.sub(rf'^\s*(?:{_LIST_MARK}|#+)\s', '', words)
+    if header:
+        words = words if a else re.sub(r'^[\w-]+:\s*(?:[>|][-+]?\s)?', '', words)
         words = words.strip().strip('"\'')
     if label:
         words = f'{label.group(1)} {words}'
@@ -1616,10 +1631,13 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path], photos: _P
                 generated.append(rel)
                 continue
             first, last = _paragraph(lines, i, start)
-            for e in _link_edits(arch, _bare(line), numbered, targets, first == i, last == i)[1]:
-                links.append({'path': rel, 'line': i + 1, **e, **(
-                    {} if e['kind'] == 'name' else
-                    _sentence_left(arch, lines, i, e['at'], targets, numbered, start))})
+            words = '\n'.join(map(_bare, lines[first:last + 1]))
+            for e in _link_edits(arch, words, numbered, targets)[1]:
+                at, stood = e.pop('at'), e.pop('from')
+                if first + words.count('\n', 0, stood) == i:
+                    links.append({'path': rel, 'line': i + 1, 'at': at - words.rfind('\n', 0, at) - 1,
+                                  **e, **({} if e['kind'] == 'name' else _sentence_left(
+                                      arch, words, at, targets, numbered, first < start))})
     if unreadable:
         raise _unreadable_files_refusal(unreadable, arch.root)
     links.sort(key=lambda link: (link['path'], link['line']))
@@ -2487,7 +2505,10 @@ def _apply_line_ops(arch: _Archive, lines: list[str], ops: list[dict]) -> list[s
     emptied: set[int] = set()
     rel_items = None
     merged_heads: dict[int, tuple[str, int]] = {}
-    for op in sorted(ops, key=lambda o: (o['line'], -o.get('at', 0))):
+    # The links last and from the end up, as `_link_edits` made them: an edit
+    # can take a line break with it.
+    for op in sorted(ops, key=lambda o: (1, -o['line'], -o['at']) if o['kind'] == 'link'
+                     else (0, o['line'], 0)):
         i = op['line'] - 1
         if not 0 <= i < len(lines) or i in deleted:
             raise _EditProblem(f'line {op["line"]} is not as the plan read it')
@@ -2593,12 +2614,17 @@ def _apply_line_ops(arch: _Archive, lines: list[str], ops: list[dict]) -> list[s
             else:
                 raise _EditProblem(f'line {op["line"]} is not in a merged_from: claims: list')
         elif kind == 'link':
-            at = op['at']
-            if not line.startswith(op['link'], at):
+            at, count = op['at'], op['link'].count('\n') + 1
+            rows = [n for n in range(i, len(lines)) if n not in deleted][:count]
+            text = '\n'.join(_bare(lines[n]) for n in rows)
+            if not text.startswith(op['link'], at):
                 raise _EditProblem(f'line {op["line"]} no longer reads as the plan read it')
-            new = line[:at] + op['plain'] + line[at + len(op['link']):]
-            lines[i] = _same_end(lines[i], new)
-            if not op['plain'] and _ONLY_MARKS_RE.fullmatch(new):
+            head, tail = text[:at], text[at + len(op['link']):]
+            new = (head + op['plain'] + tail).split('\n')
+            for n, left in zip(rows, new):
+                lines[n] = _same_end(lines[n], left)
+            deleted.update(rows[len(new):])     # joined to the line above
+            if not op['plain'] and not tail.strip() and _ONLY_MARKS_RE.fullmatch(head):
                 deleted.add(i)      # a picture's own line, or a list entry that held only it
         else:   # pragma: no cover - the ops are made by _file_ops
             raise _EditProblem(f'an unknown edit ({kind})')
@@ -3021,7 +3047,8 @@ def _file_ops(data: dict, arch: _Archive) -> dict[str, dict]:
         else:
             add(e['path'], {'kind': 'refs', 'line': e['line'], 'id': e['id']}, '')
     for link in data['links']:
-        add(link['path'], {'kind': 'link', 'line': link['line'], 'at': link['at'],
+        above = link['link'].count('\n', 0, link['link'].index('['))     # a break before the link
+        add(link['path'], {'kind': 'link', 'line': link['line'] - above, 'at': link['at'],
                            'link': link['link'], 'plain': link['plain']})
     return files
 
@@ -4884,7 +4911,7 @@ def _change_lines(data: dict, label) -> list[tuple[str, str, int | None, str]]:
                  'words': f'{written} becomes plain words',
                  'title': f'{written} becomes its title'}[link['kind']]
         if link.get('sentence') and link['kind'] != 'picture':
-            words += (f" {'in' if link['plain'] else 'of'} \"{link['sentence']}\", which then has "
+            words += (f" {'of' if link['kind'] == 'citation' else 'in'} \"{link['sentence']}\", which then has "
                       f"{n or 'no'} record{'' if n == 1 or not n else 's'} behind it")
         out.append(('link', link['path'], link['line'], words))
     return out
