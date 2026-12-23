@@ -2400,10 +2400,11 @@ Correct a source's date, type, citation, repository, people or web links.
   fha source set s-2b3c4d5e6f --add-person p-de957bcda1 --remove-person p-075114a0f8
 
 Give as many as you like at once; they are written together, and the command
-that puts them back is printed. --type also moves the record and its documents
-to the folders for that type (photos stay where they are). Something that looks
-odd is written as you gave it, with a warning. Preview with --dry-run. For the
-title use set-title.
+that puts them back is printed, with anything it cannot bring back (the date and
+note of a web link you take off, a comment beside it). --type also moves the
+record and its documents to the folders for that type (photos stay where they
+are). Something that looks odd is written as you gave it, with a warning.
+Preview with --dry-run. For the title use set-title.
 ```
 
 | Argument | What it does |

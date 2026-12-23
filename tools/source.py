@@ -196,6 +196,11 @@ CODE MAP
                                 write, one undo command; a new type moves the files
   _set_list_items / _plan_retype_moves / _write_source_set - its list surgery,
                                 its file plan, its all-or-nothing write
+  _plan_people / _people_aliases / _listed_person - who the people list names, by
+                                p-id, by name or by a merged record's id
+  _field_comments / _key_line_note - the comments in one header field, to keep or name
+  _pages_with_old_type        - whose own page lists the source under its old type
+  _say_what_is_left           - that, and what the undo command cannot bring back
   _odd_source_values          - what it warns about and never refuses
   _MergeRefused               - a merge refusal found before any write
   _merge_read_keywords / _merge_write_keywords - exiftool seams (the _lib
@@ -233,6 +238,7 @@ import time
 import unicodedata
 from collections import Counter
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -241,7 +247,7 @@ import yaml
 from _lib import (
     FieldEdit,
     edtf_bounds,
-    extract_bare_ids,
+    find_generated_region,
     format_edtf_error,
     format_source_type_error,
     frontmatter_with_field,
@@ -254,7 +260,8 @@ from _lib import (
     fha_launcher,
     restricted_field_plan,
     restricted_site_note,
-    shell_quote,
+    shell_flag,
+    shell_last_word,
     index_after_write,
     _find_claims_block,
     attachment_base,
@@ -268,8 +275,11 @@ from _lib import (
     frontmatter_key_line_indexes,
     frontmatter_value_end,
     link_field_refs,
+    parse_filename,
     path_to_alias,
+    person_alias_map,
     read_embedded_keywords,
+    read_person_records,
     record_display_names,
     humanize_edtf,
     is_valid_edtf,
@@ -282,6 +292,12 @@ from _lib import (
     slugify,
     SOURCE_FRONTMATTER_KEY_ORDER,
     scan_person_merge_survivors,
+    SurvivorAliasMap,
+    resolve_typed_ref,
+    through_survivors,
+    walk_files,
+    written_link_display,
+    yaml_list_link_text,
     private_fence_spans,
     private_fence_tokens,
     take_undo_copy,
@@ -1875,19 +1891,18 @@ def _merge_today() -> datetime.date:
     return datetime.date.today()
 
 
-def _claim_person_ids(claim: dict) -> set[str]:
-    """The person ids one claim names, in `persons:` and in `roles:`."""
-    ids: set[str] = set()
-    refs = list(link_field_refs(claim.get('persons')))
+def _claim_person_refs(claim: dict) -> list[str]:
+    """Everyone one claim names, in `persons:` and in `roles:`, as written."""
     roles = claim.get('roles')
-    if isinstance(roles, dict):
-        for value in roles.values():
-            refs.extend(link_field_refs(value))
-    for ref in refs:
-        ref = str(ref).strip()
-        if is_valid_id(ref) and id_type_of(ref) == 'P':
-            ids.add(normalize_id(ref))
-    return ids
+    return [ref for value in (claim.get('persons'), *(roles.values() if isinstance(roles, dict) else ()))
+            for ref in link_field_refs(value)]
+
+
+def _claim_person_ids(claim: dict, aliases: SurvivorAliasMap | None = None) -> set[str]:
+    """The person ids one claim names; with `aliases`, also whoever it names
+    by a name or by a merged record's id."""
+    ids = {resolve_typed_ref(ref, aliases, want='P') for ref in _claim_person_refs(claim)}
+    return {pid for pid in ids if pid and is_valid_id(pid) and id_type_of(pid) == 'P'}
 
 
 def _accepted_claim_people(claims: list) -> set[str]:
@@ -3561,7 +3576,7 @@ def run_source_set_title(
         result.data.update(status='already', old=old, new=new_title)
         result.add('info', f'{label} already has this title - nothing to change.')
         return result
-    undo = ' '.join([fha_launcher(), 'source', 'set-title', shown, shell_quote(old)]) if old else None
+    undo = ' '.join([fha_launcher(), 'source', 'set-title', shown, shell_last_word(old)]) if old else None
     edit = FieldEdit([f'title: {yaml_inline(new_title)}'], old or '(none)', new_title, undo,
                      expected=new_title)
     edit_frontmatter_field(path, text, before_meta, 'title', edit,
@@ -3574,7 +3589,7 @@ def run_source_set_title(
         citation = _old_title_in_citation(old, new_title, _one_line(before_meta.get('citation')))
         if citation is not None:
             result.add('info', 'Its citation still has the old title. If that should change too:\n  '
-                       f'{fha_launcher()} source set {shown} --citation {shell_quote(citation)}')
+                       f'{fha_launcher()} source set {shown} {shell_flag("--citation", citation)}')
     if result.data['status'] == 'ok':
         result.add('info', 'Run `fha index` so lists and search show the new title.',
                    next_step='fha index')
@@ -3606,6 +3621,40 @@ def _source_type_subdir(source_type: str) -> str:
     return {'photo': 'photos', 'proof-argument': 'proofs'}.get(source_type, source_type)
 
 
+def _field_lines(text: str, key: str) -> list[str]:
+    """One header field's own lines, without line endings; [] when it has none."""
+    lines = text.split('\n')
+    start, end = frontmatter_fence_span(lines)
+    at = frontmatter_key_line_indexes(lines, start + 1, end, key)
+    return [ln.rstrip('\r') for ln in lines[at[0]:frontmatter_value_end(lines, at[0], end)]] if at else []
+
+
+def _field_comments(text: str, key: str) -> list[str]:
+    """Every `# comment` in or beside one header field, in order: what starts
+    with `#` between the words YAML reads, so a `#` inside a value never is."""
+    span = '\n'.join(_field_lines(text, key))
+    comments: list[str] = []
+    read_to = 0
+    try:
+        for token in yaml.scan(span, Loader=yaml.SafeLoader):
+            at = token.start_mark.index
+            comments += re.findall(r'#.*', span[read_to:at])
+            if getattr(token, 'style', None) in ('|', '>'):   # `citation: >   # why`
+                comments += re.findall(r'#.*', span[at:].split('\n', 1)[0])
+            read_to = max(read_to, token.end_mark.index)
+    except yaml.YAMLError:   # a quoted value that runs on at column 0: the edit itself is refused
+        return comments
+    return comments + re.findall(r'#.*', span[read_to:])
+
+
+def _key_line_note(text: str, key: str) -> str:
+    """The comment at the end of the field's first line (`people:   # both are
+    on page 12`), with a gap before it, for a writer that rewrites the field."""
+    first = next(iter(_field_lines(text, key)), '').rstrip()
+    note = next((c for c in _field_comments(text, key)[:1] if first.endswith(c)), '')
+    return f'   {note}' if note else ''
+
+
 def _set_list_items(path: Path, text: str, meta: dict, key: str, items: list,
                     keep: list[bool], added: list[str]) -> str:
     """The record text with some items of a header list dropped and new ones
@@ -3615,10 +3664,13 @@ def _set_list_items(path: Path, text: str, meta: dict, key: str, items: list,
     A block list is edited line by line, so the items that stay, and any
     comment between them, keep their lines. A one-line list is written out as
     a block. An emptied `people:` stays as `[]` (every source has the list);
-    any other emptied list goes."""
+    any other emptied list goes. A comment on the field's own line stays."""
     kept = [item for item, stays in zip(items, keep) if stays]
+    note = _key_line_note(text, key)
     if key not in meta or not items or (not kept and not added):
-        fresh = [f'{key}:', *added] if added else ([f'{key}: []'] if key == 'people' else None)
+        fresh = [f'{key}:{note}', *added] if added else None
+        if key == 'people' and not added:   # one line for another keeps its comment by itself
+            fresh = ['people: []' + (note if len(_field_lines(text, key)) > 1 else '')]
         new_text, refusal = frontmatter_with_field(path, text, meta, key, fresh,
                                                    SOURCE_FRONTMATTER_KEY_ORDER)
         if refusal is not None:
@@ -3643,8 +3695,10 @@ def _set_list_items(path: Path, text: str, meta: dict, key: str, items: list,
         if m and len(m.group(1)) == indent:
             item_at.append(i)
     if len(item_at) != len(items):
-        # `people: ["[[p-…]]", …]` on one line: written out as a block.
-        block = [f'{key}:'] + [ln for item in kept for ln in (
+        # `people: ["[[p-…]]", …]` on one line: written out as a block. An
+        # unquoted `[[Ada Hartley]]` reads as a list, and goes back a link.
+        words = [yaml_list_link_text(item) if isinstance(item, list) else item for item in kept]
+        block = [f'{key}:{note}'] + [ln for item in words for ln in (
             [f'  - {json.dumps(item, ensure_ascii=False)}'] if isinstance(item, str)
             else _yaml_item_lines(item, 2))] + added
         lines[at:stop] = [ln + cr for ln in block]
@@ -3663,6 +3717,110 @@ def _set_list_items(path: Path, text: str, meta: dict, key: str, items: list,
     out += [' ' * (indent - 2) + ln + cr if indent > 2 else ln[2 - indent:] + cr for ln in added]
     lines[at:stop] = out
     return '\n'.join(lines)
+
+
+def _people_aliases(archive_root: Path, listed: list, claims: list[dict]) -> SurvivorAliasMap:
+    """Who a name or a merged record's id written in this source counts as, the
+    way `fha index` reads it. Every person record is read only when someone
+    is written by name."""
+    refs = [*link_field_refs(listed), *(ref for claim in claims for ref in _claim_person_refs(claim))]
+    if all(id_type_of(ref) for ref in refs):
+        return SurvivorAliasMap({}, scan_person_merge_survivors(archive_root))
+    return person_alias_map(read_person_records(archive_root))
+
+
+def _listed_person(entry: object, aliases: SurvivorAliasMap) -> str | None:
+    """The p-id one entry of a `people:` list counts as; None for a name that
+    nobody, or more than one person, has."""
+    pid = resolve_typed_ref(next(iter(link_field_refs([entry])), ''), aliases, want='P')
+    return pid if pid and id_type_of(pid) == 'P' else None
+
+
+class _PeoplePlan(NamedTuple):
+    """What --add-person and --remove-person come to on one source's list."""
+    keep: list[bool]                 # which entries stay
+    add: list[str]                   # the p-ids to add
+    gone: list[tuple[object, str]]   # each entry taken off, and the p-id that puts it back
+    already: list[str]               # to be added, and on the list already
+    not_on: list[str]                # to be taken off, and not on the list
+    after: list[str | None]          # who each entry counts as, once written
+
+
+def _plan_people(listed: list, adding: list[str], removing: list[str],
+                 aliases: SurvivorAliasMap) -> _PeoplePlan:
+    """Match the p-ids he gave to the entries of the list, whichever way each
+    is written: `[[p-…|Ada Hartley]]`, `[[Ada Hartley]]`, a merged record's id.
+
+    A p-id takes off every entry that counts as that person. A merged record's
+    own id takes off only the entry written with it when there is one, so
+    `--remove-person <old id> --add-person <new id>` swaps the two."""
+    written = [normalize_id(next(iter(link_field_refs([entry])), '')) for entry in listed]
+    who = [_listed_person(entry, aliases) for entry in listed]
+    keep = [True] * len(listed)
+    not_on = []
+    for pid in removing:
+        person = through_survivors(pid, aliases)
+        at = [n for n, ref in enumerate(written) if ref == pid] if person != pid else []
+        at = at or [n for n, one in enumerate(who) if one == person]
+        for n in at:
+            keep[n] = False
+        if not at:
+            not_on.append(pid)
+    staying = [one for one, stays in zip(who, keep) if stays]
+    already = [pid for pid in adding if through_survivors(pid, aliases) in staying]
+    add = [pid for pid in adding if pid not in already]
+    gone = [(entry, ref if id_type_of(ref) == 'P' else one)
+            for entry, ref, one, stays in zip(listed, written, who, keep) if not stays]
+    return _PeoplePlan(keep, add, gone, already, not_on,
+                       staying + [through_survivors(pid, aliases) for pid in add])
+
+
+def _say_what_is_left(result: Result, archive_root: Path, undo: bool, lost: list[str],
+                      pages: list[str], dry_run: bool) -> None:
+    """After a change, or in its preview: what the undo command does not bring
+    back, and whose own page still lists the source under its old type."""
+    lead = '[dry-run] ' if dry_run else ''
+    if lost:
+        if undo:
+            back = ('The command that undoes this would not bring back' if dry_run
+                    else 'That command does not bring back')
+        else:
+            back = 'No command would bring back' if dry_run else 'No command brings back'
+        result.add('warning', f'{lead}{back}: {"; ".join(lost)}.')
+    if pages:
+        names = record_display_names(archive_root, pages)
+        some = [f'{names[p]} ({fmt_id_display(p)})' if p in names else fmt_id_display(p)
+                for p in pages[:5]]
+        result.add('info', (
+            f'{lead}Pages that {"would still" if dry_run else "still"} list it under its old type: '
+            f'{", ".join(some)}{f" and {len(pages) - 5} more" if len(pages) > 5 else ""}. To bring '
+            f'them up to date{" afterwards" if dry_run else ""}:\n  {fha_launcher()} views refresh '
+            f'--around {" ".join(map(fmt_id_display, pages))} --degrees 0'))
+
+
+def _pages_with_old_type(archive_root: Path, sid: str, kind: str, record: str) -> list[str]:
+    """The people whose own page lists this source under another type or in
+    another folder: the `## Sources` lines `fha views` wrote before the change."""
+    people: list[str] = []
+    for path in sorted(walk_files(archive_root / 'people', suffix='.md')):
+        parsed = parse_filename(path)
+        try:
+            text = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not parsed or parsed['id_type'] != 'P' or sid not in text.lower():
+            continue
+        lines = text.split('\n')
+        region = find_generated_region(lines, 'sources-index')
+        group = ''
+        for line in lines[slice(*region)] if isinstance(region, tuple) else ():
+            heading = re.fullmatch(r'\*\*(.+)\*\*\s*', line)
+            if heading:
+                group = heading.group(1)
+            elif sid in line.lower() and (group != kind or record not in line):
+                people.append(normalize_id(parsed['id_str']))
+                break
+    return people
 
 
 def _plan_retype_moves(
@@ -3787,10 +3945,17 @@ def run_source_set(
     refused (an unreadable date, a type outside SPEC's list, a person with no
     record).
 
+    What that command cannot bring back (the date and note of a web link, a
+    comment that went with a line, a name he chose for someone) is named, in
+    the preview too, and so are the people whose own page still lists the
+    source under its old type.
+
     `data`: {'status': 'ok'|'already'|'dry-run'|'not-found'|'refused'|'failed',
-    'source_id', 'path', 'changed_fields', 'moved', 'undo'}."""
+    'source_id', 'path', 'changed_fields', 'moved', 'undo', 'lost',
+    'views_people'}."""
     result = Result(data={'status': None, 'source_id': None, 'path': None,
-                          'changed_fields': [], 'moved': [], 'undo': None})
+                          'changed_fields': [], 'moved': [], 'undo': None, 'lost': [],
+                          'views_people': []})
 
     def refuse(message: str) -> Result:
         return result_fail(result, 'refused', message)
@@ -3868,8 +4033,9 @@ def run_source_set(
     changed: set[str] = set()
     said: list[str] = []
     undo: list[str] = []
-    no_undo: list[str] = []
+    lost: list[str] = []    # what the undo command does not bring back
     expected: dict[str, object] = {}
+    today = datetime.date.today().isoformat()
 
     def put(key: str, lines: list[str] | None) -> None:
         nonlocal new_text
@@ -3900,7 +4066,7 @@ def run_source_set(
                 whole_day = re.fullmatch(r'\d{4}-\d{2}-\d{2}', value)
                 put(key, [f'{key}: {yaml_inline(value) if whole_day else yaml_edtf(value)}'])
             elif key == 'citation':
-                put(key, ['citation: >', f'  {value}'])
+                put(key, [f'citation: >{_key_line_note(text, key)}', f'  {value}'])
             else:
                 put(key, [f'{key}: {yaml_inline(value)}'])
             expected[key] = value
@@ -3908,9 +4074,9 @@ def run_source_set(
             if not old:
                 undo.append(f'--clear {noun}')
             elif key == 'source_date' and normalize_date(old) is None:
-                no_undo.append(f'its old date, {old!r}, is one the archive cannot read')
+                lost.append(f'the old date, {old!r}, which the archive cannot read')
             else:
-                undo.append(f'{flag} {shell_quote(old)}')
+                undo.append(shell_flag(flag, old))
 
         old_type = _one_line(meta.get('source_type')).lower()
         if source_type is not None and source_type == old_type:
@@ -3932,34 +4098,48 @@ def run_source_set(
             if old_type in SOURCE_TYPES:
                 undo.append(f'--type {old_type}')
             else:
-                no_undo.append(f'its old type, {old_type or "blank"!r}, is not one the archive uses')
+                lost.append(f'the old type, {old_type!r}, which is not one the archive uses'
+                            if old_type else 'the type as it was, with nothing in it')
 
         listed = meta.get('people')
         listed = listed if isinstance(listed, list) else ([listed] if listed else [])
-        listed_ids = [set(extract_bare_ids(str(entry))) for entry in listed]
-        on_it = set().union(*listed_ids) if listed_ids else set()
-        for pid in [p for p in adding if p in on_it]:
-            result.add('info', f'{fmt_id_display(pid)} is already on {label}.')
-        for pid in [p for p in removing if p not in on_it]:
-            result.add('info', f'{fmt_id_display(pid)} is not on the people list of {label}.')
-        adding = [p for p in adding if p not in on_it]
-        removing = [p for p in removing if p in on_it]
+        still_named: list[dict] = []
         if adding or removing:
-            names = record_display_names(archive_root, adding + removing)
-            links = link_writer(archive_root, fha_config)
-            keep = [not (ids and ids <= set(removing)) for ids in listed_ids]
-            new_text = _set_list_items(
-                path, new_text, meta, 'people', listed, keep,
-                link_list_lines('people', adding, names, links=links)[1:] if adding else [])
-            changed.add('people')
-            for sign, flag, pids in (('+', '--remove-person', adding),
-                                     ('-', '--add-person', removing)):
-                if pids:
-                    word = 'added' if sign == '+' else 'taken off'
-                    said.append(f'people {word}: ' + ', '.join(
-                        f'{names[p]} ({fmt_id_display(p)})' if names.get(p) else fmt_id_display(p)
-                        for p in pids))
-                    undo.append(f'{flag} ' + ','.join(fmt_id_display(p) for p in pids))
+            claims = [c for c in claims_in_text(text) or [] if isinstance(c, dict)]
+            aliases = _people_aliases(archive_root, listed, claims)
+            plan = _plan_people(listed, adding, removing, aliases)
+            off = list(dict.fromkeys(pid for _entry, pid in plan.gone))
+            names = record_display_names(archive_root, [*adding, *removing, *off])
+
+            def who(pid: str) -> str:
+                return f'{names[pid]} ({fmt_id_display(pid)})' if pid in names else fmt_id_display(pid)
+
+            for pid in plan.already:
+                result.add('info', f'{who(pid)} is already on {label}.')
+            unread = [ref for entry in listed if _listed_person(entry, aliases) is None
+                      for ref in link_field_refs([entry])]
+            for pid in plan.not_on:
+                result.add('info', f'{who(pid)} is not on the people list of {label}.' + (
+                    f' It lists {", ".join(unread)} by name, which fits nobody in the archive or '
+                    'more than one person, so that was left as it is. If that is who you mean, '
+                    f'open {path.name} and take the line out.' if unread else ''))
+            if plan.add or off:
+                new_text = _set_list_items(
+                    path, new_text, meta, 'people', listed, plan.keep,
+                    link_list_lines('people', plan.add, names,
+                                    links=link_writer(archive_root, fha_config))[1:] if plan.add else [])
+                changed.add('people')
+                for word, flag, pids in (('added', '--remove-person', plan.add),
+                                         ('taken off', '--add-person', off)):
+                    if pids:
+                        said.append(f'people {word}: ' + ', '.join(map(who, pids)))
+                        undo.append(f'{flag} ' + ','.join(map(fmt_id_display, pids)))
+                for entry, pid in plan.gone:
+                    chosen = written_link_display(entry)
+                    if chosen and chosen != names.get(pid):
+                        lost.append(f'the name {chosen} for {who(pid)}')
+                gone = {through_survivors(pid, aliases) for pid in off} - set(plan.after)
+                still_named = [c for c in claims if _claim_person_ids(c, aliases) & gone]
 
         online = meta.get('external_links')
         online = online if isinstance(online, list) else ([online] if online else [])
@@ -3971,7 +4151,6 @@ def run_source_set(
         links_in = [u for u in dict.fromkeys(links_in) if u not in urls]
         links_out = [u for u in dict.fromkeys(links_out) if u in urls]
         if links_in or links_out:
-            today = datetime.date.today().isoformat()
             new_text = _set_list_items(
                 path, new_text, meta, 'external_links', online, [u not in links_out for u in urls],
                 [ln for u in links_in for ln in _yaml_item_lines({'url': u, 'accessed': today}, 2)])
@@ -3980,7 +4159,14 @@ def run_source_set(
                                      ('taken off', '--add-link', links_out)):
                 if some:
                     said.append(f'web links {word}: ' + ', '.join(some))
-                    undo += [f'{flag} {shell_quote(u)}' for u in some]
+                    undo += [shell_flag(flag, u) for u in some]
+            for entry, url in zip(online, urls):
+                # A link goes back as its address, dated the day it goes back.
+                more = {k: v for k, v in entry.items() if k != 'url' and v is not None
+                        and (k, str(v)) != ('accessed', today)} if isinstance(entry, dict) else {}
+                if more and url in links_out:
+                    lost.append(', '.join(f'{k}: {_one_line(v) or yaml_inline(v)}'
+                                          for k, v in more.items()) + f' (with {url})')
     except _SetRefused as e:
         return refuse(str(e))
 
@@ -3992,12 +4178,11 @@ def run_source_set(
     problem = frontmatter_edit_problem(new_text, before_meta=meta, changed_keys=changed)
     after = parse_frontmatter_strict(new_text) or {}
     if problem is None:
-        want_people = (on_it - set(removing)) | set(adding)
-        got_people = {i for i in extract_bare_ids(str(after.get('people') or '')) if i.startswith('p-')}
         got_urls = [_one_line(e.get('url') if isinstance(e, dict) else e)
                     for e in after.get('external_links') or []]
         wrong = [k for k, v in expected.items() if _one_line(after.get(k)) != (v or '')]
-        if 'people' in changed and got_people != {p for p in want_people if p.startswith('p-')}:
+        if 'people' in changed and plan.after != [
+                _listed_person(e, aliases) for e in after.get('people') or []]:
             wrong.append('people')
         if 'external_links' in changed and got_urls != [u for u in urls if u not in links_out] + links_in:
             wrong.append('external_links')
@@ -4009,12 +4194,21 @@ def run_source_set(
         return refuse(f'Refusing to change {label}: {problem}. Nothing was written. Open {path} '
                       'and make the change by hand, then run `fha lint` to check it.')
 
-    for line in _odd_source_values(text, after, meta, changed, removing, missing, shown):
+    for key in [k for k in meta if k in changed]:
+        went = Counter(_field_comments(text, key)) - Counter(_field_comments(new_text, key))
+        lost += [f'the comment {comment}' for comment in went.elements()]
+    pages = _pages_with_old_type(
+        archive_root, sid, source_type or '',
+        (new_path or path).relative_to(archive_root).as_posix()) if 'source_type' in changed else []
+
+    for line in _odd_source_values(after, meta, changed, still_named, missing, shown):
         result.add('warning', line)
     base = f'{fha_launcher()} source set {shown} '
     result.data['changed_fields'] = sorted(changed)
     result.data['undo'] = base + ' '.join(undo) if undo else None
     result.data['moved'] = [(m['old'], m['new']) for m in moves]
+    result.data['lost'] = lost
+    result.data['views_people'] = [fmt_id_display(p) for p in pages]
 
     moving = [f'{m["old"]} -> {m["new"]}' for m in moves]
     if new_path is not None:
@@ -4030,6 +4224,7 @@ def run_source_set(
                                          fromfile=f'{path} (before)', tofile=f'{path} (after)',
                                          lineterm=''):
             result.add('info', line)
+        _say_what_is_left(result, archive_root, bool(undo), lost, pages, dry_run)
         result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
         return result
 
@@ -4047,8 +4242,7 @@ def run_source_set(
         result.add('info', f'Moved {line}')
     if undo:
         result.add('info', f'To undo: {result.data["undo"]}')
-    if no_undo:
-        result.add('info', 'No command puts back everything: ' + '; '.join(no_undo) + '.')
+    _say_what_is_left(result, archive_root, bool(undo), lost, pages, dry_run)
     if '\n' in str(meta.get('citation') or '').strip() and 'citation' in changed:
         result.add('info', 'The old citation ran over several lines; the undo command holds it '
                            'as one.')
@@ -4056,10 +4250,11 @@ def run_source_set(
     return result
 
 
-def _odd_source_values(text: str, after: dict, before: dict, changed: set[str],
-                       removed: list[str], missing: list[str], shown: str) -> list[str]:
+def _odd_source_values(after: dict, before: dict, changed: set[str],
+                       still_named: list[dict], missing: list[str], shown: str) -> list[str]:
     """Warnings for values that read oddly once written (SPEC §2: check and
-    warn, never override). Each names what to look at or the command for it."""
+    warn, never override). Each names what to look at or the command for it.
+    `still_named` holds the claims that name someone just taken off the list."""
     odd: list[str] = []
     kind = _one_line(after.get('source_type')).lower()
     if missing:
@@ -4091,15 +4286,12 @@ def _odd_source_values(text: str, after: dict, before: dict, changed: set[str],
         if url not in _link_urls(before) and not re.match(r'^https?://\S+\.\S+', url, re.I):
             odd.append(f'{url} does not look like a web address (they start with https://). '
                        'It was kept as given.')
-    if removed:
-        claims = [c for c in claims_in_text(text) or []
-                  if isinstance(c, dict) and _claim_person_ids(c) & set(removed)]
-        if claims:
-            odd.append(f'{len(claims)} claim(s) on this source still name them, so it stays on '
-                       'their page: ' + ', '.join(
-                           fmt_id_display(normalize_id(str(c.get('id')))) for c in claims[:5])
-                       + ('…' if len(claims) > 5 else '')
-                       + '. If a claim is wrong, correct it with `fha claim`.')
+    if still_named:
+        odd.append(f'{len(still_named)} claim(s) on this source still name them, so it stays on '
+                   'their page: ' + ', '.join(
+                       fmt_id_display(normalize_id(str(c.get('id')))) for c in still_named[:5])
+                   + ('…' if len(still_named) > 5 else '')
+                   + '. If a claim is wrong, correct it with `fha claim`.')
     return odd
 
 
@@ -4135,10 +4327,11 @@ Correct a source's date, type, citation, repository, people or web links.
   fha source set s-2b3c4d5e6f --add-person p-de957bcda1 --remove-person p-075114a0f8
 
 Give as many as you like at once; they are written together, and the command
-that puts them back is printed. --type also moves the record and its documents
-to the folders for that type (photos stay where they are). Something that looks
-odd is written as you gave it, with a warning. Preview with --dry-run. For the
-title use set-title."""
+that puts them back is printed, with anything it cannot bring back (the date and
+note of a web link you take off, a comment beside it). --type also moves the
+record and its documents to the folders for that type (photos stay where they
+are). Something that looks odd is written as you gave it, with a warning.
+Preview with --dry-run. For the title use set-title."""
 
 
 def _add_set_arguments(sub: argparse._SubParsersAction) -> None:
@@ -4225,7 +4418,7 @@ def run_source_set_display(
         return result
     base = [fha_launcher(), 'source', verb, shown]
     if old:
-        undo = ' '.join(base + [shell_quote(old)])
+        undo = ' '.join(base + [shell_last_word(old)])
     else:
         undo = ' '.join(base + ['--clear'])
     if clear:

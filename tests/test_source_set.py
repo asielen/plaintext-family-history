@@ -11,6 +11,11 @@ Covers:
     a photo, shared, or filed by hand; a taken place or a failed move leaves
     everything as it was;
   * odd values are written and warned about, never refused;
+  * someone the list names (`[[Caleb Hartley]]`) or lists by a merged record's
+    id is the person `fha index` reads there;
+  * what the undo command cannot bring back (a link's date and note, a comment,
+    a name he chose) is named, and a value that starts with a dash comes back;
+  * a new type says whose pages still list the source under the old one;
   * `set-title` says when the citation still quotes the old title.
 """
 
@@ -94,7 +99,7 @@ class _Base(unittest.TestCase):
     def run_cli(self, *argv: str) -> tuple[int, str]:
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
-            code = source._standalone_main([argv[0], *argv[1:], '--root', str(self.root)])
+            code = source._standalone_main([argv[0], '--root', str(self.root), *argv[1:]])
         return code, out.getvalue()
 
     def set(self, *argv: str) -> tuple[int, str]:
@@ -214,6 +219,18 @@ class FieldsTests(_Base):
                 self.assertEqual(code, EXIT_FAILURE)
                 self.assertEqual(self.src.read_bytes(), RECORD.encode())
 
+    def test_a_quoted_value_that_runs_on_at_the_margin_is_refused(self) -> None:
+        text = RECORD.replace(RECORD[RECORD.index('citation:'):RECORD.index('people:')],
+                              'citation: "1880 census,   # 4\nFairview"\n')
+        self.src.write_bytes(text.encode())
+        self.assertEqual(self.meta()['citation'], '1880 census,   # 4 Fairview')
+        for argv in (('--citation', 'Page 13.'), ('--clear', 'citation')):
+            with self.subTest(argv=argv):
+                code, said = self.set(*argv)
+                self.assertEqual(code, EXIT_FAILURE)
+                self.assertIn('Nothing was written', said)
+                self.assertEqual(self.src.read_text(encoding='utf-8'), text)
+
     def test_already_so(self) -> None:
         code, said = self.set('--date', '1880', '--type', 'other', '--add-person', THOMAS)
         self.assertEqual(code, EXIT_CLEAN, said)
@@ -225,6 +242,144 @@ class FieldsTests(_Base):
         self.assertEqual(code, EXIT_CLEAN, said)
         self.assertIn('still to come', said)
         self.assertEqual(str(self.meta()['source_date']), '2880')
+
+
+class ListedByNameTests(_Base):
+    """The people list may name people instead of giving their p-ids."""
+
+    def listing(self, entry: str) -> str:
+        text = RECORD.replace(f'"[[{CALEB}|Caleb Hartley]]"', entry)
+        self.src.write_bytes(text.encode())
+        return text
+
+    def test_someone_listed_by_name_is_taken_off_and_comes_back(self) -> None:
+        for entry in ('"[[Caleb Hartley]]"', '[[Caleb Hartley]]', 'Caleb Hartley',
+                      f'"[[hartley__caleb_{CALEB}|Caleb Hartley]]"'):
+            with self.subTest(entry=entry):
+                text = self.listing(entry)
+                code, said = self.set('--remove-person', CALEB)
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.assertEqual(self.src.read_text(encoding='utf-8'),
+                                 text.replace(f'  - {entry}\n', ''))
+                self.assertIn(f'people taken off: Caleb Hartley ({CALEB})', said)
+                self.undo(said)
+                self.assertEqual(self.src.read_bytes(), RECORD.encode())
+
+    def test_someone_listed_by_name_is_not_added_twice(self) -> None:
+        text = self.listing('"[[Caleb Hartley]]"')
+        code, said = self.set('--add-person', CALEB)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertIn(f'Caleb Hartley ({CALEB}) is already on', said)
+        self.assertEqual(self.src.read_text(encoding='utf-8'), text)
+
+    def test_a_one_line_list_of_names(self) -> None:
+        head = RECORD[:RECORD.index('people:')] + 'people: [[Caleb Hartley]]\n'
+        self.src.write_bytes((head + RECORD[RECORD.index('external_links:'):]).encode())
+        code, said = self.set('--add-person', THOMAS)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.meta()['people'],
+                         ['[[Caleb Hartley]]', f'[[{THOMAS}|Thomas Edward Hartley]]'])
+        code, said = self.set('--remove-person', CALEB)
+        self.assertEqual(self.meta()['people'], [f'[[{THOMAS}|Thomas Edward Hartley]]'])
+
+    def test_claims_that_name_them_by_name_are_counted(self) -> None:
+        self.src.write_bytes(RECORD.replace(
+            f'persons: ["[[{THOMAS}|Thomas Edward Hartley]]"]', 'persons: ["[[Caleb Hartley]]"]').encode())
+        _code, said = self.set('--remove-person', CALEB)
+        self.assertIn('1 claim(s) on this source still name them', said)
+
+    def test_a_merged_record_counts_as_the_person_it_went_into(self) -> None:
+        gone = 'p-b1c2d3e4f5'
+        self.write(f'people/stubs/hartley__cal_{gone}.md',
+                   f'---\nid: {gone}\nname: Cal Hartley\nstatus: merged\nmerged_into: {CALEB}\n---\n')
+        text = self.listing(f'"[[{gone}|Cal Hartley]]"')
+        _code, said = self.set('--add-person', CALEB)
+        self.assertIn('is already on', said)
+        self.assertEqual(self.src.read_text(encoding='utf-8'), text)
+        code, said = self.set('--remove-person', gone, '--add-person', CALEB)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.src.read_bytes(), RECORD.encode())
+        self.undo(said)
+        self.assertEqual(self.src.read_text(encoding='utf-8'), text)
+        code, said = self.set('--remove-person', CALEB)
+        self.assertEqual(self.meta()['people'], [f'[[{THOMAS}|Thomas Edward Hartley]]'])
+        self.undo(said)
+        self.assertEqual(self.src.read_text(encoding='utf-8'), text)
+
+    def test_a_name_two_people_have_is_left_and_named(self) -> None:
+        self.write('people/stubs/hartley__caleb_p-b1c2d3e4f5.md',
+                   '---\nid: p-b1c2d3e4f5\nname: Caleb Hartley\ntier: stub\nliving: false\n---\n')
+        text = self.listing('"[[Caleb Hartley]]"')
+        code, said = self.set('--remove-person', CALEB)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertIn('is not on the people list', said)
+        self.assertIn('lists Caleb Hartley by name', said)
+        self.assertEqual(self.src.read_text(encoding='utf-8'), text)
+
+
+class NotBroughtBackTests(_Base):
+    """The undo command is one line of values. What it cannot carry is said
+    before and after the change, so his own words never go unseen."""
+
+    def said_lost(self, *argv: str) -> str:
+        before = self.src.read_bytes()
+        _code, preview = self.set(*argv, '--dry-run')
+        self.assertEqual(self.src.read_bytes(), before)
+        code, said = self.set(*argv)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        lost = next((ln for ln in said.splitlines() if 'does not bring back' in ln), '')
+        would = next((ln for ln in preview.splitlines() if 'would not bring back' in ln), '')
+        self.assertEqual(lost.partition('bring back')[2], would.partition('bring back')[2])
+        return lost
+
+    def test_a_links_date_and_note(self) -> None:
+        url = 'https://example.org/record/12'
+        self.src.write_bytes(RECORD.replace(
+            'accessed: 2026-01-05\n', 'accessed: 2026-01-05\n    note: Image 14 of 30\n').encode())
+        lost = self.said_lost('--remove-link', url)
+        self.assertIn('accessed: 2026-01-05', lost)
+        self.assertIn('note: Image 14 of 30', lost)
+
+    def test_a_link_added_today_loses_nothing(self) -> None:
+        self.set('--add-link', 'https://example.org/2')
+        self.assertEqual(self.said_lost('--remove-link', 'https://example.org/2'), '')
+
+    def test_a_comment_beside_someone_taken_off(self) -> None:
+        self.assertIn('# head of household', self.said_lost('--remove-person', THOMAS))
+        text = self.src.read_text(encoding='utf-8')
+        self.assertIn('# his father, on the next line', text)
+        self.assertIn('# his father, on the next line', self.said_lost('--remove-person', CALEB))
+
+    def test_a_comment_beside_a_value_taken_off(self) -> None:
+        self.src.write_bytes(RECORD.replace(
+            'Kansas State Archives', 'Kansas State Archives   # box #4').encode())
+        self.assertIn('# box #4', self.said_lost('--clear', 'repository'))
+
+    def test_a_name_he_chose_for_them(self) -> None:
+        self.src.write_bytes(RECORD.replace('|Caleb Hartley]]', '|Grandpa Cal]]').encode())
+        self.assertIn('Grandpa Cal', self.said_lost('--remove-person', CALEB))
+
+    def test_comments_that_can_stay_do(self) -> None:
+        for old, new, argv in (
+            ('people:\n', 'people:   # both are on page 12\n',
+             ('--remove-person', f'{THOMAS},{CALEB}')),
+            (RECORD[RECORD.index('people:'):RECORD.index('external_links:')],
+             f'people: ["[[{CALEB}]]"]   # both are on page 12\n', ('--add-person', THOMAS)),
+            (RECORD[RECORD.index('citation:'):RECORD.index('people:')],
+             'citation: Page 12.   # both are on page 12\n', ('--citation', 'Page 13.')),
+            ('citation: >\n', 'citation: >   # both are on page 12\n', ('--citation', 'Page 13.')),
+        ):
+            with self.subTest(argv=argv):
+                self.src.write_bytes(RECORD.replace(old, new).encode())
+                self.assertNotIn('both are on page 12', self.said_lost(*argv))
+                self.assertEqual(self.src.read_text(encoding='utf-8').count('# both are on page 12'), 1)
+
+    def test_a_value_that_starts_with_a_dash_comes_back(self) -> None:
+        text = RECORD.replace('repository: Kansas State Archives', 'repository: -unknown-')
+        self.src.write_bytes(text.encode())
+        _code, said = self.set('--repository', 'A clerk')
+        self.undo(said)
+        self.assertEqual(self.src.read_text(encoding='utf-8'), text)
 
 
 class TypeTests(_Base):
@@ -305,6 +460,32 @@ class TypeTests(_Base):
         self.assertIn('Not found, so not moved', said)
         self.assertIn('fha reorganize', said)
 
+    def test_people_whose_page_lists_it_under_the_old_type_are_named(self) -> None:
+        line = f'- 1880 census, Fairview [[{SID}]] - sources/other/census_{SID}.md'
+        other = f'- Kit [[{OTHER}]] - sources/other/kit_{OTHER}.md'
+        page = ('---\nid: {0}\nname: {1}\n---\n\n## Sources\n'
+                '<!-- GENERATED-BEGIN sources-index on 2026-02-01 - do not hand-edit -->\n'
+                '**other**\n\n{2}\n\n<!-- GENERATED-END sources-index -->\n\n## Notes\n{3}\n')
+        for pid, name, listed, own in (
+                (THOMAS, 'Thomas Edward Hartley', f'{other}\n{line}', ''),
+                (CALEB, 'Caleb Hartley', other, f'I found him in [[{SID}]].'),
+                ('p-a1b2c3d4e5', 'Margaret Cole', line, '')):
+            last, first = name.split()[-1].lower(), name.split()[0].lower()
+            self.write(f'people/stubs/{last}__{first}_{pid}.md', page.format(pid, name, listed, own))
+        code, preview = self.set('--type', 'census', '--dry-run')
+        code, said = self.set('--type', 'census')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        for text in (preview, said):
+            about = next(ln for ln in text.splitlines() if 'old type' in ln)
+            self.assertIn(f'Thomas Edward Hartley ({THOMAS})', about)
+            self.assertIn('Margaret Cole (p-a1b2c3d4e5)', about)
+            self.assertNotIn('Caleb', about)
+            self.assertIn(f'views refresh --around p-a1b2c3d4e5 {THOMAS} --degrees 0', text)
+        # Undone before the pages were made again: they are right as they stand.
+        line = next(ln for ln in said.splitlines() if ln.startswith('To undo: '))
+        _code, again = self.run_cli(*shlex.split(re.sub(r'^To undo: \S*fha source ', '', line)))
+        self.assertNotIn('views refresh', again)
+
     def test_odd_types_are_written_and_warned_about(self) -> None:
         for kind, words in (('ephemera', 'about nobody in the archive'), ('dna', 'source restrict'),
                             ('proof-argument', '`authored`'), ('photo', 'documents folders')):
@@ -326,6 +507,19 @@ class SetTitleCitationTests(_Base):
         self.assertEqual(code, EXIT_CLEAN, again)
         self.assertEqual(self.meta()['citation'].strip(),
                          '1880 census, Fairview, Kansas, Breton County, page 12.')
+
+    def test_an_old_title_that_starts_with_a_dash_comes_back(self) -> None:
+        text = RECORD.replace('title: 1880 census, Fairview', 'title: -faded-roll-')
+        for field, verb in (('title', 'set-title'), ('display_title', 'set-display-title'),
+                            ('display_note', 'set-display-note')):
+            with self.subTest(verb=verb):
+                start = text if field == 'title' else text.replace(
+                    'source_type:', f'{field}: -faded-roll-\nsource_type:', 1)
+                self.src.write_bytes(start.encode())
+                code, said = self.run_cli(verb, SID, 'Page 12')
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.undo(said)
+                self.assertEqual(self.src.read_text(encoding='utf-8'), start)
 
     def test_nothing_is_said_when_it_does_not(self) -> None:
         self.src.write_bytes(RECORD.replace('  1880 census, Fairview, Breton', '  Breton').encode())

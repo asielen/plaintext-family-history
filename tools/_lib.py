@@ -39403,6 +39403,13 @@ def shell_flag(flag: str, value: str) -> str:
     return f'{flag}{"=" if value.startswith("-") else " "}{shell_quote(value)}'
 
 
+def shell_last_word(value: str) -> str:
+    """A value with no flag of its own, last in a printed command (`fha source
+    set-title s-… "The title"`). One that starts with a dash follows a `--`,
+    which says that no more flags come."""
+    return ('-- ' if value.startswith('-') else '') + shell_quote(value)
+
+
 def fha_launcher() -> str:
     """The way to start fha that runs when he pastes a printed command (#400).
 
