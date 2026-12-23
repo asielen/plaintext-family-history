@@ -780,8 +780,13 @@ class XrefTests(unittest.TestCase):
         self.assertEqual(self._two_ties({'Calvin': 'child', **family}, {'Calvin': 'child', 'Rose': 'grandparent'}, None),
                          [('Rose', 'corroborates')])
         self.assertEqual(self._two_ties({'Calvin': 'child', **family}, {'Frances': 'child', **family}, None), [])
-        self.assertEqual(self._two_ties({'Calvin': 'child', 'Thomas': 'parent', 'Frances': 'sibling'}, pair, None),
-                         [('Frances', 'corroborates')])
+        # The child a record is about is one of the brothers and sisters it names.
+        both = [('Calvin', 'corroborates'), ('Frances', 'corroborates')]
+        for more in ({}, {'Rose': 'sibling'}):
+            with self.subTest(more=more):
+                calvins = {'Calvin': 'child', 'Thomas': 'parent', 'Frances': 'sibling', **more}
+                self.assertEqual(self._two_ties(calvins, pair, None), both)
+                self.assertEqual(self._two_ties(calvins, {'Frances': 'child', 'Margaret': 'parent', 'Calvin': 'sibling'}, None), both)
         # Whose record it is, and a wife beside the head of a household.
         for others, found in (({'Thomas': 'subject', 'Margaret': 'parent'}, []),
                               ({'Thomas': 'head', 'Margaret': 'wife'}, [('Margaret', 'corroborates')])):

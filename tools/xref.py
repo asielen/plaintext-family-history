@@ -283,8 +283,8 @@ _PINNED_TYPES = _VITAL_TYPES | {'divorce', 'relationship'}
 # so two of them are never proposed as corroborating each other (#245).
 _NO_CORROBORATION_TYPES = {'event', 'note'}
 
-# The parts in a relationship the family tree draws a tie from.
-_TREE_PARTS = {'child', 'parent', 'spouse', *SOCIAL_TIE_SUBTYPES,
+# The parts in a relationship whose tie is plain: the family tree's, and a brother's.
+_TIED_PARTS = {'child', 'parent', 'spouse', 'sibling', *SOCIAL_TIE_SUBTYPES,
                *(role for sides in POWER_TIE_ROLES for role, _edge in sides)}
 
 # How wide (in calendar years) each claim's date may be for a date match to
@@ -358,31 +358,33 @@ def _ties_by_person(people: list[tuple[str, str | None]], subtype: str | None) -
     A parent, child, spouse, friend or employer is tied to whom the family tree
     ties them to (`relationship_claim_parties`): a parent to the child, never to
     the other parent, so a record of one child says nothing about another, and
-    whoever only told it to nobody. The tree draws nothing for a brother, a
-    grandparent or a stepmother, nor where nobody's part is written: `across`
-    picks who those are tied to."""
-    ties: dict[str, list[tuple[str | None, str]]] = {}
-    for kind, parties in relationship_claim_parties(people, subtype):
-        if kind == 'parentage':
-            pairs = [(child, 'child', parent, 'parent') for child in parties[0] for parent in parties[1]]
-        elif kind == 'power':
-            pairs = parties
-        else:
-            pairs = [(a, kind, b, kind) for n, a in enumerate(parties) for b in parties[n + 1:]]
-        for a, part_a, b, part_b in pairs:
-            if a != b:
-                ties.setdefault(a, []).append((part_a, b))
-                ties.setdefault(b, []).append((part_b, a))
-
-    in_the_tree = set(ties)
+    whoever only told it to nobody. The tree draws nothing for a brother, who is
+    tied to the others and to the child the record is about, nor for a grandparent
+    or a stepmother, nor where nobody's part is written: `across` picks who those
+    are tied to."""
     parts = [(p, role_meaning(r) if r else None) for p, r in people]
     parts = [(p, part) for p, part in parts if part not in NON_PARTY_ROLES]
+    pairs = [(a, 'sibling', b, 'sibling') for a, part in parts if part == 'sibling'
+             for b, theirs in parts if theirs in ('sibling', 'child')]
+    for kind, parties in relationship_claim_parties(people, subtype):
+        if kind == 'parentage':
+            pairs += [(child, 'child', parent, 'parent') for child in parties[0] for parent in parties[1]]
+        elif kind == 'power':
+            pairs += parties
+        else:
+            pairs += [(a, kind, b, kind) for n, a in enumerate(parties) for b in parties[n + 1:]]
+    ties: dict[str, list[tuple[str | None, str]]] = {}
+    for a, part_a, b, part_b in pairs:
+        if a != b:
+            ties.setdefault(a, []).append((part_a, b))
+            ties.setdefault(b, []).append((part_b, a))
+
+    tied = set(ties)
     for person, part in parts:
-        if person in in_the_tree and (part is None or part in _TREE_PARTS):
+        if person in tied and (part is None or part in _TIED_PARTS):
             continue
         others = [(p, theirs) for p, theirs in parts if p != person]
         across = next(filter(None, (
-            [p for p, theirs in others if part == theirs == 'sibling'],
             [p for p, theirs in others if theirs in ('child', 'grandchild') and part not in ('child', 'grandchild', 'spouse')],
             [p for p, theirs in others if part != theirs == 'subject'],
             [p for p, theirs in others if part != theirs],
