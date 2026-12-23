@@ -279,6 +279,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    size_and_time             - is a file still the one it was a moment ago?
 #    exiftool_tmp_of / half_written - a photo whose last change was cut off half way is
 #                                 left alone, and so is the whole picture beside it
+#    photo_of_exiftool_tmp / leftover_words - which photo such a file is left from,
+#                                 and what he does with it: it is no page of anything
 #    format_exiftool_webp_error - what to do about an exiftool too old for WebP
 #    exiftool_write_failure    - exit code AND report read (exit 0 can still fail)
 #    _file_for_exiftool / _argfile_line - what exiftool is told, in a UTF-8 file, word for word
@@ -8687,6 +8689,14 @@ def exiftool_tmp_of(path: Path) -> Path:
     return path.with_name(path.name + EXIFTOOL_TMP_SUFFIX)
 
 
+def photo_of_exiftool_tmp(path: Path) -> Path | None:
+    """The photo or document exiftool was changing when it left this file; None
+    for any other file. Such a file carries the photo's id in its name and in
+    its keywords, but it is no page of anything."""
+    name = path.name.removesuffix(EXIFTOOL_TMP_SUFFIX)
+    return path.with_name(name) if name != path.name else None
+
+
 def _settle_words(path: Path, then: str = ' and run this again') -> str:
     """How he finds out which of the two is the whole picture, and what then.
 
@@ -8702,7 +8712,7 @@ def _settle_words(path: Path, then: str = ' and run this again') -> str:
             f'{tmp.name} to another folder{then}.')
 
 
-def half_written(path: Path, *, tidy: bool = False) -> str | None:
+def half_written(path: Path, *, tidy: bool = False, then: str = ' and run this again') -> str | None:
     """Why this photo or document must be left alone: an earlier change to it
     was cut off half way (see `EXIFTOOL_TMP_SUFFIX`). None when nothing says so.
 
@@ -8719,7 +8729,16 @@ def half_written(path: Path, *, tidy: bool = False) -> str | None:
                 tmp.unlink()
         return None
     return (f'{path} was left alone, because an earlier change to it was cut off half way and it '
-            f'may be damaged. ' + _settle_words(path))
+            f'may be damaged. ' + _settle_words(path, then))
+
+
+def leftover_words(photo: Path, then: str = ' and run this again') -> str:
+    """What the file is that exiftool left beside this photo or document, and
+    what he does with it, `then` last."""
+    left = exiftool_tmp_of(photo).name
+    return half_written(photo, then=then) or (
+        f'{left} is left over from a change to {photo.name} that was finished, and the two are the same. '
+        f'Delete {left}{then}.')
 
 
 def _after_failed_write(path: Path, failure: str, before: tuple[int, int] | None) -> str:

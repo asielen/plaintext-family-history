@@ -222,6 +222,24 @@ class NothingOfItIsFiled(BatchBase):
         (self.archive / name).unlink()
         self.left_alone(name, name + '_exiftool_tmp')
 
+    def test_what_a_finished_change_left_is_no_page_of_anything(self) -> None:
+        # The two are the same, so one is to go. Neither message may send him to the other file.
+        self.filed_letter()
+        self.file('inbox/deed/notes.md', b'---\ntitle: Farm deed\nsource_type: land-record\n---\nMine.\n')
+        for name in ('documents/letter/deed.jpg', 'inbox/deed/one.jpg'):
+            self.file(name, b'whole'), self.file(name + '_exiftool_tmp', b'whole')
+        before = self.tree()
+        for argv, then in ((['documents/letter/deed.jpg_exiftool_tmp'], 'file deed.jpg'),
+                           (['documents/letter/*deed*'], 'file deed.jpg'),
+                           ([SID, '--more', 'documents/letter/deed.jpg_exiftool_tmp', 'page-2'], 'run this again'),
+                           (['inbox/deed'], 'run this again')):
+            with self.subTest(argv):
+                rc, out, err = self.run_cli(*argv)
+                self.assertNotEqual(rc, EXIT_CLEAN, out)
+                self.assertRegex(out + err, rf'the two are the same\. Delete \w+\.jpg_exiftool_tmp and {then}\.')
+                self.assertNotIn('fha process "', out + err)
+                self.assertEqual(self.tree(), before)
+
     def test_a_pattern_files_the_others(self) -> None:
         name = self.half('photos/Trip/farm.jpg')
         self.file('photos/Trip/barn.jpg', b'barn')

@@ -66,6 +66,10 @@ class LostBase(BatchBase):
     def entries(self, sid: str = LOST) -> list[dict]:
         return self.record(sid)['meta']['files']
 
+    def reconciled(self) -> str:
+        """What `fha reconcile` says."""
+        return ' '.join(m.text for m in reconcile.run_reconcile(self.archive, load_fha_yaml(self.archive)).messages)
+
 
 class LintNamesIt(LostBase):
     def test_a_letter_by_its_file_name(self) -> None:
@@ -161,12 +165,9 @@ class LintLeavesTheseAlone(LostBase):
 
 
 class ReconcileNamesIt(LostBase):
-    def said(self) -> str:
-        return ' '.join(m.text for m in reconcile.run_reconcile(self.archive, load_fha_yaml(self.archive)).messages)
-
     def test_a_letter_whose_source_is_not_there(self) -> None:
         self.file(DEED)
-        said = self.said()
+        said = self.reconciled()
         self.assertNotIn('that record does not list it', said)
         self.assertIn('no source has that id', said)
         self.assertEqual(self.commands(said), [[DEED, '--type', 'land-record']])
@@ -174,7 +175,49 @@ class ReconcileNamesIt(LostBase):
     def test_a_letter_whose_source_does_not_list_it(self) -> None:
         self.filed_letter()
         self.file(f'documents/letter/lodge-letter-back_{SID}.txt')
-        self.assertIn('that record does not list it', self.said())
+        self.assertIn('that record does not list it', self.reconciled())
+
+
+class WhatExiftoolLeftIsNoPage(LostBase):
+    """Stopped while it writes into a letter, exiftool leaves a second file beside
+    it. That has the id in its name too, but it is no page of anything."""
+
+    def naming(self, path: Path, **kw) -> list:
+        found = lint._run_lint_core(self.archive, load_fha_yaml(self.archive), **kw)[0]
+        return [f for f in found if path == Path(f.path or '') or path.name in f.message]
+
+    def test_lint_says_what_it_is_and_reconcile_leaves_it_out(self) -> None:
+        self.filed_letter()
+        for name in (DEED, f'documents/letter/lodge-letter_{SID}.txt', 'documents/letter/scan 12.pdf'):
+            for left, needed in ((b'whole', 'the two are the same. Delete'), (b'who', 'do not delete it')):
+                with self.subTest((name, left)):
+                    self.file(name, b'whole')
+                    beside = self.file(name + '_exiftool_tmp', left)
+                    [found] = self.naming(beside)
+                    self.assertEqual((found.code, Path(found.path)), ('W219', beside))
+                    self.assertIn(needed, found.message)
+                    self.assertNotIn('_exiftool_tmp', self.reconciled())
+                    beside.unlink()
+
+    def test_one_beside_a_photo_when_lint_reads_the_photos(self) -> None:
+        self.source('')
+        photo, beside = self.file(FARM), self.file(FARM + '_exiftool_tmp')
+        read = []
+
+        def rows(paths):
+            read.extend(paths)
+            return [{'SourceFile': str(p), 'Keywords': [f'SOURCE: {SID}']} for p in paths]
+        with unittest.mock.patch.object(lint, '_run_exiftool_keyword_rows', rows):
+            self.assertEqual([f.code for f in self.naming(beside, with_exif=True)], ['W219'])
+        self.assertEqual(read, [photo])
+
+    def test_a_record_is_not_tied_to_it(self) -> None:
+        self.filed_letter()
+        [entry] = self.entries(SID)
+        letter = self.archive / entry['file']
+        letter.rename(letter.with_name(letter.name + '_exiftool_tmp'))
+        self.assertIn('is gone', self.reconciled())
+        self.assertEqual(self.entries(SID), [entry])
 
 
 class ThePrintedCommandsWork(LostBase):

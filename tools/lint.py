@@ -203,6 +203,7 @@ from _lib import (
     read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
     unfinished_set_aside_text, unfinished_set_asides,  # E022: a set-aside cut off part way
     lost_source_words, source_id_held,  # W218: a file with the id of a source that is not there
+    leftover_words, photo_of_exiftool_tmp,  # W219: what exiftool left beside a photo or document
     is_generated_text,
     SET_ASIDE_DIR,
     DOCUMENTS_SET_ASIDE_DIR,
@@ -514,6 +515,8 @@ configure_utf8_stdout()
 #                                   the owner set aside (SPEC §9), never E004/E005
 #    _check_files_of_no_source   - W218: a photo or document that carries the id of a
 #                                   source that is not there (a filing cut short, a lost record)
+#    _left_by_exiftool           - W219: the second file beside a photo or document whose
+#                                   last change was cut off, which is no page of anything
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
 #    _check_question_priority    - W190: a question's priority: that is not
@@ -8560,6 +8563,13 @@ def _check_undecodable_files(registry: Registry, findings: list[Finding]) -> Non
             'Encoding menu), then run `fha lint` again.'))
 
 
+def _left_by_exiftool(path: Path) -> Finding | None:
+    """W219: what exiftool left beside a photo or document when it was stopped;
+    None for any other file. It carries the same id, and is no page of anything."""
+    photo = photo_of_exiftool_tmp(path)
+    return photo and Finding('W', 'W219', path, leftover_words(photo, ''))
+
+
 def _check_reverse_inventory(
     registry: Registry,
     findings: list[Finding],
@@ -8573,6 +8583,9 @@ def _check_reverse_inventory(
         # A set-aside source's files sit in `_set-aside/` (SPEC §12.1): not
         # the archive's documents, never an inventory finding.
         for file_path in sorted(p for p in walk_documents(documents_root) if p.is_file()):
+            if left := _left_by_exiftool(file_path):
+                findings.append(left)
+                continue
             parsed = parse_filename(file_path)
             if not parsed or parsed.get('id_type') != 'S':
                 continue
@@ -8674,6 +8687,10 @@ def _check_embedded_source_keywords(registry: Registry, findings: list[Finding])
         root = _mapped_root(alias, registry)
         if root.exists():
             for file_path in _files_to_keyword_scan(alias, root, registry):
+                if left := _left_by_exiftool(file_path):
+                    if alias == 'photos':       # `_check_reverse_inventory` named those of the documents
+                        findings.append(left)
+                    continue
                 resolved = file_path.resolve()
                 scan_paths.add(resolved)
                 alias_path = _path_to_alias(file_path, alias, registry)

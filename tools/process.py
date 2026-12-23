@@ -284,14 +284,15 @@ from _lib import (
     BackupRefused,
     EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES,
     ExiftoolUnavailableError,
-    EXIFTOOL_TMP_SUFFIX,
     exiftool_apart,
     filing_note_path,
     filings_cut_short,
     find_archive_root,
     half_filed,
     half_written,
+    leftover_words,
     lost_source_words,
+    photo_of_exiftool_tmp,
     run_info,
     source_id_held,
     FhaConfigError,
@@ -1189,18 +1190,13 @@ def _document_source_keyword(path: Path) -> str | None:
         return None
 
 
-def _photo_of_exiftool_tmp(path: Path) -> Path | None:
-    """The photo exiftool was changing when it left this file; None for any other file."""
-    name = path.name.removesuffix(EXIFTOOL_TMP_SUFFIX)
-    return path.with_name(name) if name != path.name else None
-
-
 def _refuse_half_written(*paths: Path) -> None:
     """Refuse, before anything moves, a photo or document an earlier change left
     half written (`_lib.half_written`). The file beside it may be the only whole
-    one, and a move would part the two."""
+    one, and a move would part the two. That file itself is no page of anything."""
     for path in paths:
-        if why := half_written(_photo_of_exiftool_tmp(path) or path):
+        photo = photo_of_exiftool_tmp(path)
+        if why := leftover_words(photo) if photo else half_written(path):
             raise ProcessError(why)
 
 
@@ -7678,7 +7674,7 @@ def _pattern_matches(raw: str, archive_root: Path, fha_config: dict) -> list[Pat
         found = [Path(hit) for hit in glob.glob(str(place).replace('[', '[[]'))]
         found = [p for p in found if not p.name.startswith('.') and p.name.lower() not in _NOT_HIS_FILES
                  and p.suffix.lower() not in _NOT_HIS_KINDS and not is_template_file(p) and not _is_under(p, kept)
-                 and _photo_of_exiftool_tmp(p) not in found]
+                 and photo_of_exiftool_tmp(p) not in found]
         if found:
             return sorted(found, key=lambda p: str(p).lower())
     return []
@@ -7885,6 +7881,8 @@ def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, ar
     if item.others:
         why += f'. It has notes of its own, in {item.others[0].name}, so read those before you delete it'
     for copy in item.copies.values():
+        if (photo := photo_of_exiftool_tmp(copy)) is not None:
+            return leftover_words(photo, f' and file {photo.name}')
         if item.kind == 'folder' or copy in going:
             continue
         with contextlib.suppress(ProcessError, RuntimeError):       # exiftool cannot read it: not known
@@ -8910,10 +8908,8 @@ def _run_process(args: argparse.Namespace) -> int:
     if file_path is None:
         print(f'ERROR: {path_error}', file=sys.stderr)
         return EXIT_ERRORS
-    if (photo := _photo_of_exiftool_tmp(file_path)) is not None:
-        print('ERROR: ' + (half_written(photo) or (
-            f'{file_path.name} is left over from a change to {photo.name} that was finished, and the two '
-            f'are the same. File {photo.name} instead.')), file=sys.stderr)
+    if (photo := photo_of_exiftool_tmp(file_path)) is not None:
+        print(f'ERROR: {leftover_words(photo, f" and file {photo.name}")}', file=sys.stderr)
         return EXIT_ERRORS
     if item is None and not getattr(args, 'more', None) and (
             why := _filed_apart(args, archive_root, fha_config, file_path)):

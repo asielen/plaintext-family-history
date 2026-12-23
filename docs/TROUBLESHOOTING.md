@@ -99,7 +99,7 @@ Moving files around within the documents or photos folder is a different thing: 
 
 **What happened.** The computer went off, or a window was closed, while fha was writing a keyword or a caption into the photo. The new photo is written to a second file first (`farm.jpg_exiftool_tmp`) and then copied over the old one. Cut off during that copy, the photo itself is damaged and the second file is the only whole one. So fha changes neither, and says so when you next use that photo.
 
-**Fix.** Don't delete the file that ends in `_exiftool_tmp` before you have looked at both:
+**Fix.** If fha says that the two are the same, the copy was finished: delete the file that ends in `_exiftool_tmp`. Otherwise don't delete it before you have looked at both:
 
 1. Copy it to another folder, your desktop for instance, and rename that copy to the photo's own name, `farm.jpg`.
 2. Look at the copy and the photo side by side. Both may open, so look at the lower part of the picture (in a PDF, the last pages). Grey, smeared or missing means that one is damaged.
