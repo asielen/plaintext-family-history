@@ -332,7 +332,7 @@
     {%- elif r.tag %}<img class="rrow-tag" src="{{ r.tag }}" alt="" width="34" height="44" loading="lazy">{% endif -%}
   </span>
   {%- endif %}
-  <span class="rrow-date">{% if r.num %}<span class="rrow-num">{{ r.num }}</span>{% endif %}<b>{{ r.date }}</b>{% if r.age %}<small>{{ r.age }}</small>{% endif %}</span>
+  <span class="rrow-date">{% if r.num %}<span class="rrow-num">{{ r.num }}</span>{% endif %}<b>{{ r.date }}</b>{% if r.age %} <small>{{ r.age }}</small>{% endif %}</span>
   <span class="rrow-main">{% if r.href %}<a href="{{ r.href }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}
     {%- set line = [r.kind, r.held, r.people] | select | join(' · ') %}{% if line %}<small class="rrow-line">{{ line }}</small>{% endif %}
     {%- if r.note %}<small class="rrow-note">{{ r.note }}</small>{% endif %}
