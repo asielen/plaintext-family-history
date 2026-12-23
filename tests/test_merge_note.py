@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import itertools
 import re
 import shutil
 import sqlite3
@@ -288,9 +289,11 @@ created: 2026-01-02
 }
 
 
-def build(root: Path, *, obsidian: bool = False, crlf: bool = False) -> Path:
+def build(root: Path, *, obsidian: bool = False, crlf: bool = False,
+          margin: bool = False) -> Path:
     """The fixture archive. `<<p-…|Name>>` and `<<c-…>>` are links, written in
-    the archive's own form."""
+    the archive's own form. With `margin`, the dashes of the header's lists
+    stand at the margin."""
     def link(m: re.Match) -> str:
         rid, name = m.groups()
         if name is None:
@@ -302,6 +305,9 @@ def build(root: Path, *, obsidian: bool = False, crlf: bool = False) -> Path:
         'archive: merge-note-test\n' + ('links: obsidian\n' if obsidian else ''), encoding='utf-8')
     for rel, text in FILES.items():
         text = re.sub(r'<<([^|<>]+)(?:\|([^<>]+))?>>', link, text)
+        if margin:
+            _, head, body = text.split('---\n', 2)
+            text = '---\n'.join(('', re.sub(r'(?m)^  (?=- |  \S|#)', '', head), body))
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((text.replace('\n', '\r\n') if crlf else text).encode('utf-8'))
@@ -421,14 +427,14 @@ class NoteRebuildsTheArchive(_TempArchive):
     """The state before the merge comes back from the note alone."""
 
     def test_every_form_in_both_link_modes_and_line_endings(self) -> None:
-        for obsidian in (False, True):
-            for crlf in (False, True):
-                with self.subTest(obsidian=obsidian, crlf=crlf):
-                    root = build(self.tmp / f'{obsidian}-{crlf}', obsidian=obsidian, crlf=crlf)
-                    before = tree(root)
-                    result = merge(root)
-                    self.assertEqual(result['status'], 'ok', [m.text for m in result.messages])
-                    self.assert_note_rebuilds(root, before, THOS)
+        for obsidian, crlf, margin in itertools.product((False, True), repeat=3):
+            with self.subTest(obsidian=obsidian, crlf=crlf, margin=margin):
+                root = build(self.tmp / f'{obsidian}-{crlf}-{margin}', obsidian=obsidian,
+                             crlf=crlf, margin=margin)
+                before = tree(root)
+                result = merge(root)
+                self.assertEqual(result['status'], 'ok', [m.text for m in result.messages])
+                self.assert_note_rebuilds(root, before, THOS)
 
     def test_example_archive_people_in_both_link_modes(self) -> None:
         # Real records: a wife's record merged into her husband's (absurd, and
