@@ -140,6 +140,8 @@ Moving files around within the documents or photos folder is a different thing: 
 
 **Fix.** Tell the assistant: *"That census page is another man's, take it out,"* or run `fha set-aside S-… --alone --reason "another man's page"`. It writes nothing yet. It shows which facts and family ties no other record gives as fully, with what the nearest other record says instead, so you see what each page would lose, then every place that mentions the record and what happens there: a citation comes out of its sentence, which you see as it will read, with how many records are still behind it; any other link becomes plain words; and an entry in a list comes off. A question you marked answered from it is named too, for you to open again if the answer went with it. If his portrait is a photo from that record, it comes off his page, unless another record has the same photo. The photo itself is never changed, so one that carries his code still counts as a photo of him, and the plan gives you the command that takes the code off. Add `--apply` to do it. The record and its files move to a dated folder, everyone it names stays, and `fha set-aside --undo` with that folder's name puts everything back.
 
+If another record in the archive has the same photo or document, the plan names that record first, with the command that joins the two. When they are two records of one thing, that is the better way: every link and caption stays.
+
 If only one fact on the record is wrong, leave the record in and reject that fact instead: [I accepted a claim by mistake](#i-accepted-a-claim-by-mistake).
 
 ---

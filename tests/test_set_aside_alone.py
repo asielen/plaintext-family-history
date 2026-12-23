@@ -41,7 +41,8 @@ import _lib  # noqa: E402
 import lint  # noqa: E402
 import photoindex  # noqa: E402
 import set_aside  # noqa: E402
-from _lib import EXIT_CLEAN, EXIT_FAILURE, load_fha_yaml  # noqa: E402
+import source  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, load_fha_yaml  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location(
     'set_aside_undo_fixture', ROOT / 'tests' / 'test_set_aside_undo.py')
@@ -169,6 +170,17 @@ class _Base(unittest.TestCase):
         code, out, err = result
         self.assertEqual(code, EXIT_CLEAN, err)
         return out
+
+    def lists(self, rel: str, *files: str) -> None:
+        """The record at `rel` lists these files too."""
+        entries = ''.join(f'  - file: {file}\n' for file in files)
+        text = self.a.read(rel)
+        self.a.write(rel, text.replace('\nfiles:\n', f'\nfiles:\n{entries}', 1) if '\nfiles:\n' in text
+                     else text.replace('\n---\n', f'\nfiles:\n{entries}---\n', 1))
+        self.a.reindex()
+
+    def notes(self, *argv: str) -> str:
+        return self.ok(self.a.cli(NOTES_SRC, '--alone', '--reason', REASON, *argv))
 
 
 class RoundTripTests(_Base):
@@ -1378,17 +1390,6 @@ class PortraitTests(_Base):
         self.a.write(rel, self.a.person_text(pid, f'profile_photo: {value}\n', 'She kept bees.\n'))
         self.a.reindex()
 
-    def lists(self, rel: str, *files: str) -> None:
-        """The record at `rel` lists these files too."""
-        entries = ''.join(f'  - file: {file}\n' for file in files)
-        text = self.a.read(rel)
-        self.a.write(rel, text.replace('\nfiles:\n', f'\nfiles:\n{entries}', 1) if '\nfiles:\n' in text
-                     else text.replace('\n---\n', f'\nfiles:\n{entries}---\n', 1))
-        self.a.reindex()
-
-    def notes(self, *argv: str) -> str:
-        return self.ok(self.a.cli(NOTES_SRC, '--alone', '--reason', REASON, *argv))
-
     def off(self, *with_it: str) -> list[tuple[str, str]]:
         plan = self.a.plan([NOTES_SRC, *with_it], alone=True)
         return [(e['path'], e['photo']) for e in plan.data['field_edits'] if e['field'] == 'profile_photo']
@@ -1604,6 +1605,93 @@ class PortraitTests(_Base):
         self.assertIn(f'    {CALVIN_FILE} line 7: profile_photo: Pryor family notes ({NOTES_SRC}) becomes '
                       f'{self.PHOTO}, which 1880 census, Hartley household ({HARTLEY_SRC}) lists too\n',
                       self.ok(self.a.cli('--group-of', EDWIN, '--reason', REASON)))
+
+
+class SameFileTests(_Base):
+    """A record that stays lists the photo the Pryor notes hold, or their
+    scan. If he has two records of one thing he wants them joined: once the
+    notes are set aside, every link and caption that names them is gone."""
+
+    PHOTO, PDF = apply_fixture.PHOTO, apply_fixture.NOTES_PDF
+    PICNIC_PHOTO = PortraitTests.PICNIC_PHOTO
+    WEDDING = f'Pryor marriage, 1891 ({MARRIAGE_SRC})'
+    HOUSEHOLD = f'1880 census, Hartley household ({HARTLEY_SRC})'
+
+    def same(self, out: str) -> list[str]:
+        """What a plan says of the records that list the same files."""
+        return [line for line in out.splitlines() if ' lists the same ' in line]
+
+    def joins(self, stays: str, goes: str = NOTES_SRC) -> str:
+        return (f' If the two are records of one thing, `{_lib.fha_launcher()} source merge {stays} {goes}` '
+                'joins them and keeps every link and caption.')
+
+    def merge(self, *argv: str) -> tuple[int, str, str]:
+        """`fha source merge`, with the photo's keywords as they would be."""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(source, '_merge_read_keywords', lambda path: [f'SOURCE: {NOTES_SRC}']), \
+                mock.patch.object(source, '_merge_write_keywords', lambda path, **change: None), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = source._standalone_main(['merge', *argv, '--root', str(self.a.root)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_plan_says_so_and_names_the_command_that_joins_them(self) -> None:
+        self.assertEqual(self.same(self.notes()), [])
+        self.a.write(self.PICNIC_PHOTO, 'jpg')
+        self.lists(NOTES, self.PICNIC_PHOTO)
+        marriage = self.a.read(MARRIAGE)
+        back = self.PHOTO.replace('.jpg', '-back.jpg')
+        for files, what in (((self.PHOTO,), 'photo'), ((back, self.PHOTO), 'photo'), ((self.PDF,), 'document'),
+                            ((self.PHOTO, self.PICNIC_PHOTO), '2 photos'), ((self.PDF, self.PHOTO), '2 files')):
+            with self.subTest(files=files):
+                self.a.write(MARRIAGE, marriage)
+                self.lists(MARRIAGE, *files)
+                self.assertEqual(self.same(self.notes()),
+                                 [f'  {self.WEDDING} lists the same {what}.{self.joins(MARRIAGE_SRC)}'])
+
+    def test_the_command_runs_as_printed_and_keeps_the_record_that_stays(self) -> None:
+        self.lists(MARRIAGE, self.PHOTO, self.PDF)
+        command = re.search('`[^`]*fha source merge ([^`]*)`', self.notes()).group(1)
+        self.ok(self.merge(*shlex.split(command)))
+        self.assertFalse((self.a.root / NOTES).exists())
+        self.assertIn(NOTES_SRC, _lib.read_record(self.a.root / MARRIAGE)['meta']['aliases'])
+
+    def test_two_records_of_different_people_are_not_offered_to_be_joined(self) -> None:
+        # The 1880 census names neither Pryor, so the merge refuses the two.
+        self.lists(HARTLEY, self.PHOTO)
+        census = self.a.read(HARTLEY)
+        self.assertEqual(self.same(self.notes()), [f'  {self.HOUSEHOLD} lists the same photo.'])
+        code, _out, err = self.merge(HARTLEY_SRC, NOTES_SRC)
+        self.assertEqual(code, EXIT_ERRORS)
+        self.assertIn('these look like two different records', err)
+        # Nothing accepted yet, or the census names Nora by the code of a
+        # record since merged into hers: the merge takes them.
+        old = 'p-0a1b2c3d4e'
+        self.a.write(f'people/stubs/MERGED-INTO-{NORA}__pryor__honora_{old}.md', (
+            f'---\nid: {old}\nname: Honora Pryor\nsex: F\nliving: false\ntier: stub\nstatus: merged\n'
+            f'merged_into: {NORA}\n---\n\n# Honora Pryor\n'))
+        for text in (census.replace('status: accepted', 'status: suggested'), census.replace(MARGARET, old)):
+            self.a.write(HARTLEY, text)
+            self.a.reindex()
+            self.assertEqual(self.same(self.notes()),
+                             [f'  {self.HOUSEHOLD} lists the same photo.{self.joins(HARTLEY_SRC)}'])
+            self.ok(self.merge(HARTLEY_SRC, NOTES_SRC, '--dry-run'))
+
+    def test_of_several_records_that_go_it_says_which(self) -> None:
+        def plan(*ids: str) -> list[str]:
+            return self.same(self.ok(self.a.cli(*ids, '--alone', '--reason', REASON)))
+        self.lists(MARRIAGE, self.PHOTO, apply_fixture.CENSUS_JPG)
+        self.assertEqual(plan(NOTES_SRC, CENSUS_SRC), [
+            f'  {self.WEDDING} lists the same document as 1900 census, Fairview ({CENSUS_SRC}).'
+            + self.joins(MARRIAGE_SRC, CENSUS_SRC),
+            f'  {self.WEDDING} lists the same photo as Pryor family notes ({NOTES_SRC}).'
+            + self.joins(MARRIAGE_SRC)])
+        self.assertEqual(plan(NOTES_SRC, CENSUS_SRC, MARRIAGE_SRC), [])     # none of the three stays
+
+    def test_once_it_is_carried_out_there_is_nothing_to_join(self) -> None:
+        self.lists(MARRIAGE, self.PHOTO)
+        self.assertEqual(json.loads(self.notes('--json'))['data']['listed_too'], [
+            {'source': MARRIAGE_SRC, 'going': NOTES_SRC, 'files': [self.PHOTO], 'merge': True}])
+        self.assertEqual(self.same(self.notes('--apply')), [])
 
 
 class PeopleSetAsideTests(_Base):

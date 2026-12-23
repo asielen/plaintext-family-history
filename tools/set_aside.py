@@ -28,6 +28,8 @@ and everyone it names stays. The plan then says what that costs before
 anything moves: the facts and ties no other record gives as fully, under the
 name of the person whose page loses them, with what the nearest other record
 says, and every place that mentions the record, with what happens to each.
+When a record that stays lists the same photo or document, it names that
+record and the `fha source merge` command that joins the two instead.
 
 Refused before anything, with the reason named: a person joined to
 `root_person`'s family by an accepted relationship (the chain printed in
@@ -55,7 +57,8 @@ CODE MAP
     _refusals_*              - each refusal, before the plan
     _plan_*                  - each part of the plan
     _Photos                  - the photos of the records that go: which a page
-                               names by its file, and who each still shows as
+                               names by its file, who each still shows as, and
+                               which records that stay list the same files
     _what_leaves_pages       - --alone: each fact and tie with what the other
                                records say of it, and who is named nowhere else
     _left_out / _tie_left_out - what another record does not give of a fact or
@@ -1020,14 +1023,14 @@ class _Photos:
     opened."""
 
     def __init__(self, arch: _Archive, config: dict, sources: list[str]) -> None:
-        self.arch, self.config, self.conn = arch, config, None
+        self.arch, self.config, self.conn, self.sources = arch, config, None, sources
         # Each path, case folded -> (the path as written, its record).
         self.of: dict[str, tuple[str, str]] = {}
         for sid in sources:
             for path in _source_files(arch, sid):
                 self.of.setdefault(path.casefold(), (path, sid))
         self.listed = [path for path, _sid in self.of.values()]
-        # The records that stay and list a photo, by the photo.
+        # The records that stay and list a photo or a document, by the file.
         self.staying: dict[str, list[str]] = {}
         for sid in sorted(arch.sources.keys() - set(sources)) if sources else ():
             for path in _source_files(arch, sid):
@@ -1066,6 +1069,29 @@ class _Photos:
     def kept_by(self, path: str) -> list[str]:
         """The records that stay and list this photo, or a version of it."""
         return self.staying.get(same_photo_key(path), [])
+
+    def listed_too(self) -> list[dict]:
+        """Each record that stays and lists a photo or a document of one that
+        goes, with the files both list. If the two are records of one thing he
+        wants them joined: once one is set aside, every link and caption that
+        names it is off the pages. `merge` is False for two that `fha source
+        merge` refuses, because their accepted claims name nobody in common
+        (read as it reads them, by code only)."""
+        def named(sid: str) -> set[str]:
+            return {self.arch.survivor(pid) for claim in self.arch.sources[sid]['claims']
+                    if str(claim.get('status') or '').strip().lower() == 'accepted'
+                    for pid in claim_people(claim, None)}
+        both: dict[tuple[str, str], dict[str, str]] = collections.defaultdict(dict)
+        for sid in self.sources:
+            for path in _source_files(self.arch, sid):
+                for stays in self.kept_by(path):
+                    both[stays, sid].setdefault(same_photo_key(path), path)
+        out = []
+        for (stays, sid), files in both.items():
+            kept, gone = named(stays), named(sid)
+            out.append({'source': stays, 'going': sid, 'files': list(files.values()),
+                        'merge': not (kept and gone) or bool(kept & gone)})
+        return out
 
     def meant(self, ref: object) -> tuple[str, str] | None:
         """(the photo, its record) when `ref`, a picture named by its file (a
@@ -2316,7 +2342,8 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         if files.meant(hero):       # the picture at the top of the site
             pictures['fha.yaml'] = {hero.strip()}
         if alone:
-            pages |= {'photos_shown': files.shown_as(by_face_name), 'photos_not_read': files.not_read()}
+            pages |= {'photos_shown': files.shown_as(by_face_name), 'photos_not_read': files.not_read(),
+                      'listed_too': files.listed_too()}
     documents, documents_staying, photos = _plan_files(arch, going_sources, folder)
     bare_events = _events_left_bare(arch, event_edits)
 
@@ -2361,6 +2388,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             | {e[k] for e in relationship_edits for k in ('person', 'to', 'source') if e[k]}
             | {e['id'] for e in list_edits + field_edits}
             | {e['kept_by'] for e in field_edits if e['kept_by']}
+            | {both['source'] for both in pages.get('listed_too', ())}
             | set(bare_events) | set(pages.get('people_staying', ()))
             | {f['person'] for part in ('facts', 'photos_shown') for f in pages.get(part, ())}
             | {t[k] for part in ('ties', 'relatives') for t in pages.get(part, ())
@@ -5010,6 +5038,15 @@ def _alone_lines(data: dict, label) -> list[str]:
         n = s['claims']
         held = f'the {n} claims in it' if n > 1 else 'the claim in it' if n else 'no claims in it'
         out.append(f"  {label(s['id'])}, with {held}")
+    for both in data['listed_too'] if not applied else ():
+        n, photos = len(both['files']), [f.startswith('photos/') for f in both['files']]
+        kind = 'photo' if all(photos) else 'file' if any(photos) else 'document'
+        merge = f"source merge {fmt_id_display(both['source'])} {fmt_id_display(both['going'])}"
+        out.append(f"  {label(both['source'])} lists the same "
+                   + (kind if n == 1 else f'{n} {kind}s')
+                   + ('.' if one else f" as {label(both['going'])}.")
+                   + (f' If the two are records of one thing, `{fha_launcher()} {merge}` joins '
+                      'them and keeps every link and caption.' if both['merge'] else ''))
 
     def said(claim: dict, beside: dict | None = None, words: bool = True) -> str:
         """A record's date, place and words, and which of them it leaves out
@@ -5394,7 +5431,8 @@ everyone it names. Its plan says first what that costs: the facts and ties
 no other record gives as fully, under the name of the person whose page
 loses them, with what the nearest other record says, and every life story,
 relationship, event, place page, proof, record and note that mentions it,
-with what becomes of each mention.
+with what becomes of each mention. When a record that stays lists the same
+photo or document, it gives the command that joins the two instead.
 
 --apply makes the plan again and carries it out: the records move to
 set-aside/{date}_{name}/, their document files to documents/_set-aside/,
