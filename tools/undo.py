@@ -39,7 +39,9 @@ other, and the file beside it may be the only whole copy of the new one. So an
 undo leaves both alone, and says how to settle it, unless the photo was not
 touched yet or the two are the same (`_Kept.torn_photos`). With no such file
 there, exiftool does the same thing again to a copy: that tells its work from
-what somebody has done to the photo since.
+what somebody has done to the photo since. When exiftool alone failed there
+and the command went on, the log holds the whole photo from before, and what
+is in the file beside it, so he can settle it in the same ways.
 
 WHOSE FILE IT IS. A file that is not as the command left it is left alone, and
 what is in it decides that, not its date. A command that was killed has noted
@@ -1282,16 +1284,19 @@ class _Recorder(_Change):
             self._give_up('there is too little room on the drive to keep the earlier files')
         return not self.stub
 
-    def _put_in_log(self, owner: _Item, data, size: int) -> None:
-        """Keep a file whole."""
+    def _put_in_log(self, owner: _Item, data, size: int, on: _Item | None = None) -> None:
+        """Keep a file whole (`on` is the one that was made from it)."""
         sha = hashlib.sha256()
+        keep = {'keep': owner.n}
+        if on is not None:
+            keep['on'], on.edits = on.n, owner.n
         if size > _COMPARE_BYTES:             # a piece at a time, as it is, and then the fingerprint
             def passing():
                 for piece in data:
                     sha.update(piece)
                     yield piece
             kept = {'len': size, 'size': size, 'z': 0, 'sha': None}
-            kept['at'] = self._note({'keep': owner.n, **kept}, passing())
+            kept['at'] = self._note({**keep, **kept}, passing())
             kept['sha'] = sha.hexdigest()
             self._note({'kept': owner.n, 'sha': kept['sha']})
         else:
@@ -1300,7 +1305,7 @@ class _Recorder(_Change):
             packed = zlib.compress(whole, 1) if _squeezes(whole) else whole
             kept = {'len': len(packed), 'size': len(whole), 'z': int(packed is not whole),
                     'sha': sha.hexdigest()}
-            kept['at'] = self._note({'keep': owner.n, **kept}, (packed,))
+            kept['at'] = self._note({**keep, **kept}, (packed,))
         owner.kept = kept
 
     def _put_aside(self, owner: _Item, data) -> None:
@@ -1338,21 +1343,24 @@ class _Recorder(_Change):
                 os.unlink(path)
                 self._asides.discard(path)
 
-    def _sum_up(self, item: _Item, owner: _Item) -> None:
+    def _sum_up(self, item: _Item, owner: _Item, beside: list[_Item]) -> None:
         """exiftool is done with a photo: keep what it changed, and let go of
-        the whole one."""
+        the whole one. If it failed, and has left its own file `beside` that,
+        he will put another version in the place of the photo (`_refuse_torn`),
+        so what sets this one apart is not enough then."""
         path = self.aside(owner)
         if item.holds:                        # it changed nothing
             owner.kept = None
             self._note({'unkept': owner.n})
         else:
-            found = _differences(path, item.path)
+            found = None if beside else _differences(path, item.path)
             size = owner.kept['size']
             if found:
                 self._put_pieces(owner, item, *found)
             elif self._fits(size):
-                self._put_in_log(owner, _read(path, size), size)
-            self._fingerprint(item)
+                self._put_in_log(owner, _read(path, size), size, item if beside else None)
+            for i in (*beside, item):
+                self._fingerprint(i)
         self._drop_spare(path, item)
 
     def _put_version(self, owner: _Item, item: _Item, data, size: int) -> bool:
@@ -1466,9 +1474,11 @@ class _Recorder(_Change):
             del self.waiting[thread]
             owner = self.items[(holds or edits) - 1] if holds or edits else None
             if step.kind == 'outside':
+                beside = [a for a, _none in step.pairs[1:] if a.now != _NONE]
                 if owner is not None and 'aside' in (owner.kept or ()):
-                    self._sum_up(first, owner)
-                self._fingerprint(first)
+                    self._sum_up(first, owner, beside)
+                for i in (*beside, first):
+                    self._fingerprint(i)
                 if (spare := self.aside(first, '.before')) in self._asides:
                     self._drop_spare(spare, first)
 
@@ -1892,6 +1902,7 @@ class _Kept(_Change):
         self._begun: dict[int, float] = {}    # when the command began to write each of its items
         self.ids: set[str] = set()            # that the command minted
         self._at_photos: list[_Step] = []     # exiftool was at these when it was cut off
+        self._failed: _Step | None = None     # or had just stopped, and left its own file there
         self._untouched: set[int] = set()     # it had not touched these yet
         self.whole: dict[int, tuple] = {}     # one it was at -> (the photo before that, its sha, its date)
         self._read(up_to)
@@ -1965,7 +1976,10 @@ class _Kept(_Change):
         elif 'unkept' in entry:
             self.items[entry['unkept'] - 1].kept = None
         elif 'left' in entry:
-            self.items[entry['left'] - 1].sha = entry['sha']
+            item = self.items[entry['left'] - 1]
+            item.sha = entry['sha']
+            if self._failed and item is self._failed.pairs[0][0]:
+                self._failed = None
         elif 'lost' in entry:
             self.items[entry['lost'] - 1].lost = entry['why']
         elif 'look' in entry:
@@ -1996,6 +2010,8 @@ class _Kept(_Change):
                     self._open.discard(n)
                     if step and _still_open(step, now):
                         self._open.add(n)
+            if step and step.kind == 'outside' and any(b.now != _NONE for b, _none in step.pairs[1:]):
+                self._failed = step           # until the log says what that left in the photo
         elif 'mark' in entry:
             self.mark = entry
             self._open = set()                # how each of them was left has just been said
@@ -2029,6 +2045,8 @@ class _Kept(_Change):
                 # Its date may be older than the command, which can set that.
                 since = max(self._begun.get(item.n, 0), item.now[2] / 1e9 if item.now[0] == 'file' else 0)
                 noted[item.n] = (item.now, None, None), since, None
+        if self._failed:
+            self._at_photos.append(self._failed)
         for step in self.waiting.values():
             if step.kind == 'outside':
                 self._at_photos.append(step)            # `torn_photos` looks at those
@@ -2090,10 +2108,14 @@ class _Kept(_Change):
         torn = []
         for beside in self.items:
             photo = self.by_key.get(self.key(beside.base, beside.rel.removesuffix(_BESIDE)))
-            if (photo in (beside, None) or beside.was != _NONE or self.original(beside)
-                    or _look(beside.path)[0] != 'file'):
+            if photo in (beside, None) or beside.was != _NONE or self.original(beside):
                 continue                      # it was there before the command, here or elsewhere
             there = _look(photo.path)
+            if _look(beside.path)[0] != 'file':
+                if beside.sha and there[0] == 'file' and _sha_of(photo.path, sys.maxsize) == beside.sha:
+                    # As he was told, he has put the new one in the place of the photo.
+                    photo.now, photo.holds, photo.sha = there, None, beside.sha
+                continue
             if ((photo.holds or photo.n in self._untouched) and self.as_left(photo, there, careful=True)
                     or there[0] == 'file' and _sha_of(photo.path, sys.maxsize) == _sha_of(
                         beside.path, sys.maxsize)):
@@ -2572,6 +2594,9 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
             found[item.n] = there, item.holds or item.edits, bool(item.edits)
         elif change.as_before(item, there, careful):
             found[item.n] = there, None if there == _NONE else item.n, False
+        elif (item.edits and there[0] == 'file' and (kept := change.items[item.edits - 1].kept)
+                and kept['size'] == there[1] and _sha_of(item.path, sys.maxsize) == kept['sha']):
+            found[item.n] = there, item.edits, False    # he has put the earlier one there himself
         elif (mending and there[0] == item.now[0] == 'file'
                 and (n := item.holds or item.edits) not in (None, item.n)):
             found[item.n] = there, n, False
@@ -3065,9 +3090,14 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
         for item, there in by_hand:
             out.append(f'  {item.shown}{_since(item, there)}')
             copy = _earlier_copy(history, plan.change, item) if copies and not redo else None
+            did = ['moved it'] * ((item.holds or item.edits) not in (None, item.n)) + (
+                ['wrote words into it'] * bool(item.edits))
             if copy:
                 out.append(f'    as it was before {"that" if item.n in plan.change.whole else "the command"}: '
                            f'{copy}')
+            elif did and copies and not redo:
+                out.append('    no earlier copy of it is kept, because that command only '
+                           + ' and '.join(did))
             if there[0] == 'file' and _NONE in (item.was, item.now) and not (item.holds or item.edits):
                 new.append(item.shown)
             elif copy:
@@ -3125,6 +3155,8 @@ def _earlier_copy(history: _History, change: _Kept, item: _Item) -> str | None:
     path = history.folder / 'earlier' / f'{change.number:06d}' / was.base / was.rel
     found = hashlib.sha256()
     try:
+        if sha and _look(str(path))[0] == 'file' and _sha_of(str(path), sys.maxsize) == sha:
+            return path.relative_to(history.archive_root).as_posix()     # he has been told of it before
         os.makedirs(_long(str(path.parent)), exist_ok=True)
         with open(_long(str(path)), 'wb') as fh:
             for piece in data:

@@ -457,6 +457,8 @@ class MadeUpCommand:
         """What another program writes is not announced; `_lib.outside_write` says it."""
         path = self.unlocked(max(self.a_file(), self.a_file(), self.a_file(),
                                  key=lambda p: p.stat().st_size))
+        if path.name.endswith('_exiftool_tmp'):
+            return                            # its own file, left there by a command that was killed
         self.say('have exiftool write', path)
         args = [f'-at={self.rng.randrange(path.stat().st_size + 1)}', f'-drop={self.rng.randrange(50)}',
                 f'-words={self.rng.randbytes(self.rng.randrange(400)).hex()}']
@@ -513,8 +515,12 @@ class HisEdit:
                     undo._fold(name.removeprefix('./')) for name in state}:
                 path.unlink()                 # (the other: only there because the undo was cut off)
                 return path == came_from
+        # As the undo would have had it: of a file that a command has only
+        # touched, that sets the date.
+        was = state.get(path.relative_to(self.root).as_posix()) if done else None
+        date = was[2] if was and was[0] == self.old else self.st.st_mtime_ns
         path.write_bytes(self.old)
-        os.utime(path, ns=(self.st.st_mtime_ns,) * 2)
+        os.utime(path, ns=(date, date))
         path.chmod(self.st.st_mode)
         return True
 
@@ -702,11 +708,13 @@ class Round:
                 state[name][0] for state in (before, after) for name in state
                 if undo._fold(name) == undo._fold(his)]:
             # He found it in a folder that had moved already, with a text that
-            # had not changed yet, say. It stays like that, and in the way.
+            # had not changed yet, say. It stays like that, and in the way,
+            # unless that is what this has to put in another place.
             plan = undo.plan_undo(self.root, n, redo=redo)
-            if plan.ok or his.lower() not in plan.messages[0].text.lower():
+            if not plan.ok and his.lower() in plan.messages[0].text.lower():
+                raise _NoRedo
+            if not plan.ok or edit.old not in [it[0] for state in (before, after) for it in state.values()]:
                 self.fail(f'{what} does not mind {his} any more')
-            raise _NoRedo
         if finished or 'has been put right' in said:
             # His file was left out of that, so it is as the undo that was cut
             # off had it, or had not reached it yet, and so are its folders.

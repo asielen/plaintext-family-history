@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from unittest import mock
 
@@ -127,41 +128,12 @@ class Photos(SmallArchive):
         self.assertEqual(self.look(), self.before)
 
 
-class TestAtEveryMoment(Photos):
-    """Whenever it is killed: the photo goes back exactly, at once, or, when it
-    is part the old one and part the new one, after he has settled it."""
-
-    @mock.patch.object(os, 'fsync', new=lambda _fd: None)     # which takes most of the time
-    def play(self, command, photo: Path) -> None:
-        beside = photo.with_name(photo.name + '_exiftool_tmp')
-        found = set()
-        settling = itertools.cycle((self.he_keeps_the_new_one, self.he_puts_the_earlier_one_back,
-                                    self.he_takes_the_file_beside_it_away))
-        for early in (True, False):
-            for moment in itertools.count(1):
-                came = self.cut_off(command, moment, early)
-                _photo, old, new = made_up_exiftool.last
-                now = photo.read_bytes()
-                what = ('untouched' if now == old else 'finished' if now == new else 'torn')
-                if beside.exists() and beside.read_bytes() == new:
-                    what += ', and the new one is beside it'
-                with self.subTest(early=early, moment=moment, what=what):
-                    found.add(what)
-                    if what.startswith('torn'):
-                        next(settling)(photo, beside)
-                    self.assert_undone_and_redone()
-                self.start_again()
-                if not came:
-                    break
-        self.assertEqual(found, {'untouched', 'untouched, and the new one is beside it',
-                                 'torn, and the new one is beside it',
-                                 'finished, and the new one is beside it', 'finished'})
-
     def names(self, photo: Path, beside: Path) -> str:
         return self.assert_refused(
             'may be the only whole copy', *(f'\n  photos/{path.relative_to(self.photos).as_posix()}\n'
                                             for path in (photo, beside)))
 
+    # The ways he may settle a photo that is part the old one and part the new.
     def he_keeps_the_new_one(self, photo: Path, beside: Path) -> None:
         self.names(photo, beside)
         photo.write_bytes(beside.read_bytes())
@@ -175,6 +147,38 @@ class TestAtEveryMoment(Photos):
     def he_takes_the_file_beside_it_away(self, photo: Path, beside: Path) -> None:
         self.names(photo, beside)
         beside.unlink()
+
+    WAYS = he_keeps_the_new_one, he_puts_the_earlier_one_back, he_takes_the_file_beside_it_away
+
+
+class TestAtEveryMoment(Photos):
+    """Whenever it is killed: the photo goes back exactly, at once, or, when it
+    is part the old one and part the new one, after he has settled it."""
+
+    @mock.patch.object(os, 'fsync', new=lambda _fd: None)     # which takes most of the time
+    def play(self, command, photo: Path) -> None:
+        beside = photo.with_name(photo.name + '_exiftool_tmp')
+        found = set()
+        settling = itertools.cycle(self.WAYS)
+        for early in (True, False):
+            for moment in itertools.count(1):
+                came = self.cut_off(command, moment, early)
+                _photo, old, new = made_up_exiftool.last
+                now = photo.read_bytes()
+                what = ('untouched' if now == old else 'finished' if now == new else 'torn')
+                if beside.exists() and beside.read_bytes() == new:
+                    what += ', and the new one is beside it'
+                with self.subTest(early=early, moment=moment, what=what):
+                    found.add(what)
+                    if what.startswith('torn'):
+                        next(settling)(self, photo, beside)
+                    self.assert_undone_and_redone()
+                self.start_again()
+                if not came:
+                    break
+        self.assertEqual(found, {'untouched', 'untouched, and the new one is beside it',
+                                 'torn, and the new one is beside it',
+                                 'finished, and the new one is beside it', 'finished'})
 
     def test_a_photo_that_is_written_into(self):
         self.play(self.once, self.photo)
@@ -369,21 +373,72 @@ class TestTheFileBesideIt(Photos):
             self.assertEqual(self.look(), self.before)
             self.start_again()
 
-    def test_the_command_went_on_and_ended_by_itself(self):
-        """exiftool failed while it copied, and the command said so."""
-        def fails(do) -> None:
-            self.done += 1
-            if self.done > 4:
+    @mock.patch.object(os, 'fsync', new=lambda _fd: None)
+    def test_exiftool_failed_and_the_command_went_on(self):
+        """The drive did not answer while it copied, say. The command ended by
+        itself, or was killed at a line of its log after that: he had closed
+        the window, and that ends exiftool first. (The two that leave no photo
+        from before the command in that place have no earlier one to give.)"""
+        for command, name, ways in ((self.once, '1962/wedding.jpg', self.WAYS),
+                                    (self.after_a_move, 'moved.jpg', self.WAYS),
+                                    (self.twice, '1962/wedding.jpg', self.WAYS[::2]),
+                                    (self.into_a_copy, 'filed.jpg', self.WAYS[::2])):
+            photo, came = self.photos / name, 0
+            for line, way in itertools.product(range(8), ways):
+                with self.subTest(command=command.__name__, way=way.__name__, line=line):
+                    came += self.exiftool_fails(command, line)
+                    self.assertNotIn(photo.read_bytes(), made_up_exiftool.last[1:])
+                    way(self, photo, photo.with_name(f'{photo.name}_exiftool_tmp'))
+                    self.assert_undone_and_redone()
+                self.start_again()
+            self.assertGreaterEqual(came, 5 * len(ways))
+
+    def exiftool_fails(self, command, line: int = 0, after: int = 4) -> bool:
+        """It copied one piece of its own file, or (`after` 3) none. With a
+        `line`, the command is killed when it writes that many more in its log."""
+        left = 10 ** 9
+
+        def now() -> None:
+            nonlocal left
+            left = after
+
+        def moment(do) -> None:
+            nonlocal left
+            left -= 1
+            if left < 0:
+                if line:
+                    trouble.at = Fraction(trouble.moments + line, 3)
                 raise OSError('the drive did not answer')
             do()
-        self.done = 0
-        with self.command(), contextlib.suppress(OSError):
-            with _lib.outside_write(self.photo, WORDS), undo._recorder._ours():
-                made_up_exiftool([*WORDS, str(self.photo)], moment=fails)
-        self.assertNotIn(self.photo.read_bytes(), made_up_exiftool.last[1:])
-        said = self.assert_refused('may be the only whole copy', 'wedding.jpg_exiftool_tmp')
-        self.earlier_copy(said)
+        with Trouble('off', random.Random(1), 10 ** 9) as trouble, self.command():
+            trouble.in_the_log = True
+            with mock.patch.object(Trouble, 'now', moment), contextlib.suppress(OSError):
+                command(now)
+            for more in ('x.md', 'y.md'):
+                (self.root / 'people' / more).write_text('two', encoding='utf-8')
+        return trouble.came
+
+    @mock.patch.object(os, 'fsync', new=lambda _fd: None)
+    def test_exiftool_failed_before_it_had_copied_anything(self):
+        """The photo is as it was, and he need not look at it."""
+        for line in range(8):
+            with self.subTest(line=line):
+                self.exiftool_fails(self.once, line, after=2)
+                self.assertTrue(self.beside.exists())
+                self.assertEqual(self.photo.read_bytes(), self.PHOTO)
+                self.assert_undone_and_redone()
+            self.start_again()
+
+    def test_he_goes_another_way_about_it(self):
+        """The earlier photo that he was told of is still there, and good."""
+        self.exiftool_fails(self.once)
+        copy = self.earlier_copy(self.assert_refused('may be the only whole copy'))
         self.beside.unlink()
+        for his in (b'cropped', self.PHOTO[:200_000]):
+            self.photo.write_bytes(his)
+            said = self.assert_refused('photos/1962/wedding.jpg back yourself')
+            self.assertEqual(self.earlier_copy(said), copy)
+        shutil.copy2(copy, self.photo)
         self.assert_undone_and_redone()
 
 
@@ -398,6 +453,19 @@ class TestWhatIsKeptOfIt(Photos):
                 self.assertLess(self.kept_bytes(), 10_000)
                 self.assert_undone_and_redone()
                 self.start_again()
+
+    def test_there_is_no_earlier_copy_to_point_him_to(self):
+        for command, name, did in ((self.once, '1962/wedding.jpg', 'wrote words into it'),
+                                   (self.after_a_move, 'moved.jpg', 'moved it and wrote words into it')):
+            with self.command():
+                command(lambda: None)
+            (self.photos / name).write_bytes(b'cropped')
+            with self.subTest(command=command.__name__):
+                self.assert_refused(f'  photos/{name}\n    no earlier copy of it is kept, because that '
+                                    f'command only {did}\n')
+            self.start_again()
+            (self.photos / name).unlink()
+            self.photo.write_bytes(self.PHOTO)
 
     def test_the_whole_one_goes_last(self):
         """Only when the disk holds the new photo, and the log what differs."""
@@ -491,10 +559,18 @@ class TestTheRealExiftool(SmallArchive):
     exiftool copies the new version back over it."""
 
     SCRIPT = """
-import sys
+import subprocess, sys
 sys.path.insert(0, sys.argv[1])
 import _lib, undo
-root, photo = sys.argv[2:4]
+root, photo, tell = sys.argv[2:]
+
+class Popen(subprocess.Popen):
+    def __init__(self, *args, **more):
+        super().__init__(*args, **more)
+        with open(tell, 'w') as fh:
+            fh.write(str(self.pid))
+
+subprocess.Popen = Popen
 with undo.recording(['process', 'inbox'], archive_root=root):
     _lib.write_embedded_keywords(photo, add=['Thomas Hartley', 'Zażółć'], command='fha process',
                                  backup=_lib.OriginalBackup(root, {}))
@@ -520,22 +596,23 @@ with undo.recording(['process', 'inbox'], archive_root=root):
         self.fail('that did not happen within a minute')
 
     def killed_after(self, pieces: int, exiftool_too: bool = True) -> None:
-        """The command, killed when so many pieces were copied back."""
+        """The command, killed when so many pieces were copied back. (On its
+        own first: should exiftool go a moment before it, it still tidies up.)"""
+        exiftool = self.tell / 'exiftool'
         process = subprocess.Popen(
-            [sys.executable, '-c', self.SCRIPT, str(TOOLS), str(self.root), str(self.photo)],
+            [sys.executable, '-c', self.SCRIPT, str(TOOLS), str(self.root), str(self.photo), str(exiftool)],
             env={**os.environ, 'EXIFTOOL_HOME': str(self.tell), 'FHA_TEST_PIECES': str(pieces)},
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name != 'nt')
         with process:
             self.wait(lambda: (self.tell / 'stopped').exists() or process.poll() is not None)
             if not (self.tell / 'stopped').exists():
                 self.skipTest('this exiftool copies in another way')
-            if not exiftool_too:
-                process.kill()
-            elif os.name == 'nt':             # exiftool.exe starts another program
-                subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], check=True,
-                               capture_output=True)
-            else:
+            if exiftool_too and os.name != 'nt':
                 os.killpg(process.pid, signal.SIGKILL)
+            process.kill()
+            if exiftool_too and os.name == 'nt':      # exiftool.exe starts another program
+                subprocess.run(['taskkill', '/T', '/F', '/PID', exiftool.read_text()], check=True,
+                               capture_output=True)
         if not exiftool_too:
             (self.tell / 'go on').touch()
             self.wait(lambda: not self.beside.exists())

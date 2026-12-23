@@ -410,7 +410,8 @@ class TestMoves(SmallArchive):
         states.append(self.look())
         self.assertRegex(self.take_back(1), r'Take that back first:\n  \S*fha undo 2 ')
         moved.write_bytes(b'cropped')
-        self.assertIn('that is left alone:\n  photos/moved.jpg\n', self.take_back(1))
+        self.assertIn('that is left alone:\n  photos/moved.jpg\n    no earlier copy of it is kept, '
+                      'because that command only moved it\n', self.take_back(1))
         moved.write_bytes(data)
         os.utime(moved, (10 ** 9, 10 ** 9))
         for n, redo in ((2, False), (2, True), (2, False), (1, False)):
