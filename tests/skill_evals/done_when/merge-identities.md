@@ -3,6 +3,7 @@
 - A merge or split proposal in a session on `example-archive` lays out the neighborhood evidence and **waits for explicit human confirmation** before any write.
 - Post-merge, `fha lint --root example-archive` shows no new **W107/W115** and still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
 - No `merged_into` is set without an explicit human decision in the transcript.
+- A confirmed split moves each claim with `fha claim`, the record's people with `fha source set` and a guessed family tie with `fha person relate`, each previewed first. No record is edited by hand.
 
 ## Is every record on this page really theirs? (`same-name.md`)
 

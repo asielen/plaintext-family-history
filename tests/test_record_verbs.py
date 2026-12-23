@@ -990,6 +990,27 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
                 self.assertIn('--status suggested', command, f'{path.parent.name}/{path.name}')
         self.assertGreater(shown, 5)
 
+    def test_a_records_own_details_are_changed_by_the_command(self) -> None:
+        # Its kind, title, citation, people and restricted marker.
+        special = (self.SKILLS / 'process-source' / 'special-items.md').read_text(encoding='utf-8')
+        self.assertIn('fha source set <s-id> --type', special)
+        self.assertIn('fha source set-title <s-id>', special)
+        self.assertIn('fha source set <s-id> --add-person', special)
+        self.assertNotIn("fill the record's `people:`", special)
+        recordings = self._skill('import-recordings')
+        self.assertIn('fha source set <s-id> --citation', recordings)
+        self.assertIn('fha source restrict <s-id>', recordings)
+        self.assertIn('fha source restrict <s-id> --dry-run', self._skill('setup-interview'))
+
+    def test_a_split_and_a_wrong_tie_are_put_right_by_the_command(self) -> None:
+        text = self._skill('merge-identities')
+        self.assertIn('fha claim <c-id> --persons p-… --dry-run', text)
+        self.assertIn('fha source set <s-id> --remove-person <p-wrong> --add-person <p-right> --dry-run', text)
+        self.assertIn('fha person relate <p-wrong> --remove <p-id> --dry-run', text)
+        self.assertNotIn("move each claim's `persons:`/`roles:` entries", text)
+        self.assertIn('fha person relate p-… --remove p-… --dry-run', self._skill('edit-site-page'))
+        self.assertIn('fha person relate <p-id> --remove <p-id2> --dry-run', self._skill('research-next'))
+
 
 if __name__ == '__main__':
     unittest.main()

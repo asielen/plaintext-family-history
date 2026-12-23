@@ -63,6 +63,8 @@ The page shows what the records say. To change the page, change the evidence, an
 
 - A wrong date or place on a fact row: name the claim the trace found, with its source in words, and hand to `review-claims` (to dispute or edit that claim) or `weigh-evidence` (when two records disagree).
 - "That's the wrong John" or "these two are the same man": hand to `merge-identities`.
+- A wrong parent, child, brother, sister, husband or wife: `fha person relate p-… --remove p-… --dry-run`, on his yes. It takes a guess off both people. A tie that an accepted claim makes stays, and the command names that claim: hand it to `review-claims`.
+- A record's own date, kind, citation or holder: `fha source set s-… --date DATE` (or `--type`, `--citation`, `--repository`) with `--dry-run`, on his yes. A new kind also moves the record to that kind's folder.
 - A name spelled wrong on the page: `fha person rename p-… "New Name" --dry-run`, shown on the exact text, then applied on his yes. Add `--keep-variant` to keep the old spelling as another name. If a record contradicts the new spelling, say so and offer `review-claims`.
 - A nickname or other name ("call her Peggy"): `fha person aka p-… --add "Peggy" --dry-run`, on his yes. `--list` shows the names there now.
 - Sex: `fha person set-sex p-… VALUE`, on his yes for the value.

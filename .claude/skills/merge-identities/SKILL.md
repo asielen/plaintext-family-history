@@ -73,21 +73,27 @@ Two *source* records that are one piece of evidence (an index entry and the docu
 
 4b. **On a confirmed SPLIT (conflation), reassign deliberately (SPEC §9).** Splitting an identity is research judgment, so it stays guided:
    - make the new person's record: `fha person new "<Name>" --dry-run`, then without `--dry-run`. It mints the p-id and the stub file together; an id with no record behind it is an error to `fha lint` (E005). If the two people share a name, the tool refuses because that name already has a record; add `--force` only on his yes that this is someone else;
-   - move each claim's `persons:`/`roles:` entries to the correct person, one at a time, with the human confirming each reassignment;
-   - note the split and its date on **both** records. No tombstone here: both persons are real.
+   - move each claim to the correct person, one at a time, with the human confirming each reassignment. Preview it first:
+     ```
+     fha claim <c-id> --persons p-… --dry-run
+     ```
+     `--persons` names everyone who belongs on the claim. When the claim also says who is who, the command refuses and prints itself again with each person's part: go through those parts with him, then run that one. A claim he had already accepted takes `--status accepted` too, so it carries the date of this decision. The family ties a claim makes move with it;
+   - put the right person on the record's own list: `fha source set <s-id> --remove-person <p-wrong> --add-person <p-right> --dry-run`, then for real. It says so when a claim still names the wrong one, and a record about both people keeps both;
+   - a family tie that was only a guess has no claim to move: `fha person relate <p-wrong> --remove <p-id> --dry-run` shows what comes off, and `fha person relate <p-right> --parent <p-id>` (or `--child`, `--sibling`, `--spouse`) puts it on the right person;
+   - note the split and its date on **both** records: `fha person note <p-id> --section research --text "…"`. No tombstone here: both persons are real.
 
 4c. **When a whole branch is wrong, not one person.** Sometimes the trouble is not two records of one person but a family that was never his: an online tree's parents tied to his by a link later disproved, with their children, spouses and records behind them. Don't merge or split them one by one. Show him `fha set-aside --group-of <p-id> --reason "<his reason>"`, a preview that lists every person, record and line it would move or change, and any tie to his tree that stops it. On his yes, run it again with `--apply`. Nothing is deleted: the branch goes into a dated folder under `set-aside/` with a MANIFEST.md, `fha set-aside --list` shows it, and `fha set-aside --undo <folder> --apply` puts it back (TOOLING §3g, SPEC §9 "Setting aside"). Never set aside without his explicit yes this session.
 
 5. **Verify.**
    ```
-   fha index --changed                   # `fha confirm merge` updated the index itself; this picks up a split's hand edits
+   fha index --changed                   # only when something was edited by hand; the commands above keep the index current
    fha views timeline <p-survivor>       # the relink moved a whole life onto the survivor, so
    fha views sources-index <p-survivor>  # regenerate its views; they key on person_id (sources-index
    fha views draft-queue <p-survivor>    # refreshes the survivor's own ## Sources section in place),
                                           # so the relinked claims and sources appear only after a refresh
    fha lint
    ```
-   If the survivor is a stub, skip `timeline` and `draft-queue` (stubs carry no companion views for those, SPEC §16), but still run `sources-index`: it works on a stub too, so the relinked sources show up in its `## Sources` section right away instead of waiting for promotion. Confirm **no new W107** beyond the expected gradual-cleanup list (no claim names the merged person directly, because the relink moved every one, and only the loose prose mentions remain), and **no new W115** (a `relationships:` entry stranded on the tombstone, or a folded kin edge missing from the survivor's block). Report plainly: "I merged the duplicate into Thomas's record. His file is the one home for him, the old file is kept and marked as merged, and nothing new points at the old ID."
+   After a split, refresh both people in one run instead: `fha views refresh --around <p-id> <p-id>`. If the survivor is a stub, skip `timeline` and `draft-queue` (stubs carry no companion views for those, SPEC §16), but still run `sources-index`: it works on a stub too, so the relinked sources show up in its `## Sources` section right away instead of waiting for promotion. Confirm **no new W107** beyond the expected gradual-cleanup list (no claim names the merged person directly, because the relink moved every one, and only the loose prose mentions remain), and **no new W115** (a `relationships:` entry stranded on the tombstone, or a folded kin edge missing from the survivor's block). Report plainly: "I merged the duplicate into Thomas's record. His file is the one home for him, the old file is kept and marked as merged, and nothing new points at the old ID."
 
 ## Guardrails
 
@@ -95,7 +101,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
 - Evidence for **and against** is laid out before any proposal.
 - A name match alone is never the case for a merge, and an unexplained impossibility always blocks one.
 - Never record "not the same person" (`fha confirm dismiss --not-same-person`) without his explicit statement this session.
-- The merge write belongs to `fha confirm merge` alone (SPEC §9 exactly: tombstone rename, four fields, folds, relinks), always dry-run first. The skill never hand-edits a merge and invents no mechanics.
+- The merge write belongs to `fha confirm merge` alone (SPEC §9 exactly: tombstone rename, four fields, folds, relinks), always dry-run first. The skill never hand-edits a merge or a split and invents no mechanics.
 - Post-merge lint is clean of **new** W107/W115; merged files are renamed and kept, never deleted.
 - Any record ID written into prose (a split note on a record, a reason narrated into `## Notes`) is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured fields and tool arguments (_STANDARD.md §11).
 - A split note or merge reason written into a record's `## Notes` keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
