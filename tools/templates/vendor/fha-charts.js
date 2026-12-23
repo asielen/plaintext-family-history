@@ -60,8 +60,6 @@
     return {
       root: data.people[start] && !data.people[start].pv ? start : data.start,
       type: type,
-      // On a phone the fan opens at 4 generations: past that its outer
-      // names cannot be read without panning the whole half circle.
       gen: chosen ? gen : fanGen(type, data.generations || 4, narrow),
       // "Hide living people" (owner's preview only) starts off.
       dates: true, hide: false, shade: true, walls: true,
@@ -74,13 +72,11 @@
   }
 
   /* The generations a chart opens at when the reader has not chosen: the
-   * site's default, but on a phone at most 4 for a fan and 3 for a
-   * pedigree, so the names open at a readable size with little to pan.
-   * Descendants opens three, with the rest folded under them. */
+   * site's own number, but at most 3 on a phone, so the first screen shows
+   * the person it starts from and both parents, with little to pan.
+   * Descendants opens three everywhere, with the rest folded under them. */
   function fanGen(type, gen, narrow) {
-    if (type === 'descendants') return Math.min(gen, 3);
-    if (!narrow) return gen;
-    return type === 'fan' ? Math.min(gen, 4) : type === 'pedigree' ? Math.min(gen, 3) : gen;
+    return narrow || type === 'descendants' ? Math.min(gen, 3) : gen;
   }
 
   function hashFor(state) {

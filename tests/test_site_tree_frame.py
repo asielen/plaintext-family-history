@@ -939,15 +939,30 @@ class TreeFrameTests(unittest.TestCase):
                 if phone:    # and the boxes are no wider than the names need
                     self.assertGreater(got['tight'], 0.9)
 
+    # The person a chart starts from and both parents: how far each one's box
+    # or cell, words and all, is from the frame's sides, from the top of the
+    # screen and from the strip of buttons.
+    THREE = f"""(function () {{ var f = document.querySelector('.tree-frame').getBoundingClientRect(),
+        foot = document.querySelector('.tree-frame-buttons').getBoundingClientRect(), root = {SVG}.querySelector('.chart-root, .chart-hub').dataset.id;
+        return [root].concat(FHA_CHART.people[root].p.filter(t => !t[1]).map(t => t[0])).map(function (k) {{
+          var r = [...{SVG}.querySelector('[data-id="' + k + '"]').querySelectorAll('rect, path, text')].map(e => e.getBoundingClientRect());
+          return [Math.min(...r.map(q => q.left)) - f.left, f.right - Math.max(...r.map(q => q.right)), Math.min(...r.map(q => q.top)),
+                  foot.top - Math.max(...r.map(q => q.bottom)), innerHeight - foot.bottom];
+        }}); }})()"""
+
+    def test_a_phones_fan_opens_on_a_person_and_both_parents_whole(self):
+        # At four generations the start person's name was half behind the strip.
+        for size in self.PHONES:
+            for who in (EDITH, CALVIN, THOMAS, BRADFORD):
+                with self.subTest(size=size, who=who):
+                    cdp = self.tab(f'charts.html#start={who}&type=fan', phone=size)
+                    self.assertEqual(cdp.value("document.querySelector('[data-chart-gen]').value"), '3')
+                    self.assertEqual(cdp.value('scrollY'), 0)
+                    got = cdp.value(self.THREE)
+                    self.assertEqual(len(got), 3)
+                    self.assertGreaterEqual(min(map(min, got)), 0, got)
+
     def test_a_phones_first_screen_shows_a_person_and_both_parents_whole(self):
-        # How far each of the three boxes is from the frame's sides, from the
-        # top of the screen and from the strip of buttons.
-        three = f"""(function () {{ var f = document.querySelector('.tree-frame').getBoundingClientRect(),
-            foot = document.querySelector('.tree-frame-buttons').getBoundingClientRect(), root = {SVG}.querySelector('.chart-root').dataset.id;
-            return [root].concat(FHA_CHART.people[root].p.filter(t => !t[1]).map(t => t[0])).map(function (k) {{
-              var r = {SVG}.querySelector('[data-id="' + k + '"] rect').getBoundingClientRect();
-              return [r.left - f.left, f.right - r.right, r.top, foot.top - r.bottom, innerHeight - foot.bottom];
-            }}); }})()"""
         for size in self.PHONES:
             for who in (EDITH, CALVIN, THOMAS, 'long names'):
                 with self.subTest(size=size, who=who):
@@ -957,7 +972,7 @@ class TreeFrameTests(unittest.TestCase):
                         cdp.frames(12)
                         self.assertEqual(len(cdp.value(self.WORDS)['said']), 7)
                     self.words(cdp)
-                    got = cdp.value(three)
+                    got = cdp.value(self.THREE)
                     self.assertEqual(len(got), 3)
                     self.assertEqual(cdp.value('scrollY'), 0)
                     for left, right, top, above, seen in got:

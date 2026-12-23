@@ -2557,6 +2557,12 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
   .tree-frame-area a, .tree-frame-area [role="button"] { scroll-margin-bottom: 3.25rem; }
 }
 .chart-sheet { margin: var(--space-3) 0; }
+/* On a phone the chart starts as close under the controls as their rows are
+   to each other, so its first screen holds more of it. */
+@media screen and (max-width: 40rem) {
+  .chart-tools { margin-bottom: var(--space-2); }
+  .chart-sheet, .chart-sheet .chart-body { margin-top: 0; }
+}
 /* A chart wider than the screen scrolls sideways with the family tree's
    soft shadow at the edge it runs past, so it never looks cut off. */
 .chart-body { overflow-x: auto;

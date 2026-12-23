@@ -13,8 +13,8 @@ What a relative gets:
 - The Descendants chart shows a child's other parent even when no marriage
   is recorded, drawn without "m.".
 - Chart names open at 14px or more: a big chart opens at a readable size
-  and is dragged; Fit still shows it whole. On a phone the fan opens
-  at 4 generations.
+  and is dragged; Fit still shows it whole. On a phone every chart opens
+  at 3 generations.
 - Chart years read "1849 to 1904" and "born about 1840", the related page
   says "4th great-grandson", and a saved chart carries its title.
 - A story's sources are the same rows as an event's, and print cleanly.
@@ -492,13 +492,17 @@ class ChartScriptTests(unittest.TestCase):
         self.assertEqual(rows, [['person', 'a', 'r'], ['person', 'k1', ''],
                                 ['wed', 'w', 'abt. 1872'], ['person', 'k2', '']])
 
-    def test_a_phone_fan_opens_at_four_generations(self):
-        # And a phone pedigree at three, so its names open whole with
-        # little to pan; a wide screen keeps the site's own number.
+    def test_a_phone_opens_every_chart_at_three_generations(self):
+        # So the person it starts from and both parents are on the first
+        # screen; a wide screen keeps the site's own number.
         got = node(CHARTS_JS, "out([M.fanGen('fan', 6, true), M.fanGen('fan', 6, false),"
                               " M.fanGen('pedigree', 6, true), M.fanGen('fan', 3, true),"
                               " M.fanGen('pedigree', 6, false), M.fanGen('descendants', 6, true)]);")
-        self.assertEqual(got, [4, 6, 3, 3, 6, 3])
+        self.assertEqual(got, [3, 6, 3, 3, 6, 3])
+        # The reader's own choice holds on a phone too.
+        got = node(CHARTS_JS, "out(['#type=fan', '#type=fan&gen=4'].map("
+                              "h => M.initialState({people: {}, generations: 5}, h, true).gen));")
+        self.assertEqual(got, [3, 4])
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')
@@ -529,11 +533,11 @@ class ChartsInChromeTests(_Site):
                 self.assertGreaterEqual(got['opened'], 13.9)
                 self.assertLessEqual(got['fit'], got['room'] + 1)
 
-    def test_a_phone_fan_opens_at_four_generations(self):
+    def test_a_phone_fan_opens_at_three_generations(self):
         got = measure(self.out, f'charts.html#start={BRADFORD}&type=fan', self.NAME_PX + '''
             return {gen: d.querySelector('[data-chart-gen]').value, least: least};
         ''', width=390)
-        self.assertEqual(got['gen'], '4')
+        self.assertEqual(got['gen'], '3')
         self.assertGreaterEqual(got['least'], 13.9)
 
     def test_a_phone_sees_the_chart_first(self):
