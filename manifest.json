@@ -167,7 +167,7 @@
     {
       "path": ".agents/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "7349a6aeff66621526df77ab688f0cf8250a83ac269731b6af1960abbf4bb62a",
+      "sha256": "28ff6d1be756e202a1c5a169af11137c6e39e31c95c650f7d1dc45c1d19288b0",
       "spec_version": "2.95",
       "src": ".claude/skills/process-source/already-held.md"
     },
@@ -244,7 +244,7 @@
     {
       "path": ".agents/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "2e8282569e83fe8d3084d5de0bdea2cc26b5dd316b3bc6242854b712abce9f83",
+      "sha256": "2a23a55bc65fb30f3daf6515bb2ffc4180909a899b50a3816c3bf5ac503e2eb8",
       "spec_version": "2.95",
       "src": ".claude/skills/review-claims/SKILL.md"
     },
@@ -508,7 +508,7 @@
     {
       "path": ".claude/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "7349a6aeff66621526df77ab688f0cf8250a83ac269731b6af1960abbf4bb62a",
+      "sha256": "28ff6d1be756e202a1c5a169af11137c6e39e31c95c650f7d1dc45c1d19288b0",
       "spec_version": "2.95"
     },
     {
@@ -574,7 +574,7 @@
     {
       "path": ".claude/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "2e8282569e83fe8d3084d5de0bdea2cc26b5dd316b3bc6242854b712abce9f83",
+      "sha256": "2a23a55bc65fb30f3daf6515bb2ffc4180909a899b50a3816c3bf5ac503e2eb8",
       "spec_version": "2.95"
     },
     {

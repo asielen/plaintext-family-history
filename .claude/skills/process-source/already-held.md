@@ -34,13 +34,15 @@ Ask whether both pictures show **the same sheet, or the same line of the same sh
 - an index entry and the very document it was made from;
 - a photo of a gravestone and an online memorial for that grave.
 
+**One record in two copies, each held on its own.** Two sources that count as one:
+- a county's copy and a state's copy of one certificate;
+- a certificate written out from a register, and the entry in the register.
+
 **Two pieces of evidence, kept apart:**
 - one story printed in two papers, or in one paper on two days;
-- the certificate the family kept, and the entry in the office's own register;
-- a county's copy and a state's copy, each written out by its own clerk;
 - two census years, or two photos of one person.
 
-These may be linked: the claims back each other up with `corroborates:`, unless one was copied from the other.
+Only these last may back each other up with `corroborates:`, and not when one was copied from the other.
 
 **Not sure?** Then they stay apart. Tell him what you compared and the one thing that would settle it, such as the page number cut off the clipping.
 
@@ -60,6 +62,7 @@ Show him both, say why they are the same, and ask. Nothing below happens without
   fha source merge <keep> <fold in>
   ```
   It refuses when the two hold accepted facts about different people. That is a sign they are not the same paper, or that one was put on the wrong person: stop and show him.
+- **It is another copy, held on its own** (the state's, where the archive has the county's). File it as a source of its own that names the first in its frontmatter, `copy_of: s-…` (SPEC A.6). Draft only what it says that the first does not. The two are one piece of evidence, and their claims never back each other up.
 
 Afterwards, look for anything one picture shows that the other does not (a margin note, the back, a line cut off) and add it to the transcript or `## Notes`. Claims that now say the same thing twice from one record are his to settle in `review-claims`.
 
