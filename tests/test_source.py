@@ -13,7 +13,7 @@ write through the dispatcher.
 Fixtures only (AGENTS_TOOLING §5): everything runs against temp trees; the
 real archive is never touched.
 
-Run: python -m unittest tests.test_source -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_source.py -q
 """
 
 import contextlib

@@ -24,6 +24,7 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -174,6 +175,61 @@ class _Galleries(unittest.TestCase):
                  + sorted((self.out / 'data').glob('gallery-*.js'))
                  + [self.out / 'photos.html'])
         return ''.join(p.read_text(encoding='utf-8') for p in files if p.is_file())
+
+
+@unittest.skipUnless(_PIL, 'Pillow not installed')
+class ShowsOnceTests(unittest.TestCase):
+    """"Each photo shows once, with its back and other versions inside" is
+    said only where it explains something: there is more than one photo, and
+    one of them has a back or another version. One photo on its own, or
+    photos with nothing behind them, need no telling."""
+
+    FAMILY = ('photos/family.jpg', 'g-family', 1, None, [MARK, 'ALBUM: The Farm'], [THOMAS], '1901~')
+    BACK = ('photos/family-back.jpg', 'g-family', 0, 'back', [], [], None)
+    BARN = ('photos/barn.jpg', 'g-barn', 1, None, [MARK, 'ALBUM: The Farm'], [], None)
+    WEDDING = ('photos/wedding.jpg', 'g-wedding', 1, None, [MARK, 'ALBUM: Holidays'], [MARGARET], '1871')
+    TRIP = ('photos/trip.jpg', 'g-trip', 1, None, [MARK, 'ALBUM: Holidays'], [MARGARET], '1925')
+    SAID = 'with its back and other versions inside'
+
+    def site(self, *rows) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        with mock.patch.object(sys.modules[__name__], '_photos', lambda big: list(rows)):
+            _make_archive(root, big=0)
+        _build(root, root / '.cache' / 'site')
+        return root / '.cache' / 'site'
+
+    def lede(self, out: Path, rel: str) -> str:
+        page = (out / rel).read_text(encoding='utf-8')
+        return re.search(r'<p class="index-lede">(.*?)</p>', page, re.S).group(1)
+
+    def album(self, title: str) -> str:
+        return f'galleries/{site_mod._album_gallery_id(title)}.html'
+
+    def test_a_gallery_says_it_only_when_it_helps(self):
+        out = self.site(self.FAMILY, self.BACK, self.BARN, self.WEDDING, self.TRIP)
+        # One photo with its back: nothing to tell apart.
+        self.assertEqual(self.lede(out, f'galleries/{THOMAS}.html'),
+                         '1 photo (2 files with backs and versions), 1 album.')
+        # Two photos, one with a back.
+        self.assertEqual(self.lede(out, self.album('The Farm')),
+                         '2 photos (3 files with backs and versions). '
+                         'Each photo shows once, with its back and other versions inside.')
+        # Two photos with nothing behind either.
+        self.assertEqual(self.lede(out, self.album('Holidays')), '2 photos.')
+        # The Photos page counts them all, so it says it too.
+        self.assertIn(self.SAID, self.lede(out, 'photos.html'))
+
+    def test_the_photos_page_is_quiet_when_no_photo_has_a_back(self):
+        out = self.site(self.FAMILY, self.BARN)
+        self.assertNotIn(self.SAID, self.lede(out, 'photos.html'))
+
+    def test_the_photos_page_of_one_photo_speaks_of_one(self):
+        out = self.site(self.FAMILY, self.BACK)
+        self.assertEqual(self.lede(out, 'photos.html'),
+                         '1 photo, in a gallery for each person, place and event it belongs to '
+                         'and in the family’s albums.')
 
 
 @unittest.skipUnless(_PIL, 'Pillow not installed')

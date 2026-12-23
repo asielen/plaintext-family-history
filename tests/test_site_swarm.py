@@ -426,11 +426,15 @@ class SwarmPageTests(_SwarmBase):
         self._run(linked=False)
         page = self._read(f'persons/{T}.html')
         body = page[page.index('<div class="swarm-body">'):page.index('<ol class="swarm-list">')]
-        # On a phone the description, key and size note come before the chart.
+        # One sentence and the key, before the chart.
         side = body.index('<div class="swarm-side">')
-        for part in ('class="swarm-lede"', 'class="swarm-key"', 'class="note swarm-size"'):
+        for part in ('class="swarm-lede"', 'class="swarm-key"'):
             self.assertLess(side, body.index(part))
             self.assertLess(body.index(part), body.index('class="swarm-chart"'))
+        self.assertIn('>Everyone named in the same records or photographs as Thomas: '
+                      'the bigger the bubble, the more they share.</p>', body)
+        self.assertNotIn('swarm-size', page)
+        self.assertEqual(body.count('<p '), 2)      # that sentence, and the one for a reader with no script
         css = (Path(__file__).resolve().parent.parent / 'design' / 'styles.css').read_text(encoding='utf-8')
         # The chart is never squeezed beside the words (audit S6): at 1440
         # it drew 408px wide and its names came out 5 to 7px tall.
@@ -493,13 +497,14 @@ class SwarmLabelJsTests(_SwarmBase):
 
 class SwarmWordsTests(_SwarmBase):
 
-    def test_the_lede_says_choose_not_click_or_tap(self):
+    def test_the_lede_says_what_the_bubbles_are_and_gives_no_orders(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')
         self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
         self._seed_source('s-1111111111', '1880 census', people=(T, W))
         self._run(linked=False)
         page = self._read(f'persons/{T}.html')
-        self.assertIn('Choose a bubble to open that person', page)
+        lede = re.search(r'<p class="swarm-lede">(.*?)</p>', page, re.S).group(1)
+        self.assertNotRegex(lede, r'(?i)\b(click|tap|choose)\b')
         self.assertNotIn('Click or tap', page)
         self.assertEqual(self._swarm()['name'], 'Thomas Hartley')
 

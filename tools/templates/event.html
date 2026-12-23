@@ -17,7 +17,7 @@
     records and photos this site shows on their own. Nothing here says
     anyone or anything was left off. An event has no timeline of its own. -#}
 <article class="event">
-  <p class="page-kind">{{ event.kind_line }}</p>
+  <p class="page-kind{% if page_symbol %} has-symbol{% endif %}">{{ event.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ event.title }}</h1>
   {% if event.summary_html %}<div class="person-summary record-summary">{{ event.summary_html }}</div>{% endif %}
 
@@ -58,8 +58,8 @@
   {% if event.people %}
   {{ section_open('who-was-there') }}
   <h2 class="section-heading">Who was there</h2>
-  {#- Each person is a card: a small round portrait (or the drawn stand-in),
-      the name, and their part in plain words with their age that day. Past
+  {#- Each person is a small round portrait (or the drawn stand-in) with
+      the name and their part in plain words with their age that day. Past
       about eight people a table keeps a long guest list easy to scan. -#}
   {% if event.people | length > 8 %}
   {%- set first = event.people[:12] %}{% set rest = event.people[12:] %}

@@ -20,6 +20,8 @@ now, in `merge_moved:` (SPEC §9). Covered here:
   about a note a hand edit damaged (W140).
 
 Synthetic archives and temp copies of example-archive only.
+
+Run: py -3.14 -m pytest tests/test_merge_note.py -q
 """
 
 from __future__ import annotations

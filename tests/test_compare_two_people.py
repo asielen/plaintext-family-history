@@ -7,6 +7,8 @@ person comes first, a difference one person could have is never called a
 clash, and the page never says which it is. Each test builds a small temp
 archive, indexes it, and asks one question; expected answers come from the
 rules TOOLING §7d states. Temp fixtures only; fictional people.
+
+Run: py -3.14 -m pytest tests/test_compare_two_people.py -q
 """
 
 import contextlib

@@ -34,7 +34,7 @@ CALEB = 'p-075114a0f8'          # Thomas's father: ancestor no. 2
 # A relationship to Thomas Edward Hartley, the example's home person, as the
 # old line worded it, in plain text or HTML.
 ROOT_WORDS = re.compile(
-    r"Hartley(?:'|&#39;|&#x27;|\\u0027)s "
+    r"Hartley(?:'|’|&#39;|&#x27;|&rsquo;|\\u0027|\\u2019)s "
     r"(?:\d+(?:st|nd|rd|th) )?(?:great-)*(?:grand)?"
     r"(?:son|daughter|father|mother|child|brother|sister|wife|husband|cousin|niece|nephew"
     r"|uncle|aunt|half-brother|half-sister|stepson|stepdaughter|stepfather|stepmother)"
@@ -71,7 +71,7 @@ class SharedSiteTests(_Pages, unittest.TestCase):
         thomas = (self.out / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
         self.assertNotIn('See how', thomas)
         home = (self.out / 'index.html').read_text(encoding='utf-8')
-        self.assertNotRegex(home, r"(?i)(every|most) (person's|people's) pages? says?")
+        self.assertNotRegex(home, r"(?i)(every|most) (person['’]s|people['’]s) pages? says?")
 
     def test_a_direct_line_ancestor_keeps_the_family_tree_number(self):
         caleb = (self.out / 'persons' / f'{CALEB}.html').read_text(encoding='utf-8')

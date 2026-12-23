@@ -7,7 +7,7 @@ and asks `compare.run_compare` (or the CLI renderer) one question. Expected
 answers come from the rules TOOLING §7d states, never from the code's current
 output. Temp fixtures only; fictional people.
 
-    py -3.14 -m unittest tests.test_compare
+    py -3.14 -m pytest tests/test_compare.py -q
 """
 
 import hashlib

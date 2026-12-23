@@ -6,7 +6,7 @@ as a photo does - so if a sync tool or an export renames it, the file still
 says which source it is. A format that cannot hold one (a recording, a text
 transcript) is filed exactly as before, without a word about it.
 
-Run: py -3.14 -m unittest tests.test_process_document_keyword -v
+Run: py -3.14 -m pytest tests/test_process_document_keyword.py -q
 """
 
 from __future__ import annotations

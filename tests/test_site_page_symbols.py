@@ -1,18 +1,19 @@
 """test_site_page_symbols.py: small drawn symbols on the family site.
 
-What a relative sees: the People page opens with a small framed charm in the
-margin beside its title, a census page with a census tag, and Thomas Edward
-Hartley's timeline with a star beside his birth and two rings beside his
-wedding; his Key facts show the same star beside "Born". The home page has
-no drawing over its title. The symbols are decoration: the page still says
-what it is in words, a screen reader skips them, a title wraps exactly as it
-would without them, a phone gets none and paper gets none. Only the drawings
-a build's pages show are copied into the site (docs/DESIGN.md, "Symbols";
-TOOLING §12).
+What a relative sees: the People page opens with a small framed charm before
+its title, a census page with a census tag beside its two heading lines, and
+Thomas Edward Hartley's timeline with a star beside his birth and two rings
+beside his wedding; his Key facts show the same star beside "Born". The home
+page has no drawing over its title. The symbols are decoration: the page still
+says what it is in words, a screen reader skips them, and paper gets none.
+Only the drawings a build's pages show are copied into the site
+(docs/DESIGN.md, "Symbols"; TOOLING §12).
 """
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -31,7 +32,10 @@ PAGE_KINDS = ('home', 'person', 'family', 'source', 'place', 'event', 'story', '
               'what-s-new', 'search', 'numbers', 'surnames')
 RECORD_KINDS = ('census', 'birth-marriage-death', 'letter', 'newspaper', 'photograph',
                 'interview', 'gravestone', 'book', 'will-or-deed', 'church-record',
-                'passenger-list', 'military', 'proof-argument', 'keepsake', 'other')
+                'passenger-list', 'military', 'proof-argument', 'keepsake', 'other',
+                'land', 'directory', 'dna', 'website', 'ephemera', 'creative-work',
+                'naturalization', 'passport', 'draft-card', 'school', 'obituary', 'postcard',
+                'family-bible', 'recording', 'film', 'map')
 MARKS = ('born', 'baptised', 'married', 'moved', 'sailed', 'worked', 'counted', 'served',
          'died', 'buried', 'studied', 'joined')
 RULES = ('beads', 'contour', 'lights', 'moons', 'stitch')
@@ -89,11 +93,11 @@ def _outside_media(css: str) -> str:
 
 class ShippedFilesTests(unittest.TestCase):
 
-    def test_all_fifty_one_drawings_ship_with_the_tools(self):
+    def test_all_sixty_seven_drawings_ship_with_the_tools(self):
         want = ({f'page-{k}.svg' for k in PAGE_KINDS} | {f'record-{k}.svg' for k in RECORD_KINDS}
                 | {f'mark-{k}.svg' for k in MARKS} | {f'rule-{k}.svg' for k in RULES}
                 )
-        self.assertEqual(len(want), 51)
+        self.assertEqual(len(want), 67)
         self.assertEqual({f.name for f in SYMBOLS.iterdir()}, want)
         # Every one ships into an archive with the tools.
         import json
@@ -127,7 +131,7 @@ class ShippedFilesTests(unittest.TestCase):
     def test_every_symbol_the_tools_name_ships(self):
         named = (set(site._PAGE_SYMBOLS.values()) | set(site._RECORD_TAGS.values())
                  | set(site._CLAIM_TYPE_MARKS.values()) | set(site._EVENT_KIND_MARKS.values())
-                 | {'record-passenger-list'})
+                 | set(site._SUBTYPE_TAGS.values()))
         for stem in named:
             self.assertTrue((SYMBOLS / f'{stem}.svg').is_file(), stem)
 
@@ -172,14 +176,26 @@ class RecordTagTests(unittest.TestCase):
                 ('census', 'census'), ('vital-record', 'birth-marriage-death'),
                 ('newspaper', 'newspaper'), ('photo', 'photograph'),
                 ('interview', 'interview'), ('letter', 'letter'),
-                ('military-record', 'military'), ('land-record', 'will-or-deed'),
-                ('probate', 'will-or-deed'), ('directory', 'book'), ('book', 'book'),
+                ('military-record', 'military'), ('land-record', 'land'),
+                ('probate', 'will-or-deed'), ('directory', 'directory'), ('book', 'book'),
                 ('artifact', 'keepsake'), ('proof-argument', 'proof-argument'),
+                ('dna', 'dna'), ('website', 'website'), ('ephemera', 'ephemera'),
+                ('creative-work', 'creative-work'),
                 ('other', 'other')):
             self.assertEqual(site.record_tag(source_type), f'record-{tag}', source_type)
 
-    def test_a_type_with_no_tag_falls_back_to_the_source_symbol(self):
-        for source_type in ('dna', 'website', 'ephemera', '', None, 'scrapbook'):
+    def test_every_source_type_has_a_tag_of_its_own(self):
+        # A saved web page and a poem used to show the same general charm, and
+        # a deed the will's tag.
+        self.assertEqual(set(site._RECORD_TAGS), set(site.SOURCE_TYPES))
+        self.assertEqual(len(set(site._RECORD_TAGS.values())), len(site.SOURCE_TYPES))
+
+    def test_every_shipped_tag_is_one_a_record_can_show(self):
+        self.assertEqual({f'record-{k}' for k in RECORD_KINDS},
+                         set(site._RECORD_TAGS.values()) | set(site._SUBTYPE_TAGS.values()))
+
+    def test_a_word_that_is_no_source_type_falls_back_to_the_source_symbol(self):
+        for source_type in ('', None, 'scrapbook'):
             self.assertEqual(site.record_tag(source_type), 'page-source', source_type)
 
     def test_an_immigration_record_gets_the_passenger_list(self):
@@ -188,6 +204,67 @@ class RecordTagTests(unittest.TestCase):
         self.assertEqual(site.record_tag('Other', ' Immigration '), 'record-passenger-list')
         self.assertEqual(site.record_tag('other', 'campaign card'), 'record-other')
         self.assertEqual(site.record_tag('census', 'immigration'), 'record-census')
+
+    def test_a_kind_named_in_the_subtype_gets_its_own_tag(self):
+        for source_type, subtype, tag in (
+                ('newspaper', 'obituary', 'obituary'), ('letter', 'Postcard', 'postcard'),
+                ('military-record', 'draft card', 'draft-card'),
+                ('military-record', 'draft-card', 'draft-card'),
+                ('other', 'naturalization', 'naturalization'), ('other', 'passport', 'passport'),
+                ('other', 'family bible', 'family-bible'), ('book', 'family bible', 'family-bible'),
+                ('other', 'yearbook', 'school'), ('other', 'church register', 'church-record'),
+                ('photo', 'gravestone', 'gravestone'), ('land-record', 'map', 'map'),
+                ('interview', 'audio recording', 'recording'), ('other', 'home movie', 'film'),
+                ('other', 'letter', 'letter')):
+            self.assertEqual(site.record_tag(source_type, subtype), f'record-{tag}', (source_type, subtype))
+
+    def test_the_words_are_the_ones_the_spec_fixes(self):
+        # The owner types the word he read in the SPEC, or picks the one the
+        # process-source skill offered; if the lists drift, his passport goes
+        # back to a blank sheet.
+        for name, start in (('SPEC.md', 'spell these common subtypes one way, lowercase: '),
+                            ('docs/DESIGN.md', 'and its type can hold one: '),
+                            ('.claude/skills/process-source/SKILL.md', "use it as the source's `subtype:`** (SPEC §14): ")):
+            text = (ROOT / name).read_text(encoding='utf-8')
+            self.assertEqual(text.count(start), 1, name)
+            words = re.findall(r'`([^`]+)`', text.split(start)[1].split('.')[0])
+            self.assertEqual(words, list(site._SUBTYPE_TAGS), name)
+
+    def test_a_kind_shows_on_every_type_it_is_filed_under(self):
+        # A gravestone page saved from the web is filed as a website, and a
+        # home movie someone made as a creative work: each is still that kind.
+        for source_type, subtype, tag in (
+                ('website', 'gravestone', 'gravestone'), ('website', 'obituary', 'obituary'),
+                ('ephemera', 'postcard', 'postcard'), ('ephemera', 'map', 'map'),
+                ('creative-work', 'audio recording', 'recording'), ('creative-work', 'home movie', 'film'),
+                ('artifact', 'gravestone', 'gravestone'), ('artifact', 'postcard', 'postcard'),
+                ('artifact', 'family bible', 'family-bible'),
+                # A type that cannot hold the kind keeps its own tag.
+                ('website', 'draft card', 'website'), ('ephemera', 'obituary', 'ephemera'),
+                ('creative-work', 'map', 'creative-work'), ('artifact', 'map', 'keepsake')):
+            self.assertEqual(site.record_tag(source_type, subtype), f'record-{tag}', (source_type, subtype))
+
+    def test_the_words_name_the_kind_the_tag_shows(self):
+        for source_type, subtype, words in (
+                ('other', 'passport', 'Passport'), ('other', 'Draft-Card', 'Draft card'),
+                ('book', 'family bible', 'Family Bible'), ('website', 'gravestone', 'Gravestone'),
+                ('other', 'letter', 'Letter'), ('other', 'vital record', 'Vital record'),
+                # No fixed word, or a kind the type cannot hold: the type.
+                ('other', 'membership roster', 'Other'), ('census', 'yearbook', 'Census'),
+                ('vital-record', '', 'Vital record'), (None, None, 'Other')):
+            self.assertEqual(site.record_kind_words(source_type, subtype), words, (source_type, subtype))
+
+    def test_any_other_subtype_keeps_the_general_tag(self):
+        for word in ('diploma', 'headstone', 'membership roster', 'campaign card'):
+            self.assertEqual(site.record_tag('other', word), 'record-other', word)
+
+    def test_a_subtype_is_never_guessed_at(self):
+        # A longer phrase, or a kind the type cannot hold, changes nothing.
+        for source_type, subtype, tag in (
+                ('newspaper', 'obituary index', 'newspaper'), ('other', 'letter to the editor', 'other'),
+                ('dna', 'map', 'dna'), ('census', 'yearbook', 'census'),
+                ('newspaper', 'postcard', 'newspaper'), ('other', 'family notes', 'other')):
+            self.assertEqual(site.record_tag(source_type, subtype), f'record-{tag}', (source_type, subtype))
 
     def test_case_does_not_matter(self):
         self.assertEqual(site.record_tag(' Census '), 'record-census')
@@ -271,11 +348,57 @@ class SitePageTests(_Base):
                          ['../assets/symbols/record-census.svg'])
         # Half as tall again as a page's charm.
         self.assertEqual(_symbol_size(html, 'page-symbol record-tag'), [(48, 62)])
-        self.assertIn('<p class="page-kind">Source, Census</p>', html)
+        self.assertIn('<p class="page-kind has-symbol">Source, Census</p>', html)
 
-    def test_a_source_type_with_no_tag_shows_the_source_symbol(self):
+    def test_the_kind_the_tag_shows_is_also_said_in_words(self):
+        # A passport tag over "Source, Other" told a screen reader user, or
+        # anyone reading the printed page, less than the picture did.
         self._seed_person(self.PID, 'Thomas Edward Hartley', surname='Hartley')
-        self._seed_source('s-7k2m9q4w1e', 'A family web page', source_type='website',
+        self._seed_source(
+            's-ge9ac9h64p', 'Passport, 1866', source_type='other', people=(self.PID,),
+            frontmatter=('---\nid: s-ge9ac9h64p\ntitle: Passport, 1866\n'
+                         'source_type: other\nsubtype: passport\ncitation: "A passport."\n'
+                         '---\n\n## Claims\n'))
+        self._seed_claim('c-aaaaaaaaa3', 's-ge9ac9h64p', 'residence', 'Fairview, Kansas',
+                         date_edtf='1866', persons=(self.PID,))
+        self._run()
+        page = self._read('sources/s-ge9ac9h64p.html')
+        self.assertIn('<p class="page-kind has-symbol">Source, Passport</p>', page)
+        # The row on the Sources page and on his page, and the list the
+        # browser redraws the first from.
+        self.assertIn('<small class="rrow-line">Passport', self._read('sources.html'))
+        person = self._read(f'persons/{self.PID}.html')
+        self.assertIn('<small class="rrow-line">Passport', person)
+        data = self._read('data/sources-data.js')
+        self.assertIn('"k":"Passport"', data)
+        # The filter still goes by the type.
+        self.assertIn('"type":"Other"', data)
+        self.assertIn('data-f-type="Other"', person)
+        self.assertNotIn('data-f-type="Passport"', person)
+        # The "What this record says" panel reads its kind from the row.
+        self.assertIn('data-kind="Passport"', person)
+        self.assertIn("getAttribute('data-kind')",
+                      (TEMPLATES / 'vendor' / 'fha-records.js').read_text(encoding='utf-8'))
+        surname = self._read('surnames/hartley.html')
+        self.assertIn('<small class="rrow-line">Passport', surname)
+        self.assertIn('data-f-type="Other"', surname)
+
+    def test_the_browser_draws_the_same_words(self):
+        if shutil.which('node') is None:
+            self.skipTest('node is not installed')
+        script = (TEMPLATES / 'vendor' / 'fha-index.js').read_text(encoding='utf-8')
+        start = script.index('function sourceRowData(')
+        body = script[start:script.index('api.sourceRowData', start)]
+        out = subprocess.run(
+            ['node', '-e', 'function peopleWords(){return "";}' + body
+             + 'console.log([{type:"Other",k:"Passport"},{type:"Other"}]'
+               '.map(function(r){return sourceRowData(r,null,[]).kind;}).join());'],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip(), 'Passport,Other', out.stderr)
+
+    def test_a_type_the_tools_do_not_know_shows_the_source_symbol(self):
+        self._seed_person(self.PID, 'Thomas Edward Hartley', surname='Hartley')
+        self._seed_source('s-7k2m9q4w1e', 'A family scrapbook', source_type='scrapbook',
                           people=(self.PID,))
         self._run()
         html = self._read('sources/s-7k2m9q4w1e.html')
@@ -481,49 +604,25 @@ class StylesheetTests(unittest.TestCase):
             self.assertNotIn('tl-mark', block)
         self.assertEqual(len(_media_blocks(css, 'screen and (prefers-color-scheme: dark)')), 1)
 
-    def test_the_charm_shows_at_every_width(self):
-        # Plan item Q1: a phone reader sees what kind of page it is too. The
-        # charm sits small before the title's first word everywhere and hangs
-        # in the margin on a wide screen (rem, so text size counts).
+    def test_the_symbol_needs_no_has_rule_and_never_hangs(self):
         css = _css()
-        everywhere = _outside_media(css)
-        # From where the sheet's side padding (5vw, up to 4rem) is full: the
-        # 3rem tag, its 0.5rem gap and 0.5rem of paper beside it.
-        wide = ''.join(_media_blocks(css, '(min-width: 80rem)'))
-        self.assertIn('padding: var(--sheet-pad-top) var(--sheet-pad-x) var(--space-7)', css)
-        self.assertIn('--sheet-pad-x:   clamp(1rem, 5vw, 4rem);', css)
-        self.assertNotIn('(min-width: 75rem)', css)
-        inline = re.search(r'(?m)^\.page-symbol \{([^}]*)\}', everywhere).group(1)
-        self.assertIn('display: inline-block', inline)
-        self.assertIn('height: 0.85em', inline)
-        rule = re.search(r'(?m)^\s*\.page-symbol \{([^}]*)\}', wide).group(1)
-        self.assertIn('display: block', rule)
-        self.assertIn('position: absolute', rule)
-        self.assertNotIn('curtain', css)
+        rules = css.split('.page-symbol { display: inline-block;', 1)[1].split('.timeline li.tl-marked', 1)[0]
+        # The template marks the lines; no :has(), which older browsers lack.
+        self.assertNotIn(':has(', rules)
+        # Nothing places it from the title's right or left edge outwards.
+        self.assertNotIn('calc(100%', rules)
+        # Beside the two lines on a screen only: a printed page has no symbol,
+        # so nothing may hold a place for one there.
+        self.assertIn('padding-left: 3.75rem', ''.join(_media_blocks(css, 'screen and (min-width: 40rem)')))
 
-    def test_the_charm_hangs_in_the_margin_beside_the_title(self):
-        css = _css()
-        wide = ''.join(_media_blocks(css, '(min-width: 80rem)'))
-        # The template marks the title; no :has(), which older browsers lack.
-        self.assertRegex(wide, r'h1\.has-symbol \{ position: relative; \}')
-        self.assertNotIn(':has(', css.split('.page-symbol { display: inline-block;', 1)[1]
-                         .split('.cite-copy', 1)[0])
-        rule = re.search(r'\.page-symbol \{([^}]*)\}', wide).group(1)
-        # Left of the title by a gap, centred on its first line, full size.
-        self.assertIn('right: calc(100% + var(--space-2))', rule)
-        self.assertIn('top: calc((1lh - var(--charm-h)) / 2)', rule)
-        self.assertIn('width: 2.6rem', rule)
-        self.assertIn('--charm-h: 2.6rem', rule)
-        self.assertIn('object-fit: contain', rule)
-        tag = re.search(r'\.page-symbol\.record-tag \{([^}]*)\}', wide).group(1)
-        self.assertIn('--charm-h: 3.9rem', tag)
-        # Said again here: the narrow screen's tag height is the more exact
-        # selector, and would keep the tag at the size of a letter.
-        self.assertIn('height: var(--charm-h)', tag.split('--charm-h: 3.9rem;')[1])
-        self.assertIn('width: 3rem', tag)
-        self.assertIn('top: 0', tag)
-        # No second rule nudges it on pages with a kind line.
-        self.assertNotIn('.page-kind + .page-symbol', css)
+    def test_a_kind_over_a_title_is_marked_with_the_title(self):
+        # The kind line and the title step aside together, or the symbol
+        # would stand on the kind's words.
+        kind = re.compile(r'<p class="page-kind([^"]*)">[^\n]*\n\s*<h1\{% if page_symbol %\} class="has-symbol"')
+        found = {t.name: kind.search(t.read_text(encoding='utf-8')) for t in TEMPLATES.glob('*.html')}
+        marked = {name: m.group(1) for name, m in found.items() if m}
+        self.assertEqual(sorted(marked), ['event.html', 'family.html', 'place.html', 'source.html', 'story.html'])
+        self.assertEqual(set(marked.values()), {'{% if page_symbol %} has-symbol{% endif %}'})
 
     def test_a_timeline_mark_sits_in_the_bullets_place(self):
         rule = re.search(r'(?m)^\.tl-mark \{([^}]*)\}', _outside_media(_css())).group(1)
@@ -542,6 +641,108 @@ class StylesheetTests(unittest.TestCase):
                                r'[^{]*\.prow-face\.is-charm img \{\s*'
                                r'filter: drop-shadow\(0 0 0\.5px var\(--ink-soft\)\) '
                                r'drop-shadow\(0 0 0\.5px var\(--ink-soft\)\); \}')
+
+
+CHROME = next((c for c in ('C:/Program Files/Google/Chrome/Application/chrome.exe',
+                           '/usr/bin/google-chrome', '/usr/bin/chromium') if Path(c).exists()), None)
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class PlacementTests(unittest.TestCase):
+    """Where the symbol stands on the built page, measured in a real browser.
+
+    It hung in the sheet's margin once, almost touching the sheet's edge, and
+    looked tacked on. It belongs with the words: on their left edge, clear of
+    them, and never over the lines above and below.
+    """
+
+    # The page's text column, the symbol, and every line of words near it.
+    PROBE = r"""(function () {
+      function box(r) { return [r.left, r.top, r.right, r.bottom]; }
+      function lines(el) {
+        var out = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), n;
+        while ((n = walk.nextNode())) {
+          if (!n.data.trim()) continue;
+          var range = document.createRange();
+          range.selectNodeContents(n);
+          Array.prototype.forEach.call(range.getClientRects(), function (r) { if (r.width > 1) out.push(box(r)); });
+        }
+        return out;
+      }
+      var h1 = document.querySelector('main h1'), kind = h1.previousElementSibling;
+      if (kind && !kind.classList.contains('page-kind')) kind = null;
+      var crumbs = document.querySelector('main .crumbs, main nav');
+      var next = h1.nextElementSibling || h1.parentElement.nextElementSibling;
+      return {column: h1.getBoundingClientRect().left, symbol: box(h1.querySelector('.page-symbol').getBoundingClientRect()),
+              title: lines(h1), kind: kind ? lines(kind) : [], crumbs: crumbs ? lines(crumbs) : [],
+              below: next ? lines(next) : [], wide: document.documentElement.scrollWidth - innerWidth};
+    })()"""
+
+    PAGES = {'record': 'sources/s-3p8v6n0d5t.html', 'record, long title': 'sources/s-7xzcj5506r.html',
+             'event': 'events/e-5h4rq3mh5j.html', 'story': 'stories/*.html', 'family': 'families/*.html',
+             'place': 'places/*.html', 'search': 'search.html'}
+
+    @classmethod
+    def setUpClass(cls):
+        # Every page measured once at each width: a phone, a small tablet and a desk.
+        from _cdp import Cdp
+        from example_site import example_site
+        cls.out, _ = example_site(site)
+        cls.measured = []
+        for width in (390, 700, 1440):
+            cdp = Cdp(CHROME, width=width, shared=True)
+            try:
+                if width < 700:
+                    cdp.phone(width)
+                for name, path in cls.PAGES.items():
+                    cdp.open(sorted(cls.out.glob(path))[0].as_uri())
+                    cls.measured.append((name, width, cdp.value(cls.PROBE)))
+            finally:
+                cdp.close()
+
+    def test_it_stands_on_the_texts_left_edge_and_clear_of_every_line(self):
+        for name, width, got in self.measured:
+            with self.subTest(page=name, width=width):
+                left, top, right, bottom = got['symbol']
+                # Its drawn edge is on the text's edge: the picture's blank rim
+                # may reach a hair past it, the drawing never does.
+                self.assertGreaterEqual(left, got['column'] - 5)
+                self.assertLessEqual(left, got['column'] + 1)
+                self.assertLessEqual(got['wide'], 0)
+                for part in ('title', 'kind', 'crumbs', 'below'):
+                    for l, t, r, b in got[part]:
+                        if part in ('crumbs', 'below'):   # nothing above or under it is touched
+                            self.assertTrue(b <= top + 1 or t >= bottom - 1, (part, got['symbol'], (l, t, r, b)))
+                        elif t < bottom - 4 and b > top + 4:   # a line it stands beside
+                            self.assertGreaterEqual(l, right + 5, (part, got['symbol'], (l, t, r, b)))
+
+    def test_beside_two_lines_it_is_as_tall_as_they_are(self):
+        # From a small tablet up, a page that names its kind over the title
+        # has the symbol beside both lines, and both start at one place.
+        beside = [m for m in self.measured if m[1] >= 700 and m[2]['kind']]
+        self.assertEqual({m[0] for m in beside}, set(self.PAGES) - {'search'})
+        for name, width, got in beside:
+            with self.subTest(page=name, width=width):
+                left, top, right, bottom = got['symbol']
+                first = min(got['title'], key=lambda r: r[1])
+                self.assertAlmostEqual(got['kind'][0][0], first[0], delta=4)
+                self.assertEqual({round(r[0]) for r in got['title'] if r[0] < first[0] + 30}, {round(first[0])})
+                block = first[3] - got['kind'][0][1]
+                self.assertGreater(bottom - top, 0.6 * block)
+                self.assertLess(abs((top + bottom) / 2 - (got['kind'][0][1] + first[3]) / 2), 6)
+
+    def test_paper_keeps_no_empty_place_for_it(self):
+        from _cdp import Cdp
+        cdp = Cdp(CHROME, width=1050, shared=True)
+        try:
+            cdp.paper()
+            cdp.open((self.out / self.PAGES['record']).as_uri())
+            got = cdp.value(self.PROBE)
+        finally:
+            cdp.close()
+        self.assertEqual(got['symbol'][2] - got['symbol'][0], 0)   # not on the paper
+        self.assertAlmostEqual(got['title'][0][0], got['column'], delta=2)
+        self.assertAlmostEqual(got['kind'][0][0], got['column'], delta=2)
 
 
 class QuickRebuildTests(unittest.TestCase):

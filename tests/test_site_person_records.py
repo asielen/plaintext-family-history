@@ -176,7 +176,7 @@ class AlsoLinkedTests(_Records):
         self.assertIn('Also linked (1)', folded)
         self.assertIn('s-iiiiiiiiii', folded)
         self.assertNotIn('s-iiiiiiiiii', main)
-        self.assertIn('<span class="sect-count">4 records</span>', records)
+        self.assertIn('<span class="sect-count">3 records, and 1 more under “Also linked”</span>', records)
 
     def test_no_also_linked_when_every_record_says_something(self):
         self.seed()
@@ -584,10 +584,78 @@ class RecordsInChromeTests(_Records):
         self.assertIn('<p class="says-when">3 March 1840 · Vital record</p>', panel)
         self.assertIn('<li class="says-agrees"><span class="says-mark" aria-hidden="true">✓</span>'
                       '<span class="visually-hidden">Agrees with this page: </span><span class="says-what">', panel)
-        self.assertIn(f'<p class="says-open"><a href="../sources/{REGISTER}.html">Open the record\'s page →</a></p>',
+        self.assertIn(f'<p class="says-open"><a href="../sources/{REGISTER}.html">Open the record’s page →</a></p>',
                       panel)
         self.assertFalse(out['chosenAfterPaging'])   # page 2: that row is gone
         self.assertTrue(out['panelHidden'])
+
+
+@unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+class AlsoLinkedLookTests(_Records):
+    """The fold the Records heading sends a reader to, drawn: its button
+    stands clear of the lists above and below it, and on a phone its rows
+    break between words."""
+
+    LOOK = """JSON.stringify((function () {
+      var fold = document.querySelector('.records-also');
+      fold.open = true;
+      var box = function (el) { return el.getBoundingClientRect(); };
+      var button = box(fold.querySelector('summary')), row = fold.querySelector('.rrow');
+      var date = row.querySelector('.rrow-date'), split = [];
+      Array.prototype.forEach.call(date.querySelectorAll('b, small'), function (el) {
+        var text = el.firstChild, at = 0;
+        text.data.split(' ').forEach(function (word) {
+          var r = document.createRange();
+          r.setStart(text, at); r.setEnd(text, at + word.length);
+          if (r.getClientRects().length > 1) split.push(word);
+          at += word.length + 1;
+        });
+      });
+      return {above: button.top - box(document.querySelector('.records-list')).bottom,
+              below: box(fold.querySelector('ul')).top - button.bottom,
+              split: split, says: date.innerText.replace(/\\s+/g, ' ').trim(),
+              dateLines: Math.round(box(date).height / parseFloat(getComputedStyle(date).lineHeight)),
+              over: row.scrollWidth - row.clientWidth};
+    })())"""
+
+    def portrait(self):
+        self.seed()
+        # A portrait whose one fact about Thomas nobody has reviewed: the
+        # longest words a row's last column can hold, beside a date and an age.
+        self.source('s-iiiiiiiiii', 'Studio portrait of Thomas', source_type='photo', date='1895~')
+        self.conn.execute("INSERT INTO source_people(source_id, person_id) VALUES ('s-iiiiiiiiii', ?)", (THOMAS,))
+        self.claim('c-iiiiiiiiii', 's-iiiiiiiiii', 'residence', '1895', [THOMAS], status='suggested')
+        self.build()
+        self.assertIn('Names Thomas, not reviewed yet', self.records())
+
+    def look(self, width: int) -> dict:
+        import json
+        cdp = Cdp(idx.CHROME, width, 900, shared=True)
+        try:
+            if width < 600:
+                cdp.phone(width, 844)
+            cdp.open((self.out / 'persons' / f'{THOMAS}.html').as_uri())
+            cdp.frames(2)
+            return json.loads(cdp.value(self.LOOK))
+        finally:
+            cdp.close()
+
+    def test_the_button_stands_clear_of_both_lists(self):
+        self.portrait()
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                look = self.look(width)
+                self.assertGreaterEqual(look['above'], 8)
+                self.assertGreaterEqual(look['below'], 8)
+
+    def test_a_phone_breaks_the_date_and_the_age_between_words(self):
+        # They read "about 1895 a / ge about / 55".
+        self.portrait()
+        look = self.look(390)
+        self.assertEqual(look['split'], [])
+        self.assertEqual(look['says'], '4 about 1895 age about 55')
+        self.assertEqual(look['dateLines'], 1)
+        self.assertLessEqual(look['over'], 0)
 
 
 # The shapes a family's photos come in: (file, width, height, faces as

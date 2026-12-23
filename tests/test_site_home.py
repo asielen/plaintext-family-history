@@ -436,7 +436,7 @@ class WaysInTests(_Home):
         self._seed_rel(CALEB, 'child', THOMAS, claim_id='c-f000000001')
         self._run()
         home = self.home()
-        self.assertNotRegex(home, r"(?i)(every|each|most) (person's|people's) pages? says?")
+        self.assertNotRegex(home, r"(?i)(every|each|most) (person['’]s|people['’]s) pages? says?")
         self.assertNotIn('how they are related to Thomas Hartley', home)
 
     def test_page_count_matches_the_pages_written(self):

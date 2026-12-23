@@ -5,7 +5,7 @@ into inbox/, reusing the ingest path) and two read-only archive queries
 (suggestNames, checkUrl). No network, no browser - the framing is exercised with
 in-memory byte streams and the queries against a tiny fixture archive.
 
-Run: python -m unittest tests.test_capture_host -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_capture_host.py -q
 """
 
 import base64

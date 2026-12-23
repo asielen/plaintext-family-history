@@ -9,7 +9,7 @@ three shapes the eligibility rule (`_plan`) has to tell apart. Photos are
 out of scope for this tool by design (see `reorganize.py`'s module
 docstring), so no photos fixture is needed here.
 
-Run: py -3.14 -m unittest tests.test_reorganize -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_reorganize.py -q
 """
 
 import contextlib
