@@ -1252,12 +1252,14 @@ def _open_backup(
     processing group after group) is handed the outer run's object so the
     "no safety copies" warning is said once, not once per group. `files` are
     the files about to be written to, so a warning names documents when the
-    run writes to documents (PR #287); without them it speaks of photos.
+    run writes to documents (PR #287); without them it speaks of photos. With
+    an empty list nothing is written to, and nothing is said.
     """
     if backup is None:
         backup = _RUN.backup if _RUN is not None else OriginalBackup(archive_root, fha_config)
-    backup.announce(files)
-    _flush_backup_messages(backup)
+    if files is None or files:
+        backup.announce(files)
+        _flush_backup_messages(backup)
     return backup
 
 
@@ -3323,11 +3325,12 @@ def process_photo(
         links=_links_for(archive_root, fha_config),
     )
 
+    written = None if to_write or new_people else []        # for the word about safety copies
     if dry_run:
         # Announce-only: says where the safety copy would go (or that none is
         # configured) and writes nothing - a preview must show the guard the
         # live run would apply, or it is not a preview of that run.
-        _open_backup(archive_root, fha_config, backup)
+        _open_backup(archive_root, fha_config, backup, written)
         _say_which_id(sid, again, dry_run=True)
         kw_desc = ' + '.join(([f'SOURCE: {sid}'] if to_write else [])
                              + ([f'{len(new_people)} P-id keyword(s)'] if new_people else []))
@@ -3342,7 +3345,7 @@ def process_photo(
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
         return EXIT_CLEAN
 
-    backup = _open_backup(archive_root, fha_config, backup)
+    backup = _open_backup(archive_root, fha_config, backup, written)
     err = _tag_photo(file_path, to_write, new_people, backup=backup)
     if err is not None:
         print(f'ERROR: exiftool could not embed SOURCE keyword in {file_path.name}: {err}',
@@ -3581,8 +3584,9 @@ def process_photo_group(
         links=_links_for(archive_root, fha_config),
     )
 
+    written = None if any([*to_write.values(), *per_member_new_people.values()]) else []
     if dry_run:
-        _open_backup(archive_root, fha_config, backup)
+        _open_backup(archive_root, fha_config, backup, written)
         _say_which_id(sid, again, dry_run=True, what=f' for a {len(members)}-file variation set')
         for m in ordered:
             tag = 'primary' if m == primary else _variation_role_copy(m, False)[0]
@@ -3597,7 +3601,7 @@ def process_photo_group(
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
         return EXIT_CLEAN
 
-    backup = _open_backup(archive_root, fha_config, backup)
+    backup = _open_backup(archive_root, fha_config, backup, written)
     embedded: list[Path] = []
     try:
         for m in ordered:
@@ -5616,7 +5620,7 @@ def _attach_more_engine(
         if more_original_name:
             entry.append(f'    original_filename: {_yaml_inline(more_original_name)}')
         if dry_run:
-            _open_backup(archive_root, fha_config, backup)
+            _open_backup(archive_root, fha_config, backup, None if to_write else [])
             if to_write:
                 print(f'[dry-run] Would embed SOURCE: {sid} in {more_file.name} (no rename)')
             if needs_dna_upgrade:
@@ -5665,7 +5669,7 @@ def _attach_more_engine(
             print(f'ERROR: could not add files: entry to '
                   f'{_rel(record_path, archive_root)}: {e}', file=sys.stderr)
             return EXIT_FAILURE
-        backup = _open_backup(archive_root, fha_config, backup)
+        backup = _open_backup(archive_root, fha_config, backup, None if to_write else [])
         err = _tag_photo(more_file, to_write, [], backup=backup)
         if err is not None:
             print(f'ERROR: exiftool could not embed SOURCE keyword in {more_file.name}: {err}',

@@ -250,6 +250,16 @@ class FiledAgainUnderItsId(LostBase):
             self.assertNotIn('Minted', out)
             before = self.tree()
 
+    def test_no_word_of_writing_into_a_photo_that_is_not_written_into(self) -> None:
+        self.person()
+        barn, mill = 'photos/Trip/barn.jpg', 'photos/Trip/mill.jpg'
+        self.photo(), self.photo('photos/Trip/farm-back.jpg'), self.photo(barn, OTHER), self.photo(mill, OTHER)
+        for argv in ((FARM, '--variants', 'one'), (barn,), (OTHER, '--more', mill, 'photo')):
+            for more in (['--people', THOMAS, '--dry-run'], ['--dry-run'], [])[argv[0] == OTHER:]:
+                rc, out, err = self.run_cli(*argv, *more)
+                self.assertEqual((rc, 'about to write' in out + err), (EXIT_CLEAN, '--people' in more),
+                                 (argv, more, out + err))
+
     def test_a_letter_another_program_renamed(self) -> None:
         letter = self.photo('documents/letter/scan 12.pdf')
         rc, _out, err = self.run_cli('documents/letter/scan 12.pdf', '--title', 'Farm deed')
