@@ -21438,7 +21438,9 @@ def persons_named(conn: sqlite3.Connection, text: str) -> list[dict]:
 
     Reads the index's `aliases` table, the same surface `[[Name]]` links
     resolve through: a person's `name:`, `aliases:` and name variants, matched
-    whole and without regard to case. Returns [{'id', 'name', 'birth',
+    whole and without regard to case. When nobody has the name so, its marks
+    and accents are read past as well (`fold_typed`: O'Brien finds O’Brien,
+    Muller finds Müller). Returns [{'id', 'name', 'birth',
     'death'}] for every active (not merged) person carrying it, sorted by
     name and id. One match is the person meant; two or more is a choice the
     human makes (two John Smiths are normal, SPEC §7), so a caller never
@@ -21452,17 +21454,20 @@ def persons_named(conn: sqlite3.Connection, text: str) -> list[dict]:
     # way round. The LIKE narrows the rows (each space may stand for any
     # run of characters); the exact comparison is the collapsed one below.
     escaped = key.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-    rows = conn.execute(
-        "SELECT a.alias, p.id, p.name, p.birth, p.death FROM aliases a "
-        "JOIN persons p ON p.id = a.canonical_id "
-        "WHERE a.alias LIKE ? ESCAPE '\\' "
-        "AND COALESCE(p.status, 'active') != 'merged'",
-        ('%' + escaped.replace(' ', '%') + '%',)).fetchall()
     found: dict[str, dict] = {}
-    for alias, pid, name, birth, death in rows:
-        if id_type_of(str(pid)) == 'P' and ' '.join(str(alias).lower().split()) == key:
-            found[pid] = {'id': pid, 'name': name or '', 'birth': birth or '',
-                          'death': death or ''}
+    for like, read in ('%' + escaped.replace(' ', '%') + '%', str.lower), ('%', fold_typed):
+        typed = ' '.join(read(key).split())
+        rows = conn.execute(
+            "SELECT a.alias, p.id, p.name, p.birth, p.death FROM aliases a "
+            "JOIN persons p ON p.id = a.canonical_id "
+            "WHERE a.alias LIKE ? ESCAPE '\\' "
+            "AND COALESCE(p.status, 'active') != 'merged'", (like,)).fetchall()
+        for alias, pid, name, birth, death in rows:
+            if typed and id_type_of(str(pid)) == 'P' and ' '.join(read(str(alias)).split()) == typed:
+                found[pid] = {'id': pid, 'name': name or '', 'birth': birth or '',
+                              'death': death or ''}
+        if found:
+            break
     return sorted(found.values(), key=lambda m: (m['name'], m['id']))
 
 

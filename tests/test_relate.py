@@ -849,9 +849,10 @@ class NameInsteadOfIdTests(unittest.TestCase):
         cls.root = _build()
 
     def test_an_unambiguous_name_resolves(self):
-        r = relate.run_relate(self.root, load_fha_yaml(self.root), 'ann aye', 'Bea Bee')
-        self.assertEqual(r.exit_code, EXIT_CLEAN)
-        self.assertEqual(r.data['blood']['relationship'], 'first cousin')
+        for one, other in (('ann aye', 'Bea Bee'), ('Ánn Aye', "Bea B'ee")):
+            r = relate.run_relate(self.root, load_fha_yaml(self.root), one, other)
+            self.assertEqual(r.exit_code, EXIT_CLEAN)
+            self.assertEqual(r.data['blood']['relationship'], 'first cousin')
 
     def test_a_name_nobody_carries_points_to_find(self):
         r = relate.run_relate(self.root, load_fha_yaml(self.root), 'Nobody Here', B)
