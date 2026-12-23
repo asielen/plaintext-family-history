@@ -2885,7 +2885,7 @@
     {
       "path": ".fha/tools/templates/workbench/workbench.js",
       "category": "operating",
-      "sha256": "84f1d072c53f506ebdaf0a25a2cf027cd8023d6a044ff2ae72a0080669aedaad",
+      "sha256": "2039a6e0a91db3fe2d46a53beccbf2f49f2fefc15662940f2c4adb0efb0f2f81",
       "spec_version": "2.94",
       "src": "tools/templates/workbench/workbench.js"
     },
