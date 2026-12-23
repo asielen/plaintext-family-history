@@ -915,6 +915,7 @@ class FinalAuditChartsInChromeTests(_Site):
         var f = fold.getBoundingClientRect(), t = fold.querySelector('summary').getBoundingClientRect();
         var li = [].filter.call(fold.querySelectorAll('li'), function (x) { return x.checkVisibility(); });
         return {under: f.top - c.bottom, tall: f.height, line: [t.left + t.width / 2, t.top + t.height / 2, t.height],
+                says: fold.querySelector('summary').innerText.trim(),
                 middle: (g.left + g.right) / 2 - (s.left + s.right) / 2, wide: c.width, room: Math.min(s.width, 896),
                 names: li.map(function (x) { return x.innerText.replace(/\\s+/g, ' ').trim(); }),
                 columns: new Set(li.map(function (x) { return Math.round(x.getBoundingClientRect().left); })).size,
@@ -926,6 +927,7 @@ class FinalAuditChartsInChromeTests(_Site):
                 cdp = self._swarm_tab(width, height, phone)
                 shut = cdp.value(self.NAMES)
                 self.assertEqual(shut['names'], [])
+                self.assertEqual(shut['says'], 'See everyone as a list')
                 # One line right under the bubbles, which have the whole
                 # column and stand in the middle of it.
                 self.assertGreaterEqual(shut['under'], 0)
@@ -963,6 +965,8 @@ class FinalAuditChartsInChromeTests(_Site):
         self.assertEqual(cdp.value(on_paper), [False] * 6)
         cdp.value("document.querySelector('.swarm-top').open = true")
         self.assertEqual(cdp.value(on_paper), [True, True, True, False, False, True])
+        # Nothing is pressed on paper: a title stands over the names there.
+        self.assertEqual(cdp.value("document.querySelector('.swarm-top summary').innerText.trim()"), 'Everyone, those who share most first')
 
     def test_the_largest_bubbles_carry_names_that_touch_nothing(self):
         # The audit's phone saw nine dots and no names, the whole chart 120px

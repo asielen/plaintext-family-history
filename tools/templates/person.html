@@ -503,7 +503,7 @@
   </div>
   <div class="swarm-chart" hidden></div>
   <details class="stories-more swarm-top" data-print-shut>
-  <summary class="ctl">{{ sr.top_line }}{{ icon('down') }}</summary>
+  <summary class="ctl"><span class="screen-only">{{ sr.top_line }}</span><span class="print-only-inline">{{ sr.top_title }}</span>{{ icon('down') }}</summary>
   <ol>
   {%- for n in sr.top %}
     <li><span class="swarm-dot swarm-{{ n.g }}" aria-hidden="true"></span><span>{% if n.u %}<a href="{{ n.u }}">{{ n.n }}</a>{% else %}{{ n.n }}{% endif %}

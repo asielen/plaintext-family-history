@@ -2409,8 +2409,6 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
                 margin: 0; padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); break-inside: avoid; }
 .swarm-top-line { display: block; color: var(--muted); font-size: var(--text-sm); }
 @media (pointer: coarse), (max-width: 40rem) { .swarm-top > summary { min-height: 2.75rem; } }
-/* One line on the smallest phones too. */
-@media (max-width: 22rem) { .swarm-top > summary { gap: var(--space-1); padding-inline: var(--space-2); } }
 .swarm-lede-plain { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
 /* fha-swarm.js cuts the drawing to its rings and caps it at one pixel a
    unit (an inline max-width), so a phone's column holds it whole and a wide

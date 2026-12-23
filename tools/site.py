@@ -31494,8 +31494,9 @@ class _SiteBuilder:
         owner's preview draws everyone. The chart holds the `_SWARM_CAP`
         people who share the most and says how many more there are; the
         `_SWARM_TOP` largest are named with their counts in a fold under it
-        (`top`, and `top_line` for the words on the fold). A bubble links a
-        page only when the person has one here.
+        (`top`), under words to press (`top_line`) that are a title on paper
+        (`top_title`). A bubble links a page only when the person has one
+        here.
 
         The ids the chart names are kept with the page's build record
         (`_unit['swarm']`), so a `--changed` build rebuilds only the charts
@@ -31515,14 +31516,15 @@ class _SiteBuilder:
         name = self._shown_row(self.person_meta[pid])['name'] or fmt_id_display(pid)
         present = {n['g'] for n in nodes}
         listed = [dict(n, counts=_swarm_counts_text(n['s'], n['p'])) for n in nodes]
+        some = f'{_count_word(_SWARM_TOP)} who share most' if len(nodes) > _SWARM_TOP else ''
         return {
             'name': name,
             'nodes': listed,
             # The people of the largest bubbles by name, the highest count
             # first, so the numbers a reader sees run down.
             'top': sorted(listed[:_SWARM_TOP], key=lambda n: -(n['s'] + n['p'])),
-            'top_line': (f'The {_count_word(_SWARM_TOP)} who share most' if len(nodes) > _SWARM_TOP
-                         else 'Everyone, those who share most first'),
+            'top_line': f'See the {some}' if some else 'See everyone as a list',
+            'top_title': f'The {some}' if some else 'Everyone, those who share most first',
             'more': count - len(nodes),
             'groups': [{'id': g, 'label': label} for g, label in _SWARM_GROUPS if g in present],
             'json': self._site_json({'name': name, 'nodes': nodes}),

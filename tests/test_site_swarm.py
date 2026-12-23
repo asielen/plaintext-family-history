@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -445,6 +446,9 @@ class SwarmPageTests(_SwarmBase):
         rows = re.findall(r'<li>(.*?)</li>', part, re.S)
         return part, [' '.join(re.sub(r'<[^>]+>', ' ', r).split()) for r in rows]
 
+    # The words on the fold, on the screen and then on paper.
+    LINE = re.compile(r'<summary class="ctl"><span class="screen-only">(.*?)</span><span class="print-only-inline">(.*?)</span><svg')
+
     def test_the_ten_who_share_most_are_named_with_their_counts(self):
         # On a phone a bubble has no name on it, and a tap opened the page of
         # someone the reader could not identify.
@@ -456,8 +460,8 @@ class SwarmPageTests(_SwarmBase):
             self._seed_source(f's-{n:010}', f'Record {n}', people=(T, *ids[n:]))
         self._run(linked=False)
         part, rows = self._top()
-        # In a fold that starts closed, its line saying what is in it.
-        self.assertRegex(part, r'^<details class="stories-more swarm-top" data-print-shut>\s*<summary class="ctl">The ten who share most<svg')
+        # In a fold that starts closed.
+        self.assertTrue(part.startswith('<details class="stories-more swarm-top" data-print-shut>'))
         self.assertEqual(rows, [f'Neighbour {i:02} {i + 1} shared sources' for i in range(11, 1, -1)])
         self.assertEqual(part.count('<a href='), 10)
         # Script off: everyone is in the whole list, so the ten are not repeated.
@@ -471,8 +475,25 @@ class SwarmPageTests(_SwarmBase):
         self._seed_source('s-1111111111', '1880 census', people=(T, W))
         self._run(linked=False)
         part, rows = self._top()
-        self.assertIn('<summary class="ctl">Everyone, those who share most first<svg', part)
+        self.assertEqual(self.LINE.search(part).groups(), ('See everyone as a list', 'Everyone, those who share most first'))
         self.assertEqual(rows, ['Margaret Cole wife, 1 shared source'])
+
+    def test_the_line_says_whether_the_list_holds_everyone(self):
+        # Worded as something to press: the reader took the title that stood
+        # there for a heading with nothing under it.
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        ids = [f'p-{chr(98 + i) * 10}' for i in range(12)]
+        for i, pid in enumerate(ids):
+            self._seed_person(pid, f'Neighbour {i:02}', surname='Layng')
+        self._seed_source('s-1111111111', 'A town directory', source_type='directory', people=(T, *ids))
+        for most, line in ((10, ('See the ten who share most', 'The ten who share most')),
+                           (11, ('See the 11 who share most', 'The 11 who share most')),
+                           (12, ('See everyone as a list', 'Everyone, those who share most first'))):
+            with self.subTest(most=most), unittest.mock.patch.object(test_site.site, '_SWARM_TOP', most):
+                self._run(linked=False)
+                part, rows = self._top()
+                self.assertEqual(len(rows), most)
+                self.assertEqual(self.LINE.search(part).groups(), line)
 
     def test_without_a_family_tree_the_chart_has_a_section_of_its_own(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')
