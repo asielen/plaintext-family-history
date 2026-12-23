@@ -224,6 +224,25 @@ class XrefTests(unittest.TestCase):
             with self.subTest(wording=wording):
                 self.assertEqual(self._two_vitals('birth', {'value': wording}, there), verdict)
 
+    def test_the_town_is_found_behind_the_words_before_it(self) -> None:
+        for wording in ('died at her home in %s', 'died at the county hospital in %s', 'died in the town of %s',
+                        'died at 12 Elm Street, %s', 'died in infancy in %s', 'died at age 34 in %s'):
+            for town, verdict in (('Easton', 'may disagree'), ('Fairview, Kansas', 'corroborates')):
+                with self.subTest(wording=wording % town):
+                    self.assertEqual(self._two_vitals(
+                        'death', {'value': wording % town}, {'value': 'died', 'place_text': 'Fairview, Kansas'}), verdict)
+
+    def test_a_place_after_a_label_is_read_for_its_own_event_only(self) -> None:
+        there = {'value': 'as recorded', 'place_text': 'Fairview, Kansas'}
+        for ctype, noun in (('birth', 'birth'), ('death', 'death'), ('marriage', 'marriage'),
+                            ('burial', 'burial'), ('baptism', 'baptism')):
+            other = 'death' if noun == 'birth' else 'birth'
+            for label, verdict in ((f'{noun.title()} place: Ohio', 'may disagree'), (f'{noun}place: Ohio', 'may disagree'),
+                                   (f'Place of {noun}: Ohio', 'may disagree'), ('1840; place: Ohio', 'may disagree'),
+                                   (f'{other.title()} place: Ohio', 'corroborates'), (f'Place of {other}: Ohio', 'corroborates')):
+                with self.subTest(claim=ctype, label=label):
+                    self.assertEqual(self._two_vitals(ctype, {'value': label}, there), verdict)
+
     def test_only_the_place_of_the_claims_own_event_is_read(self) -> None:
         # A marriage that also says where he was born was held against the
         # town of the wedding.

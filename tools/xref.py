@@ -310,25 +310,29 @@ _DATE_IN_WORDING_RE = re.compile(
 # taken out. A dot ends the place, but not in "St.", "Breton Co." or "N.Y.".
 _PLACE_IN_WORDING_RES = {
     claim_type: re.compile(
-        rf'(?:\b(?:{verb})[\s\0]+(?:in|at)\s+(?:the\s+)?|(?:\b{noun}|(?<!\w\s)\bplace)\s*:\s*)'
+        rf'(?:\b(?:{verb})[\s\0]+(?:in|at)\s+(?:the\s+)?'
+        rf'|(?:\b{claim_type}\s*place|\bplace\s+of\s+{claim_type}|(?<!\w\s)\bplace)\s*:\s*)'
         r'((?:\b(?:st|mt|ft|co|[a-z])\.|[^.;\n()\0])+)', re.I)
-    for claim_type, verb, noun in (
-        ('birth', 'born', 'birthplace'), ('death', 'died', 'deathplace'),
-        ('marriage', 'married', 'marriage place'), ('burial', 'buried', 'burial place'),
-        ('baptism', 'baptized|baptised', 'baptism place'))}
+    for claim_type, verb in (('birth', 'born'), ('death', 'died'), ('marriage', 'married'),
+                             ('burial', 'buried'), ('baptism', 'baptized|baptised'))}
+
+# What a wording says before the place's own name: "her home in Fairview", "town of
+# Easton", "age 34 in Ohio". A name starts with a capital, or in a script that has
+# none, after any house number: "12 Elm Street", but not "infancy" or "aged 9".
+_BEFORE_THE_NAME_RE = re.compile(r"^(?:[a-z\d][\w'’-]*\s+)+(?:in|at|of)\s+(?=[^\W\d_a-z])")
+_STARTS_A_NAME_RE = re.compile(r'(?:\d+\w*\s+)?[^\W\d_a-z]')
 
 
 def _place_from_vital_value(claim_type: str, text: str | None) -> str:
     """The place a vital claim's free-prose `value` names for its own event
-    ("born in ...", "birthplace: ..."), or '' when it names none: "born in
+    ("born in ...", "birth place: ..."), or '' when it names none: "born in
     1840", "died in infancy", "died at age 34"."""
     # Dates come out first: "in" leads into a year as often as into a town.
     match = _PLACE_IN_WORDING_RES[claim_type].search(_DATE_IN_WORDING_RE.sub('\0', text or ''))
-    parts = [part.strip() for part in (match.group(1) if match else '').split(',')]
-    # A place's name starts with a capital, or in a script that has none. The
-    # wording goes on after it: "Easton, New York, daughter of ...", ", aged 9".
-    ends = next((n for n, part in enumerate(parts)
-                 if not part or part[0].islower() or part[0].isdigit()), len(parts))
+    words = _BEFORE_THE_NAME_RE.sub('', match.group(1).strip()) if match else ''
+    parts = [part.strip() for part in words.split(',')]
+    # The wording goes on after the place: "Easton, New York, daughter of ...".
+    ends = next((n for n, part in enumerate(parts) if not _STARTS_A_NAME_RE.match(part)), len(parts))
     if not ends:
         # Typed without capitals, "ohio" and "easton, new york" still end in a
         # state or a country, and "infancy" doesn't. Two letters may be a word.
