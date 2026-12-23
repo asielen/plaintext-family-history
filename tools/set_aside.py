@@ -1367,8 +1367,9 @@ _HAPPENS_ONCE = frozenset({'birth', 'baptism', 'death', 'burial', 'marriage', 'd
 # Where he lived: the fact is the place and the time, not the words.
 _LIVED_THERE = frozenset({'residence', 'census'})
 
-# A tie's row from its other end, the same tie as the row beside it.
-_TIE_OTHER_END = frozenset({'child', 'employer', 'enslaver'})
+# The ties that run one way, each with the row the index keeps for the same
+# tie from its other end. Of any other tie both people have the same row.
+_ONE_WAY_TIES = {'parent': 'child', 'employee': 'employer', 'enslaved-by': 'enslaver'}
 
 # The words that say a parent is not one by birth.
 _NOT_BY_BIRTH_RE = re.compile(r'(step)(?:son|daughter|child|children|father|mother|parent)?s?'
@@ -1665,7 +1666,7 @@ def _ties_leaving(arch: _Archive, conn, places: PlaceReader, mine: list[dict]) -
     made: dict[tuple, list[str]] = {}
     for r in rows:
         a, rel, b = r['person_id'], r['rel'], r['other_id']
-        if rel not in _TIE_OTHER_END and (b, rel, a) not in made:
+        if rel in _ONE_WAY_TIES or (rel not in _ONE_WAY_TIES.values() and (b, rel, a) not in made):
             made.setdefault((a, rel, b), []).append(r['claim_id'])
     others = {c['id']: c for c in _facts_from(arch, conn, _in_batches(
         conn, 'SELECT * FROM claims WHERE id IN ({})', {cid for tie in made for cid in backed[tie]}))}

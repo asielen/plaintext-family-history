@@ -814,6 +814,16 @@ class WhatPagesLoseTests(_Base):
                                couple)
                 self.assertEqual(bool(tie['same']), given)
 
+    def test_a_tie_that_runs_both_ways_is_two_ties(self) -> None:
+        # Edwin worked for Calvin, and years later Calvin for Edwin.
+        self.record(REGISTER, REGISTER_SRC, 'Fairview register', [EDWIN, CALVIN], *(
+            self.claim(cid, 'relationship', 'As the page says', [EDWIN, CALVIN],
+                       {'employee': [who], 'employer': [boss]}, date)
+            for cid, who, boss, date in ((C_REGISTER, EDWIN, CALVIN, '1890'),
+                                         ('c-br00000002', CALVIN, EDWIN, '1901'))))
+        self.assertEqual({(t['person'], t['other'], t['date']) for t in self.plan(REGISTER_SRC)['ties']},
+                         {(EDWIN, CALVIN, '1890'), (CALVIN, EDWIN, '1901')})
+
     def test_a_tie_only_this_record_gives_leaves_the_tree(self) -> None:
         out = self.ok(self.a.cli(NOTES_SRC, '--alone', '--reason', REASON))
         self.assertIn('  Ties no other record gives in full, so the pages and the family tree lose them '
