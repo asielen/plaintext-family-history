@@ -1439,6 +1439,9 @@ def _link_edits(arch: _Archive, line: str, numbered: bool, going: set[str] | Non
             plain = arch.plain(rid, display, line[a:b].lstrip('!'))
             if kind == 'title' and _ends_a_clause(covered, a, b, starts):
                 plain = f'({plain})'
+                if covered[:a].rstrip().endswith(_TITLED):
+                    # With a comma after it, the site keeps the other's brackets.
+                    a, plain = len(covered[:a].rstrip()), f', {plain}'
         edits.append({'at': a, 'id': rid, 'link': line[a:b], 'plain': plain, 'kind': kind,
                       **({'caption': display or ''} if kind == 'picture' else {})})
         line = line[:a] + plain + line[b:]

@@ -567,7 +567,7 @@ class CitationTests(_Base):
         # a sentence the title stands in brackets, as the site puts it there.
         s, h, title = self.GOES, self.STAYS, '1900 census, Fairview'
         said = (f'The page {s} puts him there {self.CLAIM}.\nHe farmed {s}, and Nora did {s} {h}.\n'
-                f'He stayed\n  {s} {s}.\nHe moved ({s}).\nHe moved (a page, {s}).\n- {s}\n- See {s}\n'
+                f'He stayed\n  {s} {s}.\nHe rode {h} {s}.\nHe moved ({s}).\nHe moved (a page, {s}).\n- {s}\n- See {s}\n'
                 f'- basis: {s}\nHe read {s} {h} {h} {h} before he moved.\n')
         self.a.write(PROOF, self.a.read(PROOF).replace(f'The page {self.GOES} puts him there.\n', said))
         self.a.write(NOTE, f'---\ntitle: The 1900 page\n---\n\n{said}')
@@ -576,7 +576,7 @@ class CitationTests(_Base):
             with self.subTest(rel=rel):
                 self.assertIn(
                     f'The page {title} puts him there.\nHe farmed ({title}), and Nora did ({title}) {h}.\n'
-                    f'He stayed\n  ({title}) ({title}).\nHe moved ({title}).\nHe moved (a page, {title}).\n'
+                    f'He stayed\n  ({title}), ({title}).\nHe rode {h}, ({title}).\nHe moved ({title}).\nHe moved (a page, {title}).\n'
                     f'- {title}\n- See {title}\n- basis: {title}\n'
                     f'He read {title} {h} {h} {h} before he moved.\n',
                     text)
