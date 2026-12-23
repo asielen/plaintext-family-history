@@ -36,6 +36,7 @@ from test_site_charts import _ChartsBase  # noqa: E402
 from test_site import site  # noqa: E402
 
 import _lib  # noqa: E402
+import site_punct  # noqa: E402
 from _lib import (ConnectionGraph, KinshipGraph, is_genetic_parent_subtype,  # noqa: E402
                   kinship_answer, kinship_path, connection_path, _kin_bounds,
                   _kinship_graph_from_rows)
@@ -173,14 +174,14 @@ def _chain_of(found, sid_of=None) -> object:
 def _page_words(lines: list[str]) -> list[str]:
     """`fha relate`'s Connected lines as the page words them: a record by
     its title alone (no s-id), no command to run, and "a living relative"
-    set off by a comma when it ends a step."""
+    set off by a comma when it ends a step, in the page's marks."""
     out = []
     for line in lines:
         line = re.sub(r' \(s-[0-9a-z]+\)$', '', line)
         line = re.sub(r', s-[0-9a-z]+(?=[;)])', '', line)
         line = re.sub(r' Add --max-named 0 to use (it|them)\.$', '', line)
         line = re.sub(' (' + RELATE_PRIVATE_NAME + ')$', r', \1', line)
-        out.append(line)
+        out.append(site_punct.curl(line))
     return out
 
 
@@ -308,7 +309,8 @@ out(data.map(c => {
 
 def _py_answers(case: dict) -> dict:
     """`_lib`'s answers for every pair of a case, on the graph the page's
-    data files make (`relate_kin_graph`)."""
+    data files make (`relate_kin_graph`), in the page's marks: `fha relate`
+    prints Thomas Hartley's in a terminal, the site Thomas Hartley’s."""
     graph = relate_kin_graph(case['chart'], case['extra'])
     life = relate_life(case['extra'])
     out = {}
@@ -316,7 +318,7 @@ def _py_answers(case: dict) -> dict:
         ans = kinship_answer(graph, a, b, life=life)
         out[f'{a} {b}'] = {'blood': ans['blood'], 'by_marriage': ans['by_marriage'],
                            'path': kinship_path(graph, a, b)}
-    return json.loads(json.dumps(out))
+    return json.loads(json.dumps(site_punct.curl_words(out)))
 
 
 def _every_pair(chart: dict) -> list[list[str]]:
@@ -445,9 +447,9 @@ class EngineMatchesFhaRelateTests(unittest.TestCase):
         cases = _step_cases()
         self._assert_same(cases)
         # The rule's own outcomes are there to be matched.
-        words = json.dumps([_py_answers(c) for c in cases])
+        words = json.dumps([_py_answers(c) for c in cases], ensure_ascii=False)
         for word in ('earlier wife', 'later wife', 'stepmother', 'stepson', 'stepsister',
-                     'stepdaughter', "aren't all recorded"):
+                     'stepdaughter', 'aren’t all recorded'):
             with self.subTest(word=word):
                 self.assertIn(word, words)
 
@@ -525,15 +527,15 @@ class ConnectedMatchesFhaRelateTests(unittest.TestCase):
         case = _every_tie_case()
         self.assertGreater(_assert_connected_match(self, [case]), 0)
         lines = _py_connected(case)
-        text = json.dumps(lines)
+        text = json.dumps(lines, ensure_ascii=False)
         # The case asks for every sentence, so a word the page lacks fails.
-        for words in ("Ellen Hartley's friend Ida Castle", "Harold Lindqvist's associate Frank Odell",
-                      "Frank Odell's employer Ada Easton", 'Ada Easton was enslaved by Otis Reed',
-                      'Otis Reed enslaved Nell Price', "Nell Price's neighbor Calvin Webb",
-                      "Calvin Webb's employee Ann Reed", "Ann Reed's member-of Charley Layng",
+        for words in ('Ellen Hartley’s friend Ida Castle', 'Harold Lindqvist’s associate Frank Odell',
+                      'Frank Odell’s employer Ada Easton', 'Ada Easton was enslaved by Otis Reed',
+                      'Otis Reed enslaved Nell Price', 'Nell Price’s neighbor Calvin Webb',
+                      'Calvin Webb’s employee Ann Reed', 'Ann Reed’s member-of Charley Layng',
                       'Ann Reed is named with Baby Hartley in 1900 census, Fairview',
-                      "Ellen Hartley's child, a living relative",
-                      "a living relative's daughter Baby Hartley",
+                      'Ellen Hartley’s child, a living relative',
+                      'a living relative’s daughter Baby Hartley',
                       'Not used: 1 record that names more than 2 people (Castle family Bible) '
                       'would give a chain of 1 step.',
                       'no chain through records that name 2 people or fewer'):
@@ -615,7 +617,7 @@ class ExampleArchiveTests(unittest.TestCase):
                     self.assertEqual(bool(mine[key]), bool(want[key]))
                     if want[key]:
                         for field in ('relationship', 'note', 'hedge', 'explain'):
-                            self.assertEqual(mine[key].get(field), want[key].get(field))
+                            self.assertEqual(mine[key].get(field), site_punct.curl_words(want[key].get(field)))
             checked += 1
         self.assertGreater(checked, 100)
 
@@ -808,7 +810,7 @@ class RelatedPageTests(_RelatedBase):
         self._line_family()
         self._run(linked=False)
         page = self._read('persons/p-eeeeeeeeee.html')
-        self.assertNotIn("'s granddaughter", page)
+        self.assertNotRegex(page, "['’]s granddaughter")
         self.assertNotIn('See how', page)
         self.assertNotIn('related.html#a=', page)
 
@@ -923,7 +925,7 @@ class RelatedRenderTests(_RelatedBase):
         self._line_family()
         self._run(linked=False)
         out = self._render({'a': 'p-aaaaaaaaaa', 'b': 'p-eeeeeeeeee'})
-        self.assertIn("<b>Baby Hartley</b> is Thomas Hartley's <b>granddaughter</b>.", out['html'])
+        self.assertIn('<b>Baby Hartley</b> is Thomas Hartley’s <b>granddaughter</b>.', out['html'])
         self.assertIn('>Private<', out['svg'])
         self.assertIn('chart-private', out['svg'])
         self.assertIn('Private: a living relative.', out['key'])
@@ -937,7 +939,7 @@ class RelatedRenderTests(_RelatedBase):
         self._line_family()
         self._run(linked=False)
         out = self._render({'a': 'p-hhhhhhhhhh', 'b': 'p-eeeeeeeeee'})
-        self.assertIn("<b>Baby Hartley</b> is Ellen Hartley's <b>niece</b>.", out['html'])
+        self.assertIn('<b>Baby Hartley</b> is Ellen Hartley’s <b>niece</b>.', out['html'])
         self.assertNotIn('A direct line.', out['key'])
         self.assertEqual(set(out['nodes']) & {'p-aaaaaaaaaa', 'p-bbbbbbbbbb'},
                          {'p-aaaaaaaaaa', 'p-bbbbbbbbbb'})
@@ -957,7 +959,7 @@ class RelatedRenderTests(_RelatedBase):
         self._died('p-kkkkkkkkkk', '1980')
         self._run(linked=False)
         out = self._render({'a': 'p-eeeeeeeeee', 'b': 'p-kkkkkkkkkk'})
-        self.assertIn("<b>Sam Hartley</b> is Baby Hartley's <b>brother</b>.", out['html'])
+        self.assertIn('<b>Sam Hartley</b> is Baby Hartley’s <b>brother</b>.', out['html'])
         self.assertEqual(out['svg'].count('>Private<'), 2)
         self.assertNotIn('relate-couple', out['svg'])
         self.assertIn('relate-coparents', out['svg'])
@@ -980,8 +982,8 @@ class RelatedRenderTests(_RelatedBase):
         self._died('p-jjjjjjjjjj', '1999')
         self._run(linked=False)
         out = self._render({'a': 'p-eeeeeeeeee', 'b': 'p-jjjjjjjjjj'})
-        self.assertIn("<b>Nell Price</b> is Baby Hartley's <b>stepmother</b>", out['html'])
-        self.assertIn("a living relative's wife", out['html'])
+        self.assertIn('<b>Nell Price</b> is Baby Hartley’s <b>stepmother</b>', out['html'])
+        self.assertIn('a living relative’s wife', out['html'])
         self.assertNotIn('Walter', json.dumps(out))
 
     def test_no_connection(self):
@@ -998,9 +1000,9 @@ class RelatedRenderTests(_RelatedBase):
         self._line_family()
         self._run(linked=False)
         out = self._render({'a': 'p-aaaaaaaaaa', 'b': 'p-eeeeeeeeee', 'c': 'p-hhhhhhhhhh'})
-        self.assertIn("<b>Baby Hartley</b> is Thomas Hartley's <b>granddaughter</b>.", out['html'])
-        self.assertIn("<b>Ellen Hartley</b> is Thomas Hartley's <b>daughter</b>.", out['html'])
-        self.assertIn("<b>Ellen Hartley</b> is Baby Hartley's <b>aunt</b>.", out['html'])
+        self.assertIn('<b>Baby Hartley</b> is Thomas Hartley’s <b>granddaughter</b>.', out['html'])
+        self.assertIn('<b>Ellen Hartley</b> is Thomas Hartley’s <b>daughter</b>.', out['html'])
+        self.assertIn('<b>Ellen Hartley</b> is Baby Hartley’s <b>aunt</b>.', out['html'])
         self.assertTrue({'p-aaaaaaaaaa', 'p-eeeeeeeeee', 'p-hhhhhhhhhh'} <= set(out['nodes']))
 
     def test_every_route_is_listed_and_any_can_be_drawn(self):
@@ -1108,11 +1110,11 @@ class RelatedRenderTests(_RelatedBase):
         self.assertIn('<h2>How they are connected</h2>', page)
         self.assertIn('<p>4 steps, 1 through a record</p>', page)
         # A Private card carries no sex, so the word is the plain one.
-        for step in ("Thomas Hartley's child, a living relative",
-                     "A living relative's daughter Baby Hartley",
+        for step in ('Thomas Hartley’s child, a living relative',
+                     'A living relative’s daughter Baby Hartley',
                      'Baby Hartley is named with Ida Castle in '
                      '<a href="sources/s-census1900.html">1900 census, Fairview</a>',
-                     "Ida Castle's husband Harold Lindqvist"):
+                     'Ida Castle’s husband Harold Lindqvist'):
             with self.subTest(step=step):
                 self.assertIn(f'<li>{step}</li>', page)
         for leak in ('Walter', 'p-cccccccccc', 'Letter', 's-letter1960'):
@@ -1151,8 +1153,8 @@ class RelatedRenderTests(_RelatedBase):
         self.assertFalse(out['needSources'])
         page = html.unescape(out['html'])
         self.assertIn('<h2>How they are connected</h2><p>2 steps</p>', page)
-        self.assertIn("<li>Thomas Hartley's daughter Ellen Hartley</li>", page)
-        self.assertIn("<li>Ellen Hartley's friend Harold Lindqvist</li>", page)
+        self.assertIn('<li>Thomas Hartley’s daughter Ellen Hartley</li>', page)
+        self.assertIn('<li>Ellen Hartley’s friend Harold Lindqvist</li>', page)
 
     def test_when_the_connections_file_fails_the_page_never_says_no_connection(self):
         # A reader whose connections file did not load must not be told
