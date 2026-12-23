@@ -154,6 +154,18 @@ class TestWhatIsKept(SmallArchive):
                 fh.write(f'{n}\n')
         self.assert_undone_and_redone()
 
+    def test_a_file_that_got_another_date_meanwhile(self):
+        """From a program that keeps his folders the same on two computers, say,
+        while the command was still at work. What is in it is the same."""
+        record = self.root / 'people' / 'a.md'
+        with self.command() as recorder:
+            record.with_suffix('.tmp').write_text('new', encoding='utf-8')
+            record.with_suffix('.tmp').replace(record)
+            (self.root / 'sources' / 'census.md').unlink()
+            with recorder._ours():
+                os.utime(record, (1e9, 1e9))
+        self.assert_undone_and_redone()
+
     def test_a_folder_that_lies_somewhere_else(self):
         with self.command():
             (self.photos / '1962' / 'new.jpg').write_bytes(b'new')
@@ -529,6 +541,46 @@ class TestNothingHereStopsHisCommand(SmallArchive):
             (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
         self.assertEqual((self.root / 'people' / 'a.md').read_text(encoding='utf-8'), 'one\n')
         self.assertIn('a mistake', kept.notice)
+
+    def test_files_another_program_has_open(self):
+        """A virus scanner looks at every new file, say. Their size and date
+        have to do then."""
+        with mock.patch.object(undo, '_sha_of', side_effect=PermissionError(errno.EACCES, 'in use')):
+            with self.command() as kept:
+                (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+                shutil.copy2(self.photo, self.photos / 'copy.jpg')
+                self.photo.unlink()
+        self.assertIsNone(kept.notice)
+        self.assert_undone_and_redone()
+
+    def test_one_that_has_another_date_and_cannot_be_read(self):
+        """Nothing says that it is the same, so it is left alone and named."""
+        new, record = self.root / 'people' / 'new.tmp', self.root / 'people' / 'new.md'
+        with self.command() as kept:
+            new.write_text('Margaret\n', encoding='utf-8')
+            new.rename(record)
+            (self.root / 'people' / 'a.md').unlink()
+            with kept._ours():
+                os.utime(record, (1e9, 1e9))
+            with mock.patch.object(undo, '_sha_of', side_effect=PermissionError(errno.EACCES, 'in use')):
+                kept.look_over()
+        self.assertIsNone(kept.notice)
+        self.assertIn('  people/new.md', self.take_back())
+
+    def test_the_photo_that_was_put_aside_is_in_use(self):
+        """It is not needed any more, and goes a little later."""
+        unlink = os.unlink
+
+        def in_use(path, *args, **more):
+            if str(path).endswith('.aside'):
+                raise PermissionError(errno.EACCES, 'in use', str(path))
+            unlink(path, *args, **more)
+        with self.command() as kept:
+            with mock.patch.object(os, 'unlink', in_use), _lib.outside_write(self.photo), kept._ours():
+                self.photo.write_bytes(b'a caption' + self.photo.read_bytes())
+        self.assertIsNone(kept.notice)
+        self.assertEqual([p.name for p in kept.path.parent.iterdir()], ['000001.change'])
+        self.assert_undone_and_redone()
 
     def test_a_file_that_vanished_unheard_is_not_passed_over(self):
         """Nothing in the tools does this. If something ever does, he hears

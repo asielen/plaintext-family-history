@@ -173,6 +173,18 @@ class TestTheFileItWasWriting(Since):
                 self.assertEqual(self.look(), self.before)
             self.start_again()
 
+    def test_an_older_command_is_no_newer_change(self):
+        """He has changed a record that a killed command and a later one wrote
+        too. Told to take back the killed one first, he would hear there that
+        the later one has to go first."""
+        self.killed_at(lambda: self.census.write_text('new', encoding='utf-8'))
+        with self.command():
+            self.census.write_text('newer', encoding='utf-8')
+        self.census.write_text('his own words', encoding='utf-8')
+        said = self.take_back(2)
+        self.assertIn('Somebody changed these by hand or with another program', said)
+        self.assertNotIn('undo 1', said)
+
     def test_one_that_took_the_place_of_a_file_it_had_written(self):
         new, other = (self.root / 'people' / name for name in ('b.md', 'c.md'))
         with self.the_computer_goes_off(early=True) as now, self.command():
@@ -182,6 +194,52 @@ class TestTheFileItWasWriting(Since):
             now()
             other.unlink()
         self.assert_undone_and_redone()
+
+
+class TestAFileItHadJustFinished(Since):
+    """The command had just finished with a file when it was killed, and he has
+    put another one in its place."""
+
+    def assert_his(self, name: str, do, dates: tuple[float, ...], said: str = '',
+                   last_line_lost: bool = False) -> None:
+        """`dates`: how many seconds after that the other one is dated."""
+        for seconds in dates:
+            with self.subTest(seconds_later=seconds):
+                folder, _slash, leaf = name.partition('/')
+                path = (self.photos if folder == 'photos' else self.root / folder) / leaf
+                with self.the_computer_goes_off(early=True) as now, self.command('process', 'inbox'):
+                    do(path)
+                    (self.root / 'people' / 'next.md').write_text('Rose\n', encoding='utf-8')
+                    now()
+                    (self.root / 'people' / 'a.md').unlink()
+                stopped = self.log.stat().st_mtime
+                if last_line_lost:            # a power cut can do that
+                    self.log.write_bytes(self.log.read_bytes().rpartition(b'\n{')[0] + b'\n')
+                    os.utime(self.log, (stopped, stopped))
+                path.write_bytes(b'another one')
+                os.utime(path, (stopped + seconds, stopped + seconds))
+                self.assert_refused(f'  {name}{said}\n')
+            self.start_again()
+
+    def test_a_copy(self):
+        """The system gives it the old date of the first one, so no date says
+        that something there is the command's. What is in it does."""
+        def copy(path: Path) -> None:
+            os.utime(self.photo, (1e9, 1e9))
+            shutil.copy2(self.photo, path)
+        self.assert_his('photos/copy.jpg', copy, (-10 ** 8, -30, 0, 1))
+
+    def test_a_record_that_got_an_older_date(self):
+        def write(path: Path) -> None:
+            path.write_text('Margaret\n', encoding='utf-8')
+            os.utime(path, (1e9, 1e9))
+        self.assert_his('people/b.md', write, (-10 ** 8, -30), CUT_OFF)
+
+    def test_one_that_another_took_the_place_of(self):
+        def write_and_replace(path: Path) -> None:
+            path.write_text('Margaret\n', encoding='utf-8')
+            self.census.replace(path)
+        self.assert_his('people/b.md', write_and_replace, (0, 1), last_line_lost=True)
 
 
 class TestTheFileItWasDeleting(Since):

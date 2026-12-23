@@ -400,6 +400,12 @@ class _Step:
 _WRITES = ('write', 'copy', 'outside', 'times')
 
 
+def _still_open(step: _Step, now: tuple | list) -> bool:
+    """Whether more may be written in a file though the step is over: it was
+    opened, and nothing says when it is closed. A copy that is there is whole."""
+    return step.kind == 'write' or step.kind == 'copy' and now[0] == 'none'
+
+
 def _outcome(step: _Step) -> list[tuple]:
     """What became of a step, told from the disk: [(item, now, holds, edits), …].
 
@@ -1219,8 +1225,8 @@ class _Recorder(_Change):
         if owner is None or there[0] != 'file' or self.stub or owner.n == self._ready:
             return
         if item.holds:
-            if owner.kept or owner.lost:
-                return
+            if owner.lost or owner.kept and 'pieces' not in owner.kept:
+                return                        # (pieces of what is here are not enough to make it again)
             if owner is item and there != item.now:
                 item.was = item.now = there   # changed by someone else since it was last looked at
                 self._note({'was': item.n, 'is': there})
@@ -1299,8 +1305,9 @@ class _Recorder(_Change):
             _to_the_disk(photo.path)
         if not self.stub:
             self.log.sync()
-        os.unlink(path)
-        self._asides.discard(path)
+        with contextlib.suppress(OSError):    # a virus scanner has it open, perhaps: `close` tries again
+            os.unlink(path)
+            self._asides.discard(path)
 
     def _sum_up(self, item: _Item, owner: _Item) -> None:
         """exiftool is done with a photo: keep what it changed, and let go of
@@ -1411,8 +1418,9 @@ class _Recorder(_Change):
                 self._in_place.discard(item.n)
             if step.kind in ('write', 'copy'):
                 for item, now, *_whose in found:
-                    self._writing.add(item.n)
-                    self._in_place.add(item.n)
+                    if _still_open(step, now):
+                        self._writing.add(item.n)
+                        self._in_place.add(item.n)
                     self._is_copy_of(item, step.source if now[0] == 'file' else None)
             elif step.kind == 'rename':
                 for a, b in step.pairs:
@@ -1453,7 +1461,9 @@ class _Recorder(_Change):
             return None
         if at[1] > _COMPARE_BYTES:
             return copy if abs(at[2] - there[2]) < 2_000_000_000 else None
-        return copy if _sha_of(copy.path) == _sha_of(item.path) else None
+        with contextlib.suppress(OSError):    # one that cannot be read just now does not count
+            return copy if _sha_of(copy.path) == _sha_of(item.path) else None
+        return None
 
     def _note(self, entry: dict, body=None, *, sync: bool = False) -> int:
         """Write one entry in the log, starting it if this is the first."""
@@ -1535,6 +1545,8 @@ class _Recorder(_Change):
                     continue
                 if item.n in self._in_place:  # closed only at the end, it may have changed until then
                     self._look_again(item)
+                elif item.n in self._told and self._only_touched(item, there):
+                    item.now = there
                 elif item.n in self._told and there[0] == item.now[0] == 'file':
                     # Somebody else has written it since the command did. Nothing
                     # matches this look, so an undo will leave it alone and say so.
@@ -1554,9 +1566,17 @@ class _Recorder(_Change):
                         or (item.holds == item.n and not self.is_changed(item))):
                     continue
                 if item.sha is None and _look(item.path) == item.now:
-                    item.sha = _sha_of(item.path)
+                    with contextlib.suppress(OSError):      # its size and date have to do then
+                        item.sha = _sha_of(item.path)
                 if not item.holds and item.kept and item.sha and item.sha == item.kept['sha']:
                     item.holds, item.edits = item.n, None   # written again just as it was
+
+    def _only_touched(self, item: _Item, there: tuple) -> bool:
+        """Whether another program has given a file another date and left what
+        is in it alone."""
+        with contextlib.suppress(OSError):    # that program may have it open
+            return self.as_left(item, there)
+        return False
 
     def _finish(self) -> None:
         changed = self.changed()
@@ -1840,6 +1860,7 @@ class _Kept(_Change):
         self.last_step = 0
         self.mark: dict | None = None         # a part was finished, and nothing begun after that
         self._open: set[int] = set()          # items that were still being written then
+        self._begun: dict[int, float] = {}    # when the command began to write each of its items
         self.ids: set[str] = set()            # that the command minted
         self._at_photos: list[_Step] = []     # exiftool was at these when it was cut off
         self._untouched: set[int] = set()     # it had not touched these yet
@@ -1931,18 +1952,21 @@ class _Kept(_Change):
             self.last_step = step.n
             self.mark = None
             self._open = set(entry['open'])
+            if step.kind == 'write':
+                self._begun |= dict.fromkeys(step.before, step.at)
         elif 'done' in entry:
             step = self.waiting.pop(entry['done'], None)
             if step is None:                  # an undo that was cut off is being put back
                 self.waiting.clear()
                 self._open = set()
-            elif step.kind in ('write', 'copy'):
-                self._open |= step.before.keys()
             for n, now, holds, edits in entry['now']:
                 item = self.items[n - 1]
                 item.now, item.holds, item.edits = tuple(now), holds, edits
                 if step is None or step.kind != 'times':
                     item.sha = None           # it had one if a part was finished before this
+                    self._open.discard(n)
+                    if step and _still_open(step, now):
+                        self._open.add(n)
         elif 'mark' in entry:
             self.mark = entry
             self._open = set()                # how each of them was left has just been said
@@ -1973,8 +1997,9 @@ class _Kept(_Change):
         noted = {}                            # number -> (its state then, since when, what it is a copy of)
         for item in (self.items[n - 1] for n in self._open):
             if not self.as_left(item, _look(item.path)):     # (it may have had more to write)
-                noted[item.n] = ((item.now, None, None),
-                                 item.now[2] / 1e9 if item.now[0] == 'file' else 0, None)
+                # Its date may be older than the command, which can set that.
+                since = max(self._begun.get(item.n, 0), item.now[2] / 1e9 if item.now[0] == 'file' else 0)
+                noted[item.n] = (item.now, None, None), since, None
         for step in self.waiting.values():
             if step.kind == 'outside':
                 self._at_photos.append(step)            # `torn_photos` looks at those
@@ -2183,10 +2208,17 @@ class _History:
         for n in self.numbers:
             entry = self.glance(n)
             if n != change.number and entry and entry['state'] != 'taken back' and (
-                    entry.get('end', time.time()) > change.head['at']):
+                    self._ended(entry) > change.head['at']):
                 with contextlib.suppress(_Refused):
                     out.append(self.change(n))
         return out
+
+    def _ended(self, entry: dict) -> float:
+        """When a command ended: now if it is still at work, and with the last
+        line of its log if it was killed."""
+        if 'end' in entry or entry['state'] == 'still running':
+            return entry.get('end', time.time())
+        return self.path(entry['n']).stat().st_mtime
 
     def settle_newer(self, n: int) -> None:
         """Write down how a command that was cut off later than change `n` left

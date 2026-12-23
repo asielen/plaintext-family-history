@@ -322,6 +322,28 @@ class TestNotKilled(Letters):
             (self.root / 'sources' / 'list.md').write_text('all of them\n', encoding='utf-8')
         self.assert_one_change()
 
+    def test_a_photo_that_exiftool_left_as_it_was(self):
+        """It had been saved just before, so its date did not say that. Then a
+        later part changes it after all."""
+        words = ['-at=500', '-drop=9', f'-words={b"a new keyword".hex()}']
+
+        def write_words(photo: Path) -> None:
+            with _lib.outside_write(photo, words), undo._recorder._ours():
+                made_up_exiftool([*words, str(photo)])
+        for change_it in (Path.unlink, lambda photo: photo.write_bytes(b'new'), write_words):
+            photo = self.root / 'inbox' / 'wedding.jpg'
+            photo.touch()
+            self.before = self.look()
+            with self.subTest(change_it.__name__), self.command('process', 'inbox'):
+                with _lib.one_part('wedding.jpg', 2), _lib.outside_write(photo, words):
+                    pass
+                with _lib.one_part('1931.txt', 2):
+                    change_it(photo)
+            with self.subTest(change_it.__name__):
+                self.assert_undone_and_redone()
+            self.doCleanups()
+            self.setUp()
+
     def test_the_log_of_a_part_that_would_not_go(self):
         """A virus scanner had it open just then. It counts for nothing."""
         with mock.patch.object(undo._Log, 'remove', undo._Log.close):
