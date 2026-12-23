@@ -255,7 +255,8 @@
     box.hidden = false;
     var said = box.querySelector('.cite-copied');
     box.querySelector('button').addEventListener('click', function () {
-      navigator.clipboard.writeText(text.textContent.trim()).then(function () {
+      // As the owner typed it: the page's own words have curled marks.
+      navigator.clipboard.writeText(text.getAttribute('data-cite-text')).then(function () {
         if (said) said.textContent = 'Copied.';
       }, function () {
         if (said) said.textContent = 'Select the citation and copy it.';

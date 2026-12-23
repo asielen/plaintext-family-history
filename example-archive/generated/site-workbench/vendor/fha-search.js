@@ -3,25 +3,28 @@
  * A cousin types a name, a place or a record title in the box at the top of
  * any page and sees suggestions as she types, grouped as People, Places,
  * Records and Events; Enter on the words alone opens the search page with
- * every match (that page's list is vendor/fha-results.js). It works from a USB stick with no internet: the words to
- * search are in data/search-data.js (window.FHA_SEARCH: people, places,
- * events) and data/sources-data.js (window.FHA_SOURCES: records), written by
- * fha site from the pages this site already shows. The header box loads
- * them with a <script> tag the first time it is used, so a page that is only
- * read never downloads them, and nothing is fetched or stored.
+ * every match (that page's list is vendor/fha-results.js). It works from a
+ * USB stick with no internet: the words to search are in data/search-data.js
+ * (window.FHA_SEARCH: people, places, events) and data/sources-data.js
+ * (window.FHA_SOURCES: records), written by fha site from the pages this
+ * site already shows. The header box loads them with a <script> tag the
+ * first time it is used, so a page that is only read never downloads them,
+ * and nothing is fetched or stored.
  *
  * The suggestion list (combobox()) is shared with the person, place and
  * record boxes on the index pages (vendor/fha-index.js).
  *
  * Spelling: the query is folded by the same rule the build used for the
- * names (fold(), driven by the table in the data file), so "Kowalsky" finds
- * Kowalski. Every word typed must start some word of an entry; a person can
- * also be found by a married partner's surname or by an occupation their
- * page gives, ranked below a match on their own names. closeMatches() adds
- * the people and places a nickname, an old short form or a slip of the keys
- * away ("Tom Hartley" for Thomas, "Wm" for William, "marget", "Hartly"),
- * always in a group of their own, "Close matches", below everything spelled
- * as it was typed. Results are built with text nodes only, never as HTML.
+ * names (fold(): marks, accents and case as every box on the site reads them,
+ * vendor/fha-fold.js, then the spellings in the data file's table), so
+ * "Kowalsky" finds Kowalski. Every word typed must start some word of an
+ * entry; a person can also be found by a married partner's surname or by an
+ * occupation their page gives, ranked below a match on their own names.
+ * closeMatches() adds the people a nickname or an old short form away ("Tom
+ * Hartley" for Thomas, "Wm" for William) and the people and places a slip of
+ * the keys away ("marget", "Hartly"), always in a group of their own, "Close
+ * matches", below everything spelled as it was typed. Results are built with
+ * text nodes only, never as HTML.
  *
  * Also loadable from node (module.exports), so the build's tests can check
  * that fold() and search() agree with the Python side. */
@@ -32,22 +35,23 @@
   var GROUP_LIMIT = 25;    // results shown per group before "Show all"
   var DEBOUNCE_MS = 150;
 
-  /* The search words of `text`: accents folded (table.chars, then NFKD with
-   * every mark dropped), lower case, table.pairs replaced in order, doubled
-   * letters once, split on anything that is not a-z or 0-9. The same steps
-   * as site.py's _search_fold. */
-  function fold(text, table) {
-    return finish(plain(text, table), table);
+  /* How every box on the site reads typed words (vendor/fha-fold.js), asked
+   * for when it is needed: the 404 page loads its scripts in any order. */
+  function folding() {
+    return typeof window !== 'undefined' && window.FhaFold ? window.FhaFold : require('./fha-fold.js');
   }
 
-  /* The first steps of fold(): accents folded, lower case. */
-  function plain(text, table) {
-    var chars = (table && table.chars) || {};
-    var s = '';
-    for (var ch of String(text == null ? '' : text)) {
-      s += Object.prototype.hasOwnProperty.call(chars, ch) ? chars[ch] : ch;
-    }
-    return s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+  /* The search words of `text`: accents and case folded (plain()),
+   * table.pairs replaced in order, doubled letters once, split on anything
+   * that is not a-z or 0-9. The same steps as site.py's _search_fold. */
+  function fold(text, table) {
+    return finish(plain(text), table);
+  }
+
+  /* The first steps of fold(). A mark in a word parts it ("o brien"); the
+   * entries also carry the word without it, so OBrien is found too. */
+  function plain(text) {
+    return folding().fold(text, ' ');
   }
 
   /* The rest of fold(): the pairs in order, doubled letters once, split. */
@@ -71,7 +75,7 @@
    * starting with the letter. */
   function queryWords(query, table) {
     var pairs = (table && table.pairs) || [];
-    return plain(query, table).split(/[^a-z0-9]+/).filter(Boolean).map(function (raw) {
+    return plain(query).split(/[^a-z0-9]+/).filter(Boolean).map(function (raw) {
       var forms = [];
       var add = function (text) {
         var f = finish(text, table);
@@ -163,8 +167,8 @@
 
   /* Whether `query` is long enough to search: two letters or digits as
    * typed, before the fold ("Yi" folds to one letter and still counts). */
-  function longEnough(query, table) {
-    return plain(query, table).replace(/[^a-z0-9]+/g, '').length >= MIN_LETTERS;
+  function longEnough(query) {
+    return plain(query).replace(/[^a-z0-9]+/g, '').length >= MIN_LETTERS;
   }
 
   /* {people, places, sources, events}: the matches for `query` in `data`
@@ -172,7 +176,7 @@
   function search(data, query) {
     var table = data && data.fold;
     var words = queryWords(query, table);
-    if (!words.length || !longEnough(query, table)) {
+    if (!words.length || !longEnough(query)) {
       return { people: [], places: [], sources: [], events: [], organizations: [] };
     }
     return {
@@ -314,8 +318,8 @@
 
   /* The people and places whose names are close to what was typed and that
    * `found` (search()'s answer to the same query) does not already hold:
-   * every word typed starts a word of the name, is a nickname for one or is
-   * a slip away from one ("Hartly"). A married surname or an occupation counts
+   * every word typed starts a word of the name, is a nickname for one (people
+   * only) or is a slip away from one ("Hartly"). A married surname or an occupation counts
    * too, so "Peggy Hartley" finds Margaret Cole who married a Hartley and "Tom
    * bookkeeper" finds Thomas who kept the books. Nearest first, then
    * in the list's own order. Each result carries `near`, the words of the
@@ -325,12 +329,14 @@
   function closeMatches(data, query, found) {
     var none = { people: [], places: [] };
     var table = data && data.fold;
-    if (!data || !longEnough(query, table)) return none;
+    if (!data || !longEnough(query)) return none;
     var words = queryWords(query, table).map(function (forms) {
-      return { text: forms[0], forms: forms, nicks: nicknamesOf(forms[0], table), seen: new Map() };
+      return { text: forms[0], forms: forms, nicks: nicknamesOf(forms[0], table) };
     });
     if (!words.length || words.some(function (w) { return !w.text; })) return none;
-    function near(list, had) {
+    // Only people have nicknames: Molly is Mary, and never St. Mary's.
+    function near(list, had, nicknamed) {
+      var seen = words.map(function () { return new Map(); });
       var skip = new Set((had || []).map(function (e) { return e.href; }));
       var hits = [];
       (list || []).forEach(function (entry, order) {
@@ -344,8 +350,11 @@
           var best = Infinity;
           var at = null;
           for (var j = 0; j < own.length && best > 0; j++) {
-            var d = w.seen.get(own[j]);
-            if (d === undefined) { d = distance(w.text, own[j], w.nicks); w.seen.set(own[j], d); }
+            var d = seen[i].get(own[j]);
+            if (d === undefined) {
+              d = distance(w.text, own[j], nicknamed ? w.nicks : null);
+              seen[i].set(own[j], d);
+            }
             if (d < best) { best = d; at = own[j]; }
           }
           if (best === Infinity) {
@@ -365,7 +374,7 @@
       hits.sort(function (a, b) { return (a.total - b.total) || (a.order - b.order); });
       return hits.map(function (h) { return h.entry; });
     }
-    return { people: near(data.people, found && found.people), places: near(data.places, found && found.places) };
+    return { people: near(data.people, found && found.people, true), places: near(data.places, found && found.places) };
   }
 
   /* The site's lists as one object for search(): the names, places and
@@ -393,7 +402,7 @@
   var CLOSE_LIMIT = 5;     // people and places together
 
   function suggestions(data, query) {
-    if (!data || !longEnough(query, data.fold)) return [];
+    if (!data || !longEnough(query)) return [];
     var found = search(data, query);
     var out = [];
     function add(kind, group) {
@@ -450,9 +459,10 @@
   }
 
   /* `text` cut into [{text, hit}] so the words the query found can be set
-   * in bold (for a close match, `near`: the folded words it was found by): a word of the text is a hit when it starts with one of the
+   * in bold: a word of the text is a hit when it starts with one of the
    * query's words, spelled as the box folds them ("Kowalsky" lights
-   * "Kowalski"). Spaces and punctuation stay between the words, unmarked. */
+   * "Kowalski"), or for a close match with one of `near`, the folded words
+   * it was found by. Spaces and punctuation stay between the words, unmarked. */
   function matchSegments(text, query, table, near) {
     var words = near ? near.map(function (w) { return [w]; }) : queryWords(query, table);
     var out = [];
@@ -704,7 +714,7 @@
       options: function (query) {
         if (!ready) return [];
         var data = collect(window);
-        if (!data || !longEnough(query, data.fold)) return [];
+        if (!data || !longEnough(query)) return [];
         var found = suggestions(data, query);
         found.push({ extra: true, search: true, text: found.length
           ? 'Every match for “' + query.trim() + '”'

@@ -213,6 +213,19 @@ class EveryBoxIsVisitedTests(_Built):
         self.assertNotIn('a box with no name', {key for _kind, key in self.boxes})
 
 
+class CommittedExampleTests(unittest.TestCase):
+    def test_every_committed_page_with_a_list_loads_the_shared_reading(self):
+        # The scripts of the workbench's example pages are copied over by hand
+        # and the pages stay as they are, so a script the others have come to
+        # need is a line to add to them. Without it their lists find nothing.
+        missing = []
+        for page in sorted((ROOT / 'example-archive' / 'generated').rglob('*.html')):
+            text = page.read_text(encoding='utf-8')
+            if re.search(r'vendor/fha-(index|map|search)\.js"', text) and 'vendor/fha-fold.js"' not in text:
+                missing.append(page.relative_to(ROOT).as_posix())
+        self.assertEqual(missing, [])
+
+
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
 class FoldTests(unittest.TestCase):
     """vendor/fha-fold.js: the one way every box reads what is typed."""

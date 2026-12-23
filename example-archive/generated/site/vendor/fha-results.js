@@ -5,7 +5,9 @@
  * in the site's own lists, window.FHA_SEARCH (people, places, events) and
  * window.FHA_SOURCES (records), with the same rules as the header box
  * (vendor/fha-search.js: spelling variants, married names, occupations), then
- * nicknames and near spellings under "Close matches", below everything else.
+ * nicknames and near spellings under "Close matches", below everything else
+ * and out of the count: ten of them under other results, with a line that
+ * shows the rest.
  * The matches are one list of rows, each with a face, a drawn charm, a
  * record's tag or its scan's small picture, a line saying what kind of thing
  * it is, and the words that matched in bold. Kind pills, with their counts,
@@ -97,6 +99,7 @@
         return wrap(found, false).concat(wrap(api.closeMatches(data, q, found), true));
       },
       // Nicknames and near spellings stand apart, under their own heading.
+      close: { is: function (row) { return row.close; }, first: 10, noun: ['close match', 'close matches'] },
       groupWords: true,
       group: function () { return function (row) { return row.close ? api.CLOSE_TITLE : ''; }; },
       render: function (row) { return resultRow(row, Fi.parseHash(window.location.hash).q || ''); },
@@ -118,9 +121,10 @@
         if (clear) clear.hidden = !state.q;
         return true;
       },
-      after: function () {
+      after: function (state, list, counts) {
         if (pills) {
-          pills.hidden = false;
+          // With close matches alone there is no kind to choose between.
+          pills.hidden = !counts.kind[''] && !state.kind;
           // A kind with no results ("Places 0") is not offered: a pill
           // that can only open an empty list is noise. One already chosen
           // stays, so it can be let go of.
