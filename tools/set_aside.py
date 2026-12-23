@@ -141,6 +141,7 @@ from _lib import (  # noqa: E402
     connection_path,
     edtf_bounds_or_blank,
     event_files,
+    export_privacy,
     extract_tokens,
     extract_wikilinks,
     fmt_id_display,
@@ -162,7 +163,9 @@ from _lib import (  # noqa: E402
     normalize_id,
     open_index_db,
     parentage_parties,
+    person_is_living,
     person_life_dates,
+    public_source_sql,
     relationship_claim_parties,
     relationship_entry_claim_ids,
     relationship_nature_word,
@@ -1798,7 +1801,26 @@ def _word_set(text) -> set[str]:
     return {str(int(w)) if w.isdecimal() else w for w in words if len(w) > 1 or w.isdecimal()}
 
 
-def _facts_from(arch: _Archive, conn, rows) -> list[dict]:
+def _records_naming(conn, people) -> list:
+    """(`person_id`, `source_id`) of each record that names one of them, in
+    its `people:` or in a claim."""
+    return _in_batches(
+        conn, 'SELECT person_id, source_id FROM source_people WHERE person_id IN ({})', people
+    ) + _in_batches(conn, 'SELECT p.person_id, c.source_id FROM claim_persons p JOIN claims c '
+                          'ON c.id = p.claim_id WHERE p.person_id IN ({})', people)
+
+
+def _kept_private(conn, root: Path) -> set[str]:
+    """The records and claims that give the shared site nothing, no fact and
+    no tie (SPEC §21): those marked private, and a record that names someone
+    who asked to be left out."""
+    marked = export_privacy(conn, root)
+    return marked.restricted_claims | marked.restricted_sources | {
+        r[0] for r in conn.execute(f'SELECT s.id FROM sources s WHERE NOT {public_source_sql()}')} | {
+        r['source_id'] for r in _records_naming(conn, marked.restricted_persons)}
+
+
+def _facts_from(arch: _Archive, conn, rows, private: set[str]) -> list[dict]:
     """Claims from the index as the plan compares and prints them:
 
       people    everyone the claim names, and what each is called there or
@@ -1809,7 +1831,8 @@ def _facts_from(arch: _Archive, conn, rows) -> list[dict]:
       shown     its place in words, as his page and `fha compare` give it
       value     its sentence, with each link in it as words
       words     what that sentence says beyond its date, its place and the
-                word for its kind (`_lib.record_says_more`'s lists)"""
+                word for its kind (`_lib.record_says_more`'s lists)
+      private   whether it or its record is private (`_kept_private`)"""
     claims = list({r['id']: dict(r) for r in rows}.values())
     people = collections.defaultdict(list)
     for r in _in_batches(conn, 'SELECT claim_id, person_id, role FROM claim_persons '
@@ -1827,6 +1850,7 @@ def _facts_from(arch: _Archive, conn, rows) -> list[dict]:
         {c['place_id'] for c in claims if c['place_id']})}
     for c in claims:
         pairs = claim_role_pairs(people[c['id']])
+        c['private'] = c['id'] in private or c['source_id'] in private
         c['people'] = {p: names[p] for p, _r in pairs}
         c['subjects'] = claim_subjects(c['type'], pairs) or list(c['people'])
         c['couple'] = (frozenset(spouse_parties(pairs))
@@ -1887,8 +1911,9 @@ def _own_words(claim: dict, pid: str | None) -> set[str]:
 
 def _left_out(places: PlaceReader, pid: str | None, mine: dict, other: dict) -> list[str]:
     """What another accepted claim does not give of the fact in `mine`, about
-    `pid`: 'date', 'place', 'words' or 'people'. Nothing when it gives at
-    least the same, so his page can lose `mine` and say no less.
+    `pid`: 'date', 'place', 'words' or 'people', or 'private' when only
+    `mine` is on the shared site. Nothing when it gives at least the same,
+    so his page can lose `mine` and say no less.
 
     When it is not certain it counts as left out, so a fact is never called
     safe on a guess: he sees both and judges."""
@@ -1904,6 +1929,8 @@ def _left_out(places: PlaceReader, pid: str | None, mine: dict, other: dict) -> 
         out.append('people')
     if tie and _tie_nature(mine) != _tie_nature(other):
         out.append('nature')
+    if other['private'] and not mine['private']:
+        out.append('private')
     return out
 
 
@@ -1949,13 +1976,15 @@ def _tie_nature(claim: dict) -> str:
 
 def _tie_left_out(places: PlaceReader, rel: str, mine: dict, other: dict) -> list[str]:
     """What another claim that makes the same tie does not give of `mine`:
-    'nature' (a stepfather is no father by birth), and for a tie recorded as
-    one, its 'date', 'place' and 'words'. The date and place of a wedding
-    or a birth are facts of their own, listed with the facts, and a census
-    that names a man's daughter dates the census, not the tie. A wife named
-    in 1900 is given by a wedding in 1891."""
+    'nature' (a stepfather is no father by birth), 'private' (`_left_out`),
+    and for a tie recorded as one, its 'date', 'place' and 'words'. The date
+    and place of a wedding or a birth are facts of their own, listed with
+    the facts, and a census that names a man's daughter dates the census,
+    not the tie. A wife named in 1900 is given by a wedding in 1891."""
     natures = [_tie_nature(c) for c in (mine, other)]
     out = ['nature'] if rel == 'parent' and natures[0] != natures[1] else []
+    if other['private'] and not mine['private']:
+        out.append('private')
     if mine['type'] != 'relationship':
         return out
     left_out = _left_out(places, None, mine, other)
@@ -2010,16 +2039,13 @@ def _what_leaves_pages(arch: _Archive, conn, sources: list[str]) -> dict:
     gone = set(sources)
     staying = list(dict.fromkeys(arch.survivor(p) for sid in sources
                                  for p in arch.source_people(sid)))
-    elsewhere = {r['person_id'] for r in _in_batches(
-        conn, 'SELECT person_id, source_id FROM source_people WHERE person_id IN ({})', staying)
-        + _in_batches(conn, 'SELECT p.person_id, c.source_id FROM claim_persons p JOIN claims c '
-                            'ON c.id = p.claim_id WHERE p.person_id IN ({})', staying)
-        if r['source_id'] not in gone}
+    elsewhere = {r['person_id'] for r in _records_naming(conn, staying) if r['source_id'] not in gone}
     rows = _in_batches(conn, 'SELECT * FROM claims WHERE source_id IN ({}) '
                              'ORDER BY source_id, date_min, id', sources)
-    mine = _facts_from(arch, conn, [r for r in rows if r['status'] == 'accepted'])
+    private = _kept_private(conn, arch.root)
+    mine = _facts_from(arch, conn, [r for r in rows if r['status'] == 'accepted'], private)
     places = PlaceReader(conn)
-    ties = _ties_leaving(arch, conn, places, mine)
+    ties = _ties_leaving(arch, conn, places, mine, private)
 
     # Every other record of the same kind of fact about the same people. A
     # relationship that made a tie is listed with the ties.
@@ -2029,14 +2055,16 @@ def _what_leaves_pages(arch: _Archive, conn, sources: list[str]) -> dict:
     for c in _facts_from(arch, conn, [r for r in _in_batches(
             conn, "SELECT c.* FROM claims c JOIN claim_persons p ON p.claim_id = c.id "
                   "WHERE c.status = 'accepted' AND p.person_id IN ({})",
-            {p for c in facts_going for p in c['subjects']}) if r['source_id'] not in gone]):
+            {p for c in facts_going for p in c['subjects']}) if r['source_id'] not in gone], private):
         for pid in c['subjects']:
             others[pid, c['type'], c['negated']].append(c)
 
     facts = []
     for c in facts_going:
         for pid in c['subjects']:
-            beside = [(o, _left_out(places, pid, c, o)) for o in others[pid, c['type'], c['negated']]]
+            # The shared site has no page of a living person's to lose it from.
+            his = dict(c, private=c['private'] or person_is_living(conn, pid))
+            beside = [(o, _left_out(places, pid, his, o)) for o in others[pid, c['type'], c['negated']]]
             facts.append({'person': pid, 'type': c['type'], 'date': c['date_edtf'] or '',
                           'place': c['shown'], 'value': c['value'], 'claim': c['id'],
                           'source': c['source_id'],
@@ -2052,7 +2080,8 @@ def _what_leaves_pages(arch: _Archive, conn, sources: list[str]) -> dict:
                 r['status'] for r in rows if r['status'] != 'accepted'))}
 
 
-def _ties_leaving(arch: _Archive, conn, places: PlaceReader, mine: list[dict]) -> list[dict]:
+def _ties_leaving(arch: _Archive, conn, places: PlaceReader, mine: list[dict],
+                  private: set[str]) -> list[dict]:
     """Each tie the claims that go give the family tree, once, though the
     index holds it from both ends (a parent's `child` row beside the child's
     `parent` row, a spouse's row each), with the other records that make it.
@@ -2070,7 +2099,8 @@ def _ties_leaving(arch: _Archive, conn, places: PlaceReader, mine: list[dict]) -
         if rel in _ONE_WAY_TIES or (rel not in _ONE_WAY_TIES.values() and (b, rel, a) not in made):
             made.setdefault((a, rel, b), []).append(r['claim_id'])
     others = {c['id']: c for c in _facts_from(arch, conn, _in_batches(
-        conn, 'SELECT * FROM claims WHERE id IN ({})', {cid for tie in made for cid in backed[tie]}))}
+        conn, 'SELECT * FROM claims WHERE id IN ({})', {cid for tie in made for cid in backed[tie]}),
+        private)}
     ties = []
     for (a, rel, b), cids in made.items():
         beside = {cid: [(others[o], _tie_left_out(places, rel, by_id[cid], others[o]))
@@ -5073,6 +5103,8 @@ def _alone_lines(data: dict, label) -> list[str]:
                     or not (first['date'] or first['place']))
         if 'nature' in left_out:
             text = f"{_parent_word(first['nature']) if first['nature'] else 'parent by birth'}, {text}"
+        if 'private' in left_out:
+            text += ', which the shared site does not show'
         if f['same']:
             too = [r for r in dict.fromkeys(o['source'] for o in more) if r != first['source']]
             text += f". {_and([label(r) for r in too])} give{'s' if len(too) == 1 else ''} it too" \

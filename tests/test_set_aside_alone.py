@@ -1042,6 +1042,47 @@ class WhatPagesLoseTests(_Base):
         self.assertIn('        Pryor paper 1 (s-zz00000001) says 1849. 2 more records say something '
                       'else\n', self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
 
+    def test_a_record_the_shared_site_leaves_out_does_not_save_a_fact(self) -> None:
+        # His own pages would keep Edwin's birth, and the site his cousins
+        # read would lose it.
+        born = ('1849-03-12', 'Fairview, Kansas', 'Edwin Pryor was born')
+        self.two_records('birth', born, born)
+        self.a.write(f'people/stubs/pryor__nora_{NORA}.md',
+                     self.a.person_text(NORA, 'restricted: by-request\n'))
+        notes, register = self.a.read(NOTES), self.a.read(REGISTER)
+        kind = 'source_type: other\n'
+        for what, old, new in (
+                ('a restricted record', kind, kind + 'restricted: true\n'),
+                ('one he may not publish', kind, kind + 'rights:\n  publication_ok: false\n'),
+                ('a DNA match', kind, 'source_type: dna\n'),
+                ('a restricted claim', '  status:', '  restricted: true\n  status:'),
+                ('one that names someone who asked to be left out', 'people:\n',
+                 f'people:\n  - "[[{NORA}|Nora Pryor]]"\n')):
+            with self.subTest(what):
+                self.a.write(NOTES, notes.replace(old, new, 1))
+                self.a.write(REGISTER, register)
+                fact, = self.plan(REGISTER_SRC)['facts']
+                self.assertEqual((fact['same'], [o['leaves_out'] for o in fact['near']]),
+                                 ([], [['private']]))
+                out = self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON))
+                self.assertIn(f'        Pryor family notes ({NOTES_SRC}) says 12 March 1849, Fairview, '
+                              'Kansas, which the shared site does not show\n', out)
+                self.assertNotIn('Facts other records give too', out)
+                # The register is private too, so that site never had it.
+                self.a.write(REGISTER, register.replace(old, new, 1))
+                fact, = self.plan(REGISTER_SRC)['facts']
+                self.assertEqual([o['source'] for o in fact['same']], [NOTES_SRC])
+
+    def test_a_private_record_saves_a_fact_of_someone_living(self) -> None:
+        # The shared site has no page of his to lose it from.
+        born = ('1949-03-12', '', 'Edwin Pryor was born')
+        self.two_records('birth', born, born)
+        self.a.write(NOTES, self.a.read(NOTES).replace('people:\n', 'restricted: true\npeople:\n', 1))
+        edwin = f'people/stubs/pryor__edwin_{EDWIN}.md'
+        self.a.write(edwin, self.a.read(edwin).replace('living: false', 'living: true'))
+        fact, = self.plan(REGISTER_SRC)['facts']
+        self.assertEqual([o['source'] for o in fact['same']], [NOTES_SRC])
+
     def test_a_home_or_a_trade_at_another_time_is_shown_as_the_nearest(self) -> None:
         for ctype, words, place, date, shown in (
                 ('residence', 'Edwin Pryor', 'Fairview, Kansas', '1910', True),
@@ -1155,6 +1196,17 @@ class WhatPagesLoseTests(_Base):
         tie = self.tie(('biological', '', "Walter is Edwin's son by his first wife"),
                        ('', '', 'Edwin is the father of Walter'))
         self.assertEqual([o['leaves_out'] for o in tie['near']], [['words']])
+
+    def test_a_tie_only_a_private_record_gives_too_leaves_the_shared_site(self) -> None:
+        son = ('biological', '', "Walter is Edwin's son")
+        self.tie(son, son)
+        self.a.write(NOTES, self.a.read(NOTES).replace('people:\n', 'restricted: true\npeople:\n', 1))
+        tie, = self.plan(REGISTER_SRC)['ties']
+        self.assertEqual((tie['same'], [o['leaves_out'] for o in tie['near']]), ([], [['private']]))
+        self.assertIn(f'    Edwin Pryor ({EDWIN}) is a parent of Walter Pryor ({WALTER})\n      Pryor '
+                      f'family notes ({NOTES_SRC}) says "Walter is Edwin\'s son", which the shared '
+                      'site does not show\n',
+                      self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
 
     def test_a_friendship_is_given_with_its_years_and_words(self) -> None:
         friends = {'friend': [EDWIN, CALVIN]}
