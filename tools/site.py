@@ -26817,7 +26817,9 @@ class _SiteBuilder:
         if albums and g['kind'] != 'album':
             lede += f', {len(albums)} album{"" if len(albums) == 1 else "s"}'
         lede += '.'
-        if files > n:
+        # Said only where it explains something: more than one photo, and one
+        # of them with a back or another version.
+        if n > 1 and any(it.get('n') for it in items):
             lede += ' Each photo shows once, with its back and other versions inside.'
         def heading(it: dict) -> str:
             return heads[it['d']] if 'd' in it else _GALLERY_NO_DATE
@@ -26966,6 +26968,10 @@ class _SiteBuilder:
             c['az'] = i
         every = galleries.get(_ALL_PHOTOS_GALLERY)
         total = len(every['keys']) if every else 0
+        # Whether the page says each photo shows once: the galleries' own
+        # rule (`build_gallery_page`), over every photo.
+        by_key = self._catalog_rows_by_key()
+        shows_once = total > 1 and any(len(by_key.get(k, ())) > 1 for k in every['keys'])
         latest = []
         if every:
             pages = self._photo_page_groups()
@@ -26986,6 +26992,7 @@ class _SiteBuilder:
         present = [(k, label) for k, label, _w in kinds if any(c['kind'] == k for c in cards)]
         self._write_page(self.out_dir / 'photos.html', 'photos.html', {
             'root_prefix': '.', 'nav_current': 'photos', 'cards': cards, 'total': total,
+            'shows_once': shows_once,
             'all_href': f'galleries/{_ALL_PHOTOS_GALLERY}.html' if every else '',
             'latest': latest,
             'kinds': [{'value': k, 'label': label, 'count': sum(1 for c in cards if c['kind'] == k),
