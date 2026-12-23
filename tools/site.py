@@ -388,7 +388,8 @@ CODE MAP
           journey on the map, stop by stop in date order
       ._photo_strip_keep: which photos any automatic surface shows, one per
           physical photo (._group_may_ship, ._group_withheld,
-          ._group_related_redacted, ._group_face_names_redacted)
+          ._set_aside_code, ._group_related_redacted,
+          ._group_face_names_redacted)
       ._photo_page_groups / .build_photo_page: photos/photo-*.html, one
           page per photo with a home: versions, face boxes (._photo_faces),
           people, evidence, the back, details, where it appears
@@ -515,6 +516,7 @@ from _lib import (
     read_household,
     place_page_orphan_region_ends,
     claim_subjects,
+    claim_person_pids, claim_all_roles_by_person,
     claim_role_pairs,
     claim_place_parts,
     claim_has_dates,
@@ -634,6 +636,7 @@ from _lib import (
     fold_accents,
     read_record,
     read_restriction_marker,
+    read_set_aside,
     read_text_or_report,
     replace_with_retry,
     resolve_path,
@@ -648,6 +651,7 @@ from _lib import (
     yaml_list_link_text,
     strip_link_wrapper,
     same_name_key,
+    same_photo_key,
     strip_unaccepted_drafts,
     unreadable_dir_recorder,
     walk_files,)
@@ -11339,8 +11343,13 @@ class _SiteBuilder:
         # files' keys (`_group_is_filed`, `_source_file_keys`).
         self._filed_groups: dict[str, bool] = {}
         # Photo groups held back because a version belongs to a withheld
-        # source (`_group_withheld`).
-        self._withheld_groups: dict[str, bool] = {}
+        # source (`_group_withheld`), and what is read to tell when a photo
+        # carries the code of a record that was set aside: those records, and
+        # the photos the records with pages here list.
+        self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
+        self._set_aside_ids: dict | None = None
+        self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
+        self._listed_photos: set[str] | None = None
         # The published source ids, lowercased, for `_group_withheld`: built
         # on first use, after `prepare()` has settled `source_pages`.
         self._published_lower: set[str] | None = None
@@ -26161,7 +26170,7 @@ class _SiteBuilder:
         group in the catalog when the catalog knows it. Held back while the
         catalog cannot answer in full, the page notes it
         (`_note_held_picture`)."""
-        held = self._group_withheld(self._path_group_key(alias_path))
+        held = self._group_withheld(self._path_group_key(alias_path), alias_path)
         if held:
             self._note_held_picture(alias_path)
         return held
@@ -26180,20 +26189,40 @@ class _SiteBuilder:
                 return row[0]
         return alias_path
 
-    def _group_withheld(self, key: str) -> bool:
+    def _group_withheld(self, key: str, photo: str | None = None) -> bool:
         """`_group_withheld_here`, checked against the preview's answer
         (`_twin_checked`)."""
-        return self._twin_checked('_group_withheld_here', key)
+        return self._twin_checked('_group_withheld_here', key, photo)
 
-    def _group_withheld_here(self, key: str) -> bool:
+    def _group_withheld_here(self, key: str, photo: str | None = None) -> bool:
         """Does any version of this physical photo belong to a source the
         shared site withholds: a `SOURCE:` keyword naming one, or a file one
         lists in `files:`? Then every version is held back - a restored copy
         or a crop of a sealed photo is the sealed photo. `key` is a group id,
         or the path of a photo with none. Read once per group, from the fresh
-        or the out-of-date catalog; with neither, only the path itself."""
-        if key in self._withheld_groups:
-            return self._withheld_groups[key]
+        or the out-of-date catalog; with neither, only the path itself.
+
+        A photo keeps the code of a record he set aside, since `fha set-aside`
+        writes to no photo. That code holds back only a photo no record with a
+        page here lists, so a record that stays keeps its picture
+        (`_set_aside_code`). The catalog keeps the photos of one record as one
+        group, so a photo with a record left can share a group with one that
+        has none. Such a group is held back whole, since a photo's page shows
+        every version, unless the question is about one `photo` of it: a
+        record's own scan, or a picture placed by hand."""
+        if key not in self._withheld_groups:
+            self._withheld_groups[key] = self._judge_group(key)
+        held, no_record, read = self._withheld_groups[key]
+        for path in read:
+            self._note_external(path)
+        if photo is None:
+            return held or bool(no_record)
+        return held or same_photo_key(_live_alias(photo)) in no_record
+
+    def _judge_group(self, key: str) -> tuple[bool, set[str], set[Path]]:
+        """`_group_withheld_here`'s reading of one group: (is it held back
+        whole, the photos in it (`_lib.same_photo_key`) whose record was set
+        aside and that no other lists, the set-aside records read to tell)."""
         conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
         rows: list = []
         if conn is not None:
@@ -26209,21 +26238,79 @@ class _SiteBuilder:
         if self._published_lower is None:
             self._published_lower = {s.lower() for s in self.source_pages}
         published = self._published_lower
-        held = False
+        no_record: set[str] = set()
+        read: set[Path] = set()
         for path, sid in rows:
             if sid and str(sid).lower() not in published:
-                held = True
-                break
+                was_open, record = self._set_aside_code(normalize_id(str(sid)))
+                if record is not None:
+                    read.add(record)
+                if not was_open:
+                    return True, no_record, read
+                photo = same_photo_key(_live_alias(path))
+                if photo not in self._photos_listed_here():
+                    no_record.add(photo)
             # The SOURCE: keyword or the file itself, never a name alone.
             try:
                 disk = resolve_path(_live_alias(path), self.fha_config, self.archive_root)
             except Exception:  # noqa: BLE001 - an unresolvable row is held on its own
                 continue
             if self._file_has_withheld_source(disk):
-                held = True
-                break
-        self._withheld_groups[key] = held
-        return held
+                return True, no_record, read
+        return False, no_record, read
+
+    def _photos_listed_here(self) -> set[str]:
+        """The photos (`_lib.same_photo_key`) that the records with a page on
+        this site list. Read once per build."""
+        if self._listed_photos is None:
+            self._listed_photos = {same_photo_key(str(path)) for sid, path
+                                   in self._source_file_rows() if sid in self.source_pages}
+        return self._listed_photos
+
+    def _set_aside_code(self, sid: str) -> tuple[bool, Path | None]:
+        """(may a photo that carries the code `sid` be judged by its other
+        records, the record in `set-aside/` read to tell).
+
+        Yes for a record he set aside that left its photos open to the shared
+        site (`_set_aside_was_open`). No for one that cannot be read, and for
+        the code of no record at all, which may be a private record this
+        build cannot see. Read once per record."""
+        if sid not in self._set_aside_codes:
+            if self._set_aside_ids is None:
+                self._set_aside_ids = read_set_aside(self.archive_root)
+            entry = self._set_aside_ids.get(sid) if sid not in self.source_meta else None
+            path = self.archive_root / entry.folder / entry.path if entry and entry.path else None
+            self._set_aside_codes[sid] = (path is not None and self._set_aside_was_open(path), path)
+        return self._set_aside_codes[sid]
+
+    def _set_aside_was_open(self, path: Path) -> bool:
+        """Were the photos of the set-aside record at `path` free to be on
+        the shared site (SPEC §21)? Setting a record aside never opens a
+        photo it kept home, so not when it is marked `restricted:`, is DNA or
+        is not for publication, when it names someone restricted, or when it
+        is a photograph, artifact or creative work naming someone who may be
+        living."""
+        marker, trouble = read_restriction_marker(path)
+        if trouble is not None or _is_restricted_value(marker):
+            return False
+        try:
+            rec = read_record(path, on_decode_error=_raise_friendly_decode_error)
+        except Exception:  # noqa: BLE001 - a record that will not read keeps its photos home
+            return False
+        meta = rec['meta']
+        kind = str(meta.get('source_type') or '').strip().lower()
+        rights = meta.get('rights')
+        if (rec['parse_errors'] or kind == 'dna' or isinstance(rights, dict)
+                and rights.get('publication_ok', True) not in (True, 'true')):
+            return False
+        named = set(self._resolve_person_refs(meta.get('people'))[0])
+        for claim in rec['claims']:
+            if isinstance(claim, dict):
+                named |= {*claim_person_pids(claim, self.alias_map),
+                          *claim_all_roles_by_person(claim, self.alias_map)}
+        hides = (self._pid_is_restricted if kind in _REPUBLISHABLE_SOURCE_TYPES - {'creative-work'}
+                 else self._pid_is_redacted)
+        return not any(hides(pid) for pid in named)
 
     def _path_may_ship(self, path: str) -> bool:
         """`_group_may_ship` for one catalog path. An automatic face-crop
@@ -28365,7 +28452,7 @@ class _SiteBuilder:
             # sealed photo is the sealed photo, out-of-date catalog or not.
             alias = self._display_path(found)
             group = self._path_group_key(alias)
-            if ((self._file_has_withheld_source(found) or self._group_withheld(group))
+            if ((self._file_has_withheld_source(found) or self._group_withheld(group, alias))
                     and not self._hand_pick_allows(
                         alias, self._source_reason(self._sources_listing(alias)
                                                    + self._group_sources(group)))):
@@ -28740,7 +28827,7 @@ class _SiteBuilder:
             return False
         if row is None:
             return False
-        if self._group_withheld(row['group_id'] or path) or \
+        if self._group_withheld(row['group_id'] or path, path) or \
                 self._photo_row_has_withheld_source(path):
             if not self._hand_pick_allows(
                     path, self._source_reason(self._group_sources(row['group_id'] or path))):

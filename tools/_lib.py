@@ -12260,6 +12260,24 @@ def grouping_stem(parsed: ParsedName) -> str:
     return parsed.base_id.casefold()
 
 
+def same_photo_key(path: str) -> str:
+    """One key for a photo and its other versions (a crop, the back), so a
+    record that lists the front and one that lists the back are known to be
+    records of one photo.
+
+    `path` is the file as a record or the photo catalog writes it. Versions
+    are told by their names in one folder, as `fha photoindex` tells them
+    (`grouping_stem`). A file under `documents/` is only itself: `fha
+    set-aside` moves it away with its record, where a photo stays. Shared by
+    `fha set-aside` (does a record that stays list this photo?) and `fha
+    site` (the same question, for a photo that still carries the code of the
+    record that went)."""
+    at = PurePosixPath(path.replace('\\', '/'))
+    if at.parts and at.parts[0].casefold() == 'photos':
+        at = at.parent / grouping_stem(parse_media_filename(at.stem))
+    return str(at).casefold()
+
+
 def variant_role(parsed: ParsedName) -> str | None:
     """Compound role string for a non-primary variation member (TOOLING §6/§9).
 

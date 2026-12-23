@@ -144,7 +144,6 @@ from _lib import (  # noqa: E402
     fold_accents,
     frontmatter_fence_span,
     generated_region_line_mask,
-    grouping_stem,
     id_mentions,
     id_type_of,
     ids_re,
@@ -166,7 +165,6 @@ from _lib import (  # noqa: E402
     relationship_nature_word,
     extract_bare_ids,
     parse_filename,
-    parse_media_filename,
     path_to_alias,
     read_event,
     read_record,
@@ -180,6 +178,7 @@ from _lib import (  # noqa: E402
     result_fail,
     root_generation_seed_position,
     safe_load_yaml,
+    same_photo_key,
     sentence_spans,
     slugify,
     split_yaml_comment,
@@ -1012,16 +1011,6 @@ def _people_by_face_name(conn) -> dict[str, str | None]:
     return out
 
 
-def _same_photo(path: str) -> str:
-    """One key for a photo and its other versions (a crop, the back), told by
-    their names in one folder as `fha photoindex` tells them. A file under
-    `documents/` is only itself: it moves away with its record."""
-    if not path.casefold().startswith('photos/'):
-        return path.casefold()
-    at = PurePosixPath(path)
-    return f'{at.parent}/{grouping_stem(parse_media_filename(at.stem))}'.casefold()
-
-
 class _Photos:
     """The photos of the records that go: the files each record lists, and
     what the photo catalog adds, when there is one: other versions of the
@@ -1042,7 +1031,7 @@ class _Photos:
         self.staying: dict[str, list[str]] = {}
         for sid in sorted(arch.sources.keys() - set(sources)) if sources else ():
             for path in _source_files(arch, sid):
-                self.staying.setdefault(_same_photo(path), []).append(sid)
+                self.staying.setdefault(same_photo_key(path), []).append(sid)
         self.cataloged: list[str] = []
         db = arch.root / '.cache' / 'photos.sqlite'
         if not sources or sqlite_cache_schema_status(
@@ -1076,7 +1065,7 @@ class _Photos:
 
     def kept_by(self, path: str) -> list[str]:
         """The records that stay and list this photo, or a version of it."""
-        return self.staying.get(_same_photo(path), [])
+        return self.staying.get(same_photo_key(path), [])
 
     def meant(self, ref: object) -> tuple[str, str] | None:
         """(the photo, its record) when `ref`, a picture named by its file (a
