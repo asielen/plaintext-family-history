@@ -9526,7 +9526,7 @@ _URI_COMPONENT_SAFE = "-_.!~*'()"
 # the file loads. A record tag stands half as tall again as a page's charm, so
 # a census and a newspaper can be told apart.
 _SYMBOL_SIZES = {
-    'page': (37, 42),       # viewBox 46 x 52, 2.6rem tall
+    'page': (37, 42),       # viewBox 46 x 52, before a title or, larger, beside two lines
     'record': (48, 62),     # viewBox 46 x 60, 3.9rem tall
     'mark': (15, 15),       # viewBox 24 x 24, the text's own size
 }

@@ -131,7 +131,7 @@ class SharedFairviewTests(unittest.TestCase):
         self.assertIn(f'href="{FAIRVIEW}.html">Fairview</a>', nav)
 
     def test_the_page_says_what_it_is_and_the_summary_is_the_first_paragraph(self):
-        self.assertIn('<p class="page-kind">Place</p>', self.page)
+        self.assertIn('<p class="page-kind has-symbol">Place</p>', self.page)
         summary = re.search(r'<div class="person-summary record-summary">(.*?)</div>',
                             self.page, re.S).group(1)
         self.assertIn('Fairview is a small river town', summary)

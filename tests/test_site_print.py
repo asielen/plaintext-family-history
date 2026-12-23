@@ -297,7 +297,7 @@ class PrintSiteTests(unittest.TestCase):
         self.assertRegex(block, r'\.source-record \.ws-item:first-child \.ws-frame img\s*\{[^}]*max-height:\s*6\.4in !important')
         src = (ROOT / 'tools' / 'templates' / 'source.html').read_text(encoding='utf-8')
         self.assertLess(src.index('class="source-head"'), src.index('class="source-record"'))
-        self.assertIn('<p class="page-kind">', src)
+        self.assertIn('<p class="page-kind{% if page_symbol %} has-symbol{% endif %}">', src)
         self.assertRegex(src, r'\n  <h1\b')   # a direct child of the article, so `order` reaches it
 
     def test_the_foot_of_the_sheet_keeps_with_the_page_and_explains_dates(self):

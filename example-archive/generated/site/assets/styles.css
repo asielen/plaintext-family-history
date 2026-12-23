@@ -1274,15 +1274,16 @@ article.source .source-reads h2 { margin-top: 0; }
 .follow-play:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .page-kind { color: var(--muted); font-style: italic; font-size: var(--text-sm); margin: 0; }
 .page-kind + h1 { margin-top: var(--space-1); }
-.page-symbol { display: inline-block; width: auto; height: 0.85em; margin-right: 0.3em; vertical-align: -0.08em; }
+.page-symbol { display: inline-block; width: auto; height: 0.85em; margin: 0 0.3em 0 -0.06em; vertical-align: -0.08em; }
 .page-symbol.record-tag { height: 1.15em; vertical-align: -0.2em; }
-@media (min-width: 80rem) {
-  h1.has-symbol { position: relative; }
-  .page-symbol { --charm-h: 2.6rem; display: block; position: absolute;
-                 right: calc(100% + var(--space-2)); top: calc((1lh - var(--charm-h)) / 2);
-                 width: 2.6rem; height: var(--charm-h);
-                 object-fit: contain; object-position: right center; }
-  .page-symbol.record-tag { --charm-h: 3.9rem; width: 3rem; height: var(--charm-h); top: 0; object-position: right top; }
+@media screen and (min-width: 40rem) {
+  .page-kind.has-symbol, .page-kind + h1.has-symbol { padding-left: 3.75rem; }
+  .source-head .page-kind.has-symbol, .source-head .page-kind + h1.has-symbol { padding-left: 3.5rem; }
+  .page-kind + h1.has-symbol { position: relative; }
+  .page-kind + h1.has-symbol > .page-symbol {
+    --symbol-h: 3.4rem; position: absolute; left: -0.125rem; margin: 0; height: var(--symbol-h);
+    top: calc((1lh - var(--text-sm) * var(--leading-body) - var(--space-1) - var(--symbol-h)) / 2 + 0.15rem); }
+  .page-kind + h1.has-symbol > .page-symbol.record-tag { --symbol-h: 3.9rem; left: -0.26rem; }
 }
 .timeline li.tl-marked { list-style: none; position: relative; }
 .tl-mark { position: absolute; left: -1.08em; top: calc((1lh - 0.9em) / 2); width: 0.9em; height: 0.9em; }

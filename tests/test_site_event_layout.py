@@ -133,7 +133,7 @@ class SharedEventTests(unittest.TestCase):
         trail = _text(re.search(r'<nav class="crumbs".*?</nav>', self.wedding, re.S).group(0))
         self.assertEqual(trail, 'Home › Stories & events')
         self.assertIn('href="../stories.html#events"', self.wedding)
-        self.assertIn('<p class="page-kind">Event, Wedding</p>', self.wedding)
+        self.assertIn('<p class="page-kind has-symbol">Event, Wedding</p>', self.wedding)
         self.assertRegex(self.wedding, r'<h1(?: class="has-symbol")?>(?:<img class="page-symbol[^>]*>)?Hartley-Cole wedding</h1>')
 
     def test_the_summary_is_the_owners_own_line(self):

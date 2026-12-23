@@ -17,7 +17,7 @@
     records and photos this site shows on their own. Nothing here says
     anyone or anything was left off. An event has no timeline of its own. -#}
 <article class="event">
-  <p class="page-kind">{{ event.kind_line }}</p>
+  <p class="page-kind{% if page_symbol %} has-symbol{% endif %}">{{ event.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ event.title }}</h1>
   {% if event.summary_html %}<div class="person-summary record-summary">{{ event.summary_html }}</div>{% endif %}
 

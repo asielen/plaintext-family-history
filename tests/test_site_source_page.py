@@ -1239,7 +1239,7 @@ class HeadTests(_SourcePage):
         self.seed_census()
         self.build()
         page = self.page()
-        self.assertIn('<p class="page-kind">Source, Census</p>', page)
+        self.assertIn('<p class="page-kind has-symbol">Source, Census</p>', page)
         self.assertIn('Held at</dt><dd>National Archives</dd>', page)
         # A relative reads what kind of record it is and who said it, not
         # the genealogist's "secondhand information".

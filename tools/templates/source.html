@@ -223,7 +223,7 @@
       right after the title, so a phone shows it first. -#}
   <div class="source-frame{% if has_record or reads_left %} has-record{% endif %}{% if beside %}{% call shared_only() %} has-facts{% endcall %}{% endif %}{% if words_under %} words-under{% elif words_here %} has-reads{% endif %}{% if listen_here %} has-listen{% endif %}{% if reads_left %} reads-left{% endif %}{% if facts_below and not words_under %} facts-below{% endif %}{% if source.scan_wide %} scan-wide{% endif %}{% if short_facts %}{% call shared_only() %} facts-short{% endcall %}{% endif %}">
   <div class="source-head">
-  <p class="page-kind">{{ source.kind_line }}</p>
+  <p class="page-kind{% if page_symbol %} has-symbol{% endif %}">{{ source.kind_line }}</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ source.title }}</h1>
   {#- What the owner wrote for a relative under the title (`display_note:`), and
       the line that says a record linked to nobody is a lead. -#}

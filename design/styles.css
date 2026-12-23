@@ -1798,29 +1798,34 @@ article.source .source-reads h2 { margin-top: 0; }
 .page-kind + h1 { margin-top: var(--space-1); }
 
 /* Drawn symbols (design/symbols/; docs/DESIGN.md, "Symbols"). Decoration
-   only: each sits beside words that say the same thing, takes no room of its
-   own, and stays off paper.
+   only: each sits beside words that say the same thing, and stays off paper.
 
-   A page's charm (or a source's record tag) is the title's first child. On
-   a screen narrower than 80rem it sits in line, left of the title's first
-   word, a little smaller than the title's capitals (a tag a little taller).
-   Where the sheet's side padding is at its full 4rem (the widest symbol,
-   the 3rem tag, plus its 0.5rem gap, plus 0.5rem of paper to its left; the
-   padding is 5vw up to 4rem, so that starts at 80rem, in rem so larger text
-   counts too) it hangs in the left margin beside the title's first line
-   instead, so the title wraps exactly as it would without it. There a
-   charm is 2.6rem square, a tag 3rem by 3.9rem. The title that holds one is marked has-symbol
-   by its template, so its position does not depend on :has(). */
-.page-symbol { display: inline-block; width: auto; height: 0.85em; margin-right: 0.3em; vertical-align: -0.08em; }
+   A page's charm (or a source's record tag) is the title's first child, and
+   it always stands in line with the page's text, never out in the sheet's
+   margin. On a phone, and on a page whose title stands alone (Search,
+   People), it sits before the title's first word, a little smaller than the
+   title's capitals (a tag a little taller), pulled left by its own blank edge
+   so the drawing starts where the words above and below it do.
+
+   Where the page's kind is named over the title ("Source, Census"), a screen
+   of 40rem or more has room for it beside those two lines together. It is
+   about as tall as they are, its drawn edge stands on the text's own left
+   edge, under the breadcrumb and over the scan (a tag's box has a blank edge
+   of 0.26rem, a charm's about 0.125rem), and the kind and every line of the
+   title start clear of it. The template marks both lines has-symbol, so
+   nothing here depends on :has(). Screen only: on paper the symbol is gone
+   and both lines start at the left again. */
+.page-symbol { display: inline-block; width: auto; height: 0.85em; margin: 0 0.3em 0 -0.06em; vertical-align: -0.08em; }
 .page-symbol.record-tag { height: 1.15em; vertical-align: -0.2em; }
-@media (min-width: 80rem) {
-  h1.has-symbol { position: relative; }
-  .page-symbol { --charm-h: 2.6rem; display: block; position: absolute;
-                 right: calc(100% + var(--space-2)); top: calc((1lh - var(--charm-h)) / 2);
-                 width: 2.6rem; height: var(--charm-h);
-                 object-fit: contain; object-position: right center; }
-  /* The taller tag hangs from the top of the title's first line. */
-  .page-symbol.record-tag { --charm-h: 3.9rem; width: 3rem; height: var(--charm-h); top: 0; object-position: right top; }
+@media screen and (min-width: 40rem) {
+  .page-kind.has-symbol, .page-kind + h1.has-symbol { padding-left: 3.75rem; }
+  .source-head .page-kind.has-symbol, .source-head .page-kind + h1.has-symbol { padding-left: 3.5rem; }
+  .page-kind + h1.has-symbol { position: relative; }
+  .page-kind + h1.has-symbol > .page-symbol {
+    --symbol-h: 3.4rem; position: absolute; left: -0.125rem; margin: 0; height: var(--symbol-h);
+    /* Centred on the kind line, the gap under it and the title's first line. */
+    top: calc((1lh - var(--text-sm) * var(--leading-body) - var(--space-1) - var(--symbol-h)) / 2 + 0.15rem); }
+  .page-kind + h1.has-symbol > .page-symbol.record-tag { --symbol-h: 3.9rem; left: -0.26rem; }
 }
 /* A timeline line with a mark (born, married) shows it in the bullet's place:
    its left edge where a bullet's is, so a long timeline keeps one clean edge. */
