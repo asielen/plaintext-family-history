@@ -2892,7 +2892,7 @@
     {
       "path": ".fha/tools/xref.py",
       "category": "operating",
-      "sha256": "fd4a546ecbbba1555f03ca62bc713cf8e30d748e81b0774dd8bfd42d2bfafd73",
+      "sha256": "acedaf4ce023158ae799097b3500e9a61d91ec944b418516e0b1a07e2ad47a5f",
       "spec_version": "2.96",
       "src": "tools/xref.py"
     },
@@ -3005,7 +3005,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "2bd654ffa98c5afc407c8a27c923d212917f53bcb364b5477db80d2e7829142b",
+      "sha256": "812060abfe2f2f7cf38ee169c283b3277f97c6a38f353831783c6ac4ccac6c19",
       "spec_version": "2.96",
       "src": "TOOLING.md"
     },

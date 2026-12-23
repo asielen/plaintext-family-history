@@ -759,6 +759,29 @@ class XrefTests(unittest.TestCase):
         tie = {'Calvin': 'child', 'Thomas': 'parent'}
         self.assertEqual(self._two_ties(tie, tie, 'biological', None), [('Calvin', 'corroborates'), ('Thomas', 'corroborates')])
         self.assertEqual(self._two_ties(tie, tie, 'biological', 'adoptive'), [])
+        # "Rose, stepmother of Calvin" is no proof that she bore him.
+        self.assertEqual(self._two_ties({'Calvin': 'child', 'Rose': 'stepmother'}, {'Calvin': 'child', 'Rose': 'parent'},
+                                        None, 'biological'), [])
+
+    def test_a_wedding_beside_an_adoption_is_not_an_adoptive_one(self) -> None:
+        # "Frances, adopted daughter of Margaret, married Calvin."
+        self.assertEqual(self._two_ties({'Frances': 'child\x1fspouse', 'Margaret': 'parent', 'Calvin': 'spouse'},
+                                        {'Frances': 'spouse', 'Calvin': 'spouse'}, 'adoptive', None),
+                         [('Calvin', 'corroborates'), ('Frances', 'corroborates')])
+
+    def test_a_brother_and_a_grandparent_keep_their_tie_whoever_else_is_named(self) -> None:
+        # The family tree draws neither, so their ties are read by themselves.
+        pair = {'Calvin': 'sibling', 'Frances': 'sibling'}
+        for also in ({'Rose': 'parent'}, {'Rose': None}):
+            with self.subTest(also=also):
+                self.assertEqual(self._two_ties(pair, {**pair, **also}, None),
+                                 [('Calvin', 'corroborates'), ('Frances', 'corroborates')])
+        family = {'Thomas': 'parent', 'Rose': 'grandparent'}
+        self.assertEqual(self._two_ties({'Calvin': 'child', **family}, {'Calvin': 'child', 'Rose': 'grandparent'}, None),
+                         [('Rose', 'corroborates')])
+        self.assertEqual(self._two_ties({'Calvin': 'child', **family}, {'Frances': 'child', **family}, None), [])
+        self.assertEqual(self._two_ties({'Calvin': 'child', 'Thomas': 'parent', 'Frances': 'sibling'}, pair, None),
+                         [('Frances', 'corroborates')])
 
     def test_who_told_it_is_no_tie(self) -> None:
         told = {'Rose': 'informant'}
