@@ -1180,6 +1180,35 @@ class TreeFrameTests(unittest.TestCase):
             self.assertEqual((seg[0], seg[1]), (person[0], gens[1]))
             self.assertAlmostEqual(person[1] - person[0], gens[1] - gens[0], delta=1)
 
+    def test_with_large_text_every_control_is_on_a_phones_screen(self):
+        # "Descendants" was cut off whole, on the Charts page and on a person
+        # page, and the two menus ran off the side. Three ways a reader
+        # doubles the text: the page's own size, the browser's, and a browser
+        # that zooms the page (half the width).
+        cut = """[...document.querySelectorAll('.chart-bar button, .chart-bar select, .chart-bar input, .chart-bar summary, .chart-bar label, .ptree-tools button')]
+            .filter(e => e.getClientRects().length && !e.closest('details:not([open]) > :not(summary)')).filter(function (e) {
+              var r = e.getBoundingClientRect();
+              if (r.right > %d + 0.5 || r.left < 0) return true;
+              for (var p = e.parentElement; p; p = p.parentElement) {
+                var q = p.getBoundingClientRect();
+                if (getComputedStyle(p).overflowX === 'hidden' && (r.right > q.right + 0.5 || r.bottom > q.bottom + 0.5)) return true;
+              } }).map(e => e.textContent.trim().replace(/\\s+/g, ' ') || e.id)"""
+        for way, size in (('page', (390, 844)), ('browser', (390, 844)), ('zoom', (195, 422))):
+            for page, menus in ((self.PAGES[0], (None, 0, 1)), (self.PAGES[3], (None,))):
+                cdp = self.tab(page, size)
+                if way == 'page':
+                    cdp.value("document.documentElement.style.fontSize = '200%'")
+                elif way == 'browser':
+                    cdp.send('Page.setFontSizes', fontSizes={'standard': 32, 'fixed': 26})
+                cdp.frames(12)
+                for menu in menus:
+                    with self.subTest(page=page, way=way, menu=menu):
+                        if menu is not None:
+                            cdp.value(f"document.querySelectorAll('.chart-menu summary')[{menu}].click()")
+                        self.assertEqual(cdp.value(cut % size[0]), [])
+                        if page.startswith('charts'):
+                            self.assertEqual(cdp.value('innerWidth'), size[0], 'the page is wider than the screen')
+
     def choose(self, cdp, kind=None, gen=None):
         """Press a kind of chart, or pick a number of generations."""
         if kind:
