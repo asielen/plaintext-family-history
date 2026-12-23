@@ -7385,10 +7385,23 @@ def _same_file_now_at(old: Path, new: Path) -> None:
 
 
 def _step(what: str, path: Path | str, other=None) -> None:
-    """Write down a step of the item in hand before it is taken, so that it can
-    be taken back when this run is cut short (`_take_back`)."""
+    """Write down a step of the item in hand before it is taken, with the size
+    and time of the file, so that it can be taken back when this run is cut
+    short (`_take_back`)."""
     if _RUN is not None and _RUN.log is not None:
-        _RUN.log.write(json.dumps([what, str(path), other], default=str) + '\n')
+        was = _size_and_time(path) if isinstance(path, Path) else None
+        _RUN.log.write(json.dumps([what, path, other, was], default=str) + '\n')
+        if what == 'item':                  # on the disk before it is touched, should the power go
+            with contextlib.suppress(OSError):
+                os.fsync(_RUN.log.fileno())
+
+
+def _size_and_time(path: Path) -> tuple[int, int] | None:
+    """Tells whether a file is still the one it was; None when none is there."""
+    with contextlib.suppress(OSError):
+        now = path.stat()
+        return now.st_size, now.st_mtime_ns
+    return None
 
 
 def _rename(old: Path, new: Path) -> None:
@@ -7489,12 +7502,7 @@ class _BatchItem:
         if self.folder:
             with contextlib.suppress(OSError):
                 paths |= set(self.path.iterdir())
-        state: dict[Path, tuple[int, int] | None] = dict.fromkeys(paths)
-        for path in paths:
-            with contextlib.suppress(OSError):
-                now = path.stat()
-                state[path] = (now.st_size, now.st_mtime_ns)
-        return state
+        return {path: _size_and_time(path) for path in paths}
 
     def changed(self) -> str | None:
         """What about it is not as it was in the preview, or None."""
@@ -7859,12 +7867,12 @@ def _command_to_file(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
 
 def _typed_again(args: argparse.Namespace) -> str:
     """The command as he typed it, but for --dry-run, --yes and --expect."""
-    words = [*([args.file] if isinstance(args.file, str) else args.file)]
-    for name in ('source_type', 'title', 'slug', 'source_date', 'people', 'physical_location', 'dest', 'variants',
-                 'more', 'root'):
-        if (value := getattr(args, name, None)) is not None:
-            words += ['--' + name.removeprefix('source_').replace('_', '-'),
-                      *(value if isinstance(value, list) else [value])]
+    words = [*args.file]
+    for flag, value in (('--type', args.source_type), ('--date', args.source_date), ('--people', args.people),
+                        ('--physical-location', args.physical_location), ('--dest', args.dest),
+                        ('--variants', args.variants), ('--root', args.root)):
+        if value is not None:
+            words += [flag, value]
     typed = [shell_quote(word) for word in words]
     # A pattern is for fha to work out, whichever shell this is pasted into.
     typed = [f'"{word}"' if set(word) & set('*?') and word[0] not in '"\'' else word for word in typed]
@@ -8023,41 +8031,69 @@ def _written_down(args: argparse.Namespace, ready: list[_BatchItem], archive_roo
     It goes when the batch ends by itself with nothing left half done; one that
     is still there tells the next run what to put back."""
     log = filing_log_path(archive_root)
-    log.parent.mkdir(exist_ok=True)
-    with log.open('w', encoding='utf-8', newline='\n', buffering=1) as _RUN.log:
+    try:
+        log.parent.mkdir(exist_ok=True)
+        _RUN.log = log.open('w', encoding='utf-8', newline='\n', buffering=1)
+    except OSError:                         # nowhere to write it: they are filed all the same
+        yield
+        return
+    with _RUN.log:
         _RUN.log.write(json.dumps({**run_info(_typed_again(args)), 'total': len(ready)}) + '\n')
         yield
     if not _RUN.unsafe:
-        log.unlink()
+        with contextlib.suppress(OSError):
+            log.unlink()
 
 
 def _take_back(cut: dict, archive_root: Path, fha_config: dict) -> tuple[list[str], list[Path]]:
     """Take back what was done to the item a filing was cut short at, the last
     step first. Returns (what stands in the way, where the item's files are).
-    A file somebody changed since is not touched, and nor is any other."""
-    steps = [(what, Path(path), other) for what, path, other in cut['steps']]
-    moves = [(old, Path(new)) for what, old, new in steps if what in ('copy', 'move')]
+    Nothing is touched when he changed, replaced or threw away one of them."""
+    steps = [(what, Path(path), other, was) for what, path, other, was in cut['steps']]
     copies: set[Path] = set()
-    for what, old, new in steps:
-        if what == 'copy' or what == 'move' and old in copies:
-            copies.add(Path(new))
-    places = sorted({path for _what, path, _other in steps} | {new for _old, new in moves})
-    late = max(cut['log'].stat().st_mtime, cut['newest']) + 120     # the last step had ended by then
-    problems = [f'{_rel(p, archive_root)} was changed since' for p in places
-                if p.is_file() and p.stat().st_mtime > late]
+    for what, path, other, _was in steps:
+        if what == 'copy' or what == 'move' and path in copies:
+            copies.add(Path(other))
+    problems = _in_the_way(steps, copies, [Path(path) for path in cut['files']], cut['log'].stat().st_mtime_ns)
     if not problems:
-        cut['log'].touch()          # so that a second try does not take this one for his changes
-    backup = OriginalBackup(archive_root, fha_config)
-    for what, path, other in [] if problems else reversed(steps):
-        try:
-            _take_back_step(what, path, other, is_copy=path in copies, backup=backup)
-        except (OSError, RuntimeError) as e:
-            problems.append(f'{_rel(path, archive_root)}: {e}')
-            break
-    if not problems:
-        first = {old for old, _new in moves} - {new for _old, new in moves}
-        problems = [f'{_rel(p, archive_root)} is not there any more' for p in sorted(first) if not p.is_file()]
-    return problems, [p for p in places if p.is_file()]
+        backup = OriginalBackup(archive_root, fha_config)
+        with cut['log'].open('a', encoding='utf-8', newline='\n', buffering=1) as log:
+            for what, path, other, _was in reversed(steps):
+                try:
+                    _take_back_step(what, path, other, is_copy=path in copies, backup=backup)
+                except (OSError, RuntimeError) as e:
+                    raise ProcessError(f'{_rel(path, archive_root)} could not be put back ({e}), so nothing was filed '
+                                       'now. Close any program that has it open, then run this again.') from e
+                log.write('\n["back", null]\n')     # a second try begins after it
+    places = {path for _what, path, _other, _was in steps} | {
+        Path(other) for what, _path, other, _was in steps if what in ('copy', 'move')}
+    return [f'{_rel(path, archive_root)} {why}' for path, why in problems], sorted(p for p in places if p.is_file())
+
+
+def _in_the_way(steps: list, copies: set[Path], files: list[Path], ended: int) -> list[tuple[Path, str]]:
+    """What stops a filing that was cut short from being taken back: a file that
+    is not as it left it, so that something of his would be lost. `ended` is when
+    it last wrote."""
+    def is_it(now, was) -> bool:            # a drive may keep the time to two seconds
+        return was is not None and now[0] == was[0] and abs(now[1] - was[1]) < 2 * 10**9
+
+    moved = {path: Path(other) for what, path, other, _was in steps if what == 'move' and path not in copies}
+    removed = {path for what, path, _other, _was in steps if what == 'remove'}      # its words are in the log
+    found = [(path, 'is not there any more') for path in sorted({*files, *moved} - removed)
+             if not path.exists() and not (path in moved and moved[path].is_file())]
+    for what, path, other, was in steps:
+        now = _size_and_time(path)
+        if now and (what in ('copy', 'move') and Path(other).is_file() and not is_it(now, was)
+                    or what == 'remove' and path.read_bytes() != other.encode('latin-1')):
+            found.append((path, 'is another file now'))
+        # What will be deleted or written over.
+        mine = (Path(other) if what == 'copy' or what == 'move' and path in copies
+                else path if what == 'write' or what == 'replace' and now and read_text_exact(path) != other
+                or what == 'keyword' and 'bytes' in other else None)
+        now = mine and _size_and_time(mine)
+        if now and now[1] > ended + 120 * 10**9 and not is_it(now, was):    # the last step had ended by then
+            found.append((mine, 'was changed since'))
+    return list(dict.fromkeys(found))
 
 
 def _take_back_step(what: str, path: Path, other, *, is_copy: bool, backup: OriginalBackup) -> None:
@@ -8085,7 +8121,7 @@ def _take_back_step(what: str, path: Path, other, *, is_copy: bool, backup: Orig
             raise RuntimeError(err)
     elif what == 'write':
         path.unlink(missing_ok=True)
-    elif what == 'replace':
+    elif what == 'replace' and path.is_file():
         write_text_exact_atomic(path, other)
     elif what == 'remove' and not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -8105,14 +8141,19 @@ def _put_back_cut_short(args: argparse.Namespace, archive_root: Path, fha_config
                   f'before it files anything:\n  {cut["command"]}')
             stop = EXIT_WARNINGS
         else:
-            problems, here = _take_back(cut, archive_root, fha_config)
+            try:
+                problems, here = _take_back(cut, archive_root, fha_config)
+            except ProcessError as e:
+                print(f'ERROR: {cut["said"]} {e}', file=sys.stderr)
+                return EXIT_FAILURE
             if problems:
                 print(f'ERROR: {cut["said"]} It could not be put back where it was, so nothing was filed now: '
-                      f'{"; ".join(problems)}. These are its files:', file=sys.stderr)
+                      f'{"; ".join(problems)}. ' + ('These are its files:' if here else 'Look in inbox/processed.'),
+                      file=sys.stderr)
                 for path in here:
                     print(f'  {_rel(path, archive_root)}', file=sys.stderr)
-                print(f'Put them where you want them. Then delete {_rel(cut["log"], archive_root)} and run '
-                      'this again.', file=sys.stderr)
+                print(f'Put that right, then run this again. To leave them as they are instead, delete '
+                      f'{_rel(cut["log"], archive_root)} first.', file=sys.stderr)
                 return EXIT_FAILURE
             print(f'{cut["said"]} That one is back where it was.')
         if not dry_run:
@@ -8139,7 +8180,7 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
                 altered.append((item.name, what))
                 print(f'{number:>3} of {len(ready)}  {item.name} was left alone: {what}')
                 continue
-            _step('item', item.name, max((seen[1] / 1e9 for seen in item.seen.values() if seen), default=0))
+            _step('item', item.name, [path for path, state in item.seen.items() if state])
             rc = _run_batch_item(args, item, dry_run=False, told=told)
             _RUN.unsafe = rc != EXIT_CLEAN and _left_half_done(item)
             if not _RUN.unsafe:

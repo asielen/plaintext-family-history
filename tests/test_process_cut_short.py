@@ -8,6 +8,7 @@ which keeps the keywords in the file itself, as exiftool does.
 import itertools
 import json
 import os
+import shutil
 import sys
 import time
 import unittest
@@ -162,6 +163,21 @@ class EveryStep(CutShortBase):
                   b'---\ntitle: A will\nasset_elsewhere: true\nasset_path: the courthouse\n---\nMine.\n')
         self.every_step('inbox/*')
 
+    def test_what_exiftool_was_writing_goes_too(self):
+        self.file('inbox/farm.png', _png(1))
+        self.file('photos/Trip/porch.png', _png(2))
+        before = self.bytes_of_all()
+
+        def half(path, *_a, **_k):
+            path.with_name(f'{path.name}_exiftool_tmp').write_bytes(b'half')
+            raise Cut
+        for name in ('inbox/*', 'photos/Trip/*'):
+            with mock.patch.object(process, '_run_exiftool_embed_source', half), self.assertRaises(Cut):
+                self.run_cli(name, '--yes')
+            self.answer = 'n'
+            self.run_cli('inbox/*')
+            self.assertEqual(self.bytes_of_all(), before)
+
     def test_half_a_copy_goes_too(self):
         self.file('inbox/farm.png', _png(1))
         before = self.bytes_of_all()
@@ -251,6 +267,53 @@ class WhatHeIsTold(CutShortBase):
         self.assertEqual((rc, len(self.records()), len(self.indexed)), (EXIT_CLEAN, 3, 2))
         self.assertIn('after 1 of 3. Nothing was left half done.', out)
 
+    def test_when_he_put_it_all_back_himself_there_is_nothing_to_do(self):
+        """From a backup, say. The files are the same, but not their dates."""
+        self.person()
+        self.source(f'files:\n  - file: documents/letter/lodge-letter_{SID}.json\n    is_primary: true\n')
+        self.file(f'documents/letter/lodge-letter_{SID}.json', b'{"image": {"dgs": "8000011", "imageNumber": 11}}')
+        self.file('inbox/next/notes.md', f'---\ntitle: Page two\nattach_to: {SID}\n---\nMine.\n'.encode())
+        self.file('inbox/next/data.json', b'{"image": {"dgs": "8000011", "imageNumber": 12}}')
+        self.file('inbox/farm.png', _png(1))
+        self.file('inbox/farm.notes.md', b'---\ntitle: The farm\n---\nWho is in it.\n')
+        before = self.bytes_of_all()
+        week_ago = time.time() - 7 * 86400
+        for name in ('inbox/farm*', 'inbox/next*'):
+            step = next(n for n in range(5, 20) if self.cut_at(n, False, name) == 'done')
+            for path in [p for p in self.archive.iterdir() if p.name != '.cache']:
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+            for old, held in before.items():
+                if held is None:
+                    (self.archive / old).mkdir(parents=True, exist_ok=True)
+            for old, held in before.items():
+                if held is not None:
+                    os.utime(self.file(old, held), (week_ago, week_ago))
+            self.answer = 'n'
+            _rc, out, err = self.run_cli(name)
+            self.assertIn('That one is back where it was.', out, f'{step} {err}')
+            self.assertEqual((self.bytes_of_all(), self.logs()), (before, []))
+
+    def test_a_document_he_changed_since_is_not_touched(self):
+        self.file('inbox/ash.txt', b'letter')
+        self.assertEqual(self.cut_at(9, False, 'inbox/*'), 'done')
+        [filed] = (self.archive / 'documents/other').iterdir()
+        filed.write_bytes(b'letter, and what he read in it')
+        os.utime(filed, (time.time() + 3600, time.time() + 3600))
+        before = self.bytes_of_all()
+        rc, _out, err = self.run_cli('inbox/*')
+        self.assertEqual((rc, self.bytes_of_all(), len(self.logs())), (EXIT_FAILURE, before, 1))
+        self.assertIn(f'documents/other/{filed.name} was changed since', err)
+
+    def test_when_the_last_lines_never_reached_the_disk_it_says_what_is_missing(self):
+        self.file('inbox/ash.txt', b'letter')
+        self.cut_at(9, False, 'inbox/*')
+        [log] = self.logs()
+        log.write_text(''.join(log.read_text(encoding='utf-8').splitlines(True)[:2]), encoding='utf-8')
+        before = self.bytes_of_all()
+        rc, out, err = self.run_cli('inbox/*')
+        self.assertEqual((rc, self.bytes_of_all(), out), (EXIT_FAILURE, before, ''))
+        self.assertIn('inbox/ash.txt is not there any more. Look in inbox/processed.', err)
+
     def test_a_file_changed_since_is_not_touched(self):
         self.file('inbox/farm.png', _png(1))
         with mock.patch.object(process, '_run_exiftool_embed_source', side_effect=Cut), self.assertRaises(Cut):
@@ -264,6 +327,44 @@ class WhatHeIsTold(CutShortBase):
         for said in ('photos/_from-archive/farm.png was changed since', '  inbox/processed/farm.png\n',
                      'delete .cache/filing-'):
             self.assertIn(said, err)
+
+    def test_another_file_with_its_name_is_not_taken_for_it(self):
+        """His camera began at IMG_1 again, and he put the next photos in the inbox."""
+        self.file('inbox/IMG_1.png', _png(1))
+        with mock.patch.object(process, '_run_exiftool_embed_source', side_effect=Cut), self.assertRaises(Cut):
+            self.run_cli('inbox/*')
+        week_ago = time.time() - 7 * 86400
+        os.utime(self.file('inbox/IMG_1.png', _png(2)), (week_ago, week_ago))
+        before = self.bytes_of_all()
+        rc, _out, err = self.run_cli('inbox/*')
+        self.assertEqual((rc, self.bytes_of_all(), len(self.logs())), (EXIT_FAILURE, before, 1))
+        self.assertIn('inbox/IMG_1.png is another file now', err)
+        self.assertIn('  inbox/processed/IMG_1.png\n', err)
+        (self.archive / 'inbox/IMG_1.png').rename(self.archive / 'inbox/IMG_9.png')
+        rc, out, err = self.run_cli('inbox/*')
+        self.assertIn('That one is back where it was.', out, err)
+        self.assertEqual((rc, len(self.records()), self.logs()), (EXIT_CLEAN, 2, []))
+
+    def test_notes_he_wrote_since_and_the_old_ones_are_both_kept(self):
+        self.file('inbox/farm.png', _png(1))
+        self.file('inbox/farm.notes.md', b'---\ntitle: The farm\n---\nWho is in it.\n')
+        self.assertEqual(self.cut_at(11, False, 'inbox/*'), 'done')
+        self.file('inbox/farm.notes.md', b'New ones.\n')
+        before = self.bytes_of_all()
+        rc, _out, err = self.run_cli('inbox/*')
+        self.assertEqual((rc, self.bytes_of_all(), len(self.logs())), (EXIT_FAILURE, before, 1))
+        self.assertIn('inbox/farm.notes.md is another file now', err)
+
+    def test_a_scan_dated_in_the_future_goes_back_too(self):
+        photo = self.file('inbox/farm.png', _png(1))
+        os.utime(photo, (time.time() + 10**7, time.time() + 10**7))     # the scanner's clock is wrong
+        before = self.bytes_of_all()
+        with mock.patch.object(process, '_run_exiftool_embed_source', side_effect=Cut), self.assertRaises(Cut):
+            self.run_cli('inbox/*')
+        self.answer = 'n'
+        _rc, out, err = self.run_cli('inbox/*')
+        self.assertIn('That one is back where it was.', out, err)
+        self.assertEqual(self.bytes_of_all(), before)
 
     def test_putting_it_back_can_be_cut_short_too(self):
         """The keyword was taken out again, an hour later; then the power went."""
@@ -286,6 +387,31 @@ class WhatHeIsTold(CutShortBase):
         self.assertIn('That one is back where it was.', out, err)
         self.assertEqual((self.bytes_of_all(), self.logs()), (before, []))
 
+    def test_a_second_try_begins_where_the_first_stopped(self):
+        """One photo of a capture was open in another program."""
+        self.file('inbox/reunion/notes.md', b'---\ntitle: The reunion\n---\nMine.\n')
+        for n, name in enumerate(('porch.png', 'table.png')):
+            photo = self.file(f'inbox/reunion/{name}', _png(n + 1))
+            os.utime(photo, (time.time() - 7 * 86400, time.time() - 7 * 86400))
+        before = self.bytes_of_all()
+        with mock.patch.object(process, '_write_new_record', side_effect=Cut), self.assertRaises(Cut):
+            self.run_cli('inbox/*')
+        real = process._move_file
+
+        def move(old, new):
+            if new.name == 'porch.png':
+                raise PermissionError('it is open in another program')
+            real(old, new)
+        with mock.patch.object(process, '_move_file', move):
+            rc, _out, err = self.run_cli('inbox/*')
+        self.assertEqual((rc, len(self.logs())), (EXIT_FAILURE, 1))
+        self.assertIn('inbox/reunion/porch.png could not be put back (it is open in another program)', err)
+        self.assertTrue((self.archive / 'inbox/reunion/table.png').is_file())
+        self.answer = 'n'
+        _rc, out, err = self.run_cli('inbox/*')
+        self.assertIn('That one is back where it was.', out, err)
+        self.assertEqual((self.bytes_of_all(), self.logs()), (before, []))
+
     def test_the_only_copy_left_is_never_deleted(self):
         self.file('inbox/farm.png', _png(1))
         with mock.patch.object(process, '_run_exiftool_embed_source', side_effect=Cut), self.assertRaises(Cut):
@@ -295,6 +421,12 @@ class WhatHeIsTold(CutShortBase):
         self.assertEqual(rc, EXIT_FAILURE)
         self.assertIn('inbox/farm.png is not there any more', err)
         self.assertEqual((self.archive / 'photos/_from-archive/farm.png').read_bytes(), _png(1))
+
+    def test_with_nowhere_to_write_the_steps_they_are_filed_all_the_same(self):
+        self.three_letters()
+        with mock.patch.object(process, 'filing_log_path', lambda _root: self.archive / 'fha.yaml/filing'):
+            rc, out, err = self.run_cli('inbox/scans/*')
+        self.assertEqual((rc, len(self.records())), (EXIT_CLEAN, 3), out + err)
 
     def test_a_run_that_is_still_going_is_left_alone(self):
         self.cut_in_the_second()

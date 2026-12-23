@@ -5209,27 +5209,30 @@ def filing_log_path(archive_root: str | Path) -> Path:
 def filings_cut_short(archive_root: str | Path) -> list[dict]:
     """The filings that were cut short and not put right yet: the `log` file, the
     `command` that was typed, what to say of it (`said`), the `item` it was at
-    (None between two), the newest time any file of that item had (`newest`),
-    and the `steps` written down for it. One that is still running is not among
-    them."""
+    (None between two), the `files` that item had, and the `steps` written down
+    for it and not taken back yet, each [what, path, other, size and time]. One
+    that is still running is not among them."""
     found = []
     for log in sorted((Path(archive_root) / '.cache').glob('filing-*.jsonl')):
         rows: list = []
-        with contextlib.suppress(OSError, ValueError):      # the last line may be half a line
+        with contextlib.suppress(OSError):
             for line in log.read_text(encoding='utf-8').splitlines():
-                rows.append(json.loads(line))
+                with contextlib.suppress(ValueError):       # it may have been cut short in a line
+                    rows.append(json.loads(line))
         if not rows or _heavy_run_stale_reason(log, rows[0]) is None:
             continue
-        head, finished, item, newest, steps = rows[0], 0, None, 0.0, []
-        for what, path, other in rows[1:]:
+        head, finished, item, files, steps = rows[0], 0, None, [], []
+        for what, path, *rest in rows[1:]:
             if what == 'item':
-                item, newest, steps = path, other, []
+                item, files, steps = path, rest[0], []
             elif what == 'done':
-                finished, item, steps = finished + 1, None, []
+                finished, item = finished + 1, None
+            elif what == 'back':
+                steps.pop()
             else:
-                steps.append((what, path, other))
+                steps.append([what, path, *rest])
         found.append({
-            'log': log, 'command': head['command'], 'item': item, 'newest': newest, 'steps': steps,
+            'log': log, 'command': head['command'], 'item': item, 'files': files, 'steps': steps,
             'said': f'A filing that started {_heavy_run_started_text(head["started"])} was cut short '
                     + (f'at {item}, ' if item else '') + f'after {finished} of {head["total"]}.'})
     return found
