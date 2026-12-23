@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.94",
-  "generated": "2026-12-22",
+  "generated": "2026-12-23",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1639,7 +1639,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "1d7264b4b740534b3c5fbc82771c6d0757ff0631d6d9a06a85a28f341ea46674",
+      "sha256": "b0b2e11a5a4aa90c459833eb91dbbb6a2915826238463c1cd25d68758f9ec933",
       "spec_version": "2.94",
       "src": "tools/process.py"
     },

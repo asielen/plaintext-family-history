@@ -267,7 +267,10 @@ class EveryStep(CutShortBase):
         self.every_step(make, 'inbox/*', '--type', 'letter')
 
     def test_a_letter_in_his_documents_folder(self):
-        self.every_step(lambda: self.file('documents/Ada/letter.pdf', b'%PDF-1 the only letter'), 'documents/Ada/*')
+        def make():
+            self.file('documents/Ada/letter.pdf', b'%PDF-1 the front of it')
+            self.file('documents/Ada/letter-back.pdf', b'%PDF-1 the back of it')
+        self.every_step(make, 'documents/Ada/*')
 
     def test_a_captured_folder(self):
         def make():

@@ -9155,8 +9155,11 @@ def _run_process(args: argparse.Namespace) -> int:
                     back_src = _find_back_sibling(pre_move_path)
                     back_original_name = None
                     if back_src is not None:
-                        _refuse_if_document_belongs_elsewhere(
-                            back_src, None, role='the back scan beside it')
+                        on_disk = real_path or file_path
+                        lost = _id_to_file_again(
+                            archive_root, fha_config, on_disk, _filename_has_source_id(on_disk)
+                            or _document_source_keyword(on_disk), item is None)
+                        _refuse_if_document_belongs_elsewhere(back_src, lost, role='the back scan beside it')
                         # Same resolved classification as the primary's own
                         # relocation just above (relocate_type, not the raw
                         # --type) - see that call's comment. A back sibling
