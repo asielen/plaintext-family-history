@@ -1728,6 +1728,7 @@ article.source .source-reads h2 { margin-top: 0; }
    shadow shows at the edge that has more, as the inspector's does. */
 @media (min-width: 48rem) {
   .source-frame.has-reads:not(.scan-wide) .reads-scroll { max-height: min(62vh, 36rem); overflow-y: auto; padding-right: var(--space-3);
+    margin-left: calc(-0.5rem - 3px); padding-left: calc(0.5rem + 3px);   /* room for the bar beside the page being read */
     background:
       linear-gradient(var(--paper) 30%, transparent) top / 100% 2rem no-repeat local,
       linear-gradient(transparent, var(--paper) 70%) bottom / 100% 2rem no-repeat local,
@@ -1759,6 +1760,12 @@ article.source .source-reads h2 { margin-top: 0; }
 .transcript pre.tr-columns { font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.6;
                              white-space: pre; tab-size: 8; overflow-x: auto; max-width: 100%;
                              margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); }
+/* What follows a mark there stays in its column: a note ([torn]), a blank
+   (____) or a time is as wide as its letters, and the asterisks around
+   **bold** and *italic* words, which are not shown, leave their room. */
+.transcript pre.tr-columns :is(.tr-mark, .tr-blank, .tr-time) { font: inherit; }
+.transcript pre.tr-columns strong { margin-inline-end: 4ch; }
+.transcript pre.tr-columns em { margin-inline-end: 2ch; }
 .transcript[dir="rtl"] { text-align: right; }
 /* A line in another script inside a right-to-left text (a date, a name in
    Latin letters) sets its own direction from its first letter. */
@@ -1771,7 +1778,8 @@ article.source .source-reads h2 { margin-top: 0; }
 .transcript .is-spoken, .transcript .tr-page.is-reading, .photo-written li.is-lit {
   background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .transcript .is-spoken, .transcript .tr-page.is-reading {
-  box-shadow: -0.5rem 0 0 0 color-mix(in srgb, var(--accent) 12%, transparent),
+  /* The tint there covers the bar's shadow, so all of it that shows is 3px. */
+  box-shadow: -0.5rem 0 0 0 color-mix(in srgb, var(--accent) 12%, var(--paper)),
               calc(-0.5rem - 3px) 0 0 0 var(--accent); }
 .photo-written li.is-lit { box-shadow: inset 3px 0 0 var(--accent); }
 .transcript .tr-page.is-reading { color: var(--ink); }
@@ -3687,6 +3695,7 @@ table.family-children th:nth-child(2) { width: 38%; }
   .print-only-inline { display: inline !important; }
   .source-reads .reads-scroll { max-height: none; overflow: visible; background: none; padding-right: 0; }
   .transcript pre.tr-columns { overflow: visible; font-size: 8.5pt; background: none; }
+  .transcript pre.tr-columns .tr-time { display: inline !important; }   /* it holds a column's place */
   .insp { max-height: none; overflow: visible; }
   /* A wide table prints whole rather than cut at the scroll edge. A census
      household fits the paper's width: its answers wrap onto a second line

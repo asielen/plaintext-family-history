@@ -26,6 +26,8 @@ test_site_source_page.py and test_site_photo_pages.py); the browser checks
 run them in headless Chrome. Invented names only.
 """
 
+import base64
+import io
 import json
 import re
 import shutil
@@ -63,6 +65,15 @@ CENSUS_TEXT = (
     'Thomas E. Hartley       10   M                             New York\n'
     '\n'
     'The 1850 schedule names everyone in a household but does not say how they are related.\n')
+
+COLUMNS_WITH_MARKS = (
+    'Name                    Age\n'
+    '[torn] C. Hartley       40\n'
+    'Thomas ______           41\n'
+    '**Chastina** Hartley    42\n'
+    '*Ada* Hartley           43\n'
+    '[00:01:05] John         44\n')
+COLUMNS_IN_LINE = {'Age': 0, '40': 0, '41': 0, '42': 0, '43': 0, '44': 0}
 
 
 def _css() -> str:
@@ -175,6 +186,60 @@ class RecordInTheBrowserTests(_Words):
         self.assertAlmostEqual(got['vermont'], got['head'], delta=1)
         self.assertAlmostEqual(got['york'], got['head'], delta=1)
 
+    def ages_out_of_line(self, cdp):
+        """How many pixels each age in COLUMNS_WITH_MARKS stands beside its heading."""
+        return json.loads(cdp.value("""JSON.stringify((function () {
+            var walk = document.createTreeWalker(document.querySelector('pre.tr-columns'), NodeFilter.SHOW_TEXT),
+                at = {}, node, m;
+            while ((node = walk.nextNode())) for (var find = /Age|4\\d/g; (m = find.exec(node.textContent));) {
+                var r = document.createRange();
+                r.setStart(node, m.index); r.setEnd(node, m.index + m[0].length);
+                at[m[0]] = r.getBoundingClientRect().left; }
+            Object.keys(at).forEach(function (age) { at[age] = Math.round(at[age] - at.Age); });
+            return at; }()))"""))
+
+    def test_an_answer_after_a_mark_stays_under_its_heading(self):
+        """A note, a blank, a time or a word in **bold** keeps the room it was
+        typed in, or the rest of its line slides out of the column."""
+        self.seed(pages=1, text=COLUMNS_WITH_MARKS)
+        self.assertEqual(self.ages_out_of_line(self.chrome()), COLUMNS_IN_LINE)
+
+    def test_a_time_between_columns_stays_on_paper(self):
+        # A recording's times are links to play from, which paper leaves out elsewhere.
+        RecordingTests.seed_interview(self, more='\n' + COLUMNS_WITH_MARKS)
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.paper()
+        cdp.open((self.root / 'linked' / 'sources' / f'{SID}.html').as_uri())
+        self.assertEqual(self.ages_out_of_line(cdp), COLUMNS_IN_LINE)
+
+    def bar_beside(self, cdp, lit, mark):
+        """How many pixels wide the bar beside the first `lit` is, once it is marked as read or heard now."""
+        from PIL import Image
+        left, middle = json.loads(cdp.value("""JSON.stringify((function () {
+            var p = document.querySelector('.transcript %s');
+            p.classList.add('%s');
+            p.scrollIntoView({block: 'center'});
+            var r = p.getBoundingClientRect();
+            return [Math.round(r.left), Math.round(r.top + r.height / 2)]; }()))""" % (lit, mark)))
+        # The window as it stands: a picture of one part of the page moves the page first.
+        shot = cdp.send('Page.captureScreenshot', format='png')['data']
+        with Image.open(io.BytesIO(base64.b64decode(shot))) as window:
+            beside = [window.convert('RGB').getpixel((x, middle)) for x in range(left - 20, left)]
+        # The bar has the full accent colour; the paper and the tint next to it are far paler.
+        return sum(red - blue > 100 for red, _green, blue in beside)
+
+    def test_the_bar_beside_the_page_being_read_is_thin(self):
+        self.seed(pages=2, text='## p. 1\nThe wheat is in.\n\n## p. 2\nYour brother, Thomas\n')
+        self.assertEqual(self.bar_beside(self.chrome(), '.tr-page', 'is-reading'), 3)
+
+    def test_the_bar_beside_the_words_being_heard_is_thin(self):
+        RecordingTests.seed_interview(self)
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.open((self.root / 'linked' / 'sources' / f'{SID}.html').as_uri())
+        self.assertEqual(self.bar_beside(cdp, 'p', 'is-spoken'), 3)
+
     def test_on_a_phone_the_facts_come_before_twelve_pages_of_words(self):
         self.seed(pages=12, text=''.join(f'## p. {n}\n' + 'A line of the letter\n' * 40 + '\n'
                                          for n in range(1, 13)))
@@ -230,14 +295,14 @@ class RecordingTests(sp._SourcePage):
     """An interview: the player where a scan would show, the words under one
     name, the speakers named as speakers."""
 
-    def seed_interview(self, lines=0):
+    def seed_interview(self, lines=0, more=''):
         self.seed_couple()
         self.source(SID, 'Talk with Margaret', source_type='interview', date='1960',
                     extra=f'speakers: [{MARGARET}]')
         self.birth('c-eeeeeeeeee', SID, MARGARET, '1845')
         self.file(SID, f'documents/interviews/talk_{SID}.mp3', 'recording')
-        more = ''.join(f'\n[{2 + n // 60:02d}:{n % 60:02d}] We kept the cows on the north field that year.\n'
-                       for n in range(lines))
+        more += ''.join(f'\n[{2 + n // 60:02d}:{n % 60:02d}] We kept the cows on the north field that year.\n'
+                        for n in range(lines))
         self.file(SID, f'documents/interviews/talk-transcript_{SID}.txt', 'transcript',
                   text='[00:01:05] We moved to Fairview.\n[01:10] The farm was small.\n' + more)
         out = self.root / 'linked'   # the owner's preview plays every recording

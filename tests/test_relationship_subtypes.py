@@ -354,7 +354,9 @@ class CollapseKeepsTheOwnersTextTests(unittest.TestCase):
     def test_plain_later_entries_still_fold(self):
         from _lib import collapse_relationship_entries
         out, removed = collapse_relationship_entries(_front(SOURCED + BARE))
-        self.assertEqual((out.lower(), removed), (_front(SOURCED).lower(), 1))
+        # One of the two has no claims, which is how he writes a tie: it stays his.
+        self.assertEqual((out.lower(), removed), (_front(SOURCED.replace(
+            f'claims: ["[[{CLAIM}]]"]', f'claims:\n      - "[[{CLAIM}]]"')).lower(), 1))
         other = SOURCED.replace(CLAIM, 'C-eeeeeeeeee')
         out, removed = collapse_relationship_entries(_front(SOURCED + other))
         self.assertEqual(removed, 1)
