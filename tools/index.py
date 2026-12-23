@@ -41,7 +41,9 @@ The schema lives in _DDL.  Foreign keys are OFF because the archive allows
 forward references (a claim can reference a person whose file appears later in
 the walk), and referential integrity is enforced by `fha lint` instead.
 WAL mode is set for resilience: a crash during indexing leaves the previous
-clean index readable rather than corrupting it.
+clean index readable rather than corrupting it. A full rebuild is one
+transaction, so while it runs, and when it is cut short, everybody else reads
+the index as it was.
 """
 
 from __future__ import annotations
@@ -192,8 +194,8 @@ configure_utf8_stdout()
 #                              parse → one warning naming the file and the loss
 #
 #  Low-level DB helpers
-#    _get_db                 - open (or create) the SQLite file, apply DDL
-#    _drop_tables            - wipe all tables before a full rebuild
+#    _get_db                 - open (or create) the SQLite file, apply DDL;
+#                              with start_over, every table empty (a full rebuild)
 #
 #  Indexers (one per record type)
 #    (claim-block refs resolve via _lib.resolve_typed_ref - K4 shared home)
@@ -754,11 +756,37 @@ def _parse_error_recorder(
 
 # ── Build helpers ─────────────────────────────────────────────────────────────
 
-def _get_db(cache_dir: Path) -> sqlite3.Connection:
+_TABLES = (
+    'meta',
+    'persons', 'person_variants', 'person_face_tags', 'person_files',
+    'person_external', 'sources', 'source_files', 'claims', 'claim_persons',
+    'claim_role_people', 'claim_links', 'source_people', 'source_places',
+    'source_copies', 'source_named_as', 'relationships',
+    'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
+    'hypothesis_persons', 'citations', 'aliases', 'notes_fts', 'transcripts_fts',
+    'events', 'event_people', 'event_sources', 'event_claims',
+    RECORD_PRIVACY_TABLE,
+)
+
+
+def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
+    """The index, open, with every table it needs.
+
+    `start_over`, for a full rebuild: with every table empty, in a transaction
+    that the caller commits once they are filled. The tables used to be emptied
+    first and for good, so while a rebuild ran (minutes on a big archive), and
+    after one that was cut short, `fha find` and `fha xref` answered as if the
+    archive held nothing."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     db_path = cache_dir / 'index.sqlite'
-    conn = sqlite3.connect(str(db_path))
-    conn.executescript(_DDL)
+    # A rebuild takes minutes anyway, so it waits for another command's update.
+    conn = sqlite3.connect(str(db_path), timeout=600 if start_over else 5)
+    if start_over:
+        conn.execute('PRAGMA journal_mode=WAL')     # not possible inside the transaction
+        conn.executescript('BEGIN IMMEDIATE;\n' + ''.join(
+            f'DROP TABLE IF EXISTS {table};\n' for table in _TABLES) + _DDL)
+    else:
+        conn.executescript(_DDL)
     # A place page and a place's gallery ask for the claims at one place; with
     # no index that read every claim once per place. It is made here, not in
     # `_DDL`: a cache from before claims had a `place_id` column is still on
@@ -768,24 +796,6 @@ def _get_db(cache_dir: Path) -> sqlite3.Connection:
     if any(row[1] == 'place_id' for row in conn.execute('PRAGMA table_info(claims)')):
         conn.execute('CREATE INDEX IF NOT EXISTS idx_claims_place_id ON claims(place_id)')
     return conn
-
-
-def _drop_tables(conn: sqlite3.Connection) -> None:
-    """Drop all data tables for a full rebuild."""
-    tables = [
-        'meta',
-        'persons', 'person_variants', 'person_face_tags', 'person_files',
-        'person_external', 'sources', 'source_files', 'claims', 'claim_persons',
-        'claim_role_people', 'claim_links', 'source_people', 'source_places',
-        'source_copies', 'source_named_as', 'relationships',
-        'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
-        'hypothesis_persons', 'citations', 'aliases', 'notes_fts', 'transcripts_fts',
-        'events', 'event_people', 'event_sources', 'event_claims',
-        RECORD_PRIVACY_TABLE,
-    ]
-    for t in tables:
-        conn.execute(f'DROP TABLE IF EXISTS {t}')
-    conn.commit()
 
 
 def _privacy_row(path: Path, archive_root: Path, stat_key: tuple[int, int] | None,
@@ -1855,11 +1865,9 @@ def _index_source(
             except UnicodeDecodeError:
                 # A hand-edited or corrupted companion that is not valid UTF-8 must
                 # NOT abort the whole build. UnicodeDecodeError is a ValueError, not
-                # an OSError, so without this it escapes here; on a full rebuild the
-                # source-indexing transaction then rolls back over an ALREADY-dropped
-                # index, leaving a current-schema cache with zero records that later
-                # readers accept as fresh. Skip the malformed dump with a named
-                # warning - the rest of the source still indexes.
+                # an OSError, so without this it escapes here, and no full rebuild
+                # could finish while the file is there. Skip the malformed dump
+                # with a named warning - the rest of the source still indexes.
                 warning = (f'WARNING: {file_path} is not valid UTF-8 and was skipped '
                            'for transcript search - re-save it as UTF-8, then re-run '
                            '`fha index`.')
@@ -2139,11 +2147,11 @@ def _index_capture_log(conn: sqlite3.Connection, archive_root: Path,
     `fha capture` now logs each capture in `notes/research-log.md` (read by
     `_index_notes`). Archives from before that still hold earlier captures as
     JSON lines in `notes/capture-log.jsonl`; nothing writes that file any
-    more, but a full rebuild drops search_log (`_drop_tables`), so it is
+    more, but a full rebuild empties search_log (`_get_db`), so it is
     replayed here or those searches would drop out of "already searched".
     The index never moves or rewrites it - it is the human's record.
     A file that is not UTF-8 is the ONLY record of the captures in it
-    (`_drop_tables` clears search_log every build and this replays it), so it
+    (a full rebuild empties search_log and this replays it), so it
     is named through `on_decode_error` rather than decoded away in silence.
     """
     lines = read_capture_log_lines(archive_root, on_decode_error)
@@ -2772,14 +2780,6 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     if verbose:
         print('Building index...')
 
-    # Drop and recreate
-    conn = _get_db(cache_dir)
-    _drop_tables(conn)
-    conn.close()   # release the OS file handle before reopening (Windows: a
-                    # leaked handle here blocks anyone trying to delete/replace
-                    # the .sqlite file, e.g. a tempdir-based test's cleanup)
-    conn = _get_db(cache_dir)   # recreate tables after drop
-
     # Every walk below shares one recorder, so the build reports "these
     # folders would not open" once, whichever tree they were in.
     unreadable_dirs: list[Path] = []
@@ -2825,6 +2825,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # same reason (`refresh_index` compares against them).
     outside_before_read = None if preview else _outside_md_snapshot(archive_root)
 
+    conn = _get_db(cache_dir, start_over=True)
     try:
         with conn:
             # Places. Coord-shape warnings are collected (not printed) so they
