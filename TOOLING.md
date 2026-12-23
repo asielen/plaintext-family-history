@@ -2527,7 +2527,9 @@ Run by the `review-claims` skill at the end of each review and inside `fha repor
 - Other types also need: the same `place_id` or normalized `place_text`; or both dated with the identical finite range, or each at most three years wide and overlapping (undated, open-ended or decade-only never match on dates).
 - Never offered when the places differ: two different `place_id`s (town vs its own county included), or `place_text` towns (first comma part) that plainly disagree. Not a difference: added or abbreviated larger areas, accents, St./Mt./Ft., close misspellings, the town inside a phrase; "Ohio" vs "Riverton, Ohio" says nothing. A fuzzy match never admits a pair by itself.
 
-**Contradiction candidates.** Same person, same type, non-overlapping bounds; or incompatible `value`s (vital types only). A negated claim against a positive one of the same recurring type is a candidate unless they name different places by the test above.
+**Contradiction candidates.** Same person and vital type, with bounds that do not overlap or recorded places that rule each other out (`_lib.compare_claim_places`, the comparison `fha compare` and the site use: "Kans." is Kansas, and a town agrees with the county it sits in). A negated claim against a positive one is a candidate too, unless (vital types aside) they name different places by the test above, or by `compare_claim_places` for `relationship` and `divorce`.
+
+**`may disagree`.** Two records of one vital whose dates agree but whose places may be one or two: the words cannot say ("Breton County, Kansas" beside "Fairview, Kansas"), or a claim with no recorded place names another one in its `value` ("born in Ohio"). A place read from the wording never makes a contradiction by itself. The pair is listed for a person to read; `fha confirm xref` takes either answer.
 
 `event`/`note` claims never produce either kind.
 

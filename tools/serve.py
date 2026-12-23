@@ -1555,11 +1555,18 @@ def gather_review(state: ServeState) -> dict:
                     # (corroboration is about independent sources - hiding
                     # which two defeats the judgment), and the meta says what
                     # matched.
-                    noun = 'contradiction' if kind == 'contradicts' else 'corroboration'
-                    verb_word = 'contradict' if kind == 'contradicts' else 'corroborate'
+                    noun, question = {
+                        'contradicts': ('contradiction', 'Do these two claims contradict each other?'),
+                        xref_mod.MAY_DISAGREE: ('possible contradiction',
+                                                'The dates agree. Do these two claims name the same place?'),
+                    }.get(kind, ('corroboration', 'Do these two claims corroborate each other?'))
                     ca_title = ca.get('source_title') or (fmt_id_display(ca_src) if ca_src else 'no source')
                     cb_src = cb.get('source_id')
                     cb_title = cb.get('source_title') or (fmt_id_display(cb_src) if cb_src else 'no source')
+                    # The place, unless the claim's own words already say it.
+                    at_a, at_b = (
+                        f' @ {place}' if (place := c.get('place_shown') or '')
+                        and place not in (c.get('value') or '') else '' for c in (ca, cb))
                     items.append({
                         'kind': noun,
                         'group_source': ca_src or 'unsourced',
@@ -1567,9 +1574,9 @@ def gather_review(state: ServeState) -> dict:
                         'group_persons': [pid] if pid else [],
                         'claim_a': fmt_id_display(ca['id']),
                         'claim_b': fmt_id_display(cb['id']),
-                        'headline': f'Do these two claims {verb_word} each other?',
-                        'pair_a': f'{ca.get("value") or ca.get("type")} ({fmt_id_display(ca["id"])})',
-                        'pair_b': f'{cb.get("value") or cb.get("type")} ({fmt_id_display(cb["id"])})',
+                        'headline': question,
+                        'pair_a': f'{ca.get("value") or ca.get("type")}{at_a} ({fmt_id_display(ca["id"])})',
+                        'pair_b': f'{cb.get("value") or cb.get("type")}{at_b} ({fmt_id_display(cb["id"])})',
                         'pair_a_source': ca_title,
                         'pair_b_source': cb_title,
                         'pairs_with': cb_title,

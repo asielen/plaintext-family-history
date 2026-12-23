@@ -2276,6 +2276,30 @@ def _queue_items_by_view(html: str) -> dict[str, list[str]]:
     return out
 
 
+class ReviewPairTests(_ServeCase):
+    def test_each_kind_of_pair_asks_its_own_question(self):
+        # Two records whose dates agree but whose places may be one or two
+        # must not be put to him as records that back each other up.
+        def claim(n: str) -> dict:
+            return {'id': f'c-{n * 10}', 'source_id': f's-{n * 10}', 'source_title': f'Record {n}',
+                    'type': 'birth', 'value': 'born', 'date_edtf': '1840', 'place_text': None,
+                    'place_shown': 'Fairview' if n == '1' else ''}
+        kinds = ('corroborates', 'contradicts', 'may disagree')
+        found = {'status': 'ok', 'unscoped': [], 'groups': [
+            {'person_id': 'p-aaaaaaaaaa', 'person_name': 'Thomas Hartley',
+             'pairs': [{'kind': kind, 'claim_a': claim('1'), 'claim_b': claim('2')} for kind in kinds]}]}
+        with mock.patch.object(serve.xref_mod, 'run_xref', return_value=found):
+            items = serve.gather_review(self.state)['items']
+        self.assertEqual(
+            [(i['kind'], i['headline']) for i in items if i['actions'] == 'xref'],
+            [('corroboration', 'Do these two claims corroborate each other?'),
+             ('contradiction', 'Do these two claims contradict each other?'),
+             ('possible contradiction', 'The dates agree. Do these two claims name the same place?')])
+        pair = next(i for i in items if i['actions'] == 'xref')
+        self.assertTrue(pair['pair_a'].startswith('born @ Fairview ('), pair['pair_a'])
+        self.assertTrue(pair['pair_b'].startswith('born ('), pair['pair_b'])
+
+
 class ReviewPagingTests(_ServeCase):
     """#679: /review draws one page of the queue (100 items) with next and
     previous links. On a large archive the whole queue was one 77 MB page
