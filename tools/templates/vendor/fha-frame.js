@@ -385,6 +385,7 @@
      * screen; else it opens at its opening size on `start`. */
     function show(text, how) {
       how = how || {};
+      fromPaper();
       var before = how.hold && svg && svg.querySelector(how.hold);
       var at = before && before.getBoundingClientRect();
       var focus = svg && svg.contains(doc.activeElement) && how.hold;
@@ -421,17 +422,59 @@
       return svg;
     }
 
-    /* The drawing at its own size with the frame out of the way, for paper. */
+    // ---- paper ----
+    /* Put the reader's drawing aside whole, for `fromPaper`: before the page
+     * changes the frame's shape, which would move the drawing in it. */
+    var LOOK = ['is-zoomed', 'is-beside'], aside = null;
+    function putAside() {
+      if (aside) return;
+      aside = { inner: inner, svg: svg, x: box.scrollLeft, y: box.scrollTop, height: box.style.height,
+                look: LOOK.filter(function (name) { return wrap.classList.contains(name); }) };
+    }
+
+    /* Another drawing for the paper, at its own size with the frame out of
+     * the way. */
     function forPaper(text) {
+      putAside();
       box.innerHTML = text;
       svg = null;
       box.style.height = '';
-      wrap.classList.remove('is-zoomed', 'is-beside');
+      LOOK.forEach(function (name) { wrap.classList.remove(name); });
       return box.querySelector('svg');
     }
 
-    return { wrap: wrap, show: show, forPaper: forPaper, room: room, foot: foot, svg: function () { return svg; },
-             scale: function () { return scale; } };
+    /* The reader's drawing back in the frame, at their zoom and place. */
+    function fromPaper() {
+      if (!aside) return;
+      var was = aside;
+      aside = null;
+      inner = was.inner; svg = was.svg;
+      box.innerHTML = '';
+      if (inner) box.appendChild(inner);
+      box.style.height = was.height;
+      was.look.forEach(function (name) { wrap.classList.add(name); });
+      box.scrollLeft = was.x; box.scrollTop = was.y;
+      refit();
+    }
+
+    // The page is laid out anew for paper, and may lose its scroll and the
+    // element the keyboard is on. The reader has both again when every
+    // script on the page has undone its own print layout.
+    var before = null;
+    global.addEventListener('beforeprint', function () {
+      before = before || { y: global.scrollY, focus: doc.activeElement };
+    }, true);
+    global.addEventListener('afterprint', function () {
+      global.setTimeout(function () {
+        if (!before) return;
+        if (before.focus && doc.activeElement === doc.body) before.focus.focus({ preventScroll: true });
+        global.scrollTo({ top: before.y, behavior: 'instant' });
+        before = null;
+      }, 0);
+    });
+
+    return { wrap: wrap, show: show, putAside: putAside, forPaper: forPaper, fromPaper: fromPaper, room: room,
+             foot: foot, svg: function () { return svg; }, scale: function () { return scale; } };
   }
 
   api.make = make;

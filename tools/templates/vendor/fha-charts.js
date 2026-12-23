@@ -2049,9 +2049,13 @@
 
     /* Draw the chart: a new one opens at its opening size on the start
      * person; with `hold` (a selector) it is the same chart with an option
-     * changed, and the reader keeps their place and zoom. */
+     * changed, and the reader keeps their place and zoom. The print preview
+     * puts their drawing aside until it goes. */
+    var fresh = false;    // a new chart chosen while the preview is up
     function render(hold) {
       closeCard();
+      if (state.preview) { frame.putAside(); fresh = fresh || !hold; }
+      else if (fresh) { hold = null; fresh = false; }
       // Descendants has print pages of its own, and the preview shows them.
       var paged = state.type === 'descendants';
       var plan = state.preview && paged ? descendantsPages(data, state) : null;
@@ -2060,7 +2064,7 @@
       sheet.hidden = !!plan;
       if (frame.wrap.clientWidth) state.room = frame.room() / BOX_SCALE;
       var drawn = draw(data, state, state.preview && !paged);
-      var svg = state.preview && !paged ? frame.forPaper(drawn.svg) :
+      var svg = state.preview ? frame.forPaper(drawn.svg) :
         frame.show(drawn.svg, { start: '.chart-root, .chart-hub', cap: state.type !== 'descendants', hold: hold });
       if (svg) svg.setAttribute('data-fha-chart', chartFileName(data, state));
       var lines = printLines(data, state, drawn.marks, archive, new Date());
@@ -2150,7 +2154,7 @@
     /* Under its box, or over it when the window has no room under it; it
      * moves with the chart, and goes when its box leaves the frame. */
     function placeCard() {
-      if (!cardFor) return;
+      if (!cardFor || !frame.svg()) return;    // (none while the frame holds the paper's drawing)
       var b = cardFor.getBoundingClientRect(), f = holder.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
       if (b.right < f.left || b.left > f.right || b.bottom < f.top || b.top > f.bottom) { closeCard(); return; }
       var under = b.bottom + 8 + h <= frame.foot() || b.top - 8 - h < 0;
@@ -2318,14 +2322,15 @@
     // A narrow frame has boxes sized to it: they are drawn again when a phone
     // is turned, but never while the chart is up as it prints.
     var settle = null, printing = false;
-    global.addEventListener('resize', function () {
+    function refit() {
       if (settle) global.clearTimeout(settle);
       settle = global.setTimeout(function () {
         if (state.type === 'fan' || state.preview || printing || body.classList.contains('chart-leaves')) return;
         var room = frame.room() / BOX_SCALE;
         if (Math.min(room, state.room) < SLIM.under && Math.abs(room - state.room) > 20) render('.chart-root');
       }, 150);
-    });
+    }
+    global.addEventListener('resize', refit);
     // Descendants prints on as many pages as its names need (leaves), the
     // chart on the screen staying as the reader left it.
     global.addEventListener('beforeprint', function () {
@@ -2343,13 +2348,13 @@
     });
     // A pedigree is drawn again for the paper: tighter boxes, turned to
     // the other orientation or split over two sheets when that is what
-    // keeps its names at 8 points (pedigreePrintPlan).
+    // keeps its names at 8 points (pedigreePrintPlan). The reader's own
+    // drawing comes back afterwards as they left it.
     global.addEventListener('beforeprint', function () {
       if (state.type !== 'pedigree' || state.tiles > 1) return;
       printing = true;
       var plan = pedigreePrintPlan(data, state);
       var marks = newMarks(), paperState = shaded(state);
-      closeCard();
       frame.forPaper(pedigreeSvg(data, paperState, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw }));
       body.setAttribute('data-orient', plan.orient);
       if (plan.halves) {
@@ -2365,7 +2370,12 @@
       if (!printing) return;
       printing = false;
       body.classList.remove('chart-halves');
-      render();
+      if (state.preview) { render('.chart-root'); return; }
+      frame.fromPaper();
+      body.setAttribute('data-orient', state.orient);
+      q('[data-chart-title]').textContent = chartTitle(data, state);
+      q('[data-chart-tiles-print]').innerHTML = '';
+      refit();
     });
     q('[data-chart-tools]').hidden = false;
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-how]'), function (el) { el.hidden = false; });
@@ -2378,7 +2388,7 @@
    * (the room for the drawing is kept from the start, so nothing below
    * moves). The browser keeps the file, so the next person page and the
    * Charts page draw with no wait. For printing the tree is drawn again
-   * for the paper's width. */
+   * for the paper's width, and the reader's own comes back afterwards. */
   function personTree(root) {
     var holder = root.querySelector('script.ptree-data');
     var body = root.querySelector('[data-ptree-body]');
@@ -2393,6 +2403,7 @@
     var step = true;
     var main = null;     // the marriage a "Show" link put beside the person
     var drawnWidth = 0;
+    var key = '';        // the words under the tree on the screen
     var printing = false;
     // Names open at 14px, as on the Charts page; wider than that the tree
     // is dragged, and it opens on the person.
@@ -2405,7 +2416,7 @@
       var drawn = personView(cfg, view, Math.floor((drawnWidth - global.FhaFrame.GUTTER - 2) / BOX_SCALE), step, false, main,
                              frame.room() / BOX_SCALE);
       frame.show(drawn.svg, { start: '.chart-root', hold: hold });
-      keyLine.textContent = drawn.key;
+      keyLine.textContent = key = drawn.key;
       Array.prototype.forEach.call(buttons, function (b) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-ptree-view') === view));
       });
@@ -2469,15 +2480,20 @@
     // The hourglass fits its rows of children to the screen: drawn again
     // when the screen's width changes by more than a little.
     var timer = null;
-    global.addEventListener('resize', function () {
-      if (printing) return;
+    function refit() {
       if (timer) global.clearTimeout(timer);
       timer = global.setTimeout(function () {
-        if (Math.abs(frame.wrap.clientWidth - drawnWidth) > 40) { free(); render('.chart-root'); }
+        if (!printing && Math.abs(frame.wrap.clientWidth - drawnWidth) > 40) { free(); render('.chart-root'); }
       }, 150);
-    });
+    }
+    global.addEventListener('resize', refit);
     global.addEventListener('beforeprint', forPaper);
-    global.addEventListener('afterprint', function () { printing = false; render(); });
+    global.addEventListener('afterprint', function () {
+      printing = false;
+      frame.fromPaper();
+      keyLine.textContent = key;
+      refit();
+    });
     root.classList.add('ptree-live');
     render();
   }

@@ -2557,7 +2557,7 @@ html:has(.tree-frame) { overscroll-behavior-x: contain; }
   .tree-frame-buttons { bottom: 0; align-self: stretch; flex-direction: row; justify-content: flex-end; align-items: center;
                         height: 2.75rem; padding: 0 var(--space-1); background: var(--paper); border-top: 1px solid var(--rule-strong);
                         border-radius: 0 0 5px 5px; }
-  .tree-frame-area a, .tree-frame-area [role="button"] { scroll-margin-bottom: 3.25rem; }
+  .tree-frame-area a, .tree-frame-area [role="button"], .chart-card { scroll-margin-bottom: 3.25rem; }
 }
 .chart-sheet { margin: var(--space-3) 0; }
 /* On a phone the chart starts as close under the controls as their rows are

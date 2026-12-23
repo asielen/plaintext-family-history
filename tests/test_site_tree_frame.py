@@ -23,6 +23,7 @@ What a relative gets:
 - Descendants prints on as many sheets as its names need to stay readable,
   each with the start person's name.
 - By keyboard a chart is one Tab stop, and the arrow keys go box to box.
+- After printing, or the print preview, the chart is as the reader left it.
 """
 
 import importlib.util
@@ -1315,6 +1316,79 @@ class TreeFrameTests(unittest.TestCase):
                     # The chart on the screen is as the reader left it.
                     self.assertEqual(cdp.value(f'[{SVG}.getAttribute("viewBox"), {BOX}.scrollLeft]'), view)
                     self.assertFalse(cdp.value("document.body.classList.contains('chart-leaves')"))
+
+    PLACE = f"""(function () {{
+        var s = {SVG}.getBoundingClientRect(), b = {BOX}, f = document.activeElement, c = document.querySelector('.chart-card:not([hidden])'),
+            t = document.querySelector('[data-chart-title]'), k = document.querySelector('[data-ptree-key]');
+        return {{chart: [s.left, s.top, s.width, s.height].map(Math.round), frame: [b.scrollLeft, b.scrollTop, b.offsetHeight].map(Math.round),
+                page: Math.round(scrollY), keyboard: f === document.body ? '' : f.getAttribute('data-id') || f.textContent, card: c ? c.textContent : '',
+                cardAt: c ? [c.getBoundingClientRect().left, c.getBoundingClientRect().top].map(Math.round) : [],
+                people: document.querySelectorAll('.tree-frame svg .chart-node').length,
+                words: t || k ? (t || k).textContent : '', paper: [document.body.dataset.orient || '', document.body.className]}}; }})()"""
+
+    def zoom_and_move(self, cdp, steps=3):
+        """A reader's own place on the page's chart: closer, and to one side."""
+        cdp.value("document.querySelector('.tree-frame').scrollIntoView({block: 'center'})")
+        for _ in range(steps):
+            cdp.value("document.querySelector('[data-chart-zoom=in]').click()")
+        cdp.value(f"{BOX}.scrollLeft += 70; {BOX}.scrollTop += 40; scrollBy(0, 35)")
+        cdp.frames(4)
+
+    def test_printing_leaves_the_chart_as_the_reader_left_it(self):
+        # Printing a Pedigree, or the tree on a person page, opened the chart
+        # again: the zoom, the place and the card were gone.
+        views = [(p, '') for p in self.PAGES if 'persons/' not in p] + [(f'charts.html#start={BRADFORD}&type=pedigree&gen=6', '')]
+        views += [(f'persons/{THOMAS}.html', v) for v in ('hourglass', 'ancestors', 'descendants')]
+        window = ("window.dispatchEvent(new Event('beforeprint'))", "window.dispatchEvent(new Event('afterprint'))")
+        for phone in (False, True):
+            for page, view in views:
+                with self.subTest(page=page, view=view, phone=phone):
+                    cdp = self.tab(page, phone)
+                    if view:
+                        cdp.value(f"document.querySelector('[data-ptree-view={view}]').click()")
+                    self.zoom_and_move(cdp)
+                    # The box nearest the middle of the frame.
+                    cdp.value(f"""(function () {{ var b = {BOX}.getBoundingClientRect(), x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
+                        function off(n) {{ var r = n.getBoundingClientRect(); return Math.hypot((r.left + r.right) / 2 - x, (r.top + r.bottom) / 2 - y); }}
+                        [...{SVG}.querySelectorAll('a[href]')].sort((a, b) => off(a) - off(b))[0].focus({{preventScroll: true}}); }})()""")
+                    if page.startswith('charts'):
+                        self.key(cdp, 'Enter')    # the card, with the keyboard in it
+                    cdp.frames(3)
+                    was = cdp.value(self.PLACE)
+                    self.assertEqual(bool(was['card']), page.startswith('charts'))
+                    cdp.pdf()
+                    cdp.frames(4)
+                    self.assertEqual(cdp.value(self.PLACE), was)
+                    # A print window that stays open for a while, or opens twice.
+                    cdp.value(window[0])
+                    cdp.frames(4)
+                    cdp.value(window[0])
+                    cdp.frames(4)
+                    cdp.value(window[1])
+                    cdp.frames(4)
+                    self.assertEqual(cdp.value(self.PLACE), was)
+
+    def test_the_preview_leaves_the_chart_as_the_reader_left_it(self):
+        # A phone's Fan came back at its left edge, the start person cut.
+        show = "document.querySelector('[data-chart-opt=preview]').click()"
+        for phone in (False, True):
+            for page in self.PAGES[:3]:
+                for steps in (0, 3):
+                    with self.subTest(page=page, phone=phone, steps=steps):
+                        cdp = self.tab(page, phone)
+                        if steps:
+                            self.zoom_and_move(cdp, steps)
+                        was = cdp.value(self.PLACE)
+                        cdp.value(show)
+                        cdp.frames(4)
+                        cdp.pdf()
+                        cdp.frames(4)
+                        self.assertEqual(cdp.value("document.querySelector('[data-chart-paper-note]').hidden"), False)
+                        cdp.value(show)
+                        cdp.value(f"scrollTo(0, {was['page']})")
+                        cdp.frames(4)
+                        now = cdp.value(self.PLACE)
+                        self.assertEqual({k: v for k, v in now.items() if k != 'keyboard'}, {k: v for k, v in was.items() if k != 'keyboard'})
 
     def test_the_preview_shows_the_sheets_that_print(self):
         for phone in (False, True):
