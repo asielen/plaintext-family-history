@@ -131,7 +131,6 @@ from _lib import (
     file_name_surname_mismatch,
     MERGE_NOTE_FIELD,
     merge_note_problem,
-    without_merge_note,
     merge_pointer,
     merge_survivor_map,
     SurvivorAliasMap,
@@ -204,11 +203,11 @@ from _lib import (
     source_copy_of,                 # W215: a source's `copy_of:` (SPEC Appendix A.6)
     source_named_as, identified_by_near_miss,   # W216: a source's `named_as:` (SPEC §14)
     read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
+    id_mentions, ids_re,
     unfinished_set_aside_text, unfinished_set_asides,  # E022: a set-aside cut off part way
     is_generated_text,
     SET_ASIDE_DIR,
     DOCUMENTS_SET_ASIDE_DIR,
-    generated_region_line_mask,
     site_setting_unknown_keys,
     read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
@@ -6880,20 +6879,6 @@ def _check_named_as(registry: Registry, findings: list[Finding],
 # set-aside (its links, lists and claims); place pages are read as well.
 _SET_ASIDE_REFERENCE_DIRS = ('people', 'sources', 'events', 'notes')
 
-# Where an id in running text is a reference: a wikilink (`[[p-…|Edwin]]`,
-# `[[pryor__edwin_p-…]]`), a markdown link's text or target, or a legacy
-# `[s-…]` token. A bare id in prose (a research-log `result:` saying "set
-# aside p-…") is the owner's own history, as E004 reads prose: no warning.
-_SET_ASIDE_LINK_SPAN_RE = re.compile(
-    r'\[\[[^\]\n]*\]\]|\[[^\[\]\n]*\]\([^)\n]*\)'
-    r'|\[[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}[^\[\]\n]*\]', re.I)
-
-# The `## Claims` heading, as `_lib`'s claims readers find it.
-_CLAIMS_HEADING_RE = re.compile(r'^##\s+Claims\b')
-
-# A question entry's `refs:` line (SPEC §17b): a list of ids, not prose.
-_SET_ASIDE_REFS_LINE_RE = re.compile(r'^\s*-?\s*refs\s*:', re.I)
-
 
 def _set_aside_label(entry, registry: Registry | None = None) -> str:
     """`Edwin Pryor (p-pk4bz9swq7)`, or the bare id when the manifest gives
@@ -6928,33 +6913,6 @@ def _set_aside_finding(path, entry, where: str, *, plural: bool = False,
         f'which was {set_aside_words(entry)}. {fix}')
 
 
-def _structured_line_mask(lines: list[str]) -> list[bool]:
-    """True for each line whose ids are references wherever they sit: the
-    frontmatter, the `## Claims` section to the next `## ` heading, fenced
-    or not (the section `read_record` reads claims from, W114's too), any
-    other fenced block, and a question's `refs:`."""
-    mask = [False] * len(lines)
-    span = frontmatter_fence_span(lines)
-    if span:
-        for k in range(span[0], span[1] + 1):
-            mask[k] = True
-    fenced = in_claims = False
-    for k, line in enumerate(lines):
-        if span and k <= span[1]:
-            continue
-        if _CLAIMS_HEADING_RE.match(line):
-            in_claims = True
-        elif line.startswith('## ') or line.startswith('##\t'):
-            in_claims = False
-        if line.lstrip().startswith('```'):
-            fenced = not fenced
-            mask[k] = True
-            continue
-        if in_claims or fenced or _SET_ASIDE_REFS_LINE_RE.match(line):
-            mask[k] = True
-    return mask
-
-
 def _check_unfinished_set_aside(archive_root: Path, findings: list[Finding]) -> None:
     """E022: a `fha set-aside --apply` (or `--undo --apply`) run that was
     cut off part way (a power cut, the window closed) left its journal: some of its changes are
@@ -6976,11 +6934,10 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
     a record can name one is found without each check knowing about set-aside
     folders; `all_known_ids` and `has_person` count the ids, so none of those
     checks reports one as unknown (E004/E005) and `--mint-stubs` mints
-    nothing for them. In running text only a link counts (a bare id in a
-    research-log line is his history, not a reference). A merged record's
-    `merge_moved:` is left out: it quotes what the merge changed, so it stays
-    as written. A generated view, and a generated region inside the owner's
-    file, is left out too: the next `fha views refresh` rewrites it."""
+    nothing for them. What counts as naming one is `_lib.id_mentions`: in
+    running text only a link does (a bare id in a research-log line is his
+    history, not a reference). A generated view is left out: the next `fha
+    views refresh` rewrites it."""
     if not registry.set_aside:
         return
     # A set-aside cut off part way is E022's: its references are put back by
@@ -6989,10 +6946,7 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
     gone = {rid: e for rid, e in registry.set_aside.items() if e.folder not in cut_off}
     if not gone:
         return
-    pattern = re.compile(
-        r'(?<![0-9A-Za-z])('
-        + '|'.join(re.escape(i) for i in sorted(gone, key=len, reverse=True))
-        + r')(?![0-9A-Za-z])', re.I)
+    pattern = ids_re(gone)
     root = registry.archive_root
     paths: list[Path] = []
     for top in _SET_ASIDE_REFERENCE_DIRS:
@@ -7004,20 +6958,7 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
         text = read_text_or_report(path)
         if text is None or not pattern.search(text) or is_generated_text(text):
             continue
-        lines = without_merge_note(text.splitlines())
-        in_region = generated_region_line_mask(lines)
-        structured = _structured_line_mask(lines)
-        found: dict[str, list[int]] = {}
-        for k, line in enumerate(lines):
-            if in_region[k]:
-                continue
-            spans = ([line] if structured[k]
-                     else [m.group(0) for m in _SET_ASIDE_LINK_SPAN_RE.finditer(line)])
-            for span in spans:
-                for m in pattern.finditer(span):
-                    found.setdefault(normalize_id(m.group(1)), []).append(k + 1)
-        for rid, at in sorted(found.items()):
-            at = sorted(set(at))
+        for rid, at in sorted(id_mentions(text, pattern)[0].items()):
             shown = ', '.join(str(n) for n in at[:5]) + (' and more' if len(at) > 5 else '')
             where = f'Line{"s" if len(at) > 1 else ""} {shown}'
             findings.append(_set_aside_finding(path, registry.set_aside[rid], where,

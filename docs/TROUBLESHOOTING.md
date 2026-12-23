@@ -134,6 +134,16 @@ Moving files around within the documents or photos folder is a different thing: 
 
 ---
 
+## A record turned out to be someone else's
+
+**What happened.** You filed a census page or a newspaper notice for Thomas, and it proves to be another Thomas's, no relation. Its facts are on his page, and his life story may cite it.
+
+**Fix.** Tell the assistant: *"That census page is another man's, take it out,"* or run `fha set-aside S-… --alone --reason "another man's page"`. It writes nothing yet. It shows which facts and family ties no other record gives, so you see what each page would lose, then every place that mentions the record and what happens there: a link becomes plain words, and an entry in a list comes off. Add `--apply` to do it. The record and its files move to a dated folder, everyone it names stays, and `fha set-aside --undo` with that folder's name puts everything back.
+
+If only one fact on the record is wrong, leave the record in and reject that fact instead: [I accepted a claim by mistake](#i-accepted-a-claim-by-mistake).
+
+---
+
 ## My GEDCOM won't import, or the imported tree isn't showing up
 
 **It refuses the file.** `fha gedcom import` reads modern (UTF-8) GEDCOM files. If it says the file is **ANSEL** or **UTF-16**, it came from an older program: open the file in that program, export or save it again as UTF-8 (Ancestry's downloads already are), and run the import again. If it says the file was **already imported**, it's stopping you from adding the same tree twice. If you've downloaded a newer copy of your tree since, run the import on that file: it shows a plan of only what changed since the earlier download (new people, new statements, and anything the newer file says differently). Run it again with `--apply` and only those are added. Nothing you reviewed or edited is changed, and anything that disagrees with what you had becomes an open question for you.

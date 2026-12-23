@@ -422,6 +422,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    live_record_ids           - ids the live records hold (id:, claim ids, aliases:): a
 #                                set-aside id one of them holds was put back
 #    set_aside_words           - "set aside on 14 December 2026: set-aside/…/MANIFEST.md"
+#    ids_re, id_mentions       - the lines of a record that name any of some ids: where it
+#                                refers to them, and where the code only stands in a note
+#                                (lint W217, `fha set-aside`'s list of what is left)
 #
 #  Filename / path helpers
 #    is_working_copy           - WORKING_COPY marker present at archive root?
@@ -14763,7 +14766,9 @@ if yaml is not None:
         """SafeDumper that writes a text of several lines as a `|` block."""
 
     def _manifest_str(dumper, data: str):
-        style = '|' if '\n' in data else None
+        # Three rare characters (a line separator pasted in from a web page)
+        # end a line in YAML too, so only quotes bring them back as they were.
+        style = '"' if re.search('[\x85\u2028\u2029]', data) else '|' if '\n' in data else None
         return dumper.represent_scalar('tag:yaml.org,2002:str', data, style=style)
 
     _SetAsideManifestDumper.add_representer(str, _manifest_str)
@@ -14945,6 +14950,86 @@ def set_aside_words(entry: SetAside) -> str:
         return (f'set aside{when}, into {entry.folder}/ (that folder has no MANIFEST.md '
                 'saying why)')
     return f'set aside{when}: {entry.manifest}'
+
+
+# Where an id in running text is a reference: a wikilink (`[[p-…|Edwin]]`,
+# `[[pryor__edwin_p-…]]`), a markdown link's text or target, or a legacy
+# `[s-…]` token. A bare id in prose (a research-log `result:` saying "set
+# aside p-…") is the owner's own history, as E004 reads prose.
+_ID_LINK_SPAN_RE = re.compile(
+    r'\[\[[^\]\n]*\]\]|\[[^\[\]\n]*\]\([^)\n]*\)'
+    r'|\[[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}[^\[\]\n]*\]', re.I)
+
+# The `## Claims` heading, as the claims readers find it, and a question
+# entry's `refs:` line (SPEC §17b): a list of ids, not prose.
+_CLAIMS_HEADING_RE = re.compile(r'^##\s+Claims\b')
+_REFS_LINE_RE = re.compile(r'^\s*-?\s*refs\s*:', re.I)
+
+
+def _structured_line_mask(lines: list[str]) -> list[bool]:
+    """True for each line whose ids are references wherever they sit: the
+    frontmatter, the `## Claims` section to the next `## ` heading, fenced
+    or not (the section `read_record` reads claims from, W114's too), any
+    other fenced block, and a question's `refs:`."""
+    mask = [False] * len(lines)
+    span = frontmatter_fence_span(lines)
+    if span:
+        for k in range(span[0], span[1] + 1):
+            mask[k] = True
+    fenced = in_claims = False
+    for k, line in enumerate(lines):
+        if span and k <= span[1]:
+            continue
+        if _CLAIMS_HEADING_RE.match(line):
+            in_claims = True
+        elif line.startswith('## ') or line.startswith('##\t'):
+            in_claims = False
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+            mask[k] = True
+            continue
+        if in_claims or fenced or _REFS_LINE_RE.match(line):
+            mask[k] = True
+    return mask
+
+
+def ids_re(ids: Iterable[str]) -> re.Pattern[str]:
+    """A pattern finding any of `ids` (at least one) where it stands whole."""
+    return re.compile(
+        r'(?<![0-9A-Za-z])('
+        + '|'.join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
+        + r')(?![0-9A-Za-z])', re.I)
+
+
+def id_mentions(text: str, pattern: re.Pattern[str]
+                ) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+    """Where one record names the ids `pattern` finds (`ids_re`), as two maps
+    of id to line numbers: the lines that refer to it (a link, a header or
+    claims line, a question's `refs:`), and the lines where the bare id only
+    stands in running text, which is history and no reference.
+
+    `fha lint` reports the first kind for a record that was set aside (W217),
+    and `fha set-aside` says before the change which of either kind it will
+    leave, so the two never tell the owner different things. A merged
+    record's `merge_moved:` is left out (it quotes what the merge changed,
+    so it stays as written), and so is a generated region: the next `fha
+    views refresh` rewrites it."""
+    lines = without_merge_note(text.splitlines())
+    in_region = generated_region_line_mask(lines)
+    structured = _structured_line_mask(lines)
+    refers: dict[str, set[int]] = {}
+    stands: dict[str, set[int]] = {}
+    for k, line in enumerate(lines):
+        if in_region[k]:
+            continue
+        spans = ([(0, len(line))] if structured[k]
+                 else [m.span() for m in _ID_LINK_SPAN_RE.finditer(line)])
+        for m in pattern.finditer(line):
+            inside = any(a <= m.start() and m.end() <= b for a, b in spans)
+            (refers if inside else stands).setdefault(
+                normalize_id(m.group(1)), set()).add(k + 1)
+    return ({rid: sorted(at) for rid, at in refers.items()},
+            {rid: sorted(at) for rid, at in stands.items()})
 
 
 # ── Which sources a text search can see inside (#46) ─────────────────────────

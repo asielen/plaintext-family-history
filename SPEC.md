@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.94, 2026-12-22**
+**Version 2.95, 2026-12-22**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -300,7 +300,7 @@ merge_moved:
         now: '    head: p-de957bcda1'
 ```
 
-**Setting aside.** A person or source the owner finds does not belong in the archive (a branch from an online tree that proved false) is set aside, never deleted. Its record moves to `set-aside/{yyyy-mm-dd}_{slug}/` at the archive root, under the path it had, with a `MANIFEST.md` that gives the reason and every change made, so it can be undone. A person tied to `root_person`'s family by an accepted relationship is not set aside unless the owner overrides. A source is set aside only when every person it names goes too; a record that stays loses the set-aside people from its claims and lists; a claim keeps its place without them when it is a staying person's own life fact (a birth, a death, a census entry) or also ties two people who stay; a claim whose subject goes, or that ties a set-aside person to one who stays, leaves with them, into the manifest. Links to a set-aside record in the records that stay become the plain name or title. A set-aside ID is never reused, and a reference to one is reported, never resolved to a new stub.
+**Setting aside.** A person or source the owner finds does not belong in the archive (a branch from an online tree that proved false, a census page that is another man's) is set aside, never deleted. Its record moves to `set-aside/{yyyy-mm-dd}_{slug}/` at the archive root, under the path it had, with a `MANIFEST.md` that gives the reason and every change made, so it can be undone. A person tied to `root_person`'s family by an accepted relationship is not set aside unless the owner overrides. A source goes only with everyone it names, unless the owner takes it out on its own because it was filed by mistake: then it goes with the claims in it, everyone it names stays, and he is shown first which facts and ties no other record gives. When people are set aside, a record that stays loses them from its claims and lists; a claim keeps its place without them when it is a staying person's own life fact (a birth, a death, a census entry) or also ties two people who stay; a claim whose subject goes, or that ties a set-aside person to one who stays, leaves with them, into the manifest. In the records that stay, a link to a set-aside record becomes the plain name or title, and a list entry or field that named it (an event's `sources:`, a relationship's `source:`, `copy_of:`, `profile_photo:`) comes off. A set-aside ID is never reused, and a reference to one is reported, never resolved to a new stub.
 
 ```yaml
 id: p-de957bcda1                 # required

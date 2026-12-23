@@ -3078,6 +3078,7 @@ is written until you run the same command with --apply.
   fha set-aside --group-of P-ID --reason "..."   Everyone tied to that person
   fha set-aside P-ID P-ID S-ID --reason "..."    These people and records
   fha set-aside --from-file FILE --reason "..."  The ids in a file, one a line
+  fha set-aside S-ID --alone --reason "..."      One record filed by mistake
 
 The plan lists every person and record that would go, the records kept with
 them taken off, each claim and event entry that changes, each link that
@@ -3086,6 +3087,12 @@ place, the photos left where they are, and any record they share with the
 family. A person tied to root_person's family is refused unless you add
 --despite-tie; the root person, the site's home and featured people and the
 numbered direct line are never set aside.
+
+--alone takes a wrongly filed record out with the claims in it and leaves
+everyone it names. Its plan says first what that costs: the facts and ties
+no other record gives, under the name of the person whose page loses them,
+and every life story, relationship, event, place page, proof, record and
+note that mentions it, with what becomes of each mention.
 
 --apply makes the plan again and carries it out: the records move to
 set-aside/{date}_{name}/, their document files to documents/_set-aside/,
@@ -3113,6 +3120,7 @@ the next run says so, and --resume-undo puts everything back as it was.
 | `[ID ...]` | p- and s- ids to set aside |
 | `--group-of` `P-ID` | Everyone joined to this person by accepted family and tie relationships |
 | `--from-file` `FILE` | A file with one p- or s- id on each line (# starts a comment) |
+| `--alone` | Take records (s- ids) out by themselves, with the claims in them, and leave everyone they name |
 | `--reason` `TEXT` | Why they do not belong (required) |
 | `--despite-tie` | Set aside people tied to the family, and those ties, anyway |
 | `--root` `PATH` | Archive root (overrides auto-detection) |

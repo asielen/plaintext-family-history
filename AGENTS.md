@@ -277,6 +277,11 @@ fha source merge <keeper> <retiree> [--dry-run]    fold a second record of one p
                             photos keyword only), claims moved with their ids, notes and
                             links added, retiree record removed, its id kept in aliases:;
                             refused when the accepted claims are about different people
+fha set-aside <s-id> --alone --reason "…" [--apply]   take out a record filed by mistake (another
+                            man's census page) with its claims; everyone it names stays, and
+                            the plan says first which facts and ties no other record gives
+fha set-aside --group-of <p-id> --reason "…" [--apply]   take out a branch that is not family;
+                            --undo FOLDER puts either back
 fha places geocode (--place <l-id> | --all) [--dry-run]   coordinates, missing county/
                             state/country and spellings from GeoNames (downloaded once);
                             one table, one [y/N] the human answers; ambiguous places
