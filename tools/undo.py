@@ -57,9 +57,10 @@ A COMMAND IN MANY PARTS, such as one that files fifty scans, says so with
 `_lib.one_part` around each. When it ends by itself it is one change like any
 other. While it runs there are two logs from the end of the first part on: the
 one of the whole command, with a mark in it after every part, and one for the
-part it is at, which goes when that part is finished. So a command that was
-killed leaves two changes. The unfinished part is the newest, to be taken back
-first; the finished ones are the log of the whole, read up to its last mark.
+part it is at (`000413.part` beside that says so), which goes when that part is
+finished. So a command that was killed leaves two changes. The unfinished part
+is the newest, to be taken back first; the finished ones are the log of the
+whole, read up to its last mark.
 
 IN A COPY OF THE ARCHIVE. The log names each file as said from the archive, so
 a change can be taken back in a copy, or when the archive's folder has another
@@ -112,6 +113,7 @@ import errno
 import hashlib
 import itertools
 import json
+import math
 import mmap
 import os
 import re
@@ -702,16 +704,18 @@ def _no_ctrl_c(*, forget: bool = False):
         earlier(signal.SIGINT, None)
 
 
-_LOG_RE = re.compile(r'([0-9]{6,12})\.change')
+_LOG_RE = re.compile(r'([0-9]{6,12})\.(change|part|undo|redo)')
 
 
-def _history_numbers(folder: Path) -> list[int]:
-    """The numbers of the changes kept, oldest first."""
+def _history_numbers(folder: Path, *endings: str) -> list[int]:
+    """The numbers of the changes kept, oldest first, or of those with a file
+    of one of these `endings`. The names say it; no file is opened."""
     try:
         names = os.listdir(folder)
     except OSError:
         return []
-    return sorted(int(m[1]) for name in names if (m := _LOG_RE.fullmatch(name)))
+    return sorted({int(m[1]) for name in names
+                   if (m := _LOG_RE.fullmatch(name)) and m[2] in (endings or ('change',))})
 
 
 class _Log:
@@ -722,10 +726,12 @@ class _Log:
     A line that was cut off is the last thing in the file and is not read."""
 
     def __init__(self, folder: Path, ending: str, number: int | None = None, *,
-                 size: int | None = None, waited: float = 0.0) -> None:
+                 size: int | None = None, waited: float = 0.0, part: bool = False) -> None:
         """A new log, for the next change or for `number`; with a `size`, one
         that was cut off there and is now gone on with. `waited` is how long
-        this command has waited for the disk already (see `sync`)."""
+        this command has waited for the disk already (see `sync`). `part` when
+        it is only for one part of a command: an empty file beside it says so,
+        for who looks through thousands of logs."""
         folder.mkdir(parents=True, exist_ok=True)
         flags = os.O_RDWR | getattr(os, 'O_BINARY', 0) | (
             os.O_CREAT | os.O_EXCL if size is None else 0)
@@ -741,6 +747,9 @@ class _Log:
             except FileExistsError:
                 if number:
                     raise                     # else another command took the number: the next one
+        self.beside = self.path.with_suffix('.part') if part else None
+        if self.beside:
+            self.beside.touch()
         self.size = size or 0
         self._untidy = size is not None
         self.waited = waited
@@ -797,6 +806,8 @@ class _Log:
     def remove(self) -> None:
         self.close()
         os.unlink(self.path)
+        if self.beside:
+            os.unlink(self.beside)
         for folder in (self.path.parent, self.path.parent.parent):
             try:
                 os.rmdir(folder)              # only when this made it and nothing else is in it
@@ -1484,7 +1495,7 @@ class _Recorder(_Change):
             return 0
         if self.log is None:
             self.log = _Log(self.places.archive_root / '.cache' / HISTORY_FOLDER, self.ending,
-                            self.undo_of, waited=self._waited)
+                            self.undo_of, waited=self._waited, part=self.part is not None)
             self.path = self.log.path
             self.log.add(self._head())
         return self.log.add(entry, body, sync=sync)
@@ -1804,27 +1815,28 @@ def _tidy(folder: Path, newest: int) -> None:
     """Drop the oldest changes: past the last KEEP_CHANGES and KEEP_DAYS old,
     and past KEEP_BYTES in all. The newest always stays, and so does one whose
     undo was cut off, until that is finished."""
-    files: dict[int, list[Path]] = {}
-    for name in os.listdir(folder):
-        if m := re.match(r'([0-9]{6,12})\.', name):
-            files.setdefault(int(m[1]), []).append(folder / name)
+    files: dict[int, list[tuple[str, os.stat_result]]] = {}
+    with os.scandir(folder) as entries:       # Windows gives size and date with the names, at no cost
+        for entry in entries:
+            if m := re.match(r'([0-9]{6,12})\.', entry.name):
+                with contextlib.suppress(OSError):
+                    n = int(m[1])             # (of a file that is open they are out of date)
+                    st = os.stat(entry.path) if n == newest else entry.stat()
+                    files.setdefault(n, []).append((entry.path, st))
     total, full = 0, False
     for place, n in enumerate(sorted(files, reverse=True)):
-        size = made = 0
-        for path in files[n]:
-            with contextlib.suppress(OSError):
-                st = path.stat()
-                size, made = size + st.st_size, max(made, st.st_mtime)
+        size = sum(st.st_size for _path, st in files[n])
+        made = max(st.st_mtime for _path, st in files[n])
         full = full or total + size > KEEP_BYTES
         old = place >= KEEP_CHANGES and time.time() - made > KEEP_DAYS * 86400
         if n == newest or not (full or old) or any(
-                p.suffix in ('.undo', '.redo') and not _finished(p) for p in files[n]):
+                path.endswith(('.undo', '.redo')) and not _finished(Path(path)) for path, _st in files[n]):
             total += size
             continue
         shutil.rmtree(folder / 'earlier' / f'{n:06d}', ignore_errors=True)
-        for path in sorted(files[n], key=lambda p: p.suffix == '.change'):   # that one last
+        for path, _st in sorted(files[n], key=lambda f: f[0].endswith('.change')):    # that one last
             with contextlib.suppress(OSError):
-                _delete(path)
+                _delete(Path(path))
 
 
 def _delete(path: Path) -> None:
@@ -2126,23 +2138,27 @@ def _at_work(head: dict) -> bool:
 
 
 class _History:
-    """The changes kept in `.cache/undo`."""
+    """The changes kept in `.cache/undo`.
+
+    There may be thousands, and opening them all takes half a minute where a
+    virus scanner looks at each, so a log is opened only when it matters. One
+    that is in `numbers` may turn out to be none: `glance` says None then."""
 
     def __init__(self, archive_root: str | Path) -> None:
         self.archive_root = Path(archive_root)
         self.folder = self.archive_root / '.cache' / HISTORY_FOLDER
         self.places = _Places(archive_root)
+        self.numbers = _history_numbers(self.folder)
+        self.touched = _history_numbers(self.folder, 'undo', 'redo')      # taken back, or begun to be
         self.marks: dict[int, dict] = {}      # a command cut off in one of its parts -> its last mark
-        # Each log is looked at once: a command at work lets go of one at the
-        # end of every part.
-        entries = {n: entry for n in _history_numbers(self.folder) if (entry := self.glance(n))}
-        self.numbers = list(entries)
-        for n, part in [(n, entry['part']) for n, entry in entries.items() if 'part' in entry]:
-            mark = self._last_mark(part['whole'])
-            if mark is None or mark['mark'] != part['after'] or entries[n].get('stub'):
-                self.numbers.remove(n)        # that part was finished, or is not over: all is in the whole
-                continue
-            self.marks[part['whole']] = mark
+        self.parts: dict[int, int] = {}       # the log of that part -> the one of the whole command
+        for n in _history_numbers(self.folder, 'part'):
+            with contextlib.suppress(OSError, ValueError, LookupError):   # (gone, or never begun)
+                head, end = _ends(self.path(n))
+                part = head['part']
+                mark = self._last_mark(part['whole'])
+                if mark and mark['mark'] == part['after'] and 'stub' not in {**head, **end}:
+                    self.marks[part['whole']], self.parts[n] = mark, part['whole']
         # Finished parts that changed nothing are no change.
         self.numbers = [n for n in self.numbers if n not in self.marks or self.marks[n]['files']]
 
@@ -2166,6 +2182,8 @@ class _History:
             head, end = _ends(self.path(n))
         except (OSError, ValueError):
             return None                       # gone meanwhile, or cut off before its first line
+        if 'part' in head and n not in self.parts:
+            return None                       # that part was finished, or is not over: all is in the whole
         if n in self.marks and not end:
             mark = self.marks[n]
             end = {'end': mark['at'], 'cut': True, 'parts': mark['parts'], 'of': mark['of']}
@@ -2196,8 +2214,8 @@ class _History:
     def last_cut_off(self) -> tuple[int, float] | tuple[None, float]:
         """The change whose undo was cut off part way, and when that undo was
         begun: the latest, should there be two."""
-        begun = [(_began(self.path(n, ending)), n) for n in self.numbers
-                 if (ending := self.cut_off(n))]
+        begun = [(_began(self.path(n, ending)), n) for n in self.touched
+                 if (ending := self.cut_off(n)) and self.glance(n)]
         return max(begun)[::-1] if begun else (None, 0.0)
 
     def change(self, n: int, ending: str = '.change') -> _Kept:
@@ -2207,33 +2225,42 @@ class _History:
         except (LookupError, TypeError, ValueError, AttributeError) as e:
             raise _Damaged(n) from e
 
-    def last(self) -> int | None:
-        """The change `fha undo` takes back: the newest that still stands."""
-        return max((n for n in self.numbers if not self.undone(n)), default=None)
+    def last(self, before: float = math.inf) -> int | None:
+        """The change `fha undo` takes back: the newest that still stands (of
+        those `before` that number)."""
+        return next((n for n in reversed(self.numbers)
+                     if n < before and not self.undone(n) and self.glance(n)), None)
 
     def last_undone(self) -> int | None:
         """The change `fha undo --redo` puts back: the last one taken back."""
-        return max((n for n in self.numbers if self.undone(n)), default=None,
+        return max((n for n in self.touched if self.undone(n) and self.glance(n)), default=None,
                    key=lambda n: _began(self.path(n, '.undo')))
 
     def newer_than(self, change: _Kept) -> list[_Kept]:
         """Every change that still stands and was made after this one, or
         while it was being made."""
-        out = []
+        out, began = [], change.head['at']
         for n in self.numbers:
+            if n == change.number or n < change.number and self._written(n) + 2 < began:
+                continue                      # (that one had ended by then: no need to open it)
             entry = self.glance(n)
-            if n != change.number and entry and entry['state'] != 'taken back' and (
-                    self._ended(entry) > change.head['at']):
+            if entry and entry['state'] != 'taken back' and self._ended(entry) > began:
                 with contextlib.suppress(_Refused):
                     out.append(self.change(n))
         return out
+
+    def _written(self, n: int) -> float:
+        """When something was last added to a log."""
+        with contextlib.suppress(OSError):
+            return self.path(n).stat().st_mtime
+        return 0.0                            # it is gone
 
     def _ended(self, entry: dict) -> float:
         """When a command ended: now if it is still at work, and with the last
         line of its log if it was killed."""
         if 'end' in entry or entry['state'] == 'still running':
             return entry.get('end', time.time())
-        return self.path(entry['n']).stat().st_mtime
+        return self._written(entry['n'])
 
     def settle_newer(self, n: int) -> None:
         """Write down how a command that was cut off later than change `n` left
@@ -2328,8 +2355,8 @@ def _about_the_cut(history: _History, change: _Kept) -> str:
     done = (part or change.mark)['parts']
     where = _where_cut({'part': part} if part else change.mark)
     if not part:
-        rest = next((n for n in history.numbers if n > change.number and not history.undone(n)
-                     and (history.glance(n).get('part') or {}).get('whole') == change.number), None)
+        rest = next((n for n, whole in history.parts.items()
+                     if whole == change.number and not history.undone(n)), None)
         return (f'That command was cut short{where}. This takes back {_the_ones(done)} that '
                 + ('was' if done == 1 else 'were') + ' finished.'
                 + (f' What it had begun after that is change {rest}.' if rest else ''))
@@ -3322,7 +3349,8 @@ def run_list(archive_root: str | Path, limit: int = 20) -> Result:
     """The last changes, newest first."""
     history = _History(archive_root)
     result = Result()
-    result.data['changes'] = [history.glance(n) for n in reversed(history.numbers[-limit:])]
+    result.data['changes'] = list(itertools.islice(
+        filter(None, map(history.glance, reversed(history.numbers))), limit))
     for entry in result.data['changes']:
         if entry['state'] == 'cut short' and 'files' not in entry:
             with contextlib.suppress(_Refused, OSError):
@@ -3362,10 +3390,10 @@ def _choose(history: _History, number: int | None, redo: bool) -> int:
         if n is None:
             raise _Nothing('There is nothing to take back: no fha command has changed this '
                            'archive since its undo history began.')
-    if n not in history.numbers:
+    entry = history.glance(n) if n in history.numbers else None
+    if entry is None:
         raise LookupError(f'There is no change {n}. `{fha_launcher()} undo --list` shows the '
                           'ones that are kept.')
-    entry = history.glance(n)
     state = entry['state']
     if partly not in (None, n) and (redo or entry['at'] < begun):
         raise _Refused(f'An undo of change {partly} was cut off part way. Finish that first: '
@@ -3379,8 +3407,7 @@ def _choose(history: _History, number: int | None, redo: bool) -> int:
     if state == 'still running':
         raise _Refused(f'{said} is still running. Wait until it has finished.')
     if state == 'cannot be taken back':
-        before = next((m for m in reversed(history.numbers) if m < n and not history.undone(m)),
-                      None)
+        before = history.last(before=n)
         raise _Refused(f'{said} cannot be taken back, because {entry["stub"]}. '
                        'Nothing was changed.'
                        + (f' The change before it can: {fha_launcher()} undo {before}'
@@ -3424,8 +3451,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
                            exit_code=EXIT_ERRORS)
     before = None
     if entry['words'][:1] == ['views'] and 'brackets' not in entry['words'] and not redo:
-        before = history.glance(max((m for m in history.numbers if m < n and not history.undone(m)),
-                                    default=0))
+        before = history.glance(history.last(before=n) or 0)
     result.data.update(
         number=n, redo=redo, line=entry['line'], when=_when(entry['at']),
         plain=_in_plain_words(entry['line']), state=entry['state'], before=before,

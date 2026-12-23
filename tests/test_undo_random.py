@@ -595,7 +595,7 @@ class Round:
             elif recorder.notice:
                 self.fail(recorder.notice)
             now, history = photograph(self.root), undo._History(self.root)
-            kept = [k for k in history.numbers if k not in self.numbers]
+            kept = [k for k in history.numbers if k not in self.numbers and history.glance(k)]
             if kept:
                 if part := history.glance(kept[-1]).get('part'):
                     self.story.append(f'    ({part["parts"]} parts are a change by themselves)')

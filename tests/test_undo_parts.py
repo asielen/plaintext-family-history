@@ -124,7 +124,7 @@ class TestKilled(Letters):
     def take_it_back_step_by_step(self) -> tuple[int, ...]:
         """Returns how many letters were filed at each step on the way back."""
         history, killed = undo._History(self.root), self.look()
-        numbers, steps = history.numbers, [0]
+        numbers, steps = self.numbers(), [0]
         if len(numbers) == 2:
             steps.append(history.glance(numbers[0])['parts'])
             self.assertEqual(steps[1], len(self.after) - 1)     # every one that was finished
@@ -369,6 +369,15 @@ class TestNotKilled(Letters):
         """A virus scanner had it open just then. It counts for nothing."""
         with mock.patch.object(undo._Log, 'remove', undo._Log.close):
             self.file_them()
+        self.assertEqual(self.numbers(), [1])
+        self.assert_undone_and_redone()
+
+    def test_only_the_file_beside_that_log_would_not_go(self):
+        """Another command has the same number then."""
+        beside = self.root / '.cache' / 'undo' / '000001.part'
+        beside.parent.mkdir(parents=True)
+        beside.touch()
+        self.file_them()
         self.assertEqual(self.numbers(), [1])
         self.assert_undone_and_redone()
 

@@ -74,7 +74,8 @@ class SmallArchive(unittest.TestCase):
             yield recorder
 
     def numbers(self) -> list[int]:
-        return undo._History(self.root).numbers
+        history = undo._History(self.root)
+        return [n for n in history.numbers if history.glance(n)]
 
     def kept_bytes(self) -> int:
         """How much the history takes on the disk."""
@@ -980,6 +981,25 @@ class TestTheHistory(SmallArchive):
         with mock.patch.object(undo, 'KEEP_BYTES', 10):
             undo._tidy(self.root / '.cache' / 'undo', 3)
         self.assertEqual(self.numbers(), [1, 3])
+
+    def test_a_long_one_is_not_read_through(self):
+        """With assistants at work every day thousands of changes are kept, and
+        a virus scanner looks at each one that is opened."""
+        opened, ends = set(), undo._ends
+
+        def note(path: Path) -> tuple:
+            opened.add(path.name)
+            return ends(path)
+        self.make(9)
+        self.age(1)
+        with self.command('person', 'new'):
+            (self.root / 'people' / 'new.md').write_text('id: p-2b3c4d5e6f\n', encoding='utf-8')
+        with mock.patch.object(undo, '_ends', note):
+            self.assertEqual(undo.cut_off_now(self.root), [])
+            for redo in (False, True):
+                self.assertEqual(self.take_back(10, redo=redo), '')
+            self.assertEqual(undo.plan_undo(self.root).data['number'], 10)
+        self.assertEqual({name for name in opened if name.endswith('.change')}, {'000010.change'})
 
     def test_it_can_be_deleted_like_the_rest_of_the_cache(self):
         self.make(2)
