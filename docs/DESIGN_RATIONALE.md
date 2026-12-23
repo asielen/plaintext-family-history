@@ -34,7 +34,7 @@ Contents:
 24. The family map draws its own outline
 25. A journey stop is ordered by the middle of its date and prints the years it states
 26. A family in the tree data is its parent pair
-27. The explorer keeps its own renderer on a flextree layout
+27. Every tree sits in one frame that never catches the page's scroll
 28. Records to get: one hand-kept list, and the index entries computed
 29. A newspaper names its paper in a field of its own
 30. Who shares records: left out, not greyed out
@@ -425,7 +425,7 @@ Other limits:
 
 **The rule.** The interactive charts load one pinned copy of D3 7.9.0 from `templates/vendor/d3.min.js`, with a plain `<script>` tag. Its licence (ISC) sits beside it in `templates/vendor/licenses/`. There is no bundler, no npm step and no CDN, so every chart works from a file opened off the disk.
 
-**Why.** The explorer draws a tree from hierarchy data, and the map needs geographic projections; D3 provides both. D3 v7's browser build is one file that loads from `file://` and works offline, and its licence is permissive. The static charts (family chart, home pedigree, fan) are still drawn on the server, so printing and reading without scripts never depend on the library.
+**Why.** The map needs geographic projections and the shared-records picture needs a force layout; D3 provides both. D3 v7's browser build is one file that loads from `file://` and works offline, and its licence is permissive. The static charts (family chart, home pedigree, fan) are still drawn on the server, so printing and reading without scripts never depend on the library.
 
 **Rejected.**
 
@@ -535,7 +535,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Rating spouse ties.** It fades a wife for a doubtful wedding record, which says nothing about whose child she is.
 - **Averaging or counting claims.** Ten copies of one family story are still one story; the best claim decides a tie.
 
-**How it is drawn.** Only `low` fades (medium is the ordinary single-source case, and fading it would fade most of most trees). Fading alone cannot be the signal: a faded card prints as a grey one and is lost to a colour-blind reader, so the faded card also gets a dotted outline, and the tie is thin and dash-dot (the explorer already uses solid, long dash and dots for the kinds of tie). A key sentence under the chart says what it means, and appears only when something is faded. A Private card is never faded, and its ties count as unrated, so nobody behind it fades because of them: either would tell a visitor something about a living person's records.
+**How it is drawn.** Only `low` fades (medium is the ordinary single-source case, and fading it would fade most of most trees). Fading alone cannot be the signal: a faded card prints as a grey one and is lost to a colour-blind reader, so the faded card also gets a dotted outline, and the tie is thin and dash-dot (the charts already use solid, dashes and dots for the kinds of tie). A key sentence under the chart says what it means, and appears only when something is faded. A Private card is never faded, and its ties count as unrated, so nobody behind it fades because of them: either would tell a visitor something about a living person's records.
 
 ---
 
@@ -617,9 +617,9 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 26. A family in the tree data is its parent pair
 
-**The rule.** Every parent, child and spouse tie in the tree data names the family it belongs to: `fam:` and the parents' ids, sorted. A child's birth parents are one family. A step or adoptive parent joins the parent they married. A spouse tie names the couple, children or not. On the shared site a co-parent the site does not show is left out of the key.
+**The rule.** Every parent, child and spouse tie in the data `fha views tree` writes names the family it belongs to: `fam:` and the parents' ids, sorted. A child's birth parents are one family. A step or adoptive parent joins the parent they married. A spouse tie names the couple, children or not. The site's charts go by the same pair, read from each child's own parents, and on the shared site a co-parent the site does not show is not among them.
 
-**Why.** A man with three wives has children by two of them, and a chart has to know which child goes under which wife. A marriage record cannot say: plenty of couples never married, and plenty of weddings were never found, yet their children are still theirs. The parent pair is in every child's record already, so the key needs nothing new, comes out the same from `fha views tree` and the site, and a reader can work it out by hand. Leaving a withheld partner out of the key, instead of writing a blank or a count, means the child simply sits in the shown parent's family, so the key never tells a visitor that someone is missing.
+**Why.** A man with three wives has children by two of them, and a chart has to know which child goes under which wife. A marriage record cannot say: plenty of couples never married, and plenty of weddings were never found, yet their children are still theirs. The parent pair is in every child's record already, so the key needs nothing new, and a reader can work it out by hand. Leaving a withheld partner out, instead of writing a blank or a count, means the child simply sits in the shown parent's family, so a chart never tells a visitor that someone is missing.
 
 **Rejected.**
 
@@ -629,17 +629,18 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ---
 
-## 27. The explorer keeps its own renderer on a flextree layout
+## 27. Every tree sits in one frame that never catches the page's scroll
 
-**The rule.** The family explorer is drawn by the archive's own `fha-tree.js`, fed by `tree-adapter.js`. It lays out couples with D3's `hierarchy` and d3-flextree (a tidy-tree layout whose nodes each have their own width), both vendored. A couple is one unit, later marriages sit beside the first, and a person met twice is a pointer card, never a second copy of their branch.
+**The rule.** Every family tree on the site sits in the frame of `vendor/fha-frame.js`: drag to move, two fingers or Ctrl and the wheel to zoom at the pointer, three buttons in the corner. The buttons are on the screen whenever the chart is, and never lie over a person: a wide drawing stops beside them, and on a phone they are a strip across the bottom of the screen that comes after the chart's last row. A plain wheel, and one finger until the chart is zoomed in, always scroll the page. A sideways swipe on the chart never leaves the page; on the words around it, it is the browser's own "Back". A chart on paper is the whole chart, never the part on the screen, and afterwards the screen is as the reader left it.
 
-**Why.** The explorer has to draw two parents per child, a second wife beside the first, a step-child under both families, and genetic, legal and other ties with different lines. Our own renderer already draws our cards (portrait, line colours, Private cards), pan and zoom, Home and Fit; what it needs from outside is a layout that gives a couple the room of two cards. d3-flextree is that layout, about 11 KB of source, and it needs nothing from D3 beyond `hierarchy`. Its published build bundles its own old copy of d3-hierarchy, so the source file is wrapped by hand instead, pinned by sha256 like D3. A withheld partner gets no placeholder card: the children hang from the parent shown, as on the family chart, so the explorer never hints that someone is missing.
+**Why.** A relative who learns one tree has learned them all. A chart that takes the wheel traps a reader halfway down the page, and an older reader does not know why the page stopped. The frame moves the browser's own scroll position and the drawing's size, not the drawing's `viewBox`, so a box the keyboard reaches is brought into view by the browser, and a saved picture needs nothing put back. For paper a chart may be drawn another way; the reader's own drawing waits, whole, until the printing is done.
 
 **Rejected.**
 
-- **family-chart.** It needs every person's sex (ours is often unknown, and a Private card has none), allows only two parents per child (a birth father and an adoptive father cannot both show), carries no kind or rating on a tie, and is an editing tool at heart, with add and remove forms we would ship switched off.
-- **topola.** The best family layouts, built on the same d3-flextree, but published only as CommonJS, so using it means owning a bundling step forever, and its renderers expect GEDCOM-shaped data.
-- **A placeholder "unknown partner" card.** On the shared site it tells a visitor there is a partner being kept back.
+- **A chart library with its own pan and zoom** (family-chart, topola, or D3's zoom). Each brings its own data shape or a build step, and the charts already draw what our data says: two mothers, an adoptive father, a Private card, a tie on weak proof.
+- **A full-screen explorer with its own page of controls.** It is one more thing to learn and to get out of, and it shows nothing the framed charts do not.
+- **Zooming on the plain wheel.** The map learned the same lesson: the page must win.
+- **Buttons over the drawing, as on a map.** A map has sea to spare. A family tree has a name wherever a button would be, and on a phone the three of them hide one on the first screen.
 
 ---
 

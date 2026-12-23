@@ -78,9 +78,10 @@ _KEEP_CLASSES = frozenset(('transcript', 'household-table', 'household-answers')
 _CLASS_RE = re.compile(r"""\sclass=(?:"([^"]*)"|'([^']*)')""")
 _LANG_RE = re.compile(r"""\slang=["']?([\w-]*)""")
 # The attributes a script prints words from: the photo pop-up's data and its
-# name, the name of a filter's choice or of a page of a scan.
+# name, the name of a filter's choice or of a page of a scan, and the site's
+# own name, at the foot of a printed or saved chart.
 _SHOWN_RE = re.compile(
-    r"""(\sdata-(popup|popup-title|gallery-title|label)=)("[^"]*"|'[^']*')""")
+    r"""(\sdata-(popup|popup-title|gallery-title|label|archive)=)("[^"]*"|'[^']*')""")
 
 # The words of a page's data (JSON): these keys hold text a script shows as
 # it stands (a title, a caption, a name, a line about someone).
@@ -386,7 +387,7 @@ def curl_page(page: str) -> str:
                 flush()
             keep.append(name)
             continue
-        if ' data-popup' in part or ' data-gallery-title=' in part or ' data-label=' in part:
+        if ' data-' in part:
             out[i] = _curl_shown(part)
         if name not in _INLINE:
             flush()

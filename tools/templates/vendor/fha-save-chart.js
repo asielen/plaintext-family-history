@@ -9,10 +9,9 @@
  *
  * Page contract: the chart's root <svg> carries data-fha-chart="{name}" and a
  * <div class="chart-save" data-for="{name}"> sits under it. The buttons look
- * the chart up when clicked, so a chart drawn later (the descendant explorer)
- * works too. The chart's full size comes from data-fha-viewbox (the static
- * charts, set by fha-tree.js's wrapStatic) or data-fha-save-viewbox (the
- * explorer), so a chart zoomed on screen still saves whole.
+ * the chart up when clicked, so a chart drawn later works too. The chart's
+ * full size is its viewBox, which zooming on screen never changes
+ * (vendor/fha-frame.js), so a zoomed chart still saves whole.
  *
  * Approach adapted from topola-viewer, Apache License 2.0 (its
  * copyComputedStyles in src/chart/chart_export.ts): copy the computed styles
@@ -31,7 +30,7 @@
   var BTN_SVG = 'Save as a drawing (SVG)';
   var NO_PICS = 'Pictures of people are left out of the saved chart.';
   var FAILED = 'This browser would not make a picture of this chart. ' +
-    'Try "Save as a drawing (SVG)", or print the page and choose Save as PDF.';
+    'Try “Save as a drawing (SVG)”, or print the page and choose Save as PDF.';
 
   // The computed styles that make a chart look the same outside the site.
   // (Reading document.styleSheets is not an option: Chrome blocks it for
@@ -56,9 +55,7 @@
   }
 
   function viewBoxOf(live) {
-    var raw = live.getAttribute('data-fha-viewbox') || live.getAttribute('data-fha-save-viewbox') ||
-              live.getAttribute('viewBox') || '';
-    var vb = raw.split(/\s+/).map(Number);
+    var vb = (live.getAttribute('viewBox') || '').split(/\s+/).map(Number);
     if (vb.length !== 4 || vb.some(function (n) { return !isFinite(n); }) || vb[2] <= 0 || vb[3] <= 0) {
       return null;
     }
@@ -218,6 +215,8 @@
       if (lightOn) lightOn();
       putBack();
     }
+    // The minus that folds a family away is a button, not part of the chart.
+    Array.prototype.push.apply(drop, copy.querySelectorAll('.chart-fold-open'));
     drop.forEach(function (el) { if (el.parentNode) el.parentNode.removeChild(el); });
     cleanCopy(copy);
     copy.removeAttribute('style');
