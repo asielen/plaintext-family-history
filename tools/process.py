@@ -124,7 +124,8 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #                                files what it showed and nothing else (`--yes --expect LIST`)
 #    _run_batch_item           - one item through `_run_process`, its printing held back
 #    _file_batch / _left_half_done / _finish_the_item_first - filing, failure, Ctrl+C
-#    _keeping_a_note / _say_what_was_cut_short - the item in hand, for when the run is cut short
+#    _keeping_a_note / _say_what_was_cut_short / _filed_apart - the item in hand, for when the
+#                                run is cut short, and what waits until it is whole again
 #
 #  exiftool seams (monkeypatched in tests - process never imports photoindex)
 #    (all four delegate to _lib's shared keyword reader/writer - #252: every
@@ -8055,6 +8056,9 @@ def _preview_and_ask(
         going: dict[Path, str] = {}         # a file being filed -> the item it is in
         claimed = _RUN.claimed
         for item in items:
+            if why := _filed_apart(args, archive_root, fha_config, item.path):
+                skipped.append((item.name, why))
+                continue
             said = _look_for_copies(item, held)
             held.turn_over(item.files)
             # A double only when he has every file of it: a folder that brings
@@ -8226,12 +8230,34 @@ def _keeping_a_note(args: argparse.Namespace, total: int, archive_root: Path, fh
 
 def _say_what_was_cut_short(args: argparse.Namespace) -> None:
     """Name the item an earlier run of many files was at when it was cut short,
-    and where its files are now. It changes nothing in this run."""
-    archive_root = Path(args.root) if args.root else find_archive_root()
+    and where its files are now. `_filed_apart` leaves out what belongs to it."""
+    archive_root, args.cut_short = Path(args.root) if args.root else find_archive_root(), []
     with contextlib.suppress(Exception):            # what is wrong here, the command itself will say
-        for cut in filings_cut_short(archive_root, load_fha_yaml(archive_root, strict=True),
-                                     typed_root=args.root, tidy=not args.dry_run):
+        args.cut_short = filings_cut_short(archive_root, load_fha_yaml(archive_root, strict=True),
+                                           typed_root=args.root, tidy=not args.dry_run)
+        for cut in args.cut_short:
             print('\n  '.join([f'WARNING: {cut["said"]}', *cut['files']]) + f'\n{cut["how"]}\n', file=sys.stderr)
+
+
+def _filed_apart(args: argparse.Namespace, archive_root: Path, fha_config: dict, path: Path) -> str | None:
+    """Why this file or folder is not filed now: it holds some files of an item
+    whose filing was cut short, and would be a source without the others. None
+    when it holds all of them, or none."""
+    cuts, said = getattr(args, 'cut_short', None), 'said above'
+    if cuts is None:                                # the workbench, which has not said it
+        cuts, said = filings_cut_short(archive_root, fha_config), '`fha doctor` says'
+    if not cuts:
+        return None
+    whole = path.is_dir()                           # of a file, what lies beside it under its name goes with it
+    mine = {os.path.normcase(os.path.realpath(p)) for p in (path if whole else path.parent).iterdir()
+            if whole or p.name.startswith(path.stem)}
+    for cut in cuts:
+        held = [any(os.path.normcase(os.path.realpath(p)) in mine for p in places) for places in cut['apart']]
+        if any(held) and not all(held):
+            return (f'the filing of {cut["item"]} was cut short, and its files are no longer together. Filed now, this '
+                    f'would be a source without the others. Put them back as {said} first, or, if you have dealt with '
+                    f'it another way, delete {cut["note"]}.')
+    return None
 
 
 def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list[tuple[str, str]],
@@ -8833,6 +8859,10 @@ def _run_process(args: argparse.Namespace) -> int:
         print('ERROR: ' + (half_written(photo) or (
             f'{file_path.name} is left over from a change to {photo.name} that was finished, and the two '
             f'are the same. File {photo.name} instead.')), file=sys.stderr)
+        return EXIT_ERRORS
+    if item is None and not getattr(args, 'more', None) and (
+            why := _filed_apart(args, archive_root, fha_config, file_path)):
+        print(f'ERROR: {why} Nothing was changed.', file=sys.stderr)
         return EXIT_ERRORS
 
     # Not a CLI flag (`_add_arguments` never registers it) - only `fha serve`'s

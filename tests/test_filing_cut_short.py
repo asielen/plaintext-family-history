@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 import _lib
 import doctor
 import process
-from _lib import EXIT_CLEAN, EXIT_ERRORS
+from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_WARNINGS
 from tests.test_atomic_record_writes import write_dies_partway
 from tests.test_loose_files import _png
 from tests.test_process_batch import BatchBase
@@ -134,6 +134,8 @@ class CutShortBase(BatchBase):
             except Cut:
                 pass
         process._RUN = None
+        for note in self.notes():               # every later run has another number
+            note.rename(note.with_name('filing-1.json'))
         return cut[0] if cut else None
 
     def lines(self, said):
@@ -166,8 +168,9 @@ class CutShortBase(BatchBase):
 
 class EveryStep(CutShortBase):
     def every_step(self, make, *argv, says=True):
-        """Stop at each step in turn. What a later run says is checked against
-        the archive, then done, and the item has to be filed by it."""
+        """Stop at each step in turn. He runs the same command again and says yes,
+        and it leaves alone what is half done. What it says is checked against the
+        archive, then done, and the item has to be filed by it."""
         seen, said_something = set(), 0
         for number in itertools.count(1):
             for half in (False, True):
@@ -186,18 +189,15 @@ class EveryStep(CutShortBase):
 
     def say_and_do(self, before, *argv):
         after = self.bytes_of_all()
-        self.answer = 'n'
-        said = self.notice(*argv)
-        self.assertEqual(self.bytes_of_all(), after)
+        said = self.notice(*argv, '--yes')
         if said:
+            self.assertEqual(self.bytes_of_all(), after)
             self.named(said, before, after)
             self.as_told(said)
             rc, out, err = self.run_cli(*self.commands(said)[0], '--yes')
             self.assertEqual((rc, self.notice(*argv)), (EXIT_CLEAN, ''), out + err)
-            self.assertTrue(self.on_record(), out + err)
             self.assertEqual([name for name in self.bytes_of_all() if re.match('inbox/(?!processed/)', name)], [])
-        else:
-            self.assertTrue(after == before or self.on_record(), sorted({*after} ^ {*before}))
+        self.assertTrue(self.on_record(), said)
         self.assertEqual(self.notes(), [])
         self.nothing_lost(before)
         return said
@@ -397,8 +397,9 @@ If you have dealt with it another way, delete .cache/{self.note.name}, and this 
             (self.archive / 'documents/birch.notes.md').unlink()
 
         def he_filed_the_copy_under_another_id():
+            self.filed_letter()
             self.copy.rename(self.archive / 'documents/letter/birch.txt')
-            self.assertEqual(self.run_process('documents/letter/birch.txt')[0], EXIT_CLEAN)
+            self.assertEqual(self.run_process(SID, '--more', 'documents/letter/birch.txt', 'x')[0], EXIT_CLEAN)
         for did in (he_wrote_the_record_himself, he_put_it_back, he_filed_the_copy_under_another_id):
             with self.subTest(did.__name__):
                 self.setUp()
@@ -508,6 +509,28 @@ class TheNote(CutShortBase):
         self.answer = 'n'
         self.assertIn('photos/Farm/farm.png: a copy of inbox/farm.png\n', self.notice('inbox/*'))
 
+    def test_a_page_waits_until_the_others_are_with_it(self):
+        """Filed now, the back would be a letter of its own."""
+        for name in ('ash', 'ash-back', 'birch'):
+            self.file(f'inbox/{name}.pdf', b'%PDF-1 ' + name.encode())
+        self.cut_at(5, False, 'inbox/*', only='_relocate_from_inbox')       # two in the preview, and birch, and the front
+        [note] = self.notes()
+        before = self.bytes_of_all()
+        why = (f'the filing of inbox/ash.pdf was cut short, and its files are no longer together. Filed now, this would '
+               f'be a source without the others. Put them back as said above first, or, if you have dealt with it '
+               f'another way, delete .cache/{note.name}.')
+        for name in ('inbox/ash-back.pdf', 'documents/ash.pdf'):
+            rc, _out, err = self.run_cli(name)
+            self.assertEqual((rc, self.bytes_of_all()), (EXIT_ERRORS, before))
+            self.assertIn(f'ERROR: {why} Nothing was changed.', err)
+        self.assertIn('as `fha doctor` says first', self.run_process('inbox/ash-back.pdf')[2])      # the workbench
+        rc, out, _err = self.run_cli('inbox/*', '--yes')
+        self.assertEqual(rc, EXIT_WARNINGS)
+        self.assertIn(f'  inbox/ash-back.pdf\n       {why}\n', out)
+        self.assertIn('Filed 1 of 1.', out)
+        note.unlink()
+        self.assertEqual(self.run_cli('inbox/ash-back.pdf')[0], EXIT_CLEAN)
+
     def test_a_page_that_is_left_when_he_filed_the_other(self):
         self.file('inbox/will.pdf', b'%PDF-1 the front')
         self.file('inbox/will-back.pdf', b'%PDF-1 the back')
@@ -517,7 +540,8 @@ class TheNote(CutShortBase):
         [front] = (path for path in folder.iterdir() if 'back' not in path.name)
         self.store.write(front, [])
         front.rename(self.archive / 'documents/will.pdf')
-        self.assertEqual(self.run_process('documents/will.pdf')[0], EXIT_CLEAN)
+        self.filed_letter()
+        self.assertEqual(self.run_process(SID, '--more', 'documents/will.pdf', 'x')[0], EXIT_CLEAN)
         self.answer = 'n'
         self.assertIn('inbox/processed/will-back.pdf: the original of inbox/will-back.pdf', self.notice('inbox/*'))
 

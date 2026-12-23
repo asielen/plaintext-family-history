@@ -5224,8 +5224,9 @@ def filings_cut_short(archive_root: str | Path, fha_config: dict, *, typed_root:
                       tidy: bool = False) -> list[dict]:
     """What to say of each filing that was cut short and left an item half
     done: `said`, `files` (a line for each) and `how` to file it, with the
-    `--root` he gave. With `tidy`, the note of one whose item is settled is
-    deleted.
+    `--root` he gave; and, for who files another thing now, the `item`, its
+    `note` and the `apart` of `half_filed`. With `tidy`, the note of one whose
+    item is settled is deleted.
 
     A note that is damaged is passed over, and so is one whose run is still
     going. This only tells him something, so nothing in it may stop a command.
@@ -5251,7 +5252,7 @@ def filings_cut_short(archive_root: str | Path, fha_config: dict, *, typed_root:
             if note['done'] + 1 < note['total']:
                 how += ('\nFor the others, run the whole command again:\n  '
                         + _with_root(note['command'], typed_root))
-            found.append({'said': said, 'files': half['files'], 'how': how + (
+            found.append(half | {'said': said, 'item': note['item'], 'note': f'.cache/{path.name}', 'how': how + (
                 f'\nIf you have dealt with it another way, delete .cache/{path.name}, and this is not said again.')})
     return found
 
@@ -5264,7 +5265,8 @@ def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
                typed_root: str | None = None) -> dict | None:
     """Where the files of the item in `note` are now, and how to file it. None
     when it is settled: it is on record, it is back as it was, or he has filed
-    it some other way.
+    it some other way. While one is not where it was, `apart` has a set for each
+    of them that is not on record: the places it is in.
 
     `note['files']` has each file of it, with the other places the filing puts
     it: the original kept in the inbox, the first copy, the name it is filed
@@ -5293,6 +5295,7 @@ def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
                              if (not note['joins'] if alias == own else not alias.startswith('inbox/')))
 
     lines: list[str] = []
+    waiting = dict(files)                   # those not on record
     damaged: list[Path] = []                # half written, perhaps, with no whole original known
     back = filed = left = 0                 # its files that are back, that are on record, and the others
     move_back = move_out = False
@@ -5306,6 +5309,7 @@ def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
                 source_id_held(root, other) for alias, path in at.items() if alias != own
                 for other in carries.get(path, set()) - {sid}):
             filed += 1
+            del waiting[own]
             continue
         left += not is_notes(own)
         for alias, path in at.items():
@@ -5337,7 +5341,8 @@ def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
     elif move_out:
         how.append('Move the copies to a folder outside your archive.')
     how.append(f'{"Then file" if how else "File"} it with:\n  {_with_root(note["alone"], typed_root)}')
-    return {'files': lines, 'how': ' '.join(how)}
+    return {'files': lines, 'how': ' '.join(how), 'apart': [set(at.values()) for at in waiting.values()]
+            if any(own not in at for own, at in waiting.items()) else []}
 
 
 def _source_ids_in(paths: Iterable[Path]) -> dict[Path, set[str]]:

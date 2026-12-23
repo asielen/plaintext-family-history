@@ -86,7 +86,7 @@ Moving files around within the documents or photos folder is a different thing: 
 
 **What happened.** The scans filed before that are in the archive, and the ones after it are still in your inbox. Only the one that was being filed can be half done: the scan itself in `inbox/processed/`, a copy of it in your library, and no record yet. Nothing puts it back by itself, so that no file of yours is ever moved or deleted behind your back.
 
-**Fix.** Run `fha doctor`, or `fha process` for whatever you file next. Either one names the scan it was at, says where its files are now and which of them is the original, and gives the command that files it once you have moved them back. It says so until that scan is filed or back in your inbox. For the rest, run your first command again.
+**Fix.** Run `fha doctor`, or `fha process` for whatever you file next. Either one names the scan it was at, says where its files are now and which of them is the original, and gives the command that files it once you have moved them back. It says so until that scan is filed or back in your inbox. For the rest, run your first command again. It leaves out what belongs to that scan, its back for instance, so the two never become two sources.
 
 A single scan filed by itself is named by `fha lint` instead (W218), with what to do.
 
