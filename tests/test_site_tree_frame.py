@@ -25,6 +25,7 @@ What a relative gets:
   each with the start person's name. A Pedigree's names print at 8 points on
   however many sheets the reader chose, and the orientation that looks
   pressed is the one that prints.
+- The print preview shows every sheet of every chart, as it prints.
 - By keyboard a chart is one Tab stop, and the arrow keys go box to box.
 - After printing, or the print preview, the chart is as the reader left it.
 """
@@ -495,9 +496,8 @@ class PrintedPedigreeTests(unittest.TestCase):
             asked = [{'type': 'pedigree', 'root': 'a1', 'gen': gens, 'dates': True, 'hide': False, 'shade': True, 'walls': False,
                       'paper': paper, 'orient': way, 'tiles': tiles}
                      for paper in ('letter', 'a4', 'tabloid', 'a3') for way in ('landscape', 'portrait') for tiles in (1, 2, 4)]
-            got = node(CHARTS_JS, """out(%s.map(function (s) { var data = {people: %s}, p = M.paperPlan(data, s);
-                var drawn = p.svg ? [p.svg] : (p.halves ? [1, 2] : [0]).map(h => M.pedigreeSvg(data, s, {}, {paper: true, half: h, bw: p.bw}));
-                return [p.sheets, Math.min(...drawn.map(v => M.paperScale(v, s.paper, p.orient, p.svg ? s.tiles : 1))) * 12 * 0.75]; }));"""
+            got = node(CHARTS_JS, """out(%s.map(function (s) { var p = M.paperPlan({people: %s}, s);
+                return [p.pages.length, Math.min(...p.pages.map(g => M.paperScale(g.svg, s.paper, p.orient))) * 12 * 0.75]; }));"""
                        % (json.dumps(asked), json.dumps(people)))
             for s, (sheets, points) in zip(asked, got):
                 with self.subTest(people=len(people), paper=s['paper'], way=s['orient'], tiles=s['tiles']):
@@ -1327,19 +1327,41 @@ class TreeFrameTests(unittest.TestCase):
         preview = "document.querySelector('[data-chart-opt=preview]').click()"
         narrow = width('.tree-frame')
         self.assertLess(narrow, 138)
-        cdp.value(preview)
-        self.assertEqual(width('.tree-frame'), 180)
-        cdp.value(preview)
-        self.assertEqual(width('.tree-frame'), narrow, 'back on the screen')
-        cdp.value("(function () { var s = document.querySelector('[data-chart-tiles]'); s.value = '2'; s.dispatchEvent(new Event('change')); })()")
-        self.assertEqual(width('.chart-tile'), 180)
-        self.assertEqual(width('.tree-frame'), narrow)
+        for tiles in (1, 2):
+            with self.subTest(tiles=tiles):
+                cdp.value(self.PAPER % ('letter', tiles, 'landscape'))
+                self.assertEqual(width('.tree-frame'), narrow)
+                cdp.value(preview)
+                self.assertGreaterEqual(width('.chart-tile'), 168)
+                cdp.value(preview)
+                self.assertEqual(width('.tree-frame'), narrow, 'back on the screen')
+
+    def test_a_chart_over_several_sheets_has_nothing_on_two_of_them(self):
+        # Put together, two sheets of a Fan had its middle twice.
+        cdp = self.tab(f'charts.html#start={THOMAS}&type=fan')
+        cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
+        for paper in (False, True):
+            if paper:
+                cdp.paper()
+            for tiles in (2, 4):
+                with self.subTest(paper=paper, tiles=tiles):
+                    cdp.value(self.PAPER % ('letter', tiles, 'landscape'))
+                    cdp.frames(2)
+                    # How far each part of the drawing is from its sheet's edges.
+                    got = cdp.value("""[...document.querySelectorAll('.chart-tile svg')].map(function (s) {
+                        var r = s.getBoundingClientRect(), v = s.viewBox.baseVal, m = s.getScreenCTM();
+                        return [m.a * v.x + m.e - r.left, r.right - m.a * (v.x + v.width) - m.e, m.d * v.y + m.f - r.top, r.bottom - m.d * (v.y + v.height) - m.f]; })""")
+                    self.assertEqual(len(got), tiles)
+                    for i, (left, right, top, bottom) in enumerate(got):
+                        cut = [left if i % 2 else right] + ([bottom if i < 2 else top] if tiles == 4 else [])
+                        self.assertLess(max(map(abs, cut)), 0.5, (i, got[i]))
 
     def test_a_chart_over_two_sheets_fills_them(self):
         # Its size on the screen, and the reader's zoom, stay on the screen.
         cdp = self.tab(f'charts.html#start={EDITH}&type=pedigree&gen=3')
-        cdp.value("(function () { var s = document.querySelector('[data-chart-tiles]'); s.value = '2'; s.dispatchEvent(new Event('change')); })()")
+        cdp.value(self.PAPER % ('letter', 2, 'landscape'))
         cdp.paper()
+        cdp.value("window.dispatchEvent(new Event('beforeprint'))")
         cdp.frames(2)
         wide, high, most, shape = cdp.value("""(function () { var s = document.querySelector('.chart-tile svg'), r = s.getBoundingClientRect(),
             v = s.viewBox.baseVal; return [r.width, r.height, parseFloat(getComputedStyle(s).maxHeight), v.width / v.height]; })()""")
@@ -1362,15 +1384,16 @@ class TreeFrameTests(unittest.TestCase):
     def test_a_turned_phone_and_paper_have_the_usual_fan(self):
         cdp = self.tab(f'charts.html#start={THOMAS}&type=fan', phone=True)
         high = f"+{SVG}.getAttribute('viewBox').split(' ')[3]"
+        sheet = high.replace('.tree-frame', '.chart-tile')
         preview = "document.querySelector('[data-chart-opt=preview]').click()"
         phone = cdp.value(high)
         cdp.value(preview)
-        usual = cdp.value(high)
+        usual = cdp.value(sheet)
         self.assertGreater(usual, phone + 20)
         cdp.value(preview)
         self.assertEqual(cdp.value(high), phone)
         cdp.value("window.dispatchEvent(new Event('beforeprint'))")
-        self.assertEqual(cdp.value(high), usual, 'it prints as the preview shows it')
+        self.assertEqual(cdp.value(sheet), usual, 'it prints as the preview shows it')
         cdp.value("window.dispatchEvent(new Event('afterprint'))")
         self.assertEqual(cdp.value(high), phone)
         cdp.phone(844, 390)
@@ -1631,12 +1654,12 @@ class TreeFrameTests(unittest.TestCase):
 
     PLACE = f"""(function () {{
         var s = {SVG}.getBoundingClientRect(), b = {BOX}, f = document.activeElement, c = document.querySelector('.chart-card:not([hidden])'),
-            t = document.querySelector('[data-chart-title]'), k = document.querySelector('[data-ptree-key]');
+            k = document.querySelector('[data-chart-key], [data-ptree-key]');
         return {{chart: [s.left, s.top, s.width, s.height].map(Math.round), frame: [b.scrollLeft, b.scrollTop, b.offsetHeight].map(Math.round),
                 page: Math.round(scrollY), keyboard: f === document.body ? '' : f.getAttribute('data-id') || f.textContent, card: c ? c.textContent : '',
                 cardAt: c ? [c.getBoundingClientRect().left, c.getBoundingClientRect().top].map(Math.round) : [],
                 people: document.querySelectorAll('.tree-frame svg .chart-node').length,
-                words: t || k ? (t || k).textContent : '', paper: [document.body.dataset.orient || '', document.body.className]}}; }})()"""
+                words: k ? k.textContent : '', paper: [document.body.dataset.orient || '', document.body.className]}}; }})()"""
 
     def zoom_and_move(self, cdp, steps=3):
         """A reader's own place on the page's chart: closer, and to one side."""
@@ -1765,8 +1788,7 @@ class TreeFrameTests(unittest.TestCase):
                     cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
                     cdp.frames(2)
                     self.assertEqual(cdp.value(pressed), looks)
-                    sheet = cdp.value("(function () { var r = [...document.querySelectorAll('.chart-preview, .chart-leaf')].map(e => e.getBoundingClientRect())"
-                                      ".filter(r => r.height)[0]; return r.width > r.height; })()")
+                    sheet = cdp.value("(function () { var r = document.querySelector('.chart-tile, .chart-leaf').getBoundingClientRect(); return r.width > r.height; })()")
                     self.assertEqual(sheet, looks == 'landscape')
                     self.assertIn(f' paper, {looks}, on {"one page" if len(sheets) == 1 else f"{len(sheets)} pages"}.',
                                   cdp.value("document.querySelector('[data-chart-paper-note]').textContent"))
@@ -1788,6 +1810,34 @@ class TreeFrameTests(unittest.TestCase):
                 self.assertEqual(cdp.value("document.querySelector('[data-chart-why]').textContent"), why)
                 self.assertEqual(len(self._pdf(cdp)), 2)
                 cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
+
+    def test_the_preview_shows_every_sheet_that_prints(self):
+        # A Pedigree of six generations prints on two sheets, and its preview
+        # squeezed both sides of the family on to one; so it did a Pedigree or
+        # a Fan spread over two or four.
+        up = """[...document.querySelectorAll('.chart-page svg.family-chart')].filter(s => s.getBoundingClientRect().height)
+            .map(s => [s.getAttribute('viewBox'), [...s.querySelectorAll('text')].map(t => t.textContent).join('')])"""
+        for phone in (False, True):
+            for kind, gen, tiles, many in (('pedigree', 6, 1, 2), ('pedigree', 4, 1, 1), ('pedigree', 4, 2, 2), ('fan', 4, 1, 1), ('fan', 4, 4, 4)):
+                for paper in ('letter', 'a4'):
+                    with self.subTest(phone=phone, kind=kind, gen=gen, tiles=tiles, paper=paper):
+                        cdp = self.tab(self.PAGES[0], phone)
+                        cdp.value(f"Object.assign(FHA_CHART.people, {json.dumps(_ancestors(gens=6))}); location.hash = '#start=a1&type={kind}&gen={gen}'")
+                        cdp.wait_for(f"{SVG}.querySelector('.chart-root, .chart-hub').dataset.id === 'a1'", 5, 'the invented family')
+                        cdp.value(self.PAPER % (paper, tiles, 'landscape'))
+                        # What the printer gets from a reader who never looks at the preview.
+                        cdp.paper()
+                        cdp.value("window.dispatchEvent(new Event('beforeprint'))")
+                        prints = cdp.value(up)
+                        cdp.value("window.dispatchEvent(new Event('afterprint'))")
+                        cdp.send('Emulation.setEmulatedMedia', media='')
+                        cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
+                        self.assertEqual(cdp.value(up), prints)
+                        sheets = [''.join(t for _, t in s[2]).replace(' ', '') for s in self._pdf(cdp)]
+                        self.assertEqual([len(prints), len(sheets)], [many, many])
+                        if tiles == 1:
+                            for (_, words), sheet in zip(prints, sheets):
+                                self.assertIn(words.replace(' ', ''), sheet)
 
     def test_the_preview_shows_the_sheets_that_print(self):
         for phone in (False, True):

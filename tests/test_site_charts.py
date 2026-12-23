@@ -496,11 +496,11 @@ class ChartReviewFixTests(_ChartsBase):
                 out([sl.ids[2], sl.ids[3], sl.ids[6]]);""", data)
             self.assertEqual(res, [None, mother, 'p-cccccccccc'])
 
-    def test_preview_svg_height_gives_way_to_the_paper_in_print(self):
+    def test_a_sheets_drawing_is_no_taller_than_the_paper(self):
         css = (Path(__file__).resolve().parent.parent / 'design' / 'styles.css').read_text(encoding='utf-8')
         block = css[css.index('/* Printing a chart (charts.html).'):]
         block = block[block.index('@media print {'):]
-        self.assertRegex(block, r'\.chart-sheet\.chart-preview \.chart-body svg[^{]*\{[^}]*max-height: (?:calc\()?var\(--chart-h')
+        self.assertRegex(block, r'\.chart-tile svg[^{]*\{[^}]*max-height: (?:calc\()?var\(--chart-h')
 
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
@@ -636,17 +636,19 @@ class ChartDrawingTests(_ChartsBase):
         svg = _node("out(C.draw(data, C.initialState(data, '#type=descendants')).svg)", data)
         self.assertIn('(adopted)', svg)
 
-    def test_every_print_tile_carries_the_title_key_and_footer(self):
+    def test_every_printed_sheet_carries_the_title_key_and_footer(self):
         self._family()
         self._run(linked=False)
         data = self._data()
-        lines = _node("""
-            const s = C.initialState(data, '#start=p-aaaaaaaaaa&type=pedigree&gen=4');
-            const d = C.draw(data, s);
-            out(C.tileLines(data, s, d.marks, 'The Archive', new Date(2026, 11, 4), 1, 4));""", data)
-        self.assertEqual(lines[0], 'Pedigree of Thomas Hartley, 4 generations')
-        self.assertIn('Blue: a man. Purple: a woman.', lines[1])
-        self.assertEqual(lines[2], 'The Archive. Printed 4 December 2026. Page 2 of 4.')
+        for tiles, page in ((4, ' Page 2 of 4.'), (1, '')):
+            title, key, foot = _node("""
+                const s = C.initialState(data, '#start=p-aaaaaaaaaa&type=pedigree&gen=4');
+                s.tiles = %d;
+                const plan = C.paperPlan(data, s), n = plan.pages.length, i = n > 1 ? 1 : 0;
+                out([plan.pages[i].title].concat(C.footLines(s, plan.marks, 'The Archive', new Date(2026, 11, 4), i, n)));""" % tiles, data)
+            self.assertEqual(title, 'Pedigree of Thomas Hartley, 4 generations')
+            self.assertIn('Blue: a man. Purple: a woman.', key)
+            self.assertEqual(foot, 'The Archive. Printed 4 December 2026.' + page)
 
     def test_print_tiles_cover_the_chart(self):
         tiles = _node('out([C.tiles([0, 0, 800, 400], 1), C.tiles([0, 0, 800, 400], 4)])', {})

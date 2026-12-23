@@ -1810,7 +1810,7 @@ class WhileTheTreeLoadsTests(_TreeBase):
         # The key is on screen under the chart, not only on the printed sheet.
         self.assertIn('<p class="note chart-key" data-chart-key hidden></p>', html)
         js = CHARTS_JS.read_text(encoding='utf-8')
-        self.assertIn("key.textContent = lines[1]", js)
+        self.assertIn("key.textContent = legend(", js)
 
     def _paper(self, pid, view='hourglass'):
         """{'svg', 'note', 'scale'} of the view drawn for the paper, or None."""

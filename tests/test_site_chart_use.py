@@ -137,8 +137,8 @@ class InTheBrowserTests(unittest.TestCase):
     def test_a_printed_pedigree_keeps_the_colours_its_key_names(self):
         cdp = self._open('charts.html#type=pedigree', self.CHART)
         cdp.value("window.dispatchEvent(new Event('beforeprint'))")
-        self.assertIn('Blue: a man', cdp.value("document.querySelector('[data-chart-legend]').textContent"))
-        self.assertGreater(cdp.value("document.querySelectorAll('[data-chart-body] .chart-sex-m').length"), 0)
+        self.assertIn('Blue: a man', cdp.value("document.querySelector('.chart-tile .chart-print-legend').textContent"))
+        self.assertGreater(cdp.value("document.querySelectorAll('.chart-tile .chart-sex-m').length"), 0)
 
     def test_the_buttons_stay_in_sight_on_a_long_chart(self):
         for phone in (True, False):

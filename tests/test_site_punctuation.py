@@ -317,6 +317,8 @@ class WholeSiteTests(unittest.TestCase):
                 tab = self.open(rel)
                 tab.wait_for(f"!!document.querySelector('{part} svg.family-chart') || /No family tie/.test(document.body.textContent)",
                              what='the drawing')
+                if foot in words:
+                    tab.value("window.dispatchEvent(new Event('beforeprint'))")
                 text = tab.value(f"{said}('{part}')")
                 for told in words:
                     self.assertIn(told, text)
