@@ -314,6 +314,7 @@ class OnlyExiftoolDied(CutShortBase):
     def setUp(self):
         super().setUp()
         self.doomed, self.meanwhile, self.torn = ['farm.', 'letter_'], lambda: None, []
+        self.when = lambda now, old, new, _left: now not in (old, new, new[:len(old)])
         for where, name, fake in ((_lib, '_run_exiftool', self.exiftool),
                                   *((process, name, real) for name, real in WRITERS.items())):
             patch = mock.patch.object(where, name, fake)
@@ -323,7 +324,7 @@ class OnlyExiftoolDied(CutShortBase):
 
     def exiftool(self, args, path, **_k):
         """exiftool, as `_lib` starts it to write keywords. In a file with a
-        name that is `doomed` it is ended, once, when that is half the old one
+        name that is `doomed` it is ended, once: `when` that is half the old one
         and half the new one, and the new one is whole beside it."""
         doomed = next(filter(path.name.startswith, self.doomed), None)
         words = self.store.read(path)
@@ -333,13 +334,12 @@ class OnlyExiftoolDied(CutShortBase):
         def moment(do):
             do()
             old, new = made_up_exiftool.last[1:]
-            if doomed and path.read_bytes() not in (old, new, new[:len(old)]):
+            if doomed and self.when(path.read_bytes(), old, new, _lib.exiftool_tmp_of(path).exists()):
                 raise ChildProcessError
         with unheard():
             try:
                 made_up_exiftool([*self.store.told(path, words), str(path)], moment=moment)
             except ChildProcessError:
-                self.assertEqual(_lib.exiftool_tmp_of(path).read_bytes(), made_up_exiftool.last[2])
                 self.doomed.remove(doomed)
                 self.torn.append(path.relative_to(self.archive).as_posix())
                 self.meanwhile()
@@ -372,6 +372,22 @@ class OnlyExiftoolDied(CutShortBase):
                 code, out, err = self.run_cli(*argv)
                 self.assertEqual(code, EXIT_CLEAN, out + err)
                 self.assert_on_record(before)
+
+    def test_a_photo_that_was_done_is_filed(self):
+        """It was ended when it had only its own file to delete, or not even that."""
+        for name, still in itertools.product(
+                ('photos/Trip/farm.png', 'photos/Trip/*', 'inbox/farm.png', 'documents/Ada/letter.pdf'), (True, False)):
+            with self.subTest(name=name, still=still):
+                self.start_again()
+                self.when = lambda now, _old, new, left, still=still: (now, left) == (new, still)
+                self.file(name.replace('*', 'farm.png'), self.letter if name.endswith('pdf') else _png(1))
+                before = photograph(self.archive)
+                code, out, err = self.run_cli(name, '--yes')
+                self.assertEqual((code, len(self.torn)), (EXIT_CLEAN, 1), out + err)
+                self.assertNotIn('without its SOURCE', out + err)
+                self.assert_on_record(before)
+                self.assertFalse(_lib.exiftool_tmp_of(made_up_exiftool.last[0]).exists())
+                self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
 
     def test_a_photo_that_joins_a_source_goes_back_too(self):
         self.file('inbox/house.png', _png(2))

@@ -8807,6 +8807,15 @@ def exiftool_write_failure(proc, *, expect_change: bool) -> str | None:
     return None
 
 
+def _ended_when_done(proc, path: Path, before: tuple[int, int] | None) -> bool:
+    """Whether something ended exiftool when it had changed the photo already. The
+    file it wrote first is the same as the photo then, or gone, because it deletes
+    that last. (When it could not change the photo itself, it says `Error`.)"""
+    return (proc.returncode != 0 and not re.search(r'^Error\b', proc.stderr or '', re.M)
+            and before is not None and size_and_time(path) not in (before, None)
+            and half_written(path, tidy=True) is None)
+
+
 @contextlib.contextmanager
 def _file_for_exiftool(text: str, suffix: str) -> Iterator[str]:
     """A private file that holds `text` for as long as exiftool reads it."""
@@ -8953,7 +8962,9 @@ def _write_in_place(path: Path, args: list[str], *, backup: 'OriginalBackup', co
         with outside_write(path, ['-@', argfile]):
             proc = _run_exiftool(['-@', argfile], path, command=command)
     failure = exiftool_write_failure(proc, expect_change=expect_change)
-    return None if failure is None else _after_failed_write(path, failure, before)
+    if failure is None or _ended_when_done(proc, path, before):
+        return None
+    return _after_failed_write(path, failure, before)
 
 
 def read_photo_comment(path: str | Path, *, command: str) -> str | None:

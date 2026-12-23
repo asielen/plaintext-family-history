@@ -15,6 +15,7 @@ Run: py -3.14 -m pytest tests/test_photo_write_cut_off.py
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 import signal
 import struct
@@ -150,6 +151,22 @@ class OurOwnFailedWriteTests(PlaceBase):
                 for needed in ('Error writing', str(photo), str(tmp_of(photo)), 'do not delete it'):
                     self.assertIn(needed, why)
                 tmp_of(photo).unlink()
+
+    def test_one_that_was_ended_when_it_was_done_did_not_fail(self) -> None:
+        # What it wrote first is the same as the photo then, or gone. (It says `Error` when it fails itself.)
+        new, minor = b'the whole new photo', 'Warning: [minor] Entries in IFD0 were out of sequence. Fixed. - farm.jpg'
+        for (what, write), (now, left, says, done) in itertools.product(self.writers(), (
+                (new, new, '', True), (new, None, '', True), (new, None, minor, True), (None, None, '', False),
+                (b'he cropped it', None, 'Error opening farm.jpg for writing', False))):
+            photo = self.photo()
+
+            def ended(photo=photo, now=now, left=left):
+                for path, data in ((photo, now), (tmp_of(photo), left)):
+                    if data:
+                        path.write_bytes(data)
+            with self.subTest(what, now=now, left=left, says=says), self.run_exiftool(rc=9, says=says, does=ended):
+                self.assertEqual(write(photo) is None, done)
+                self.assertFalse(tmp_of(photo).exists())
 
     def test_a_document_goes_back_from_the_copy_made_for_that(self) -> None:
         # So he has nothing to settle, whatever program did not finish.
