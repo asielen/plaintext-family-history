@@ -516,7 +516,6 @@ from _lib import (
     read_household,
     place_page_orphan_region_ends,
     claim_subjects,
-    claim_person_pids, claim_all_roles_by_person,
     claim_role_pairs,
     claim_place_parts,
     claim_has_dates,
@@ -11344,10 +11343,11 @@ class _SiteBuilder:
         self._filed_groups: dict[str, bool] = {}
         # Photo groups held back because a version belongs to a withheld
         # source (`_group_withheld`), and what is read to tell when a photo
-        # carries the code of a record that was set aside: those records, and
-        # the photos the records with pages here list.
+        # is one of a record that was set aside: those records, the photos
+        # they list, and the photos the records with pages here list.
         self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
-        self._set_aside_ids: dict | None = None
+        self._set_aside_ids: dict = {}
+        self._set_aside_photos: dict[str, list[str]] | None = None
         self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
         self._listed_photos: set[str] | None = None
         # The published source ids, lowercased, for `_group_withheld`: built
@@ -26213,11 +26213,13 @@ class _SiteBuilder:
         A photo keeps the code of a record he set aside, since `fha set-aside`
         writes to no photo. That code holds back only a photo no record with a
         page here lists, so a record that stays keeps its picture
-        (`_set_aside_code`). The catalog keeps the photos of one record as one
-        group, so a photo with a record left can share a group with one that
-        has none. Such a group is held back whole, since a photo's page shows
-        every version, unless the question is about one `photo` of it: a
-        record's own scan, or a picture placed by hand."""
+        (`_set_aside_code`), but not one the record that went kept home,
+        whether the photo carries its code or it lists the photo. The catalog
+        keeps the photos of one record as one group, so a photo with a record
+        left can share a group with one that has none. Such a group is held
+        back whole, since a photo's page shows every version, unless the
+        question is about one `photo` of it: a record's own scan, or a
+        picture placed by hand."""
         if key not in self._withheld_groups:
             self._withheld_groups[key] = self._judge_group(key)
         held, no_record, read = self._withheld_groups[key]
@@ -26246,18 +26248,20 @@ class _SiteBuilder:
         if self._published_lower is None:
             self._published_lower = {s.lower() for s in self.source_pages}
         published = self._published_lower
+        aside = self._photos_listed_aside()
         no_record: set[str] = set()
         read: set[Path] = set()
         for path, sid in rows:
-            if sid and str(sid).lower() not in published:
-                was_open, record = self._set_aside_code(normalize_id(str(sid)))
+            code = normalize_id(str(sid)) if sid and str(sid).lower() not in published else ''
+            photo = same_photo_key(_live_alias(path)) if code or aside else ''
+            for gone in aside.get(photo, []) + ([code] if code else []):
+                was_open, record = self._set_aside_code(gone)
                 if record is not None:
                     read.add(record)
                 if not was_open:
                     return True, no_record, read
-                photo = same_photo_key(_live_alias(path))
-                if photo not in self._photos_listed_here():
-                    no_record.add(photo)
+            if code and photo not in self._photos_listed_here():
+                no_record.add(photo)
             # The SOURCE: keyword or the file itself, never a name alone.
             try:
                 disk = resolve_path(_live_alias(path), self.fha_config, self.archive_root)
@@ -26275,17 +26279,35 @@ class _SiteBuilder:
                                    in self._source_file_rows() if sid in self.source_pages}
         return self._listed_photos
 
+    def _photos_listed_aside(self) -> dict[str, list[str]]:
+        """{photo (`_lib.same_photo_key`): the records in `set-aside/` that
+        list it}. Read once per build, with what was set aside."""
+        if self._set_aside_photos is None:
+            self._set_aside_photos = {}
+            self._set_aside_ids = read_set_aside(self.archive_root)
+            for sid, entry in self._set_aside_ids.items():
+                if not sid.startswith('s-') or not entry.path:
+                    continue
+                try:
+                    files = read_record(self.archive_root / entry.folder / entry.path)[
+                        'meta'].get('files')
+                except Exception:  # noqa: BLE001 - the photos with its code are held all the same
+                    continue
+                for item in files if isinstance(files, list) else []:
+                    if isinstance(item, dict) and item.get('file'):
+                        self._set_aside_photos.setdefault(
+                            same_photo_key(str(item['file'])), []).append(sid)
+        return self._set_aside_photos
+
     def _set_aside_code(self, sid: str) -> tuple[bool, Path | None]:
-        """(may a photo that carries the code `sid` be judged by its other
-        records, the record in `set-aside/` read to tell).
+        """(may a photo of the record `sid`, which has no page here, be
+        judged by its other records, the record in `set-aside/` read to tell).
 
         Yes for a record he set aside that left its photos open to the shared
         site (`_set_aside_was_open`). No for one that cannot be read, and for
         the code of no record at all, which may be a private record this
         build cannot see. Read once per record."""
         if sid not in self._set_aside_codes:
-            if self._set_aside_ids is None:
-                self._set_aside_ids = read_set_aside(self.archive_root)
             entry = self._set_aside_ids.get(sid) if sid not in self.source_meta else None
             path = self.archive_root / entry.folder / entry.path if entry and entry.path else None
             self._set_aside_codes[sid] = (path is not None and self._set_aside_was_open(path), path)
@@ -26293,11 +26315,11 @@ class _SiteBuilder:
 
     def _set_aside_was_open(self, path: Path) -> bool:
         """Were the photos of the set-aside record at `path` free to be on
-        the shared site (SPEC §21)? Setting a record aside never opens a
-        photo it kept home, so not when it is marked `restricted:`, is DNA or
-        is not for publication, when it names someone restricted, or when it
-        is a photograph, artifact or creative work naming someone who may be
-        living."""
+        the shared site (SPEC §21)? Taking something out never puts a photo
+        there that was not there before, so not when the record is marked
+        `restricted:`, is DNA or is not for publication, and not when it
+        names someone the site withholds, or someone with no record here,
+        who may have been set aside too."""
         marker, trouble = read_restriction_marker(path)
         if trouble is not None or _is_restricted_value(marker):
             return False
@@ -26311,14 +26333,14 @@ class _SiteBuilder:
         if (rec['parse_errors'] or kind == 'dna' or isinstance(rights, dict)
                 and rights.get('publication_ok', True) not in (True, 'true')):
             return False
-        named = set(self._resolve_person_refs(meta.get('people'))[0])
+        named = link_field_refs(meta.get('people'))
         for claim in rec['claims']:
             if isinstance(claim, dict):
-                named |= {*claim_person_pids(claim, self.alias_map),
-                          *claim_all_roles_by_person(claim, self.alias_map)}
-        hides = (self._pid_is_restricted if kind in _REPUBLISHABLE_SOURCE_TYPES - {'creative-work'}
-                 else self._pid_is_redacted)
-        return not any(hides(pid) for pid in named)
+                roles = claim.get('roles') if isinstance(claim.get('roles'), dict) else {}
+                for who in (claim.get('persons'), *roles.values()):
+                    named += link_field_refs(who)
+        found, no_record = self._resolve_person_refs(named)
+        return not no_record and not any(self._pid_is_redacted(pid) for pid in found)
 
     def _path_may_ship(self, path: str) -> bool:
         """`_group_may_ship` for one catalog path. An automatic face-crop

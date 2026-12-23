@@ -10,9 +10,10 @@ That code no longer hides it, and the build no longer warns that its record
 is kept off the site.
 
 What was off stays off: a photo whose only record was set aside, one whose
-set-aside record was itself kept off the shared site, one whose code belongs
-to no record at all, one the record that stays keeps private, and one that
-shows someone living.
+set-aside record was itself kept off the shared site or names somebody living
+or private (or somebody set aside with it), one whose code belongs to no
+record at all, one the record that stays keeps private, and one that shows
+someone living.
 
 The archive is test_set_aside_plan.py's Pryor example (example-archive
 names): the photo of Edwin and Nora carries the code of the Pryor family
@@ -41,7 +42,7 @@ import set_aside  # noqa: E402
 from _lib import EXIT_CLEAN, load_fha_yaml  # noqa: E402
 from site_equivalence import site_files  # noqa: E402
 from test_site_changed import (  # noqa: E402
-    PORTRAIT, _ArchiveCase, _quiet, site, write_photo_catalog,
+    PORTRAIT, _ArchiveCase, _quiet, index_mod, site, write_photo_catalog,
 )
 
 try:
@@ -55,6 +56,7 @@ alone_fixture = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(alone_fixture)
 
 EDWIN, NORA, CALVIN = alone_fixture.EDWIN, alone_fixture.NORA, alone_fixture.CALVIN
+WALTER = alone_fixture.WALTER
 NOTES_SRC, MARRIAGE_SRC = alone_fixture.NOTES_SRC, alone_fixture.MARRIAGE_SRC
 NOTES, MARRIAGE = alone_fixture.NOTES, alone_fixture.MARRIAGE
 NORA_FILE = alone_fixture.undo_fixture.NORA_FILE
@@ -107,10 +109,11 @@ class _Case(unittest.TestCase):
         """The record lists this photo too."""
         self.edit(record, '\nfiles:\n', f'\nfiles:\n  - file: {photo}\n')
 
-    def set_aside(self) -> str:
+    def set_aside(self, *argv: str) -> str:
         """Set the notes aside by themselves. Returns where the record went."""
         self.a.reindex()
-        code, _out, err = self.a.cli(NOTES_SRC, '--alone', '--reason', REASON, '--apply')
+        code, _out, err = self.a.cli(NOTES_SRC, *(argv or ('--alone',)), '--reason', REASON,
+                                     '--apply')
         self.assertEqual(code, EXIT_CLEAN, err)
         return f'set-aside/{self.a.folder().name}/{NOTES}'
 
@@ -210,6 +213,66 @@ class SharedSiteTests(_Case):
         self.assertEqual(self.photo_pages(), 0)
 
 
+class NothingComesOutTests(_Case):
+    """A photo that was nowhere on the shared site is nowhere on it once a
+    record or a person is set aside. The notes hold the photo and name Nora;
+    the record of the marriage lists it too, and names only Edwin."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.edit(NORA_FILE, f'profile_photo: {Path(PHOTO).name}\n', '')
+        self.a.write(MARRIAGE, self.a.read(MARRIAGE).replace(NORA, EDWIN))
+
+    def nowhere(self, *argv: str) -> None:
+        for step in ('before', 'after'):
+            if step == 'after':
+                self.set_aside(*argv)
+            self.a.reindex()
+            self.scan()
+            self.build()
+            self.assertEqual((step, self.where(PHOTO), self.photo_pages()), (step, set(), 0))
+
+    def test_a_typed_page_that_named_somebody_living(self) -> None:
+        self.edit(NORA_FILE, 'living: false', 'living: true')
+        self.nowhere()
+
+    # The notes are private, and nothing in the file says it is their photo.
+
+    def test_a_photo_with_the_code_of_the_record_that_stays(self) -> None:
+        self.words[Path(PHOTO).name] = [f'SOURCE: {MARRIAGE_SRC}', EDWIN]
+        self.edit(NOTES, '\n---\n', '\nrestricted: true\n---\n')
+        self.nowhere()
+
+    def test_a_photo_with_no_code(self) -> None:
+        self.words[Path(PHOTO).name] = [EDWIN]
+        self.edit(NOTES, '\n---\n', '\nrestricted: true\n---\n')
+        self.nowhere()
+
+    def test_with_no_photo_catalog(self) -> None:
+        self.scan = lambda: None
+        self.edit(NOTES, '\n---\n', '\nrestricted: true\n---\n')
+        self.nowhere()
+
+    def with_her(self, old: str, new: str) -> None:
+        """She goes too, with the notes, which name nobody else."""
+        self.a.write(NOTES, alone_fixture.plan_fixture._source(
+            NOTES_SRC, 'Pryor family notes', [NORA], ['[]\n'], files=[(PHOTO, 'original')]))
+        self.edit(NORA_FILE, old, new)
+        self.nowhere(NORA, '--despite-tie')
+
+    def test_somebody_living_set_aside_with_it(self) -> None:
+        self.with_her('living: false', 'living: true')
+
+    def test_somebody_who_may_be_living_set_aside_with_it(self) -> None:
+        self.with_her('living: false', 'living: unknown')
+
+    def test_somebody_restricted_set_aside_with_it(self) -> None:
+        self.with_her('\n---\n', '\nrestricted: true\n---\n')
+
+    def test_somebody_who_asked_to_be_left_out_set_aside_with_it(self) -> None:
+        self.with_her('\n---\n', '\nrestricted: by-request\n---\n')
+
+
 class WhichRecordsTests(_Case):
     """Which records in `set-aside/` leave a photo to its other records."""
 
@@ -253,19 +316,23 @@ class WhichRecordsTests(_Case):
         (self.a.root / self.gone).unlink()
         self.assertTrue(self.kept_off())
 
-    def test_a_photograph_of_someone_living_opens_nothing(self) -> None:
-        # The record that went kept the photo home for her sake, as a
-        # photograph does. A typed page that names her among others did not.
-        photograph = self.kept.replace('source_type: other', 'source_type: photo')
+    def test_one_naming_someone_living_opens_nothing(self) -> None:
+        # The photo catalog gives a photo everyone in its record's `people:`,
+        # so a typed page kept the photo home for her sake as a photograph did.
         self.edit(NORA_FILE, 'living: false', 'living: true')
         self.stays_without_her()
-        self.assertFalse(self.kept_off())
-        self.a.write(self.gone, photograph)
         self.assertTrue(self.kept_off())
-        self.a.write(self.gone, re.sub(r'^people:\n(?:  - .*\n)+', '', photograph, flags=re.M))
+        self.a.write(self.gone, re.sub(r'^people:\n(?:  - .*\n)+', '', self.kept, flags=re.M))
         self.assertTrue(self.kept_off())        # a claim in it names her
-        self.a.write(self.gone, photograph.replace(NORA, EDWIN))
+        self.a.write(self.gone, self.kept.replace(NORA, EDWIN))
         self.assertFalse(self.kept_off())
+
+    def test_one_naming_somebody_with_no_record_here_opens_nothing(self) -> None:
+        # Set aside since, or never written: nothing says whether he is living.
+        for name in ('p-0000000001', 'Frank Pryor'):
+            with self.subTest(name):
+                self.a.write(self.gone, self.kept.replace(WALTER, name))
+                self.assertTrue(self.kept_off())
 
     def test_someone_who_asked_to_be_left_out_opens_nothing(self) -> None:
         self.edit(NORA_FILE, '\n---\n', '\nrestricted: by-request\n---\n')
@@ -280,10 +347,11 @@ class QuickBuildTests(_ArchiveCase):
 
     photos = True
     PORTRAIT_SRC, CARD_SRC = 's-a4pr5tpsmt', 's-7b3k9m2q4t'
+    CARD = f'sources/photos/thomas-hartley-cabinet-card_{CARD_SRC}.md'
     PICTURE = 'photos/thomas-hartley-portrait.jpg'
 
     def prepare_archive(self) -> None:
-        self.write(f'sources/photos/thomas-hartley-cabinet-card_{self.CARD_SRC}.md', (
+        self.write(self.CARD, (
             f'---\nid: {self.CARD_SRC}\ntitle: Cabinet card of Thomas Edward Hartley\n'
             'source_type: photo\npeople:\n  - "[[p-de957bcda1|Thomas Edward Hartley]]"\n'
             f'files:\n  - file: {self.PICTURE}\n---\n\n## Notes\nFrom the album Frances kept.\n'))
@@ -295,8 +363,8 @@ class QuickBuildTests(_ArchiveCase):
         self.assertEqual(code, EXIT_CLEAN, err.getvalue())
         return out.getvalue()
 
-    def set_aside(self) -> None:
-        out = self.cli(self.PORTRAIT_SRC, '--alone', '--reason', 'Two records of one picture')
+    def set_aside(self, sid: str = PORTRAIT_SRC) -> None:
+        out = self.cli(sid, '--alone', '--reason', 'Two records of one picture')
         self.folder = re.search(r'--undo (\S+)', out).group(1)
 
     def quick(self) -> dict:
@@ -330,3 +398,19 @@ class QuickBuildTests(_ArchiveCase):
             '\n---\n', '\nrestricted: true\n---\n', 1), encoding='utf-8', newline='\n')
         self.quick()
         self.assertEqual(self.shown(), set())
+
+    def test_a_private_record_that_lists_it_goes(self) -> None:
+        # The portrait carries the code of the record that stays. It stays
+        # off the site until the mark is off the record that went.
+        self.edit(self.CARD, '\n---\n', '\nrestricted: true\n---\n')
+        _quiet(index_mod.build_index, self.root, {})
+        write_photo_catalog(self.root)
+        self.assertEqual(_quiet(site.run_site, self.root, self.out)['status'], 'ok')
+        self.assertEqual(self.shown(), set())
+        self.set_aside(self.CARD_SRC)
+        write_photo_catalog(self.root)
+        self.quick()
+        self.assertEqual(self.shown(), set())
+        self.edit(f'set-aside/{self.folder}/{self.CARD}', '\nrestricted: true\n', '\n')
+        self.quick()
+        self.assertEqual(self.shown(), {self.PORTRAIT_SRC, 'people'})
