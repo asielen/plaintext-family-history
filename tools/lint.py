@@ -9838,13 +9838,21 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
             problem = (f'gives no part to {names}' if unroled else
                        f'names no one as the {VITAL_SUBJECT_ROLES[ctype]}')
             accepted = status == 'accepted'
+            if accepted:
+                until = ''
+            elif (ctype in ('marriage', 'divorce') and len(roles_by_person(pairs)) == 2
+                    and all(r in ((), ('spouse',)) for r in roles_by_person(pairs).values())):
+                until = ('. Accepting it with `fha claim` records the two as the couple, unless '
+                         'the archive already has them as parent and child, or brother and '
+                         'sister')
+            else:
+                until = ', and `fha claim` will not accept it until it says'
             findings.append(Finding(
                 'E' if accepted else 'W', 'E021' if accepted else 'W147', src_path,
                 f'Claim {cid} (type: {ctype}) names {len(roles_by_person(pairs))} people '
                 f'but {problem}, so it does not say {_EVENT_SUBJECT_WORDS[ctype]} - '
-                f'this is how a record ends up on the wrong person'
-                + ('' if accepted else ', and `fha claim` will not accept it until it says')
-                + '. Give everyone on it a part: `roles:` then one indented line per part, '
+                f'this is how a record ends up on the wrong person{until}'
+                '. Give everyone on it a part: `roles:` then one indented line per part, '
                 f'e.g. {_EVENT_ROLE_EXAMPLE[ctype]}. '
                 f'`fha claim {cid} --role {VITAL_SUBJECT_ROLES[ctype]}:p-…`, with a --role for '
                 'each other part, writes it.'))

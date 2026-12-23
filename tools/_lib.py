@@ -499,6 +499,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 write one entry, folded into one for the same tie
 #    relationship_entry_support: how far one claim bears out an entry as written
 #    accepted_claims_naming: the accepted claims naming two people, as the files read now
+#    RecordedKin / recorded_kin_between: are two people already parent and child, or
+#                                 brother and sister (asked before a marriage makes
+#                                 them a couple)
 #    remove_claims_from_relationships: take claims out of every entry's `claims:`
 #    plan_relationship_entries / plan_relationship_removals /
 #      plan_relationship_corrections: the per-record edits for a claim accepted, taken
@@ -18916,6 +18919,101 @@ def accepted_claims_naming(
             named = parse_filename(path) or {}
             out.append((normalize_id(str(named.get('id_str') or '')), claim))
     return out
+
+
+class RecordedKin(NamedTuple):
+    """What the archive already says two people are to each other.
+
+    `child` is the one of the two whose parent the other is, None for brothers
+    and sisters. `parents` is that parent, or the parents a brother and sister
+    share, empty when a claim names the two under `sibling:`. `claims` are the
+    ids of the claims that say so."""
+    child: str | None
+    parents: tuple[str, ...]
+    claims: tuple[str, ...]
+
+
+KIN_INDEX_TABLES = ('claims', 'claim_persons', 'relationships')
+
+
+def recorded_kin_between(
+    archive_root: str | Path, a: str, b: str, also: Iterable[dict] = (), *,
+    index: tuple[sqlite3.Connection | None, bool] | None = None,
+) -> tuple[bool, RecordedKin | None]:
+    """Does the archive already make two people parent and child, or brother
+    and sister? `(known, what it says)`.
+
+    WHY: two people on a marriage record are normally the couple, but a record
+    naming the bride and her father, with the groom not in the archive yet,
+    names two as well, and taking those for the couple marries her to him.
+    `fha claim` asks here before it writes two people as spouses.
+
+    The index answers, so a large archive costs one query. `known` is False
+    when there is none or it is older than the files: then None means "could
+    not be checked", never "no". `also` are claims already in hand (the rest
+    of the same record, or of the same command), read as they stand whether or
+    not they are accepted yet; one that was disputed, rejected or superseded
+    says nothing. A parent of any nature counts. Brothers and sisters are
+    those born to, or adopted by, the same parent: a stepbrother and
+    stepsister marry like anybody else. A caller asking about many couples
+    opens the index once (`open_index_quietly`, `KIN_INDEX_TABLES`), passes
+    it as `index` and closes it."""
+    links: dict[str, dict[str, list[tuple[Any, str]]]] = {a: {}, b: {}}
+    siblings: list[str] = []
+
+    def raised(nature: Any) -> bool:
+        return is_genetic_parent_subtype(nature) or relationship_nature_word(nature) == 'adoptive'
+
+    def answer() -> RecordedKin | None:
+        for child, other in ((a, b), (b, a)):
+            if other in links[child]:
+                return RecordedKin(child, (other,),
+                                   tuple(sorted({cid for _n, cid in links[child][other]})))
+        shared = sorted(p for p in links[a] if p in links[b]
+                        and all(any(raised(n) for n, _cid in links[x][p]) for x in (a, b)))
+        if shared:
+            return RecordedKin(None, tuple(shared), tuple(sorted(
+                {cid for p in shared for x in (a, b) for _n, cid in links[x][p]})))
+        return RecordedKin(None, (), tuple(sorted(set(siblings)))) if siblings else None
+
+    for claim in also:
+        if (not isinstance(claim, dict) or claim.get('negated') in (True, 'true')
+                or str(claim.get('status') or '').strip().lower() not in ('accepted', 'suggested')):
+            continue
+        cid = normalize_id(str(claim.get('id') or ''))
+        for person, entry_type, other, nature in claim_owed_relationship_entries(
+                {**claim, 'status': 'accepted'}):
+            if entry_type == 'parent' and person in links:
+                links[person].setdefault(other, []).append((nature, cid))
+        if (str(claim.get('type') or '') == 'relationship' and raised(claim.get('subtype'))
+                and {a, b} <= claim_pids_in_role(claim, 'sibling')):
+            siblings.append(cid)
+    found = answer()
+    if found is not None:
+        return True, found
+    conn, current = index or open_index_quietly(archive_root, KIN_INDEX_TABLES)
+    if conn is None:
+        return False, None
+    try:
+        with contextlib.nullcontext() if index else contextlib.closing(conn):
+            for child, parent, cid, nature in conn.execute(
+                    "SELECT r.person_id, r.other_id, r.claim_id, c.subtype FROM relationships r "
+                    "LEFT JOIN claims c ON c.id = r.claim_id "
+                    "WHERE r.rel = 'parent' AND r.person_id IN (?, ?)", (a, b)):
+                links[child].setdefault(parent, []).append((nature, cid))
+            for cid, nature, of_a, of_b in conn.execute(
+                    "SELECT c.id, c.subtype, x.role, y.role FROM claims c "
+                    "JOIN claim_persons x ON x.claim_id = c.id AND x.person_id = ? "
+                    "JOIN claim_persons y ON y.claim_id = c.id AND y.person_id = ? "
+                    "WHERE c.type = 'relationship' AND c.status = 'accepted' "
+                    "AND COALESCE(c.negated, 0) = 0", (a, b)):
+                if raised(nature) and all(
+                        'sibling' in roles_by_person(claim_role_pairs([(a, held)]))[a]
+                        for held in (of_a, of_b)):
+                    siblings.append(cid)
+    except sqlite3.Error:
+        return False, None
+    return current, answer()
 
 
 def format_relationship_entry(
@@ -39296,6 +39394,13 @@ def _powershell_quote(word: str) -> str:
     inner = re.sub(r'(\\+)\Z', lambda m: m.group(1) * 2, inner)
     inner = '"' + inner + '"'
     return "'" + ''.join(ch * 2 if ch in _PS_SINGLE_QUOTES else ch for ch in inner) + "'"
+
+
+def shell_flag(flag: str, value: str) -> str:
+    """`--flag "value"` for a printed command. A value that starts with a dash
+    (a title typed `-faded-`) is joined as `--flag=-faded-`: on its own the
+    command would read it as another flag and stop."""
+    return f'{flag}{"=" if value.startswith("-") else " "}{shell_quote(value)}'
 
 
 def fha_launcher() -> str:

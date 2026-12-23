@@ -12,14 +12,18 @@ Covers:
   * births and relationships minted and accepted with `--role`, against the
     hand-written map;
   * the two people on a marriage are spouses without being asked;
+  * unless the archive already says they are parent and child, or brother and
+    sister: then he is asked, with the likely command;
   * `--role` on an existing claim: added, replaced, comments kept, CRLF kept,
     nobody's part dropped unseen;
+  * the summary names people, so two swapped parts are seen;
   * the words: SPEC's list, kin synonyms, a near miss refused, a descriptive
     word kept with a note;
   * a refusal prints the whole command, and that command works when run.
 """
 
 import io
+import os
 import re
 import shlex
 import sqlite3
@@ -166,7 +170,8 @@ class CoupleTests(_Archive):
                 code, said = self.mint(ctype, '--persons', f'{MARGARET},{THOMAS}')
                 self.assertEqual(code, EXIT_CLEAN, said)
                 self.assertEqual(self.roles(), {'spouse': [MARGARET, THOMAS]})
-                self.assertIn('both are recorded as spouses', said)
+                self.assertIn('Margaret Cole (p-bbbbbbbbbb) and Thomas Hartley (p-cccccccccc) are '
+                              'both recorded as spouses', said)
 
     def test_accepting_a_marriage_of_two_asks_nothing(self) -> None:
         self.holding(_claim(ctype='marriage', people=(MARGARET, THOMAS)))
@@ -180,6 +185,14 @@ class CoupleTests(_Archive):
         code, said = self.run_cli(CID, '--status', 'accepted')
         self.assertEqual(code, EXIT_CLEAN, said)
         self.assertEqual(self.roles(), {'spouse': [MARGARET, THOMAS]})
+
+    def test_the_word_he_wrote_for_one_of_them_stays(self) -> None:
+        self.holding(_claim(f'  roles:\n    husband: {THOMAS}\n', ctype='marriage',
+                            people=(MARGARET, THOMAS)))
+        code, said = self.run_cli(CID, '--status', 'accepted')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.roles(), {'husband': [THOMAS], 'spouse': [MARGARET]})
+        self.assertIn((MARGARET, 'spouse', THOMAS), self.ties(self.root))
 
     def test_a_marriage_that_says_otherwise_is_left_as_said(self) -> None:
         roles = f'  roles:\n    spouse: {MARGARET}\n    parent: {THOMAS}\n'
@@ -198,6 +211,162 @@ class CoupleTests(_Archive):
         code, _said = self.run_cli(CID, '--notes', 'Seen on microfilm.')
         self.assertEqual(code, EXIT_CLEAN)
         self.assertIsNone(self.roles())
+
+
+class AlreadyKinTests(_Archive):
+    """A marriage record naming the bride and her father, the groom not in the
+    archive yet: the two are never made a couple without being asked."""
+
+    PARENT_CID = 'c-2222222222'
+
+    def _known(self, roles: str, people: tuple[str, ...], *, ctype: str = 'birth',
+               subtype: str = '', then: str = '') -> None:
+        """An archive that has accepted what `roles` says on another record,
+        with a current index."""
+        self.holding(then)
+        first = _claim(subtype + roles, ctype=ctype, people=people, status='accepted')
+        self._other_record(first)
+        index.build_index(self.root, {})
+
+    def _other_record(self, claims: str) -> None:
+        other = self.source.with_name('family-bible_s-hhhhhhhhhh.md')
+        other.write_text(self.source.read_text(encoding='utf-8').split('```yaml')[0].replace(
+            SOURCE, 's-hhhhhhhhhh') + '```yaml\n' + claims.replace(CID, self.PARENT_CID) + '```\n',
+            encoding='utf-8', newline='\n')
+
+    def _marry(self, a: str, b: str, *more: str) -> tuple[int, str]:
+        return self.mint('marriage', '--persons', f'{a},{b}', *more)
+
+    def _paste(self, said: str) -> tuple[int, str]:
+        line = next(ln for ln in said.splitlines() if re.match(r'^\s+\S*fha claim ', ln))
+        return self.run_cli(*shlex.split(re.sub(r'^\s*\S*fha claim ', '', line)))
+
+    def _marriage(self) -> dict | None:
+        found = [c for c in read_record(self.source)['claims'] if c['type'] == 'marriage']
+        return found[0] if found else None
+
+    PARENTAGE = f'  roles:\n    child: {ADA}\n    parent: {THOMAS}\n'
+
+    def test_a_bride_and_her_father_are_asked_about(self) -> None:
+        for subtype in ('', '  subtype: adoptive\n', '  subtype: step\n'):
+            for pair in ((ADA, THOMAS), (THOMAS, ADA)):
+                with self.subTest(subtype=subtype, pair=pair):
+                    self._known(self.PARENTAGE, (ADA, THOMAS), ctype='relationship', subtype=subtype)
+                    code, said = self._marry(*pair)
+                    self.assertEqual(code, EXIT_FAILURE, said)
+                    self.assertIsNone(self._marriage())
+                    self.assertIn('Thomas Hartley (p-cccccccccc) is recorded as a parent of '
+                                  'Ada Hartley (p-aaaaaaaaaa)', said)
+                    self.assertIn(self.PARENT_CID, said)
+                    code, said = self._paste(said)
+                    self.assertEqual(code, EXIT_CLEAN, said)
+                    self.assertEqual(self._marriage()['roles'],
+                                     {'spouse': [ADA], 'parent': [THOMAS]})
+                    self.assertNotIn((ADA, 'spouse', THOMAS), self.ties(self.root))
+
+    def test_a_brother_and_sister_are_asked_about(self) -> None:
+        self._known(f'  roles:\n    child: [{ADA}, {JOHN}]\n    parent: {THOMAS}\n',
+                    (ADA, JOHN, THOMAS), ctype='relationship')
+        code, said = self._marry(ADA, JOHN)
+        self.assertEqual(code, EXIT_FAILURE, said)
+        self.assertIn('are both recorded as children of Thomas Hartley (p-cccccccccc)', said)
+        code, said = self._paste(said)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self._marriage()['roles'], {'spouse': [ADA], 'witness': [JOHN]})
+
+    def test_a_claim_that_calls_them_sisters_counts(self) -> None:
+        self._known(f'  roles:\n    sibling: [{ADA}, {MARGARET}]\n', (ADA, MARGARET),
+                    ctype='relationship')
+        code, said = self._marry(ADA, MARGARET)
+        self.assertEqual(code, EXIT_FAILURE, said)
+        self.assertIn(f'{self.PARENT_CID} records', said)
+
+    def test_accepting_one_already_written_asks_too(self) -> None:
+        self._known(self.PARENTAGE, (ADA, THOMAS), ctype='relationship',
+                    then=_claim(ctype='marriage', people=(ADA, THOMAS)))
+        before = self.source.read_bytes()
+        for argv in ((CID, '--status', 'accepted'), (CID, self.PARENT_CID, '--status', 'accepted',
+                                                     '--reviewed', '2026-01-01')):
+            with self.subTest(argv=argv):
+                code, said = self.run_cli(*argv)
+                self.assertEqual(code, EXIT_FAILURE, said)
+                self.assertIn('is recorded as a parent of', said)
+                self.assertEqual(self.source.read_bytes(), before)
+        code, said = self._paste(said)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self._marriage()['status'], 'accepted')
+
+    def test_the_same_record_calling_him_her_father_is_enough(self) -> None:
+        # Neither claim is accepted yet, and there is no index to ask.
+        parentage = _claim(self.PARENTAGE, ctype='relationship', people=(ADA, THOMAS)).replace(
+            CID, self.PARENT_CID)
+        marriage = _claim(ctype='marriage', people=(ADA, THOMAS))
+        for claims, argv in ((parentage + marriage, (CID,)), (marriage + parentage, (CID,)),
+                             (marriage + parentage, (CID, self.PARENT_CID))):
+            with self.subTest(argv=argv):
+                self.holding(claims)
+                before = self.source.read_bytes()
+                code, said = self.run_cli(*argv, '--status', 'accepted')
+                self.assertEqual(code, EXIT_FAILURE, said)
+                self.assertIn('is recorded as a parent of', said)
+                self.assertEqual(self.source.read_bytes(), before)
+        # A claim he has since rejected says nothing.
+        self.holding(marriage + parentage.replace('status: suggested', 'status: rejected'))
+        code, said = self.run_cli(CID, '--status', 'accepted')
+        self.assertEqual(code, EXIT_CLEAN, said)
+
+    def test_two_records_accepted_in_one_command(self) -> None:
+        self.holding(_claim(ctype='marriage', people=(ADA, THOMAS)))
+        self._other_record(_claim(self.PARENTAGE, ctype='relationship', people=(ADA, THOMAS)))
+        code, said = self.run_cli(CID, self.PARENT_CID, '--status', 'accepted')
+        self.assertEqual(code, EXIT_FAILURE, said)
+        self.assertIn('is recorded as a parent of', said)
+
+    def test_the_one_already_called_a_spouse_is_the_one_who_married(self) -> None:
+        # Thomas marries again and his daughter signs as a witness.
+        half = _claim(f'  roles:\n    husband: {THOMAS}\n', ctype='marriage', people=(ADA, THOMAS))
+        self._known(self.PARENTAGE, (ADA, THOMAS), ctype='relationship', then=half)
+        code, said = self.run_cli(CID, '--status', 'accepted')
+        self.assertEqual(code, EXIT_FAILURE, said)
+        code, said = self._paste(said)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self._marriage()['roles'], {'husband': [THOMAS], 'witness': [ADA]})
+
+    def test_saying_they_married_is_enough(self) -> None:
+        self._known(self.PARENTAGE, (ADA, THOMAS), ctype='relationship')
+        code, said = self.mint('marriage', '--role', f'spouse:{ADA},{THOMAS}')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self._marriage()['roles'], {'spouse': [ADA, THOMAS]})
+
+    def test_a_marriage_that_never_happened_asks_nothing(self) -> None:
+        self._known(self.PARENTAGE, (ADA, THOMAS), ctype='relationship')
+        code, said = self._marry(ADA, THOMAS, '--negated')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertNotIn('recorded as spouses', said)
+        self.assertIn('there was NO MARRIAGE', said)
+
+    def test_step_brother_and_sister_are_a_couple_like_any_other(self) -> None:
+        self._known(f'  roles:\n    child: [{ADA}, {JOHN}]\n    parent: {THOMAS}\n',
+                    (ADA, JOHN, THOMAS), ctype='relationship', subtype='  subtype: step\n')
+        code, said = self._marry(ADA, JOHN)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertNotIn('could not be checked', said)
+
+    def test_with_no_index_or_an_old_one_he_is_told_it_was_not_checked(self) -> None:
+        for how in ('none', 'old'):
+            with self.subTest(how=how):
+                self._known(self.PARENTAGE, (ADA, THOMAS), ctype='relationship')
+                db = self.root / '.cache' / 'index.sqlite'
+                if how == 'none':
+                    db.unlink()
+                else:
+                    os.utime(db, (1, 1))
+                pair = (ADA, THOMAS) if how == 'none' else (MARGARET, THOMAS)
+                code, said = self._marry(*pair)
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.assertIn(f'{_NAMES[pair[0]]} ({pair[0]}) and Thomas Hartley ({THOMAS}) are '
+                              'both recorded as spouses', said)
+                self.assertIn('could not be checked', said)
 
 
 class EditingTests(_Archive):
@@ -251,11 +420,89 @@ class EditingTests(_Archive):
         code, said = self.run_cli(CID, '--role', f'informant:{THOMAS}')
         self.assertEqual(code, EXIT_FAILURE)
         self.assertEqual(self.source.read_bytes(), before)
-        self.assertIn(f'--role informant:{THOMAS} --role child:{ADA} --role parent:{MARGARET}', said)
+        self.assertIn(f'--role child:{ADA} --role parent:{MARGARET},{THOMAS} '
+                      f'--role informant:{THOMAS}', said)
         # Saying they are not on the record at all is his to decide.
         code, said = self.run_cli(CID, '--persons', f'{THOMAS}', '--role', f'child:{THOMAS}')
         self.assertEqual(code, EXIT_CLEAN, said)
         self.assertEqual(self.roles(), {'child': [THOMAS]})
+
+    def _parts_offered(self, *roles: str) -> dict[str, list[str]]:
+        """Type `--role` for each of `roles`, be refused, and run the command
+        the refusal prints; the parts then on the claim."""
+        code, said = self.run_cli(CID, *(w for r in roles for w in ('--role', r)))
+        self.assertEqual(code, EXIT_FAILURE, said)
+        line = next(ln for ln in said.splitlines() if re.match(r'^\s+\S*fha claim ', ln))
+        code, said = self.run_cli(*shlex.split(re.sub(r'^\s*\S*fha claim ', '', line)))
+        self.assertEqual(code, EXIT_CLEAN, said)
+        return self.roles()
+
+    def test_the_command_that_keeps_them_keeps_every_part(self) -> None:
+        birth = _claim(f'  roles:\n    child: {ADA}\n    parent: [{MARGARET}, {THOMAS}]\n')
+        self.holding(birth)
+        self.assertEqual(self._parts_offered(f'informant:{MARGARET}'), {
+            'child': [ADA], 'parent': [MARGARET, THOMAS], 'informant': [MARGARET]})
+        # A new part the old one cannot stand beside takes its place.
+        self.holding(birth)
+        self.assertEqual(self._parts_offered(f'child:{MARGARET}'),
+                         {'child': [ADA, MARGARET], 'parent': [THOMAS]})
+        # The same part under another word is one part.
+        self.holding(_claim(f'  roles:\n    child: {ADA}\n    mother: {MARGARET}\n',
+                            people=(ADA, MARGARET)))
+        self.assertEqual(self._parts_offered(f'parent:{MARGARET}'),
+                         {'child': [ADA], 'parent': [MARGARET]})
+
+    def test_a_father_first_read_as_the_groom_stops_being_one(self) -> None:
+        couple = _claim(f'  roles:\n    spouse: [{ADA}, {THOMAS}]\n', ctype='marriage',
+                        people=(ADA, THOMAS))
+        for part in ('parent', 'witness'):
+            with self.subTest(part=part):
+                self.holding(couple)
+                self.assertEqual(self._parts_offered(f'{part}:{THOMAS}'),
+                                 {'spouse': [ADA], part: [THOMAS]})
+        self.holding(couple)    # the groom may well have given the information
+        self.assertEqual(self._parts_offered(f'informant:{THOMAS}'),
+                         {'spouse': [ADA, THOMAS], 'informant': [THOMAS]})
+
+    def test_a_part_taken_away_from_someone_who_stays_is_said(self) -> None:
+        self.holding(_claim(f'  roles:\n    child: {ADA}\n    parent: [{MARGARET}, {THOMAS}]\n'))
+        for dry in (('--dry-run',), ()):
+            code, said = self.run_cli(CID, '--role', f'child:{ADA}', '--role', f'parent:{THOMAS}',
+                                      '--role', f'informant:{MARGARET}', *dry)
+            self.assertEqual(code, EXIT_CLEAN, said)
+            self.assertIn(f'Margaret Cole ({MARGARET}) was parent, now informant', said)
+            self.assertNotIn(f'Thomas Hartley ({THOMAS}) was', said)
+
+    def test_a_name_with_a_part_is_never_dropped(self) -> None:
+        roles = f'  roles:\n    child: {ADA}\n    parent: ["[[Grandpa Smith]]"]\n'
+        self.holding(_claim(roles, people=(ADA,)))
+        before = self.source.read_bytes()
+        code, said = self.run_cli(CID, '--role', f'child:{ADA}', '--role', f'parent:{MARGARET}')
+        self.assertEqual(code, EXIT_FAILURE, said)
+        self.assertIn('Grandpa Smith', said)
+        self.assertIn('--persons', said)
+        self.assertEqual(self.source.read_bytes(), before)
+        code, said = self.run_cli(CID, '--persons', f'{ADA},{MARGARET}', '--role', f'child:{ADA}',
+                                  '--role', f'parent:{MARGARET}')
+        self.assertEqual(code, EXIT_CLEAN, said)
+
+    def test_comments_between_the_people_stay(self) -> None:
+        text = _claim().replace(f'    - "[[{MARGARET}|', f'    # the next two signed\n    - "[[{MARGARET}|')
+        self.holding(text)
+        code, said = self.run_cli(CID, '--role', f'child:{ADA}', '--role',
+                                  f'parent:{MARGARET},{THOMAS}', '--role', f'informant:{JOHN}')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        after = self.source.read_text(encoding='utf-8')
+        self.assertIn(f'    # the next two signed\n    - "[[{MARGARET}|Margaret Cole]]"\n', after)
+        self.assertIn(f'- "[[{JOHN}|John Hartley]]"', after)
+
+    def test_a_comment_beside_someone_taken_off_is_shown(self) -> None:
+        text = _claim().replace('|Margaret Cole]]"\n', '|Margaret Cole]]"  # her X mark\n')
+        self.holding(text)
+        code, said = self.run_cli(CID, '--persons', f'{ADA},{THOMAS}')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertIn('# her X mark', said)
+        self.assertIn(f'taken off: Margaret Cole ({MARGARET})', said)
 
     def test_a_dry_run_writes_nothing(self) -> None:
         self.holding(_claim())
@@ -301,7 +548,12 @@ class WordsTests(_Archive):
         code, said = self.mint('birth', '--role', f'child:{ADA}', '--role', f'godparent:{JOHN}')
         self.assertEqual(code, EXIT_CLEAN, said)
         self.assertEqual(self.roles(), {'child': [ADA], 'godparent': [JOHN]})
-        self.assertIn('not one of the parts that make a family tie', said)
+        note = next(ln for ln in said.splitlines()
+                    if 'not one of the parts that make a family tie' in ln)
+        for word in ('child', 'parent', 'spouse'):
+            self.assertIn(word, note)
+        for word in ('informant', 'witness', 'friend', 'deceased', 'employer'):
+            self.assertNotIn(word, note)
 
     def test_what_cannot_be_read_is_refused(self) -> None:
         for bad in (ADA, 'child', 'child:', f':{ADA}', 'child:Ada', f'yes:{ADA}', 'child:p-zzzzzzzzzz'):
@@ -314,6 +566,47 @@ class WordsTests(_Archive):
         code, said = self.mint('birth', '--role', f'child:{ADA}', '--role', f'mother:{ADA}')
         self.assertEqual(code, EXIT_FAILURE)
         self.assertIn('their own parent', said)
+
+
+class NamesInTheSummaryTests(_Archive):
+    """Two swapped parts read alike as ids, so the summary names people."""
+
+    def test_a_new_claim_says_who_is_who_and_whose_birth_it_is(self) -> None:
+        for dry, says in ((('--dry-run',), 'would record'), ((), 'records')):
+            with self.subTest(dry=dry):
+                code, said = self.mint('birth', '--role', f'child:{ADA}', '--role',
+                                       f'parent:{MARGARET},{THOMAS}', *dry)
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.assertIn(f'roles -> child: Ada Hartley ({ADA}), parent: Margaret Cole '
+                              f'({MARGARET}) and Thomas Hartley ({THOMAS})', said)
+                self.assertIn(f'{says} the BIRTH of Ada Hartley ({ADA})', said)
+
+    def test_a_suggested_claim_that_does_not_say_whose_it_is_says_so(self) -> None:
+        code, said = self.mint('birth', '--persons', f'{ADA},{MARGARET},{THOMAS}',
+                               '--status', 'suggested')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertIn('does not say whose birth it is', said)
+        self.assertIn(f'persons -> [Ada Hartley ({ADA}), Margaret Cole ({MARGARET}), '
+                      f'Thomas Hartley ({THOMAS})]', said)
+
+    def test_a_suggested_death_says_whose_it_is(self) -> None:
+        code, said = self.mint('death', '--role', f'deceased:{THOMAS}', '--role',
+                               f'informant:{JOHN}', '--status', 'suggested')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertIn(f'records the DEATH of Thomas Hartley ({THOMAS})', said)
+
+    def test_a_correction_names_who_is_on_it_and_who_came_off(self) -> None:
+        self.holding(_claim())
+        for path in (self.root / 'people').rglob('*.md'):       # whether or not they keep a list
+            path.write_text(path.read_text(encoding='utf-8').replace('relationships: []\n', ''),
+                            encoding='utf-8')
+        code, said = self.run_cli(CID, '--persons', f'{JOHN},{MARGARET}', '--role',
+                                  f'child:{JOHN}', '--role', f'mother:{MARGARET}')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertIn(f'persons -> [John Hartley ({JOHN}), Margaret Cole ({MARGARET})]', said)
+        self.assertIn(f'roles -> child: John Hartley ({JOHN}), mother: Margaret Cole ({MARGARET})',
+                      said)
+        self.assertIn(f'taken off: Ada Hartley ({ADA}), Thomas Hartley ({THOMAS})', said)
 
 
 class RefusalPrintsTheCommandTests(_Archive):
@@ -333,12 +626,42 @@ class RefusalPrintsTheCommandTests(_Archive):
         self.assertEqual(code, EXIT_FAILURE)
         self.assertIn('If the child is Ada Hartley, the parent is Margaret Cole and Thomas Hartley',
                       said)
+        self.assertNotIn('--confidence', said.splitlines()[-1])     # he did not type one
         code, said = self._paste(said)
         self.assertEqual(code, EXIT_CLEAN, said)
         written = self.only_claim()
         self.assertEqual(written['value'], 'Ada, born to Thomas and Margaret')
         self.assertEqual(str(written['date']), '1888-03-02')
         self.assertEqual(self.roles(), {'child': [ADA], 'parent': [MARGARET, THOMAS]})
+
+    def test_a_value_that_starts_with_a_dash_can_be_pasted(self) -> None:
+        code, said = self.run_cli('new', '--source', SOURCE, '--type', 'birth', '--value', 'a birth',
+                                  '--notes=-faded-', '--persons', f'{ADA},{MARGARET}')
+        self.assertEqual(code, EXIT_FAILURE)
+        code, said = self._paste(said)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.only_claim()['notes'], '-faded-')
+
+    def test_everything_he_typed_comes_back(self) -> None:
+        self.holding(_claim(tail='  anchor: line 4\n'))
+        code, said = self.run_cli(CID, '--status', 'accepted', '--reviewed', '2001-02-03',
+                                  '--reviewed-by', 'Ada Hartley', '--clear', 'anchor')
+        self.assertEqual(code, EXIT_FAILURE)
+        code, said = self._paste(said)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        written = self.only_claim()
+        self.assertEqual(str(written['reviewed']), '2001-02-03')
+        self.assertEqual(written['reviewed_by'], 'Ada Hartley')
+        self.assertNotIn('anchor', written)
+
+    def test_a_preview_offers_a_preview(self) -> None:
+        self.holding(_claim())
+        before = self.source.read_bytes()
+        code, said = self.run_cli(CID, '--status', 'accepted', '--dry-run')
+        self.assertEqual(code, EXIT_FAILURE)
+        code, said = self._paste(said)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.source.read_bytes(), before)
 
     def test_accepting_an_existing_birth(self) -> None:
         self.holding(_claim(f'  roles:\n    informant: {MARGARET}\n'))
