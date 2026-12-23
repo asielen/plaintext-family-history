@@ -10,9 +10,9 @@ its notes, people, links and AI passes; it lists the retiree's id in
 
 Covered here: the documents-root happy path, where each moved file lands
 (the kept source's folder, its own name, its role: #819), the photos-root
-keyword-only path, each refusal (with nothing written, and the same refusal under
---dry-run), --dry-run writing nothing, and a failure part-way through rolling
-everything back.
+keyword-only path, a file both records list, each refusal (with nothing written,
+and the same refusal under --dry-run), --dry-run writing nothing, and a failure
+part-way through rolling everything back.
 
 exiftool is never called: a fake keyword store, keyed by each file's bytes so
 it follows a rename, stands in for `source._merge_read_keywords` and
@@ -372,6 +372,92 @@ class PhotosMergeTests(MergeTestCase):
         self.assertEqual(self._snapshot(), before)
 
 
+class FileOnBothRecordsTests(MergeTestCase):
+    """Two records of one photo, or of one document, each list the same file.
+    The file stays as the kept record has it, and only the code inside it
+    changes. Before, the merge refused and asked him to take it off one of
+    the records by hand first."""
+
+    PHOTO = 'photos/1880/portrait.jpg'
+    MINE = {'file': PHOTO, 'role': 'front', 'is_primary': 'true'}
+
+    def _one_photo(self, *, on_retiree: str = '', keywords=(f'SOURCE: {RETIRE}', THOMAS)) -> tuple[Path, Path, Path]:
+        photo = self._put(self.photos / '1880' / 'portrait.jpg', b'\xff\xd8 one', list(keywords))
+        keeper = self._write(f'sources/photos/cabinet-card_{KEEP}.md', _record(
+            KEEP, title='Cabinet card', citation='Portrait, family album.', files=[
+                f'  - file: {self.PHOTO}', '    role: front', '    is_primary: true'], claims=[], people=[THOMAS]))
+        retiree = self._write(f'sources/photos/studio-portrait_{RETIRE}.md', _record(
+            RETIRE, title='Studio portrait', citation='Portrait, family album.', files=[
+                f'  - file: {self.PHOTO}', '    is_primary: true', *on_retiree.splitlines()],
+            claims=[], people=[THOMAS]))
+        return keeper, retiree, photo
+
+    def _files(self, keeper: Path) -> list[dict]:
+        return [{k: str(v).lower() if k == 'is_primary' else v for k, v in f.items()}
+                for f in read_record(keeper)['meta']['files']]
+
+    def test_a_photo_stays_and_takes_the_kept_records_code(self) -> None:
+        keeper, retiree, photo = self._one_photo()
+        rc, out, err = self._run(KEEP, RETIRE, '--dry-run')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertIn(f'  leave {self.PHOTO} where it is, name unchanged (both records list it), and set '
+                      f'its SOURCE: keyword to {KEEP}\n', out)
+        self.assertTrue(retiree.exists())
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertFalse(retiree.exists())
+        self.assertEqual(self.kw.of(photo), [THOMAS, f'SOURCE: {KEEP}'])
+        self.assertEqual(self._files(keeper), [self.MINE])
+        self.assertEqual(read_record(keeper)['meta']['merged_from'][0]['files'],
+                         [{'from': self.PHOTO, 'to': self.PHOTO}])
+        # What an undo by hand needs to know: the file was on this record too.
+        self.assertIn(f'Both records listed {self.PHOTO}.', keeper.read_text(encoding='utf-8'))
+
+    def test_what_only_the_other_record_said_of_it_goes_into_the_notes(self) -> None:
+        keeper, _retiree, _photo = self._one_photo(on_retiree='    role: back\n    original_filename: IMG_7.jpg')
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual(self._files(keeper), [self.MINE])
+        self.assertIn(f'- {self.PHOTO}: {{original_filename: IMG_7.jpg, role: back}}\n',
+                      keeper.read_text(encoding='utf-8'))
+        self.assertIn('where the two records differ', out)
+
+    def test_one_that_has_the_kept_records_code_is_not_written_to(self) -> None:
+        self._one_photo(keywords=(f'SOURCE: {KEEP}',))
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual(self.kw.writes, [])
+
+    def test_what_refuses_any_other_file_refuses_this_one(self) -> None:
+        _keeper, _retiree, photo = self._one_photo(keywords=(f'SOURCE: {OTHER}',))
+        for why, says in (('a third record has it', f'fha find {OTHER}'), ('it cannot be read', 'exiftool'),
+                          ('it is not on disk', 'fha reconcile')):
+            with self.subTest(why):
+                self.kw.unavailable = why == 'it cannot be read'
+                if why == 'it is not on disk':
+                    photo.unlink()
+                before = self._snapshot()
+                rc, _out, err = self._run(KEEP, RETIRE)
+                self.assertEqual(rc, EXIT_ERRORS)
+                self.assertIn(says, err)
+                self.assertEqual(self._snapshot(), before)
+
+    def test_a_write_that_fails_puts_the_code_and_the_records_back(self) -> None:
+        keeper, retiree, photo = self._one_photo()
+        before = [path.read_text(encoding='utf-8') for path in (keeper, retiree)]
+
+        def failing(path, text):
+            raise OSError('simulated disk full')
+        source.write_text_exact_atomic = failing
+        rc, _out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_FAILURE)
+        self.assertIn('everything was put back', err)
+        self.assertEqual(sorted(self.kw.of(photo)), sorted([f'SOURCE: {RETIRE}', THOMAS]))
+        self.assertEqual([path.read_text(encoding='utf-8') for path in (keeper, retiree)], before)
+
+
 class RefusalTests(MergeTestCase):
     """Every refusal comes before the first write, the same under --dry-run."""
 
@@ -656,19 +742,28 @@ class PrivacyMarkerTests(MergeTestCase):
 class FileIdentityTests(MergeTestCase):
     """One file spelled two ways is still one file."""
 
-    def test_keepers_file_listed_on_the_retiree_in_other_capitals(self) -> None:
+    def test_a_document_both_list_in_other_capitals_stays_as_the_keeper_has_it(self) -> None:
         if os.path.normcase('A') == os.path.normcase('a'):
             spelled = f'documents/letter/Letter-from-aunt_{KEEP}.pdf'
         else:
             spelled = f'documents/letter/./letter-from-aunt_{KEEP}.pdf'
-        _keeper, retiree = self._letters()
+        keeper, retiree = self._letters()
+        mine = read_record(keeper)['meta']['files'][0]
         retiree.write_text(retiree.read_text(encoding='utf-8').replace(
             'files:\n', f'files:\n  - file: {spelled}\n    role: copy\n', 1), encoding='utf-8')
-        before = self._snapshot()
         rc, out, err = self._run(KEEP, RETIRE)
-        self.assertEqual(rc, EXIT_ERRORS, out + err)
-        self.assertIn('listed on both records', err)
-        self.assertEqual(self._snapshot(), before)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertIn(f'leave {spelled} where it is, name unchanged (both records list it)', out)
+        files = read_record(keeper)['meta']['files']
+        self.assertEqual(files[0], mine)
+        # The three files only the other record had, beside it.
+        self.assertEqual([f['file'] for f in files[1:]], [
+            f'documents/letter/{name}' for name in (
+                f'aunt-letter-copy-b_{KEEP}.pdf', f'aunt-letter-copy-page-2_{KEEP}.jpg',
+                f'aunt-letter-copy-transcript_{KEEP}.md')])
+        for f in files:
+            self.assertTrue((self.docs / str(f['file']).removeprefix('documents/')).is_file(), f)
+        self.assertIn(f'- {spelled}: {{role: copy}}\n', keeper.read_text(encoding='utf-8'))
 
     def test_one_file_listed_twice_on_the_retiree_refuses_in_the_dry_run_too(self) -> None:
         if os.path.normcase('A') == os.path.normcase('a'):
