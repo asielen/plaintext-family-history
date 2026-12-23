@@ -2953,16 +2953,22 @@ def _refuse_torn(history: _History, change: _Kept, copies: bool = True) -> None:
     torn = [] if change.is_undo else change.torn_photos()     # (an undo never starts exiftool)
     if not torn:
         return
-    out = ['This change cannot be taken back yet. It stopped while words were being written into a '
-           'photo, and the photo may be damaged. The file beside it may be the only whole copy:']
+    ending = Path(torn[0][0].path).suffix
+    what, part = (('document', 'the last pages') if ending.lower() == '.pdf'
+                  else ('photo', 'the lower part'))
+    out = [f'This change cannot be taken back yet. It stopped while words were being written into a '
+           f'{what}, and the {what} may be damaged. The file beside it may be the only whole copy:']
     for photo, beside in torn:
         out += [f'  {photo.shown}', f'  {beside.shown}']
-    out.append('To settle it, copy the second file to another folder, give the copy the photo\'s own '
-               f'ending ({Path(torn[0][0].path).suffix}), and look at both pictures. Put the good one '
-               'in the photo\'s place, delete the second file, and run this again.')
+    # Half a picture still opens, so "does it open?" is the wrong question.
+    out.append(f'To settle it, copy the second file to another folder, give the copy the {what}\'s own '
+               f'ending ({ending}), and look at it and the {what} side by side. Both may open, so look '
+               f'at {part} of each: grey, smeared or missing means that one is damaged. If the {what} '
+               'is the damaged one, put the good copy in its place. Then move the second file to '
+               'another folder and run this again.')
     for photo, _beside in torn if copies else ():
         if copy := _earlier_copy(history, change, photo):
-            out.append(f'The photo as it was before that is kept here: {copy}')
+            out.append(f'The {what} as it was before that is kept here: {copy}')
     out.append('Nothing was changed.')
     raise _Refused('\n'.join(out))
 

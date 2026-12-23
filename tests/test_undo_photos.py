@@ -565,7 +565,16 @@ the photo may be damaged. The file beside it may be the only whole copy:
   photos/1962/wedding.jpg
   photos/1962/wedding.jpg_exiftool_tmp
 To settle it, copy the second file to another folder, give the copy the photo's own ending (.jpg), \
-and look at both pictures. Put the good one in the photo's place, delete the second file, and run \
-this again.
+and look at it and the photo side by side. Both may open, so look at the lower part of each: grey, \
+smeared or missing means that one is damaged. If the photo is the damaged one, put the good copy in \
+its place. Then move the second file to another folder and run this again.
 The photo as it was before that is kept here: .cache/undo/earlier/000001/photos/1962/wedding.jpg
 Nothing was changed.""")
+
+    def test_a_torn_document(self):
+        self.photo = self.photo.rename(self.photo.with_name('letter.pdf'))
+        self.cut_off(self.once, 4)
+        said = self.take_back()
+        self.assertIn('give the copy the document\'s own ending (.pdf), and look at it and the '
+                      'document side by side. Both may open, so look at the last pages of each', said)
+        self.assertNotIn('the photo', said)
