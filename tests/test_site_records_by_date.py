@@ -73,6 +73,36 @@ class LineTests(_ByDate):
         heading = re.search(r'<span class="sect-count">([\d,]+) records</span>', self.records()).group(1)
         self.assertEqual(self.line(), f'All {heading} records, by date')
 
+    def named_only(self):
+        """A record that says nothing of Thomas himself: his wife's death
+        certificate, which only names him as the one who reported it. It
+        folds under "Also linked", below the list in date order."""
+        self.source('s-iiiiiiiiii', 'Margaret Cole death certificate', date='1901')
+        self.person(base.MARGARET, 'Margaret Cole')
+        self.claim('c-iiiiiiiiii', 's-iiiiiiiiii', 'death', '1901', [base.MARGARET, THOMAS],
+                   roles={base.MARGARET: 'deceased', THOMAS: 'informant'})
+
+    def test_the_heading_tells_a_folded_record_apart_from_the_ones_in_the_list(self):
+        # The heading once added the folded record in: "4 records" over a
+        # list its own link called "All 3 records".
+        self.seed()
+        self.named_only()
+        self.build()
+        self.assertEqual(self.line(), 'All 3 records, by date')
+        self.assertIn('<span class="sect-count">3 records, and 1 more under “Also linked”</span>',
+                      self.records())
+
+    def test_a_heading_of_one_record_and_one_folded_reads_right(self):
+        self.config(f'root_person: {THOMAS}\n')
+        self.person(THOMAS, 'Thomas Edward Hartley', sex='M')
+        self.source(rec.REGISTER, 'Easton birth register', date='1840-03-03')
+        self.dated('c-aaaaaaaaaa', rec.REGISTER, 'birth', '1840-03-03', '1840-03-03', '1840-03-03')
+        self.named_only()
+        self.build()
+        self.assertIsNone(self.line())
+        self.assertIn('<span class="sect-count">1 record, and 1 more under “Also linked”</span>',
+                      self.records())
+
     def test_one_record_gets_no_line(self):
         self.config(f'root_person: {THOMAS}\n')
         self.person(THOMAS, 'Thomas Edward Hartley', sex='M')

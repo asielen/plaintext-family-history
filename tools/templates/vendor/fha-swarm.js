@@ -303,7 +303,7 @@
     try { data = JSON.parse(holder.textContent); } catch (e) { return; }
     if (!data.nodes || !data.nodes.length) return;
     chart.hidden = false;
-    box.querySelectorAll('.swarm-key, .swarm-size').forEach(function (el) { el.hidden = false; });
+    box.querySelectorAll('.swarm-key').forEach(function (el) { el.hidden = false; });
 
     // The layout is the same every run, so it is settled once here to size
     // the drawing. A reader who asks for less motion gets that settled

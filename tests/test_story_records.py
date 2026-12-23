@@ -7,7 +7,7 @@ show on the family site. `fha lint` now says so, naming the file and the fix
 (W191 a story, W192 a household, W193 a summary, series or newspaper line), and the
 readers the site will use read each one the same way every time.
 
-Run: py -3.14 -m unittest tests.test_story_records -v
+Run: py -3.14 -m pytest tests/test_story_records.py -q
 """
 
 from __future__ import annotations

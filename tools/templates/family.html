@@ -23,7 +23,7 @@
 <span class="fgs-parent"><span class="fgs-word">{{ p.word if p else word }}</span>{{ who(p) }}</span>
 {%- endmacro %}
 <article class="family-group">
-  <p class="page-kind">Family group</p>
+  <p class="page-kind{% if page_symbol %} has-symbol{% endif %}">Family group</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ f.title }}</h1>
 
   {#- Chart is another page, so it is a link; Print needs script, so it is

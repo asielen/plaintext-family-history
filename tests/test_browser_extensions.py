@@ -12,7 +12,7 @@ data folder left exactly as they were. A wrong move here deletes years of
 Every fixture lives in a throwaway folder whose name has a space in it, the
 way `E:/Family History/Browser Add-ons` does.
 
-Run: python -m unittest tests.test_browser_extensions -v
+Run: py -3.14 -m pytest tests/test_browser_extensions.py -q
 """
 
 import argparse

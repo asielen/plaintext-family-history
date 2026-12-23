@@ -11,7 +11,7 @@ Two layers:
      the critical skeleton-is-never-touched safety property, dry-run no-ops, and
      the friendly error paths.
 
-Run: python -m unittest tests.test_scaffold -v
+Run: py -3.14 -m pytest tests/test_scaffold.py -q
 """
 
 import argparse
