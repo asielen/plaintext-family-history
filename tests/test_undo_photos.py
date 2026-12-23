@@ -40,6 +40,7 @@ from test_undo_recorder import SmallArchive  # noqa: E402
 
 EXIFTOOL_ITSELF = undo._exiftool
 WORDS = ['-at=100', '-drop=20', '-words=' + b'Thomas Hartley and Margaret, 1931'.hex()]
+AT_THE_END = ['-at=250000', *WORDS[1:]]       # as in a PDF
 
 
 class Photos(SmallArchive):
@@ -66,6 +67,10 @@ class Photos(SmallArchive):
     def once(self, now) -> None:
         now()
         self.write(self.photo)
+
+    def near_the_end(self, now) -> None:
+        now()
+        self.write(self.photo, AT_THE_END)
 
     def twice(self, now) -> None:
         self.write(self.photo, ['-at=5000', '-drop=0', f'-words={b"SOURCE: s-7k2m9q4w1e".hex()}'])
@@ -173,6 +178,11 @@ class TestAtEveryMoment(Photos):
 
     def test_a_photo_that_is_written_into(self):
         self.play(self.once, self.photo)
+
+    def test_a_document_that_is_written_into_near_the_end(self):
+        """What is copied over it at first is what was there. Only its date is
+        another then, and that goes back as well."""
+        self.play(self.near_the_end, self.photo)
 
     def test_one_that_is_written_into_a_second_time(self):
         self.play(self.twice, self.photo)
@@ -324,6 +334,22 @@ class TestTheFileBesideIt(Photos):
         self.beside.unlink()
         self.assertEqual(self.take_back(), '')
         self.assertEqual(self.look()['photos'], self.before['photos'])
+
+    def test_an_older_command_had_moved_it(self):
+        """That one knows a big file by its size and date, and here the newer
+        one had changed no more than the date when it was killed."""
+        os.utime(self.photo, (10 ** 9, 10 ** 9))
+        self.before, moved = self.look(), self.photos / 'moved.jpg'
+        with self.command():
+            self.photo.rename(moved)
+        after = self.look()
+        self.assertTrue(self.cut_off(lambda now: [now(), self.write(moved, AT_THE_END)], 4))
+        self.assertEqual(moved.read_bytes(), self.PHOTO)
+        self.assertRegex(self.take_back(1), r'Take that back first:\n  \S*fha undo 2 ')
+        self.assertEqual(self.take_back(2), '')
+        self.assertEqual(self.look(), after)
+        self.assertEqual(self.take_back(1), '')
+        self.assertEqual(self.look(), self.before)
 
     def test_he_takes_an_older_change_back_first(self):
         """That does not settle which of the two is whole, or whose work the

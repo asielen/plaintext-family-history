@@ -513,10 +513,15 @@ class _Change:
                 name = names[folder].get(_fold(leaf), leaf)
                 item.spelled = None if name == leaf else name
 
+    def is_dated(self, item: _Item) -> bool:
+        """Whether only the date of a file is another. It was written again as
+        it was, say, or exiftool was cut off when it had not come to anything
+        new in it. An older change that moved the file may know it by that date."""
+        return (item.was[0] == item.now[0] == 'file' and item.was[2] != item.now[2]
+                and not self.is_changed(item))
+
     def dated(self) -> list[_Item]:
-        """Files an undo did nothing to but set their date."""
-        return [i for i in self.items if self.is_undo and not self.is_changed(i)
-                and i.was[0] == i.now[0] == 'file' and i.was[2] != i.now[2]]
+        return [i for i in self.items if self.is_dated(i)]
 
     def count_files(self) -> int:
         """How many files it changed: one that moved counts once."""
@@ -3041,7 +3046,8 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
     by_hand = []
     for item, there in plan.conflicts:
         whose = [c.number for c in newer
-                 if (other := c.by_key.get(c.key(item.base, item.rel))) and c.is_changed(other)]
+                 if (other := c.by_key.get(c.key(item.base, item.rel)))
+                 and (c.is_changed(other) or c.is_dated(other) and other.now == there)]
         if whose:
             by_change.setdefault(max(whose), []).append(item.shown)
         else:
@@ -3496,8 +3502,8 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
         return result_fail(result, 'failed', 'Stopped (Ctrl+C). Nothing was changed.')
     result.data.update(number=n, redo=redo, line=change.head['line'])
     changed = [i for i in change.changed() if i.base != 'outside']
-    for item in changed:
-        if item.path not in result.changed:
+    for item in [*changed, *change.dated()]:
+        if item.base != 'outside':
             result.note_changed(item.path)
     # The lists fha writes into a record are what they were, so what it last
     # wrote there is no longer known. Better that than "you changed this by hand".

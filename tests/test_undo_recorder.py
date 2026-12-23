@@ -396,6 +396,27 @@ class TestMoves(SmallArchive):
             undo._move(str(self.photo), str(moved), None)      # at the end of an undo that was cut off
             self.assertEqual(seen[4:], [('moved.jpg', True)])
 
+    def test_a_newer_command_wrote_the_same_in_it_again(self):
+        """A big file that has only moved is known by its size and date, and
+        that one gave it another date."""
+        moved = self.photos / 'moved.jpg'
+        with self.command():
+            self.photo.rename(moved)
+        states = [self.before, self.look()]
+        with self.command():
+            (self.root / 'people' / 'a.md').write_text('Margaret\n', encoding='utf-8')
+            moved.write_bytes(data := moved.read_bytes())
+            os.utime(moved, (10 ** 9, 10 ** 9))
+        states.append(self.look())
+        self.assertRegex(self.take_back(1), r'Take that back first:\n  \S*fha undo 2 ')
+        moved.write_bytes(b'cropped')
+        self.assertIn('that is left alone:\n  photos/moved.jpg\n', self.take_back(1))
+        moved.write_bytes(data)
+        os.utime(moved, (10 ** 9, 10 ** 9))
+        for n, redo in ((2, False), (2, True), (2, False), (1, False)):
+            self.assertEqual(self.take_back(n, redo=redo), '')
+            self.assertEqual(self.look(), states[n if redo else n - 1])
+
     def test_the_other_drive_is_full(self):
         """Half a copy does not stay there and take up the room he makes."""
         def half(src, dst, copy=shutil.copy2):
