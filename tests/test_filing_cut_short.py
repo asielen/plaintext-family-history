@@ -71,6 +71,11 @@ class InTheFile:
         new = tmp.read_bytes()
         path.write_bytes(new[:len(old) // 2] + b'?' * (len(old) - len(old) // 2))
 
+    def embed_untidied(self, path, *args, **kwargs):
+        """The photo is written, and the new file is still beside it."""
+        self.embed(path, *args, **kwargs)
+        path.with_name(path.name + '_exiftool_tmp').write_bytes(path.read_bytes())
+
 
 def half_copy(source, dest, **_k):
     Path(dest).write_bytes(Path(source).read_bytes()[:20])
@@ -109,10 +114,11 @@ class CutShortBase(BatchBase):
     def cut_at(self, number, half, *argv, only=None):
         """File until the disk is written to for the `number`th time (or that
         step of process.py, `only`, comes for the `number`th time), and stop
-        there: before that, or with it `half` done. Returns what it was doing,
-        or None when the run ended first."""
+        there: before that, with it `half` done, or before it is `tidied` up
+        after. Returns what it was doing, or None when the run ended first."""
         count, cut = itertools.count(1), []
-        halves = {'copy2': half_copy, '_run_exiftool_embed_source': self.store.half_embed}
+        halves = {('half', 'copy2'): half_copy, ('half', '_run_exiftool_embed_source'): self.store.half_embed,
+                  ('untidied', '_run_exiftool_embed_source'): self.store.embed_untidied}
 
         def cutting(name, real):
             def step(*args, **kwargs):
@@ -121,7 +127,7 @@ class CutShortBase(BatchBase):
                 if only in (None, name) and next(count) == number:
                     cut.append(name)
                     if half:
-                        halves[name](*args, **kwargs)
+                        halves[half, name](*args, **kwargs)
                     raise Cut
                 return real(*args, **kwargs)
             return step
@@ -150,6 +156,8 @@ class CutShortBase(BatchBase):
             if what.startswith('it may be the only whole one'):     # he looks, and it is the good one
                 shutil.copy2(path, path.with_name(path.name.removesuffix('_exiftool_tmp')))
                 path.rename(aside / path.name)
+            elif what.endswith('so delete it'):
+                path.unlink()
             elif what.startswith(('a copy of', 'where the copy of')) or what.endswith('so move the two together'):
                 path.rename(aside / path.name)
         for name, what in self.lines(said):
@@ -173,7 +181,7 @@ class EveryStep(CutShortBase):
         archive, then done, and the item has to be filed by it."""
         seen, said_something = set(), 0
         for number in itertools.count(1):
-            for half in (False, True):
+            for half in (False, 'half', 'untidied'):
                 self.setUp()
                 make()
                 before = self.bytes_of_all()
@@ -184,7 +192,7 @@ class EveryStep(CutShortBase):
                 with self.subTest(number=number, doing=doing, half=half):
                     said_something += bool(self.say_and_do(before, *argv))
                 seen.add((doing, half))
-                if doing not in ('copy2', '_run_exiftool_embed_source'):
+                if doing != '_run_exiftool_embed_source' and (half or doing != 'copy2'):
                     break
 
     def say_and_do(self, before, *argv):
@@ -245,7 +253,7 @@ class EveryStep(CutShortBase):
         def make():
             self.person()
             self.store.write(self.file('photos/Trip/farm.png', _png(1)), ['Hartley farm'])
-        self.assertIn(('_run_exiftool_embed_source', True), self.every_step(make, 'photos/Trip/*', '--people', THOMAS))
+        self.assertIn(('_run_exiftool_embed_source', 'untidied'), self.every_step(make, 'photos/Trip/*', '--people', THOMAS))
 
     def test_the_variations_of_one_photo(self):
         def make():

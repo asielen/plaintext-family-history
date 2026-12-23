@@ -5322,11 +5322,12 @@ def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
                 f'a copy of {own}' if copy and (tagged or same_file_bytes(path, at[original])) else
                 f'where the copy of {own} was going, but not the same file, so look at it before you move it' if copy else
                 f'the original of {own}' if alias == original else f'this is {own}'))
-            if alias in half:
+            if exiftool_tmp_of(path).exists():
                 lines.append(f'{alias}{EXIFTOOL_TMP_SUFFIX}: ' + (
                     'left from writing into that copy, so move the two together' if copy else
-                    'it may be the only whole one, so do not delete it'))
-                damaged += [] if copy else [path]
+                    'it may be the only whole one, so do not delete it' if alias in half else
+                    'the same as the file above it, so delete it'))
+                damaged += [path] if alias in half and not copy else []
             move_out |= copy
             move_back |= not copy and alias != own
         if not at:
