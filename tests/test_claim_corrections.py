@@ -274,6 +274,9 @@ class TheTieMovesTests(_Corrections):
 class WhatHeWroteStaysTests(_Corrections):
     """Ada's father was not Thomas: the claim is corrected to her mother alone."""
 
+    SECOND = _claim(f'  roles:\n    child: {ADA}\n    parent: {THOMAS}\n', ctype='relationship',
+                    people=(ADA, THOMAS)).replace(CID, OTHER_CID)
+
     def _correct(self) -> str:
         code, said = self.run_cli(CID, '--persons', f'{ADA},{MARGARET}', '--role', f'child:{ADA}',
                                   '--role', f'parent:{MARGARET}')
@@ -287,9 +290,7 @@ class WhatHeWroteStaysTests(_Corrections):
         self.assertEqual(person.run_unrelate(self.root, words[2], words[4]).exit_code, EXIT_CLEAN)
 
     def test_an_entry_another_claim_backs_only_loses_this_one(self) -> None:
-        second = _claim(f'  roles:\n    child: {ADA}\n    parent: {THOMAS}\n', ctype='relationship',
-                        people=(ADA, THOMAS)).replace(CID, OTHER_CID)
-        self.accepted(_claim(BIRTH) + second)
+        self.accepted(_claim(BIRTH) + self.SECOND)
         said = self._correct()
         self.assertIn((THOMAS, 'parent', [OTHER_CID]), self.listed(ADA))
         self.assertEqual(self.listed(THOMAS), [(ADA, 'child', [OTHER_CID])])
@@ -336,17 +337,30 @@ class WhatHeWroteStaysTests(_Corrections):
         self._correct()
         self.assertIn(_entry(THOMAS, 'parent', more='    status: hypothesis\n'),
                       self.record(ADA).read_text(encoding='utf-8'))
+        # One he drew from a census that does not say so is left, and not questioned.
+        self.accepted(_claim(ctype='census', people=(ADA, THOMAS)))
+        self.give(ADA, guess)
+        code, said = self.run_cli(CID, '--persons', f'{ADA},{JOHN}')
+        self.assertEqual((code, self.listed(ADA)), (EXIT_CLEAN, [(THOMAS, 'parent', [CID])]), said)
+        self.assertNotIn('still lists', said)
 
     def test_an_entry_resting_on_the_source_is_named(self) -> None:
-        self.accepted(_claim(BIRTH))
-        sourced = _entry(THOMAS, 'parent', more=f'    source: "[[{SOURCE}]]"\n')
-        self.give(ADA, _entry(MARGARET, 'parent', CID) + sourced)
-        said = self._correct()
-        self.assertIn(sourced, self.record(ADA).read_text(encoding='utf-8'))
-        self.assertIn("Ada Hartley's record still lists Thomas Hartley as a parent", said)
-        self.assertIn(SOURCE, said)
-        self._paste_removal(said)
-        self.assertEqual(self.listed(ADA), [(MARGARET, 'parent', [CID])])
+        his = f'    source: "[[{SOURCE}]]"\n'
+        for cited in ((), (CID,)):
+            with self.subTest(cited=cited):
+                self.accepted(_claim(BIRTH))
+                self.give(ADA, _entry(MARGARET, 'parent', CID) + _entry(THOMAS, 'parent', *cited, more=his))
+                said = self._correct()
+                self.assertIn(_entry(THOMAS, 'parent', more=his),
+                              self.record(ADA).read_text(encoding='utf-8'))
+                self.assertIn(f"Ada Hartley's record still lists Thomas Hartley as a parent, resting on {SOURCE}, "
+                              'whose accepted claims no longer say so.', said)
+                self._paste_removal(said)
+                self.assertEqual(self.listed(ADA), [(MARGARET, 'parent', [CID])])
+        # While another claim of that source says so, there is nothing to name.
+        self.accepted(_claim(BIRTH) + self.SECOND)
+        self.give(ADA, _entry(MARGARET, 'parent', CID) + _entry(THOMAS, 'parent', more=his))
+        self.assertNotIn('still lists', self._correct())
 
     def test_leaving_accepted_still_only_names_the_entry_with_the_command(self) -> None:
         self.accepted(_claim(f'  roles:\n    child: {ADA}\n    parent: {THOMAS}\n',
