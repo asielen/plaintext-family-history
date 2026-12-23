@@ -212,7 +212,8 @@ CODE MAP
   Site search (the spelling rule; the builder's search methods are below)
     _search_fold: text -> search words (accents, old spellings, doubled
         letters); the browser runs the same steps
-    _search_fold_table: that rule as data for vendor/fha-search.js
+    _search_fold_table: the spellings that meet, as data for vendor/fha-search.js
+    _FOLD_MARKS: the apostrophes and quotation marks every box reads past
     _search_tokens, _search_year: one entry's `t` words; a date's year
     _search_data_js: `window.FHA_SEARCH = ...;`, sorted, script-safe
 
@@ -629,7 +630,6 @@ from _lib import (
     IndexedPrivacyFacts,
     person_withheld,
     public_source_sql,
-    ACCENT_FOLD,
     fold_accents,
     read_record,
     read_restriction_marker,
@@ -8849,9 +8849,10 @@ def _journey_note(undated: int, unplaced: int) -> str:
 # ── Site search: the spelling rule ──────────────────────────────────────────
 # A cousin types "Kowalsky" and finds Kowalski: old records spell one name
 # many ways, so the search folds both the names it ships and the words typed
-# into the box to one plain spelling. The browser half (vendor/fha-search.js)
-# does the same steps from the table `_search_fold_table` writes into the
-# search file, so there is one rule, stated here.
+# into the box to one plain spelling. The browser half takes the same steps:
+# marks, accents and case in vendor/fha-fold.js, which every other box on the
+# site reads by too, then the spellings below in vendor/fha-search.js, from
+# the table `_search_fold_table` writes into the search file.
 
 # Spellings that meet, replaced in this order after accents fold: German
 # tsch/sch, Polish sz/cz, ph for f, w for v, y for i. Owner's call to grow it.
@@ -8881,14 +8882,16 @@ def _search_fold(text) -> list[str]:
 
 
 def _search_fold_table() -> dict:
-    """The fold rule as data for the browser: `chars` is `_lib.ACCENT_FOLD`
-    (the letters NFKD leaves whole), `pairs` is `_SEARCH_FOLD_PAIRS`."""
-    return {'chars': {chr(k): v for k, v in sorted(ACCENT_FOLD.items())},
-            'pairs': [list(p) for p in _SEARCH_FOLD_PAIRS]}
+    """The spellings that meet (`_SEARCH_FOLD_PAIRS`) as data for the
+    browser. Marks, accents and case are vendor/fha-fold.js's own."""
+    return {'pairs': [list(p) for p in _SEARCH_FOLD_PAIRS]}
 
 
-# Apostrophes old records write, leave out, or space: O'Brien, OBrien, O Brien.
-_SEARCH_APOSTROPHES = ("'", '’', 'ʼ', '`')
+# The apostrophes, quotation marks and primes a box reads past, so O'Brien is
+# found with the keyboard's mark, the curly one or none. The same marks as
+# vendor/fha-fold.js (tests/test_site_every_box.py holds the two together).
+_FOLD_MARKS = '\'"`´‘’‚‛“”„‟′″ʹʺʻʼʽ＇＂'
+_NO_FOLD_MARKS = str.maketrans('', '', _FOLD_MARKS)
 
 
 def _search_tokens(*texts) -> str:
@@ -8901,9 +8904,7 @@ def _search_tokens(*texts) -> str:
     out: list[str] = []
     for text in texts:
         text = str(text or '')
-        joined = text
-        for mark in _SEARCH_APOSTROPHES:
-            joined = joined.replace(mark, '')
+        joined = text.translate(_NO_FOLD_MARKS)
         for tok in _search_fold(text) + (_search_fold(joined) if joined != text else []):
             if tok not in out:
                 out.append(tok)
@@ -9292,10 +9293,11 @@ def _href_id(href: str) -> str:
 
 def _index_plain(text) -> str:
     """Text as the index pages compare it for sorting: accents off, lower
-    case. The same steps as `plain()` in vendor/fha-index.js, so a list
-    sorted here does not jump when the browser sorts it again."""
-    return ''.join(c for c in unicodedata.normalize('NFKD', str(text or ''))
-                   if not unicodedata.combining(c)).lower()
+    case, no apostrophe or quotation mark. The same steps as `fold()` in
+    vendor/fha-fold.js, so a list sorted here does not jump when the browser
+    sorts it again."""
+    return ''.join(c for c in fold_accents(str(text or '').translate(_NO_FOLD_MARKS))
+                   if not unicodedata.category(c).startswith('M')).lower()
 
 
 def _index_count_text(shown: int, total: int, noun: tuple[str, str]) -> str:

@@ -78,12 +78,18 @@
     }).join('&');
   }
 
-  /* Letters as the search box compares them: accents off, lower case. A
-   * plain substring test for the short lists (events, places), where the
-   * spelling rule of the full search would be more than they need. */
+  /* How every box on the site reads typed words (vendor/fha-fold.js), asked
+   * for when it is needed. */
+  function folding() {
+    return typeof window !== 'undefined' && window.FhaFold ? window.FhaFold : require('./fha-fold.js');
+  }
+
+  /* Words as the lists compare them: accents off, lower case, and no mark
+   * in them, so O'Brien typed with either apostrophe is found. The lists look
+   * for each word anywhere in a row's words; the spelling rule of the full
+   * search would be more than they need. */
   function plain(text) {
-    return String(text == null ? '' : text).normalize('NFKD').replace(/\p{M}/gu, '')
-      .toLowerCase();
+    return folding().fold(text);
   }
 
   /* The rows to show for `state`: every filter that has a value narrows
@@ -305,7 +311,7 @@
    * one line that tells two of one name apart. */
   function pickerOptions(names, list, kind, query) {
     var api = searchApi();
-    if (!api || !names || !api.longEnough(query, names.fold)) return [];
+    if (!api || !names || !api.longEnough(query)) return [];
     var data = { fold: names.fold };
     data[kind] = list;
     var found = api.search(data, query)[kind].slice(0, PICKER_LIMIT);
@@ -359,15 +365,12 @@
    * "Any person" over the people in it): `list` is [{value, text, detail}];
    * every word typed must start a word of the text; at most eight. */
   function localOptions(list, query) {
-    var words = plain(query).split(/\s+/).filter(Boolean);
-    if (!words.length || plain(query).replace(/\s+/g, '').length < 2) return [];
+    if (plain(query).replace(/\s+/g, '').length < 2) return [];
     var out = [];
     (list || []).some(function (o) {
-      var have = plain(o.text).split(/\s+/);
-      var ok = words.every(function (w) {
-        return have.some(function (h) { return h.indexOf(w) === 0; });
-      });
-      if (ok) out.push({ text: o.text, detail: o.detail || '', value: o.value });
+      if (folding().starts(o.text, query)) {
+        out.push({ text: o.text, detail: o.detail || '', value: o.value });
+      }
       return out.length >= PICKER_LIMIT;
     });
     return out;

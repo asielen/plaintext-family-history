@@ -14,8 +14,9 @@
  * record boxes on the index pages (vendor/fha-index.js).
  *
  * Spelling: the query is folded by the same rule the build used for the
- * names (fold(), driven by the table in the data file), so "Kowalsky" finds
- * Kowalski. Every word typed must start some word of an entry; a person can
+ * names (fold(): marks, accents and case as every box on the site reads them,
+ * vendor/fha-fold.js, then the spellings in the data file's table), so
+ * "Kowalsky" finds Kowalski. Every word typed must start some word of an entry; a person can
  * also be found by a married partner's surname or by an occupation their
  * page gives, ranked below a match on their own names. closeMatches() adds
  * the people and places a nickname, an old short form or a slip of the keys
@@ -32,22 +33,23 @@
   var GROUP_LIMIT = 25;    // results shown per group before "Show all"
   var DEBOUNCE_MS = 150;
 
-  /* The search words of `text`: accents folded (table.chars, then NFKD with
-   * every mark dropped), lower case, table.pairs replaced in order, doubled
-   * letters once, split on anything that is not a-z or 0-9. The same steps
-   * as site.py's _search_fold. */
-  function fold(text, table) {
-    return finish(plain(text, table), table);
+  /* How every box on the site reads typed words (vendor/fha-fold.js), asked
+   * for when it is needed: the 404 page loads its scripts in any order. */
+  function folding() {
+    return typeof window !== 'undefined' && window.FhaFold ? window.FhaFold : require('./fha-fold.js');
   }
 
-  /* The first steps of fold(): accents folded, lower case. */
-  function plain(text, table) {
-    var chars = (table && table.chars) || {};
-    var s = '';
-    for (var ch of String(text == null ? '' : text)) {
-      s += Object.prototype.hasOwnProperty.call(chars, ch) ? chars[ch] : ch;
-    }
-    return s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+  /* The search words of `text`: accents and case folded (plain()),
+   * table.pairs replaced in order, doubled letters once, split on anything
+   * that is not a-z or 0-9. The same steps as site.py's _search_fold. */
+  function fold(text, table) {
+    return finish(plain(text), table);
+  }
+
+  /* The first steps of fold(). A mark in a word parts it ("o brien"); the
+   * entries also carry the word without it, so OBrien is found too. */
+  function plain(text) {
+    return folding().fold(text, ' ');
   }
 
   /* The rest of fold(): the pairs in order, doubled letters once, split. */
@@ -71,7 +73,7 @@
    * starting with the letter. */
   function queryWords(query, table) {
     var pairs = (table && table.pairs) || [];
-    return plain(query, table).split(/[^a-z0-9]+/).filter(Boolean).map(function (raw) {
+    return plain(query).split(/[^a-z0-9]+/).filter(Boolean).map(function (raw) {
       var forms = [];
       var add = function (text) {
         var f = finish(text, table);
@@ -163,8 +165,8 @@
 
   /* Whether `query` is long enough to search: two letters or digits as
    * typed, before the fold ("Yi" folds to one letter and still counts). */
-  function longEnough(query, table) {
-    return plain(query, table).replace(/[^a-z0-9]+/g, '').length >= MIN_LETTERS;
+  function longEnough(query) {
+    return plain(query).replace(/[^a-z0-9]+/g, '').length >= MIN_LETTERS;
   }
 
   /* {people, places, sources, events}: the matches for `query` in `data`
@@ -172,7 +174,7 @@
   function search(data, query) {
     var table = data && data.fold;
     var words = queryWords(query, table);
-    if (!words.length || !longEnough(query, table)) {
+    if (!words.length || !longEnough(query)) {
       return { people: [], places: [], sources: [], events: [], organizations: [] };
     }
     return {
@@ -325,7 +327,7 @@
   function closeMatches(data, query, found) {
     var none = { people: [], places: [] };
     var table = data && data.fold;
-    if (!data || !longEnough(query, table)) return none;
+    if (!data || !longEnough(query)) return none;
     var words = queryWords(query, table).map(function (forms) {
       return { text: forms[0], forms: forms, nicks: nicknamesOf(forms[0], table), seen: new Map() };
     });
@@ -393,7 +395,7 @@
   var CLOSE_LIMIT = 5;     // people and places together
 
   function suggestions(data, query) {
-    if (!data || !longEnough(query, data.fold)) return [];
+    if (!data || !longEnough(query)) return [];
     var found = search(data, query);
     var out = [];
     function add(kind, group) {
@@ -704,7 +706,7 @@
       options: function (query) {
         if (!ready) return [];
         var data = collect(window);
-        if (!data || !longEnough(query, data.fold)) return [];
+        if (!data || !longEnough(query)) return [];
         var found = suggestions(data, query);
         found.push({ extra: true, search: true, text: found.length
           ? 'Every match for “' + query.trim() + '”'

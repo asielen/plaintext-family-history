@@ -234,7 +234,8 @@ class FoldTests(unittest.TestCase):
     def test_js_fold_matches_python_fold(self):
         names = ['Kowalski', 'Kowalsky', 'Szymański', 'Wiśniewska', 'Müller', 'Schmitt',
                  'Łódź', 'Philipp Tscherny', 'Þórður Ægisson', 'Straße', 'İstanbul',
-                 'Đorđe Øster', "O'Brien-Hartley", 'Ann  Price', 'Sinéad Ní Bhriain',
+                 'Đorđe Øster', "O'Brien-Hartley", 'O’Brien', 'D´Arcy “Tom” Hartley',
+                 'Ann  Price', 'Sinéad Ní Bhriain',
                  'Иван Петров', 'Zoë Ŧest', '1880 census, Elm Creek', '']
         table = site._search_fold_table()
         script = (
@@ -492,7 +493,6 @@ class ContentTests(_Base):
         notes = next(s for s in data['sources'] if s['title'] == 'Family notes, circa 1940')
         self.assertEqual(notes['year'], '1940', 'the year as the record writes it')
         self.assertEqual(data['fold']['pairs'][0], ['tsch', 'ch'])
-        self.assertEqual(data['fold']['chars']['ł'], 'l')
 
     def test_a_stub_has_an_entry_on_the_shared_site(self):
         # A stub has a page, so search finds them; a living stub stays out

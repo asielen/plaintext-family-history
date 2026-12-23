@@ -368,7 +368,7 @@ A list is an `<article class="index-page" data-index="...">` holding a filter ba
 
 - `data-f-{key}`: the row's value for filter `key`. A pill or a drop-down keeps rows whose value is the one chosen; a picker keeps rows whose value holds the chosen id among its words (`data-f-person="p-0001 p-0002"`).
 - `data-s-{name}`: a number the sorts read (`data-s-year="1880"`); a row without one goes last.
-- `data-text`: the words the search field looks in, when the row's own text is not the right words.
+- `data-text`: the words the search field looks in, when the row's own text is not the right words. The field reads both through `vendor/fha-fold.js`, the one way every box on the site reads words (accents, case and apostrophes aside, so O'Brien typed with either mark is found); a script with a box of its own uses `FhaFold.fold` or `FhaFold.starts` too, never a rule of its own.
 - `data-group`: the row's heading, drawn under the first sort when the root is `data-grouped` (below; "By kind" on the Photos page: Albums, People, Places, Events), in the order of `data-group-order`; the page's own `list_group` headings in the HTML are left for the script to redraw.
 - `id`: an anchor. An address naming a row on another page (`#rec-27`, from a footnote) opens the page that holds it and scrolls to it, even under a filter that left it out.
 

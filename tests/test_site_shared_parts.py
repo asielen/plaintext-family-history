@@ -559,6 +559,7 @@ def fixture_page(out: Path, probe: str = '') -> Path:
         probe=probe)
     out.mkdir(parents=True, exist_ok=True)
     vendor = ROOT / 'tools' / 'templates' / 'vendor'
+    shutil.copy(vendor / 'fha-fold.js', out / 'fha-fold.js')
     shutil.copy(vendor / 'fha-index.js', out / 'fha-index.js')
     shutil.copy(vendor / 'fha-search.js', out / 'fha-search.js')
     shutil.copy(ROOT / 'design' / 'styles.css', out / 'styles.css')
