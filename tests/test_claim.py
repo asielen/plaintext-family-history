@@ -1883,16 +1883,13 @@ class PersonsReplaceRolesGuardTests(unittest.TestCase):
         result = claim.run_claim(self.root, claim_id='C-3333333333', persons=[self.WIDOW])
         self.assertEqual(result.exit_code, EXIT_CLEAN)
 
-    def test_a_name_link_role_target_is_a_documented_blind_spot(self) -> None:
-        # This file edits one claim straight off sources/, never a built
-        # index/registry (_find_claim_record's own contract) - so there is no
-        # alias map here to resolve a name-link role value through. Same
-        # boundary W133 itself draws (an unresolvable NAME is a different,
-        # pre-existing problem); `fha lint` remains the backstop for this
-        # narrower shape.
-        self._write('  roles:\n    deceased: ["[[Dead Smith]]"]\n')
-        result = claim.run_claim(self.root, claim_id='C-3333333333', persons=[self.WIDOW])
-        self.assertEqual(result.exit_code, EXIT_CLEAN)
+    def test_a_part_given_by_name_counts_when_somebody_answers_to_it(self) -> None:
+        # The boundary W133 itself draws: a name that means nobody is another problem.
+        for name, code in (('Dead Smith', EXIT_FAILURE), ('Somebody Else', EXIT_CLEAN)):
+            with self.subTest(name):
+                self._write(f'  roles:\n    deceased: ["[[{name}]]"]\n')
+                result = claim.run_claim(self.root, claim_id='C-3333333333', persons=[self.WIDOW])
+                self.assertEqual(result.exit_code, code)
 
     def test_dry_run_still_refuses_and_writes_nothing(self) -> None:
         self._write(f'  roles:\n    deceased: [{self.DEAD}]\n')

@@ -780,6 +780,27 @@ class WhoIsLeftOutTests(_Archive):
                 self.assertIn(f'- "[[{ADA}|Ada Hartley]]"', self.source.read_text(encoding='utf-8'))
                 self.assertEqual(self.roles(), {'child': [ADA], 'parent': [MARGARET, THOMAS]})
 
+    def test_a_part_written_by_name_is_that_persons(self) -> None:
+        by_name = '"[[Thomas Hartley]]"'
+        for name, ctype, roles, typed, more, expected in (
+            ('one of the household was really Ada', 'census', {'head': by_name, 'household_member': JOHN},
+             (), ('--persons', f'{THOMAS},{ADA}'), {'head': [THOMAS], 'household_member': [ADA]}),
+            ('Ada gave the information', 'census', {'head': by_name, 'household_member': JOHN},
+             (f'informant:{ADA}',), (), {'head': [THOMAS], 'household_member': [JOHN], 'informant': [ADA]}),
+            ('it was really a tie', 'census', {'father': by_name}, (), ('--type', 'relationship'),
+             {'child': [JOHN], 'father': [THOMAS], 'parent': [ADA]}),
+            ('whose death it is', 'death', {'informant': by_name}, (), ('--status', 'accepted'),
+             {'deceased': [JOHN], 'informant': [THOMAS, ADA]}),
+        ):
+            with self.subTest(name):
+                self.holding(_claim('  roles:\n' + ''.join(f'    {w}: {p}\n' for w, p in roles.items()),
+                                    ctype=ctype, people=(THOMAS, JOHN, ADA)))
+                said, printed = self._refused(*typed, more=more)
+                self.assertEqual([parts for _on, parts in printed], [expected], said)
+                code, then = self.run_cli(*self._printed(said)[0])
+                self.assertEqual(code, EXIT_CLEAN, then)
+                self.assertEqual(self.roles(), expected)
+
     def test_a_name_nobody_answers_to_is_never_dropped_by_a_printed_command(self) -> None:
         text = _claim(f'  roles:\n    spouse: [{MARGARET}, {THOMAS}]\n', ctype='marriage',
                       people=(MARGARET, THOMAS)).replace(
