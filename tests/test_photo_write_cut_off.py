@@ -282,8 +282,8 @@ class PowerCut:
     """A program that is ended at one moment with everything it started, as the
     computer going off would end it. (Ended by itself, exiftool finishes.)"""
 
-    def __init__(self, cmd: list[str]) -> None:
-        quiet = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL, 'stdin': subprocess.DEVNULL}
+    def __init__(self, cmd: list[str], env: dict[str, str]) -> None:
+        quiet = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL, 'stdin': subprocess.DEVNULL, 'env': env}
         if os.name != 'nt':
             self.program = subprocess.Popen(cmd, start_new_session=True, **quiet)
             return
@@ -343,8 +343,10 @@ class RealExiftoolCutOffTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.archive = Path(tmp.name).resolve() / 'archive'
-        for folder in ('sources', 'people', 'documents', 'photos'):
+        for folder in ('sources', 'people', 'documents', 'photos', '../temp'):
             (self.archive / folder).mkdir(parents=True)
+        own = str(self.archive.parent / 'temp')         # a run that is stopped leaves a file or two there
+        self.env = {**os.environ, 'TMP': own, 'TEMP': own, 'TMPDIR': own}
         (self.archive / 'fha.yaml').write_text('roots:\n  photos: photos\n  documents: documents\n', encoding='utf-8')
         self.photo = self.archive / 'photos/Trip/farm.tif'
         self.old = big_scan(self.photo)
@@ -354,7 +356,7 @@ class RealExiftoolCutOffTests(unittest.TestCase):
 
     def said(self, *argv: str) -> tuple[int, str]:
         proc = subprocess.run(self.fha(*argv), capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', stdin=subprocess.DEVNULL, check=False)
+                              errors='replace', stdin=subprocess.DEVNULL, check=False, env=self.env)
         return proc.returncode, proc.stdout + proc.stderr
 
     def cut_off(self, moment, wanted) -> tuple[bytes, bytes]:
@@ -363,7 +365,8 @@ class RealExiftoolCutOffTests(unittest.TestCase):
         are as `wanted`; returns the two."""
         for _ in range(20):
             tmp, was = tmp_of(self.photo), self.photo.stat().st_mtime_ns
-            PowerCut(self.fha('process', str(self.photo))).when(lambda: moment(tmp, was), self.photo, tmp)
+            PowerCut(self.fha('process', str(self.photo)), self.env).when(
+                lambda: moment(tmp, was), self.photo, tmp)
             if tmp.exists() and wanted(photo := self.photo.read_bytes(), beside := tmp.read_bytes()):
                 return photo, beside
             self.setUp()
