@@ -8908,6 +8908,9 @@ def _search_fold_table() -> dict:
 # vendor/fha-fold.js (tests/test_site_every_box.py holds the two together).
 _FOLD_MARKS = '\'"`´‘’‚‛“”„‟′″ʹʺʻʼʽ＇＂'
 _NO_FOLD_MARKS = str.maketrans('', '', _FOLD_MARKS)
+# The same name typed on a keyboard and pasted from a web page (O'Brien and
+# O’Brien) is one family name, with one page.
+_ONE_APOSTROPHE = str.maketrans(dict.fromkeys('`´‘’‛′ʹʻʼʽ＇', "'"))
 
 
 def _search_tokens(*texts) -> str:
@@ -9458,8 +9461,7 @@ _PAGE_SYMBOLS = {
     'place.html': 'page-place', 'places.html': 'page-place',
     'event.html': 'page-event', 'events.html': 'page-event',
     'story.html': 'page-story', 'stories.html': 'page-story',
-    # A photo's own page has none: the photo is beside its title already,
-    # in the column the symbol would hang in.
+    # A photo's own page has none: the photo is beside its title already.
     'photo-gallery.html': 'page-gallery', 'photos.html': 'page-gallery',
     'map.html': 'page-map',
     'graves.html': 'page-graves',
@@ -34670,8 +34672,7 @@ class _SiteBuilder:
         no face shows twice on the page."""
         used = used if used is not None else set()
         groups = sorted(self._surname_groups(),
-                        key=lambda g: (-len(g['pids']), fold_accents(g['display']).lower(),
-                                       g['slug']))
+                        key=lambda g: (-len(g['pids']), _index_plain(g['display']), g['slug']))
         lines = []
         for grp in groups[:_HOME_FAMILY_LINES]:
             vitals = [self._vitals_cached(pid) for pid in grp['pids']]
@@ -36118,8 +36119,7 @@ class _SiteBuilder:
         self._page_label = 'people.html'
         entries = self._search_entries()['people']
         by_pid = {_href_id(e['href']): e for e in entries}
-        groups = sorted(self._surname_groups(),
-                        key=lambda g: (fold_accents(g['display']).lower(), g['slug']))
+        groups = sorted(self._surname_groups(), key=lambda g: (_index_plain(g['display']), g['slug']))
 
         def in_birth_order(pids: list[str]) -> list[str]:
             have = [pid for pid in pids if pid in by_pid]
@@ -37008,7 +37008,7 @@ class _SiteBuilder:
 
     def _surname_people(self) -> list[tuple[str, str]]:
         """The people a surname page may list, as `(person id, surname as
-        written)`, sorted by id.
+        written, any apostrophe as the keyboard types it)`, sorted by id.
 
         A relative reading the shared site must not learn that a name is
         carried by someone living, so the list is exactly the people the site
@@ -37040,7 +37040,7 @@ class _SiteBuilder:
                 continue
             if shared and same_name_key(surname) in self.restricted_names.get(pid, ()):
                 continue   # he marked this name private in another name field
-            found.append((pid, surname))
+            found.append((pid, surname.translate(_ONE_APOSTROPHE)))
         return found
 
     def _surname_groups(self) -> list[dict]:
@@ -37129,7 +37129,7 @@ class _SiteBuilder:
                 continue
             also = meta.get('also')
             for spelling in ([also] if isinstance(also, str) else also if isinstance(also, list) else []):
-                key = fold_accents(str(spelling)).lower().strip()
+                key = fold_accents(str(spelling).translate(_ONE_APOSTROPHE)).lower().strip()
                 other = owner.get(key)
                 if other is None or other is target:
                     continue

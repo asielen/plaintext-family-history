@@ -1282,7 +1282,7 @@ article.source .source-reads h2 { margin-top: 0; }
   .page-kind + h1.has-symbol { position: relative; }
   .page-kind + h1.has-symbol > .page-symbol {
     --symbol-h: 3.4rem; position: absolute; left: -0.125rem; margin: 0; height: var(--symbol-h);
-    top: calc((1lh - var(--text-sm) * var(--leading-body) - var(--space-1) - var(--symbol-h)) / 2 + 0.15rem); }
+    top: calc((1.1em - var(--text-sm) * var(--leading-body) - var(--space-1) - var(--symbol-h)) / 2 + 0.15rem); }
   .page-kind + h1.has-symbol > .page-symbol.record-tag { --symbol-h: 3.9rem; left: -0.26rem; }
 }
 .timeline li.tl-marked { list-style: none; position: relative; }

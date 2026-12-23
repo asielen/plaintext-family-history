@@ -1823,8 +1823,9 @@ article.source .source-reads h2 { margin-top: 0; }
   .page-kind + h1.has-symbol { position: relative; }
   .page-kind + h1.has-symbol > .page-symbol {
     --symbol-h: 3.4rem; position: absolute; left: -0.125rem; margin: 0; height: var(--symbol-h);
-    /* Centred on the kind line, the gap under it and the title's first line. */
-    top: calc((1lh - var(--text-sm) * var(--leading-body) - var(--space-1) - var(--symbol-h)) / 2 + 0.15rem); }
+    /* Centred on the kind line, the gap under it and the title's first line
+       (1.1em, h1's line height; the lh unit is too new for some phones). */
+    top: calc((1.1em - var(--text-sm) * var(--leading-body) - var(--space-1) - var(--symbol-h)) / 2 + 0.15rem); }
   .page-kind + h1.has-symbol > .page-symbol.record-tag { --symbol-h: 3.9rem; left: -0.26rem; }
 }
 /* A timeline line with a mark (born, married) shows it in the bullet's place:

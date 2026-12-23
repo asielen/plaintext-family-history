@@ -75,7 +75,10 @@ class CurlTests(unittest.TestCase):
                    ("\"'Cause he was tired,\" she said of 'Old Tom'", '“’Cause he was tired,” she said of ‘Old Tom’'),
                    ("the '49 fire was 'terrible'", 'the ’49 fire was ‘terrible’'),
                    ("class of '49, at the Hartleys' farm", 'class of ’49, at the Hartleys’ farm'),
-                   ("give 'em the Hartleys' horse", 'give ’em the Hartleys’ horse'))
+                   ("give 'em the Hartleys' horse", 'give ’em the Hartleys’ horse'),
+                   ("He stayed 'til the Hartleys' barn burned", 'He stayed ’til the Hartleys’ barn burned'),
+                   ("'Twas his brothers' farm, 'round the hill", '’Twas his brothers’ farm, ’round the hill'),
+                   ("a song, 'Round the Hartleys' table', lost now", 'a song, ‘Round the Hartleys’ table’, lost now'))
 
     def test_a_letter_that_stands_for_a_word_always_takes_the_apostrophe(self):
         self.check(("Jan van 't Hooft of 'Old Fairview'", 'Jan van ’t Hooft of ‘Old Fairview’'),

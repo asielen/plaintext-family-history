@@ -35,8 +35,10 @@ _ENTITY = {'&#39;': "'", '&#x27;': "'", '&apos;': "'", '&#34;': '"', '&#x22;': '
 # Words that can begin with an apostrophe standing for missing letters. The
 # mark opens a quotation when its partner comes later ('Cause of death', 'Till
 # we meet again'); alone it stands for the letters ('cause he was tired).
-# Years are read so too ('49), but a plural's own mark further on (the
-# Hartleys' farm) is not a year's partner.
+# Years are read so too ('49). A plural's own mark further on (the Hartleys'
+# farm) is nobody's partner; after a dropped letter it is only known for one by
+# the word before it, since a title can end so ('Twas the night before
+# Christmas' she read).
 _ELISIONS = frozenset(('tis', 'twas', 'twere', 'twill', 'til', 'till', 'cause', 'bout', 'round', 'neath'))
 # A mark before one of these is never a quotation's, whatever comes later: van
 # 't Hooft, 's-Gravenhage, rock 'n' roll, give 'em. Not an initial ('T. E.
@@ -58,6 +60,7 @@ _YEAR_RE = re.compile(r'(?<![\d.,])(?:1\d|20)\d\d$')
 _FEET_RE = re.compile(r"\d'\s?(?:\d+(?:\s\d+/\d+)?)?[\u00bc-\u00be\u2150-\u215e]?$")
 # A plural's own apostrophe, with the word it belongs to after it: Hartleys' farm.
 _PLURAL_RE = re.compile(r"s'\s+[^\W\d_]", re.I)
+_WHOSE_RE = re.compile(r"\b(?:the|their|his|her|our|my|both|all|two|three|four)\s+[^\W\d_]+$", re.I)
 
 _TAG = r"""<(?:[^"'<>]|"[^"]*"|'[^']*')*>"""
 _TOKEN_RE = re.compile(
@@ -148,7 +151,7 @@ def _has_partner(text: str, i: int, typed: set[int], in_double: bool) -> bool:
                 return False
         elif stands == 'before':
             between += not _NEVER_OPENS_RE.match(text, j + 1)
-        elif not (year and _PLURAL_RE.match(text, j - 1)):
+        elif not (_PLURAL_RE.match(text, j - 1) and (year or _WHOSE_RE.search(text[max(0, j - 40):j]))):
             if not between:
                 return True
             between -= 1

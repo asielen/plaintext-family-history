@@ -1002,7 +1002,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "90daf9ffa1dd30cdf7b581ba3ff40c5be839dfc8ecfa13ea46f03b0bd947466e",
+      "sha256": "d38f7447a4a4a115a478cd9898a481c5a328692f6e56372a62c39d35c9687c21",
       "spec_version": "2.94",
       "src": "design/styles.css"
     },
@@ -2080,7 +2080,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "fd078b043d134b273498947eb35b0d23ccfd41e98118115c66adb4ffdbfd3600",
+      "sha256": "b4c93ef967beb225bc636be7333825ac1c7d5c830fe240036c0ff8a3c67d27f8",
       "spec_version": "2.94",
       "src": "tools/site.py"
     },
@@ -2185,7 +2185,7 @@
     {
       "path": ".fha/tools/site_punct.py",
       "category": "operating",
-      "sha256": "e2d35e683030397724008d1be591ced8e47913ab715dc15980bf2228e8d25e45",
+      "sha256": "bd6503663420c5426f8545182ffe2d635ab55df6419233ecb43ab0572049fc4c",
       "spec_version": "2.94",
       "src": "tools/site_punct.py"
     },
@@ -3033,7 +3033,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "78473de91dd4184d68d67ff198987223399adb11dcd0951015f931a1478a2ebf",
+      "sha256": "2563b79c4e16398617cf469bf0572d74c2ac4451a6fa1bfcae9f1dacbf1b5d5b",
       "spec_version": "2.94",
       "src": "TOOLING.md"
     },
