@@ -1383,6 +1383,30 @@ class TreeFrameTests(unittest.TestCase):
                          [name, 'false'])
         self.assertEqual(cdp.value("document.querySelectorAll('.tree-frame svg [tabindex=\"0\"]').length"), 1)
 
+    def test_a_phones_key_says_what_the_count_of_a_folded_family_is(self):
+        # There the mark is "+ 15" alone, on a marriage line.
+        key = "document.querySelector('[data-chart-key]').textContent"
+        for phone in (False, True):
+            with self.subTest(phone=phone):
+                cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants', phone)
+                self.big(cdp)
+                self.assertNotIn('more people', cdp.value(key))
+                # Fold away the last couple's two children.
+                cdp.value(f"[...{SVG}.querySelectorAll('[data-fold]')].pop().dispatchEvent(new MouseEvent('click', {{bubbles: true, detail: 1}}))")
+                first = cdp.value(f"{SVG}.querySelector('.chart-fold text').textContent")
+                says = '+ 2: 2 more people below. Press it to see them.'
+                self.assertEqual([first, says in cdp.value(key)], ['+ 2', True] if phone else ['+ 2 below', False])
+                # Not on paper, where the mark says "below" itself.
+                paper = [t for s in self._pdf(cdp) for _, t in s[2]]
+                self.assertIn('+ 2 below', paper)
+                self.assertNotIn('more people', ' '.join(paper))
+                cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
+                self.assertNotIn('more people', cdp.value("document.querySelector('.chart-leaf-foot').textContent"))
+                cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
+                self.assertEqual(says in cdp.value(key), phone)
+                cdp.value(self.OPEN_ALL)
+                self.assertNotIn('more people', cdp.value(key))
+
     def test_a_saved_chart_has_the_counts_and_not_the_minus(self):
         cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants')
         if not cdp.value('!!window.FhaSaveChart'):

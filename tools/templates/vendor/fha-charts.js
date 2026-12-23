@@ -184,7 +184,7 @@
 
   /* What a chart drew, for its legend. */
   function newMarks() {
-    return { sex: false, empty: false, priv: false, weak: false, guess: false, step: false, short: false };
+    return { sex: false, empty: false, priv: false, weak: false, guess: false, step: false, short: false, more: 0 };
   }
 
   /* One person's attributes: the selectable group a click or Enter acts on. */
@@ -1064,6 +1064,7 @@
      * the screen's width, so it sits on their marriage line. */
     function fold(f, row, right, who) {
       if (!f || (opts && f.open)) return;    // nothing to press on paper
+      if (slim && !f.open) marks.more = marks.more || f.count;
       var words = foldWords(f), w = foldWide(f), cy = row.y + row.h / 2;
       var left = slim ? row.x + bw + mw / 2 - w / 2 : right + 10;
       var label = f.open ? 'Fold away the family of ' + who :
@@ -1897,6 +1898,8 @@
     if (marks.weak) out.push('Faded: a tie that rests on weak proof, such as a family story.');
     if (marks.guess) out.push('Dotted: an unsourced guess, not yet backed by a record.');
     if (marks.short) out.push('In the narrow cells: b. = born, d. = died, abt. = about, bef. = before, aft. = after.');
+    // A phone's mark on a marriage line has room for the number alone.
+    if (marks.more) out.push('+ ' + marks.more + ': ' + marks.more + ' more ' + (marks.more === 1 ? 'person' : 'people') + ' below. Press it to see them.');
     return out.join(' ');
   }
 
@@ -2083,8 +2086,8 @@
       if (state.preview) { frame.putAside(); fresh = fresh || !hold; }
       else if (fresh) { hold = null; fresh = false; }
       // Descendants has print pages of its own, and the preview shows them.
-      var paged = state.type === 'descendants';
-      var plan = state.preview && paged ? descendantsPages(data, state) : null;
+      var paged = state.type === 'descendants', marks = newMarks();
+      var plan = state.preview && paged ? descendantsPages(data, state, marks) : null;
       // The frame as this drawing will have it, before its width is read.
       sheet.classList.toggle('chart-preview', state.preview && !paged);
       sheet.hidden = !!plan;
@@ -2123,7 +2126,7 @@
       var picker = q('#chart-start');
       if (picker && doc.activeElement !== picker) picker.value = nameOf(data, state.root, state);
       q('[data-chart-tiles-print]').setAttribute('aria-hidden', String(!plan));
-      if (plan) leaves(plan, drawn.marks);
+      if (plan) leaves(plan, marks);
       else buildTiles(drawn.marks);
     }
 
