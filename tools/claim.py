@@ -573,13 +573,13 @@ def _checked_roles(
                          'Nothing was changed.'), None
         if word not in CLAIM_ROLE_WORDS | set(CLAIM_ROLE_SYNONYMS) | {'subject'}:
             descriptive.append(word)
-        refusal, _date, ids = _validate_field_args(
-            result, archive_root, place=None, place_text=None, persons=list(people),
-            confidence=None, date=None)
-        if refusal is not None:
-            return refusal, None
-        kept = out.setdefault(word, [])
-        kept.extend(p for p in ids or [] if p not in kept)
+        out.setdefault(word, []).extend(people)
+    refusal, _date, _ids = _validate_field_args(
+        result, archive_root, place=None, place_text=None, persons=_role_people(out),
+        confidence=None, date=None)
+    if refusal is not None:
+        return refusal, None
+    out = {word: list(dict.fromkeys(map(normalize_id, ids))) for word, ids in out.items()}
     if not out:
         return _fail(result, 'failed', '--role was empty. Give each part and who has it, '
                      'e.g. --role child:p-de957bcda1.'), None
@@ -853,11 +853,10 @@ def _offering(run: Callable[..., Result], asked: dict, command: Command, claim: 
     It is tried first, by the very code that runs it when he pastes it. One
     that would be refused or change nothing is not printed, nor one that marries
     three people, gives one birth two children, or leaves out whoever the event
-    is about.
-    The line above it is worked out from the parts before and after
-    (`_what_it_does`), so the two cannot differ; a `when` line, for a question
-    of another kind, has what anybody loses put before it. A command with
-    `p-…` in it, for him to fill in, cannot be tried."""
+    is about. The line above it is worked out from the parts before and after
+    (`_what_it_does`), so the two cannot differ; a `when` line, for a question of
+    another kind, has what anybody loses put before it. A command with `p-…` in
+    it, for him to fill in, cannot be tried."""
     def offer(roles: RoleMap | None = None, *, people: list[str] | None = None,
               confirm: bool = False, when: str = '', note: str = '') -> tuple[Way, ...]:
         if asked['_trial']:

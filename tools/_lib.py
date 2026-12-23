@@ -21436,11 +21436,9 @@ def record_display_names(archive_root: str | Path, ids: Iterable[str]) -> dict[s
     people_dir = root / 'people'
     if want_people and people_dir.is_dir():
         for path in people_dir.rglob('*.md'):
-            parsed = parse_filename(path)
-            if not parsed or parsed.get('id_type') != 'P' or parsed.get('is_companion'):
-                continue
-            pid = normalize_id(parsed['id_str'])
-            if pid not in want_people or pid in names:
+            pid = normalize_id(path.stem[-12:])
+            parsed = parse_filename(path) if pid in want_people and pid not in names else None
+            if not parsed or parsed['is_companion']:
                 continue
             meta = _person_frontmatter_all(path)
             if meta and normalize_id(str(meta.get('id') or pid)) == pid:

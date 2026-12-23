@@ -41,6 +41,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import claim  # noqa: E402
+import confirm  # noqa: E402
 import event  # noqa: E402
 import index  # noqa: E402
 import lint  # noqa: E402
@@ -490,6 +491,20 @@ class HisTieStaysHisTests(_Corrections):
                 self.assertEqual(folded, 1)
                 self.assertIn(f'relationships:\n{self.HERS}    claims:\n      - "[[{OTHER_CID}]]"\n---\n',
                               text)
+
+    def test_a_merge_of_two_records_keeps_it_his(self) -> None:
+        # He typed it on the record that turned out to be Ada's too.
+        self.holding(_claim(BIRTH.replace(ADA, JOHN), people=(JOHN, MARGARET, THOMAS)))
+        self.give(JOHN, self.HERS)
+        code, said = self.run_cli(CID, '--status', 'accepted')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        merged = confirm.run_confirm_merge(self.root, person_merged=JOHN, into=ADA, reason='One girl.')
+        self.assertTrue(merged.ok, merged.messages)
+        self.assertEqual(self.listed(ADA), [(MARGARET, 'parent', [CID]), (THOMAS, 'parent', [CID])])
+        code, said = self.run_cli(CID, '--persons', f'{ADA},{THOMAS}',
+                                  '--role', f'child:{ADA}', '--role', f'parent:{THOMAS}')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.listed(ADA), [(MARGARET, 'parent', []), (THOMAS, 'parent', [CID])])
 
     def test_an_editor_that_rewrites_the_header_only_makes_it_his(self) -> None:
         self.accepted(_claim(BIRTH))
