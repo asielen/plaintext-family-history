@@ -1324,7 +1324,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "2b269944ab8a7432a0dc8d9866cd04097e5c3cfb600cdf002637f21158c4a8d3",
+      "sha256": "df019ed29e6f197e23eb7d68d97a94a0866a5843205f1a58dbb0e7362819c77c",
       "spec_version": "2.94",
       "src": "tools/_lib.py"
     },
@@ -1625,7 +1625,7 @@
     {
       "path": ".fha/tools/photoindex.py",
       "category": "operating",
-      "sha256": "81369df0084db8a04707d57de5aec3926bf84223bd5e9fbc043d4c71d019f947",
+      "sha256": "fd67b89bf36f952be75cb9773be2212b57dd8334552a0939f19705e57e60e6fa",
       "spec_version": "2.94",
       "src": "tools/photoindex.py"
     },
@@ -2844,7 +2844,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "5b7f06805c0d21c68c4ecbd36d370871d1c29cae6e0b416dad1ad3ff9030aa95",
+      "sha256": "9ce1cb7a8d6f3b6081f40a6ca8addc11be848b4b362b355ae461a2d12ee27b5b",
       "spec_version": "2.94",
       "src": "TOOLING.md"
     },

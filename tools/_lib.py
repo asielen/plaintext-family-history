@@ -277,10 +277,12 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    clear_read_only_bit / cleanup_exiftool_tmp / format_exiftool_tmp_error - #110
 #    format_exiftool_webp_error - what to do about an exiftool too old for WebP
 #    exiftool_write_failure    - exit code AND report read (exit 0 can still fail)
-#    _argfile_line             - one UTF-8 exiftool argfile line (#[CSTR], survives any value)
+#    _file_for_exiftool / _argfile_line - what exiftool is told, in a UTF-8 file, word for word
 #    expected_keyword_fields  - the writer's resulting state, for previews and verifiers
 #    iptc_charset_plan         - write a legacy Latin-1 IPTC block in Latin-1, never relabel it
+#    _write_in_place           - every write into an original: safety copy, argument file, report
 #    write_embedded_keywords   - THE keyword writer: add/remove in every field, one call
+#    read_photo_comment / write_photo_comment - the comment a photo's summary is kept in
 #
 #  Record parsing
 #    read_text_exact            - newline-exact record read (no CRLF/LF translation)
@@ -8448,7 +8450,7 @@ def _run_exiftool(args: list[str], path: str | Path, *, command: str) -> subproc
     cmd, name = ['exiftool', *args, str(path)], None
     if os.name == 'nt' and not str(path).isascii():
         cmd = ['exiftool', '-charset', 'filename=utf8', *args, '-@', '-']
-        name = _argfile_line(str(path)) + '\n'
+        name = os.path.abspath(path) + '\n'     # a line that began with `#` would be passed over
     try:
         return subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8',
                               errors='replace', input=name, **_EXIFTOOL_START)
@@ -8456,16 +8458,16 @@ def _run_exiftool(args: list[str], path: str | Path, *, command: str) -> subproc
         raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
 
 
-def read_keyword_row(path: str | Path, *, command: str) -> dict:
-    """One exiftool read of a file's keyword fields; its JSON row (or {}).
+def _exiftool_row(fields: Iterable[str], path: str | Path, *, command: str) -> dict:
+    """One exiftool read of some fields of one file; its JSON row (or {}).
 
     Raises `ExiftoolUnavailableError` when exiftool is missing and a plain
     RuntimeError when it ran but could not read this file (or printed
-    something that is not JSON). "No keywords" is an empty row, never an
-    exception.
+    something that is not JSON). A field the file does not have is not in the
+    row; that is never an exception.
     """
     path = Path(path)
-    proc = _run_exiftool(['-j', *KEYWORD_READ_ARGS], path, command=command)
+    proc = _run_exiftool(['-j', *fields], path, command=command)
     if proc.returncode != 0:
         raise RuntimeError(f'exiftool failed reading {path.name}: {proc.stderr.strip()}')
     try:
@@ -8473,6 +8475,11 @@ def read_keyword_row(path: str | Path, *, command: str) -> dict:
     except json.JSONDecodeError as e:
         raise RuntimeError(f'exiftool returned invalid JSON: {e}') from e
     return rows[0] if rows and isinstance(rows[0], dict) else {}
+
+
+def read_keyword_row(path: str | Path, *, command: str) -> dict:
+    """A file's keyword fields, as `_exiftool_row` reads them."""
+    return _exiftool_row(KEYWORD_READ_ARGS, path, command=command)
 
 
 def read_embedded_keywords(path: str | Path, *, command: str) -> list[str]:
@@ -8562,17 +8569,28 @@ def exiftool_write_failure(proc, *, expect_change: bool) -> str | None:
     return None
 
 
-def _argfile_line(arg: str) -> str:
-    """One exiftool argfile line that reaches exiftool exactly as written.
+@contextlib.contextmanager
+def _file_for_exiftool(text: str, suffix: str) -> Iterator[str]:
+    """A private file that holds `text` for as long as exiftool reads it."""
+    fd, name = tempfile.mkstemp(prefix='fha-exiftool-', suffix=suffix)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as fh:
+            fh.write(text)
+        yield name
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(name)
 
-    `#[CSTR]` makes exiftool read the line as a C string, so a value's leading
-    whitespace or a leading `#` survives; a backslash is doubled and any other
-    control character escaped. Everything else - accents, `Ł`, `ő` - is
-    written as UTF-8 text.
+
+def _argfile_line(arg: str) -> str:
+    """One exiftool argument file line that reaches exiftool exactly as written.
+
+    exiftool takes a line as it stands but for one space after the `=`, which
+    it drops: a value that begins with one gets one more here. (A line marked
+    `#[CSTR]` is no use, because it puts a backslash before every `$` and `@`.) A
+    value of several lines cannot go this way; `write_photo_comment` has another.
     """
-    escaped = arg.replace('\\', '\\\\')
-    escaped = ''.join(c if ord(c) >= 0x20 else f'\\x{ord(c):02x}' for c in escaped)
-    return '#[CSTR]' + escaped
+    return re.sub(r'^(-[-:\w]+\+?=)(?=\s)', r'\1 ', arg) + '\n'
 
 
 def expected_keyword_fields(before: dict[str, list[str]], add: list[str],
@@ -8673,6 +8691,50 @@ def _counts_differ(want: dict[str, list[str]], got: dict[str, list[str]]) -> str
     return None
 
 
+def _write_in_place(path: Path, args: list[str], *, backup: 'OriginalBackup', command: str,
+                    expect_change: bool) -> str | None:
+    """Let exiftool change one file of his; None, or what went wrong in plain words.
+
+    Every write into an original goes through here. The run's `OriginalBackup`
+    takes its pristine copy first, and a refused copy refuses the write
+    (TOOLING §13f). `args` say what to change. They travel in a UTF-8 argument
+    file, because Windows hands a command line over in the local alphabet,
+    where `Łódź` becomes `L?dz`.
+    """
+    try:
+        backup.ensure(path)
+    except BackupRefused as e:
+        return str(e)
+    clear_read_only_bit(path)
+    cleanup_exiftool_tmp(path)
+    lines = ['-charset', 'UTF8', *args, '-overwrite_original_in_place']
+    with _file_for_exiftool(''.join(map(_argfile_line, lines)), '.args') as argfile:
+        proc = _run_exiftool(['-@', argfile], path, command=command)
+    failure = exiftool_write_failure(proc, expect_change=expect_change)
+    if failure is not None:
+        cleanup_exiftool_tmp(path)
+        return format_exiftool_webp_error(format_exiftool_tmp_error(failure, path), path)
+    return None
+
+
+def read_photo_comment(path: str | Path, *, command: str) -> str | None:
+    """The comment (`UserComment`) a photo carries, or None. It is where a
+    summary is kept; raises what `_exiftool_row` raises."""
+    comment = _exiftool_row(('-UserComment',), path, command=command).get('UserComment')
+    # A caption such as '1912' comes back as a number: it is his text all the same.
+    return None if comment is None else str(comment)
+
+
+def write_photo_comment(path: str | Path, text: str, *, backup: 'OriginalBackup',
+                        command: str) -> str | None:
+    """Write a photo's comment, and no other field: the captions a person
+    writes himself are never named here (SPEC §20 rule 5). None, or what went
+    wrong. exiftool reads the words from a file, because they may span lines."""
+    with _file_for_exiftool(text, '.txt') as words:
+        return _write_in_place(Path(path), ['-charset', 'filename=utf8', f'-UserComment<={words}'],
+                               backup=backup, command=command, expect_change=True)
+
+
 def write_embedded_keywords(
     path: str | Path, *, add: Iterable[str] = (), remove: Iterable[str] = (),
     backup: 'OriginalBackup', command: str, add_tags: Iterable[str] | None = None,
@@ -8703,10 +8765,8 @@ def write_embedded_keywords(
     state is reported as a failure (patterns §4: exiftool can say "updated"
     and still not have done what was asked).
 
-    Before writing, the run's `OriginalBackup` takes its pristine copy
-    (TOOLING §13f) - a refused copy refuses the write - and the read-only bit
-    and any stray `_exiftool_tmp` are cleared (#110). After, exiftool's report
-    is read, not only its exit code (`exiftool_write_failure`).
+    The write itself is `_write_in_place`: the pristine copy first (TOOLING
+    §13f), and exiftool's report read, not only its exit code.
 
     The IPTC block's own character set is respected (`iptc_charset_plan`): a
     legacy Latin-1 block is written in Latin-1 and never relabelled, so its
@@ -8750,19 +8810,13 @@ def write_embedded_keywords(
         except RuntimeError as e:
             return str(e)
     try:
-        backup.ensure(path)
-    except BackupRefused as e:
-        return str(e)
-    try:
         iptc = iptc_charset_plan(path, add + remove, command=command)
     except ExiftoolUnavailableError:
         raise
     except RuntimeError as e:
         return str(e)
     iptc_skip = set(iptc['skip'])
-    clear_read_only_bit(path)
-    cleanup_exiftool_tmp(path)
-    args: list[str] = ['-charset', 'UTF8', '-charset', f'iptc={iptc["charset"]}']
+    args: list[str] = ['-charset', f'iptc={iptc["charset"]}']
     if (iptc['set_ccs'] and 'IPTC:Keywords' in tags_for_add
             and any(not v.isascii() for v in add)):
         args.append('-IPTC:CodedCharacterSet=UTF8')
@@ -8774,21 +8828,10 @@ def write_embedded_keywords(
             if tag == 'IPTC:Keywords' and value in iptc_skip:
                 continue
             args.extend((f'-{tag}-={value}', f'-{tag}+={value}'))
-    args.append('-overwrite_original_in_place')
-    fd, argfile = tempfile.mkstemp(prefix='fha-exiftool-', suffix='.args')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as fh:
-            fh.write(''.join(_argfile_line(a) + '\n' for a in args))
-        proc = _run_exiftool(['-@', argfile], path, command=command)
-    finally:
-        try:
-            os.unlink(argfile)
-        except OSError:
-            pass
-    failure = exiftool_write_failure(proc, expect_change=bool(add and tags_for_add))
+    failure = _write_in_place(path, args, backup=backup, command=command,
+                              expect_change=bool(add and tags_for_add))
     if failure is not None:
-        cleanup_exiftool_tmp(path)
-        return format_exiftool_webp_error(format_exiftool_tmp_error(failure, path), path)
+        return failure
     if report is not None:
         report['written'] = True
         report['iptc_skipped'] = [v for v in add if v in iptc_skip]
