@@ -17,8 +17,9 @@ What a relative gets:
   boxes that line up on a phone.
 - On Descendants a family folds away beside its couple, and "+ 14 below"
   says how many people a fold or the generations setting hides.
-- On a phone Descendants shows a couple together: its boxes are as wide as
-  the names need, and a long name goes on to a second line, never cut.
+- On a phone Descendants shows a couple together, and Pedigree a person and
+  both parents: the boxes are as wide as the names need, and a long name goes
+  on to a second line, never cut.
 - Descendants prints on as many sheets as its names need to stay readable,
   each with the start person's name.
 - By keyboard a chart is one Tab stop, and the arrow keys go box to box.
@@ -266,6 +267,12 @@ def _said(svg: str) -> dict:
     return out
 
 
+def _boxes(svg: str) -> dict:
+    """Where each box is: {key: (left, top, width, height)}."""
+    return {m[0]: tuple(map(float, m[1:])) for m in re.findall(
+        r'data-id="([^"]+)"[^>]*><rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"', svg)}
+
+
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
 class DescendantsNamesTests(unittest.TestCase):
 
@@ -274,9 +281,7 @@ class DescendantsNamesTests(unittest.TestCase):
         s.update(state)
         return node(CHARTS_JS, 'out(M.draw({people: %s}, %s).svg);' % (json.dumps(people or _long_names()), json.dumps(s)))
 
-    def boxes(self, svg):
-        return {m[0]: tuple(map(float, m[1:])) for m in re.findall(
-            r'data-id="([^"]+)"[^>]*><rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"', svg)}
+    boxes = staticmethod(_boxes)
 
     def test_no_name_is_cut_on_a_phone_or_a_desktop(self):
         want = {k: p.get('n', 'Private') for k, p in _long_names().items()}
@@ -324,6 +329,74 @@ class DescendantsNamesTests(unittest.TestCase):
         people = {'r': {'n': 'Ira Hartley', 'sp': [['w', '1900']]}, 'w': {'n': 'Grace Cole'},
                   'k': {'n': 'Jasper Hartley', 'p': [['r', '', ''], ['w', '', '']]}}
         self.assertEqual(self.boxes(self.draw(902, people)), {'r': (10, 10, 200, 36), 'w': (266, 10, 200, 36), 'k': (50, 58, 200, 36)})
+
+
+def _ancestors(names=LONG_NAMES, gens=4) -> dict:
+    """A person and `gens - 1` full generations above, each the parent of the
+    one with half their number, taking `names` in turn."""
+    return {f'a{n}': {'n': names[n % len(names)], 'y': '1876–1944', 's': 'f' if n % 2 else 'm',
+                      'p': [[f'a{2 * n}', '', ''], [f'a{2 * n + 1}', '', '']] if 2 * n < 2 ** gens else []}
+            for n in range(1, 2 ** gens)}
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class PhonePedigreeTests(unittest.TestCase):
+
+    def draw(self, people, room=300, paper=None, **state):
+        s = {'type': 'pedigree', 'root': 'a1', 'gen': 3, 'dates': True, 'hide': False, 'walls': True, 'room': room}
+        s.update(state)
+        return node(CHARTS_JS, 'out(M.pedigreeSvg({people: %s}, %s, {}, %s));' % (json.dumps(people), json.dumps(s), json.dumps(paper)))
+
+    def test_a_person_and_both_parents_fit_the_screen_with_their_whole_names(self):
+        # 300 and 277: the frame on phones 390 and 360 pixels wide, names at 14px.
+        people = _ancestors()
+        for room in (300, 277):
+            for gen in (3, 4):
+                with self.subTest(room=room, gen=gen):
+                    svg = self.draw(people, room, gen=gen)
+                    self.assertEqual({k: v[0] for k, v in _said(svg).items()}, {f'a{n}': people[f'a{n}']['n'] for n in range(1, 2 ** gen)})
+                    self.assertNotIn('…', svg)
+                    at = _boxes(svg)
+                    for key in ('a1', 'a2', 'a3'):
+                        self.assertGreaterEqual(at[key][0], 0)
+                        self.assertLessEqual(at[key][0] + at[key][2], room)
+
+    def test_short_names_leave_room_for_the_grandparents(self):
+        at = _boxes(self.draw(_ancestors(['Ida Marr', 'Ira Cole'])))
+        self.assertEqual({b[2] for b in at.values()}, {96})
+        self.assertLess(at['a4'][0], 230)
+
+    def test_boxes_stand_clear_and_each_person_between_the_parents(self):
+        # The second family's boxes are of every height, some taller than
+        # the parents they stand between.
+        uneven = {'a1': {'n': 'Ida Marr', 'p': [['a2', '', ''], ['a3', '', '']]},
+                  'a2': {'n': f'{LONG_NAMES[1]} Margaretha Josephine {LONG_NAMES[0]}', 'y': '1876–1944', 's': 'm', 'p': [['a4', '', ''], ['a5', '', '']]},
+                  'a3': {'n': LONG_NAMES[1], 's': 'f', 'p': [['a6', '', '']]}, 'a4': {'n': 'Li', 's': 'm'},
+                  'a5': {'n': f'Margaretha {LONG_NAMES[1]}', 'y': '1851–1919', 's': 'f'}, 'a6': {'n': 'Jo', 's': 'm'}}
+        for people, walls in ((_ancestors(gens=5), True), (uneven, False)):
+            svg = self.draw(people, gen=5, walls=walls)
+            at = _boxes(svg)
+            self.assertEqual(set(at), set(people))
+            mid = {k: b[1] + b[3] / 2 for k, b in at.items()}
+            for key, p in people.items():
+                if p.get('p'):
+                    self.assertAlmostEqual(mid[key], sum(mid[t[0]] for t in p['p']) / len(p['p']), delta=0.2)
+            columns = {}
+            for left, top, _wide, tall in at.values():
+                columns.setdefault(left, []).append((top, top + tall))
+            _, _, wide, high = map(float, re.search(r'viewBox="([^"]+)"', svg).group(1).split())
+            self.assertGreater(wide, max(b[0] + b[2] for b in at.values()))
+            for column in columns.values():
+                column.sort()
+                self.assertGreaterEqual(column[0][0], 0)
+                self.assertLessEqual(column[-1][1], high)
+                for (_, end), (top, _) in zip(column, column[1:]):
+                    self.assertGreaterEqual(top - end, 7.9)
+
+    def test_paper_and_a_wide_screen_keep_the_usual_boxes(self):
+        people = _ancestors()
+        self.assertEqual(self.draw(people, room=902), self.draw(people, room=None))
+        self.assertEqual(self.draw(people, room=300, paper={'paper': True}), self.draw(people, room=None, paper={'paper': True}))
 
 
 def _big_family() -> dict:
@@ -794,50 +867,113 @@ class TreeFrameTests(unittest.TestCase):
         Object.keys(p).filter(k => !p[k].pv).forEach(function (k, i) { p[k].n = names[i %% names.length]; });
         location.hash = location.hash.replace(/&gen=.|$/, '&gen=4'); })()""" % json.dumps(LONG_NAMES)
 
+    # What each box says and how large, and every line that leaves its box.
+    WORDS = f"""(function () {{ var svg = {SVG}, scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+        var out = {{over: [], names: [], years: [], said: {{}}, tight: 0}};
+        svg.querySelectorAll('.chart-node').forEach(function (n) {{
+          var box = n.querySelector('rect').getBoundingClientRect();
+          n.querySelectorAll('text').forEach(function (t, i) {{
+            if (!i) out.said[n.dataset.id] = t.textContent;
+            (i ? out.years : out.names).push(parseFloat(getComputedStyle(t).fontSize) * scale);
+            (t.children.length ? [...t.children] : [t]).forEach(function (line) {{
+              var g = document.createRange(); g.selectNodeContents(line);
+              var r = g.getBoundingClientRect();
+              if (r.left < box.left + 4 || r.right > box.right - 4 || r.top < box.top || r.bottom > box.bottom) out.over.push(line.textContent);
+              out.tight = Math.max(out.tight, (r.width + 14 * scale) / box.width);
+            }});
+          }});
+        }});
+        out.want = Object.fromEntries(Object.keys(out.said).map(k => [k, FHA_CHART.people[k].n || 'Private']));
+        return out; }})()"""
+
+    def words(self, cdp):
+        """Every name whole, inside its box and at 14px, its years at 12."""
+        got = cdp.value(self.WORDS)
+        self.assertEqual(got['over'], [])
+        self.assertEqual(got['said'], got['want'])
+        self.assertGreater(min(got['names']), 13.95)
+        self.assertGreater(min(got['years'], default=12), 11.95)
+        return got
+
     def test_every_name_stays_inside_its_box(self):
         for phone in (False, True):
             with self.subTest(phone=phone):
                 cdp = self.tab(f'charts.html#start={CALVIN}&type=descendants&gen=3', phone)
                 cdp.value(self.LONG)
                 cdp.frames(12)
-                got = cdp.value(f"""(function () {{ var svg = {SVG}, scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
-                    var out = {{over: [], names: [], years: [], said: {{}}, tight: 0}};
-                    svg.querySelectorAll('.chart-node').forEach(function (n) {{
-                      var box = n.querySelector('rect').getBoundingClientRect();
-                      n.querySelectorAll('text').forEach(function (t, i) {{
-                        if (!i) out.said[n.dataset.id] = t.textContent;
-                        (i ? out.years : out.names).push(parseFloat(getComputedStyle(t).fontSize) * scale);
-                        (t.children.length ? [...t.children] : [t]).forEach(function (line) {{
-                          var g = document.createRange(); g.selectNodeContents(line);
-                          var r = g.getBoundingClientRect();
-                          if (r.left < box.left + 4 || r.right > box.right - 4 || r.top < box.top || r.bottom > box.bottom) out.over.push(line.textContent);
-                          out.tight = Math.max(out.tight, (r.width + 14 * scale) / box.width);
-                        }});
-                      }});
-                    }});
-                    out.want = Object.fromEntries(Object.keys(out.said).map(k => [k, FHA_CHART.people[k].n || 'Private']));
-                    var f = {BOX}.getBoundingClientRect(), two = [...svg.querySelectorAll('.chart-node rect')].slice(0, 2).map(r => r.getBoundingClientRect());
-                    out.couple = [two[0].left - f.left, f.right - two[1].right, two[0].top - two[1].top];
-                    return out; }})()""")
-                self.assertEqual(got['over'], [])
-                self.assertEqual(got['said'], got['want'])
+                got = self.words(cdp)
                 self.assertIn('Private', got['want'].values())
-                self.assertGreater(min(got['names']), 13.95)
-                self.assertGreater(min(got['years']), 11.95)
                 # The husband and wife the chart starts from are side by side on the screen.
-                self.assertGreaterEqual(got['couple'][0], 0)
-                self.assertGreaterEqual(got['couple'][1], 0)
-                self.assertEqual(got['couple'][2], 0)
+                couple = cdp.value(f"""(function () {{ var f = {BOX}.getBoundingClientRect(),
+                    two = [...{SVG}.querySelectorAll('.chart-node rect')].slice(0, 2).map(r => r.getBoundingClientRect());
+                    return [two[0].left - f.left, f.right - two[1].right, two[0].top - two[1].top]; }})()""")
+                self.assertGreaterEqual(couple[0], 0)
+                self.assertGreaterEqual(couple[1], 0)
+                self.assertEqual(couple[2], 0)
                 if phone:    # and the boxes are no wider than the names need
                     self.assertGreater(got['tight'], 0.9)
 
+    def test_a_phones_first_screen_shows_a_person_and_both_parents_whole(self):
+        # How far each of the three boxes is from the frame's sides, from the
+        # top of the screen and from the strip of buttons.
+        three = f"""(function () {{ var f = document.querySelector('.tree-frame').getBoundingClientRect(),
+            foot = document.querySelector('.tree-frame-buttons').getBoundingClientRect(), root = {SVG}.querySelector('.chart-root').dataset.id;
+            return [root].concat(FHA_CHART.people[root].p.filter(t => !t[1]).map(t => t[0])).map(function (k) {{
+              var r = {SVG}.querySelector('[data-id="' + k + '"] rect').getBoundingClientRect();
+              return [r.left - f.left, f.right - r.right, r.top, foot.top - r.bottom, innerHeight - foot.bottom];
+            }}); }})()"""
+        for size in self.PHONES:
+            for who in (EDITH, CALVIN, THOMAS, 'long names'):
+                with self.subTest(size=size, who=who):
+                    cdp = self.tab(f"charts.html#start={EDITH if who == 'long names' else who}&type=pedigree", phone=size)
+                    if who == 'long names':    # all seven people, on three lines each
+                        cdp.value(self.FULL.replace('&gen=6', '&gen=3') + json.dumps([LONG_NAMES[0], 'f1', 'pedigree']).join(('.apply(null, ', ')')))
+                        cdp.frames(12)
+                        self.assertEqual(len(cdp.value(self.WORDS)['said']), 7)
+                    self.words(cdp)
+                    got = cdp.value(three)
+                    self.assertEqual(len(got), 3)
+                    self.assertEqual(cdp.value('scrollY'), 0)
+                    for left, right, top, above, seen in got:
+                        self.assertGreaterEqual(min(left, right), 0)
+                        self.assertGreaterEqual(min(top, seen), 0)
+                        # Three lines for everyone take a taller phone.
+                        if who != 'long names' or size[1] > 800:
+                            self.assertGreaterEqual(above, 0)
+
+    def test_paper_has_the_wide_pedigree_whatever_the_screen(self):
+        cdp = self.tab(f'charts.html#start={EDITH}&type=pedigree', phone=True)
+        def width(where):
+            return cdp.value(f"+document.querySelector('{where} .chart-root rect').getAttribute('width')")
+        preview = "document.querySelector('[data-chart-opt=preview]').click()"
+        narrow = width('.tree-frame')
+        self.assertLess(narrow, 138)
+        cdp.value(preview)
+        self.assertEqual(width('.tree-frame'), 180)
+        cdp.value(preview)
+        self.assertEqual(width('.tree-frame'), narrow, 'back on the screen')
+        cdp.value("(function () { var s = document.querySelector('[data-chart-tiles]'); s.value = '2'; s.dispatchEvent(new Event('change')); })()")
+        self.assertEqual(width('.chart-tile'), 180)
+        self.assertEqual(width('.tree-frame'), narrow)
+
+    def test_a_chart_over_two_sheets_fills_them(self):
+        # Its size on the screen, and the reader's zoom, stay on the screen.
+        cdp = self.tab(f'charts.html#start={EDITH}&type=pedigree&gen=3')
+        cdp.value("(function () { var s = document.querySelector('[data-chart-tiles]'); s.value = '2'; s.dispatchEvent(new Event('change')); })()")
+        cdp.paper()
+        cdp.frames(2)
+        wide, high, most, shape = cdp.value("""(function () { var s = document.querySelector('.chart-tile svg'), r = s.getBoundingClientRect(),
+            v = s.viewBox.baseVal; return [r.width, r.height, parseFloat(getComputedStyle(s).maxHeight), v.width / v.height]; })()""")
+        self.assertAlmostEqual(high, min(most, wide / shape), delta=1)
+
     def test_a_turned_phone_has_wide_boxes_again(self):
-        for page, wide in ((f'charts.html#start={self.FELIX}&type=descendants', 200), (f'persons/{THOMAS}.html', 200)):
+        for page, wide in ((f'charts.html#start={self.FELIX}&type=descendants', 200), (f'charts.html#start={EDITH}&type=pedigree', 180),
+                           (f'persons/{THOMAS}.html', 200)):
             with self.subTest(page=page):
                 cdp = self.tab(page, phone=True)
                 if not page.startswith('charts'):
                     cdp.value("document.querySelector('[data-ptree-view=descendants]').click()")
-                width = "+document.querySelector('.tree-frame .chart-descendants .chart-node rect').getAttribute('width')"
+                width = f"+{SVG}.querySelector('.chart-node rect').getAttribute('width')"
                 self.assertLess(cdp.value(width), 138)
                 cdp.phone(844, 390)
                 cdp.wait_for(f'{width} >= {wide}', 5, 'the wide boxes')

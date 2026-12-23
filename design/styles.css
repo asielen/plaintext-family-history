@@ -2690,7 +2690,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
   display: flex; flex-direction: column; aspect-ratio: 11 / 8.5; max-width: 62rem; background: var(--paper); }
 .chart-sheet.chart-preview .tree-frame { flex: 1; min-height: 0; display: flex; }
 .chart-sheet.chart-preview .tree-frame-tools { display: none; }
-.chart-sheet.chart-preview .chart-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.chart-sheet.chart-preview .chart-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: none; }
 .chart-sheet.chart-preview .chart-body svg { max-height: 100%; width: auto; max-width: 100%; }
 .chart-sheet.chart-preview .chart-print-head { display: block; }
 [data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 8.5 / 11; max-width: 40rem; }

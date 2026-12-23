@@ -581,34 +581,66 @@
       esc(nameOf(data, state.root, state)) + '">' + out.join('') + '</svg>';
   }
 
-  /* The pedigree's boxes: on the screen, and the tighter set a printed
-   * sheet takes (boxes closer together, narrower columns, the years a size
-   * larger), so five generations print on one sheet with names at 8 points
-   * or more. `pitch` is the room each box of the last column takes. */
-  var PED = { bw: 180, bh: 40, cw: 212, pitch: 48, years: 10.5, chars: 26 };
-  var PED_PAPER = { bw: 168, bh: 30, cw: 180, pitch: 33, years: 11, chars: 23 };
-
   /* The pedigree: the start person on the left and each generation of
    * ancestors in a column to the right, father above mother. Each person
    * sits midway between their parents, and a person with no parents drawn
    * takes a row of their own, so a tree with few lines known stays short;
-   * the drawing ends at the last generation with anyone in it.
+   * the drawing ends at the last generation with anyone in it. In a narrow
+   * frame (`isSlim`) its boxes are a phone's.
    * `opts.paper` draws the printed sheet's boxes; `opts.half` (1 or 2)
    * only the start person and the father's or the mother's side, for a
    * chart printed on two sheets. `opts.bw` widens the boxes (and their
    * columns) where the sheet has room, so a long name prints whole. */
   function pedigreeSvg(data, state, marks, opts) {
     opts = opts || {};
-    var geo = opts.paper ? PED_PAPER : PED;
-    var G = state.gen, s = slots(data, state.root, G);
-    var bw = Math.max(geo.bw, opts.bw || 0), bh = geo.bh, cw = geo.cw + (bw - geo.bw);
-    var chars = geo.chars + Math.floor((bw - geo.bw) / (12 * 0.56));
+    var s = slots(data, state.root, state.gen);
     function shown(n) {
       if (n === 1) return true;
-      if (n >= Math.pow(2, G) || (opts.half && sideOf(n) !== opts.half)) return false;
+      if (n >= Math.pow(2, state.gen) || (opts.half && sideOf(n) !== opts.half)) return false;
       var known = s.ids[n >> 1] && !isPrivate(data, s.ids[n >> 1], state);
       return !!(s.ids[n] || (state.walls && known));
     }
+    var set = (!opts.paper && isSlim(state) ? slimPedigree : widePedigree)(data, state, s, shown, opts);
+    var out = [], bw = set.bw, gap = set.gap;
+    set.boxes.forEach(function (b, n) {
+      var key = s.ids[n];
+      if (n > 1) {
+        out.push('<path class="chart-line' + (s.weak[n] ? ' chart-line-weak' : '') + (s.guess[n] ? ' chart-line-guess' : '') +
+          '" d="M' + (b.x - gap) + ' ' + set.boxes[n >> 1].y.toFixed(1) + 'H' + (b.x - gap / 2) + 'V' + b.y.toFixed(1) + 'H' + b.x + '"/>');
+      }
+      var rect = '<rect x="' + b.x + '" y="' + (b.y - b.h / 2).toFixed(1) + '" width="' + bw + '" height="' + b.h + '" rx="6"/>';
+      if (!key) {
+        marks.empty = true;
+        // A dashed outline. The Charts page's key says what it is once; a
+        // person page's key names "Not recorded", so its box says so too.
+        var says = opts.words ? '<text class="chart-empty-text" x="' + (b.x + bw / 2) + '" y="' + (b.y + 4).toFixed(1) +
+          '" text-anchor="middle" font-size="12">Not recorded</text>' : '';
+        out.push('<g class="chart-empty">' + rect + says + '<title>Not recorded yet</title></g>');
+        return;
+      }
+      var tags = nodeTags(data, key, state, n === 1 ? 'chart-root' : '', marks, { weak: s.weak[n], guess: s.guess[n] });
+      out.push(tags[0] + rect + b.words + tags[1]);
+    });
+    return '<svg class="family-chart chart-pedigree' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 0 ' +
+      set.W + ' ' + +set.H.toFixed(1) + '" role="group" aria-label="Pedigree chart of ' +
+      esc(nameOf(data, state.root, state)) + (opts.half ? (opts.half === 1 ? ': the father’s side' : ': the mother’s side') : '') + '">' +
+      out.join('') + '</svg>';
+  }
+
+  /* The pedigree's boxes: on a wide screen, and the tighter set a printed
+   * sheet takes (boxes closer together, narrower columns, the years a size
+   * larger), so five generations print on one sheet with names at 8 points
+   * or more. `pitch` is the room each box of the last column takes. */
+  var PED = { bw: 180, bh: 40, cw: 212, pitch: 48, years: 10.5, chars: 26 };
+  var PED_PAPER = { bw: 168, bh: 30, cw: 180, pitch: 33, years: 11, chars: 23 };
+
+  /* Where the boxes of a pedigree go, and their words, on a wide screen and
+   * on paper: {W, H, bw, gap (between two columns), boxes}, `boxes` by the
+   * number of each person (`slots`), each {x, y (its middle), h, words}. */
+  function widePedigree(data, state, s, shown, opts) {
+    var geo = opts.paper ? PED_PAPER : PED;
+    var bw = Math.max(geo.bw, opts.bw || 0), bh = geo.bh, cw = geo.cw + (bw - geo.bw);
+    var chars = geo.chars + Math.floor((bw - geo.bw) / (12 * 0.56));
     var ys = {}, rows = 0, last = 0;
     (function place(n, g) {
       last = Math.max(last, g);
@@ -631,18 +663,13 @@
       }
       return Math.min(y - lo, hi - y) * 2 >= TALL + 6;
     }
-    var out = [];
+    var boxes = [];
     for (var g = 0; g <= last; g++) {
       var cells = Math.pow(2, g);
       for (var i = 0; i < cells; i++) {
         var n = cells + i, key = s.ids[n];
         if (ys[n] == null) continue;
         var x = 10 + g * cw, y = ys[n] + shift;
-        if (g > 0) {
-          var py = ys[n >> 1] + shift;
-          out.push('<path class="chart-line' + (s.weak[n] ? ' chart-line-weak' : '') + (s.guess[n] ? ' chart-line-guess' : '') +
-            '" d="M' + (x - cw + bw) + ' ' + py.toFixed(1) + 'H' + (x - (cw - bw) / 2) + 'V' + y.toFixed(1) + 'H' + x + '"/>');
-        }
         var name = key ? nameOf(data, key, state) : '';
         var lines = [fit(name, chars)];
         if (name.length > chars && roomFor(n, g)) {
@@ -650,35 +677,54 @@
           lines = two.length ? two[0] : [fit(nameSplits(name, 2)[1] ? nameSplits(name, 2)[1][0] : name, chars),
                                          fit(nameSplits(name, 2)[1] ? nameSplits(name, 2)[1][1] : '', chars)];
         }
-        var boxH = lines.length > 1 ? TALL : bh;
-        var rect = '<rect x="' + x + '" y="' + (y - boxH / 2).toFixed(1) + '" width="' + bw + '" height="' + boxH + '" rx="6"/>';
-        if (!key) {
-          marks.empty = true;
-          // A dashed outline. The Charts page's key says what it is once; a
-          // person page's key names "Not recorded", so its box says so too.
-          var says = opts.words ? '<text class="chart-empty-text" x="' + (x + bw / 2) + '" y="' + (y + 4).toFixed(1) +
-            '" text-anchor="middle" font-size="12">Not recorded</text>' : '';
-          out.push('<g class="chart-empty">' + rect + says + '<title>Not recorded yet</title></g>');
-          continue;
-        }
-        var yrs = wordYears(yearsOf(data, key, state));
-        var tags = nodeTags(data, key, state, g === 0 ? 'chart-root' : '',
-          marks, { weak: s.weak[n], guess: s.guess[n] });
+        var yrs = key ? yearsOf(data, key, state) : '';
         var above = opts.paper ? -4 : -2, below = opts.paper ? 10 : 13;
         if (lines.length > 1) { above = yrs ? -10 : -3; below = 16; }
         var named = lines.map(function (line, li) {
           return '<text x="' + (x + 10) + '" y="' + (y + (yrs || lines.length > 1 ? above : 4) + li * 13).toFixed(1) + '" font-size="12"' +
             (g === 0 ? ' font-weight="700"' : '') + '>' + esc(line) + '</text>';
         }).join('');
-        out.push(tags[0] + rect + named +
+        boxes[n] = { x: x, y: y, h: lines.length > 1 ? TALL : bh, words: named +
           (yrs ? '<text class="chart-years" x="' + (x + 10) + '" y="' + (y + below).toFixed(1) + '" font-size="' + geo.years + '">' +
-            esc(yrs) + '</text>' : '') + tags[1]);
+            esc(yrs) + '</text>' : '') };
       }
     }
-    return '<svg class="family-chart chart-pedigree' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 0 ' +
-      W + ' ' + +H.toFixed(1) + '" role="group" aria-label="Pedigree chart of ' +
-      esc(nameOf(data, state.root, state)) + (opts.half ? (opts.half === 1 ? ': the father’s side' : ': the mother’s side') : '') + '">' +
-      out.join('') + '</svg>';
+    return { W: W, H: H, bw: bw, gap: cw - bw, boxes: boxes };
+  }
+
+  /* The same in a narrow frame, so that a phone's first screen shows a
+   * person and both parents whole: boxes as wide as the names need, up to
+   * what sets two columns side by side, each as tall as its own words, so no
+   * name is cut. */
+  function slimPedigree(data, state, s, shown) {
+    var gap = SLIM.col, edge = SLIM.edge, words = [], ys = [], gens = [], next = 5;
+    for (var n = 1; n < Math.pow(2, state.gen); n++) {
+      if (shown(n) && s.ids[n]) {
+        words[n] = { name: nameOf(data, s.ids[n], state), years: yearsOf(data, s.ids[n], state), bold: n === 1 };
+      }
+    }
+    var bw = setWords(words, SLIM.bw, Math.min(SLIM.most, Math.floor((state.room - 2 * edge - gap) / 2)), SLIM.pad);
+    function tall(n) { return Math.max(ROW.bh, (words[n] ? words[n].tall : 0) + 9); }
+    /* Place a person, after everyone above them, from `next` down; returns
+     * the numbers placed. */
+    function place(n, g) {
+      gens[n] = g;
+      var from = next, up = [2 * n, 2 * n + 1].filter(shown), all = [n];
+      up.forEach(function (k) { all = all.concat(place(k, g + 1)); });
+      ys[n] = up.length ? (ys[up[0]] + ys[up[up.length - 1]]) / 2 : from + tall(n) / 2;
+      // A box taller than those it stands between moves them down.
+      var over = Math.max(0, from - (ys[n] - tall(n) / 2));
+      all.forEach(function (k) { ys[k] += over; });
+      next = Math.max(next + over, ys[n] + tall(n) / 2 + SLIM.row);
+      return all;
+    }
+    place(1, 0);
+    var W = 0, boxes = ys.map(function (y, n) {
+      var x = edge + gens[n] * (bw + gap), h = tall(n);
+      W = Math.max(W, x + bw + edge);
+      return { x: x, y: y, h: h, words: words[n] ? writeWords(words[n], x + SLIM.pad, y - h / 2, h) : '' };
+    });
+    return { W: W, H: next - SLIM.row + 5, bw: bw, gap: gap, boxes: boxes };
   }
 
   /* Descendants, as an indented list of boxes, for `gen` generations. Each
@@ -877,11 +923,45 @@
   // narrow steps, and boxes as wide as the names need up to what leaves room
   // for the deepest couple side by side. That room never takes a box under
   // `keep`. A marriage line's words wider than `label` go on to a second
-  // line.
-  var DESC_NARROW = { under: 556, bw: 96, keep: 106, most: 137, pad: 7, ind: 16, edge: 3, mw: 40, label: 45, trunk: 11, rail: 4.5 };
+  // line. The pedigree has the same boxes there, `col` between its columns
+  // and `row` between two boxes in one.
+  var SLIM = { under: 556, bw: 96, keep: 106, most: 137, pad: 7, ind: 16, edge: 3, mw: 40, label: 45, trunk: 11, rail: 4.5, col: 16, row: 8 };
   // A row is `bh` tall with one line of name and one of years. `gap` is
   // between two rows, `name` and `years` from one line of each to the next.
   var ROW = { bh: 36, gap: 12, name: 14, years: 13 };
+
+  /* Does the frame a chart opens in call for a phone's boxes? `state.room`
+   * is its width in the drawing's units (none: a wide one). */
+  function isSlim(state) { return state.room > 0 && state.room < SLIM.under; }
+
+  /* Set the words of a chart's boxes ({name, years, bold} each) in boxes of
+   * one width: as wide as they need, from `least` up to `most`, and a longer
+   * name on more lines. One word too long for a line makes every box wider.
+   * Leaves each with its `lines` of name and of years and how `tall` they
+   * stand, and returns the width. */
+  function setWords(list, least, most, pad) {
+    var wide = least, room = most - 2 * pad;
+    list.forEach(function (w) {
+      w.lines = [wrapLines(w.name, room, 12, w.bold), w.years ? wrapLines(w.years, room, 10.5) : []];
+      w.tall = w.lines[0].length * ROW.name + w.lines[1].length * ROW.years;
+      w.lines[0].forEach(function (t) { wide = Math.max(wide, Math.ceil(nameWidth(t.trim(), 12, w.bold) + 2 * pad)); });
+      w.lines[1].forEach(function (t) { wide = Math.max(wide, Math.ceil(nameWidth(t.trim(), 10.5) + 2 * pad)); });
+    });
+    return wide > most ? setWords(list, least, wide, pad) : wide;
+  }
+
+  /* The words of a box `h` tall with its top at `y`, in the middle of it. */
+  function writeWords(w, x, y, h) {
+    var top = Math.round(y + (h - w.tall) / 2 + 10.5);
+    // One text in several lines, so a name reads as one.
+    function write(texts, from, step, attrs) {
+      return '<text' + attrs + ' x="' + x + '" y="' + from + '">' + (texts.length > 1 ? texts.map(function (t, i) {
+        return '<tspan x="' + x + '" y="' + (from + i * step) + '">' + esc(t) + '</tspan>';
+      }).join('') : esc(texts[0])) + '</text>';
+    }
+    return write(w.lines[0], top, ROW.name, ' font-size="12"' + (w.bold ? ' font-weight="700"' : '')) +
+      (w.lines[1].length ? write(w.lines[1], top + w.lines[0].length * ROW.name, ROW.years, ' class="chart-years" font-size="10.5"') : '');
+  }
 
   function descendantsSvg(data, state, marks, opts) {
     return descendantsDrawing(data, state, marks, opts).svg();
@@ -890,14 +970,13 @@
   /* The chart measured and drawn once: {rows, W, H, cut(i), svg(from, to)},
    * where svg() is the whole of it, svg(from, to) only those rows, for one
    * printed page, and cut(i) the height a page is cut at over row i.
-   * `state.room` is the width of the frame it opens in, in the drawing's
-   * units (none: a wide one). `opts` (paper only): {ind, bw}, a narrower
-   * step and narrower boxes, when the paper has no room for the usual ones. */
+   * `opts` (paper only): {ind, bw}, a narrower step and narrower boxes, when
+   * the paper has no room for the usual ones. */
   function descendantsDrawing(data, state, marks, opts) {
     var rows = descendantRows(data, state);
-    var slim = !opts && state.room > 0 && state.room < DESC_NARROW.under;
-    var size = slim ? DESC_NARROW : DESC, ind = (opts && opts.ind) || size.ind, mw = size.mw;
-    var least = size.bw, most = size.most, pad = size.pad, bw;
+    var slim = !opts && isSlim(state);
+    var size = slim ? SLIM : DESC, ind = (opts && opts.ind) || size.ind, mw = size.mw;
+    var least = size.bw, most = size.most;
     // Each piece with the first and last row it touches.
     var lines = [], boxes = [], W = 0, now = 0;
     function line(text, a, b) { lines.push([a, b, text]); }
@@ -924,35 +1003,25 @@
     }
     if (opts && opts.bw) { least = Math.min(least, opts.bw); most = opts.bw; }
 
-    /* What a box says, in lines no wider than the widest box, and the width
-     * and height that needs. */
+    /* What a box says. */
     function say(key, note, again, bold) {
       var yrs = yearsOf(data, key, state);
-      if (again) yrs = yrs ? yrs + ' (shown above)' : 'shown above';
-      var out = { name: wrapLines(nameOf(data, key, state) + note, most - 2 * pad, 12, bold),
-                  years: yrs ? wrapLines(yrs, most - 2 * pad, 10.5) : [] };
-      out.tall = out.name.length * ROW.name + out.years.length * ROW.years;
-      out.wide = Math.max.apply(null, out.name.map(function (t) { return nameWidth(t.trim(), 12, bold); })
-        .concat(out.years.map(function (t) { return nameWidth(t.trim(), 10.5); })));
-      return out;
+      return { name: nameOf(data, key, state) + note, years: again ? (yrs ? yrs + ' (shown above)' : 'shown above') : yrs, bold: bold };
     }
-    function sayAll() {
-      bw = least;
-      rows.forEach(function (row) {
-        var m = wedOf(row), said = [];
-        if (row.kind === 'person') {
-          var note = row.nature && !isPrivate(data, row.key, state) ? ' (' + (row.nature === 'adoptive' ? 'adopted' : row.nature) + ')' : '';
-          said.push(row.said = say(row.key, note, row.again, row.depth === 0));
-        }
-        if (m) said.push(m.said = say(m.key, '', m.again));
-        said.forEach(function (s) { bw = Math.max(bw, Math.ceil(s.wide + 2 * pad)); });
-        // As tall as the taller of its boxes: nine units round its lines.
-        row.h = Math.max(ROW.bh, Math.max.apply(null, said.map(function (s) { return s.tall; })) + 9);
-      });
-    }
-    sayAll();
-    // One word too long for a line makes every box wider: set again to that.
-    if (bw > most) { most = bw; sayAll(); }
+    var words = [];
+    rows.forEach(function (row) {
+      var m = wedOf(row);
+      if (row.kind === 'person') {
+        var note = row.nature && !isPrivate(data, row.key, state) ? ' (' + (row.nature === 'adoptive' ? 'adopted' : row.nature) + ')' : '';
+        words.push(row.said = say(row.key, note, row.again, row.depth === 0));
+      }
+      if (m) words.push(m.said = say(m.key, '', m.again));
+    });
+    var bw = setWords(words, least, most, size.pad);
+    // As tall as the taller of its boxes: nine units round its lines.
+    rows.forEach(function (row) {
+      row.h = Math.max(ROW.bh, Math.max(row.said.tall, row.beside ? row.beside.said.tall : 0) + 9);
+    });
     var y = slim ? 8 : size.edge;
     rows.forEach(function (row, i) {
       row.x = size.edge + row.depth * ind;
@@ -987,22 +1056,11 @@
     function couple(a, b) {
       return [a, b].map(function (k) { return isPrivate(data, k, state) ? 'a living relative' : nameOf(data, k, state); }).join(' and ');
     }
-    /* A name or its years from baseline `y` down: a line of text, or one
-     * text in several lines. */
-    function write(texts, x, y, step, attrs) {
-      var many = texts.length > 1;
-      return '<text' + attrs + ' x="' + x + '" y="' + y + '">' + (many ? texts.map(function (t, i) {
-        return '<tspan x="' + x + '" y="' + (y + i * step) + '">' + esc(t) + '</tspan>';
-      }).join('') : esc(texts[0])) + '</text>';
-    }
     function box(key, x, row, said, extra, flags) {
       var tags = nodeTags(data, key, state, extra, marks, flags);
       if (flags.again) tags[0] = tags[0].replace(/ aria-label="([^"]*)"/, ' aria-label="$1, shown above"');
-      var top = Math.round(row.y + (row.h - said.tall) / 2 + 10.5);
       put(tags[0] + '<rect x="' + x + '" y="' + row.y + '" width="' + bw + '" height="' + row.h + '" rx="6"/>' +
-        write(said.name, x + pad, top, ROW.name, ' font-size="12"' + (/chart-root/.test(extra) ? ' font-weight="700"' : '')) +
-        (said.years.length ? write(said.years, x + pad, top + said.name.length * ROW.name, ROW.years, ' class="chart-years" font-size="10.5"') : '') +
-        tags[1]);
+        writeWords(said, x + size.pad, row.y, row.h) + tags[1]);
       W = Math.max(W, x + bw + size.edge);
     }
     function wed(owner, m, row) {
@@ -1692,11 +1750,13 @@
     return own;
   }
 
-  /* The chart for the state, and what it drew (for the legend). */
-  function draw(data, state) {
+  /* The chart for the state, and what it drew (for the legend). `wide`: as
+   * a wide screen has it, whatever the frame, for paper. */
+  function draw(data, state, wide) {
     var marks = newMarks();
     var fn = state.type === 'pedigree' ? pedigreeSvg : state.type === 'descendants' ? descendantsSvg : fanSvg;
     state = shaded(state);
+    if (wide) state.room = 0;
     return { svg: fn(data, state, marks), marks: marks };
   }
 
@@ -1995,11 +2055,14 @@
      * changed, and the reader keeps their place and zoom. */
     function render(hold) {
       closeCard();
-      if (frame.wrap.clientWidth) state.room = frame.room() / BOX_SCALE;
-      var drawn = draw(data, state);
       // Descendants has print pages of its own, and the preview shows them.
       var paged = state.type === 'descendants';
       var plan = state.preview && paged ? descendantsPages(data, state) : null;
+      // The frame as this drawing will have it, before its width is read.
+      sheet.classList.toggle('chart-preview', state.preview && !paged);
+      sheet.hidden = !!plan;
+      if (frame.wrap.clientWidth) state.room = frame.room() / BOX_SCALE;
+      var drawn = draw(data, state, state.preview && !paged);
       var svg = state.preview && !paged ? frame.forPaper(drawn.svg) :
         frame.show(drawn.svg, { start: '.chart-root, .chart-hub', cap: state.type !== 'descendants', hold: hold });
       if (svg) svg.setAttribute('data-fha-chart', chartFileName(data, state));
@@ -2011,8 +2074,6 @@
       // the sheet instead.
       var key = q('[data-chart-key]');
       if (key) { key.textContent = lines[1]; key.hidden = !lines[1] || state.preview; }
-      sheet.classList.toggle('chart-preview', state.preview && !paged);
-      sheet.hidden = !!plan;
       body.setAttribute('data-paper', state.paper);
       var orient = plan ? plan.orient : state.orient, across = paged ? 1 : state.tiles;
       body.setAttribute('data-orient', orient);
@@ -2036,7 +2097,7 @@
       if (picker && doc.activeElement !== picker) picker.value = nameOf(data, state.root, state);
       q('[data-chart-tiles-print]').setAttribute('aria-hidden', String(!plan));
       if (plan) leaves(plan, drawn.marks);
-      else buildTiles(paged ? null : svg, drawn.marks);
+      else buildTiles(drawn.marks);
     }
 
     /* The printed pages of Descendants, for the preview and the paper. */
@@ -2051,16 +2112,21 @@
       }).join('');
     }
 
-    function buildTiles(svg, marks) {
+    /* A pedigree or a fan over two or four sheets, cut from the drawing a
+     * wide screen has: a phone's boxes and the reader's zoom stay on the
+     * screen. */
+    function buildTiles(marks) {
       var box = q('[data-chart-tiles-print]');
       box.innerHTML = '';
-      if (!svg || state.tiles < 2) return;
+      if (state.type === 'descendants' || state.tiles < 2) return;
+      var whole = doc.createElement('div');
+      whole.innerHTML = draw(data, state, true).svg;
+      var svg = whole.firstChild;
       var vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
       tiles(vb, state.tiles).forEach(function (t, i, all) {
         var div = doc.createElement('div');
         div.className = 'chart-tile';
         var copy = svg.cloneNode(true);
-        copy.removeAttribute('data-fha-chart');
         copy.setAttribute('viewBox', t.map(function (v) { return v.toFixed(1); }).join(' '));
         div.appendChild(copy);
         // Every sheet carries the title, the key and where it came from.
@@ -2246,17 +2312,17 @@
         }
       });
     }
-    // Descendants sizes its boxes to the frame: drawn again when a phone is
-    // turned, but never while its printed pages are up.
-    var settle = null;
+    // A narrow frame has boxes sized to it: they are drawn again when a phone
+    // is turned, but never while the chart is up as it prints.
+    var settle = null, printing = false;
     global.addEventListener('resize', function () {
       if (settle) global.clearTimeout(settle);
       settle = global.setTimeout(function () {
-        if (state.type !== 'descendants' || body.classList.contains('chart-leaves')) return;
-        if (frame.wrap.clientWidth && Math.abs(frame.room() / BOX_SCALE - state.room) > 20) render('.chart-root');
+        if (state.type === 'fan' || state.preview || printing || body.classList.contains('chart-leaves')) return;
+        var room = frame.room() / BOX_SCALE;
+        if (Math.min(room, state.room) < SLIM.under && Math.abs(room - state.room) > 20) render('.chart-root');
       }, 150);
     });
-    var printing = false;
     // Descendants prints on as many pages as its names need (leaves), the
     // chart on the screen staying as the reader left it.
     global.addEventListener('beforeprint', function () {
