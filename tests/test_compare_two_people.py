@@ -344,6 +344,15 @@ class ImpossibleLifeTests(_Base):
         self.assertEqual(row['b'][0]['records'][0]['source_title'], '1850 census')
         self.assertIn('before being born', row['note'])
 
+    def test_a_census_just_before_a_birth_known_only_by_an_age_is_no_clash(self):
+        """The 1860 census says he is 8, and the 1850 census has him aged 1."""
+        self.a.source([_vital('birth', TOM, '1852~')], title='1860 census')
+        self.a.source([_vital('census', TWIN, '1850')], title='1850 census')
+        self.assertEqual(self.pair()['clashes'], [])
+        self.a.source([_vital('residence', TWIN, '1845')], title='Deed')
+        row = self.one_row(self.pair(), 'clashes', 'joined-life')
+        self.assertEqual(self.cells(row), [['born about 1852'], ['residence 1845']])
+
     def test_a_record_that_only_names_someone_can_come_before_his_birth(self):
         self.a.person(HENRY, 'Henry Hartley', sex='M')
         self.a.person(WIFE, 'Margaret Cole', sex='F')

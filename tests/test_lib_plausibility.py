@@ -95,6 +95,8 @@ class DateRangeTests(unittest.TestCase):
         self.assertEqual(iso_plus_years('1800-12-31', 120), '1920-12-31')
         self.assertEqual(iso_plus_years('9999-12-31', 5), '9999-12-31')
         self.assertEqual(iso_plus_years('9990-06-01', 120), '9999-12-31')
+        self.assertEqual(iso_plus_years('1852-02-29', -2), '1850-02-28')
+        self.assertEqual(iso_plus_years('0001-06-01', -2), '0001-01-01')
 
     def test_merge_widens_and_any_open_side_opens_it(self) -> None:
         a = _dc('c-1', '1850-01-01', '1850-12-31')
@@ -198,7 +200,6 @@ class OnePersonEngineTests(unittest.TestCase):
 
     def test_life_before_birth_only_when_no_reading_of_the_dates_allows_both(self) -> None:
         for born, lived, fires in (
-                ('1851~', '1850', False), ('1852~', '1850', True),   # "about" is a year either way
                 ('1851', '1850~', False), ('1851', '1850', True), ('185X', '1850', False),
                 ('1880', '[..1850]', True), ('1880', '1850/1900', False), ('[..1880]', '1850', False)):
             with self.subTest(born=born, lived=lived):
@@ -212,6 +213,32 @@ class OnePersonEngineTests(unittest.TestCase):
                                          self._claim('c-3', 'census', [self.ADA], '1850')]), [])
         self.assertEqual(self._problems([self._claim('c-1', 'baptism', [self.ADA], '1880'),
                                          self._claim('c-2', 'census', [self.ADA], '1850')]), [])
+
+    def test_a_birth_that_is_not_exact_gets_two_years_more(self) -> None:
+        # An 1860 census age of 8 gives "about 1852", and the same boy is
+        # often in the 1850 census aged 1. An exact date gets no extra room,
+        # and a home thirty years before "about 1880" is still named.
+        for born, lived, fires in (
+                ('1852~', '1850', False), ('1852~', '1849', False), ('1852~', '1848', True),
+                ('1852~', '1845', True), ('about 1852', '1850', False), ('1852?', '1850', False),
+                ('1851/1853', '1850', False), ('1880~', '1850', True), ('[1880..]', '1850', True),
+                ('1852', '1850', True), ('1852-03', '1850', True), ('4 March 1852', '1850', True),
+                ('1880', '1850', True)):
+            with self.subTest(born=born, lived=lived):
+                found = self._problems([self._claim('c-1', 'birth', [self.ADA], born),
+                                        self._claim('c-2', 'census', [self.ADA], lived)])
+                self.assertEqual([p.kind for p in found], ['life-before-birth'] if fires else [])
+
+    def test_of_several_birth_dates_the_earliest_decides_the_room(self) -> None:
+        for births, lived, fires in (
+                (('1852', '1852~'), '1850', False),   # "about 1852" allows the earliest birth
+                (('1851', '1852~'), '1850', True),    # an exact date allows one as early
+                (('1852', '1854~'), '1851', True)):   # the exact date is the earliest
+            with self.subTest(births=births, lived=lived):
+                found = self._problems(
+                    [self._claim(f'c-{n}', 'birth', [self.ADA], born) for n, born in enumerate(births)]
+                    + [self._claim('c-9', 'census', [self.ADA], lived)])
+                self.assertEqual([p.kind for p in found], ['life-before-birth'] if fires else [])
 
     def test_a_burial_stands_in_for_a_missing_death(self) -> None:
         found = self._problems([self._claim('c-1', 'burial', [self.ADA], '1880'),

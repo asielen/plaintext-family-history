@@ -217,6 +217,16 @@ class OnePersonDatesTests(_PlausibilityBase):
                       '(c-2222222222 (sources/notes/rec_s-2222222222.md)).', found.message)
         self.assertIn('of the same name', found.message)
 
+    def test_a_census_just_before_a_birth_known_only_by_an_age_is_quiet(self) -> None:
+        # The 1860 census says she is 8, so "about 1852", and she is in the
+        # 1850 census too, aged 1.
+        self._person(self.ADA, 'Ada Hartley')
+        for born, lived, named in (('1852~', '1850', 0), ('1852~', '1845', 1), ('1852', '1850', 1)):
+            with self.subTest(born=born, lived=lived):
+                self._source(self.S1, self._claim('C-1111111111', 'birth', [self.ADA], date=born))
+                self._source(self.S2, self._claim('C-2222222222', 'census', [self.ADA], date=lived))
+                self.assertEqual(len(self._codes('W165')), named)
+
     def test_records_that_can_come_before_a_birth_are_not_checked(self) -> None:
         # Her parents' wedding, their home, a will and a story that name her:
         # none of them says she was there.

@@ -34328,7 +34328,8 @@ def archive_metrics(conn: sqlite3.Connection, ctx: dict, *,
 
 DUPLICATE_LISTED_POINTS = 50      # a pair below this is not shown
 DUPLICATE_STRONG_POINTS = 70      # shown as "strong"; below it as "worth a look"
-DUPLICATE_DATE_SLACK_YEARS = 2    # same slack as gedcom_import._DEDUPE_YEAR_SLACK
+DUPLICATE_DATE_SLACK_YEARS = 2    # same slack as gedcom_import._DEDUPE_YEAR_SLACK; also W165's
+                                  # for a birth that is not exact (`_life_could_start`)
 DUPLICATE_NAME_RATIO = 0.8        # difflib ratio for a close given name or surname
 _DUPLICATE_ANCESTOR_GENERATIONS = 15
 _EXACT_DATE_RE = re.compile(r'^\d{4}(-\d{2}(-\d{2})?)?$')
@@ -35277,12 +35278,14 @@ def iso_plus_years(iso: str, years: int) -> str:
     """The same month and day `years` later, as an ISO day.
 
     29 February becomes 28 February in a year that has none, and the result
-    never passes the archive's ceiling `9999-12-31`, so ISO strings can be
-    compared directly afterwards."""
+    never passes the archive's ceiling `9999-12-31` or its floor
+    `0001-01-01`, so ISO strings can be compared directly afterwards."""
     year, month, day = int(iso[:4]), int(iso[5:7]), int(iso[8:10])
     year += years
     if year > 9999:
         return _EDTF_CEILING
+    if year < 1:
+        return _EDTF_FLOOR
     if month == 2 and day == 29 and not calendar.isleap(year):
         day = 28
     return f'{year:04d}-{month:02d}-{day:02d}'
@@ -35412,6 +35415,22 @@ def _plausibility_bounds(facts: dict[str, FactRange]) -> dict:
     }
 
 
+def _life_could_start(birth: FactRange) -> str | None:
+    """The first day a record of someone's life can be theirs, as W165 reads it.
+
+    It is the earliest day their birth dates allow. When that day comes from
+    a date that is not exact, it is DUPLICATE_DATE_SLACK_YEARS earlier: an
+    1860 census age of 8 gives "about 1852", and the same boy is often in
+    the 1850 census aged 1. An exact year, month or day gets no extra room.
+    None when a birth date is open at its start."""
+    if birth.lo is None:
+        return None
+    if any(_EXACT_DATE_RE.match(normalize_date(c.date) or c.date)
+           for c in birth.claims if c.lo == birth.lo):
+        return birth.lo
+    return iso_plus_years(birth.lo, -DUPLICATE_DATE_SLACK_YEARS)
+
+
 def _certainly_before(first: FactRange | None, second: FactRange | None) -> bool:
     """Every day `first` allows is earlier than every day `second` allows."""
     return bool(first and second and first.hi is not None
@@ -35437,7 +35456,8 @@ def one_person_problems(data: PlausibilityInput) -> list[PlausibilityProblem]:
       that began after the person had certainly died (a census whose subtype
       says `mortality` lists the year's dead and is skipped), or one of
       these, or of military service, that ended before they could have been
-      born. Only a birth says how early that is: a baptism can be years
+      born (`_life_could_start`: two years more for a birth date that is not
+      exact). Only a birth says how early that is: a baptism can be years
       later.
 
     People in sorted id order, so the result is the same every run."""
@@ -35468,13 +35488,13 @@ def one_person_problems(data: PlausibilityInput) -> list[PlausibilityProblem]:
                 (tuple(born_from.claims), tuple(died_from.claims)),
                 {'years': _whole_years_between(born_hi, died_lo)}))
 
-        born_lo, born_lo_from = bounds['born_lo']
-        if born_lo is not None:
+        could_start = _life_could_start(b) if b else None
+        if could_start is not None:
             for event in data.life_events.get(pid, []):
-                if event.hi is not None and event.hi < born_lo:
+                if event.hi is not None and event.hi < could_start:
                     problems.append(PlausibilityProblem(
                         'W165', 'life-before-birth', (pid,),
-                        ((event,), tuple(born_lo_from.claims)), {}))
+                        ((event,), tuple(b.claims)), {}))
 
         died_hi, died_hi_from = bounds['died_hi']
         if died_hi is not None:
