@@ -527,15 +527,17 @@ class HisEdit:
                     undo._fold(name.removeprefix('./')) for name in state}:
                 path.unlink()                 # (the other: only there because the undo was cut off)
                 return path == came_from
-        # As the undo would have had it: of a file that a command has only
-        # touched, that sets the date. The read-only mark as well, if the power
+        # As it is in that state: it may have another date and mark there than
+        # when he came to it, in the middle of an undo that has been put right
+        # since. After an undo that went ahead only the date may be another, of
+        # a file that a command has only touched. (And the mark, if the power
         # went just when the command was at that: he has changed the file since,
-        # so nothing tells any more whether it had done it.
+        # so nothing tells any more whether it had done it.)
         date, mode = found = self.st.st_mtime_ns, self.st.st_mode
-        was = state.get(path.relative_to(self.root).as_posix()) if done else None
+        was = None if half_way else state.get(path.relative_to(self.root).as_posix())
         if was and was[0] == self.old:
             date = was[2]
-            if self.later and was[1] != bool(mode & stat.S_IWUSR):
+            if (self.later or not done) and was[1] != bool(mode & stat.S_IWUSR):
                 mode ^= stat.S_IWUSR
         path.write_bytes(self.old)
         os.utime(path, ns=(date, date))
@@ -751,6 +753,13 @@ class Round:
             before.update(want, **({his: now[his]} if his in now else {}))
         elif 'could not be put right' not in said and now != was:
             self.fail(f'{what} was refused, but {with_it.keys() ^ now.keys()} changed')
+        if half_way and his in now:
+            # The undo had been about to delete that file, and it has another
+            # one's text now, so it counts as a new one. He does as he is told.
+            plan = undo.plan_undo(self.root, n, redo=redo)
+            if not plan.ok and f'{his}  (there is a new file with that name)' in plan.messages[0].text:
+                self.story.append(f'he moves {his} away')
+                edit.path.unlink()
         return False
 
     def compare(self, want: dict, have: dict, what: str, other: dict | None = None, *,
