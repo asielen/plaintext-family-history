@@ -95,12 +95,12 @@ class SmallArchive(unittest.TestCase):
     @contextlib.contextmanager
     def the_computer_goes_off(self, how: str = 'off', *, early: bool = False):
         """Yields what has it go off (or another trouble come) at the next
-        file operation: when that has been noted and before it is done, or
-        `early`, before it is noted."""
+        file operation, or the one after that (2): when that has been noted
+        and before it is done, or `early`, before it is noted."""
         with Trouble(how, random.Random(1), 10 ** 9) as trouble:
             trouble.early, trouble.in_the_log = early, False
             trouble.half_written = lambda *_args: None       # nothing of it is written yet
-            yield lambda: setattr(trouble, 'at', trouble.moments + 1)
+            yield lambda n=1: setattr(trouble, 'at', trouble.moments + n)
         self.assertTrue(trouble.came)
 
     def assert_undone_and_redone(self, n: int = 1) -> None:
@@ -204,6 +204,7 @@ class TestAnotherProgram(SmallArchive):
                 self.photo, 'open(p, "wb").write(d[:500] + b"a keyword" + d[520:])')
         self.assertLess(self.kept_bytes(), 5000)
         self.assert_undone_and_redone()
+        self.assertLess(self.kept_bytes(), 10_000)       # with those of its undo
 
     def test_a_photo_written_twice_and_then_moved(self):
         with self.command():
@@ -750,6 +751,34 @@ class TestAnUndoThatWasCutOff(SmallArchive):
         self.assertGreater(came, 1)
         self.assertEqual(self.take_back(2, redo=True), '')
         self.assertEqual(self.look(), after)
+
+    def test_a_photo_that_had_gone_home(self):
+        """The command had filed it and written a caption, and he has put
+        another picture where it was. The one that is home is not deleted:
+        nothing else holds it as it was before the command."""
+        self.assertEqual(self.take_back(), '')
+        home, filed = self.photos / 'letter.jpg', self.photos / 'letters' / 'letter.jpg'
+        for n, size, caption in ((2, 9_000, 50), (3, 100_000, 200_000), (4, 200_000, 50)):
+            home.write_bytes(os.urandom(size))
+            self.before = self.look()
+            with self.command():
+                filed.parent.mkdir()
+                home.rename(filed)
+                with _lib.outside_write(filed), undo._recorder._ours():
+                    filed.write_bytes(filed.read_bytes() + os.urandom(caption))
+            moments = self.cut_off_at(10 ** 6, n)
+            self.assertEqual(self.take_back(n, redo=True), '')
+            self.cut_off_at(moments, n)       # when only the empty folder was left to remove
+            self.assertTrue(home.exists())
+            filed.write_bytes(b'another picture')
+            with self.subTest(size=size, caption=caption):
+                said = self.take_back(n)
+                self.assertIn('photos/letters/letter.jpg  (there is a new file with that name)', said)
+                self.assertIn('move photos/letters/letter.jpg to another folder', said)
+                self.assertEqual(filed.read_bytes(), b'another picture')
+                filed.unlink()
+                self.assertEqual(self.take_back(n), '')
+                self.assertEqual(self.look(), self.before)
 
     def test_a_photo_that_had_its_earlier_keywords_again(self):
         self.photo.write_bytes(b'cropped')

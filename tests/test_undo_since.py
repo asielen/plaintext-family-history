@@ -49,12 +49,12 @@ class Since(SmallArchive):
         self.doCleanups()
         self.setUp()
 
-    def killed_at(self, write, *, early: bool = False) -> float:
+    def killed_at(self, write, *, early: bool = False, moment: int = 1) -> float:
         """A command that has written one record, and is killed just as it
         begins to `write` the next file. Returns when that was."""
         with self.the_computer_goes_off(early=early) as now, self.command('process', 'inbox'):
             (self.root / 'people' / 'b.md').write_text('Margaret\n', encoding='utf-8')
-            now()
+            now(moment)
             write()
         return self.log.stat().st_mtime
 
@@ -119,7 +119,8 @@ class TestTheFileItWasWriting(Since):
                 self.photo.write_bytes(whole)
                 self.before = self.look()
                 copy = self.photos / 'copy.jpg'
-                self.killed_at(lambda path=copy: shutil.copyfile(self.photo, path))
+                self.killed_at(lambda path=copy: shutil.copyfile(self.photo, path),
+                               moment=2)      # it says that it copies, and then opens the new file
                 self.left_there(copy, data, 1e9)
                 if own:
                     self.assert_undone_and_redone()
@@ -132,6 +133,16 @@ class TestTheFileItWasWriting(Since):
         self.killed_at(lambda: shutil.copyfile(self.photo, copy))
         self.photo.rename(copy)
         self.assert_refused('photos/copy.jpg' + CUT_OFF)
+
+    def test_a_copy_it_then_wrote_into(self):
+        """That is no copy any more, and shows by its date like any other file."""
+        copy = self.photos / 'copy.jpg'
+        with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
+            shutil.copyfile(self.photo, copy)
+            now()
+            copy.write_bytes(b'the picture with a caption')
+        self.left_there(copy, b'the pict', self.log.stat().st_mtime)
+        self.assert_undone_and_redone()
 
     def test_a_list_it_had_open(self):
         """It wrote some more lines after the last thing the log says."""
@@ -209,29 +220,42 @@ class TestTheFileItWasDeleting(Since):
 
 
 class TestAFileItHadFinished(Since):
-    """What is in it says whether somebody has changed it since."""
+    """What is in it says whether somebody has changed it since. A record, and
+    a photo that was copied out of the inbox and then had its ID written in it."""
 
     def setUp(self) -> None:
         super().setUp()
-        self.killed_at(lambda: self.census.write_text('the new text', encoding='utf-8'))
-        self.finished = self.root / 'people' / 'b.md'
+        self.finished = self.root / 'people' / 'b.md', self.photos / '1962' / 'filed.jpg'
+        record, filed = self.finished
+        with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
+            record.write_text('Margaret\n', encoding='utf-8')
+            shutil.copy2(self.photo, filed)
+            with _lib.outside_write(filed), undo._recorder._ours():
+                filed.write_bytes(filed.read_bytes() + b'SOURCE: s-7k2m9q4w1e')
+            now()
+            self.census.write_text('the new text', encoding='utf-8')
+
+    def assert_his(self, n: int, data: bytes, date: float) -> None:
+        self.finished[n].write_bytes(data)
+        os.utime(self.finished[n], (date, date))
+        self.assert_refused('  people/b.md\n' if n == 0 else '  photos/1962/filed.jpg\n')
+        self.start_again()
 
     def test_touched_by_a_backup_program(self):
         for date in (time.time() + 3600, 1e9):
-            os.utime(self.finished, (date, date))
+            for path in self.finished:
+                os.utime(path, (date, date))
             self.assert_undone_and_redone()
             self.start_again()
 
     def test_changed_by_a_program_that_puts_the_date_back(self):
-        date = self.finished.stat().st_mtime_ns
-        self.finished.write_text('Caroline\n', encoding='utf-8')
-        os.utime(self.finished, ns=(date, date))
-        self.assert_refused('people/b.md\n')
+        for n in (0, 1):
+            data, date = self.finished[n].read_bytes(), self.finished[n].stat().st_mtime
+            self.assert_his(n, data[:-3] + b'his', date)
 
     def test_an_older_one_in_its_place(self):
-        self.finished.write_text('Margaret Hartley\n', encoding='utf-8')
-        os.utime(self.finished, (1e9, 1e9))
-        self.assert_refused('  people/b.md')
+        for n in (0, 1):
+            self.assert_his(n, b'another one', 1e9)
 
 
 class TestHeWroteTheRecordHimself(Since):

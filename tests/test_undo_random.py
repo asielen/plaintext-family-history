@@ -156,6 +156,7 @@ class Trouble:
         self.left = rng.choice((1, 1, 1, 3, 10 ** 6)) if kind == 'error' else 1
         self.came = self.off = False
         self.moments = 0
+        self.last: tuple = ('', ())           # what was announced before this
         self.logs: dict = {}                  # each log written to: how much the disk holds for sure
 
     def moment(self, do, of_exiftool: bool = False) -> None:
@@ -194,13 +195,15 @@ class Trouble:
         def see(recorder, event, args):
             if threading.get_ident() in recorder._inside:
                 return
-            was_off = self.off
+            was_off, last, self.last = self.off, self.last, (event, args)
+            what = last if event == 'open' and last[0] == 'shutil.copyfile' and (
+                last[1][1] == args[0]) else self.last       # (the copy, opening the file it makes)
             try:
                 self.moment(lambda: real['see'](recorder, event, args))
             except SwitchedOff:
                 if not (was_off or self.early or self.in_the_log):
                     with recorder._ours():
-                        self.half_written(event, args)
+                        self.half_written(*what)
                 raise
 
         def unless_off(do):

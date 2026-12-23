@@ -391,6 +391,7 @@ class _Step:
     before: dict = dataclasses.field(default_factory=dict)  # number -> (now, holds, edits)
     source: str | None = None                 # copy: the file it is a copy of
     told: dict | None = None                  # outside: what exiftool was told (`_in_full`)
+    opens: bool = False                       # copy: it has yet to open the file it makes
     n: int = 0
     at: float = 0.0                           # when it was announced
 
@@ -588,7 +589,7 @@ _WATCHED: dict[str, tuple[str, tuple[int, ...], tuple[int, ...]]] = {
     'os.truncate': ('_on_write', (0,), ()),
     'sqlite3.connect': ('_on_write', (0,), ()),
     '_winapi.CreateFile': ('_on_write', (0,), ()),
-    'shutil.copyfile': ('_on_copy', (0, 1), ()),
+    'shutil.copyfile': ('_on_copyfile', (0, 1), ()),
     '_winapi.CopyFile2': ('_on_copy', (0, 1), ()),
     'os.rename': ('_on_rename', (0, 1), (2, 3)),
     'os.remove': ('_on_remove', (0,), (1,)),
@@ -820,7 +821,8 @@ class _Recorder(_Change):
         self.finishing = False                # an undo past the point of being put back
         self.ended = False                    # the log says how everything was left
         self._like: str | None = None         # an undo: the file about to go in the place of another
-        self._ready: int | None = None        # and which original that is, if it is one
+        self._remade = False                  # and whether it was made from that one
+        self._ready: int | None = None        # and which original it is, if it is one
         self._root = Path(archive_root) if archive_root else None
         self._off = False
         self._missed_one = False              # a write went by without being noted
@@ -940,9 +942,10 @@ class _Recorder(_Change):
         if name is None:
             return
         waiting = self.waiting.get(me)
-        if (source is None and waiting is not None and waiting.kind == 'copy'
+        if (source is None and waiting is not None and waiting.opens
                 and self.by_key.get(self.key(*name)) is waiting.pairs[0][0]):
-            return                            # the copy just announced, opening its file
+            waiting.opens = False             # the copy just announced, opening its file
+            return
         item = self._item(*name)
         self._settle(me, item)
         there = _look(item.path)
@@ -953,6 +956,13 @@ class _Recorder(_Change):
 
     def _on_copy(self, source: str, path: str, me: int) -> None:
         self._on_write(path, me, source=self.places.full(source))
+
+    def _on_copyfile(self, source: str, path: str, me: int) -> None:
+        """Python copies this one itself, and says so once more when it opens
+        the new file."""
+        self._on_copy(source, path, me)
+        if me in self.waiting:
+            self.waiting[me].opens = True
 
     def _on_rename(self, source: str, path: str, me: int) -> None:
         a_name, b_name = self.places.name_of(source), self.places.name_of(path)
@@ -1142,12 +1152,13 @@ class _Recorder(_Change):
                         'now': [[i.n, i.now, i.holds, i.edits] for i in self.items]}, sync=True)
 
     @contextlib.contextmanager
-    def replacing(self, spare: str, original: _Item | None):
+    def replacing(self, spare: str, original: _Item | None, remade: bool):
         """An undo has a file ready, and puts it in the place of the one there
         now. That one can be kept as what differs from it. When an undo is
-        being put back, the file is `original` itself."""
+        being put back, the file is `original` itself. `remade` when it was
+        made from the one that it replaces."""
         with self._ours() as me:
-            self._like = spare
+            self._like, self._remade = spare, remade
             if original is not None:
                 ready = self._item(*self.places.name_of(spare))
                 self._settle(me, ready)
@@ -1221,7 +1232,7 @@ class _Recorder(_Change):
                 self._put_aside(owner, data)
             elif self.finishing:
                 owner.lost = f'{item.shown} was too big to keep'
-            elif self._like and item.holds and size > 65536 and self._put_differences(owner, item):
+            elif self._like and item.holds and self._put_version(owner, item, data, size):
                 pass
             elif self.undo_of is not None or self._fits(size):
                 self._put_in_log(owner, data, size)
@@ -1281,7 +1292,13 @@ class _Recorder(_Change):
             os.fsync(fh.fileno())
         return size, sha.hexdigest()
 
-    def _drop_spare(self, path: str) -> None:
+    def _drop_spare(self, path: str, photo: _Item) -> None:
+        """exiftool is done with a photo. The one that was kept whole goes when
+        the disk itself holds the new one, and what the log says of it."""
+        if photo.now[0] == 'file' and not photo.holds:
+            _to_the_disk(photo.path)
+        if not self.stub:
+            self.log.sync()
         os.unlink(path)
         self._asides.discard(path)
 
@@ -1293,29 +1310,32 @@ class _Recorder(_Change):
             owner.kept = None
             self._note({'unkept': owner.n})
         else:
-            if item.now[0] == 'file':
-                _to_the_disk(item.path)
             found = _differences(path, item.path)
             size = owner.kept['size']
             if found:
                 self._put_pieces(owner, item, *found)
             elif self._fits(size):
                 self._put_in_log(owner, _read(path, size), size)
-            if item.now[0] == 'file':
-                item.sha = _sha_of(item.path)
-                self._note({'left': item.n, 'sha': item.sha})
-        if not self.stub:
-            self.log.sync()                   # before the whole one goes
-        self._drop_spare(path)
+            self._fingerprint(item)
+        self._drop_spare(path, item)
 
-    def _put_differences(self, owner: _Item, item: _Item) -> bool:
+    def _put_version(self, owner: _Item, item: _Item, data, size: int) -> bool:
         """An undo is about to put a file's earlier version in its place. That
-        one stays, so keep only what sets the two apart, if that is little."""
+        one stays, so of a photo keep only what sets the two apart, if that is
+        little. When it was made from this one, say in any case that the two
+        belong together: the log of the command cannot make it a second time
+        without this one, so neither may go while the other is needed."""
         name = self.places.name_of(self._like)
-        found = _differences(item.path, self._like) if isinstance(name, tuple) else None
-        if found is None:
+        if not isinstance(name, tuple) or not (self._remade or size > 65536):
             return False
-        self._put_pieces(owner, self._item(*name), *found)
+        found = _differences(item.path, self._like) if size > 65536 else None
+        if found:
+            self._put_pieces(owner, self._item(*name), *found)
+        elif self._remade:
+            self._put_in_log(owner, data, size)
+            self._item(*name).edits = owner.n
+        else:
+            return False
         return True
 
     def _put_pieces(self, owner: _Item, on: _Item, kept: dict, data: bytes) -> None:
@@ -1411,8 +1431,9 @@ class _Recorder(_Change):
             if step.kind == 'outside':
                 if owner is not None and 'aside' in (owner.kept or ()):
                     self._sum_up(first, owner)
+                self._fingerprint(first)
                 if (spare := self.aside(first, '.before')) in self._asides:
-                    self._drop_spare(spare)
+                    self._drop_spare(spare, first)
 
     def _is_copy_of(self, item: _Item, source: str | None) -> None:
         item.copy_of = source
@@ -2823,7 +2844,7 @@ def _write_back(change: _Change, item: _Item, path: str, made_from: str | None,
         os.utime(_long(spare), ns=(item.was[2], item.was[2]))
         os.chmod(_long(spare), item.was[3])
         with (contextlib.nullcontext() if recorder is None else
-              recorder.replacing(spare, item if recorder is change else None)):
+              recorder.replacing(spare, item if recorder is change else None, bool(made_from))):
             _patiently(os.replace, spare, path)
     except BaseException:
         with contextlib.suppress(OSError):

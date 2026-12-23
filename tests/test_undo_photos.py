@@ -375,13 +375,24 @@ class TestWhatIsKeptOfIt(Photos):
 
     def test_the_whole_one_goes_last(self):
         """Only when the disk holds the new photo, and the log what differs."""
-        order = []
-        with (mock.patch.object(undo, '_to_the_disk', lambda _path: order.append('photo')),
-              mock.patch.object(undo._Log, 'sync', lambda _log: order.append('log')),
-              mock.patch.object(undo._Recorder, '_drop_spare', lambda _me, _path: order.append('whole')),
-              self.command()):
-            self.once(order.clear)
-            self.assertEqual(order[-3:], ['photo', 'log', 'whole'])
+        order, unlink, sync = [], os.unlink, undo._Log.sync
+
+        def note(path) -> None:
+            order.append(Path(path).suffix)
+            unlink(path)
+
+        def note_sync(log) -> None:
+            order.append(log.path.read_bytes().splitlines()[-1][:7].decode())
+            sync(log)
+
+        for command, whole in ((self.once, '.aside'), (self.twice, '.before'), (self.into_a_copy, '.before')):
+            with self.subTest(command=command.__name__):
+                with (mock.patch.object(undo, '_to_the_disk', lambda _path: order.append('photo')),
+                      mock.patch.object(undo._Log, 'sync', note_sync),
+                      mock.patch.object(os, 'unlink', note), self.command()):
+                    command(order.clear)
+                    self.assertEqual(order[-3:], ['photo', '{"left"', whole])
+                self.start_again()
 
     def test_what_differs_is_never_put_into_another_picture(self):
         """Should everything before that be fooled: the photo that comes out
