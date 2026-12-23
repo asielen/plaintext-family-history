@@ -833,10 +833,10 @@ class TestAnUndoThatWasCutOff(SmallArchive):
     def state(self) -> str:
         return undo.run_list(self.root).data['changes'][0]['state']
 
-    def assert_named_and_left(self, name: str, *places: str) -> None:
+    def assert_named_and_left(self, name: str, *places: str, n: int = 1) -> None:
         """It is refused and names the file, and all but that is as it was
         before the undo."""
-        self.assertIn(name, self.take_back())
+        self.assertIn(name, self.take_back(n))
         self.assertEqual(self.state(), '')
         now = self.look()
         for where, path in (place.split(':') for place in places):
@@ -921,6 +921,25 @@ class TestAnUndoThatWasCutOff(SmallArchive):
         self.photo.write_bytes(b'cropped')
         self.assert_named_and_left('photos/1962/wedding.jpg', 'photos:1962/wedding.jpg')
         self.assertEqual(self.photo.read_bytes(), b'cropped')
+
+    def test_one_that_was_in_its_earlier_folder_again_as_well(self):
+        """It goes back to the folder the command had filed it in, with his
+        change in it. Were it left where it is, nothing would say why it is
+        missing from the other."""
+        self.assertEqual(self.take_back(), '')
+        filed = self.photos / 'letters' / 'wedding.jpg'
+        with self.command():
+            filed.parent.mkdir()
+            self.photo.rename(filed)
+            with _lib.outside_write(filed), undo._recorder._ours():
+                filed.write_bytes(filed.read_bytes()[:-9] + b'a new keyword')
+        self.after = self.look()
+        moments = self.cut_off_at(10 ** 6, n=2)
+        self.assertEqual(self.take_back(2, redo=True), '')
+        self.cut_off_at(moments, n=2)
+        self.photo.write_bytes(b'cropped')
+        self.assert_named_and_left('photos/letters/wedding.jpg', 'photos:letters/wedding.jpg', n=2)
+        self.assertEqual(filed.read_bytes(), b'cropped')
 
     def test_a_record_that_had_its_earlier_text_again(self):
         census = self.root / 'sources' / 'census.md'

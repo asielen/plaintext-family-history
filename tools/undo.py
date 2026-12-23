@@ -2547,8 +2547,8 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
     home.
 
     `mending` puts back an undo that stopped part way. A file that somebody
-    has changed since then is left as it is, and one that had only been moved
-    goes back with the change in it: when the undo is asked for once more, the
+    has changed since then is left as it is, and one that had been moved goes
+    back with the change in it: when the undo is asked for once more, the
     usual rules say what to do about it."""
     plan = _Plan(change)
     changed = change.changed()
@@ -2568,9 +2568,9 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
         elif change.as_before(item, there, careful):
             found[item.n] = there, None if there == _NONE else item.n, False
         elif (mending and there[0] == item.now[0] == 'file'
-                and item.holds not in (None, item.n)):
-            found[item.n] = there, item.holds, False
-            his.add(item.holds)
+                and (n := item.holds or item.edits) not in (None, item.n)):
+            found[item.n] = there, n, False
+            his.add(n)
         else:
             plan.conflicts.append((item, there))
     where: dict[int, _Item] = {}              # a file from before -> the path it is at now
