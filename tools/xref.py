@@ -283,11 +283,9 @@ _PINNED_TYPES = _VITAL_TYPES | {'divorce', 'relationship'}
 # so two of them are never proposed as corroborating each other (#245).
 _NO_CORROBORATION_TYPES = {'event', 'note'}
 
-# The parts in a relationship the family tree draws a tie from, and those of whoever
-# a record of one is about.
+# The parts in a relationship the family tree draws a tie from.
 _TREE_PARTS = {'child', 'parent', 'spouse', *SOCIAL_TIE_SUBTYPES,
                *(role for sides in POWER_TIE_ROLES for role, _edge in sides)}
-_ABOUT = {'child', 'grandchild', 'subject'}
 
 # How wide (in calendar years) each claim's date may be for a date match to
 # count as agreement on a recurring type (#245). Three admits `1880~`.
@@ -385,7 +383,8 @@ def _ties_by_person(people: list[tuple[str, str | None]], subtype: str | None) -
         others = [(p, theirs) for p, theirs in parts if p != person]
         across = next(filter(None, (
             [p for p, theirs in others if part == theirs == 'sibling'],
-            [p for p, theirs in others if part not in _ABOUT and theirs in _ABOUT],   # whose tie it is
+            [p for p, theirs in others if theirs in ('child', 'grandchild') and part not in ('child', 'grandchild', 'spouse')],
+            [p for p, theirs in others if part != theirs == 'subject'],
             [p for p, theirs in others if part != theirs],
             [p for p, _theirs in others])), [])
         ties.setdefault(person, []).extend((part, p) for p in across)

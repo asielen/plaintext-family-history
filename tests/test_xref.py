@@ -782,6 +782,11 @@ class XrefTests(unittest.TestCase):
         self.assertEqual(self._two_ties({'Calvin': 'child', **family}, {'Frances': 'child', **family}, None), [])
         self.assertEqual(self._two_ties({'Calvin': 'child', 'Thomas': 'parent', 'Frances': 'sibling'}, pair, None),
                          [('Frances', 'corroborates')])
+        # Whose record it is, and a wife beside the head of a household.
+        for others, found in (({'Thomas': 'subject', 'Margaret': 'parent'}, []),
+                              ({'Thomas': 'head', 'Margaret': 'wife'}, [('Margaret', 'corroborates')])):
+            with self.subTest(others=others):
+                self.assertEqual(self._two_ties({'Calvin': 'child', **others}, {'Frances': 'child', **others}, None), found)
 
     def test_who_told_it_is_no_tie(self) -> None:
         told = {'Rose': 'informant'}
