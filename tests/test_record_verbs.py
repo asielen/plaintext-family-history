@@ -964,6 +964,14 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
         self.assertIn('fha places set <l-id> --kind', text)
         self.assertNotIn('add one `kind: cemetery` line to the entry by hand', text)
 
+    def test_the_short_workflows_in_agents_use_the_verbs_too(self) -> None:
+        # Read by every agent, and by one that has no skills all it reads.
+        text = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        self.assertIn('fha places set <l-id> --kind WORD', text)
+        self.assertNotIn('`kind:` line added by hand', text)
+        self.assertIn('`fha process` → `fha source set`', text)
+        self.assertNotIn('fill frontmatter', text)
+
     def test_no_skill_tells_the_agent_to_edit_these_fields_by_hand(self) -> None:
         for path in self.SKILLS.glob('*/*.md'):
             text = path.read_text(encoding='utf-8')

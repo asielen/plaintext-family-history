@@ -160,7 +160,7 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "e313159d87075550322d1f31387116364035f003427f3c59c5354b55f3b84ecd",
+      "sha256": "7754e4692641a8226b0c3872f21c47bdda7a7db05901066ef8fa776f6dc8a7eb",
       "spec_version": "2.96",
       "src": ".claude/skills/process-source/SKILL.md"
     },
@@ -502,7 +502,7 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "e313159d87075550322d1f31387116364035f003427f3c59c5354b55f3b84ecd",
+      "sha256": "7754e4692641a8226b0c3872f21c47bdda7a7db05901066ef8fa776f6dc8a7eb",
       "spec_version": "2.96"
     },
     {
@@ -3160,7 +3160,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "39434a297d544c91c404bec67ea42d68a5ce55cedac0a399d3190f450228342e",
+      "sha256": "6283faa61ac69254e0cbbef83ba918f453baeb3e67d608a3e7318e4475ed9ed4",
       "spec_version": "2.96"
     },
     {

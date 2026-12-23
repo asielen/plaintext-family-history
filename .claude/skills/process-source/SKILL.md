@@ -109,7 +109,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 
 7. **Route narrative and un-mappable prose.**
    - Story-shaped passages (an anecdote, a description) → the record's `## Stories` section, tagged with `[[p-…]]` refs.
-   - Anything that doesn't map to a claim (a fuzzy lead, a "chase this" note, context) → `## Notes`. Folding it here is the correct move; never stall because a note is loose.
+   - Anything that doesn't map to a claim (a fuzzy lead, a "chase this" note, context) → `## Notes`, with `fha source note <s-id> --text "…"`. Folding it here is the correct move; never stall because a note is loose.
 
 7b. **Record the AI pass** as one entry appended to the source's `ai_passes:` frontmatter list (SPEC §14; create the list if this is the source's first pass):
    ```yaml
