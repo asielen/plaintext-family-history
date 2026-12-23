@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -58,6 +59,11 @@ class InTheFile:
 class CutShortBase(BatchBase):
     def setUp(self):
         super().setUp()
+        own = Path(self._tmp.name, 'temp')      # a run that is stopped may leave a safety copy there
+        own.mkdir()
+        patch = mock.patch.object(tempfile, 'tempdir', str(own))
+        patch.start()
+        self.addCleanup(patch.stop)
         self.store = InTheFile()
         for name, fake in (('_run_exiftool_read_keywords', self.store.read),
                            ('_run_exiftool_embed_source', self.store.embed),
