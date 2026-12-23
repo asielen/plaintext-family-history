@@ -272,7 +272,8 @@ class WholeSiteTests(unittest.TestCase):
         tab.send('Page.addScriptToEvaluateOnNewDocument', source=(
             "Object.defineProperty(navigator, 'clipboard', {value: {writeText: function (t) {"
             " window.copied = t; return Promise.resolve(); }}});"))
-        tab.open((self.out / rel).as_uri())
+        page, at, words = rel.partition('#')
+        tab.open((self.out / page).as_uri() + at + words)
         tab.wait_for(f'(function (w, d) {{ return {PAGE_READY}; }})(window, document)', timeout=30)
         return tab
 
@@ -289,6 +290,33 @@ class WholeSiteTests(unittest.TestCase):
                             what='the dates near today')
         self.assertIn('Mary O’Brien - St. John’s', week)
         self.assertNotIn("'", week)
+
+    @unittest.skipUnless(CHROME, 'no Chrome or Edge on this machine')
+    def test_the_words_a_chart_writes_are_curled_like_the_rest(self):
+        # The charts, the tree on a person's page and "How are two people
+        # related?" write their words in the browser, after the page is curled.
+        said = """(function (sel) {
+            var part = document.querySelector(sel).cloneNode(true), out;
+            part.querySelectorAll('script, noscript, style').forEach(function (e) { e.remove(); });
+            out = [part.textContent];
+            part.querySelectorAll('[aria-label], [title]').forEach(function (e) {
+              out.push(e.getAttribute('aria-label') || '', e.getAttribute('title') || ''); });
+            return out.join(' ').replace(/\\s+/g, ' '); })"""
+        mary, thomas = boxes.MARY, boxes._pid(1)
+        for rel, part, words in (
+                (f'charts.html#start={thomas}&type=fan', '.chart-page', 'Mary O’Brien'),
+                (f'charts.html#start={thomas}&type=pedigree', '.chart-page', 'Mary O’Brien'),
+                (f'charts.html#start={mary}&type=descendants', '.chart-page', 'Thomas O’Brien'),
+                (f'persons/{mary}.html', '.family-tree', 'Thomas O’Brien'),
+                (f'related.html#a={mary}&b={thomas}', '.relate-page', 'Thomas O’Brien is Mary O’Brien’s child'),
+                (f'related.html#a={mary}&b={boxes._pid(2)}', '.relate-page', 'No family tie is recorded')):
+            with self.subTest(rel=rel):
+                tab = self.open(rel)
+                tab.wait_for(f"!!document.querySelector('{part} svg.family-chart') || /No family tie/.test(document.body.textContent)",
+                             what='the drawing')
+                text = tab.value(f"{said}('{part}')")
+                self.assertIn(words, text)
+                self.assertNotRegex(text, '[\'"]')
 
     @unittest.skipUnless(CHROME, 'no Chrome or Edge on this machine')
     def test_an_albums_button_still_finds_its_photos(self):

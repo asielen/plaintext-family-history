@@ -38,7 +38,8 @@ class SaveChartScriptTests(unittest.TestCase):
 
     def test_script_exists_with_both_buttons_and_the_failure_message(self):
         for text in ('Save as a picture (PNG)', 'Save as a drawing (SVG)',
-                     'This browser would not make a picture of this chart.',
+                     'This browser would not make a picture of this chart. ',
+                     'Try “Save as a drawing (SVG)”, or print the page and choose Save as PDF.',
                      'Pictures of people are left out of the saved chart.'):
             self.assertIn(text, self.js)
 

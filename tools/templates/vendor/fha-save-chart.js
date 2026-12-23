@@ -30,7 +30,7 @@
   var BTN_SVG = 'Save as a drawing (SVG)';
   var NO_PICS = 'Pictures of people are left out of the saved chart.';
   var FAILED = 'This browser would not make a picture of this chart. ' +
-    'Try "Save as a drawing (SVG)", or print the page and choose Save as PDF.';
+    'Try “Save as a drawing (SVG)”, or print the page and choose Save as PDF.';
 
   // The computed styles that make a chart look the same outside the site.
   // (Reading document.styleSheets is not an option: Chrome blocks it for

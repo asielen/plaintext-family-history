@@ -12,7 +12,8 @@
  * (`bloodRoutes`, `bloodAnswer`), then a tie through a marriage or a parent
  * who is not a birth parent (`marriageRanked`), then the shortest chain of
  * family ties (`kinshipPath`). The words are in one table, WORDS, beside
- * _lib's own. tests/test_site_related.py runs this file and _lib over the
+ * _lib's own, typed with the curly apostrophe every page prints ("Alex
+ * Bradford’s"). tests/test_site_related.py runs this file and _lib over the
  * same graphs, every pair, and fails on any word that differs.
  *
  * Data. The page loads data/chart-data.js (window.FHA_CHART, the Charts
@@ -103,7 +104,7 @@
     },
     siblingPrefix: { adoptive: 'adoptive ', foster: 'foster ', step: 'step' },
     siblings: { M: 'brother', F: 'sister', '': 'sibling' },
-    stepHedge: 'The marriage and birth dates that would settle this aren\'t all recorded',
+    stepHedge: 'The marriage and birth dates that would settle this aren’t all recorded',
     privateName: 'a living relative',
     // A record whose title did not load.
     aRecord: 'a record'
@@ -514,8 +515,8 @@
       var aName = (g.people[a] || {}).name || a, bName = (g.people[b] || {}).name || b;
       var why = answer.gens_a === 1 && answer.gens_b === 1 ?
         'Only one parent is recorded for at least one of them' :
-        'A parent on the line that connects them isn\'t recorded';
-      answer.note = why + ', so ' + aName + ' may be ' + bName + '\'s ' + answer.half_relationship + '.';
+        'A parent on the line that connects them isn’t recorded';
+      answer.note = why + ', so ' + aName + ' may be ' + bName + '’s ' + answer.half_relationship + '.';
     }
     return answer;
   }
@@ -624,8 +625,8 @@
       var k = keys(kinds)[0];
       if (!has(WORDS.siblingPrefix, k) || (k === 'step' && ka && kb)) return;
       var w = WORDS.siblingPrefix[k] + sexed(WORDS.siblings, sex(a));
-      var path = parentWord(b, p) + '\'s ' + childWord(p, a);
-      cands.push([2, 2, [1, 1], [p], answer(w, k, path, [p], { explain: bName + '\'s ' + path })]);
+      var path = parentWord(b, p) + '’s ' + childWord(p, a);
+      cands.push([2, 2, [1, 1], [p], answer(w, k, path, [p], { explain: bName + '’s ' + path })]);
     });
 
     // 4. A is the spouse of R, a blood relative of B.
@@ -635,21 +636,21 @@
       var br = bloodAnswer(g, r, b);
       if (!br) return;
       var ga = br.gens_a, gb = br.gens_b;
-      var path = br.relationship + '\'s ' + spouseWordA;
-      var explain = bName + '\'s ' + path;
+      var path = br.relationship + '’s ' + spouseWordA;
+      var explain = bName + '’s ' + path;
       var ans, rel;
       if (ga === 0 && gb === 1) {
         var state = stepState(g.spouses[a][r], b, lifeOf);
         if (state === 'not') {
-          rel = br.relationship + '\'s earlier ' + spouseWordA;
+          rel = br.relationship + '’s earlier ' + spouseWordA;
           ans = answer(rel, 'by-marriage', rel, [r], { explain: 'married to ' + name(r) + ' before ' + bName + ' was born' });
         } else if (state === 'after') {
-          rel = br.relationship + '\'s later ' + spouseWordA;
+          rel = br.relationship + '’s later ' + spouseWordA;
           ans = answer(rel, 'by-marriage', rel, [r], { explain: 'married to ' + name(r) + ' after ' + bName + ' died' });
         } else {
           var orAfter = hasDeath(b) ? ' or only after ' + bName + ' died' : '';
           var hedge = state === 'step' ? null : WORDS.stepHedge + ', so ' + aName +
-            ' may instead have been ' + name(r) + '\'s ' + spouseWordA + ' only before ' + bName +
+            ' may instead have been ' + name(r) + '’s ' + spouseWordA + ' only before ' + bName +
             ' was born' + orAfter + '.';
           ans = answer(socialWord('step', sex(a), true), 'step', path, [r],
             { explain: explain, certain: state === 'step', hedge: hedge });
@@ -673,21 +674,21 @@
       if (!bs) return;
       var ga = bs.gens_a, gb = bs.gens_b;
       var spouseWordS = hopLabel('spouse', sex(s));
-      var path = spouseWordS + '\'s ' + bs.relationship;
-      var explain = bName + '\'s ' + path;
+      var path = spouseWordS + '’s ' + bs.relationship;
+      var explain = bName + '’s ' + path;
       var ans, rel;
       if (ga === 1 && gb === 0) {
         var state = stepState(g.spouses[b][s], a, lifeOf);
         if (state === 'not') {
-          rel = 'earlier ' + spouseWordS + '\'s ' + bs.relationship;
-          ans = answer(rel, 'by-marriage', rel, [s], { explain: 'born after ' + name(s) + '\'s marriage to ' + bName + ' ended' });
+          rel = 'earlier ' + spouseWordS + '’s ' + bs.relationship;
+          ans = answer(rel, 'by-marriage', rel, [s], { explain: 'born after ' + name(s) + '’s marriage to ' + bName + ' ended' });
         } else if (state === 'after') {
-          rel = 'later ' + spouseWordS + '\'s ' + bs.relationship;
-          ans = answer(rel, 'by-marriage', rel, [s], { explain: 'died before ' + name(s) + '\'s marriage to ' + bName });
+          rel = 'later ' + spouseWordS + '’s ' + bs.relationship;
+          ans = answer(rel, 'by-marriage', rel, [s], { explain: 'died before ' + name(s) + '’s marriage to ' + bName });
         } else {
           var orDied = hasDeath(a) ? ', or have died before ' + name(s) + ' married ' + bName : '';
           var hedge = state === 'step' ? null : WORDS.stepHedge + ', so ' + aName +
-            ' may instead have been born after ' + name(s) + '\'s marriage to ' + bName + ' ended' + orDied + '.';
+            ' may instead have been born after ' + name(s) + '’s marriage to ' + bName + ' ended' + orDied + '.';
           ans = answer(socialWord('step', sex(a), false), 'step', path, [s],
             { explain: explain, certain: state === 'step', hedge: hedge });
         }
@@ -708,9 +709,9 @@
       sortedKeys(g.spouses[b]).forEach(function (s) {
         if (r === b || r === s || s === a) return;
         if (intersects(g.gp[r] || {}, g.gp[s] || {})) {
-          var path = hopLabel('spouse', sex(s)) + '\'s ' + hopLabel('sibling', sex(r)) + '\'s ' + spouseWordA;
+          var path = hopLabel('spouse', sex(s)) + '’s ' + hopLabel('sibling', sex(r)) + '’s ' + spouseWordA;
           cands.push([3, 4, [1, 1], [s, r], answer(inLaw(sexed(WORDS.siblings, sex(a))), 'in-law', path,
-            [s, r], { explain: bName + '\'s ' + path })]);
+            [s, r], { explain: bName + '’s ' + path })]);
         }
       });
     });
@@ -726,12 +727,12 @@
           states[stepState(marriage, b, lifeOf)] = true;
           if (states.not || states.after) return;
           var certain = keys(states).length === 1 && !!states.step;
-          var path = hopLabel('parent', sex(p)) + '\'s ' + hopLabel('spouse', sex(q)) + '\'s ' + hopLabel('child', sex(a));
+          var path = hopLabel('parent', sex(p)) + '’s ' + hopLabel('spouse', sex(q)) + '’s ' + hopLabel('child', sex(a));
           var hedge = certain ? null : WORDS.stepHedge + ', so the marriage of ' + name(p) + ' and ' + name(q) +
             ' may have ended before ' + aName + ' or ' + bName + ' was born' +
             (hasDeath(a) || hasDeath(b) ? ' or begun after one of them died.' : '.');
           cands.push([3, 5, [1, 1], [p, q], answer('step' + sexed(WORDS.siblings, sex(a)), 'step', path, [p, q],
-            { explain: bName + '\'s ' + path, certain: certain, hedge: hedge })]);
+            { explain: bName + '’s ' + path, certain: certain, hedge: hedge })]);
         });
       });
     }
@@ -809,7 +810,7 @@
     var path = chain.map(function (c) {
       return { from: c[0], to: c[1], rel: c[2], label: pathHop(g, c[0], c[1], c[2]) };
     });
-    return { path: path, rendered: 'your ' + path.map(function (h) { return h.label; }).join('\'s ') };
+    return { path: path, rendered: 'your ' + path.map(function (h) { return h.label; }).join('’s ') };
   }
 
   // ── Through records ───────────────────────────────────────────────────────
@@ -1017,7 +1018,7 @@
           lines.push([name(h.from) + ' enslaved ' + name(h.to)]);
         } else {
           var priv = (g.people[h.to] || {}).pv;
-          lines.push([name(h.from) + '\'s ' + h.label + (priv ? ', ' : ' ') + name(h.to)]);
+          lines.push([name(h.from) + '’s ' + h.label + (priv ? ', ' : ' ') + name(h.to)]);
         }
       });
     }
@@ -1118,7 +1119,7 @@
       else if (canPick) {
         tail = ' <button type="button" class="chart-link" data-relate-route="' + i + '">Show in the tree</button>';
       }
-      out += '<li>' + A + '\'s ' + esc(routeWord(r)) + ' <span class="note">(' + label +
+      out += '<li>' + A + '’s ' + esc(routeWord(r)) + ' <span class="note">(' + label +
         esc(listNames(g, r.common_ancestors)) + ')</span>' + tail + '</li>';
     });
     return out + '</ol>';
@@ -1141,12 +1142,12 @@
     var out = '';
     if (d.kind === 'blood') {
       var bl = d.blood;
-      out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s <b>' + esc(bl.relationship) + '</b>.</p>';
+      out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '’s <b>' + esc(bl.relationship) + '</b>.</p>';
       if (bl.note) out += '<p class="note">' + esc(bl.note) + '</p>';
       out += routesHtml(g, A, bl.routes, shown, canPick);
     } else if (d.kind === 'marriage') {
       var m = d.marriage;
-      out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s <b>' + esc(m.relationship) + '</b>' +
+      out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '’s <b>' + esc(m.relationship) + '</b>' +
         (m.explain && m.explain !== m.relationship ? ' (' + esc(m.explain) + ')' : '') + '.</p>';
       if (m.hedge) out += '<p class="note">' + esc(m.hedge) + '</p>';
       if (d.also) out += '<p class="note">They are also ' + esc(d.also) + ' by blood.' +
@@ -1154,8 +1155,8 @@
       // The tree draws the marriage, so its cousin lines are listed, not pickable.
       if (d.alsoBlood) out += routesHtml(g, A, d.alsoBlood.routes, -1, false);
     } else {
-      out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '\'s ' +
-        esc(d.path.path.map(function (h) { return h.label; }).join('\'s ')) + '.</p>' +
+      out += '<p class="relate-words"><b>' + B + '</b> is ' + A + '’s ' +
+        esc(d.path.path.map(function (h) { return h.label; }).join('’s ')) + '.</p>' +
         '<p class="note">They are not related by blood or through one marriage. This is the shortest chain of family ties between them.</p>';
     }
     return countedGreats(out);
