@@ -2927,7 +2927,8 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
 
     # Waiting comes before `state.lock`: he can look at pages meanwhile.
     with (turns.my_turn([verb, '--dry-run'] if dry_run else [verb], archive_root=state.archive_root,
-                        command=spec.get('line') or spec['echo'](kw)) as refused, state.lock):
+                        command=spec.get('line') or spec['echo'](kw), at_most=turns.A_MINUTE) as refused,
+          state.lock):
         if refused:
             return 200, {**_msg_payload(False, refused), 'cli_echo': spec['echo'](kw)}
         kept = None
@@ -3171,7 +3172,8 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
         return os.path.splitext(dest_name)[0] + '.notes.md'
 
     line = f'Put {base} in the inbox (in the workbench)'
-    with (turns.my_turn(['upload'], archive_root=state.archive_root, command=line) as refused,
+    with (turns.my_turn(['upload'], archive_root=state.archive_root, command=line,
+                        at_most=turns.A_MINUTE) as refused,
           state.lock,
           undo_mod.recording(['upload'], archive_root=state.archive_root, line=line)):
         if refused:

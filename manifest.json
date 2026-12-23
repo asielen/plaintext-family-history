@@ -2059,7 +2059,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "ea3a82b8e1d01a2e6b294e25b4ec23bb9ad09503ae6514c580ff3f0b3e6f41c7",
+      "sha256": "bd5beb68fd3b754a86db44ddc6cb132842dceda38b59a44d61c795c523e75cd0",
       "spec_version": "2.96",
       "src": "tools/serve.py"
     },
@@ -2864,7 +2864,7 @@
     {
       "path": ".fha/tools/turns.py",
       "category": "operating",
-      "sha256": "76c993be89b23d37818e94927fd3a1c2eee350dd609b1beb0a433be73e2a55f6",
+      "sha256": "c909940634a251ad94bbee44feb7bdbd954606fa4c38094771b17dde5fa868ed",
       "spec_version": "2.96",
       "src": "tools/turns.py"
     },
@@ -2927,7 +2927,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "2579e45002cb934783c75ed07b7b4c8212c04504ee8575dcc5be5eeabd3cb563",
+      "sha256": "3fd4f9beaaf6c1f58b6ac2316a1e317898d61d5fac8b27d0af2c641304a6becd",
       "spec_version": "2.96"
     },
     {
@@ -3019,14 +3019,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "001fc2f00ae61c1053e53d7b661590b18b5c4c0bbf0b9e45f071145703d86c86",
+      "sha256": "a0d5f8f015c284357732a2adc3ba5f72dd3456068ca427d41fc4f16e35019a5e",
       "spec_version": "2.96",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "632300f792db2be6db3b74386266704151a1adb209a6e2d48609d489ca940ac3",
+      "sha256": "e9ad3ab042b230654a31e2320ce40900d3e3cfb75cd2f4fa7a471f34b9080ff5",
       "spec_version": "2.96"
     },
     {

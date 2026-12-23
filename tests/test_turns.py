@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -57,6 +58,15 @@ sys.addaudithook(listen)
 sys.exit(fha.main(sys.argv[2:]))
 """
 
+# Runs an fha command for which a minute is soon over.
+SHORT_MINUTES = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import fha, turns
+turns.A_MINUTE = 0.2
+sys.exit(fha.main(sys.argv[2:]))
+"""
+
 # Has the lock that `fha index` takes, until it is sent something.
 A_LONG_RUN = """
 import sys
@@ -66,6 +76,31 @@ with _lib.heavy_run_lock(sys.argv[2], 'fha index'):
     print('ready', flush=True)
     sys.stdin.read()
 """
+
+
+class Clock:
+    """Time that passes only while a command waits for its turn, so that no test
+    has to sit through it. `at` is what happens after so many seconds."""
+
+    def __init__(self, at: dict) -> None:
+        self.began = self.now = time.time()
+        self.at = {self.began + seconds: do for seconds, do in at.items()}
+
+    def time(self) -> float:
+        return self.now
+
+    monotonic = time
+
+    def waited(self) -> int:
+        return round(self.now - self.began)
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        for when in sorted(self.at):
+            if when <= self.now:
+                self.at.pop(when)()
+        if self.now > self.began + 3600:
+            raise AssertionError('it waits for ever')
 
 
 class Turns(unittest.TestCase):
@@ -86,9 +121,12 @@ class Turns(unittest.TestCase):
         self.archive.mkdir()
         (self.archive / 'fha.yaml').write_text('archive_name: Hartley\n', encoding='utf-8')
 
-    def in_a_minute(self, seconds: float):
-        """How long a command waits, for a test that will not sit through it."""
-        return mock.patch.object(turns, 'WAIT_SECONDS', seconds)
+    @contextlib.contextmanager
+    def clock(self, at: dict | None = None):
+        """The time for whoever waits (see `Clock`)."""
+        clock = Clock(at or {})
+        with mock.patch.multiple(turns, time=clock, _LOOK_AGAIN_SECONDS=1):
+            yield clock
 
     @contextlib.contextmanager
     def somebody_at_work(self, command: str = f'fha {TAG}'):
@@ -103,11 +141,18 @@ class Turns(unittest.TestCase):
 
     def would_wait(self) -> str | None:
         """What another command is told that will not wait, if it has to."""
-        other = turns._Turn(self.archive, 'fha claim')
+        other = turns._Turn(self.archive, 'fha claim', at_most=0)
         try:
-            return other.wait(0)
+            return other.wait()
         finally:
             other.let_go()
+
+    def until_nobody_is_at_work(self) -> None:
+        """Another process has let go of the archive, or is just doing it."""
+        until = time.monotonic() + 30
+        while why := self.would_wait():
+            self.assertLess(time.monotonic(), until, why)
+            time.sleep(0.05)
 
 
 class WithRecords(Turns):
@@ -159,19 +204,24 @@ class WithRecords(Turns):
 class TestNobodysEditIsLost(WithRecords):
     def test_three_commands_change_the_same_person(self):
         """The first has read his record and not written it yet: the worst
-        moment for another to go ahead. Both others get their turn."""
+        moment for another to go ahead. It takes its time, and both others
+        get their turn after it."""
         first = self.start_and_stop_at_a_record(TAG)
-        others = [self.start(AKA), self.start(SEX)]
-        heard = [other.stderr.readline() for other in others]
+        others = [self.start(AKA, SHORT_MINUTES), self.start(SEX, SHORT_MINUTES)]
+        busy = rf'nother fha command \(`fha {TAG} --root .*`\) is still working in this archive\.'
+        for other in others:
+            self.assertRegex(other.stderr.readline(), f'^A{busy} This one starts by itself when that is done')
+            minutes = 0
+            while minutes < 5:
+                line = other.stderr.readline()
+                self.assertRegex(line, rf'^Still waiting after \d+ minutes?: a{busy}')
+                minutes = int(line.split()[3])
         self.end(first, '\n')
         for other in others:
             self.end(other)
         text = self.record()
         for edit in ('Freemason, farmer]', 'Tom Hartley', '\nsex: unknown\n'):
             self.assertIn(edit, text)
-        for line in heard:
-            self.assertRegex(line, rf'^Another fha command \(`fha {TAG} --root .*`\) is still working '
-                                   r'in this archive\. This one starts by itself when that is done\.$')
         self.assertFalse(self.lock.exists())
 
     def test_one_that_is_killed_leaves_nothing_locked(self):
@@ -179,26 +229,53 @@ class TestNobodysEditIsLost(WithRecords):
         self.assertIsNotNone(self.would_wait())
         first.kill()
         first.wait(timeout=60)
-        with self.in_a_minute(10):
-            code, said = run(self.archive, SEX)
+        self.until_nobody_is_at_work()
+        code, said = run(self.archive, SEX)
         self.assertEqual((code, 'nother fha command' in said), (0, False), said)
         self.assertIn('\nsex: unknown\n', self.record())
         self.assertFalse(self.lock.exists())
 
 
 class TestWaiting(WithRecords):
-    def test_after_a_minute_it_stops(self):
-        before = tree(self.archive)
-        with self.somebody_at_work(), self.in_a_minute(0.3):
+    WORKS = f'nother fha command (`fha {TAG}`) is still working in this archive.'
+    ASKS = f'nother fha command (`fha {TAG}`) is waiting for an answer to "Apply? [y/N]"'
+    ITSELF = ' This one starts by itself when that is done. Press Ctrl+C to stop waiting.'
+    NOBODY = f'Nothing was changed. A{ASKS}, and has had none for over a minute. ' \
+             'Answer it in its window, or close that window. Then run this again.'
+
+    def asks(self, other, question='Apply? [y/N]'):
+        """The command that is at work asks something, or has its answer."""
+        return lambda: other.note(asks=question, asked=question and turns.time.time())
+
+    def test_it_waits_as_long_as_the_other_one_works(self):
+        """In a big archive an index of everything took 13 minutes."""
+        with self.somebody_at_work() as other, self.clock({13 * 60 + 5: other.let_go}) as clock:
             code, said = run(self.archive, SEX)
-            self.assertEqual(code, 3, said)
-            self.assertEqual(said.splitlines(), [
-                f'Another fha command (`fha {TAG}`) is still working in this archive. This one '
-                'starts by itself when that is done.',
-                f'Nothing was changed. After a minute another fha command (`fha {TAG}`) is still '
-                'working in this archive. Try again when that is done.'])
+        self.assertEqual((code, clock.waited()), (0, 785), said)
+        self.assertIn('\nsex: unknown\n', self.record())
+        self.assertEqual(said.splitlines()[:14], [
+            f'A{self.WORKS}{self.ITSELF}', f'Still waiting after 1 minute: a{self.WORKS}',
+            *(f'Still waiting after {n} minutes: a{self.WORKS}' for n in range(2, 14))])
+
+    def test_but_not_for_an_answer_that_nobody_gives(self):
+        before = tree(self.archive)
+        with self.somebody_at_work() as other, self.clock({200: self.asks(other)}) as clock:
+            code, said = run(self.archive, SEX)
+            self.assertEqual((code, clock.waited()), (3, 260), said)
+            self.assertEqual(said.splitlines()[-3:], [
+                f'A{self.ASKS}.{self.ITSELF}', f'Still waiting after 4 minutes: a{self.ASKS}.', self.NOBODY])
+            # One that comes later does not wait another minute for that.
+            clock.began = clock.now
+            code, said = run(self.archive, SEX)
+            self.assertEqual((code, clock.waited(), said), (3, 0, self.NOBODY + '\n'))
         self.assertEqual(tree(self.archive), before)
-        self.assertEqual(run(self.archive, SEX)[0], 0)
+
+    def test_each_question_has_a_minute_of_its_own(self):
+        with self.somebody_at_work() as other, self.clock({
+                10: self.asks(other), 60: self.asks(other, None), 65: self.asks(other), 120: self.asks(other, None),
+                400: other.let_go}) as clock:
+            code, said = run(self.archive, SEX)
+        self.assertEqual((code, clock.waited()), (0, 400), said)
 
     def test_or_at_once_with_no_wait(self):
         with self.somebody_at_work():
@@ -217,7 +294,7 @@ class TestWaiting(WithRecords):
 
     def test_what_never_waits(self):
         """Reading, previewing, the index and the site."""
-        with self.somebody_at_work(), self.in_a_minute(0):
+        with self.somebody_at_work(), self.clock():
             for words in (f'find {THOMAS}', 'index', 'site --dry-run', 'lint', 'undo --list',
                           f'{SEX} --dry-run', f'set-aside {THOMAS} --reason "Not family."'):
                 with self.subTest(words):
@@ -227,7 +304,7 @@ class TestWaiting(WithRecords):
     def test_a_command_inside_another_is_part_of_its_turn(self):
         with turns.my_turn(['process'], archive_root=self.archive) as refused:
             self.assertIsNone(refused)
-            with self.in_a_minute(0):
+            with self.clock():
                 self.assertEqual(run(self.archive, SEX)[0], 0)
             self.assertIsNotNone(self.would_wait())
         self.assertIsNone(self.would_wait())
@@ -236,14 +313,16 @@ class TestWaiting(WithRecords):
         heard = []
 
         def readline(keyboard, *args):
-            heard.append(self.would_wait())
+            with self.clock() as clock:
+                heard.extend([self.would_wait(), turns._Turn(self.archive, 'fha claim').wait(), clock.waited()])
             return super(Keyboard, keyboard).readline(*args)
         code, said = run(self.archive, 'views brackets --fix-promote', 'n\n', lambda _archive:
                          mock.patch.object(Keyboard, 'readline', readline, create=True))
         self.assertLess(code, 2, said)
-        self.assertEqual(len(heard), 1, said)
-        self.assertIn('is waiting for an answer to "Apply? [y/N]". Try again when that is done.',
-                      heard[0])
+        self.assertEqual(len(heard), 3, said)
+        self.assertIn('is waiting for an answer to "Apply? [y/N]". Try again when that is done.', heard[0])
+        self.assertIn('is waiting for an answer to "Apply? [y/N]", and has had none for over a minute.', heard[1])
+        self.assertAlmostEqual(heard[2], 60, delta=1)
 
     def test_an_undo_asks_first(self):
         """His question is about a change that is there in any case, and the
@@ -254,9 +333,9 @@ class TestWaiting(WithRecords):
         def readline(keyboard, *args):
             heard.append(self.would_wait())
             return super(Keyboard, keyboard).readline(*args)
-        with self.somebody_at_work() as other, self.in_a_minute(0):
+        with self.somebody_at_work() as other:
             after = tree(self.archive)
-            code, said = run(self.archive, 'undo --yes')
+            code, said = run(self.archive, 'undo --yes --no-wait')
             self.assertEqual(code, 3, said)
             self.assertIn('Nothing was changed. Another fha command', said)
             self.assertEqual(tree(self.archive), after)
@@ -283,8 +362,8 @@ class TestALongRun(WithRecords):
         writer = self.start('normalize-links --write')
         self.assertIn('Another fha command is already working on this archive: `fha index`',
                       writer.stderr.readline())
-        with self.in_a_minute(10):
-            code, said = run(self.archive, SEX)
+        self.until_nobody_is_at_work()
+        code, said = run(self.archive, SEX)
         self.assertLess(code, 2, said)
         self.assertNotIn('nother fha command (', said)
         self.end(long_run)
@@ -303,13 +382,16 @@ class TestTheWorkbench(WithRecords):
     REVIEW = {'claim_id': SUGGESTED, 'status': 'accepted'}
 
     def test_an_action_waits_too(self):
+        """But a button that he has pressed does not hang: it answers after a minute."""
         before = tree(self.archive)
-        with self.somebody_at_work(), self.in_a_minute(0.3):
-            code, said = act(self.archive, 'claim.review', self.REVIEW)
-            self.assertEqual(code, 3, said)
-            self.assertIn(f'Nothing was changed. After a minute another fha command (`fha {TAG}`)', said)
-            code, said = act(self.archive, 'upload', {'filename': 'a.txt', 'data': b'a'})
-            self.assertEqual(code, 3, said)
+        with self.somebody_at_work():
+            for action, args in (('claim.review', self.REVIEW), ('upload', {'filename': 'a.txt', 'data': b'a'})):
+                with self.subTest(action), self.clock() as clock:
+                    code, said = act(self.archive, action, args)
+                    self.assertEqual((code, clock.waited()), (3, 60), said)
+                    self.assertIn(f'Nothing was changed. After a minute another fha command (`fha {TAG}`) is '
+                                  'still working in this archive. Try again when that is done.', said)
+                    self.assertNotIn('Ctrl+C', said)
             self.assertEqual(tree(self.archive), before)
             state = serve.ServeState(self.archive, load_fha_yaml(self.archive), 0)
             _status, answer = serve.run_api_run(state, 'claim.review', self.REVIEW, dry_run=True)
@@ -338,20 +420,18 @@ class TestTheLockItself(Turns):
         self.assertFalse(self.lock.parent.exists())
 
     def test_where_there_can_be_no_lock_nobody_waits(self):
-        with (self.somebody_at_work(), self.in_a_minute(0),
+        with (self.somebody_at_work(), self.clock() as clock,
               mock.patch.object(turns._Turn, '_lock', side_effect=OSError(errno.ENOLCK, 'no locks')),
               turns.my_turn(['claim'], archive_root=self.archive) as refused):
-            self.assertIsNone(refused)
+            self.assertEqual((refused, clock.waited()), (None, 0))
 
     def test_nor_where_the_file_cannot_be_made(self):
         """A .cache that is a link to a drive that is not there, or a folder
         nobody may write in. While another command makes or removes the file
         it looks the same, so that is only sure after a few seconds."""
-        with (mock.patch.object(turns.os, 'open', side_effect=FileNotFoundError),
-              mock.patch.object(turns, '_LOOK_AGAIN_SECONDS', 0),
-              mock.patch.object(turns.time, 'monotonic', side_effect=iter(range(1, 99))),
+        with (mock.patch.object(turns.os, 'open', side_effect=FileNotFoundError), self.clock() as clock,
               turns.my_turn(['claim'], archive_root=self.archive) as refused):
-            self.assertIsNone(refused)
+            self.assertEqual((refused, clock.waited()), (None, 4))
 
     def test_a_question_is_over_once_it_is_answered(self):
         ask = builtins.input
@@ -362,13 +442,21 @@ class TestTheLockItself(Turns):
             self.assertIn('is still working in this archive', self.would_wait())
         self.assertIs(builtins.input, ask)
 
-    def test_one_that_does_not_get_its_turn_back_stops(self):
+    def test_it_waits_to_have_its_turn_back(self):
         """After it has let others write while it waited for a long run."""
-        with turns.my_turn(['reorganize', '--apply'], archive_root=self.archive), self.in_a_minute(0):
-            with self.assertRaisesRegex(_lib.HeavyRunBusy, '^Nothing was changed. Another fha command'):
+        other = turns._Turn(self.archive, 'fha claim')
+        said = io.StringIO()
+        with turns.my_turn(['reorganize', '--apply'], archive_root=self.archive), contextlib.redirect_stderr(said):
+            with self.clock({500: other.let_go}) as clock:
                 with _lib.while_waiting_for_a_long_run():
-                    other = turns._Turn(self.archive, 'fha claim')
                     self.assertTrue(other.take())
+                self.assertEqual(clock.waited(), 500)
+            self.assertIn('Still waiting after 8 minutes: another fha command (`fha claim`)', said.getvalue())
+            self.assertIn('fha reorganize --apply', self.would_wait())
+            with self.clock(), self.assertRaisesRegex(_lib.HeavyRunBusy, 'has had none for over a minute'):
+                with _lib.while_waiting_for_a_long_run():
+                    self.assertTrue(other.take())
+                    other.note(asks='Go on?', asked=turns.time.time())
             other.let_go()
 
     def test_another_thread_does_not_let_go_of_it(self):
