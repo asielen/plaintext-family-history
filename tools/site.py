@@ -631,6 +631,8 @@ from _lib import (
     person_withheld,
     public_source_sql,
     fold_accents,
+    fold_typed,
+    TYPED_MARKS,
     read_record,
     read_restriction_marker,
     read_text_or_report,
@@ -8906,7 +8908,7 @@ def _search_fold_table() -> dict:
 # The apostrophes, quotation marks and primes a box reads past, so O'Brien is
 # found with the keyboard's mark, the curly one or none. The same marks as
 # vendor/fha-fold.js (tests/test_site_every_box.py holds the two together).
-_FOLD_MARKS = '\'"`´‘’‚‛“”„‟′″ʹʺʻʼʽ＇＂'
+_FOLD_MARKS = TYPED_MARKS
 _NO_FOLD_MARKS = str.maketrans('', '', _FOLD_MARKS)
 # The same name typed on a keyboard and pasted from a web page (O'Brien and
 # O’Brien) is one family name, with one page.
@@ -9315,8 +9317,7 @@ def _index_plain(text) -> str:
     case, no apostrophe or quotation mark. The same steps as `fold()` in
     vendor/fha-fold.js, so a list sorted here does not jump when the browser
     sorts it again."""
-    return ''.join(c for c in fold_accents(str(text or '').translate(_NO_FOLD_MARKS))
-                   if not unicodedata.category(c).startswith('M')).lower()
+    return fold_typed(text)
 
 
 def _index_count_text(shown: int, total: int, noun: tuple[str, str]) -> str:

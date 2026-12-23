@@ -430,6 +430,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    ACCENT_FOLD, fold_accents - fold accented letters to base letters for slugs and
 #                                 comparison keys (Wiśniewska -> Wisniewska, issue #279)
+#    fold_typed, TYPED_MARKS    - text as every search compares it with what was typed
+#                                 (O’Brien -> obrien), and the marks it reads past
 #    dm_soundex:                every Daitch-Mokotoff code of a name (from Mokotoff's chart)
 #    american_soundex:          the census Soundex code (National Archives' rules)
 #    translit, has_cyrillic:    Cyrillic name in passport/German/Polish Latin letters
@@ -27687,6 +27689,43 @@ def fold_accents(text: str) -> str:
     """
     folded = unicodedata.normalize('NFKD', str(text or '').translate(ACCENT_FOLD))
     return ''.join(c for c in folded if not unicodedata.combining(c))
+
+
+# The apostrophes, quotation marks and primes every search reads past, so
+# O'Brien is found with the keyboard's mark, the curly one or none. The same
+# marks as the site's boxes (vendor/fha-fold.js; tests/test_site_every_box.py
+# holds the two together).
+TYPED_MARKS = '\'"`´‘’‚‛“”„‟′″ʹʺʻʼʽ＇＂'
+
+
+class _TypedFold(dict):
+    """What `fold_typed` makes of each character, worked out the first time
+    it is met."""
+
+    def __missing__(self, code: int) -> str | None:
+        ch = chr(code)
+        plain = '' if ch in TYPED_MARKS else ''.join(
+            c for c in fold_accents(ch) if not unicodedata.category(c).startswith('M'))
+        self[code] = plain or None      # None: `str.translate` leaves it out
+        return self[code]
+
+
+_TYPED_FOLD = _TypedFold()
+
+
+def fold_typed(text: Any) -> str:
+    """`text` as a search compares it with what someone typed: lower case,
+    accents off, and no apostrophe or quotation mark, so O'Brien, O’Brien and
+    OBrien are one word and Muller finds Müller. The same steps as `fold()`
+    in vendor/fha-fold.js, so the terminal, the workbench and every box on
+    the site read a name the same way. For comparing only: a record's name is
+    always kept and shown as it is written."""
+    text = str(text or '')
+    if len(text) > 256 and not text.isascii():
+        # A whole file. Plain text folds many times faster, so only the
+        # pieces with an accent or a curly mark in them go the slow way.
+        return ''.join(fold_typed(text[i:i + 256]) for i in range(0, len(text), 256))
+    return text.translate(_TYPED_FOLD).lower()
 
 
 # ── Records to get (SPEC §12, §17d) ───────────────────────────────────────────

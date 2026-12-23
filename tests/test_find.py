@@ -2,6 +2,7 @@ import argparse
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -2610,6 +2611,276 @@ class JsonUncheckedKeyTests(unittest.TestCase):
         by_id = {h['id']: h for h in json.loads(out.getvalue())}
         self.assertIs(by_id[self.paths['drafted']].get('unchecked'), True)
         self.assertNotIn('unchecked', by_id[self.paths['checked']])
+
+
+# ── One name, typed and written with other marks and accents ─────────────────
+
+_TYPED_PEOPLE = {
+    # The same surname with a curly apostrophe, and with a straight one.
+    'obrien__mary_p-typ0000001.md': 'name: Mary O’Brien\n',
+    'obrien__thomas_p-typ0000002.md': "name: Thomas O'Brien\n",
+    'muller__anna_p-typ0000003.md': 'name: Anna Müller\n',
+    'muller__karl_p-typ0000004.md': 'name: Karl Muller\n',
+    # A public other name, not in aliases:, beside a private one that is only a mark.
+    'cole__edna_p-typ0000005.md': (
+        'name: Edna Cole\nname_variants: [Edna D’Angelo]\n'
+        "also_known_as:\n  - {value: '\"', restricted: true}\n"),
+    # The ü of a name pasted from a Mac: a u and a separate mark.
+    'muller__otto_p-typ0000006.md': 'name: Otto Mu\u0308ller\n',
+    # Private names: one with a curly mark, one with accents, one plain.
+    'hartley__rose_p-typ0000007.md': (
+        'name: Rose Hartley\nname_at_birth: {value: Rose O’Neill, restricted: true}\n'),
+    'cole__ida_p-typ0000008.md': (
+        'name: Ida Cole\nname_variants:\n  - {value: Ida Größe, restricted: true}\n'
+        '  - {value: Ida Zoller, restricted: true}\n'),
+    # Private now, with a copy from before still in aliases:.
+    'green__ruth_p-typ0000009.md': (
+        'aliases: [p-typ0000009, Ruth Green, Ruth O’Dell]\nname: Ruth Green\n'
+        'married_name: {value: Ruth O’Dell, restricted: true}\n'),
+    # His main name, marked private in another field.
+    'okeefe__neil_p-typ0000010.md': (
+        'name: Neil O’Keefe\nname_variants:\n  - {value: Neil O’Keefe, restricted: true}\n'),
+    'hill__john_p-typ0000011.md': "name: 'John \"Jack\" Hill'\n",
+    # Two duplicates, merged: one under a name Ruth Green keeps private.
+    'MERGED-INTO-p-typ0000009__odell__ruth_p-typ0000012.md': (
+        'name: Ruth Ann O’Dell\nstatus: merged\nmerged_into: p-typ0000009\n'),
+    'MERGED-INTO-p-typ0000001__obrien__mary_p-typ0000013.md': (
+        'name: Mary O’Brien\nstatus: merged\nmerged_into: p-typ0000001\n'),
+}
+_TYPED_SOURCES = {
+    's-typ0000001': ('O’Brien', 'census'),
+    's-typ0000002': ("O'Brien family Bible", 'book'),
+    's-typ0000003': ('Letter to Mary O’Brien', 'letter'),
+    's-typ0000004': ("Portrait of Thomas O'Brien", 'photo'),
+}
+_TYPED_PLACES = '''
+- id: l-typ0000001
+  name: O’Brien Landing
+- id: l-typ0000002
+  name: Larkspur
+  alt_names: ["O'Brien's Ferry"]
+- id: l-typ0000003
+  name: Köln
+  alt_names: [Cologne]
+- id: l-typ0000004
+  name: O`Dowd Mill
+'''
+
+
+class TypedNameTests(unittest.TestCase):
+    """He types O'Brien, O’Brien or OBrien, Muller or Müller, and gets the
+    same people, places, records and events. A made-up archive, indexed once."""
+
+    OBRIENS = ("O'Brien", 'O’Brien', 'OBrien', 'o`brien')
+    MULLERS = ('Müller', 'Muller', 'MULLER', 'Mu\u0308ller')
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import index as index_mod
+        from _lib import load_fha_yaml
+        cls._tmp = tempfile.TemporaryDirectory()
+        root = cls.root = Path(cls._tmp.name)
+
+        def write(rel: str, text: str) -> None:
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+
+        write('fha.yaml', 'roots: {documents: documents, photos: photos}\n')
+        for name, front in _TYPED_PEOPLE.items():
+            write(f'people/stubs/{name}',
+                  f'---\nid: {name[-15:-3]}\n{front}living: false\ntier: stub\n---\n')
+        # Ruth's private name again, in her story and in her research notes.
+        with open(root / 'people/stubs/green__ruth_p-typ0000009.md', 'a', encoding='utf-8') as f:
+            f.write('\nRuth O’Dell kept the books.\n\nShe sang in the O’Brien choir.\n')
+        write('people/stubs/green__ruth_research_p-typ0000009.md',
+              'Looked for Ruth O’Dell in the 1900 census.\n')
+        for sid, (title, kind) in _TYPED_SOURCES.items():
+            write(f'sources/{kind}/record_{sid}.md',
+                  f'---\nid: {sid}\ntitle: "{title}"\nsource_type: {kind}\n---\n')
+        write('places/places.yaml', _TYPED_PLACES)
+        write('events/reunion_e-typ0000001.md',
+              '---\nid: e-typ0000001\ntitle: O’Brien reunion\nkind: reunion\nsubjects: none\n---\n')
+        write('notes/mill.md', 'The O’Brien mill was Larkspur’s first. A Müller had it next.\n')
+        write('documents/letters/farm.txt', "Dear Rose, Mr. O'Brien has sold the farm to Herr Muller.\n")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            index_mod.build_index(root, load_fha_yaml(root))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def _json(self, query: str, kind: str | None = None, limit: int = 20) -> list[str]:
+        """The records `fha find --json` and the workbench list, in order."""
+        hits = find.search_json(self.root, {}, query, kinds=[kind] if kind else None, limit=limit)
+        return [h['id'] for h in hits if h['type'] != 'text']
+
+    def _files(self, query: str, root: Path | None = None) -> set[str]:
+        """The files `fha find` lists."""
+        result, out = _run(find.run_find, query, root or self.root,
+                           {'roots': {'documents': 'documents'}})
+        self.assertEqual(result.exit_code, EXIT_CLEAN, out)
+        return {line.strip().replace('\\', '/') for line in out.splitlines()
+                if line.startswith('  ') and not line.startswith('   ')}
+
+    def test_obrien_with_any_mark_or_none(self) -> None:
+        expected = {
+            'person': ['p-typ0000001', 'p-typ0000002', 'p-typ0000013'],
+            'source': ['s-typ0000001', 's-typ0000002', 's-typ0000003', 's-typ0000004'],
+            'photo-source': ['s-typ0000004'],
+            'place': ['l-typ0000001', 'l-typ0000002'],
+            'event': ['e-typ0000001'],
+        }
+        for kind, ids in expected.items():
+            for query in self.OBRIENS:
+                with self.subTest(kind=kind, typed=query):
+                    self.assertCountEqual(self._json(query, kind), ids)
+
+    def test_the_order_does_not_depend_on_the_mark(self) -> None:
+        # Exact, then the start of a title, then anywhere in one, as before.
+        for query in self.OBRIENS:
+            with self.subTest(typed=query):
+                self.assertEqual(self._json(query, 'source')[:3],
+                                 ['s-typ0000001', 's-typ0000002', 's-typ0000003'])
+                self.assertEqual(self._json(query), self._json('O’Brien'))
+                self.assertEqual(self._json(query, limit=3), self._json(query)[:3])
+
+    def test_muller_with_or_without_its_accent(self) -> None:
+        # Anna and Otto are Müller, Karl is Muller: the accent as he typed it
+        # comes first, whichever way the two dots were stored.
+        for query, first in zip(self.MULLERS, (['p-typ0000003', 'p-typ0000006'], ['p-typ0000004'],
+                                               ['p-typ0000004'], ['p-typ0000003', 'p-typ0000006'])):
+            with self.subTest(typed=query):
+                found = self._json(query, 'person')
+                self.assertCountEqual(found, ['p-typ0000003', 'p-typ0000004', 'p-typ0000006'])
+                self.assertEqual(found[:len(first)], first)
+        for query in ('Köln', 'Koln', 'KÖLN'):
+            self.assertEqual(self._json(query, 'place'), ['l-typ0000003'])
+
+    def test_other_names_and_other_marks(self) -> None:
+        for kind, record, queries in (
+                ('person', 'p-typ0000005', ("Edna D'Angelo", 'dangelo', 'D’Angelo')),
+                ('person', 'p-typ0000011', ('John Jack Hill', '“Jack” Hill', '"Jack" hill')),
+                ('place', 'l-typ0000004', ("O'Dowd", 'ODowd Mill'))):
+            for query in queries:
+                with self.subTest(typed=query):
+                    self.assertEqual(self._json(query, kind), [record])
+        self.assertEqual(self._files('dangelo'), {'people/stubs/cole__edna_p-typ0000005.md'})
+
+    def test_a_mark_alone_finds_only_names_written_with_it(self) -> None:
+        self.assertEqual(self._json("'", 'person'), ['p-typ0000002'])
+        self.assertEqual(self._json('ʼ'), [])
+
+    def test_the_files_find_lists(self) -> None:
+        ruth = 'people/stubs/green__ruth_p-typ0000009.md'
+        people = {'people/stubs/obrien__mary_p-typ0000001.md',
+                  'people/stubs/obrien__thomas_p-typ0000002.md', ruth,
+                  'people/stubs/MERGED-INTO-p-typ0000001__obrien__mary_p-typ0000013.md'}
+        for query in self.OBRIENS:
+            with self.subTest(typed=query):
+                self.assertEqual(self._files(query), people | {
+                    'sources/census/record_s-typ0000001.md', 'sources/book/record_s-typ0000002.md',
+                    'sources/letter/record_s-typ0000003.md', 'sources/photo/record_s-typ0000004.md',
+                    'places/places.yaml', 'events/reunion_e-typ0000001.md', 'notes/mill.md',
+                    'documents/letters/farm.txt'})
+        for query in self.MULLERS:
+            with self.subTest(typed=query):
+                self.assertEqual(self._files(query), {
+                    'people/stubs/muller__anna_p-typ0000003.md',
+                    'people/stubs/muller__karl_p-typ0000004.md',
+                    'people/stubs/muller__otto_p-typ0000006.md',
+                    'notes/mill.md', 'documents/letters/farm.txt'})
+        # Words that stand apart in a file, with either apostrophe.
+        for query, file in (("Larkspur O'Brien", 'notes/mill.md'), ('Larkspur O’Brien', 'notes/mill.md'),
+                            ("choir O'Brien", ruth), ('choir O’Brien', ruth)):
+            self.assertEqual(self._files(query), {file}, query)
+
+    def test_the_words_shown_are_the_ones_found(self) -> None:
+        # A mark that is read past, and ß read as ss, move every letter after them.
+        text = '“Straße” ' * 9000 + 'the O’Brien barn'
+        start, end = find._Typed("o'brien").find(text)
+        self.assertEqual(text[start:end], 'O’Brien')
+
+    def test_a_private_name_is_found_only_as_it_is_written(self) -> None:
+        for pids, written, others in (
+                (['p-typ0000007'], 'Rose O’Neill', ("Rose O'Neill", 'O`Neill', 'ONeill')),
+                (['p-typ0000008'], 'Ida Größe', ('Ida Grosse', 'Grösse', 'Große')),
+                (['p-typ0000008'], 'Zoller', ('Zöller', "Zo'ller")),
+                (['p-typ0000009', 'p-typ0000012'], 'O’Dell',
+                 ("O'Dell", 'ODell', 'Ruth ODell', "books O'Dell")),
+                (['p-typ0000010'], 'O’Keefe', ("O'Keefe", 'OKeefe', 'neil okeefe'))):
+            with self.subTest(written):
+                self.assertCountEqual(self._json(written), pids)
+                self.assertEqual(self._files(written), {
+                    f'people/stubs/{p.name}' for p in (self.root / 'people' / 'stubs').iterdir()
+                    if any(pid in p.name for pid in pids)})
+            for query in others:
+                with self.subTest(query):
+                    self.assertEqual(self._json(query), [])
+                    self.assertEqual(self._files(query), set())
+        self.assertEqual(self._files('books O’Dell'), {'people/stubs/green__ruth_p-typ0000009.md'})
+        # Their public names are still found, any way he types them.
+        for query, pid in (('Rosé Hartley', 'p-typ0000007'), ("Ida Co'le", 'p-typ0000008')):
+            self.assertEqual(self._json(query, 'person'), [pid])
+
+    def _copy(self, tmp: str, sql: str) -> Path:
+        """A copy of the archive with one change made to its index."""
+        shutil.copytree(self.root, tmp, dirs_exist_ok=True)
+        conn = sqlite3.connect(Path(tmp) / '.cache' / 'index.sqlite')
+        conn.execute(sql)
+        conn.commit()
+        conn.close()
+        return Path(tmp)
+
+    def test_a_record_the_index_could_not_read_for_private_names(self) -> None:
+        # No word on which names are private: only as written, as before.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._copy(tmp, 'DELETE FROM record_privacy')
+            found = lambda q: [h['id'] for h in find.search_json(root, {}, q, kinds=['person'])]
+            self.assertCountEqual(found('O’Dell'), ['p-typ0000009', 'p-typ0000012'])
+            self.assertEqual(found('ODell'), [])
+            self.assertIn('p-typ0000001', found('OBrien'))
+
+    def test_private_names_when_the_index_is_no_guide(self) -> None:
+        # `fha find` reads the marks from the files themselves.
+        for state, sql in (('not there', 'SELECT 1'),
+                           ('from before it kept them', 'DROP TABLE record_privacy'),
+                           ('behind', "UPDATE record_privacy SET restricted_names = '[]'")):
+            with self.subTest(state), tempfile.TemporaryDirectory() as tmp:
+                root = self._copy(tmp, sql)
+                if state == 'not there':
+                    (root / '.cache' / 'index.sqlite').unlink()
+                if state == 'behind':
+                    later = time.time() + 60
+                    os.utime(root / 'people/stubs/green__ruth_p-typ0000009.md', (later, later))
+                for query in ("O'Dell", 'ODell', "books O'Dell"):
+                    self.assertEqual(self._files(query, root), set(), query)
+                self.assertIn('people/stubs/green__ruth_p-typ0000009.md', self._files('OBrien', root))
+
+
+class TypedCaptionTests(unittest.TestCase):
+    """The captions `fha find` reads from the photo index, the same way."""
+
+    def test_a_caption_with_any_mark_or_none(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / '.cache'
+            cache.mkdir()
+            conn = sqlite3.connect(cache / 'photos.sqlite')
+            conn.execute('CREATE VIRTUAL TABLE photo_fts USING fts5(path, title, caption)')
+            conn.executemany('INSERT INTO photo_fts VALUES (?,?,?)', [
+                ('photos/porch.jpg', '', 'Mary O’Brien on the porch'),
+                ('photos/barn.jpg', "The O'Brien barn", ''),
+                ('photos/choir.jpg', 'Choir', 'Anna Müller, second from left')])
+            conn.commit()
+            conn.close()
+            for typed, photos in ((TypedNameTests.OBRIENS, {'porch', 'barn'}),
+                                  (TypedNameTests.MULLERS, {'choir'})):
+                for query in typed:
+                    with self.subTest(typed=query), unittest.mock.patch.object(
+                            find, 'photoindex_status', return_value=('fresh', 0.0)):
+                        rc, out = _run(find._find_text, query, Path(tmp), {}, None)
+                        self.assertEqual(rc, EXIT_CLEAN)
+                        self.assertEqual(set(re.findall(r'\[photo\] photos/(\w+)', out)), photos)
 
 
 # ── --sounds-like: names that sound alike ─────────────────────────────────────
