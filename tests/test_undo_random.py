@@ -698,7 +698,7 @@ class Round:
                 'cut off while writing this' not in said):       # (that is a copy of his file)
             self.fail(f'{what} does not name his file, {his}')
         finished = 'has been finished' in said
-        if begun and not half_way and edit.old is not None and edit.old not in [
+        if begun and not half_way and his in now and edit.old is not None and edit.old not in [
                 state[name][0] for state in (before, after) for name in state
                 if undo._fold(name) == undo._fold(his)]:
             # He found it in a folder that had moved already, with a text that
