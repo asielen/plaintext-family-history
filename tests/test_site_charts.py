@@ -675,6 +675,16 @@ class ChartDrawingTests(_ChartsBase):
         self.assertEqual(_node("out(C.slug('Descendants of Łucja O’Brien, 3 generations'))", {}),
                          'descendants-of-lucja-obrien-3-generations')
 
+    def test_saved_file_name_keeps_a_name_in_any_letters(self):
+        # A name in Hebrew, Cyrillic or Hindi letters was left out of it
+        # ("ancestors-of-4-generations"). The letters stay as written: й is
+        # not и, and no vowel sign is lost.
+        for name, kept in (('תומאס הארטלי', 'תומאס-הארטלי'), ('Алексей Хартли', 'алексей-хартли'),
+                           ('थॉमस हार्टली', 'थॉमस-हार्टली')):
+            with self.subTest(name=name):
+                self.assertEqual(_node('out(C.slug(data))', f'Ancestors of {name}, 4 generations'),
+                                 f'ancestors-of-{kept}-4-generations')
+
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')
 class MarriageDrawingTests(unittest.TestCase):

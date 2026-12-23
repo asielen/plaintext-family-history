@@ -2049,11 +2049,13 @@
     return slug(chartTitle(data, state) + (state.type === 'fan' ? ' fan' : ''));
   }
 
-  /* A file name from the chart's title, never an id, its letters and marks
-   * read as every box on the site reads them (vendor/fha-fold.js). */
+  /* A file name from the chart's title, never an id. Its Latin letters and
+   * marks are read as every box on the site reads them (vendor/fha-fold.js);
+   * the letters of any other script stay as they are written. */
   function slug(text) {
     var folding = global.FhaFold || require('./fha-fold.js');
-    return folding.fold(text).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'family-chart';
+    return text.replace(/[\p{Script=Latin}\p{Script=Common}]\p{M}*/gu, function (c) { return folding.fold(c); })
+      .toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'family-chart';
   }
 
   function dateWords(d) {
