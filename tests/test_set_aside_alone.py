@@ -1372,9 +1372,18 @@ class PortraitTests(_Base):
     out to be another family's, and so does the woman in the picture."""
 
     PHOTO, NORA_FILE = apply_fixture.PHOTO, undo_fixture.NORA_FILE
+    PICNIC_PHOTO = 'photos/pryor/picnic.jpg'
 
     def portrait(self, value: str, pid: str = NORA, rel: str = NORA_FILE) -> None:
         self.a.write(rel, self.a.person_text(pid, f'profile_photo: {value}\n', 'She kept bees.\n'))
+        self.a.reindex()
+
+    def lists(self, rel: str, *files: str) -> None:
+        """The record at `rel` lists these files too."""
+        entries = ''.join(f'  - file: {file}\n' for file in files)
+        text = self.a.read(rel)
+        self.a.write(rel, text.replace('\nfiles:\n', f'\nfiles:\n{entries}', 1) if '\nfiles:\n' in text
+                     else text.replace('\n---\n', f'\nfiles:\n{entries}---\n', 1))
         self.a.reindex()
 
     def notes(self, *argv: str) -> str:
@@ -1424,11 +1433,82 @@ class PortraitTests(_Base):
         scan_photos(self.a.root, {'edwin-and-nora-crop.jpg': [f'SOURCE: {MARRIAGE_SRC}']})
         self.assertEqual(self.off(), [])
 
-    def test_a_photo_a_record_that_stays_lists_too(self) -> None:
-        self.a.write(HARTLEY, self.a.read(HARTLEY).replace(
-            '\n---\n', f'\nfiles:\n  - file: {self.PHOTO}\n---\n', 1))
+    def test_a_photo_a_record_that_stays_lists_too_is_still_her_portrait(self) -> None:
+        # Two records of one photo, and one of them goes. The photo still has
+        # a record and he chose it, so the line is left alone and the plan has
+        # nothing to say of it. The back or a crop of a photo is the same photo.
+        census = self.a.read(HARTLEY)
+        for name in ('-crop', '-back'):
+            self.a.write(self.PHOTO.replace('.jpg', f'{name}.jpg'), 'jpg')
+        for listed in (self.PHOTO, self.PHOTO.replace('.jpg', '-back.jpg')):
+            self.a.write(HARTLEY, census)
+            self.lists(HARTLEY, listed)
+            for way, catalog in (('edwin-and-nora.jpg', False), (self.PHOTO, False), (self.PHOTO, True),
+                                 ('edwin-and-nora-crop.jpg', True)):
+                with self.subTest(listed=listed, way=way, catalog=catalog):
+                    self.portrait(way)
+                    (self.a.root / '.cache' / 'photos.sqlite').unlink(missing_ok=True)
+                    if catalog:
+                        scan_photos(self.a.root, {'edwin-and-nora.jpg': [f'SOURCE: {NOTES_SRC}']})
+                    self.assertEqual(self.off(), [])
+                    self.assertNotIn('ortrait', self.notes())
+        before = self.a.read(self.NORA_FILE)
+        self.notes('--apply')
+        self.assertEqual(self.a.read(self.NORA_FILE), before)
+
+    def test_another_photo_of_the_same_record_is_not_the_same_photo(self) -> None:
+        # The notes hold two photos, which the catalog keeps together under
+        # their code. The census lists the other one.
+        self.a.write(self.PICNIC_PHOTO, 'jpg')
+        self.lists(NOTES, self.PICNIC_PHOTO)
+        self.lists(HARTLEY, self.PICNIC_PHOTO)
         self.portrait('edwin-and-nora.jpg')
+        scan_photos(self.a.root, {name: [f'SOURCE: {NOTES_SRC}'] for name in ('edwin-and-nora.jpg', 'picnic.jpg')})
         self.assertEqual(self.off(), [(self.NORA_FILE, self.PHOTO)])
+
+    def test_a_scan_that_moves_away_with_the_record_is_no_longer_a_portrait(self) -> None:
+        # A file under documents/ goes with its record unless a record that
+        # stays lists that very file.
+        page = f'documents/other/pryor-family-notes_{NOTES_SRC}/nora.jpg'
+        census = self.a.read(HARTLEY)
+        self.a.write(page, 'jpg')
+        self.lists(NOTES, page)
+        self.portrait(page)
+        for listed, off in ((page.replace('.jpg', '-back.jpg'), [(self.NORA_FILE, page)]), (page, [])):
+            with self.subTest(listed=listed):
+                self.a.write(HARTLEY, census)
+                self.lists(HARTLEY, listed)
+                self.assertEqual(self.off(), off)
+
+    def test_a_portrait_chosen_by_the_records_code_then_names_the_photo(self) -> None:
+        # The workbench writes the record's code for the photo he picks. The
+        # code goes with the record, and the photo is still his choice.
+        self.lists(HARTLEY, self.PHOTO)
+        for written, then in ((NOTES_SRC, self.PHOTO),
+                              (f'{NOTES_SRC.upper()} # with her bees', f'{self.PHOTO}  # with her bees')):
+            with self.subTest(written=written):
+                self.portrait(written)
+                original = self.a.kept()
+                self.assertIn(f'    Portraits:\n      {self.NORA_FILE} line 7: profile_photo: Pryor family notes '
+                              f'({NOTES_SRC}) becomes {self.PHOTO}, which 1880 census, Hartley household '
+                              f'({HARTLEY_SRC}) lists too\n', self.notes())
+                self.notes('--apply')
+                self.assertIn(f'\nprofile_photo: {then}\n', self.a.read(self.NORA_FILE))
+                self.a.name = self.a.folder().name
+                self.ok(self.a.undo('--apply'))
+                self.assertEqual(self.a.kept(), original)
+
+    def test_a_records_code_means_the_photo_her_page_shows(self) -> None:
+        # Of two photos in the notes that is the one the catalog has under
+        # their code, or without the catalog the first by its name.
+        self.a.write(self.PICNIC_PHOTO, 'jpg')
+        self.lists(NOTES, self.PICNIC_PHOTO)
+        self.lists(HARTLEY, self.PICNIC_PHOTO)
+        self.portrait(NOTES_SRC)
+        self.assertIn(f'profile_photo: Pryor family notes ({NOTES_SRC}), taken off\n', self.notes())
+        scan_photos(self.a.root, {'picnic.jpg': [f'SOURCE: {NOTES_SRC}']})
+        self.assertIn(f'profile_photo: Pryor family notes ({NOTES_SRC}) becomes {self.PICNIC_PHOTO}, which',
+                      self.notes())
 
     def test_the_photos_on_a_drive_that_is_not_connected(self) -> None:
         away = Path(self.a.tmp.name) / 'drive'
@@ -1482,6 +1562,14 @@ class PortraitTests(_Base):
         self.assertNotIn('still shows as', out)
         self.assertNotIn('photo catalog', out)
 
+    def test_a_photo_a_record_that_stays_says_is_of_her_needs_no_word(self) -> None:
+        scan_photos(self.a.root, {'edwin-and-nora.jpg': [NORA.upper()]},
+                    {'edwin-and-nora.jpg': ['Edwin Pryor']})
+        for record, said in ((HARTLEY, 2), (MARRIAGE, 0)):      # the 1880 census names neither of them
+            with self.subTest(record=record):
+                self.lists(record, self.PHOTO)
+                self.assertEqual(self.notes().count('still shows as'), said)
+
     def test_without_the_photo_catalog_it_says_what_it_cannot_tell(self) -> None:
         self.assertIn('whether a photo still shows as someone', self.notes())
         self.assertNotIn('whether a photo still shows as someone', self.ok(self.a.alone()))  # no photos
@@ -1496,12 +1584,21 @@ class PortraitTests(_Base):
         self.assertIn('  Still naming it, for you to change by hand (2):\n'
                       f'    {self.NORA_FILE} line 15: ![[edwin-and-nora.jpg|Nora with her bees]]\n'
                       '    fha.yaml line 8: image: edwin-and-nora.jpg\n', out)
+        self.lists(HARTLEY, self.PHOTO)     # the photo still has a record
+        self.assertNotIn('edwin-and-nora.jpg|', self.notes())
+        self.assertNotIn('fha.yaml', self.notes())
 
     def test_someone_who_stays_when_people_are_set_aside(self) -> None:
         self.portrait('edwin-and-nora.jpg', CALVIN, CALVIN_FILE)
         out = self.ok(self.a.cli('--group-of', EDWIN, '--reason', REASON))
         self.assertIn(f'    {CALVIN_FILE} line 7: profile_photo: {self.PHOTO}, a photo of Pryor family '
                       f'notes ({NOTES_SRC}), taken off\n', out)
+        self.lists(HARTLEY, self.PHOTO)
+        self.assertNotIn('profile_photo', self.ok(self.a.cli('--group-of', EDWIN, '--reason', REASON)))
+        self.portrait(NOTES_SRC, CALVIN, CALVIN_FILE)
+        self.assertIn(f'    {CALVIN_FILE} line 7: profile_photo: Pryor family notes ({NOTES_SRC}) becomes '
+                      f'{self.PHOTO}, which 1880 census, Hartley household ({HARTLEY_SRC}) lists too\n',
+                      self.ok(self.a.cli('--group-of', EDWIN, '--reason', REASON)))
 
 
 class PeopleSetAsideTests(_Base):

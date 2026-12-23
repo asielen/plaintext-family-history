@@ -104,7 +104,7 @@ import re
 import sqlite3
 import sys
 import textwrap
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -113,6 +113,7 @@ from _lib import (  # noqa: E402
     EXIT_FAILURE,
     FhaConfigError,
     CLAIM_KIND_WORDS,
+    PICTURE_SUFFIXES,
     PLACES_AGREE,
     PlaceReader,
     Result,
@@ -143,6 +144,7 @@ from _lib import (  # noqa: E402
     fold_accents,
     frontmatter_fence_span,
     generated_region_line_mask,
+    grouping_stem,
     id_mentions,
     id_type_of,
     ids_re,
@@ -164,6 +166,7 @@ from _lib import (  # noqa: E402
     relationship_nature_word,
     extract_bare_ids,
     parse_filename,
+    parse_media_filename,
     path_to_alias,
     read_event,
     read_record,
@@ -1009,11 +1012,23 @@ def _people_by_face_name(conn) -> dict[str, str | None]:
     return out
 
 
+def _same_photo(path: str) -> str:
+    """One key for a photo and its other versions (a crop, the back), told by
+    their names in one folder as `fha photoindex` tells them. A file under
+    `documents/` is only itself: it moves away with its record."""
+    if not path.casefold().startswith('photos/'):
+        return path.casefold()
+    at = PurePosixPath(path)
+    return f'{at.parent}/{grouping_stem(parse_media_filename(at.stem))}'.casefold()
+
+
 class _Photos:
     """The photos of the records that go: the files each record lists, and
     what the photo catalog adds, when there is one: other versions of the
     same photo (a crop, the back), and a photo that carries the record's code.
-    The catalog is read as it stands, and no photo is opened."""
+    One that a record that stays lists too still has a record, so it stays
+    where he put it. The catalog is read as it stands, and no photo is
+    opened."""
 
     def __init__(self, arch: _Archive, config: dict, sources: list[str]) -> None:
         self.arch, self.config, self.conn = arch, config, None
@@ -1023,6 +1038,11 @@ class _Photos:
             for path in _source_files(arch, sid):
                 self.of.setdefault(path.casefold(), (path, sid))
         self.listed = [path for path, _sid in self.of.values()]
+        # The records that stay and list a photo, by the photo.
+        self.staying: dict[str, list[str]] = {}
+        for sid in sorted(arch.sources.keys() - set(sources)) if sources else ():
+            for path in _source_files(arch, sid):
+                self.staying.setdefault(_same_photo(path), []).append(sid)
         self.cataloged: list[str] = []
         db = arch.root / '.cache' / 'photos.sqlite'
         if not sources or sqlite_cache_schema_status(
@@ -1054,12 +1074,36 @@ class _Photos:
         return photo if photo.startswith('photos/') else \
             path_to_alias(path, 'documents', self.config, self.arch.root)
 
+    def kept_by(self, path: str) -> list[str]:
+        """The records that stay and list this photo, or a version of it."""
+        return self.staying.get(_same_photo(path), [])
+
     def meant(self, ref: object) -> tuple[str, str] | None:
         """(the photo, its record) when `ref`, a picture named by its file (a
-        path or only the file name), means a photo of a record that goes. One
-        not written as the record writes it is looked for as `fha site` looks
-        for it, in the catalog and then on disk, and on neither (a drive that
-        is not connected) by its name among the files the record lists."""
+        path or only the file name), means a photo of a record that goes that
+        no record that stays lists too."""
+        hit = self._named(ref)
+        return hit if hit and not self.kept_by(hit[0]) else None
+
+    def shown_by(self, sid: str) -> tuple[str, str] | None:
+        """(the photo, a record that stays and lists it) for a portrait given
+        as the code of a record that goes, or None when no record that stays
+        lists it. The photo is the one `fha site` shows for the code: the one
+        the catalog has under it, else the record's first picture by name."""
+        path = catalog_photo_named(self.conn, sid) if self.conn else None
+        if path is None:
+            path = min((p for p in _source_files(self.arch, sid)
+                        if PurePosixPath(p).suffix.lower() in PICTURE_SUFFIXES), default='')
+        path = path.removeprefix('MISSING:')
+        kept = self.kept_by(path)
+        return (path, kept[0]) if kept else None
+
+    def _named(self, ref: object) -> tuple[str, str] | None:
+        """(the photo, its record) when `ref` means a photo of a record that
+        goes. One not written as the record writes it is looked for as `fha
+        site` looks for it, in the catalog and then on disk, and on neither (a
+        drive that is not connected) by its name among the files the record
+        lists."""
         ref = ref.strip().replace('\\', '/') if isinstance(ref, str) else ''
         name = '/' + ref.rsplit('/', 1)[-1].casefold()
         if id_type_of(ref) or not any(f'/{path}'.endswith(name) for path in self.of):
@@ -1084,8 +1128,9 @@ class _Photos:
     def shown_as(self, by_face_name: dict[str, str | None]) -> list[dict]:
         """Who these photos show as whatever becomes of their record: the
         people whose `p-` code is among a photo's keywords (`by`: 'code'), and
-        those a name on a face in it means ('face'). `fha photoindex` ties a
-        photo to a person by these, and set-aside never writes to a photo."""
+        those a name on a face in it means ('face'), less anyone named by a
+        record that stays and lists the photo. `fha photoindex` ties a photo
+        to a person by these, and set-aside never writes to a photo."""
         def asked(sql: str) -> list:
             return _in_batches(self.conn, sql, self.cataloged) if self.cataloged else []
         found = [(path, normalize_id(word), 'code') for path, word in asked(
@@ -1094,7 +1139,8 @@ class _Photos:
             'SELECT path, name FROM photo_face_regions WHERE path IN ({})')]
         people = self.arch.people
         return [{'path': path, 'person': pid, 'by': by} for path, pid, by in sorted(
-            {hit for hit in found if hit[1] in people and not is_merged_meta(people[hit[1]]['meta'])})]
+            {hit for hit in found if hit[1] in people and not is_merged_meta(people[hit[1]]['meta'])})
+            if not any(pid in self.arch.source_people(sid) for sid in self.kept_by(path))]
 
     def not_read(self) -> list[str]:
         """The photos the records list that the catalog does not hold, so
@@ -1116,7 +1162,9 @@ def _plan_fields(arch: _Archive, going: set[str], going_sources: set[str],
     record going: `copy_of:`, `profile_photo:` (or one of its photos, by the
     file: `photo`), and the `obtained:` under `original:` (SPEC Appendix
     A.6). The field comes off, or its entry when it is a list, and
-    `original:` with it when it held nothing else."""
+    `original:` with it when it held nothing else. A portrait whose photo a
+    record that stays lists too (`kept_by`) stays: one given as the record's
+    code becomes the photo (`to`)."""
     edits = []
     records = [(pid, rec) for pid, rec in arch.people.items() if pid not in going]
     records += [(sid, rec) for sid, rec in arch.sources.items() if sid not in going_sources]
@@ -1135,9 +1183,10 @@ def _plan_fields(arch: _Archive, going: set[str], going_sources: set[str],
         lines = [_bare(ln) for ln in (arch.text(rec['path']) or '').split('\n')]
 
         def add(i: int, kind: str, field: str, sid: str, photo: str | None = None,
-                rel=rel) -> None:
+                stays: tuple[str, str] | None = None, rel=rel) -> None:
+            to, kept_by = stays or (None, None)
             edits.append({'path': rel, 'line': i + 1, 'kind': kind, 'field': field, 'id': sid,
-                          'photo': photo})
+                          'photo': photo, 'to': to, 'kept_by': kept_by})
         for i, key, value in sorted(_frontmatter_items(lines) + _frontmatter_scalars(lines)):
             photo, sid = None, named(value) if key in _RECORD_FIELDS else None
             if key == 'profile_photo' and not sid:
@@ -1145,7 +1194,8 @@ def _plan_fields(arch: _Archive, going: set[str], going_sources: set[str],
             if sid:
                 top = _TOP_KEY_RE.match(lines[i])
                 whole = top and re.match(r'(?!\[)|\[\[(?!\[)', top.group(2).strip())
-                add(i, 'scalar' if whole else 'item', key, sid, photo)
+                stays = photos.shown_by(sid) if key == 'profile_photo' and whole and not photo else None
+                add(i, 'value' if stays else 'scalar' if whole else 'item', key, sid, photo, stays)
         end = frontmatter_fence_span(lines)[1]
         at = next((i for i in range(end) if re.match(r'^original:\s*(#.*)?$', lines[i])), None)
         if obtained and at is not None:
@@ -2321,6 +2371,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             | {p for s in kept for p in s['stays']}
             | {e[k] for e in relationship_edits for k in ('person', 'to', 'source') if e[k]}
             | {e['id'] for e in list_edits + field_edits}
+            | {e['kept_by'] for e in field_edits if e['kept_by']}
             | set(bare_events) | set(pages.get('people_staying', ()))
             | {f['person'] for part in ('facts', 'photos_shown') for f in pages.get(part, ())}
             | {t[k] for part in ('ties', 'relatives') for t in pages.get(part, ())
@@ -2579,15 +2630,16 @@ def _apply_line_ops(arch: _Archive, lines: list[str], ops: list[dict]) -> list[s
             lines[i] = _same_end(lines[i], new)
         elif kind == 'value':
             # `author: "[[p-…|Name]]"` or `source: s-…`: the plain name or
-            # title in its place, in whatever quotes YAML needs for it.
+            # title in its place, or the photo for a portrait (`to`), in
+            # whatever quotes YAML needs for it.
             top = _TOP_KEY_RE.match(line)
             if not top or rid not in _item_targets(arch, top.group(2)):
                 raise _EditProblem(f'line {op["line"]} no longer names {rid}')
             value, comment = split_yaml_comment(top.group(2))
             ref = _yaml_item(value)
-            plain = next((arch.plain(rid, display, ref[a:b])
-                          for tid, display, (a, b) in arch.line_links(ref) if tid == rid),
-                         arch.name(rid))
+            plain = op.get('to') or next(
+                (arch.plain(rid, display, ref[a:b])
+                 for tid, display, (a, b) in arch.line_links(ref) if tid == rid), arch.name(rid))
             plain = yaml_inline('' if id_type_of(rid) == 'C' else plain)
             lines[i] = _same_end(lines[i], f'{top.group(1)}: {plain}'
                                  + (f'  {comment}' if comment else ''))
@@ -3029,8 +3081,8 @@ def _file_ops(data: dict, arch: _Archive) -> dict[str, dict]:
                 add(e['path'], {'kind': 'nested', 'line': e['source_line'], 'id': e['source']},
                     'relationships')
     for e in data['field_edits']:
-        add(e['path'], {'kind': e['kind'], 'line': e['line'], 'id': e['id'],
-                        'field': e['field']}, e['field'], e['id'])
+        add(e['path'], {'kind': e['kind'], 'line': e['line'], 'id': e['id'], 'field': e['field'],
+                        'to': e['to']}, e['field'], None if e['to'] else e['id'])
     for e in data.get('claim_link_edits') or ():
         if e['field'] == 'merged_from':
             add(e['path'], {'kind': 'merged-claims', 'line': e['line'], 'ids': set(e['ids'])},
@@ -4898,7 +4950,9 @@ def _change_lines(data: dict, label) -> list[tuple[str, str, int | None, str]]:
     for e in data['field_edits']:
         field = 'original: obtained' if e['field'] == 'original' else e['field']
         what = f"{e['photo']}, a photo of {label(e['id'])}" if e['photo'] else label(e['id'])
-        out.append(('field', e['path'], e['line'], f'{field}: {what}, taken off'))
+        what += (f" becomes {e['to']}, which {label(e['kept_by'])} lists too" if e['to'] else
+                 ', taken off')
+        out.append(('field', e['path'], e['line'], f'{field}: {what}'))
     for e in data['list_edits']:
         plain = e['kind'] == 'value' and id_type_of(e['id']) != 'C'
         what = 'becomes the plain name' if plain else 'taken off'
