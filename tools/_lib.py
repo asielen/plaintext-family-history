@@ -51,6 +51,7 @@ import bisect
 import calendar
 import codecs
 import contextlib
+import contextvars
 import dataclasses
 import datetime
 import difflib
@@ -429,6 +430,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    is_working_copy           - WORKING_COPY marker present at archive root?
 #    is_fixture_path           - path under example-archive/ or tests/fixtures/?
 #    find_person_record_path   - scan people/ for one P-id's record file (never the index)
+#    listing_people_once       - for one command: people/ is walked once, whoever is asked about
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    ACCENT_FOLD, fold_accents - fold accented letters to base letters for slugs and
 #                                 comparison keys (Wiśniewska -> Wisniewska, issue #279)
@@ -21497,18 +21499,16 @@ def record_display_names(archive_root: str | Path, ids: Iterable[str]) -> dict[s
     names: dict[str, str] = {}
     want_people = {i for i in wanted if i.startswith('p-')}
     want_places = {i for i in wanted if i.startswith('l-')}
-    people_dir = root / 'people'
-    if want_people and people_dir.is_dir():
-        for path in people_dir.rglob('*.md'):
-            pid = normalize_id(path.stem[-12:])
-            parsed = parse_filename(path) if pid in want_people and pid not in names else None
-            if not parsed or parsed['is_companion']:
-                continue
-            meta = _person_frontmatter_all(path)
-            if meta and normalize_id(str(meta.get('id') or pid)) == pid:
-                name = _usable_link_name(meta.get('name'))
-                if name:
-                    names[pid] = name
+    files = _people_files(root) if want_people else {}
+    for pid, path in ((p, path) for p in want_people for path in files.get(p, ())):
+        parsed = parse_filename(path) if pid not in names else None
+        if not parsed or parsed['is_companion']:
+            continue
+        meta = _person_frontmatter_all(path)
+        if meta and normalize_id(str(meta.get('id') or pid)) == pid:
+            name = _usable_link_name(meta.get('name'))
+            if name:
+                names[pid] = name
     if want_places:
         places, _err = read_places_registry(root)
         for place in places:
@@ -27721,6 +27721,40 @@ def _person_merge_target(path: Path) -> str | None:
     return merge_pointer(meta.get('status'), meta.get('merged_into')) or ''
 
 
+# {archive: _people_files}, kept only inside `listing_people_once`.
+_PEOPLE_LISTED: contextvars.ContextVar[dict | None] = contextvars.ContextVar('people_listed', default=None)
+
+
+@contextlib.contextmanager
+def listing_people_once() -> Iterator[None]:
+    """For one command that adds, renames and moves no person file: inside
+    this block people/ is walked once, however many people it asks about.
+
+    `fha claim` tries every command it is about to print, and in an archive of
+    thousands of people a walk for each question made him wait. A command
+    within a command shares the list. The next one walks again, and so does
+    another request to the workbench, so nobody added since is missed."""
+    listed = _PEOPLE_LISTED.get()
+    token = _PEOPLE_LISTED.set({} if listed is None else listed)
+    try:
+        yield
+    finally:
+        _PEOPLE_LISTED.reset(token)
+
+
+def _people_files(archive_root: str | Path) -> dict[str, list[Path]]:
+    """{p-id: the .md files under people/ whose names end in it, in order}."""
+    kept, root = _PEOPLE_LISTED.get(), str(archive_root)
+    if kept is not None and root in kept:
+        return kept[root]
+    files: dict[str, list[Path]] = {}
+    for path in walk_files(Path(archive_root) / 'people', suffix='.md'):
+        bisect.insort(files.setdefault(normalize_id(path.stem[-12:]), []), path)
+    if kept is not None:
+        kept[root] = files
+    return files
+
+
 def find_person_record_path(
     archive_root: str | Path, person_id: str, unreadable: list | None = None,
     files: Iterable[Path] | None = None,
@@ -27765,9 +27799,9 @@ def find_person_record_path(
     if not people_dir.is_dir():
         return None
     named_like_a_companion: Path | None = None
-    on_error = unreadable_dir_recorder(unreadable) if unreadable is not None else None
     if files is None:
-        files = walk_files(people_dir, suffix='.md', on_error=on_error)
+        files = _people_files(archive_root).get(target, ()) if unreadable is None else walk_files(
+            people_dir, suffix='.md', on_error=unreadable_dir_recorder(unreadable))
     for path in sorted(files):
         parsed = parse_filename(path)
         if not parsed or parsed.get('id_str') != target:

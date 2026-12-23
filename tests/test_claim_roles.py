@@ -37,10 +37,12 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
+import _lib  # noqa: E402
 import claim  # noqa: E402
 import index  # noqa: E402
 import lint  # noqa: E402
@@ -827,6 +829,23 @@ class WhoIsLeftOutTests(_Archive):
                 said, _printed = self._refused(typed)
                 self.assertEqual([a for a, b in zip(said.splitlines(), said.splitlines()[1:])
                                   if re.match(r'^\s+\S*fha claim ', b)], expected)
+
+    def test_people_are_looked_through_once_for_one_command(self) -> None:
+        # Every command it prints is tried first, and in a large archive each look takes a while.
+        looked, walk, rglob = [], _lib.walk_files, Path.rglob
+        self._written(*self.BIRTH)
+        new = 'p-eeeeeeeeee'
+        with mock.patch.object(_lib, 'walk_files', lambda at, *a, **k: (
+                looked.append(Path(at).name), walk(at, *a, **k))[1]), \
+                mock.patch.object(Path, 'rglob', lambda at, *a, **k: (
+                    looked.append(at.name), rglob(at, *a, **k))[1]):
+            self.assertEqual(len(self._refused(f'parent:{JOHN}')[1]), 2)
+            self.assertEqual(looked.count('people'), 1)
+            # The next command looks again, so somebody added in between is found.
+            self.assertIn(f'No person record for: {new}', self.run_cli(CID, '--role', f'parent:{new}')[1])
+            (self.root / f'people/stubs/cole__ruth_{new}.md').write_text(
+                f'---\nid: {new}\nname: Ruth Cole\nliving: false\ntier: stub\n---\n', encoding='utf-8')
+            self.assertEqual(len(self._refused(f'parent:{new}')[1]), 2)
 
     def test_two_people_of_one_name_are_told_apart(self) -> None:
         self._written(*self.HALF_BIRTH)

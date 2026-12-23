@@ -1324,7 +1324,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "9cbb5256a9ce3648c19d7d7cdb9a61423fd5d119b73761adcaa0114790d10e9b",
+      "sha256": "a83d3af7ede36a8eb2a61cbadf4a17f980f838699f248c119b8c83b75b2da360",
       "spec_version": "2.99",
       "src": "tools/_lib.py"
     },
@@ -1485,7 +1485,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "36e7d9a7152c69f0bbbb28dc7a8006606edf1e5a428132e5459c9ed5879546bf",
+      "sha256": "5ebbbbfd682bcfdfb57a6ca5db385df8f31e2a0b9a99034a1cf781a082f0165a",
       "spec_version": "2.99",
       "src": "tools/claim.py"
     },

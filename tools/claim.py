@@ -376,6 +376,7 @@ from _lib import (
     claim_in_text,
     claims_in_text,
     find_person_record_path,
+    listing_people_once,
     find_source_record_path,
     fmt_id_display,
     convert_written_links,
@@ -419,7 +420,6 @@ from _lib import (
     resolve_root_arg,
     result_fail,
     scan_ids_in_tree,
-    scan_person_record_ids,
     set_person_living,
     sqlite_cache_schema_status,
     write_text_exact_atomic,
@@ -1270,8 +1270,8 @@ def _unresolvable_person_ids(archive_root: Path, ids: list[str]) -> list[str]:
     lint to find later instead of a plain refusal now. Returned display-cased
     (`fmt_id_display`) since the only use is a human-facing message.
     """
-    known = {normalize_id(p) for p in scan_person_record_ids(archive_root)}
-    return [fmt_id_display(normalize_id(p)) for p in ids if normalize_id(p) not in known]
+    return [fmt_id_display(normalize_id(p)) for p in ids
+            if find_person_record_path(archive_root, p) is None]
 
 
 def _place_known_in_index(archive_root: Path, place_id: str) -> bool:
@@ -3080,6 +3080,7 @@ def _changed_meanwhile(record_path: Path, now: bytes) -> str:
     return message
 
 
+@listing_people_once()
 def run_claim(
     archive_root: Path,
     *,
@@ -3809,6 +3810,7 @@ def _held_for_questions(archive_root: Path,
     return out
 
 
+@listing_people_once()
 def run_claim_batch(
     archive_root: Path,
     *,
@@ -4375,6 +4377,7 @@ def _render_new_claim_lines(
     return lines
 
 
+@listing_people_once()
 def run_claim_new(
     archive_root: Path,
     *,
