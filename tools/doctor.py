@@ -21,6 +21,7 @@ Checks (in order):
   7. Lint summary       (E/W counts, import-and-call, no shell-out)
   8. Inbox aging        (items older than 14 days)
   8b. Staged captures   (browser-companion bundles waiting for `fha capture --ingest`)
+  8c. A filing cut short (`fha process` with many files, ended part way)
   9. Counts             (restricted sources, living/unknown persons)
  10. E018 findings      (agent-instruction drift details)
  11. Tools version      (.plaintext-version + pending update backups)
@@ -85,6 +86,7 @@ from _lib import (
     OriginalBackup,
     carries_person_record_fields,
     files_entry_is_main,
+    filings_cut_short,
     COMPANION_KINDS,
     configure_utf8_stdout,
     db_mtime,
@@ -2531,6 +2533,13 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
             lines.append(f'inbox: {_OK} no items older than 14 days  next: no action needed')
             checks.append({'id': 'inbox', 'status': 'ok', 'detail': 'no aged items', 'next_step': None})
         lines.append('')
+
+    # `fha process` ended part way: the item it was at, until that is settled.
+    for cut in filings_cut_short(archive_root, fha_config, typed_root=root_arg):
+        lines += [f'filing: {_WARN} {cut["said"]}', *(f'  {line}' for line in cut['files']),
+                  f'  next: {cut["how"]}', '']
+        checks.append({'id': 'filing', 'status': 'warn', 'detail': cut['said'], 'next_step': cut['how']})
+        worst = max(worst, EXIT_WARNINGS)
 
     # `inbox_triage_dirs:` (#290) - only reported when it needs fixing: a
     # malformed value does not stop `fha process` (it parks as before), so

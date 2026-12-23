@@ -82,6 +82,16 @@ Moving files around within the documents or photos folder is a different thing: 
 
 ---
 
+## The computer went off while my scans were being filed
+
+**What happened.** The scans filed before that are in the archive, and the ones after it are still in your inbox. Only the one that was being filed can be half done: the scan itself in `inbox/processed/`, a copy of it in your library, and no record yet. Nothing puts it back by itself, so that no file of yours is ever moved or deleted behind your back.
+
+**Fix.** Run `fha doctor`, or `fha process` for whatever you file next. Either one names the scan it was at, says where its files are now and which of them is the original, and gives the command that files it once you have moved them back. It says so until that scan is filed or back in your inbox. For the rest, run your first command again.
+
+A single scan filed by itself is named by `fha lint` instead (W218), with what to do.
+
+---
+
 ## A file beside my photo ends in `_exiftool_tmp`
 
 **What happened.** The computer went off, or a window was closed, while fha was writing a keyword or a caption into the photo. The new photo is written to a second file first (`farm.jpg_exiftool_tmp`) and then copied over the old one. Cut off during that copy, the photo itself is damaged and the second file is the only whole one. So fha changes neither, and says so when you next use that photo.

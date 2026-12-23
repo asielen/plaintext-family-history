@@ -480,6 +480,7 @@ One read-only command answering "what is wrong with this archive?". Run it first
 | `index`, `photoindex` | freshness vs. newest record / photos root mtime; unreadable or empty schema counts as absent |
 | `lint` | E/W summary |
 | `inbox` | items older than 14 days, next step `fha process "<oldest>" --dry-run` |
+| `filing` | warn: `fha process` with many files was cut short, and the item it was at is not settled (§6) |
 | `inbox_triage_dirs`, `intake_defaults` | warn when the `fha.yaml` value is malformed |
 | `staged-captures` | browser-companion bundles, and loose photos and PDFs, awaiting `fha capture --ingest`; only when the staging folder exists; a broken capture module degrades only this check |
 | `counts` | info: restricted sources, living and unknown-living persons |
@@ -1121,6 +1122,7 @@ A filing cut short before its record was written leaves a photo with a `SOURCE:`
 - **Named by itself** (`fha process FILE`), it is filed under that id (`make_again`, `_id_to_file_again`). The output says so, and to get back from a backup a record it had before. A document's name is kept where it is, with no `original_filename:`, since nobody knows what it was called; title, slug and role are read from the name without the id. A keyword that is there already is not written again, and a rollback leaves it in.
 - **A variation set or a bundle folder** gets the id one of its files carries, for all of them: a page a cut-short filing had moved out goes back into its folder, and the folder is filed. Files with two such ids are refused, with both named. When a folder's notes name a page by the name it had before, the refusal says which file to give that name again.
 - **In a batch or a folder to triage** it is left out with W218's words, because there may be a backup of its record.
+- **A folder that joins a source** (`attach_to:`) takes a page that carries that source's id, but not one the source has already, byte for byte.
 - `--more` takes a photo that carries the source's own id when the record does not list it.
 
 ### Back scans
@@ -1201,6 +1203,14 @@ Two or more names, or one name with `*` or `?` in it. One name is filed as above
 `--type`, `--date`, `--people`, `--dest`, `--physical-location` and `--variants` apply to every item; an item one does not fit is left out with the reason (`--variants` is passed over for documents). `--title`, `--slug` and `--more` are refused. No item asks who keeps the original.
 
 **When something goes wrong.** An item that fails is undone and stays where it was, and the rest go on. The run stops early only when an item could not be put back, and names it. Ctrl+C finishes the item in hand, then stops; at the preview or the question it files nothing. A terminal sends Ctrl+C to every program running in it, so exiftool is started apart from it meanwhile (`_lib.exiftool_apart`): a process group of its own, and on Windows, where exiftool turns Ctrl+C on again for itself, a console of its own with no window. What was filed stays filed and is in the index.
+
+**When it is cut short** (the window is closed, the power goes). The item in hand can be half done: its original in `inbox/processed/`, a copy in the library and no record. (A new record is written whole or not at all, so half of one never passes for it.) `fha process` moves, changes and deletes nothing because of what an earlier run left: by then those files may hold his own work, or the only whole copy of a photo. It says where they are.
+
+- **The note.** Before each item the run writes `.cache/filing-<process id>.json`, whole each time, and deletes it when it ends by itself. It has when the run started, the command, how many of how many are filed, the item with the id it was given, and each of its files with the places the filing takes it. Places are written as he knows them (`inbox/...`, `photos/...`), never as a path of one computer, so a copy of the archive looks at its own files.
+- **What he is told** (`_lib.filings_cut_short`). While a note is there and its run is over, `fha process`, for one file or many, and `fha doctor` name the item, how many were filed before it, that nothing was put back, where each of its files is now (found by looking), and the command that files it once they are back. This stops no run and changes no exit code of `fha process`.
+- **Settled.** Nothing is said, and the next `fha process` that is not a preview deletes the note, once the item has its record (for a folder that joins a source, once that record lists its files), or its files are back where they were with no id in them and no copy left over, or he filed it under another id.
+
+One file filed by itself leaves no note. Lint names what that leaves (W218).
 
 Exit: 0 all filed, or he said no; 1 something was left out, had changed or was not reached; 2 or 3 an item failed, or nothing could be filed.
 
