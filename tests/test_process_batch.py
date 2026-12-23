@@ -372,6 +372,7 @@ class WhatHeSawIsWhatIsFiled(BatchBase):
         for typed in ('3', '3-', 'all'):
             rc, _out, err = self.run_cli('inbox/scans/*', '--yes', '--expect', typed)
             self.assertEqual((rc, self.records()), (EXIT_ERRORS, []))
+        self.assertNotIn('The yes was for all', err)        # it names no number that he did not give
         self.assertEqual(self.run_cli(*self.command(err))[0], EXIT_CLEAN)
 
     def test_what_comes_in_while_he_reads_the_preview_waits(self):

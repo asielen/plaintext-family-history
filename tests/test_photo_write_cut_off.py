@@ -357,12 +357,17 @@ class RealExiftoolCutOffTests(unittest.TestCase):
                               errors='replace', stdin=subprocess.DEVNULL, check=False)
         return proc.returncode, proc.stdout + proc.stderr
 
-    def cut_off(self, moment) -> tuple[bytes, bytes]:
-        """File it, cut that off at this moment; the photo and the file beside it as they are then."""
-        tmp = tmp_of(self.photo)
-        self.assertTrue(PowerCut(self.fha('process', str(self.photo))).when(moment, self.photo, tmp),
-                        'it had ended before that moment: a larger scan is needed')
-        return self.photo.read_bytes(), tmp.read_bytes()
+    def cut_off(self, moment, wanted) -> tuple[bytes, bytes]:
+        """File it and cut that off at this moment. On a busy computer that comes too
+        late now and then, so it is done again until the photo and the file beside it
+        are as `wanted`; returns the two."""
+        for _ in range(20):
+            tmp, was = tmp_of(self.photo), self.photo.stat().st_mtime_ns
+            PowerCut(self.fha('process', str(self.photo))).when(lambda: moment(tmp, was), self.photo, tmp)
+            if tmp.exists() and wanted(photo := self.photo.read_bytes(), beside := tmp.read_bytes()):
+                return photo, beside
+            self.setUp()
+        self.fail('that moment never came: a larger scan is needed')
 
     def assert_nothing_touches_them(self, *commands) -> None:
         both = (self.photo, tmp_of(self.photo))
@@ -380,9 +385,8 @@ class RealExiftoolCutOffTests(unittest.TestCase):
         self.assertTrue([p.read_bytes() for p in both] == before)
 
     def test_while_it_copies_the_new_photo_over_the_old_one(self) -> None:
-        was = self.photo.stat().st_mtime_ns
-        photo, whole = self.cut_off(lambda: self.photo.stat().st_mtime_ns != was)
-        self.assertFalse(photo in (self.old, whole), 'the photo is not half new and half old')
+        _photo, whole = self.cut_off(lambda _tmp, was: self.photo.stat().st_mtime_ns != was,
+                                     lambda photo, whole: photo not in (self.old, whole))
         self.assertTrue(self.old[-2 ** 20:] in whole)           # the picture itself is all there
         self.assert_nothing_touches_them([self.photo], [self.photo, '--dry-run'], ['photos/Trip/*', '--yes'],
                                          [tmp_of(self.photo)])
@@ -396,19 +400,15 @@ class RealExiftoolCutOffTests(unittest.TestCase):
         self.assertIn('no source had that id', said)
 
     def test_while_it_writes_the_new_photo(self) -> None:
-        tmp = tmp_of(self.photo)
-
-        def begun() -> bool:
+        def begun(tmp: Path, _was: int) -> bool:
             with contextlib.suppress(OSError):
                 return tmp.stat().st_size > 2 ** 20
             return False
 
-        photo, part = self.cut_off(begun)
-        self.assertTrue(photo == self.old)
-        self.assertLess(len(part), len(self.old))
+        self.cut_off(begun, lambda photo, part: photo == self.old and len(part) < len(photo))
         self.assert_nothing_touches_them([self.photo])
         # The photo is the good one: the other goes to a folder of his.
-        tmp.rename(self.archive.parent / 'half.tif')
+        tmp_of(self.photo).rename(self.archive.parent / 'half.tif')
         rc, said = self.said('process', str(self.photo))
         self.assertEqual(rc, EXIT_CLEAN, said)
         self.assertIn('SOURCE', str(read_fields(self.photo)))

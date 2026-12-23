@@ -37,6 +37,7 @@ from tests.test_process_batch import BatchBase
 from tests.test_process_more_and_people import SID, THOMAS
 
 MARK = b'\nKEYWORDS '
+EVERY = '"inbox/scans/*"' if os.name == 'nt' else "'inbox/scans/*'"         # as a command is printed here
 
 
 class Cut(BaseException):
@@ -331,7 +332,7 @@ Move each file back to where it was, under the name it had, and the copies to a 
 Then file it with:
   {fha} inbox/scans/birch.txt --type letter {root}
 For the others, run the whole command again:
-  {fha} "inbox/scans/*" --type letter {root}
+  {fha} {EVERY} --type letter {root}
 If you have dealt with it another way, delete .cache/{self.note.name}, and this is not said again.
 ''')
         [check], report = self.doctor()
@@ -463,7 +464,7 @@ class TheNote(CutShortBase):
                 with mock.patch.object(process, '_run_batch_item', look):
                     # The place of his archive on this computer is not written down.
                     self.run_cli(str(self.archive / 'inbox' / 'scans' / '*'), '--type', 'letter')
-                command = f'{_lib.fha_launcher()} process "inbox/scans/*" --type letter'
+                command = f'{_lib.fha_launcher()} process {EVERY} --type letter'
                 self.assertEqual(seen, [('inbox/scans/ash.txt', 0, 3, command), ('inbox/scans/birch.txt', 1, 3, command),
                                         ('inbox/scans/cedar.txt', 1, 3, command)][:count])
                 self.assertEqual(self.notes(), [])
