@@ -137,14 +137,28 @@ class DatesAndPlacesTests(_Base):
         self.a.source([_vital('birth', TWIN, '1852')])
         self.one_row(self.pair(), 'differ', 'birth')
 
-    def test_towns_in_two_states_clash_and_a_place_the_words_leave_open_does_not(self):
-        self.a.source([_vital('birth', TOM, place='Fairview, Kansas'),
-                       _vital('death', TOM, place='Breton County, Kansas')])
-        self.a.source([_vital('birth', TWIN, place='Fairview, Missouri'),
-                       _vital('death', TWIN, place='Fairview, Kans.')])
-        data = self.pair()
-        self.one_row(data, 'clashes', 'birth-place')
-        self.one_row(data, 'differ', 'death-place')
+    def test_a_birthplace_or_a_place_of_death_never_rules_anyone_out(self):
+        """Borders moved, and a clerk wrote the country for the town. Both
+        wordings come first under what differs, for him to weigh."""
+        for one, other in (('Russia', 'Suwałki, Poland'), ('Germany', 'Prussia'),
+                           ('Virginia', 'West Virginia'), ('near Fairview', 'Fairview'),
+                           ('Breton County, Kansas', 'Fairview, Kans.'),
+                           ('Fairview, Kansas', 'Fairview, Missouri')):
+            with self.subTest(one=one, other=other):
+                self.a = _Archive()
+                self.addCleanup(self.a.cleanup)
+                self.a.person(TWIN, 'George Shaw')
+                self.a.source([_vital('birth', TOM, place=one), _vital('death', TOM, place=other)])
+                self.a.source([_vital('birth', TWIN, place=other), _vital('death', TWIN, place=one)])
+                data = self.pair()
+                self.assertEqual(data['clashes'], [])
+                self.assertEqual([r['topic'] for r in data['differ']], ['birth-place', 'death-place', 'name'])
+                self.assertEqual([self.cells(r) for r in data['differ'][:2]],
+                                 [[[one], [other]], [[other], [one]]])
+                self.assertEqual({r['note'] for r in data['differ'][:2]},
+                                 {'Two places, or one place under two names: borders and names change.'})
+        _code, text = self.cli(TOM, TWIN, build=False)
+        self.assertIn('Cannot both be true of one person: nothing found.', text)
 
     def test_a_second_baptism_or_a_moved_grave_is_never_a_clash(self):
         self.a.source([_vital('baptism', TOM, '1849-05-01', 'Fairview, Kansas'),

@@ -519,10 +519,11 @@ def run_compare(archive_root: Path, fha_config: dict, *, person: str, fact: str 
 #
 # "Is this the same Thomas?" is answered by laying the two records beside each
 # other: what cannot both be true of one person first, then what agrees, then
-# what only one of them has. The tests are the ones the other tools use
-# (`fact_rules_out` for places, the possible-duplicate list's rules for names
-# and dates, `joined_life_problems` for one life made of two), so this page,
-# `fha lint` and the report never tell two stories. It stops there: whether
+# what only one of them has. The tests are the ones the other tools use (the
+# possible-duplicate list's rules for names and dates, `joined_life_problems`
+# for one life made of two, `fact_rules_out` for places), so this page,
+# `fha lint` and the report never tell two stories. Only what no wording can
+# explain rules one person out, so a place never does. It stops there: whether
 # they are one person is his to say, so no line says it for him, nothing is
 # scored, and when there is too little to go on it says that.
 #
@@ -537,9 +538,12 @@ _PAIR_TABLES = _REQUIRED_TABLES + ('person_variants', 'person_external', 'places
                                    'source_copies', 'source_named_as')
 _CLASH, _AGREE, _DIFFER, _ONLY_ONE = 'clash', 'agree', 'differ', 'only-one'
 _ONE_RECORD = 'One record gives both.'
+_TWO_PLACES = 'Two places, or one place under two names: borders and names change.'
 
 # (claim type, its line, its place's line, whether it happens to a person once).
 # A child can be baptized twice and a grave moved, so those two never clash.
+# Nor does a place: a man born at Suwałki is "born in Russia" in one census
+# and "born in Poland" in the next.
 _VITALS = (
     ('birth', 'Born', 'Birthplace', True),
     ('baptism', 'Baptized', 'Baptized in', False),
@@ -801,7 +805,10 @@ class _Pair:
                 if rules_out(x, y):
                     return 'apart'
                 return 'agree' if self.places.compare(x, y) == PLACES_AGREE else 'unsure'
-            rows.append(self.fact_row(f'{ctype}-place', where, a, b, relate, once))
+            row = self.fact_row(f'{ctype}-place', where, a, b, relate, once=False)
+            if row and row['verdict'] == _DIFFER:
+                row['note'] = _TWO_PLACES
+            rows.append(row)
         return rows
 
     # ── relatives ──
@@ -1211,6 +1218,8 @@ def run_compare_pair(archive_root: Path, *, person: str, other: str, accepted_on
         def section(verdict, among):
             return [{k: v for k, v in r.items() if k != 'verdict'} for r in among if r['verdict'] == verdict]
 
+        # A birthplace that differs is the first difference he should weigh.
+        differ = sorted(section(_DIFFER, rows), key=lambda r: r['topic'] not in ('birth-place', 'death-place'))
         keep = pair.keeper()
         away = pair.b if keep == pair.a else pair.a
         both, ids = frozenset((pair.a, pair.b)), f'{fmt_id_display(pair.a)} {fmt_id_display(pair.b)}'
@@ -1220,7 +1229,7 @@ def run_compare_pair(archive_root: Path, *, person: str, other: str, accepted_on
             'noted_as_two_people': {'date': noted[both]} if both in noted else None,
             'clashes': section(_CLASH, rows), 'agree': section(_AGREE, rows),
             'shared_records': section('shared', shared),
-            'differ': section(_DIFFER, rows), 'only_one': section(_ONLY_ONE, rows),
+            'differ': differ, 'only_one': section(_ONLY_ONE, rows),
             'too_little': _too_little(rows, shared),
             'not_compared': pair.not_compared(),
             'next': {
