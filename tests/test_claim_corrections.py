@@ -73,6 +73,14 @@ class _Corrections(_Archive):
             result = claim.run_claim(self.root, claim_id=cid, status='accepted')
             self.assertEqual(result.exit_code, EXIT_CLEAN, result.messages)
 
+    def in_obsidian(self, claims: str) -> None:
+        """An archive holding `claims` that keeps its links in the Obsidian form."""
+        self.holding('')
+        (self.root / 'fha.yaml').write_text('roots:\n  documents: documents\nlinks: obsidian\n',
+                                            encoding='utf-8')
+        self.source.write_text(self.source.read_text(encoding='utf-8').replace(
+            '```yaml\n', '```yaml\n' + claims), encoding='utf-8', newline='\n')
+
     def record(self, pid: str) -> Path:
         return next((self.root / 'people').rglob(f'*{pid}.md'))
 
@@ -217,11 +225,7 @@ class TheTieMovesTests(_Corrections):
         self.assertIn(f'{CID} is still accepted. No person record was changed.', said)
 
     def test_links_kept_in_the_obsidian_form_are_read_and_written(self) -> None:
-        self.holding('')
-        (self.root / 'fha.yaml').write_text('roots:\n  documents: documents\nlinks: obsidian\n',
-                                            encoding='utf-8')
-        self.source.write_text(self.source.read_text(encoding='utf-8').replace(
-            '```yaml\n', '```yaml\n' + _claim(BIRTH)), encoding='utf-8', newline='\n')
+        self.in_obsidian(_claim(BIRTH))
         claim.run_claim(self.root, claim_id=CID, status='accepted')
         self.assertIn(f'[[hartley__thomas_{THOMAS}|Thomas Hartley]]',
                       self.record(ADA).read_text(encoding='utf-8'))
@@ -230,6 +234,22 @@ class TheTieMovesTests(_Corrections):
         self.assertEqual(self.listed(ADA), [])
         self.assertIn(f'[[hartley__thomas_{THOMAS}|Thomas Hartley]]',
                       self.record(JOHN).read_text(encoding='utf-8'))
+
+    def test_a_new_entry_has_the_archives_links_whatever_he_typed(self) -> None:
+        # The line this takes out of his entry is, word for word, how the line
+        # of the new one starts out. Left that way it is a link to nothing, and
+        # the next correction would not know the entry for a tool's.
+        self.in_obsidian(_claim(BIRTH))
+        claim.run_claim(self.root, claim_id=CID, status='accepted')
+        self.give(ADA, _entry(THOMAS, 'parent', CID, more='    note: Ask Rose.\n'))
+        code, said = self.run_cli(CID, '--persons', f'{ADA},{MARGARET}',
+                                  '--role', f'child:{ADA}', '--role', f'parent:{MARGARET}')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.listed(ADA), [(THOMAS, 'parent', []), (MARGARET, 'parent', [CID])])
+        self.assertNotIn(f'[[{CID}]]', self.record(ADA).read_text(encoding='utf-8'))
+        code, said = self.run_cli(CID, *self.TO_JOHN)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.listed(ADA), [(THOMAS, 'parent', [])])
 
     def test_windows_line_endings_are_kept(self) -> None:
         self.accepted(_claim(BIRTH))
@@ -284,6 +304,15 @@ class WhatHeWroteStaysTests(_Corrections):
                 self.assertEqual(self.listed(THOMAS), [])
                 self._paste_removal(said)
                 self.assertEqual(self.listed(ADA), [(MARGARET, 'parent', [CID])])
+
+    def test_a_tie_he_listed_twice_is_named_once(self) -> None:
+        self.accepted(_claim(BIRTH))
+        twice = [_entry(THOMAS, 'parent', CID, more=f'    note: {n}\n') for n in ('Ask Rose.', 'She knows.')]
+        self.give(ADA, ''.join(twice))
+        said = self._correct()
+        self.assertEqual(self.listed(ADA)[:2], [(THOMAS, 'parent', [])] * 2)
+        self.assertEqual(said.count("Ada Hartley's record still lists Thomas Hartley as a parent, "
+                                    'with no evidence now.'), 1, said)
 
     def test_a_comment_about_the_entry_below_does_not_keep_the_one_above(self) -> None:
         self.accepted(_claim(BIRTH))
@@ -514,11 +543,7 @@ class HisTieStaysHisTests(_Corrections):
         self.assertEqual(self._block(), self.HERS)
 
     def test_with_windows_line_endings_and_obsidian_links(self) -> None:
-        self.holding('')
-        (self.root / 'fha.yaml').write_text('roots:\n  documents: documents\nlinks: obsidian\n',
-                                            encoding='utf-8')
-        self.source.write_text(self.source.read_text(encoding='utf-8').replace(
-            '```yaml\n', '```yaml\n' + _claim(BIRTH)), encoding='utf-8', newline='\n')
+        self.in_obsidian(_claim(BIRTH))
         hers = self.HERS.replace(MARGARET, f'cole__margaret_{MARGARET}')
         self.give(ADA, hers)
         path = self.record(ADA)

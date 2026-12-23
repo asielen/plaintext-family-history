@@ -19794,6 +19794,8 @@ def plan_relationship_corrections(
         [after], people, alias_map, claim_sources=sources,
         read_text=lambda path: edits[path]['after'] if path in edits else read_text_exact(path))
     for path, edit in added['edits'].items():
+        # Now, since a line just taken out of his entry may read like one of the new entry's.
+        edit['after'] = convert_written_links(edit['before'], edit['after'], links)
         edits[path] = {**edit, 'before': edits[path]['before'],
                        'lines': edits[path]['lines'] + edit['lines']} if path in edits else edit
     stranded = []
@@ -19856,8 +19858,7 @@ def relationship_plan_lines(
             said = (f"{name}'s record {lead} list{s} {other} as {phrase} (claim {fmt_id_display(cid)})."
                     if what == 'dropped' else
                     f"{name}'s record {lead} cite{s} claim {fmt_id_display(cid)} for {other} ({phrase}).")
-            if ('info', said, path) not in out:
-                out.append(('info', said, path))
+            out.append(('info', said, path))
             if what == 'bare':
                 still_lists(edit['pid'], other, phrase, 'with no evidence now', other_pid, path)
     for pid, other, phrase, why, other_pid in plan.get('stranded', []):
@@ -19883,7 +19884,7 @@ def relationship_plan_lines(
                             "entry there (W116); `fha lint --fix-reciprocal` adds it if you "
                             "want that record to list its ties too.",
                     people.get(pid, (None, {}))[0]))
-    return out
+    return list(dict.fromkeys(out))     # each said once: he may list one tie twice
 
 
 # ── Names beside IDs: the written form of people:/places:/persons: ────────────
