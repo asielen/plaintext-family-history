@@ -17,6 +17,7 @@ half is checked with node where node is installed (CI's runner has it; a
 machine without node skips those tests).
 """
 
+import html
 import importlib.util
 import json
 import os
@@ -47,6 +48,9 @@ _spec.loader.exec_module(site)
 SEARCH_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-search.js'
 INDEX_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-index.js'
 RESULTS_JS = ROOT / 'tools' / 'templates' / 'vendor' / 'fha-results.js'
+CHROME = next((c for c in (shutil.which('chrome'), shutil.which('google-chrome'), shutil.which('chromium'),
+                           r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+               if c and Path(c).is_file()), None)
 
 MARGARET = 'p-aaaaaaaaaa'   # deceased, married Thomas
 THOMAS = 'p-bbbbbbbbbb'     # deceased
@@ -164,13 +168,13 @@ class _Base(unittest.TestCase):
         for a in alt:
             self.conn.execute('INSERT INTO place_names(place_id, alt_name) VALUES (?,?)', (lid, a))
 
-    def build(self, *, linked=False, out=None, dry_run=False, today='2026-06-15'):
+    def build(self, *, linked=False, out=None, dry_run=False, today='2026-06-15', workbench=False):
         self.conn.commit()
         future = time.time() + 5
         os.utime(self.root / '.cache' / 'index.sqlite', (future, future))
         write_path_manifest(index_manifest_path(self.root), record_path_manifest(self.root))
         with unittest.mock.patch.object(site, '_today', return_value=today):
-            return site.run_site(self.root, out or self.out, linked=linked, dry_run=dry_run)
+            return site.run_site(self.root, out or self.out, linked=linked, dry_run=dry_run, workbench=workbench)
 
     def data_text(self, out=None) -> str:
         """Both list files a visitor can download: the names, places and
@@ -231,7 +235,8 @@ class FoldTests(unittest.TestCase):
     def test_js_fold_matches_python_fold(self):
         names = ['Kowalski', 'Kowalsky', 'Szymański', 'Wiśniewska', 'Müller', 'Schmitt',
                  'Łódź', 'Philipp Tscherny', 'Þórður Ægisson', 'Straße', 'İstanbul',
-                 'Đorđe Øster', "O'Brien-Hartley", 'Ann  Price', 'Sinéad Ní Bhriain',
+                 'Đorđe Øster', "O'Brien-Hartley", 'O’Brien', 'D´Arcy “Tom” Hartley',
+                 'Ann  Price', 'Sinéad Ní Bhriain',
                  'Иван Петров', 'Zoë Ŧest', '1880 census, Elm Creek', '']
         table = site._search_fold_table()
         script = (
@@ -489,7 +494,6 @@ class ContentTests(_Base):
         notes = next(s for s in data['sources'] if s['title'] == 'Family notes, circa 1940')
         self.assertEqual(notes['year'], '1940', 'the year as the record writes it')
         self.assertEqual(data['fold']['pairs'][0], ['tsch', 'ch'])
-        self.assertEqual(data['fold']['chars']['ł'], 'l')
 
     def test_a_stub_has_an_entry_on_the_shared_site(self):
         # A stub has a page, so search finds them; a living stub stays out
@@ -534,6 +538,145 @@ class ContentTests(_Base):
         self.assertIsNotNone(self.person_entry('Walter Livesey'))
         self.assertNotIn('Living relatives are not listed',
                          (self.out / 'search.html').read_text(encoding='utf-8'))
+
+
+class OccupationTests(_Base):
+    """"Bookkeeper" finds Thomas Hartley when his page says it, and the file
+    says nothing of the work of anyone it should be careful of."""
+
+    LIVING = 'p-1111111111'
+    PRIVATE = 'p-2222222222'
+
+    def job(self, cid, pid, value, *, date='1880', sid='s-dddddddddd'):
+        self.claim(cid, sid, 'occupation', date, [pid])
+        self.conn.execute('UPDATE claims SET value = ? WHERE id = ?', (value, cid))
+
+    def jobs(self, *, linked=False):
+        out = self.root / ('linked' if linked else 'shared')
+        self.build(linked=linked, out=out)
+        return {p['name']: [o['label'] for o in p['o']] for p in self.data(out)['people'] if 'o' in p}
+
+    def seed(self):
+        self.seed_couple()
+        self.source('s-dddddddddd', '1880 census', date='1880', restricted_claims=('c-0000000009',))
+        self.person(self.LIVING, 'Ruth Hartley', living='true')
+        self.person(self.PRIVATE, 'Ada Hartley', extra='restricted: true\n')
+        self.job('c-0000000001', THOMAS, 'Thomas Hartley - occupation: bookkeeper, Plains Junction Railroad')
+        self.job('c-0000000002', self.LIVING, 'teacher')
+        self.source('s-eeeeeeeeee', 'City directory', date='1880')
+        self.job('c-0000000003', self.PRIVATE, 'seamstress', sid='s-eeeeeeeeee')
+        self.job('c-0000000009', THOMAS, 'private work')
+        # A job written on a claim that also names her living grandson.
+        self.claim('c-0000000005', 's-dddddddddd', 'occupation', '1890', [MARGARET, self.LIVING],
+                   roles={self.LIVING: 'employer'})
+        self.job('c-0000000004', THOMAS, 'farmhand', date=None)
+        # The living woman who told it is in the claim's `roles:` alone, so
+        # the page keeps the claim and leaves its words out.
+        self.job('c-0000000006', THOMAS, 'kept the store, Ruth says')
+        self.conn.execute("INSERT INTO claim_role_people(claim_id, person_id, role) "
+                          "VALUES ('c-0000000006', ?, 'informant')", (self.LIVING,))
+        # And one that also names a private person.
+        self.claim('c-0000000007', 's-eeeeeeeeee', 'occupation', '1885', [THOMAS, self.PRIVATE],
+                   roles={self.PRIVATE: 'employer'})
+
+    def test_the_words_are_the_pages_and_nobody_living_or_restricted_gives_any(self):
+        self.seed()
+        # "farmhand" has no date: his page gives it under Records alone.
+        want = {'Thomas Edward Hartley': ['Bookkeeper, Plains Junction Railroad', 'farmhand']}
+        self.assertEqual(self.jobs(), want)
+        self.assertEqual(self.jobs(linked=True), want)
+        page = (self.root / 'shared' / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertIn('ookkeeper, Plains Junction Railroad', page)
+        self.assertIn('farmhand', page)
+
+    def test_an_occupation_the_owner_left_off_the_page_is_not_searched(self):
+        self.seed()
+        path = next((self.root / 'people').glob(f'*{THOMAS}.md'))
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            'living: false\n', 'living: false\nsite:\n  hide: [timeline, records]\n'), encoding='utf-8')
+        self.assertEqual(self.jobs(), {})
+        page = (self.root / 'shared' / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertNotIn('ookkeeper', page)
+
+    WALTER = 'p-3333333333'      # living, and in a photograph with Thomas
+
+    def seed_photograph(self):
+        """A photograph that names a living man, so it has no page on the
+        family site and no row on Thomas's: two jobs of his are read off it,
+        one with a date and one without."""
+        self.seed()
+        self.person(self.WALTER, 'Walter Livesey', living='true', sex='M')
+        self.source('s-ffffffffff', 'The shop front', source_type='photo')
+        self.conn.execute('INSERT INTO source_people(source_id, person_id) VALUES (?,?)',
+                          ('s-ffffffffff', self.WALTER))
+        self.job('c-0000000010', THOMAS, 'Kept the ferry with Walter Livesey', date=None, sid='s-ffffffffff')
+        self.job('c-0000000011', THOMAS, 'grocer, Walter Livesey his clerk', date='1885', sid='s-ffffffffff')
+
+    def test_a_record_with_no_page_gives_the_search_file_no_words_of_its_own(self):
+        self.seed_photograph()
+        jobs = self.jobs()
+        page = (self.root / 'shared' / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertFalse((self.root / 'shared' / 'sources' / 's-ffffffffff.html').exists())
+        for words in ('ferry', 'Livesey'):
+            with self.subTest(words):
+                self.assertNotIn(words, page)
+                self.assertNotIn(words.lower(), self.data_text(self.root / 'shared').lower())
+        # The dated one makes a line on his timeline, "Worked as a grocer",
+        # and that is all the search box may know of it.
+        self.assertIn('Worked as a grocer', page)
+        self.assertEqual(jobs, {'Thomas Edward Hartley': [
+            'Bookkeeper, Plains Junction Railroad', 'grocer', 'farmhand']})
+
+    def test_every_word_of_a_job_the_box_can_find_is_on_the_persons_page(self):
+        self.seed_photograph()
+        self.person(STUB, 'Ann Price', tier='stub')
+        self.job('c-0000000012', STUB, 'milliner to the gentry of Elm Creek', date=None)
+        written = {path: path.read_text(encoding='utf-8') for pid in (THOMAS, STUB)
+                   for path in (self.root / 'people').glob(f'*{pid}.md')}
+        found = set()
+        for hide in ('', 'records', 'timeline', 'records, timeline'):
+            for roles in (False, True):
+                extra = ('page_sections: [roles]\n' if roles else '') + (
+                    f'site:\n  hide: [{hide}]\n' if hide else '')
+                for path, text in written.items():
+                    path.write_text(text.replace('living: false\n', f'living: false\n{extra}'), encoding='utf-8')
+                for linked in (False, True):
+                    self.jobs(linked=linked)
+                    out = self.root / ('linked' if linked else 'shared')
+                    for entry in self.data(out)['people']:
+                        page = (out / entry['href']).read_text(encoding='utf-8').split('<main', 1)[1]
+                        shown = set(site._search_tokens(html.unescape(re.sub(r'<[^>]+>', ' ', page))).split())
+                        for job in entry.get('o', ()):
+                            found.add(job['label'])
+                            with self.subTest(job['label'], hide=hide, roles=roles, linked=linked):
+                                self.assertLessEqual(set(job['t'].split()), shown)
+        self.assertLessEqual({'Bookkeeper, Plains Junction Railroad', 'grocer', 'farmhand',
+                              'milliner to the gentry of Elm Creek'}, found)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_typing_the_work_finds_the_person_and_says_why(self):
+        self.seed()
+        self.build()
+        got = QueryTests.query(self, 'bookkeeper')
+        self.assertEqual([(p['name'], p['married']) for p in got['people']],
+                         [('Thomas Edward Hartley', 'Bookkeeper, Plains Junction Railroad')])
+        self.assertNotIn('o', got['people'][0])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_a_nickname_and_the_work_together_find_him_as_a_close_match(self):
+        self.seed()
+        self.build()
+        r = subprocess.run(['node', '-e', 'const s = require(process.argv[1]);'
+                            'const data = JSON.parse(require("fs").readFileSync(0, "utf8"));'
+                            'const found = s.search(data, "Tom bookkeeper");'
+                            'process.stdout.write(JSON.stringify([found.people, '
+                            's.closeMatches(data, "Tom bookkeeper", found).people]));', str(SEARCH_JS)],
+                           input=json.dumps(self.data()), capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        exact, close = json.loads(r.stdout)
+        self.assertEqual(exact, [])
+        self.assertEqual([(p['name'], p['married']) for p in close],
+                         [('Thomas Edward Hartley', 'Bookkeeper, Plains Junction Railroad')])
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')
@@ -607,10 +750,11 @@ class QueryTests(_Base):
     def test_a_name_joined_or_split_at_an_apostrophe_finds_her(self):
         self.person(MARGARET, "Mary O'Brien")
         self.build()
-        for typed in ('OBrien', "O'Brien", 'O Brien', 'brien', 'mary obr'):
+        # The list shows the name with a book's apostrophe; a phone types that one.
+        for typed in ('OBrien', "O'Brien", 'O’Brien', 'O Brien', 'brien', 'mary obr'):
             with self.subTest(typed):
                 self.assertEqual([p['name'] for p in self.query(typed)['people']],
-                                 ["Mary O'Brien"])
+                                 ['Mary O’Brien'])
 
     def test_a_two_letter_name_that_folds_to_one_letter_is_found(self):
         self.person(MARGARET, 'Soon Yi')
@@ -668,6 +812,30 @@ class QueryTests(_Base):
         self.build()
         self.assertEqual([p['name'] for p in self.query('cole')['people']],
                          ['John Cole', 'Ann Coleman'])
+
+
+@unittest.skipUnless(CHROME, 'Chrome is not installed')
+class ResultRowLookTests(_Base):
+    """The list of results as it is drawn, measured in a real browser."""
+
+    def test_the_kind_stands_on_the_line_of_the_words_after_it(self):
+        sys.path.insert(0, str(ROOT / 'tests'))
+        from _cdp import Cdp
+        self.seed_couple()
+        self.build()
+        cdp = Cdp(CHROME, 1050, 900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.open((self.out / 'search.html').as_uri() + '#q=margaret')
+        cdp.wait_for("!!document.querySelector('.search-rows .kind-line')", 20, 'the results')
+        rows = json.loads(cdp.value("""JSON.stringify((function () {
+            function foot(node) { var r = document.createRange(); r.selectNodeContents(node);
+              return r.getClientRects()[0].bottom; }
+            return Array.prototype.filter.call(document.querySelectorAll('.search-rows .kind-line'), function (k) {
+              return k.nextSibling; }).map(function (k) {
+                return [k.textContent, foot(k.querySelector('span').firstChild) - foot(k.nextSibling)]; }); }()))"""))
+        self.assertTrue(rows)
+        for kind, off in rows:
+            self.assertAlmostEqual(off, 0, delta=0.5, msg=kind)
 
 
 if __name__ == '__main__':

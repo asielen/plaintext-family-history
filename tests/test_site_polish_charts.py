@@ -901,7 +901,7 @@ class FinalAuditChartsInChromeTests(_Site):
                 self.assertTrue(got['biggestNamed'])
                 self.assertGreaterEqual(got['least'], 11.99)
                 self.assertEqual(got['clash'], [])
-                self.assertIn('Choose a bubble', got['lede'])
+                self.assertIn('the bigger the bubble', got['lede'])
                 self.assertNotIn('Click', got['lede'])
 
 

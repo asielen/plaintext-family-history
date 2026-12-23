@@ -133,7 +133,7 @@ class SharedEventTests(unittest.TestCase):
         trail = _text(re.search(r'<nav class="crumbs".*?</nav>', self.wedding, re.S).group(0))
         self.assertEqual(trail, 'Home › Stories & events')
         self.assertIn('href="../stories.html#events"', self.wedding)
-        self.assertIn('<p class="page-kind">Event, Wedding</p>', self.wedding)
+        self.assertIn('<p class="page-kind has-symbol">Event, Wedding</p>', self.wedding)
         self.assertRegex(self.wedding, r'<h1(?: class="has-symbol")?>(?:<img class="page-symbol[^>]*>)?Hartley-Cole wedding</h1>')
 
     def test_the_summary_is_the_owners_own_line(self):
@@ -178,7 +178,7 @@ class SharedEventTests(unittest.TestCase):
         cards = _section(self.wedding, 'who-was-there')
         rows = [_text(r) for r in re.findall(r'<li class="prow">(.*?)</li>', cards, re.S)]
         margaret = next(r for r in rows if r.startswith('Margaret A.'))
-        self.assertNotIn("Thomas Edward Hartley's wife", margaret)
+        self.assertNotIn('Thomas Edward Hartley’s wife', margaret)
         self.assertNotIn('no page yet', margaret.lower())
         self.assertIn('persons/p-cd795c61e0.html">Margaret A.', cards)
         self.assertNotIn('Not in the tree', self.wedding)
@@ -250,7 +250,7 @@ class SharedEventTests(unittest.TestCase):
         self.assertIn('id="fn-1"', _section(self.wedding, 'records'))
 
     def test_the_page_ends_with_how_to_cite_it(self):
-        self.assertIn('<p class="cite-page">Cite this page: "Hartley-Cole wedding."', self.wedding)
+        self.assertIn('<p class="cite-page">Cite this page: “Hartley-Cole wedding.”', self.wedding)
 
 
 class SeriesWithOneShownEventTests(unittest.TestCase):

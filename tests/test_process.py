@@ -4,7 +4,7 @@ The photo paths never call exiftool: the read/embed/remove seams are replaced
 here by an in-memory `FakePhotoStore` so the keyword-embed / already-processed
 refusal / rollback / --more logic runs without the binary.
 
-Run: python -m unittest tests.test_process -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_process.py -q
 """
 
 import argparse

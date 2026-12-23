@@ -35,9 +35,9 @@
 <main id="main" tabindex="-1">
 <nav class="crumbs" aria-label="Where this is"><a href="index.html">Home</a></nav>
 <article class="index-page search-page" data-index="search" data-noun-one="result" data-noun="results"
-         data-empty-text="Nothing on this site matches that. Try fewer letters, or just the family name." data-charm-place="assets/symbols/page-place.svg" data-charm-event="assets/symbols/page-event.svg" data-charm-organization="assets/symbols/page-source.svg">
+         data-empty-text="Nothing here is spelled like that." data-charm-place="assets/symbols/page-place.svg" data-charm-event="assets/symbols/page-event.svg" data-charm-organization="assets/symbols/page-source.svg">
   <h1 class="has-symbol"><img class="page-symbol" src="assets/symbols/page-search.svg" width="37" height="42" alt="" aria-hidden="true">Search</h1>
-  <p class="index-lede">Type a name, a place, a record title or an event such as a wedding. Old records spell names many ways, so a search for Kowalski also finds Kowalsky, and a woman can be found by her married name.</p>
+  <p class="index-lede">Type a name, a place, a record title or an event such as a wedding. Old records spell names many ways, so a search for Kowalski also finds Kowalsky, a woman can be found by her married name, and Tom finds Thomas.</p>
   <div class="fbar" role="group" aria-label="Search this site" data-fbar data-index-tools hidden data-page-size="50">
   <div class="fbar-main">
     <div class="fbar-more" id="fbar-more"><div class="fbar-pills" role="group" aria-label="Kind of result" data-filter="kind"><button type="button" class="pill" data-value="" data-label="All" aria-pressed="false">All <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="people" data-label="People" aria-pressed="false">People <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="places" data-label="Places" aria-pressed="false">Places <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="sources" data-label="Records" aria-pressed="false">Records <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="events" data-label="Events" aria-pressed="false">Events <span class="pill-n" data-count>0</span></button><button type="button" class="pill" data-value="organizations" data-label="Organizations" aria-pressed="false">Organizations <span class="pill-n" data-count>0</span></button>
@@ -53,7 +53,6 @@
     <button type="button" class="ctl fbar-clear" data-index-clear hidden><svg class="icon icon-close" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 15M15 5L5 15"/></svg>Clear filters</button>
   </div>
 </div>
-  <p class="search-near" data-search-near hidden></p>
   <ul class="prows search-rows" data-index-list></ul>
   <button type="button" class="ctl list-more" data-index-more data-step="50" hidden>Show 50 more</button>
   <p id="search-missing" class="empty" hidden>This copy of the site is missing its list of names, so search cannot work here. Everyone on this site is listed by family name on the <a href="people.html">People page</a>. To fix search, whoever shared the site can copy the whole site folder again.</p>
@@ -79,6 +78,7 @@
 </span> <span class="footer-line"><span class="footer-item footer-note">Living people and private records are left out of this copy.</span></span></p>
 </footer>
 
+<script src="./vendor/fha-fold.js" defer></script>
 <script src="./vendor/fha-site.js" defer></script>
 <script src="./vendor/fha-search.js" defer></script>
 <script src="./vendor/fha-save-chart.js" defer></script>

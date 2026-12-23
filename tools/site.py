@@ -212,7 +212,8 @@ CODE MAP
   Site search (the spelling rule; the builder's search methods are below)
     _search_fold: text -> search words (accents, old spellings, doubled
         letters); the browser runs the same steps
-    _search_fold_table: that rule as data for vendor/fha-search.js
+    _search_fold_table: the spellings that meet, as data for vendor/fha-search.js
+    _FOLD_MARKS: the apostrophes and quotation marks every box reads past
     _search_tokens, _search_year: one entry's `t` words; a date's year
     _search_data_js: `window.FHA_SEARCH = ...;`, sorted, script-safe
 
@@ -223,7 +224,8 @@ CODE MAP
   Drawn symbols (design/symbols/; the builder copies them, `_symbol_href`)
     _PAGE_SYMBOLS: which page symbol each kind of page shows
     _SYMBOL_SIZES: the width and height each kind is drawn at
-    record_tag: a source page's tag, from its source_type
+    record_tag: a source page's tag, from its source_type and a subtype the tools know
+    record_kind_words: the same kind in words, for the page and its rows
     timeline_mark: a timeline line's mark, from its claim or event type
 
   Source pages (census answers, SPEC §14)
@@ -628,7 +630,6 @@ from _lib import (
     IndexedPrivacyFacts,
     person_withheld,
     public_source_sql,
-    ACCENT_FOLD,
     fold_accents,
     read_record,
     read_restriction_marker,
@@ -676,6 +677,7 @@ import site_noop  # noqa: E402 - the quick build that stops when nothing changed
 import site_sections  # noqa: E402 - the published names of every page and section
 import site_towns  # noqa: E402 - which town a place is in
 import site_milestones  # noqa: E402 - the timeline as one row per fact
+import site_punct  # noqa: E402 - curly quotes and apostrophes on the finished pages
 
 configure_utf8_stdout()
 
@@ -928,26 +930,42 @@ def _hero_phone_size(original: tuple[int, int]) -> tuple[int, int] | None:
         return None
     return max(1, round(w * scale)), max(1, round(h * scale))
 
-# A person with no photo gets one of five ready-drawn pictures on their page,
+# A person with no photo gets one of eight ready-drawn pictures on their page,
 # in the version for a man, a woman, or a person whose sex is not recorded
-# (design/placeholders/{design}-{version}.svg). The order is fixed: the
-# pictures were drawn and picked against it, so reordering it would give every
-# person in every archive a different picture.
+# (design/placeholders/{design}-{version}.svg). Both lists only ever grow, at the
+# end of the second: reordering either, or moving a name between them, would give
+# people in every archive a different picture.
 _PLACEHOLDER_DESIGNS = ('map', 'astrolabe', 'silhouette', 'theatre', 'hoop')
+# Designs added later. Each takes an even share of people from those before it
+# and moves nobody else, so a relative who knows Ida by her hoop keeps finding it
+# unless she is one of the few who got the new picture.
+_PLACEHOLDER_ADDED = ('screen', 'window', 'card')
 
 
 def placeholder_picture(person_id: str, sex: str | None) -> str:
     """Which picture a person with no photo gets: a file stem such as
     'hoop-female'. The design comes from the SHA-1 of the person's ID, so
     across a family it looks random while one person gets the same picture on
-    every build and every machine. `sex` is the record's `sex:` (SPEC §9,
+    every build and every machine. The ID picks one of the first five designs;
+    then each design added since, in order, takes one person in N, where N is
+    the number of designs with it counted. That leaves every design with an
+    equal share, and a person either keeps the picture they had or gets a new
+    design, never another of the old ones. `sex` is the record's `sex:` (SPEC §9,
     M | F | intersex | unknown): M and F pick the man's and woman's versions,
     and anything else, or nothing, the unfinished one drawn for a sex not
     recorded. The ID is lowercased first, since IDs match without regard to
     case (SPEC §10)."""
     key = {'M': 'male', 'F': 'female'}.get(str(sex or '').strip().upper(), 'unknown')
-    n = int(hashlib.sha1(person_id.strip().lower().encode('utf-8')).hexdigest(), 16)
-    return f'{_PLACEHOLDER_DESIGNS[n % len(_PLACEHOLDER_DESIGNS)]}-{key}'
+    pid = person_id.strip().lower()
+
+    def draw(text: str) -> int:
+        return int(hashlib.sha1(text.encode('utf-8')).hexdigest(), 16)
+
+    design = _PLACEHOLDER_DESIGNS[draw(pid) % len(_PLACEHOLDER_DESIGNS)]
+    for count, added in enumerate(_PLACEHOLDER_ADDED, start=len(_PLACEHOLDER_DESIGNS) + 1):
+        if draw(f'{added}:{pid}') % count == 0:
+            design = added
+    return f'{design}-{key}'
 
 
 # The drawn pictures a story with no photo of its own shows on its card
@@ -2252,10 +2270,10 @@ def _inline_html(text: str, render_token) -> str:
             scrubbed_bold = _scrub_internal_encoding(m.group('bold'))
             rendered = f'<strong>{_escape(scrubbed_bold)}</strong>'
         boundary = _rendered_boundary_char(rendered)
-        out.append(_escape(_scrub_internal_encoding(text[pos:m.start()], boundary)))
+        out.append(_words_html(_scrub_internal_encoding(text[pos:m.start()], boundary)))
         pos = m.end()
         out.append(rendered)
-    out.append(_escape(_scrub_internal_encoding(text[pos:])))
+    out.append(_words_html(_scrub_internal_encoding(text[pos:])))
     # Two record numbers side by side ("[c-a] [c-b]") read "3,6", as in Key
     # facts, so the stylesheet can space their tap targets apart.
     joined = _FN_RUN_RE.sub(r'\1<sup class="fn-sep">,</sup>', ''.join(out))
@@ -2263,6 +2281,16 @@ def _inline_html(text: str, render_token) -> str:
     # the line of the word before it: on a phone "2, 5" wrapped onto a line
     # of its own, with the full stop under it.
     return _FN_GAP_RE.sub(' ', joined)
+
+
+# Words in backticks stay exactly as he typed them, marks and all
+# (`data-verbatim`, tools/site_punct.py).
+_BACKTICK_RE = re.compile(r'`[^`\n]*[\'"][^`\n]*`')
+
+
+def _words_html(text: str) -> str:
+    """Plain words of a biography or story, escaped for the page."""
+    return _BACKTICK_RE.sub(r'<span data-verbatim>\g<0></span>', _escape(text))
 
 
 _FN_RUN_RE = re.compile(r'(<sup class="fn-ref"><a [^>]*>[^<]*</a></sup>)[ \t]+(?=<sup class="fn-ref">)')
@@ -3193,7 +3221,13 @@ def _prose_to_html(text: str, render_token, render_embed=None, *, drop_private: 
                and not (numbered and _NUMBERED_RE.match(lines[i]))):
             para.append(lines[i].strip())
             i += 1
-        blocks.append(f'<p>{_inline_html(" ".join(para), render_token)}</p>')
+        # From a line that begins with ">" on, he is quoting: those words
+        # stay exactly as he typed them (`data-verbatim`, tools/site_punct.py).
+        at = next((k for k, ln in enumerate(para) if ln.startswith('>')), len(para))
+        said = [_inline_html(' '.join(para[:at]), render_token)] if at else []
+        if para[at:]:
+            said.append(f'<span data-verbatim>{_inline_html(" ".join(para[at:]), render_token)}</span>')
+        blocks.append(f'<p>{" ".join(said)}</p>')
     return '\n'.join(blocks)
 
 
@@ -7922,6 +7956,15 @@ def _humanize_edtf(edtf: str | None) -> str:
     return _lib_humanize_edtf(raw)
 
 
+def _title_gives_year(title: str, when: str) -> bool:
+    """Whether a record's title already gives the year of `when`, its date in
+    words, so a line that sets the date in front of the title can leave it
+    out: "Marriage notice, 1871" needs no "March 1871" before it. A date with
+    two years in it ("1914 to 1918") needs both in the title."""
+    years = re.findall(r'(?<!\d)\d{4}s?(?!\w)', when)
+    return bool(years) and all(re.search(rf'(?<!\d){y}(?!\w)', title) for y in years)
+
+
 # Record types whose wording is a sentence that already says what happened
 # ("Thomas Hartley born about 1840", "Ethel Hartley is a child of ..."): a
 # timeline line of one of these needs no "birth:" in front of it. A job, a
@@ -8822,9 +8865,10 @@ def _journey_note(undated: int, unplaced: int) -> str:
 # ── Site search: the spelling rule ──────────────────────────────────────────
 # A cousin types "Kowalsky" and finds Kowalski: old records spell one name
 # many ways, so the search folds both the names it ships and the words typed
-# into the box to one plain spelling. The browser half (vendor/fha-search.js)
-# does the same steps from the table `_search_fold_table` writes into the
-# search file, so there is one rule, stated here.
+# into the box to one plain spelling. The browser half takes the same steps:
+# marks, accents and case in vendor/fha-fold.js, which every other box on the
+# site reads by too, then the spellings below in vendor/fha-search.js, from
+# the table `_search_fold_table` writes into the search file.
 
 # Spellings that meet, replaced in this order after accents fold: German
 # tsch/sch, Polish sz/cz, ph for f, w for v, y for i. Owner's call to grow it.
@@ -8854,14 +8898,19 @@ def _search_fold(text) -> list[str]:
 
 
 def _search_fold_table() -> dict:
-    """The fold rule as data for the browser: `chars` is `_lib.ACCENT_FOLD`
-    (the letters NFKD leaves whole), `pairs` is `_SEARCH_FOLD_PAIRS`."""
-    return {'chars': {chr(k): v for k, v in sorted(ACCENT_FOLD.items())},
-            'pairs': [list(p) for p in _SEARCH_FOLD_PAIRS]}
+    """The spellings that meet (`_SEARCH_FOLD_PAIRS`) as data for the
+    browser. Marks, accents and case are vendor/fha-fold.js's own."""
+    return {'pairs': [list(p) for p in _SEARCH_FOLD_PAIRS]}
 
 
-# Apostrophes old records write, leave out, or space: O'Brien, OBrien, O Brien.
-_SEARCH_APOSTROPHES = ("'", '’', 'ʼ', '`')
+# The apostrophes, quotation marks and primes a box reads past, so O'Brien is
+# found with the keyboard's mark, the curly one or none. The same marks as
+# vendor/fha-fold.js (tests/test_site_every_box.py holds the two together).
+_FOLD_MARKS = '\'"`´‘’‚‛“”„‟′″ʹʺʻʼʽ＇＂'
+_NO_FOLD_MARKS = str.maketrans('', '', _FOLD_MARKS)
+# The same name typed on a keyboard and pasted from a web page (O'Brien and
+# O’Brien) is one family name, with one page.
+_ONE_APOSTROPHE = str.maketrans(dict.fromkeys('`´‘’‛′ʹʻʼʽ＇', "'"))
 
 
 def _search_tokens(*texts) -> str:
@@ -8874,9 +8923,7 @@ def _search_tokens(*texts) -> str:
     out: list[str] = []
     for text in texts:
         text = str(text or '')
-        joined = text
-        for mark in _SEARCH_APOSTROPHES:
-            joined = joined.replace(mark, '')
+        joined = text.translate(_NO_FOLD_MARKS)
         for tok in _search_fold(text) + (_search_fold(joined) if joined != text else []):
             if tok not in out:
                 out.append(tok)
@@ -9265,10 +9312,11 @@ def _href_id(href: str) -> str:
 
 def _index_plain(text) -> str:
     """Text as the index pages compare it for sorting: accents off, lower
-    case. The same steps as `plain()` in vendor/fha-index.js, so a list
-    sorted here does not jump when the browser sorts it again."""
-    return ''.join(c for c in unicodedata.normalize('NFKD', str(text or ''))
-                   if not unicodedata.combining(c)).lower()
+    case, no apostrophe or quotation mark. The same steps as `fold()` in
+    vendor/fha-fold.js, so a list sorted here does not jump when the browser
+    sorts it again."""
+    return ''.join(c for c in fold_accents(str(text or '').translate(_NO_FOLD_MARKS))
+                   if not unicodedata.category(c).startswith('M')).lower()
 
 
 def _index_count_text(shown: int, total: int, noun: tuple[str, str]) -> str:
@@ -9413,8 +9461,7 @@ _PAGE_SYMBOLS = {
     'place.html': 'page-place', 'places.html': 'page-place',
     'event.html': 'page-event', 'events.html': 'page-event',
     'story.html': 'page-story', 'stories.html': 'page-story',
-    # A photo's own page has none: the photo is beside its title already,
-    # in the column the symbol would hang in.
+    # A photo's own page has none: the photo is beside its title already.
     'photo-gallery.html': 'page-gallery', 'photos.html': 'page-gallery',
     'map.html': 'page-map',
     'graves.html': 'page-graves',
@@ -9481,13 +9528,13 @@ _URI_COMPONENT_SAFE = "-_.!~*'()"
 # the file loads. A record tag stands half as tall again as a page's charm, so
 # a census and a newspaper can be told apart.
 _SYMBOL_SIZES = {
-    'page': (37, 42),       # viewBox 46 x 52, 2.6rem tall
+    'page': (37, 42),       # viewBox 46 x 52, before a title or, larger, beside two lines
     'record': (48, 62),     # viewBox 46 x 60, 3.9rem tall
     'mark': (15, 15),       # viewBox 24 x 24, the text's own size
 }
 
-# A source page's tag, by its `source_type` (SPEC §14's vocabulary). A type
-# with no tag of its own (dna, website, ephemera, or none) shows the general
+# A source page's tag, by its `source_type` (SPEC §14's vocabulary). Every
+# type has its own; a word outside the vocabulary, or none, shows the general
 # source symbol.
 _RECORD_TAGS = {
     'census': 'record-census',
@@ -9497,13 +9544,57 @@ _RECORD_TAGS = {
     'interview': 'record-interview',
     'letter': 'record-letter',
     'military-record': 'record-military',
-    'land-record': 'record-will-or-deed',
+    'land-record': 'record-land',
     'probate': 'record-will-or-deed',
-    'directory': 'record-book',
+    'directory': 'record-directory',
+    'dna': 'record-dna',
     'book': 'record-book',
+    'website': 'record-website',
     'artifact': 'record-keepsake',
+    'creative-work': 'record-creative-work',
     'proof-argument': 'record-proof-argument',
+    'ephemera': 'record-ephemera',
     'other': 'record-other',
+}
+
+# A kind of record inside a type, by the exact word in the record's
+# `subtype:` (case, and a hyphen for a space, aside). These are the words SPEC
+# §14 fixes, in its order; a test holds the two lists together. Never read from a title,
+# a filename or part of a longer phrase: "obituary index" is not an obituary.
+_SUBTYPE_TAGS = {
+    'immigration': 'record-passenger-list',
+    'naturalization': 'record-naturalization',
+    'passport': 'record-passport',
+    'draft card': 'record-draft-card',
+    'school record': 'record-school',
+    'yearbook': 'record-school',
+    'church register': 'record-church-record',
+    'family bible': 'record-family-bible',
+    'gravestone': 'record-gravestone',
+    'obituary': 'record-obituary',
+    'postcard': 'record-postcard',
+    'map': 'record-map',
+    'audio recording': 'record-recording',
+    'home movie': 'record-film',
+}
+
+# The types whose subtype may change the tag, and to which: a postcard is
+# filed as a letter, an obituary as a newspaper cutting. `other` takes them
+# all; a type not listed (a census, a DNA test) always keeps its own.
+_SUBTYPES_READ = {
+    'other': frozenset(_SUBTYPE_TAGS.values()),
+    'vital-record': frozenset({'record-church-record'}),
+    'newspaper': frozenset({'record-obituary'}),
+    'letter': frozenset({'record-postcard'}),
+    'photo': frozenset({'record-gravestone', 'record-postcard'}),
+    'military-record': frozenset({'record-draft-card'}),
+    'land-record': frozenset({'record-map'}),
+    'website': frozenset({'record-gravestone', 'record-obituary'}),
+    'ephemera': frozenset({'record-postcard', 'record-map'}),
+    'creative-work': frozenset({'record-recording', 'record-film'}),
+    'book': frozenset({'record-family-bible', 'record-church-record', 'record-school'}),
+    'artifact': frozenset({'record-family-bible', 'record-gravestone', 'record-postcard'}),
+    'interview': frozenset({'record-recording', 'record-film'}),
 }
 
 # A timeline line's mark, by the claim type it shows (SPEC §8.2). A type not
@@ -9532,16 +9623,36 @@ _EVENT_KIND_MARKS = {
 }
 
 
-def record_tag(source_type, subtype=None) -> str:
-    """The symbol a source page shows beside its title: the tag for its
-    `source_type`, else the general source symbol. SPEC §14 files a passenger
-    list or other immigration record as `other` with `subtype: immigration`,
-    so that one subtype gets the passenger-list tag; every other subtype is
-    free text and is not read."""
+def _tag_and_kind(source_type, subtype=None) -> tuple[str, str]:
+    """(a record's tag, the word that chose it): the tag for its
+    `source_type`, with '' for the word, or for the kind of record its `subtype:` names when that
+    is one of the words in `_SUBTYPE_TAGS` and the type can hold one
+    (`_SUBTYPES_READ`). A record filed as `other` whose subtype is itself a
+    source type ("letter") shows that type's tag. Any other subtype is free
+    text and changes nothing."""
     kind = str(source_type or '').strip().lower()
-    if kind == 'other' and str(subtype or '').strip().lower() == 'immigration':
-        return 'record-passenger-list'
-    return _RECORD_TAGS.get(kind, 'page-source')
+    word = ' '.join(str(subtype or '').lower().replace('-', ' ').split())
+    tag = _SUBTYPE_TAGS.get(word)
+    if tag in _SUBTYPES_READ.get(kind, ()):
+        return tag, word
+    if kind == 'other' and word.replace(' ', '-') in _RECORD_TAGS:
+        return _RECORD_TAGS[word.replace(' ', '-')], word
+    return _RECORD_TAGS.get(kind, 'page-source'), ''
+
+
+def record_tag(source_type, subtype=None) -> str:
+    """The symbol a source page shows beside its title (`_tag_and_kind`)."""
+    return _tag_and_kind(source_type, subtype)[0]
+
+
+def record_kind_words(source_type, subtype=None) -> str:
+    """What kind of record it is, in the words that go with its tag:
+    "Passport" where the subtype chose the tag, else the type ("Census").
+    The tag is hidden from a screen reader and left off paper, so without
+    the word a passport filed as `other` would read only "Other". Filters
+    and the "By kind" sort go by the type (`_source_type_label`)."""
+    word = _tag_and_kind(source_type, subtype)[1].replace('bible', 'Bible')
+    return word[:1].upper() + word[1:] if word else _source_type_label(source_type)
 
 
 def relationship_role_key(subtype, pairs, pid: str) -> str | None:
@@ -9702,6 +9813,37 @@ def _years_told_later(source_date, claim_dates) -> int | None:
         return None
     gap = written - max(facts)
     return 5 * round(gap / 5) if gap > _TOLD_LATER_YEARS else None
+
+
+def _scans_lie_wide(pictures: list[dict]) -> bool:
+    """Whether a record's pages are wider than tall, so its page shows the
+    scan across the whole page with the facts under it. An upright page keeps
+    the facts beside it instead: across the page it would stand between two
+    empty stretches of table. Most of the pages decide (an envelope before a
+    letter of upright pages does not), the first page on a tie; a page whose
+    size cannot be read has no say."""
+    wide = [size[0] >= 1.1 * size[1] for size in (p.get('size') for p in pictures)
+            if size and size[0] and size[1]]
+    if not wide:
+        return False
+    return wide[0] if wide.count(True) * 2 == len(wide) else wide.count(True) * 2 > len(wide)
+
+
+# The longest set-apart line that shows whole beside an upright scan. The
+# column holds 43 letters on a screen 1280px wide or more in Windows'
+# typewriter face and 39 in the wider one on a Mac (36 and 33 at 1024px).
+_BESIDE_SCAN_LETTERS = 38
+
+
+def _set_apart_letters(body: str) -> int:
+    """How many letters the longest line has among those a transcription keeps
+    exactly as typed (`_transcript_to_html`'s `pre.tr-columns`), a tab reaching
+    the next eighth place as the page draws it; 0 with none. Such a line never
+    wraps, so in a column too narrow for it a certificate reads "occupation
+    farme"; the page puts those words under the scan, across the page."""
+    return max((len(html.unescape(re.sub(r'<[^>]*>', '', line)).expandtabs(8))
+                for block in re.findall(r'<pre class="tr-columns"[^>]*>(.*?)</pre>', body, re.S)
+                for line in block.split('\n')), default=0)
 
 
 def _record_kind_words(source_class: str | None, information: set[str],
@@ -11366,6 +11508,9 @@ class _SiteBuilder:
         self._organizations_cache: list[dict] | None = None
         self._index_entries: dict | None = None   # `_search_entries`, once per build
         self._entry_pids: dict[str, str] = {}     # a search entry's href -> its p-id
+        # p-id -> the occupations that person's page prints, for the search
+        # file (`_printed_work`): claim id -> the words as printed (HTML).
+        self._person_work: dict[str, dict[str, str]] = {}
         self._faces_attached = False              # `_attach_row_faces` has run
         # How many claims each source page shows, for the Sources index's
         # record cards (filled as source pages are built, before the index).
@@ -15077,6 +15222,11 @@ class _SiteBuilder:
         years_later = _years_told_later(
             row['date_edtf'], [c['date_max'] or c['date_edtf'] for c in shown_rows])
 
+        subtype = ''
+        try:
+            subtype = str(rec['meta'].get('subtype') or '').strip()
+        except Exception:  # noqa: BLE001 - an unreadable record has no subtype to show
+            pass
         ctx = {
             'display_id': fmt_id_display(sid), 'title': row['title'] or fmt_id_display(sid),
             # The owner's `display_note:` under the title, and the line that
@@ -15086,7 +15236,7 @@ class _SiteBuilder:
             'lead_line': self._lead_line(sid, source_type),
             'filing_title': (row['filing_title'] or '') if row['filing_title'] != row['title'] else '',
             'source_type': source_type, 'citation': citation,
-            'kind_line': f'Source, {_source_type_label(source_type)}' if source_type else 'Source',
+            'kind_line': f'Source, {record_kind_words(source_type, subtype)}' if source_type else 'Source',
             'date': self._date_html(row['date_edtf']), 'repository': _unless_unknown(row['repository']),
             # `repository:` is where the record is kept or was found
             # (an archive, a website, "family collection"), for a newspaper
@@ -15118,6 +15268,11 @@ class _SiteBuilder:
             'scans': scans,
             # The same pictures as the viewer part draws them (`_viewer.html`).
             'pictures': pictures,
+            'scan_wide': _scans_lie_wide(pictures),
+            # Whether the words hold a set-apart line too long for the
+            # column beside an upright scan, so they go under it.
+            'words_wide': any(t['set_apart'] > _BESIDE_SCAN_LETTERS
+                              for t in (transcript, translation) if t),
             # A census household keeps its own rule even here: every row and
             # answer of a withheld person is left out (`_source_household`).
             'household': self._source_household(sid, row, record_body, shown_rows, page_dir),
@@ -15168,11 +15323,6 @@ class _SiteBuilder:
         # A photo that is this record shows the same facts on its own page,
         # read from here so the two pages never disagree. Its folder is one
         # level down like sources/, so the claims' links work there as-is.
-        subtype = ''
-        try:
-            subtype = str(rec['meta'].get('subtype') or '').strip()
-        except Exception:  # noqa: BLE001 - an unreadable record has no subtype to show
-            pass
         self._source_page_ctx[sid] = {
             'title': ctx['title'], 'note': ctx['note'], 'date': ctx['date'],
             'repository': ctx['repository'],
@@ -15180,9 +15330,11 @@ class _SiteBuilder:
             # `unworded`: the sentence was held back, so a reader of this
             # context (a person's Records row, a photo page) leads with the
             # kind ("Funeral") and keeps the date and place, not the words.
-            'claims': [{k: c[k] for k in ('type', 'value', 'date', 'place', 'persons_html',
-                                          'status', 'confidence', 'supports', 'row_id',
-                                          'marks', 'about', 'named', 'unworded')}
+            # `claim_id` is never printed: it says which fact a row gave
+            # (`_printed_work`).
+            'claims': [{k: c[k] for k in ('claim_id', 'type', 'value', 'date', 'place',
+                                          'persons_html', 'status', 'confidence', 'supports',
+                                          'row_id', 'marks', 'about', 'named', 'unworded')}
                        for c in claims]}
         self._source_claim_counts[sid] = len(claims)
         self._source_differ_counts[sid] = sum(1 for c in claims if c['mark'] == 'conflicts')
@@ -15892,6 +16044,8 @@ class _SiteBuilder:
                         rec['no_catalog'] = sorted(set(rec['no_catalog']) | unit['asked'])
                 rows_html = site_sections.label_sections(
                     self._filled(tmpl.render(rows=rows).strip(), path.name))
+                if not self.workbench:
+                    rows_html = site_punct.curl_page(rows_html)
                 self._put_text(path, text.replace(marker, rows_html, 1))
         finally:
             # A page left unwritten by a failure above is still written.
@@ -16021,14 +16175,16 @@ class _SiteBuilder:
         leads to the same person's next record, never a stranger's
         (`_record_step_lists`). Only dated records with a page here (the
         same rule as the related records), and none for a record with no
-        date, or with no main person the site shows."""
+        date, or with no main person the site shows. 'date' is '' when the
+        title already gives the year (`_title_gives_year`)."""
         out = {}
         for key, sid_ in zip(('prev', 'next'), self.source_step_ids(sid)):
             if sid_:
                 other = self.source_meta[sid_]
+                date = _humanize_edtf(str(other['date_edtf'] or '').strip())
                 out[key] = {'href': _rel_href(self.sources_dir / _page_filename(other['id']), page_dir),
                             'title': other['title'] or fmt_id_display(other['id']),
-                            'date': _humanize_edtf(str(other['date_edtf'] or '').strip())}
+                            'date': '' if _title_gives_year(other['title'] or '', date) else date}
         if not out:
             return None
         main = self._twin_checked('_source_main_person', sid)
@@ -16296,6 +16452,7 @@ class _SiteBuilder:
         notes_html = (self._markup(_transcript_to_html(text['notes'], id_prefix=f'{id_prefix}-notes')[0])
                       if text.get('notes') else '')
         return {**text, 'html': self._markup(body), 'pages': pages, 'notes_html': notes_html,
+                'set_apart': _set_apart_letters(body),
                 # The player "Follow along" listens to: only when the words
                 # carry times that play it.
                 'follow': play['audio_id'] if play and 'class="play-from tr-time"' in body else None}
@@ -17269,6 +17426,9 @@ class _SiteBuilder:
         # The same list as the Records table: a row per record, with its
         # picture, what it says about the person and the filter bar's keys.
         records = self._person_records(pid, sources, page_dir)
+        work = self._printed_work(pid, records, roles, periods)
+        if work:
+            self._person_work[pid] = work
         family = self._person_family(pid, page_dir)
         friends = self._person_friends(pid, page_dir, getattr(self, '_page_friends_text', None))
         vitals = self._vitals_cached(pid)
@@ -17419,6 +17579,33 @@ class _SiteBuilder:
                          {'person': ctx, 'root_prefix': '..'})
         self._footnotes = None        # footnotes are strictly person-page-scoped
         self._fn_on_page = False
+
+    def _printed_work(self, pid: str, records: dict, roles: list[dict],
+                      periods: list[dict]) -> dict[str, str]:
+        """The occupations a person's page prints, as {claim id: the words
+        printed (HTML)}, read from the very rows the page is given: what a
+        record says of them in Records, a row of the Roles panel, a job's
+        line in Life at a glance (`periods`). The search box knows a person's
+        work by these words and no others (`_search_occupations`), so a
+        record with no page here, a claim shown without its wording and a
+        part the owner left off the page put nothing in the file every
+        visitor downloads. A claim the page prints twice keeps its fuller
+        words, the record's own."""
+        hidden = self._hidden_sections('person.html', Path(_page_filename(pid)))
+        out: dict[str, str] = {}
+        if 'records' not in hidden:
+            for said in (x for row in records['rows'] for x in row.get('says') or ()):
+                if said['_fact'][0] == 'occupation' and str(said['value']).strip():
+                    out.setdefault(said['_claim'], str(said['value']))
+        if 'roles' not in hidden:
+            for row in roles:
+                for cid in row['_claims'] if str(row['detail']).strip() else ():
+                    out.setdefault(cid, str(row['detail']))
+        if 'timeline' not in hidden:
+            for work in (e['work'] for p in periods for e in p['entries'] if e.get('work')):
+                for cid in work['claims']:
+                    out.setdefault(normalize_id(str(cid)), str(work['words']))
+        return out
 
     def _person_page_sections(self, pid: str) -> list[str]:
         """The optional sections the owner turned on for this person's page
@@ -17667,7 +17854,7 @@ class _SiteBuilder:
     def _person_roles(self, pid: str, page_dir: Path) -> list[dict]:
         """The roles panel beside Key facts (#606): what the person did, one
         row per kind and line of detail, oldest first, as [{'kind', 'icon',
-        'years', 'detail' (Markup), 'source_html'}].
+        'years', 'detail' (Markup), 'source_html', '_claims' (their ids)}].
 
         The detail is the claim's `value_org` when it names one, else its
         `value` with a leading "Thomas Hartley - occupation:" taken off
@@ -17707,7 +17894,8 @@ class _SiteBuilder:
             years = self._claim_years(r['date_edtf'], r['date_min'])
             group = groups.setdefault((key, same), {
                 'kind': kind, 'icon': icon_name, 'words': words, 'years': [],
-                'dates': [], 'sources': [], 'cites': [], 'first': len(groups)})
+                'dates': [], 'sources': [], 'cites': [], 'claims': [], 'first': len(groups)})
+            group['claims'].append(normalize_id(str(r['id'])))
             if years:
                 group['years'].extend(years)
             if r['date_edtf']:
@@ -17728,6 +17916,7 @@ class _SiteBuilder:
                 # Numbers side by side read "3,6", as in Key facts.
                 'source_html': self._markup('<sup class="fn-sep">,</sup>'.join(
                     c for c in (self._cite_claim(cid, sid, page_dir) for sid, cid in g['cites']) if c)),
+                '_claims': g['claims'],
                 'sort': (lo is None, lo or 0, g['first']),
             })
         out.sort(key=lambda row: row['sort'])
@@ -21296,8 +21485,10 @@ class _SiteBuilder:
                                                 first['place_text'], page_dir)
             words = (f'Worked as {_escape(site_milestones.with_article(job))}'
                      + (f' {prep} {place}' if place else ''))
-            self._milestone_add(ctx, rows, site_milestones.WORK, first, words,
-                                [r for r, _passing in recs])
+            row = self._milestone_add(ctx, rows, site_milestones.WORK, first, words,
+                                      [r for r, _passing in recs])
+            # The job as the line gives it, for the search box (`_printed_work`).
+            row['entry']['work'] = {'words': _escape(job), 'claims': row['claims']}
         for _key, recs in schools.items():
             recs.sort(key=lambda x: self._milestone_when(ctx, x[0]))
             # Graduation is dated by the earliest record that says a degree.
@@ -23398,6 +23589,7 @@ class _SiteBuilder:
                               str(c.get('place') or ''),
                               '' if c.get('type') in _COPY_SAME_EVENT_TYPES
                               else str(c.get('value') or '').strip().casefold()),
+                    '_claim': normalize_id(str(c.get('claim_id') or '')),
                     'mark': mark, 'supports': c.get('supports') or '',
                     'value': '' if c.get('unworded') else c.get('value') or '',
                     'where': self._markup(where),
@@ -23432,8 +23624,8 @@ class _SiteBuilder:
             also = []
         kinds: dict[str, int] = {}
         for r in rows:
-            if r['kind']:
-                kinds[r['kind']] = kinds.get(r['kind'], 0) + 1
+            if r['type']:
+                kinds[r['type']] = kinds.get(r['type'], 0) + 1
         # Sorts by kind and by where held read a number (the list's own
         # rule), so each row carries its rank in those orders.
         kind_rank = {k: i for i, k in enumerate(sorted(kinds, key=_index_plain))}
@@ -23443,7 +23635,7 @@ class _SiteBuilder:
         # holds, what the record says (vendor/fha-records.js joins them in
         # the browser), so the page carries those words once.
         for r in rows:
-            r['kind_rank'] = kind_rank.get(r['kind'])
+            r['kind_rank'] = kind_rank.get(r['type'])
             r['held_rank'] = held_rank.get(r['held'])
         decades = sorted({r['decade'] for r in rows if r['decade'] != 'undated'})
         all_rows = rows + restricted
@@ -26685,7 +26877,9 @@ class _SiteBuilder:
         if albums and g['kind'] != 'album':
             lede += f', {len(albums)} album{"" if len(albums) == 1 else "s"}'
         lede += '.'
-        if files > n:
+        # Said only where it explains something: more than one photo, and one
+        # of them with a back or another version.
+        if n > 1 and any(it.get('n') for it in items):
             lede += ' Each photo shows once, with its back and other versions inside.'
         def heading(it: dict) -> str:
             return heads[it['d']] if 'd' in it else _GALLERY_NO_DATE
@@ -26736,7 +26930,8 @@ class _SiteBuilder:
                 'more': n > _GALLERY_PAGE_SIZE, 'page_size': _GALLERY_PAGE_SIZE,
                 # The Map view, when a photo here has a place on the map.
                 'has_map': bool(places),
-                'albums': ([{'value': a, 'label': a, 'count': album_counts[a]}
+                # A pill finds its photos by the words the list file holds.
+                'albums': ([{'value': self._file_words(a), 'label': a, 'count': album_counts[a]}
                             for a in sorted(albums, key=lambda a: (-album_counts[a], a.casefold()))]
                            if g['kind'] != 'album' else []),
                 'decades': [{'value': str(d), 'label': f'{d}s'} for d in decades]
@@ -26834,6 +27029,10 @@ class _SiteBuilder:
             c['az'] = i
         every = galleries.get(_ALL_PHOTOS_GALLERY)
         total = len(every['keys']) if every else 0
+        # Whether the page says each photo shows once: the galleries' own
+        # rule (`build_gallery_page`), over every photo.
+        by_key = self._catalog_rows_by_key()
+        shows_once = total > 1 and any(len(by_key.get(k, ())) > 1 for k in every['keys'])
         latest = []
         if every:
             pages = self._photo_page_groups()
@@ -26854,6 +27053,7 @@ class _SiteBuilder:
         present = [(k, label) for k, label, _w in kinds if any(c['kind'] == k for c in cards)]
         self._write_page(self.out_dir / 'photos.html', 'photos.html', {
             'root_prefix': '.', 'nav_current': 'photos', 'cards': cards, 'total': total,
+            'shows_once': shows_once,
             'all_href': f'galleries/{_ALL_PHOTOS_GALLERY}.html' if every else '',
             'latest': latest,
             'kinds': [{'value': k, 'label': label, 'count': sum(1 for c in cards if c['kind'] == k),
@@ -33257,7 +33457,7 @@ class _SiteBuilder:
             # Each site's words are put in before the data is written as
             # JSON, so a slot's words are escaped as JSON escapes them.
             self._put_both(self.data_dir / f'tree_{normalize_id(seed)}_{mode}.json',
-                           lambda site: json.dumps(self._site_value(tree, site, 'tree data'),
+                           lambda site: json.dumps(self._file_words(tree, 'tree data', site),
                                                    indent=2, ensure_ascii=False))
         except OSError as e:
             self.messages.append(f'WARNING: could not write tree data for {fmt_id_display(seed)} ({e}).')
@@ -34403,9 +34603,10 @@ class _SiteBuilder:
                 # The headline the paper printed is the filing title, which
                 # a reader title may have replaced.
                 title = row['filing_title'] or row['title'] or ''
-                excerpt = _opening_lines(
+                # The paper's own words, marks and all.
+                excerpt = site_punct.Typed(_opening_lines(
                     _without_printed_headline(_article_words(transcript['text']), title),
-                    _WEEK_NEWS_OPENING_WORDS)
+                    _WEEK_NEWS_OPENING_WORDS))
                 # An AI reading no one has checked is quoted with the short
                 # note the source page's home line uses (owner ruling).
                 note = transcript['home_line'] if transcript['unchecked'] else ''
@@ -34471,8 +34672,7 @@ class _SiteBuilder:
         no face shows twice on the page."""
         used = used if used is not None else set()
         groups = sorted(self._surname_groups(),
-                        key=lambda g: (-len(g['pids']), fold_accents(g['display']).lower(),
-                                       g['slug']))
+                        key=lambda g: (-len(g['pids']), _index_plain(g['display']), g['slug']))
         lines = []
         for grp in groups[:_HOME_FAMILY_LINES]:
             vitals = [self._vitals_cached(pid) for pid in grp['pids']]
@@ -35444,17 +35644,21 @@ class _SiteBuilder:
         The search file is downloaded by every visitor, so it holds only
         what the site's own pages already show, and only names, years and
         titles: no claim values, prose or citations that could carry
-        something private with them. On a shared build an entry has to pass
-        two gates. The site's: a page exists for it (`person_pages`,
-        `source_pages`, decided once in `prepare()`) and, for a married
-        name, the spouse and the marriage tie are shown on the page
-        (`_person_is_redacted`, `_claim_row_is_publishable`,
-        `_has_public_claim`). And the shared export reader every non-site
-        export asks (`_lib.export_privacy`, `person_withheld`,
-        `public_source_sql`): living, unknown, restricted and by-request
-        people, private records and private claims stay out. The two agree
-        today; asking both means a future slip in one cannot put a name in
-        a file nobody can take back. Nothing counts who was left out.
+        something private with them. The one exception is an occupation, in
+        the words the person's own page prints (`_attach_work`), added when
+        the file is written.
+
+        On a shared build an entry has to pass two gates. The site's: a page
+        exists for it (`person_pages`, `source_pages`, decided once in
+        `prepare()`) and, for a married name, the spouse and the marriage
+        tie are shown on the page (`_person_is_redacted`,
+        `_claim_row_is_publishable`, `_has_public_claim`). And the shared
+        export reader every non-site export asks (`_lib.export_privacy`,
+        `person_withheld`, `public_source_sql`): living, unknown, restricted
+        and by-request people, private records and private claims stay out.
+        The two agree today; asking both means a future slip in one cannot
+        put a name in a file nobody can take back. Nothing counts who was
+        left out.
 
         A married partner's surname finds a person ("Hartley" finds
         Margaret Cole), with no guess about who took whose name. One
@@ -35619,6 +35823,69 @@ class _SiteBuilder:
         self._index_entries = out
         return out
 
+    def _attach_work(self, entries: dict) -> dict:
+        """Give each person in the search file the work they can be found by
+        (`o`, `_search_occupations`). Done when the file is written, because
+        it is read from what their page printed and the entries are first
+        asked for before any page is made."""
+        # The people a claim's `roles:` names and its `persons:` leaves out.
+        only_in_roles: dict[str, list[str]] = {}
+        for cid, other, _role in self._claim_role_people():
+            only_in_roles.setdefault(cid, []).append(other)
+        for entry in entries['people']:
+            jobs = self._search_occupations(self._entry_pids[entry['href']], only_in_roles)
+            if jobs:
+                entry['o'] = jobs
+        return entries
+
+    def _search_occupations(self, pid: str, only_in_roles: dict[str, list[str]]) -> list[dict]:
+        """The work a person can be found by, so "bookkeeper" finds Thomas
+        Hartley: one `{'t': its search words, 'label': the words his page
+        gives}` per occupation, in date order.
+
+        The words are the ones his page printed (`_printed_work`), never the
+        record's own read again here: an occupation his page leaves out is
+        not in the file. A second gate stands behind that one, since the
+        preview's pages hold nothing back and nobody can take back a file:
+        the Roles panel's filters (`_person_role_claims`), then the shared
+        export reader in every build (`_shared_export_privacy`). A living,
+        unknown or restricted person, a restricted claim or source, and a
+        claim that also names someone held back (in its `persons:` or,
+        `only_in_roles`, in its `roles:` alone) give nothing."""
+        printed = self._person_work.get(pid)
+        if not printed:
+            return []
+        privacy = self._shared_export_privacy()
+
+        def held_back(person) -> bool:
+            return (person is None or self._person_is_redacted(person)
+                    or person_withheld(self.conn, person, privacy, self.person_meta.get,
+                                       carried=self._living_survivors()))
+        if held_back(self.person_meta.get(pid)):
+            return []
+        out: list[dict] = []
+        seen: set[str] = set()
+        for claim, _key in self._person_role_claims(pid):
+            said = printed.get(normalize_id(str(claim['id'])))
+            if (claim['type'] != 'occupation' or not said
+                    or normalize_id(str(claim['id'])) in privacy.restricted_claims
+                    or claim['source_id'] in privacy.restricted_sources
+                    or not self.conn.execute(f'SELECT 1 FROM sources s WHERE s.id = ? AND {public_source_sql("s")}',
+                                             (claim['source_id'],)).fetchone()):
+                continue
+            named = [r[0] for r in self.conn.execute(
+                'SELECT person_id FROM claim_persons WHERE claim_id = ?', (claim['id'],))]
+            if any(held_back(self.person_meta.get(p)) for p in named + only_in_roles.get(claim['id'], [])):
+                continue
+            words = re.sub(r'<[^>]+>', '', self._filled(said, 'search-data.js'))
+            label = _role_detail_words(' '.join(html.unescape(words).split()), claim['type'],
+                                       self._person_name_forms(pid))
+            tokens = ' '.join(t for t in _search_tokens(label).split() if len(t) > 2)
+            if tokens and tokens not in seen:
+                seen.add(tokens)
+                out.append({'t': tokens, 'label': label})
+        return out
+
     def _search_organizations(self) -> list[dict]:
         """The organizations the search box can find (`value_org` on claims:
         a lodge, a church, a regiment), so a place page's Organizations row
@@ -35664,6 +35931,14 @@ class _SiteBuilder:
         self._organizations_cache = out
         return out
 
+    def _file_words(self, data, where: str = 'list file', site: str | None = None):
+        """`data` (text, or the lists and dicts of a file under `data/`) with
+        the words `site` shows (this build's own by default): its slots
+        filled in, and every text with the pages' quotation marks
+        (`site_punct.curl_words`). The workbench keeps the owner's own."""
+        words = self._site_value(data, site, where)
+        return words if self.workbench else site_punct.curl_words(words)
+
     def _write_data_js(self, name: str, global_name: str, data: dict, lost: str) -> None:
         """Write one of the site's list files under `data/` (a script that
         sets `window.{global_name}`, so it loads from a USB stick). A file
@@ -35676,7 +35951,7 @@ class _SiteBuilder:
             # The words go in before the data is written out, so they are
             # escaped as its own text is (a slot filled in after would not be).
             self._put_text(path, self._filled(
-                _search_data_js(self._site_value(data, where=name), global_name), name), newline='\n')
+                _search_data_js(self._file_words(data, name), global_name), name), newline='\n')
         except OSError as e:
             self.messages.append(
                 f'WARNING: could not write {path.name} ({e}), so {lost}. '
@@ -35724,7 +35999,7 @@ class _SiteBuilder:
         turning search off, or a person becoming private, never leaves a
         stale copy behind."""
         self._page_label = 'search.html'
-        entries = self._attach_row_faces(self._search_entries())
+        entries = self._attach_work(self._attach_row_faces(self._search_entries()))
         data = {'v': 1, 'fold': _search_fold_table(),
                 **{k: v for k, v in entries.items() if k != 'sources'}}
         self._write_data_js('search-data.js', 'FHA_SEARCH', data, 'the search box finds nothing')
@@ -35844,8 +36119,7 @@ class _SiteBuilder:
         self._page_label = 'people.html'
         entries = self._search_entries()['people']
         by_pid = {_href_id(e['href']): e for e in entries}
-        groups = sorted(self._surname_groups(),
-                        key=lambda g: (fold_accents(g['display']).lower(), g['slug']))
+        groups = sorted(self._surname_groups(), key=lambda g: (_index_plain(g['display']), g['slug']))
 
         def in_birth_order(pids: list[str]) -> list[str]:
             have = [pid for pid in pids if pid in by_pid]
@@ -35927,7 +36201,9 @@ class _SiteBuilder:
         many differ from a person's page. The list file carries what the
         row needs in short keys: `dt` the date in words when it says more
         than the year, `n` the facts, `x` those that differ, `th` the small
-        picture, `nt` the owner's `display_note:` and `g` the tag, a position in the file's `tags`."""
+        picture, `nt` the owner's `display_note:`, `k` its kind in words when
+        that is not its type ("Passport"), and `g` the tag, a position in the
+        file's `tags`."""
         self._page_label = 'sources.html'
         entries = self._search_entries()
         sources = entries['sources']
@@ -35949,6 +36225,8 @@ class _SiteBuilder:
                 e['th'] = r['thumb']
             if r['note']:
                 e['nt'] = r['note']
+            if r['kind'] != e['type']:
+                e['k'] = r['kind']
             if r['tag']:
                 if r['tag'] not in tag_at:
                     tag_at[r['tag']] = len(tags)
@@ -36001,9 +36279,13 @@ class _SiteBuilder:
             'nav_current': 'sources'})
 
     def _record_tag_href(self, sid: str, page_dir: Path) -> str | None:
-        """The link to a record's tag (`record_tag`: its `source_type`, and
-        for `other` its subtype, read when its page was built), the picture
-        a record row shows when it has no scan and as a badge when it has.
+        """The link to a record's tag (`record_tag`), the picture a record
+        row shows when it has no scan and as a badge when it has."""
+        return self._symbol_href(record_tag(*self._record_type_words(sid)), page_dir)
+
+    def _record_type_words(self, sid: str) -> tuple[str, str | None]:
+        """A record's (`source_type`, `subtype`), read when its page was
+        built: what its tag and its kind in words are picked from.
 
         The kind and subtype come from the record itself, the same on both
         sites wherever both give it a page: in `fha site --both` they are
@@ -36016,7 +36298,7 @@ class _SiteBuilder:
                 self._held_back('record tag not known')
         row = self.source_meta.get(sid)
         source_type = ctx.get('source_type', row['source_type'] if row is not None else '')
-        return self._symbol_href(record_tag(source_type, ctx.get('subtype')), page_dir)
+        return source_type, ctx.get('subtype')
 
     # - copies of one record (`copy_of:`, SPEC Appendix A.6) -
 
@@ -36123,8 +36405,9 @@ class _SiteBuilder:
     def _record_row(self, sid: str, page_dir: Path, counts: bool = True) -> dict:
         """One record as a record row (`record_row` in _parts.html,
         `recordRow` in vendor/fha-index.js) on a page in `page_dir`:
-        href, title, date (in words, as exact as known), kind, held (where
-        it is held), facts (how many its page gives), differ (how many of
+        href, title, date (in words, as exact as known), kind (what it is,
+        `record_kind_words`), type (its `source_type` in words, which the
+        filters go by), held (where it is held), facts (how many its page gives), differ (how many of
         those differ from a person's page), thumb (its scan's small picture,
         `_record_thumb`) and tag (its record tag). `people` is left for the
         caller, who knows whose names belong in the line; a person's page
@@ -36139,7 +36422,8 @@ class _SiteBuilder:
             # The owner's `display_note:`, a sentence under the title.
             'note': (row['display_note'] or '').strip(),
             'date': _humanize_edtf(date) if date else '',
-            'kind': _source_type_label(row['source_type']),
+            'kind': record_kind_words(*self._record_type_words(sid)),
+            'type': _source_type_label(row['source_type']),
             'held': _unless_unknown(row['repository']),
             'people': '',
             'facts': self._source_claim_counts.get(sid, 0) if counts else 0,
@@ -36724,7 +37008,7 @@ class _SiteBuilder:
 
     def _surname_people(self) -> list[tuple[str, str]]:
         """The people a surname page may list, as `(person id, surname as
-        written)`, sorted by id.
+        written, any apostrophe as the keyboard types it)`, sorted by id.
 
         A relative reading the shared site must not learn that a name is
         carried by someone living, so the list is exactly the people the site
@@ -36756,7 +37040,7 @@ class _SiteBuilder:
                 continue
             if shared and same_name_key(surname) in self.restricted_names.get(pid, ()):
                 continue   # he marked this name private in another name field
-            found.append((pid, surname))
+            found.append((pid, surname.translate(_ONE_APOSTROPHE)))
         return found
 
     def _surname_groups(self) -> list[dict]:
@@ -36845,7 +37129,7 @@ class _SiteBuilder:
                 continue
             also = meta.get('also')
             for spelling in ([also] if isinstance(also, str) else also if isinstance(also, list) else []):
-                key = fold_accents(str(spelling)).lower().strip()
+                key = fold_accents(str(spelling).translate(_ONE_APOSTROPHE)).lower().strip()
                 other = owner.get(key)
                 if other is None or other is target:
                     continue
@@ -37073,7 +37357,7 @@ class _SiteBuilder:
             records, more_records = self._surname_records(pids, page_dir)
             kinds: dict[str, int] = {}
             for r in records:
-                kinds[r['kind']] = kinds.get(r['kind'], 0) + 1
+                kinds[r['type']] = kinds.get(r['type'], 0) + 1
             self._write_page(page_dir / f'{grp["slug"]}.html', 'surname.html', {
                 'root_prefix': '..', 'linked': self.linked, 'display': grp['display'],
                 'also': grp['also'], 'count': len(rows), 'first': first, 'last': last,
@@ -37759,7 +38043,10 @@ class _SiteBuilder:
         if hidden:
             filled = site_hide.strip_hidden(filled, hidden)
         # Labelled once filled: a section a slot holds is labelled too.
-        return site_sections.label_sections(_drop_unneeded_dates_legend(filled))
+        filled = site_sections.label_sections(_drop_unneeded_dates_legend(filled))
+        # Book quotation marks, last of all, so every word on the page has
+        # them. The workbench keeps the owner's own marks: he edits there.
+        return filled if self.workbench else site_punct.curl_page(filled)
 
     def _menu_links_here(self) -> dict:
         """The menu and footer links that hang on a list the whole site
@@ -38454,10 +38741,10 @@ class _SiteBuilder:
         wrote, its warnings, and what it leaves for the pages built after
         it (the photos it showed, for their photo pages; a place's tally,
         for the Places index; a source's claim count, for the Sources
-        index; a source's facts, for its photo's page). With a `plan` that
-        does not name the page, the page is not built: the last build's
-        record of it is read back instead, so the shared pages see exactly
-        what a full build would have given them.
+        index; a source's facts, for its photo's page; a person's work, for
+        the search file). With a `plan` that does not name the page, the page
+        is not built: the last build's record of it is read back instead, so
+        the shared pages see exactly what a full build would have given them.
 
         With a journal, the unit's line is written once its files are (a
         source page's once "Related sources" are drawn into it). A unit that
@@ -38560,6 +38847,8 @@ class _SiteBuilder:
                 rec['tally'] = [sorted(pids), sorted(sids)]
                 if rid in self._place_glance:
                     rec['glance'] = self._place_glance[rid]
+            elif kind == 'p' and rid in self._person_work:
+                rec['work'] = self._person_work[rid]
             raw = rec
             # The record outlives this build and its markers would not.
             rec = self._record_words(rec, key)
@@ -38832,6 +39121,8 @@ class _SiteBuilder:
             self._place_tally[rid] = (set(pids), set(sids))
             if isinstance(rec.get('glance'), dict):
                 self._place_glance[rid] = rec['glance']
+        elif kind == 'p' and 'work' in rec:
+            self._person_work[rid] = rec['work']
 
     def _merge_unit(self, rec: dict, *, replayed: bool, key: str = '') -> None:
         """Add one page's leavings to the build, in the order pages are

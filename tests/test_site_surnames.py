@@ -92,6 +92,36 @@ class GroupingTests(_Surnames):
         self.assertEqual(self.files(), ['novak.html'])
         self.assertIn('Also written Nováková<', self.page('novak'))
 
+    def test_one_name_typed_with_either_apostrophe_has_one_page(self):
+        # A name pasted from a web page brings a curly mark; the keyboard's is
+        # straight. The page prints both the same, so two pages looked alike.
+        self.person(P[0], "Mary O'Brien")
+        self.person(P[1], 'Thomas O\u2019Brien', sex='M')
+        self.note('o-brien', '---\nalso: D\u2019Arcy\n---\nTwo farms, one family.\n')
+        self.person(P[2], "Edith D'Arcy")
+        self.build()
+        self.assertEqual(self.files(), ['o-brien.html'])
+        page = self.page('o-brien')
+        for name in ('Mary O\u2019Brien', 'Thomas O\u2019Brien', 'Edith D\u2019Arcy'):
+            self.assertIn(name, page)
+        self.assertIn('Also written D\u2019Arcy<', page)
+
+    def test_a_name_marked_private_stays_off_whichever_mark_it_has(self):
+        self.person(P[0], 'Mary O\u2019Brien', extra='married_name: {value: O\u2019Brien, restricted: true}\n')
+        self.person(P[1], "Thomas O'Brien", sex='M')
+        self.build()
+        self.assertNotIn(P[0], self.page('o-brien'))
+        self.assertIn(P[1], self.page('o-brien'))
+
+    def test_a_name_with_an_apostrophe_files_as_if_it_had_none(self):
+        for pid, name in zip(P, ('Ann Olsen', "Mary O'Brien", 'Ruth Oakes', "Clara O'Zell", 'Edith Oxford')):
+            self.person(pid, name)
+        self.build()
+        people = (self.out / 'people.html').read_text(encoding='utf-8')
+        found = [people.index(f'href="surnames/{slug}.html"')
+                 for slug in ('oakes', 'o-brien', 'olsen', 'oxford', 'o-zell')]
+        self.assertEqual(found, sorted(found))
+
     def test_slug_collision_gets_a_suffix(self):
         # Two different surnames that fold to one file name.
         self.person(P[0], 'Ann Smith-Jones')
