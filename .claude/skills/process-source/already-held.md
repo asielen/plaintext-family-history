@@ -4,7 +4,7 @@ Read this when an item might be a record the archive already holds: the search i
 
 ## Look for it
 
-`fha process` does not compare pictures, so look by what is printed on the paper:
+Filing one file compares it with nothing, and filing many at once leaves out only an exact copy of a file already here. Neither notices a different picture of the same paper, so look by what is printed on it:
 
 | The item | Look for |
 |---|---|
@@ -50,8 +50,8 @@ Show him both, say why they are the same, and ask. Nothing below happens without
 
 - **The new item is not filed yet.** Attach it to the source that is there, so the record has both pictures:
   ```
-  fha process <a file of that source> --more <the new file> record:photographed --dry-run
-  fha process <a file of that source> --more <the new file> record:photographed
+  fha process <s-id> --more <the new file> record:photographed --dry-run
+  fha process <s-id> --more <the new file> record:photographed
   ```
   The word after the colon says which copy it is.
 - **Both are filed already.** Fold one into the other. Keep the record's own capture (the full scan, with its citation), and fold in the photo of it:

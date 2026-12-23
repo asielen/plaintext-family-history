@@ -10,7 +10,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 
 ## When this runs
 
-"File this", "file what's in the inbox", "process this file/photo/folder", "make a source out of this", or after an ingest sweep. A web page he is looking at is `capture-source`; a family tree file (`.ged`) is `import-tree`. Works one item at a time; for a full inbox, list what is there first, in plain words, and confirm where each goes with the human. **When he is not there to answer** (a scheduled run, or "file the inbox while I'm out"), read [`unattended.md`](unattended.md) first: it says what may be done without him and what waits.
+"File this", "file what's in the inbox", "process this file/photo/folder", "make a source out of this", or after an ingest sweep. A web page he is looking at is `capture-source`; a family tree file (`.ged`) is `import-tree`. One item or many: a stack of scans or a full inbox is filed on one preview and one yes (step 1), and then read and drafted one source at a time. **When he is not there to answer** (a scheduled run, or "file the inbox while I'm out"), read [`unattended.md`](unattended.md) first: it says what may be done without him and what waits.
 
 ## The contract for this skill (state it before you start)
 
@@ -31,14 +31,15 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
    ```
    fha process <file|folder> --dry-run     # preview the rename/keyword/scaffold plan
    fha process <file|folder>
-   fha process "inbox/scans/*" --dry-run   # many at once: show him the one preview, and on his yes
-                                           # run the command it ends with, exactly as printed
+   fha process "inbox/scans/*" --dry-run   # many at once: one preview of them all
    ```
-   This mints the `s-id`, files the asset (documents root: rename to the `{slug}_{s-id}` grammar; photos root: write the `SOURCE: s-id` keyword and **never rename**), and scaffolds the `sources/…` record.
+   This mints the `s-id`, files the asset (documents root: rename to the `{slug}_{s-id}` grammar; photos root: write the `SOURCE: s-id` keyword and **never rename**), and scaffolds the `sources/…` record. When he has said who it is about, name them in the same command (`--people "p-…,p-…"`), for a letter or a captured folder as for a photo. What `--date` or `--title` replaces in its notes is kept in the record's `## Notes`.
+
+   **Many at once: one preview, one yes.** Several files, captured folders or a pattern go in one command, first with `--dry-run`. Show him that preview: what each becomes (title and kind) and where it goes, the people named in all of them, and what is left out and why. It does not show a date you gave for all of them, so say that too. On his yes, run the command it ends with, exactly as printed from `process` on, with a long time limit (large scans take minutes). Its `--yes --expect …` files nothing when something is no longer as he saw it; then show him the new preview. `--type`, `--date` and `--people` hold for every file in the command, so letters and photographs go in two commands. Keep a family tree file (`.ged`) out of it: a pattern files it as a document. The command leaves out an exact copy of a file already here; a second picture of the same paper is yours to spot (step 0). Exit 1 means something was left out: say what, and why. Then go on from step 2, one source at a time.
 
    **Photo or document?** The root is a management fact, not a content judgment. If the item lives (or belongs) in the human's photo library, it goes to the photos root; everything else (scans, clippings, a photograph *of* a record) goes to the documents root. A stub note's `source_type:` hint (e.g. `source_type: census` on a `.jpg` scan) routes it to the documents root at intake, and so does an `intake_defaults:` rule in `fha.yaml` for the inbox folder it sits in (`fha process` names the rule it used). **Without a hint, a `--type` or a rule, the file extension decides**, so set one when filing a scanned record saved as an image, or a scanned letter will land in the photo library. When unsure, ask the human one plain question ("is this one for the photo albums, or the records drawer?"). When he settles a kind once and for all ("postcards always go with the records"), record it as an `intake_defaults:` rule ([`special-items.md`](special-items.md)). A file the human pre-filed into any documents subfolder keeps its place: `fha process` renames in place, and folder organization inside the documents root is his to choose (SPEC §12.1: folders are projection). An inbox single with no chosen spot files into `documents/{type}/`; a source with two or more documents (a bundle, a scan with its back, a `--more` page) keeps them in its own folder `documents/{type}/{slug}_{s-id}/`, which `fha process` makes and fills itself (SPEC §12.1). If he reorganizes filed documents later, `fha reconcile --dry-run` then `fha reconcile` re-ties every moved file to its record. Something already filed in the wrong root moves with `fha process refile <s-id> --to photos|documents` (`--dry-run` first).
 
-   If he has already said who keeps the paper itself ("Aunt Ruth has the original"), pass it as `--physical-location "Aunt Ruth"`. If not, that question waits for the list in step 8.
+   If he has already said who keeps the paper itself ("Aunt Ruth has the original"), pass it as `--physical-location "Aunt Ruth"`. If not, that question waits for the list in step 8. Filing many at once never asks it, so for a stack of papers ask him once, before the preview.
 
 2. **If the item is a source stub, it seeds the record and is consumed** (SPEC §12.1):
    - A **`*.notes.md` sidecar** or a **bundle folder** carries a hint block (`source_type`, `source_date`, `people` name hints, `files` roles) plus freeform prose. Its frontmatter pre-fills the §14 record; its parsed person and vital hints seed Stage B; its prose flows into the record's `## Notes`. A notes file pasted from a "Tell me what you know" email starts `About: Name (p-…)`; that ID names the person it is about. Confirm it with `fha find` like any other name.
@@ -125,6 +126,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 ## Guardrails
 
 - Every drafted claim is `status: suggested`; **nothing** is `accepted` in this skill.
+- Many files are filed only on his yes to their one preview, by the command it ends with; never add `--yes` yourself. When he is not there, `unattended.md` says when his instruction is that yes.
 - Names resolve via candidate proposals or confirmed stubs, never a silent guess written as fact.
 - Informal dates and places are translated to stored forms *for* the human, in the claim; the human never types EDTF.
 - At most **one** plain question on an ambiguous hedge, and never a refusal.

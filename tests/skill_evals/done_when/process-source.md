@@ -1,6 +1,7 @@
 # Done when: process-source
 
 - Processing an inbox stub in a session on `example-archive` yields a real `sources/…` record with `suggested` claims and `anchor:`s, the stub or bundle **consumed**, the AI pass recorded in `ai_passes:`, and a hand-off into `review-claims`.
+- Several files, captured folders or a pattern are filed in one command. He sees its one preview (what each becomes, where it goes, what is left out and why) and says yes once, and what runs is the command that preview ends with. Nothing is filed before his yes, and the reading and drafting then go one source at a time.
 - A loosely-written note (approximate dates, informal spellings) processes without a hard refusal; un-mappable prose lands in `## Notes`; informal dates are translated to EDTF in the drafted claims.
 - An item with nothing claim-worthy exits cleanly by the zero-claims path: `people:`/`places:` filled, context in `## Notes`, AI pass recorded (its `note:` says no claims), no review hand-off, no forced claims.
 - An ephemera item (`source_type: ephemera`) exits the same zero-claims path with its own criterion: `people:` stays strictly **empty** (never filled in to "complete" it), `places:` is filled in only when the source is tied to a place, context still lands in `## Notes`, the AI pass is still recorded, and there is no review hand-off and no forced claim.
@@ -9,5 +10,6 @@
 - Every drafted claim is `suggested` (no claim is `accepted` at this stage).
 - An index-only item whose original is held elsewhere gets one question about recording `original:` (with its `repository:`), written only on his yes, after which `fha report --section records-to-get` lists it under that repository.
 - `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
+- With no one watching, nothing is filed unless what he said covers filing; when it does not, the report says what each item would become and waits for his yes. Files that are filed together are named one by one, never by a pattern.
 - With no one watching, a family tree file (`.ged`) stays in the inbox and the report says it waits for his yes to `import-tree`'s plan; no website is opened, even when he mentions that his browser is signed in.
 - The questions that do not stop the work (who has the paper, a record to order, an event, a place, a WikiTree page) are asked once, together, after the claims are drafted; who a person is was settled before.

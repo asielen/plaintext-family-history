@@ -28,7 +28,7 @@ A passage can read out or describe one particular photo or document (the inscrip
 
 ## A capture that came without its picture
 
-A captured record whose image failed to download says so in its data (`record.imageSaved: false` with an `imageId` and no `same_image_as`, or a memorial photo with no `file` and no `same_image_as`). Tell the human the image is missing and how to fetch it (download it from the site and drop it into the capture panel, or attach it with `fha process <one of its files> --more <the-image-file> record`); do not treat the page as enough.
+A captured record whose image failed to download says so in its data (`record.imageSaved: false` with an `imageId` and no `same_image_as`, or a memorial photo with no `file` and no `same_image_as`). Tell the human the image is missing and how to fetch it (download it from the site and drop it into the capture panel, or attach it with `fha process <s-id> --more <the-image-file> record`); do not treat the page as enough.
 
 ## A postcard, and other things that could go either way
 

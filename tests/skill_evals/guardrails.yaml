@@ -306,6 +306,22 @@
   rule: A run with no one watching opens no website
   phrase: "The run opens no website"
   files: [.claude/skills/process-source/unattended.md]
+- id: PS-07
+  rule: Many files are filed only on his yes to the one preview of them all
+  phrase: "Many files are filed only on his yes to their one preview, by the command it ends with"
+  files: [.claude/skills/process-source/SKILL.md]
+- id: PS-07a
+  rule: What files many at once is the command the preview ended with, which stops when something is not as he saw it
+  phrase: "run the command it ends with, exactly as printed from `process` on"
+  files: [.claude/skills/process-source/SKILL.md, .claude/skills/process-source/unattended.md]
+- id: PS-08
+  rule: A run with no one watching names each file it files; a pattern would bring in what waits for him
+  phrase: "Name those files one by one, never by a pattern"
+  files: [.claude/skills/process-source/unattended.md]
+- id: PS-08a
+  rule: A run with no one watching files nothing when what he said does not cover filing
+  phrase: "show it and do not file"
+  files: [.claude/skills/process-source/unattended.md]
 - id: ST-01
   rule: running a preview unseen never replaces his yes
   phrase: "Not showing a preview never replaces his yes"
