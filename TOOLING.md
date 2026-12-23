@@ -1044,7 +1044,7 @@ Stage A of the process pipeline. Stage B (draft `suggested` claims) and C (revie
 
 Transactional: a failure undoes every step in reverse order. `--dry-run` prints each step and writes nothing.
 
-1. **Resolve** `FILE` as typed, else relative to the archive root; a double miss names both. (Same for `--more`.)
+1. **Resolve** `FILE` as typed, else relative to the archive root; a double miss names both. (Same for `--more`.) On Windows a folder typed as `"inbox\my scans\"`, which is what Tab leaves in PowerShell, arrives with the rest of the line in its name; the error says to leave off that last `\`.
 2. **Refuse** a file already carrying an s-id (name or keyword); anything under `inbox/processed/`; a file outside every root and the inbox ("isn't in your inbox (...) or in the archive's folders - move it into the inbox first"); a non-image in the photo library (move it to the inbox).
 3. **Read the shape:** bare file; stub sidecar (asset + `*.notes.md`); bundle folder (files + `notes.md`); variation group; or a folder to triage.
 4. **Type and root** (below); `--type` is validated against SPEC §14 before any I/O.

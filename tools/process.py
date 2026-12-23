@@ -8272,6 +8272,9 @@ def _resolve_input_file(
             )
         return p.resolve()
 
+    if os.name == 'nt' and '"' in raw:          # no name can have one: "inbox\\my scans\\" was typed
+        return None, (f'{what} not found: {raw}. Leave off the \\ before the closing quotation mark: '
+                      'Windows reads the two, and the rest of the line, as part of the name')
     raw_path = Path(raw)
     primary = resolved(raw_path, where='as typed')
     if found(primary):

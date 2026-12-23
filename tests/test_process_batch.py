@@ -12,6 +12,7 @@ import re
 import shlex
 import signal
 import sqlite3
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -280,6 +281,19 @@ class WhatHeSawIsWhatIsFiled(BatchBase):
 
 
 class WhatIsOneItem(BatchBase):
+    @unittest.skipUnless(os.name == 'nt', 'only Windows reads a command line this way')
+    def test_a_folder_typed_with_a_closing_backslash_is_explained(self):
+        """`"inbox\\my scans\\" --dry-run`, as Tab in PowerShell leaves it."""
+        self.file('inbox/my scans/ash.txt')
+        self.file('inbox/elm.txt')
+        [_fha, *typed] = subprocess.run(
+            f'"{sys.executable}" -c "import sys; print(*sys.argv, sep=chr(10))" "inbox\\my scans\\" --dry-run',
+            capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual(len(typed), 1)                     # the option went into the name
+        for argv in (typed, ['inbox/elm.txt', *typed]):
+            _rc, out, err = self.run_cli(*argv)
+            self.assertIn('Leave off the \\ before the closing quotation mark', out + err)
+
     def test_a_back_its_notes_and_a_name_said_twice_are_one_item(self):
         self.file('inbox/will.pdf', b'%PDF-1 front')
         self.file('inbox/will-back.pdf', b'%PDF-1 the back')
