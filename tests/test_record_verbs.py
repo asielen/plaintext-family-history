@@ -34,6 +34,7 @@ import person
 import photoindex
 import places
 import source
+import xref
 from keyword_fixture_files import EXIFTOOL, read_fields, write_fixture
 from _lib import OriginalBackup, EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, parse_frontmatter_strict
 
@@ -1010,6 +1011,13 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
         self.assertNotIn("move each claim's `persons:`/`roles:` entries", text)
         self.assertIn('fha person relate p-… --remove p-… --dry-run', self._skill('edit-site-page'))
         self.assertIn('fha person relate <p-id> --remove <p-id2> --dry-run', self._skill('research-next'))
+
+    def test_a_pair_whose_places_need_checking_is_his_to_settle(self) -> None:
+        # Called by the word `fha xref` prints, so a review meets it by name.
+        text = self._skill('review-claims')
+        self.assertIn(f'`{xref.MAY_DISAGREE}`', text)
+        self.assertIn('ask whether both can be right', text)
+        self.assertIn("when he isn't sure, leave it", text)
 
 
 if __name__ == '__main__':

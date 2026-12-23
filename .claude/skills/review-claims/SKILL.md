@@ -90,7 +90,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    ```
    fha xref                       # surface new corroboration / contradiction across sources
    ```
-   If `fha xref` proposes a link, present it plainly ("This now agrees with the 1871 marriage notice. Want to record that they back each other up?") and act on his pick.
+   If `fha xref` proposes a link, present it plainly ("This now agrees with the 1871 marriage notice. Want to record that they back each other up?") and act on his pick. When it lists a pair as `may disagree`, the dates agree but the words can't say whether the two places are one ("Breton County" beside "Fairview, Kansas"): show him both places and ask whether both can be right, such as a town and the county it is in. If yes, record `--as corroborates`; if no, `--as contradicts`; when he isn't sure, leave it.
 
    Before offering `corroborates`, check the two sources are independent. An index and the record it indexes, two online trees, or two copies of one census page agree because one came from the other. Say so ("these two agree because one copied the other, so they count as one") and, for one record saved twice, offer `fha source merge <keep> <other> --dry-run` instead of a corroboration link. Two copies each held on its own (a county's and a state's of one certificate) stay two sources: offer `copy_of: <the other s-id>` in one's frontmatter (SPEC A.6). This check is for `corroborates` only: a copy that disagrees with its record is still a contradiction worth linking.
    ```
