@@ -2518,20 +2518,20 @@ Unbuilt ideas live in `BACKLOG.md`.
 fha xref [--root PATH]
 ```
 
-Run by the `review-claims` skill at the end of each review and inside `fha report`; never scheduled. Read-only: it prints candidate pairs with both claims' context. Writes belong to `fha confirm xref` (§14a3).
+Run by the `review-claims` skill at the end of each review, and by the workbench's review page; never scheduled. Read-only: it prints candidate pairs with both claims' context. Writes belong to `fha confirm xref` (§14a3).
 
 **Input.** Accepted and reviewed-but-open claims (`suggested` with `reviewed:`, SPEC §8.1) from the index, so a parked claim resurfaces when a new source corroborates or contradicts it.
 
-**Corroboration candidates.** Same person, same type, overlapping EDTF bounds, different sources, not already linked. Two copies of one record joined by `copy_of:` (`_lib.source_copy_groups`, SPEC A.6) are one source here: their claims are never offered as corroborating each other. Copies that disagree (one typed 1922 where the other says 1921) are still offered as a contradiction.
-- Vital types, `relationship`, `divorce`: overlap is enough.
+**Corroboration candidates.** Same person, same type, overlapping EDTF bounds, different sources, not already linked. Two copies of one record joined by `copy_of:` (`_lib.source_copy_groups`, SPEC A.6) are one source here: their claims are never offered as corroborating each other. Copies that disagree (one typed 1922 where the other says 1921) are still offered as a contradiction, or as `may disagree`.
+- `relationship`, `divorce`: overlap is enough. A vital type also needs places that agree, or a side that names none.
 - Other types also need: the same `place_id` or normalized `place_text`; or both dated with the identical finite range, or each at most three years wide and overlapping (undated, open-ended or decade-only never match on dates).
 - Never offered when the places differ: two different `place_id`s (town vs its own county included), or `place_text` towns (first comma part) that plainly disagree. Not a difference: added or abbreviated larger areas, accents, St./Mt./Ft., close misspellings, the town inside a phrase; "Ohio" vs "Riverton, Ohio" says nothing. A fuzzy match never admits a pair by itself.
 
 **Contradiction candidates.** Same person and vital type, with bounds that do not overlap or recorded places that rule each other out (`_lib.compare_claim_places`, the comparison `fha compare` and the site use: "Kans." is Kansas, and a town agrees with the county it sits in). A negated claim against a positive one is a candidate too, unless (vital types aside) they name different places by the test above, or by `compare_claim_places` for `relationship` and `divorce`.
 
-**`may disagree`.** Two records of one vital whose dates agree but whose places may be one or two: the words cannot say ("Breton County, Kansas" beside "Fairview, Kansas"), or a claim with no recorded place names another one in its `value` ("born in Ohio"). A place read from the wording never makes a contradiction by itself. The pair is listed for a person to read; `fha confirm xref` takes either answer.
+**`may disagree`.** Two records of one vital whose dates agree but whose places may be one or two: the words cannot say ("Breton County, Kansas" beside "Fairview, Kansas"), or a claim with no recorded place names another one in its `value` ("born in Ohio"; a date, an age or "in infancy" there is not a place). A place read from the wording never makes a contradiction by itself. The pair is listed for a person to read; `fha confirm xref` takes either answer.
 
-`event`/`note` claims never produce either kind.
+`event`/`note` claims never produce any of the three.
 
 **Bucketing by subject.**
 - Marriage/divorce: by the couple `_lib.spouse_parties` resolves from `roles:` (as `index` and `gedcom` do). A `negated: true` claim (SPEC §8.6), or one naming under two people, is compared against all that person's marriage/divorce claims, narrowed when an ex-partner is named.
@@ -2859,7 +2859,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha id mint P\|S\|C\|L\|H` | `process`, skills, converters. Direct use = hand-authoring with zero tooling: its reason to exist. Ids are written lowercase (`p-`, `s-`, `c-`, `l-`, `h-`); matching is case-insensitive. |
 | `fha stubs` | `lint --mint-stubs`, the process pipeline, converters. |
 | `fha index [--source s-x]` | review sessions (incremental), the report, anything needing queries. |
-| `fha xref` | review-session end; the report. |
+| `fha xref` | review-session end; the workbench's review page. |
 | `fha cooccur` | the report's connections section (people pairs + org/place recurrence). |
 | `fha photoindex` (scan) | The report's first step; incremental, silent. |
 | `fha photoindex triage` | The report's triage section. |

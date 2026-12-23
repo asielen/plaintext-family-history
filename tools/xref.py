@@ -47,7 +47,8 @@ WHAT COUNTS AS AGREEMENT (#245)
 For a vital type, a relationship, or a divorce, the bucket a claim lands in
 already says WHICH fact it is (this person's one birth; this bond with this
 counterpart; this couple's divorce), so overlapping dates are enough to call
-two claims a match. Every other type recurs: a person has many residences,
+two claims a match, once a vital's places agree too ("THE PLACE OF A VITAL"
+below). Every other type recurs: a person has many residences,
 occupations, censuses, events. "Same person, same type, dates overlap" said
 nothing there - and an undated claim gets unbounded bounds, so it overlapped
 everything. One undated interview anecdote was proposed as corroborating
@@ -105,11 +106,11 @@ is one.
 THE PLACE OF A VITAL
 --------------------
 Two births, deaths, marriages, baptisms or burials are held against each other
-by `_lib.compare_claim_places`, the comparison `fha compare` and the site use,
-so the three never tell two stories: "Kans." is Kansas, a town agrees with the
-county it sits in, and only two places that rule each other out are a
-contradiction. "Breton County" beside "Fairview, Kansas" may be one place or
-two, so such a pair is listed as `may disagree`, for a person to read.
+by `_lib.compare_claim_places`, the comparison `fha compare` and the site use:
+"Kans." is Kansas, a town agrees with the county it sits in, and only two
+places that rule each other out are a contradiction. "Breton County" beside
+"Fairview, Kansas" may be one place or two, so such a pair is listed as
+`may disagree`, for a person to read.
 
 A claim that records no place at all may still name one in its `value` ("born
 in Ohio"). That wording is free prose: a county mentioned in passing once made
@@ -247,6 +248,7 @@ from _lib import (
     PLACES_DISAGREE,
     PlaceReader,
     Result,
+    _MONTH_NAMES,
     edtf_bounds,
     fmt_id_display,
     fold_accents,
@@ -289,26 +291,33 @@ _REQUIRED_TABLES = ('persons', 'claims', 'sources', 'claim_persons', 'claim_link
 # ── Core query ────────────────────────────────────────────────────────────────
 
 
+_MONTH_OR_SEASON = '|'.join([*_MONTH_NAMES, 'spring', 'summer', 'autumn', 'fall', 'winter'])
+
+# A date in a claim's wording, with the words that lead into it: "in 1840", ", 3 May
+# 1840", "about 1840", "in the spring of 1840", or a month or season with nothing after
+# it. A town whose name starts with one ("March, Ohio", "Spring Hill") is not a date.
+_DATE_IN_WORDING_RE = re.compile(
+    r',?\s+(?:(?:in|on|about|around|circa|c\.|before|after)\s+)*(?:the\s+)?'
+    r'(?:(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?)?'
+    rf'(?:{_MONTH_OR_SEASON})\b\.?(?:\s+of)?(?:\s+\d{{1,2}})?(?:,?\s+\d{{4}}|(?=\s*(?:[.;\n]|$)))'
+    r'|\d{4}s?\b)', re.I)
+
+_PLACE_IN_WORDING_RE = re.compile(
+    r'\b(?:(?:born|died|married|buried|baptized|baptised)\s+(?:in|at)\s+'
+    r'|(?:birthplace|deathplace|marriage place|burial place|baptism place|place)\s*:\s*)'
+    r'((?:\b(?:st|mt|ft)\.|[^.;\n])+)', re.I)
+
+
 def _place_from_vital_value(text: str | None) -> str:
     """The place a vital claim's free-prose `value` names after common vital
-    wording ("born in ...", "birthplace: ..."), or '' when it has none."""
-    if not text:
-        return ''
-    # The place capture stops before a trailing date/preposition clause
-    # ("born in Springfield in 1840" -> "Springfield", not "Springfield in
-    # 1840") as well as at sentence punctuation, since the date belongs to
-    # the structured `date_edtf` field, not the place comparison.
-    patterns = (
-        r'\b(?:born|died|married|buried|baptized|baptised)\s+(?:in|at)\s+'
-        r'([^.;\n]+?)(?:\s+(?:in|on|circa|c\.)\s+\d|[.;\n]|$)',
-        r'\b(?:birthplace|deathplace|marriage place|burial place|baptism place|place)\s*:\s*'
-        r'([^.;\n]+?)(?:\s+(?:in|on|circa|c\.)\s+\d|[.;\n]|$)',
-    )
-    for pattern in patterns:
-        match = re.search(pattern, text, re.I)
-        if match:
-            return match.group(1).strip()
-    return ''
+    wording ("born in ...", "birthplace: ..."), or '' when it names none:
+    "born in 1840", "died in infancy", "died at age 34"."""
+    # The dates come out first: they belong to `date_edtf`, and "in" leads into
+    # a year as often as into a town ("born in 1840 in Easton").
+    match = _PLACE_IN_WORDING_RE.search(_DATE_IN_WORDING_RE.sub('', text or ''))
+    place = match.group(1).strip(' ,') if match else ''
+    # A place's name starts with a capital letter, or in a script that has none.
+    return '' if place[:1].islower() or place[:1].isdigit() else place
 
 
 def _with_place_from_wording(claim: dict) -> dict:
@@ -544,7 +553,8 @@ def run_xref(archive_root: Path) -> Result:
 
     Each claim dict embedded in a pair (or in `unscoped`) carries: id,
     source_id, source_title, type, date_edtf, place_text, value, and
-    `place_shown`: the place as the claim wrote it, else its registered name.
+    `place_shown`: the place as the claim wrote it, else the registered place's
+    whole path, so two towns of one name look like two.
 
     `unscoped` is the secondary "here's what I couldn't do" list (matching
     `run_index`'s `unreadable_records`/warnings shape) - claims left out of
@@ -586,7 +596,8 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
         for row in conn.execute(
             '''
             SELECT c.id, c.source_id, c.type, c.subtype, c.date_edtf, c.place_id, c.place_text,
-                   COALESCE(NULLIF(c.place_text, ''), p.name) AS place_shown, c.value, c.negated
+                   COALESCE(NULLIF(c.place_text, ''), NULLIF(p.hierarchy, ''), p.name) AS place_shown,
+                   c.value, c.negated
             FROM claims c LEFT JOIN places p ON p.id = c.place_id
             WHERE (c.status = 'accepted' OR (c.status = 'suggested' AND COALESCE(c.reviewed, '') != ''))
             '''
@@ -1034,8 +1045,9 @@ Find which of your facts back each other up and which ones conflict.
 
   fha xref
 
-Read-only: it lists corroboration and contradiction candidates for you to act
-on with `fha confirm xref`. It never writes to the archive."""
+Read-only: it lists pairs that agree, pairs that conflict, and pairs whose dates
+agree but whose places you should check. Record what you decide with
+`fha confirm xref`. It never writes to the archive."""
 
 
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:

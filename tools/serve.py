@@ -1558,7 +1558,8 @@ def gather_review(state: ServeState) -> dict:
                     noun, question = {
                         'contradicts': ('contradiction', 'Do these two claims contradict each other?'),
                         xref_mod.MAY_DISAGREE: ('possible contradiction',
-                                                'The dates agree. Do these two claims name the same place?'),
+                                                'The dates agree. Can both places be right, such as '
+                                                'a town and the county it is in?'),
                     }.get(kind, ('corroboration', 'Do these two claims corroborate each other?'))
                     ca_title = ca.get('source_title') or (fmt_id_display(ca_src) if ca_src else 'no source')
                     cb_src = cb.get('source_id')

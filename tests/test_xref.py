@@ -185,6 +185,24 @@ class XrefTests(unittest.TestCase):
             with self.subTest(first=first, second=second):
                 self.assertEqual(self._two_vitals('birth', first, second), 'may disagree')
 
+    def test_a_date_or_an_age_in_the_wording_is_not_a_place(self) -> None:
+        self._seed_fairview()
+        there = {'value': 'born', 'place_id': 'l-1111111111'}
+        for wording in ('was born in 1840', 'was born in May 1840', 'born in the spring of 1840',
+                        'born in Spring 1840', 'died in infancy', 'died at age 34', 'died in May'):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals('birth', {'value': wording}, there), 'corroborates')
+        for wording, verdict in (
+                ('born in Fairview, Kansas, 3 May 1840', 'corroborates'),
+                ('born in Fairview in May 1840', 'corroborates'),
+                ('born in Easton, New York, about 1840', 'may disagree'),
+                ('born 3 May 1840 in Easton, New York', 'may disagree'),
+                ('born in Springfield, Ohio', 'may disagree'), ('born in March, Ohio', 'may disagree')):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals('birth', {'value': wording}, there), verdict)
+        self.assertEqual(self._two_vitals('birth', {'value': 'born in St. Louis, Missouri'},
+                                          {'value': 'born', 'place_text': 'Saint Louis, Missouri'}), 'corroborates')
+
     def test_the_recorded_place_is_read_before_the_wording(self) -> None:
         self.assertEqual(self._two_vitals(
             'birth', {'value': 'born in New York, the family always said', 'place_text': 'Fairview, Ohio'},
@@ -204,8 +222,9 @@ class XrefTests(unittest.TestCase):
         self.assertIn('  may disagree (the dates agree, so check the places):', out.getvalue())
         self.assertNotIn('contradicts', out.getvalue())
 
-    def test_a_registered_place_is_printed_by_its_name(self) -> None:
-        # He is asked to check the places, so each one has to be on the line.
+    def test_a_registered_place_is_printed_with_its_whole_path(self) -> None:
+        # He is asked to check the places, so each one has to be on the line,
+        # and two towns of one name have to look like two.
         self._seed_fairview()
         self._two_vitals('birth', {'value': 'born', 'place_id': 'l-1111111111'},
                          {'value': 'born', 'place_text': 'Mercy Hospital'})
@@ -213,7 +232,7 @@ class XrefTests(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             xref._standalone_main(['--root', str(self.archive_root)])
-        self.assertIn('1840  @ Fairview - born', out.getvalue())
+        self.assertIn('1840  @ Fairview, Breton County, Kansas, USA - born', out.getvalue())
         self.assertIn('1840  @ Mercy Hospital - born', out.getvalue())
 
     def test_overlapping_vital_wording_without_place_still_corroborates(self) -> None:

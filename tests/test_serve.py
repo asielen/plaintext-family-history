@@ -2294,7 +2294,8 @@ class ReviewPairTests(_ServeCase):
             [(i['kind'], i['headline']) for i in items if i['actions'] == 'xref'],
             [('corroboration', 'Do these two claims corroborate each other?'),
              ('contradiction', 'Do these two claims contradict each other?'),
-             ('possible contradiction', 'The dates agree. Do these two claims name the same place?')])
+             ('possible contradiction',
+              'The dates agree. Can both places be right, such as a town and the county it is in?')])
         pair = next(i for i in items if i['actions'] == 'xref')
         self.assertTrue(pair['pair_a'].startswith('born @ Fairview ('), pair['pair_a'])
         self.assertTrue(pair['pair_b'].startswith('born ('), pair['pair_b'])
