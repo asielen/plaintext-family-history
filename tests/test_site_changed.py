@@ -1119,6 +1119,25 @@ class TestChangedBuildRecordings(_InterviewCase):
         self.assert_nowhere('<audio')
         self.assertFalse((self.out / 'media' / 's-zz33333333').exists())
 
+    def test_a_speaker_marked_living(self) -> None:
+        """Susan Cole is on no record but two interviews, and only as their
+        speaker: by her name, and by the ID of a record merged into hers."""
+        self.write('people/stubs/MERGED-INTO-p-s5a8g87at3__cole__susie_p-zz55555555.md',
+                   '---\nid: p-zz55555555\nname: Susie Cole\nliving: false\ntier: stub\n'
+                   'status: merged\nmerged_into: p-s5a8g87at3\n---\n')
+        self.write(INTERVIEW, _interview(['Susan Cole'], quote=False, recording_ok=True))
+        for rel, words in ((INTERVIEW, _interview(['p-zz55555555'], quote=False, recording_ok=True)),
+                           (INTERVIEW_AUDIO, 'not really audio')):
+            self.write(rel.replace('zz333333', 'zz444444'), words.replace('zz333333', 'zz444444'))
+        self.changed_build()
+        heard = lambda: sorted(p.name for p in (self.out / 'media').glob('s-zz*'))
+        self.assertEqual(heard(), ['s-zz33333333', 's-zz44444433'])
+        self.edit('people/connections/cole__susan_p-s5a8g87at3.md', 'living: false', 'living: true')
+        self.changed_build()
+        self.assert_nowhere('<audio')
+        self.assertEqual(heard(), [])
+        self.assert_matches_full()
+
     def test_ffmpeg_installed_after_the_last_build(self) -> None:
         """A build without ffmpeg leaves the recordings off and says to
         install it and run `fha site` again. That run is a quick build: it

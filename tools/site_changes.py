@@ -69,8 +69,8 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     number or `notes/research-log.md` changed;
   - source pages: the changed sources and the other copies of their
     records (`copy_of:`, as the index now has it and as the last build
-    had it), every source whose claims or
-    `people:` name one of the people reached, and the records their pages
+    had it), every source whose claims, `people:` or interview `speakers:`
+    name one of the people reached, and the records their pages
     name (the ones before and after in date order, at the same place and
     time, of the same event: `source_page_neighbours`);
   - place pages: the places of those claims, before and after, a changed
@@ -1204,6 +1204,8 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
         for (sid,) in conn.execute(
                 f'SELECT DISTINCT source_id FROM source_people WHERE person_id IN ({marks})', args):
             sources.add(normalize_id(str(sid)))
+        # Someone heard on a recording may be on none of its record's claims.
+        sources.update(sid for pid in people for sid in builder.speaker_sources.get(pid, ()))
         for (lid,) in conn.execute(
                 'SELECT DISTINCT c.place_id FROM claims c JOIN claim_persons cp '
                 f'ON cp.claim_id = c.id WHERE cp.person_id IN ({marks}) '
