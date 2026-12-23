@@ -524,7 +524,7 @@ class TheNote(CutShortBase):
         self.cut_at(5, False, 'inbox/*', only='_relocate_from_inbox')       # two in the preview, and birch, and the front
         [note] = self.notes()
         before = self.bytes_of_all()
-        why = (f'the filing of inbox/ash.pdf was cut short, and its files are no longer together. Filed now, this would '
+        why = (f'the filing of inbox/ash.pdf was cut short, and this is only some of its files. Filed now, this would '
                f'be a source without the others. Put them back as said above first, or, if you have dealt with it '
                f'another way, delete .cache/{note.name}.')
         for name in ('inbox/ash-back.pdf', 'documents/ash.pdf'):
@@ -538,6 +538,42 @@ class TheNote(CutShortBase):
         self.assertIn('Filed 1 of 1.', out)
         note.unlink()
         self.assertEqual(self.run_cli('inbox/ash-back.pdf')[0], EXIT_CLEAN)
+
+    def test_a_scan_with_nearly_the_same_name_does_not_wait(self):
+        """The names Windows and scanners give. Each is a thing of its own."""
+        for cut, other in (('Image (2)', 'Image'), ('Image', 'Image (2)'), ('scan10', 'scan1'), ('scan1', 'scan10')):
+            for what in ('photo', 'letter'):
+                with self.subTest(cut=cut, what=what):
+                    self.setUp()
+                    names = [f'inbox/{name}.jpg' for name in (cut, f'{cut}-back', other, f'{other}-back')]
+                    for shade, name in enumerate(names):
+                        self.file(name, _png(shade))
+                    self.file(f'inbox/{cut}.notes.md', b'---\ntitle: The farm\n---\nMine.\n')
+                    # The four of the preview, and then the front, which takes the notes with it.
+                    self.cut_at(6, False, *names, '--type', what, '--variants', 'one', only='_relocate_from_inbox')
+                    self.assertEqual([(self.archive / name).exists() for name in names], [False, True, True, True])
+                    for name, rc in zip(names[1:], (EXIT_ERRORS, EXIT_CLEAN, EXIT_CLEAN), strict=True):
+                        got, _out, err = self.run_cli(name, '--type', what, '--dry-run')
+                        self.assertEqual((name, got, 'this is only some of its files' in err),
+                                         (name, rc, rc != EXIT_CLEAN))
+
+    def test_what_lies_together_does_not_wait(self):
+        """Any photo of a set stands for the set, and the front of a letter for the letter."""
+        for name in ('farm', 'farm-back'):
+            self.file(f'inbox/{name}.png', _png(len(name)))
+        self.file('inbox/farm.notes.md', b'---\ntitle: The farm\n---\nMine.\n')
+        self.cut_at(1, False, 'inbox/farm.png', 'inbox/farm-back.png', '--variants', 'one', only='_write_new_record')
+        for name in ('farm', 'farm-back'):
+            rc, out, err = self.run_cli(f'photos/_from-archive/{name}.png', '--variants', 'one', '--dry-run')
+            self.assertEqual((name, rc), (name, EXIT_CLEAN), err)
+            self.assertIn('/the-farm_s-', out)
+        self.setUp()
+        for name in ('will', 'will-back'):
+            self.file(f'inbox/{name}.pdf', b'%PDF-1 ' + name.encode())
+        self.cut_at(2, False, 'inbox/will.pdf', 'inbox/will-back.pdf', only='_derive_slug')     # after the preview's
+        for name, rc in (('will', EXIT_CLEAN), ('will-back', EXIT_ERRORS)):
+            got, _out, err = self.run_cli(f'documents/{name}.pdf', '--dry-run')
+            self.assertEqual((name, got), (name, rc), err)
 
     def test_a_page_that_is_left_when_he_filed_the_other(self):
         self.file('inbox/will.pdf', b'%PDF-1 the front')

@@ -7652,7 +7652,8 @@ class _BatchItem:
                 if self.kind == 'document':
                     paths.add(_find_back_sibling(self.path))
                 elif self.kind == 'set':
-                    paths |= set(_photo_variation_siblings(self.path))
+                    near = _photo_variation_siblings(self.path)
+                    paths |= {*near, *map(_find_sidecar, near)}
         return {path: size_and_time(path) for path in paths if path is not None}
 
     def changed(self) -> str | None:
@@ -8296,21 +8297,26 @@ def _say_what_was_cut_short(args: argparse.Namespace) -> None:
 
 
 def _filed_apart(args: argparse.Namespace, archive_root: Path, fha_config: dict, path: Path) -> str | None:
-    """Why this file or folder is not filed now: it holds some files of an item
-    whose filing was cut short, and would be a source without the others. None
-    when it holds all of them, or none."""
+    """Why this file or folder is not filed now: it is some of the files of an
+    item whose filing was cut short, and would be a source without the others.
+    None when it is all of them, or none. With a file counts what is filed with
+    it: its notes, its back, its variations."""
     cuts, said = getattr(args, 'cut_short', None), 'said above'
     if cuts is None:                                # the workbench, which has not said it
         cuts, said = filings_cut_short(archive_root, fha_config), '`fha doctor` says'
     if not cuts:
         return None
-    whole = path.is_dir()                           # of a file, what lies beside it under its name goes with it
-    mine = {os.path.normcase(os.path.realpath(p)) for p in (path if whole else path.parent).iterdir()
-            if whole or p.name.startswith(path.stem)}
+    if path.is_dir():
+        goes = list(path.iterdir())
+    else:
+        source_type = str(getattr(args, 'source_type', None) or '').strip().lower() or None
+        named = argparse.Namespace(file=[str(path)], variants='one')
+        goes = [p for item in _batch_items(named, archive_root, fha_config, source_type)[0] for p in item.seen]
+    mine = {os.path.normcase(os.path.realpath(p)) for p in goes}
     for cut in cuts:
         held = [any(os.path.normcase(os.path.realpath(p)) in mine for p in places) for places in cut['apart']]
         if any(held) and not all(held):
-            return (f'the filing of {cut["item"]} was cut short, and its files are no longer together. Filed now, this '
+            return (f'the filing of {cut["item"]} was cut short, and this is only some of its files. Filed now, this '
                     f'would be a source without the others. Put them back as {said} first, or, if you have dealt with '
                     f'it another way, delete {cut["note"]}.')
     return None
