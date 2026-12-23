@@ -455,6 +455,15 @@ class TypeTests(_Base):
         self.assertEqual(self.tree(), before)
         self.assertFalse((self.root / 'documents/census').exists())
 
+    def test_a_scan_that_may_be_half_written_stays_beside_its_whole_copy(self) -> None:
+        # The other file may be the only whole picture, and a move would part the two.
+        self.scan.with_name(self.scan.name + '_exiftool_tmp').write_bytes(b'the whole new scan')
+        before = self.tree()
+        code, said = self.set('--type', 'census')
+        self.assertEqual(code, EXIT_FAILURE, said)
+        self.assertIn('may be the only whole copy', said)
+        self.assertEqual(self.tree(), before)
+
     def test_a_scan_on_an_unplugged_drive_is_named(self) -> None:
         self.scan.unlink()
         code, said = self.set('--type', 'census')

@@ -3833,6 +3833,8 @@ def _plan_retype_moves(
                 f'{src.name} would move to {new_alias} with the new type, but a file of that '
                 'name is already there. Move or rename that file first, then run this again. '
                 'Nothing was changed.')
+        if why := half_written(src):        # the file beside it may be the only whole one
+            raise _SetRefused(f'{why} Nothing was changed.')
         moves.append({'src': src, 'dest': dest, 'old': alias, 'new': new_alias})
     return moves, new_path, missing
 
