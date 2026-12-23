@@ -4259,8 +4259,8 @@ def _odd_source_values(after: dict, before: dict, changed: set[str],
     kind = _one_line(after.get('source_type')).lower()
     if missing:
         odd.append('Not found, so not moved: ' + ', '.join(missing) + '. If they are on a drive '
-                   'that is not plugged in, plug it in and run `fha reorganize`, which puts them '
-                   'in the folder for the new type.')
+                   'that is not plugged in, plug it in and run `fha reorganize --apply`, which '
+                   'puts them in the folder for the new type.')
     if 'source_date' in changed and after.get('source_date'):
         earliest = edtf_bounds(_one_line(after['source_date']))[0]
         if earliest > datetime.date.today().isoformat():

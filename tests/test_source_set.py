@@ -32,6 +32,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
+import reorganize  # noqa: E402
 import source  # noqa: E402
 from _lib import EXIT_CLEAN, EXIT_FAILURE, parse_frontmatter_strict  # noqa: E402
 
@@ -458,7 +459,12 @@ class TypeTests(_Base):
         code, said = self.set('--type', 'census')
         self.assertEqual(code, EXIT_CLEAN, said)
         self.assertIn('Not found, so not moved', said)
-        self.assertIn('fha reorganize', said)
+        # The drive is back: the command it names moves the scan, not only previews it.
+        self.write(f'documents/other/census_{SID}.jpg', 'scan')
+        words = re.search(r'`fha (reorganize[^`]*)`', said)[1].split()
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            reorganize._standalone_main(['--root', str(self.root), *words[1:], '--yes'])
+        self.assertTrue((self.root / f'documents/census/census_{SID}.jpg').is_file(), said)
 
     def test_people_whose_page_lists_it_under_the_old_type_are_named(self) -> None:
         line = f'- 1880 census, Fairview [[{SID}]] - sources/other/census_{SID}.md'
