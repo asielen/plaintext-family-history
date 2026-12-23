@@ -16,9 +16,8 @@ Covers:
     sister: then he is asked, with the likely command;
   * `--role` on an existing claim: added, replaced, comments kept, CRLF kept,
     nobody's part dropped unseen;
-  * when somebody would be left with no part, the correction is printed first and
-    the command that keeps them on the record second, and no printed command
-    marries three people or gives one birth two children;
+  * when somebody would be left with no part, the correction is printed, and no
+    printed command marries three people or gives one birth two children;
   * every command a refusal prints runs, and does to the parts exactly what the
     line above it says, over every small claim and every small `--role`;
   * the summary names people, so two swapped parts are seen;
@@ -587,8 +586,8 @@ class EditingTests(_Archive):
 
 class WhoIsLeftOutTests(_Archive):
     """`--role` replaces the whole map, so typing part of it is refused. What
-    is printed then is the correction he most likely meant, whole, and after it
-    the command that keeps the person he left out on the record."""
+    is printed then is the correction he most likely meant, whole, or one for
+    each person who could be the wrong one."""
 
     # What the claim says now, by the event: (who is listed, its parts).
     WEDDING = ('marriage', (MARGARET, THOMAS), {'spouse': [MARGARET, THOMAS]})
@@ -630,14 +629,9 @@ class WhoIsLeftOutTests(_Archive):
     def test_the_husband_was_really_john(self) -> None:
         self._written(*self.WEDDING, status='accepted')
         said, printed = self._refused(f'spouse:{MARGARET},{JOHN}')
-        self.assertEqual(printed, [
-            ([MARGARET, JOHN], {'spouse': [MARGARET, JOHN]}),
-            (None, {'spouse': [MARGARET, JOHN], 'witness': [THOMAS]})])
-        self.assertLess(
-            said.index('Puts John Hartley in as spouse in place of Thomas Hartley, who comes off the '
-                       'record:\n'),
-            said.index('Puts John Hartley in as spouse, and Thomas Hartley in as witness instead of '
-                       'spouse (witness is only an example, say which part it was):\n'))
+        self.assertEqual(printed, [([MARGARET, JOHN], {'spouse': [MARGARET, JOHN]})])
+        self.assertIn('Puts John Hartley in as spouse in place of Thomas Hartley, who comes off the '
+                      'record:\n', said)
         self.assertEqual(self.run_cli(*self._printed(said)[0])[0], EXIT_CLEAN)
         self.assertEqual(self.roles(), {'spouse': [MARGARET, JOHN]})
         ties = self.ties(self.root)
@@ -646,10 +640,23 @@ class WhoIsLeftOutTests(_Archive):
 
     def test_the_child_was_really_john(self) -> None:
         self._written(*self.BIRTH)
-        said, printed = self._refused(f'child:{JOHN}')
+        _said, printed = self._refused(f'child:{JOHN}')
         self.assertEqual(printed, [
-            ([MARGARET, THOMAS, JOHN], {'child': [JOHN], 'parent': [MARGARET, THOMAS]}),
-            (None, {'child': [JOHN], 'parent': [MARGARET, THOMAS], 'witness': [ADA]})])
+            ([MARGARET, THOMAS, JOHN], {'child': [JOHN], 'parent': [MARGARET, THOMAS]})])
+
+    def test_a_word_for_one_sex_corrects_that_parent_first(self) -> None:
+        for pair in ([MARGARET, THOMAS], [THOMAS, MARGARET]):
+            for word, first, second in (('father', THOMAS, MARGARET), ('mother', MARGARET, THOMAS)):
+                with self.subTest(word=word, pair=pair):
+                    self._written('birth', (ADA, *pair), {'child': [ADA], 'parent': pair})
+                    for pid, sex in ((MARGARET, 'F'), (THOMAS, 'M')):
+                        path = next(self.root.glob(f'people/stubs/*_{pid}.md'))
+                        path.write_text(path.read_text(encoding='utf-8').replace(
+                            'tier:', f'sex: {sex}\ntier:'), encoding='utf-8')
+                    _said, printed = self._refused(f'{word}:{JOHN}')
+                    self.assertEqual(printed, [
+                        ([ADA, stays, JOHN], {'child': [ADA], 'parent': [stays], word: [JOHN]})
+                        for stays in (second, first)])
 
     def test_what_is_printed_for_each_kind_of_slip(self) -> None:
         for name, claimed, typed, expected in (
@@ -657,27 +664,21 @@ class WhoIsLeftOutTests(_Archive):
                 ([MARGARET, JOHN], {'spouse': [MARGARET, JOHN]}),
                 ([THOMAS, JOHN], {'spouse': [THOMAS, JOHN]})]),
             ('one of the couple', self.WEDDING, [f'spouse:{MARGARET}'], [
-                ([MARGARET], {'spouse': [MARGARET]}),
-                (None, {'spouse': [MARGARET], 'witness': [THOMAS]})]),
+                ([MARGARET], {'spouse': [MARGARET]})]),
             ('a divorce reads like a marriage', ('divorce', *self.WEDDING[1:]),
              [f'spouse:{THOMAS},{JOHN}'], [
-                ([THOMAS, JOHN], {'spouse': [THOMAS, JOHN]}),
-                (None, {'spouse': [THOMAS, JOHN], 'witness': [MARGARET]})]),
+                ([THOMAS, JOHN], {'spouse': [THOMAS, JOHN]})]),
             ('mother and child the wrong way round', self.BIRTH, [f'child:{MARGARET}'], [
-                ([MARGARET, THOMAS], {'child': [MARGARET], 'parent': [THOMAS]}),
-                (None, {'child': [MARGARET], 'parent': [THOMAS, ADA]})]),
+                ([MARGARET, THOMAS], {'child': [MARGARET], 'parent': [THOMAS]})]),
             ('the father was John', self.BIRTH, [f'parent:{MARGARET},{JOHN}'], [
-                ([ADA, MARGARET, JOHN], {'child': [ADA], 'parent': [MARGARET, JOHN]}),
-                (None, {'child': [ADA], 'parent': [MARGARET, JOHN], 'witness': [THOMAS]})]),
+                ([ADA, MARGARET, JOHN], {'child': [ADA], 'parent': [MARGARET, JOHN]})]),
             ('the father was John, by that word',
              ('birth', (ADA, MARGARET, THOMAS), {'child': [ADA], 'mother': [MARGARET], 'father': [THOMAS]}),
              [f'father:{JOHN}'], [
-                ([ADA, MARGARET, JOHN], {'child': [ADA], 'mother': [MARGARET], 'father': [JOHN]}),
-                (None, {'child': [ADA], 'mother': [MARGARET], 'father': [JOHN], 'witness': [THOMAS]})]),
+                ([ADA, MARGARET, JOHN], {'child': [ADA], 'mother': [MARGARET], 'father': [JOHN]})]),
             ('there is one father, with room for a mother',
              ('birth', (ADA, THOMAS), {'child': [ADA], 'father': [THOMAS]}), [f'father:{JOHN}'], [
-                ([ADA, JOHN], {'child': [ADA], 'father': [JOHN]}),
-                (None, {'child': [ADA], 'father': [JOHN], 'witness': [THOMAS]})]),
+                ([ADA, JOHN], {'child': [ADA], 'father': [JOHN]})]),
             ('one parent was John', self.BIRTH, [f'parent:{JOHN}'], [
                 ([ADA, MARGARET, JOHN], {'child': [ADA], 'parent': [MARGARET, JOHN]}),
                 ([ADA, THOMAS, JOHN], {'child': [ADA], 'parent': [THOMAS, JOHN]})]),
@@ -704,14 +705,10 @@ class WhoIsLeftOutTests(_Archive):
              [f'witness:{MARGARET}'], [([MARGARET], {'witness': [MARGARET]})]),
             ('the mother also gave the information', self.BIRTH, [f'informant:{MARGARET}'], [
                 (None, {'child': [ADA], 'parent': [MARGARET, THOMAS], 'informant': [MARGARET]})]),
-            ('the parents are not on it', self.BIRTH, [f'child:{ADA}'], [
-                ([ADA], {'child': [ADA]}),
-                (None, {'child': [ADA], 'witness': [MARGARET, THOMAS]})]),
+            ('the parents are not on it', self.BIRTH, [f'child:{ADA}'], [([ADA], {'child': [ADA]})]),
             ('the widow was taken for the one who died',
              ('death', (THOMAS, MARGARET), {'deceased': [MARGARET], 'informant': [THOMAS]}),
-             [f'deceased:{THOMAS}'], [
-                ([THOMAS], {'deceased': [THOMAS]}),
-                (None, {'deceased': [THOMAS], 'informant': [MARGARET]})]),
+             [f'deceased:{THOMAS}'], [([THOMAS], {'deceased': [THOMAS]})]),
             # One side of a tie records nothing, so only the swap is printed.
             ('parent and child the wrong way round',
              ('relationship', (ADA, THOMAS), {'child': [ADA], 'parent': [THOMAS]}),
@@ -807,7 +804,8 @@ class WhoIsLeftOutTests(_Archive):
             '  roles:', '    - "[[The Reverend Bell]]"\n  roles:')
         self.holding(text)
         said, printed = self._refused(f'spouse:{MARGARET}')
-        self.assertEqual(printed, [(None, {'spouse': [MARGARET], 'witness': [THOMAS]})])
+        self.assertFalse(printed)
+        self.assertIn('Give every part there is in one command', said)
 
     def test_the_line_above_a_command_names_whoever_loses_a_part(self) -> None:
         # Thomas is the father and gave the information; or Ada is a daughter and a wife.
@@ -965,7 +963,6 @@ class EveryPrintedCommandTests(_Archive):
         """The parts everyone would have if the line above a command is true."""
         for pid, name in self.names.items():
             line = line.replace(name, f'@{pid[2]}')
-        line = re.sub(r' \(\w+(?: \w+)? is only an example, say which part it was\)', '', line)
         people = {f'@{pid[2]}': pid for pid in self.names}
         now = {pid: set(parts) for pid, parts in was.items()}
 

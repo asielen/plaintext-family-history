@@ -234,9 +234,8 @@ CODE MAP
     _settle_roles             - fit --persons, --role and the claim's own map together
                                 (`_Settled`)
     _left_with_no_part        - --role would leave someone with no part: the correction
-                                first, then what keeps them (_room, _parts_clash,
-                                _too_many: what a record can hold; _in_words: what to
-                                do when no command can be printed)
+                                (_room, _parts_clash, _too_many: what a record can hold;
+                                _in_words: what to do when no command can be printed)
     _taken_off_the_list       - --persons would drop someone who still has a part
     _couple_roles             - two people on a marriage are both spouses
     _already_kin              - not when the archive has them as parent and child, or
@@ -340,6 +339,7 @@ from _lib import (
     shell_flag,
     index_after_write,    # the index catches up with each write in the same run (#658)
     event_role_gaps,     # an event claim naming several people says whose event it is (SPEC §8.3)
+    SEX_IMPLYING_ROLES,
     VITAL_SUBJECT_ROLES,
     vital_subjects,
     roles_by_person,
@@ -864,7 +864,7 @@ def _offering(run: Callable[..., Result], asked: dict, command: Command, claim: 
     another kind, has what anybody loses put before it. A command with `p-…` in
     it, for him to fill in, cannot be tried."""
     def offer(roles: RoleMap | None = None, *, people: list[str] | None = None,
-              confirm: bool = False, when: str = '', note: str = '') -> tuple[Way, ...]:
+              confirm: bool = False, when: str = '') -> tuple[Way, ...]:
         if asked['_trial']:
             return ()               # this run is a trial: whether it is refused is all it tells
         line = command(roles, people=people, confirm=confirm)
@@ -880,14 +880,14 @@ def _offering(run: Callable[..., Result], asked: dict, command: Command, claim: 
             return ()
         said, loses = _what_it_does(was, now, _naming(record_display_names(
             asked['archive_root'], [*_role_people(was), *_role_people(now)]), short=True))
-        line_above = f'{said}. {when}' if when and loses else when or said and f'{said}{note}:'
+        line_above = f'{said}. {when}' if when and loses else when or said and f'{said}:'
         return ((line_above, line),) if line_above else ()
     return offer
 
 
 def _left_with_no_part(
-    written: RoleMap, claim_type: str, typed: RoleMap, there: list[str], lost: list[str],
-    who: Who, offer: Offer, *, listing: bool, known: bool,
+    archive_root: Path, written: RoleMap, claim_type: str, typed: RoleMap, there: list[str],
+    lost: list[str], who: Who, offer: Offer, *, listing: bool, known: bool,
 ) -> _Ask:
     """The refusal when `--role` leaves `lost` with no part. `there` is
     everyone on the record; `listing` says the command has to list them;
@@ -897,9 +897,8 @@ def _left_with_no_part(
     He most likely meant a correction (the husband was really John), so that
     comes first: whoever has the part he typed gives it up, and every other
     part stays. When the part is full there is one line for each person who
-    could be the wrong one. When the record has room for everybody, the second
-    line keeps them all. When there is one answer only, the second keeps
-    whoever it takes off the record on it with another part, his to choose."""
+    could be the wrong one, the father first when he typed `father`. When the
+    record has room for everybody, the second line keeps them all."""
     new = {p: {role_meaning(w) for w, ids in typed.items() if p in ids} for p in _role_people(typed)}
 
     def retyped(word: str) -> bool:     # `parent` and `father` are one part, `mother` and `father` two
@@ -914,6 +913,9 @@ def _left_with_no_part(
                if any(_parts_clash(claim_type, role_meaning(w), part) for part in new.get(p, ()))]
     rivals = [old for old in olds if old not in vacated and retyped(old[0])]
     kept = [old for old in olds if old not in vacated and old not in rivals]
+    # Whoever is last here is the first to give up the part: with `father`, the man.
+    sexes = {*map(SEX_IMPLYING_ROLES.get, typed)}
+    rivals.sort(key=lambda old: str((_read_person(archive_root, old[1])[1] or {}).get('sex')) in sexes)
 
     def plan(stay: Iterable[tuple[str, str]]) -> RoleMap:
         roles = {word: [p for p in ids if (word, p) in stay or p in typed.get(word, ())]
@@ -927,10 +929,10 @@ def _left_with_no_part(
                    for part in map(role_meaning, roles)) and all(
             len(roles[w]) == len(ids) for w, ids in typed.items() if role_meaning(w) not in (w, 'child'))
 
-    def answer(roles: RoleMap, note: str = '') -> tuple[Way, ...]:
+    def answer(roles: RoleMap) -> tuple[Way, ...]:
         people = [p for p in there if p in _role_people(roles) or p not in _role_people(written)]
         listed = people if listing or len(people) < len(there) else None
-        return () if listed and not known else offer(roles, people=listed, note=note)
+        return () if listed and not known else offer(roles, people=listed)
 
     if not rivals and plan(kept) == written:
         kept, rivals = [], kept             # nothing new: they are all there is, or he meant to add
@@ -943,12 +945,8 @@ def _left_with_no_part(
             break
     ways = [way for roles in readings for way in answer(roles)]
     off = [p for _w, p in olds if p not in _role_people(readings[0])]
-    for word in (*(w for w, _p in vacated), 'witness') if off and len(ways) < 2 else ():
-        roles = {**readings[0], word: list(dict.fromkeys([*readings[0].get(word, ()), *off]))}
-        more = answer(roles, f' ({word.replace("_", " ")} is only an example, say which part it was)')
-        if more and fits(roles):
-            ways += more
-            break
+    if off and vacated and not ways and fits(swap := {**readings[0], vacated[0][0]: off}):
+        ways = [*answer(swap)]      # one side of a tie records nothing: the two are the wrong way round
     why = (f'--role replaces every part on the claim, and {_and(map(who, lost))} would be left with '
            'none.' + (' If they keep the parts they have now, leave --role out.'
                       if written in readings else ''))
@@ -1074,7 +1072,8 @@ def _settle_roles(
     lost = [p for p in _role_people(written) if p in there and p not in given]
     if lost:
         return _Settled(_left_with_no_part(
-            written, claim_type, roles, there, lost, naming([*there, *_role_people(written)]), offer,
+            archive_root, written, claim_type, roles, there, lost,
+            naming([*there, *_role_people(written)]), offer,
             listing=joins and has_links, known=not unknown))
     if joins and has_links:
         why = ('This claim names someone by a name with no p-id, so the people with a part '

@@ -1485,7 +1485,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "60ac16909a3b400ed7de2cc5594a487a4e1b0b784e833d5464cafd9a77fd9c34",
+      "sha256": "36e7d9a7152c69f0bbbb28dc7a8006606edf1e5a428132e5459c9ed5879546bf",
       "spec_version": "2.99",
       "src": "tools/claim.py"
     },
@@ -2844,7 +2844,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "bd04b8cc2205701ef567f1cdec31a3f66aa2b766c3d1fcc0c13106fe9a3e6085",
+      "sha256": "1f63a5892abbead07632d0e34cce7c37581743dc19f55f42f3b042e20f934a22",
       "spec_version": "2.99",
       "src": "TOOLING.md"
     },
