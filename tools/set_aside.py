@@ -210,6 +210,8 @@ from _lib import (  # noqa: E402
     heavy_run_lock_or_refusal,
     index_after_write,
     parse_frontmatter_strict,
+    parse_question_blocks,
+    question_state,
     pending_rebuild_add,
     pending_rebuild_logs,
     plan_rename_links,
@@ -1622,6 +1624,21 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path], photos: _P
     return links, list_edits, generated, views, naming, pictures
 
 
+def _answered_questions(arch: _Archive, rels: set[str], targets: set[str]) -> list[dict]:
+    """The questions marked answered whose answer may go: the `status:` line
+    links a record or a claim that goes, or links none and the question names
+    one. Whether the answer still stands is his to say (SPEC §17b), so they
+    are named and never reopened."""
+    def records(text: str) -> set[str]:
+        named = {arch.canon(rid) for rid in extract_bare_ids(text)}
+        return {rid for rid in named | {hit[0] for hit in arch.line_links(text)}
+                if id_type_of(rid) in ('S', 'C')}
+    return [{'path': rel, 'question': heading} for rel in sorted(rels)
+            for heading, q in parse_question_blocks(arch.text(arch.root / rel) or '').items()
+            if question_state(q['status']) == 'answered'
+            and targets & (records(q['status']) or records(re.split(r'\n#{1,2}\s', q['block'])[0]))]
+
+
 def _plan_files(arch: _Archive, going_sources: list[str],
                 folder: str) -> tuple[list, list, list]:
     """Each documents-root file of a source going and its new place; each one
@@ -2266,6 +2283,8 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         'claim_link_edits': claim_link_edits,
         'list_edits': list_edits,
         'links': links,
+        'questions_answered': _answered_questions(
+            arch, {*naming, *(e['path'] for e in links + list_edits)}, targets),
         'generated_lines': len(generated_in),
         'generated_in': sorted(set(generated_in)),
         'generated_views': generated_views,
@@ -5029,6 +5048,7 @@ def _alone_lines(data: dict, label) -> list[str]:
                 out.append(f'    {place}:')
                 out += [text + (f' ({n} times)' if n > 1 else '')
                         for text, n in places[place].items()]
+    out += _question_lines(data, it, it)
     line_key = 'line_after' if applied else 'line'
     for key, heading in (
             ('by_hand', f'Still naming {it}, for you to change by hand'),
@@ -5047,6 +5067,14 @@ def _alone_lines(data: dict, label) -> list[str]:
     if not (changes or views or data.get('by_hand') or data.get('as_written')):
         out.append(f'  Nothing that stays mentions {it}.')
     return out
+
+
+def _question_lines(data: dict, named: str, it: str) -> list[str]:
+    """The questions marked answered that a record that goes had a part in."""
+    found = data['questions_answered']
+    return [f'  Questions marked answered that name {named} ({len(found)}), left as they are. If the '
+            f'answer went with {it}, set `status:` back to `open`:',
+            *(f"    {q['path']}: {q['question']}" for q in found)] if found else []
 
 
 def _photo_lines(data: dict, label) -> list[str]:
@@ -5196,6 +5224,7 @@ def _people_lines(data: dict, label) -> list[str]:
                      f"file{'s' if files != 1 else ''}):")):
         if changes[kind]:
             out += [f'  {heading.format(n=len(changes[kind]))}', *changes[kind]]
+    out += _question_lines(data, 'a record that goes', 'it')
     if data['generated_lines']:
         out.append(f"  Generated lines naming them ({data['generated_lines']}): the next "
                    '`fha views refresh` rewrites them.')

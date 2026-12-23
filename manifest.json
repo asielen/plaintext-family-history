@@ -1891,7 +1891,7 @@
     {
       "path": ".fha/tools/set_aside.py",
       "category": "operating",
-      "sha256": "14c1de4ae5a8c6e11775ebeca256b2d6e24a419749a0f5185de88ede40b87372",
+      "sha256": "0d20f23bacc3e902ce45786913d9ffeeb088bf150039387a969ed01fd83f5a33",
       "spec_version": "2.95",
       "src": "tools/set_aside.py"
     },
@@ -2837,21 +2837,21 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "0cfd6a057753cfcf2c1b9999068f48840a356a8c1b8287f89c62684c2fb2f32f",
+      "sha256": "89fe12aa4cb4ba473f00cd8eb6be630cbf3229227500f69595688fadb1dc0f12",
       "spec_version": "2.95",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "2e0b3bd3f4a14d3646fe2b12babaac3dbc57f18f58f8be75f74222cb94f3786e",
+      "sha256": "27f062d895e6d101595e884716a149ead83835295ac37d8b1c5b22031f848df0",
       "spec_version": "2.95",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "45cdcced165ef390b7a9ce829fc2fc0e4b0ef2f71ce050cff97fd6cefc02e39d",
+      "sha256": "893dfa8462dbe39c6939399a2c9be007421635390408cb5487e3e32502d0d726",
       "spec_version": "2.95"
     },
     {

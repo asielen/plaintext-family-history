@@ -745,6 +745,57 @@ class PlanTests(_Base):
                       f'    {LOG} line 3: - 2026-11-02: found {CENSUS_SRC} at the county library\n',
                       out)
 
+    def questions(self, *asked: tuple[str, str, str]) -> str:
+        return ''.join(f'## Q: {title}\n- origin: human\n- status: {status}\n- refs: [{refs}]\n\n'
+                       for title, status, refs in asked)
+
+    def test_a_question_answered_from_it_is_named_and_stays_answered(self) -> None:
+        research = f'people/stubs/hartley__calvin_george_research_{CALVIN}.md'
+        self.a.write(QUESTIONS, '# Open Questions\n\n' + self.questions(
+            ('Where was Calvin in 1900?', f'answered [[{CENSUS_SRC}]]', CALVIN),
+            ('Who lived beside him?', f'Resolved [[{C_SHARED}]]', CALVIN),
+            ('When did he move?', 'answered', CENSUS_SRC),
+            ('Where was he in 1880?', f'answered [[{HARTLEY_SRC}]]', CENSUS_SRC),
+            ('Was Nora his niece?', 'open', CENSUS_SRC),
+            ('Did he go west?', 'closed (not pursuing)', CENSUS_SRC),
+            ('Who was his teacher?', 'answered', CALVIN)))
+        self.a.write(research, f'---\nid: {CALVIN}\n---\n\n## Open Questions\n\n' + self.questions(
+            ('Who took the count?', 'answered', CALVIN)).rstrip('\n') + '\n- context:\n'
+            f'  - 2026-11-02 (human): [[{CENSUS_SRC}]] gives the name.\n\n'
+            '## Q: Did he farm?\n- status: answered\n\n'
+            f'## Research Notes\nSee [[{CENSUS_SRC}]].\n')
+        self.a.reindex()
+        original = self.a.kept()
+        named = ('  Questions marked answered that name it (4), left as they are. If the answer went '
+                 'with it, set `status:` back to `open`:\n'
+                 f'    {QUESTIONS}: Where was Calvin in 1900?\n'
+                 f'    {QUESTIONS}: Who lived beside him?\n'
+                 f'    {QUESTIONS}: When did he move?\n'
+                 f'    {research}: Who took the count?\n')
+        self.assertIn(named, self.ok(self.a.alone()))
+        data = json.loads(self.ok(self.a.alone('--json')))['data']
+        self.assertEqual(data['questions_answered'][0],
+                         {'path': QUESTIONS, 'question': 'Where was Calvin in 1900?'})
+        self.assertIn(named, self.ok(self.a.alone('--apply')))
+        states = {h: _lib.question_state(q['status'])
+                  for h, q in _lib.parse_question_blocks(self.a.read(QUESTIONS)).items()}
+        self.assertEqual(states['Where was Calvin in 1900?'], 'answered')
+        self.assertEqual(states['Who lived beside him?'], 'answered')
+        self.a.name = self.a.folder().name
+        self.ok(self.a.undo('--apply'))
+        self.assertEqual(self.a.kept(), original)
+
+    def test_a_question_answered_from_a_record_that_goes_with_people_is_named(self) -> None:
+        self.a.write(QUESTIONS, '# Open Questions\n\n' + self.questions(
+            ('When did Edwin marry?', f'answered [[{MARRIAGE_SRC}]]', EDWIN),
+            ('Who was Edwin?', 'answered', EDWIN)))
+        self.a.reindex()
+        out = self.ok(self.a.cli('--group-of', EDWIN, '--reason', REASON))
+        self.assertIn('  Questions marked answered that name a record that goes (1), left as they are. '
+                      'If the answer went with it, set `status:` back to `open`:\n'
+                      f'    {QUESTIONS}: When did Edwin marry?\n', out)
+        self.assertNotIn('Who was Edwin?', out)
+
     def test_a_mention_it_cannot_change_is_shown_and_found_by_lint_later(self) -> None:
         self.a.write(HARTLEY, self.a.read(HARTLEY).replace(
             '  notes: x.\n', f'  notes: "The page [[{CENSUS_SRC}]] agrees."\n', 1))
