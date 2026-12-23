@@ -495,8 +495,8 @@ class HisEdit:
         undo went ahead, and `state` is how everything should be without his
         edit, but for an undo that is still `half_way`. Returns whether putting
         it back again can still give the same as before: not when he deleted a
-        file of the command's own, or when a file of his has moved along in a
-        folder."""
+        file of the command's own, when a file of his has moved along in a
+        folder, or when the date had to be set here."""
         now, path = photograph(self.root), self.path
         if self.kind == 'delete' and done:
             missing = [name for name in state.keys() - now.keys()
@@ -522,7 +522,7 @@ class HisEdit:
         path.write_bytes(self.old)
         os.utime(path, ns=(date, date))
         path.chmod(self.st.st_mode)
-        return True
+        return date == self.st.st_mtime_ns
 
 
 class Round:
