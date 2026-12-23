@@ -5886,7 +5886,7 @@ def run_source_extract(
         if not restored:
             problems.append(
                 f'the record {record_path.name} could not be restored, so it may be '
-                'left partially written - put it back with `fha undo`, or from your '
+                'left partially written: put it back with `fha undo`, or from your '
                 'last backup, before doing anything else')
 
         if not problems:
