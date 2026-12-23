@@ -7479,8 +7479,10 @@ def _rel(path: Path, archive_root: Path) -> str:
 
 _BATCH_READERS = 3      # files read side by side: more only slows a spinning disk
 
-# Files Windows and macOS leave in a folder by themselves; a pattern passes them by.
-_NOT_HIS_FILES = frozenset({'thumbs.db', 'ehthumbs.db', 'desktop.ini'})
+# What Windows leaves in a folder by itself, and what a photo program or a phone
+# keeps beside a photo about it; a pattern passes them by.
+_NOT_HIS_FILES = frozenset({'thumbs.db', 'ehthumbs.db'})
+_NOT_HIS_KINDS = frozenset({'.ini', '.xmp', '.aae'})
 
 
 class _BatchRun:
@@ -7638,7 +7640,7 @@ def _pattern_matches(raw: str, archive_root: Path, fha_config: dict) -> list[Pat
     for place in places:
         found = [Path(hit) for hit in glob.glob(str(place).replace('[', '[[]'))]
         found = [p for p in found if not p.name.startswith('.') and p.name.lower() not in _NOT_HIS_FILES
-                 and not is_template_file(p) and not _is_under(p, kept)
+                 and p.suffix.lower() not in _NOT_HIS_KINDS and not is_template_file(p) and not _is_under(p, kept)
                  and _photo_of_exiftool_tmp(p) not in found]
         if found:
             return sorted(found, key=lambda p: str(p).lower())
@@ -7714,6 +7716,8 @@ def _batch_items(
             stated = source_type or _sidecar_hinted_source_type(sidecar)
             rule = None if stated else _intake_default(path, fha_config, archive_root)
             kind = classify_asset(path, fha_config, archive_root, source_type=stated or (rule and rule[0]))
+            if kind == 'photo' and _is_known_non_image(path):
+                continue                    # a note among his photos: its own preview refuses it
             if kind == 'photo':
                 item.kind = 'set' if args.variants == 'one' else ''
                 stem = grouping_stem(parse_media_filename(path.stem))
@@ -7853,7 +7857,23 @@ def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, ar
     return f'{why}. To file it all the same, name it on its own: `fha process "{item.shown}"`'
 
 
-def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
+def _replaced(args: argparse.Namespace, item: _BatchItem) -> list[str]:
+    """What the item's own notes say that is given another way for all of them."""
+    meta = _read_sidecar(item.others[0], bundle=item.kind == 'folder')[0] if item.others else {}
+    holder = meta.get('physical_location')
+    if isinstance(holder, dict):
+        holder = holder.get('holder')
+    out = []
+    for flag, given, own in (('--date', args.source_date, meta.get('source_date')),
+                             ('--type', args.source_type, meta.get('source_type')),
+                             ('--physical-location', args.physical_location, holder)):
+        same = normalize_date if flag == '--date' else str
+        if given and own and same(str(given)) != same(str(own)):
+            out.append(f'its notes say {own}, and {flag} makes that {given}')
+    return out
+
+
+def _show_item(number: int, item: _BatchItem, args: argparse.Namespace, archive_root: Path) -> None:
     report = item.report
     print(f'\n{number:>3}. {item.name}' + (f' ({len(item.files)} files)' if item.kind == 'folder' else ''))
     if report.get('joins'):
@@ -7868,11 +7888,19 @@ def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
         print('       no file to move: its notes become the record')
     elif not item.moves_to:
         print('       stays where it is')
+    for said in _replaced(args, item):
+        print(f'       {said}')
+
+
+def _to_paste(text: str) -> str:
+    """One line, with every command in it as it has to be typed: a reason is
+    worded for one file by itself, and PowerShell refuses a bare `fha`."""
+    return ' '.join(text.split()).replace('`fha ', f'`{fha_launcher()} ')
 
 
 def _list_with_reasons(rows: list[tuple[str, str]]) -> None:
     for name, why in rows:
-        print(f'  {name}\n       {" ".join(why.split())}')
+        print(f'  {name}\n       {_to_paste(why)}')
 
 
 @contextlib.contextmanager
@@ -8068,20 +8096,21 @@ def _preview_and_ask(
         print(f'\n{len(ready)} {"item" if len(ready) == 1 else "items"} to file'
               + (f' ({count} files):' if count != len(ready) else ':'))
         for number, item in enumerate(ready, 1):
-            _show_item(number, item, archive_root)
+            _show_item(number, item, args, archive_root)
         if _RUN.people:
             print('\nPeople named in every one: ' + ', '.join(
                 f'{_RUN.names.get(normalize_id(p), "")} ({p})'.strip() for p in _RUN.people))
         if any(_is_under(i.path, resolve_path('inbox', fha_config, archive_root)) and i.kind != 'folder'
                and i.files for i in ready):
-            print('\nThe files as they came are kept in inbox/processed/.')
+            print('\nThe files as they came are kept in inbox/processed/.' + (
+                ' Those of a folder are moved instead.' if any(i.kind == 'folder' for i in ready) else ''))
     if skipped:
         print(f'\nLeft where {"it is" if len(skipped) == 1 else "they are"} ({len(skipped)}):')
         _list_with_reasons(skipped)
     if notes:
         print('\nWorth knowing first:')
         for note in notes:
-            print(f'  {note}')
+            print(f'  {_to_paste(note)}')
     _flush_backup_messages(_RUN.backup, wait=False)
 
     stop = None
@@ -8230,7 +8259,7 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
             worst = max(worst, rc)
             unsafe = _left_half_done(item)
             failed.append((item.name, item.why))
-            print(f'{number:>3} of {len(ready)}  {item.name} was not filed: {item.why}')
+            print(f'{number:>3} of {len(ready)}  {item.name} was not filed: {_to_paste(item.why)}')
         _flush_backup_messages(_RUN.backup, wait=False)
         if filed:
             print_index_after_write(archive_root, 'fha process')

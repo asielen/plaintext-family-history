@@ -30,6 +30,9 @@ from tests.test_loose_files import _png
 from tests.test_process_more_and_people import THOMAS, Base
 
 
+FHA = _lib.fha_launcher()       # a bare `fha` is refused by PowerShell
+
+
 class BatchBase(Base):
     def setUp(self):
         super().setUp()
@@ -133,6 +136,59 @@ class OnePreviewOneYes(BatchBase):
         for record in self.records():
             sid = record.stem.rsplit('_', 1)[1]
             self.assertIn(f'_{sid}.txt', out.split('Filed 3')[0].split('1 of 3')[0])
+
+    def test_it_says_when_what_is_given_for_all_replaces_what_the_notes_say(self):
+        self.file('inbox/deed.pdf', b'%PDF-1 a deed')
+        self.file('inbox/deed.notes.md', b'---\nsource_date: 1888-04-02\nsource_type: land-record\n'
+                                         b'physical_location:\n  holder: Aunt Ada\n---\nMine.\n')
+        self.file('inbox/will.pdf', b'%PDF-1 a will')
+        self.file('inbox/will.notes.md', b'---\nsource_date: about 1910\nsource_type: letter\n---\nMine.\n')
+        given = ['--date', '1910~', '--type', 'letter', '--physical-location', 'Aunt Ruth']
+        _rc, out, _err = self.run_cli('inbox/*', *given, '--dry-run')
+        deed, will = out.split('2. inbox/will.pdf')
+        for said in ('its notes say 1888-04-02, and --date makes that 1910~',
+                     'its notes say land-record, and --type makes that letter',
+                     'its notes say Aunt Ada, and --physical-location makes that Aunt Ruth'):
+            self.assertIn(said, deed)
+        self.assertNotIn('its notes say', will)
+
+    def test_a_folder_is_moved_and_no_copy_of_it_is_promised(self):
+        self.file('inbox/ash.txt', b'ash')
+        self.file('inbox/deed/notes.md', b'---\ntitle: Farm deed\n---\nMine.\n')
+        self.file('inbox/deed/one.txt', b'one')
+        self.answer = 'n'
+        kept, moved = 'The files as they came are kept in inbox/processed/.', 'Those of a folder are moved instead.'
+        for names, said in ((['inbox/ash.txt', 'inbox/deed'], (True, True)), (['inbox/*.txt'], (True, False))):
+            _rc, out, _err = self.run_cli(*names)
+            self.assertEqual((kept in out, moved in out), said)
+
+    def test_what_his_photo_program_keeps_beside_a_photo_is_no_scan(self):
+        self.file('photos/Trip/farm.png', _png(1))
+        beside = {self.file(f'photos/Trip/{name}', name.encode()): name.encode()
+                  for name in ('farm.xmp', 'FARM.AAE', 'Picasa.ini', 'farm.txt')}
+        _rc, out, _err = self.run_cli('photos/Trip/*', '--dry-run')
+        self.assertIn('1 item to file:', out)
+        self.assertNotIn('--variants', out)
+        for name in ('farm.xmp', 'FARM.AAE', 'Picasa.ini'):
+            self.assertNotIn(name, out)
+        self.assertIn('farm.txt is in your photo library, but it is not a photo', out)
+        rc, _out, err = self.run_cli('photos/Trip/farm.png', 'photos/Trip/farm.xmp', '--variants', 'one')
+        self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1), err)
+        self.assertEqual([entry['file'] for entry in self.record()['meta']['files']], ['photos/Trip/farm.png'])
+        self.assertEqual({path: path.read_bytes() for path in beside}, beside)
+
+    def test_every_command_it_names_runs_in_powershell(self):
+        """A bare `fha` does not."""
+        self.file('photos/_from-archive/farm.png', _png(9))
+        self.file('inbox/farm.png', _png(1))                # its name is taken there
+        self.file('inbox/loose/ash.txt')                    # a folder of separate files
+        self.file('inbox/ash.txt', b'ash')
+        self.file('inbox/elm.txt', b'ash')                  # the same file twice
+        _rc, out, _err = self.run_cli('inbox/*')
+        for command in ('process "inbox/farm.png" --type photo --dest', 'process "inbox/loose/*"',
+                        'process "inbox/elm.txt"', 'photoindex`'):
+            self.assertIn(f'`{FHA} {command}', out)
+        self.assertNotIn('`fha ', out)
 
     def test_no_or_enter_files_nothing(self):
         names = self.three_letters()
@@ -470,13 +526,13 @@ class Doubles(BatchBase):
         self.file('inbox/again.txt', b'the lodge letter')
         said = self.advice('inbox/farm.png')
         self.assertIn('which you already have. The copy you have has no source yet', said)
-        self.assertIn('`fha process "photos/1880/farm.png"`', said)
+        self.assertIn(f'`{FHA} process "photos/1880/farm.png"`', said)
         self.assertNotIn('process "inbox', said)
-        self.assertIn('`fha process "documents/letter/lodge.txt"`', self.advice('inbox/again.txt'))
+        self.assertIn(f'`{FHA} process "documents/letter/lodge.txt"`', self.advice('inbox/again.txt'))
         rc, _out, err = self.run_cli('photos/1880/farm.png')
         self.assertEqual((rc, self.record()['meta']['files'][0]['file']), (EXIT_CLEAN, 'photos/1880/farm.png'), err)
         # Now that it has one, the only other way is a second source.
-        self.assertIn('`fha process "inbox/farm.png"`', self.advice('inbox/farm.png'))
+        self.assertIn(f'`{FHA} process "inbox/farm.png"`', self.advice('inbox/farm.png'))
 
     def test_the_copies_he_has_are_read_together(self):
         for n in range(1, 4):
@@ -487,7 +543,7 @@ class Doubles(BatchBase):
         self.assertEqual([len(read) for read in self.reads], [3, 3])
         with mock.patch.object(process, '_read_many_keywords', side_effect=process.ExiftoolUnavailableError('gone')), \
                 mock.patch.object(process, '_run_exiftool_read_keywords', REAL_READER):
-            self.assertIn('`fha process "inbox/farm1.png"`', self.advice('inbox/farm1.png'))
+            self.assertIn(f'`{FHA} process "inbox/farm1.png"`', self.advice('inbox/farm1.png'))
 
     def test_a_double_with_notes_of_its_own_says_so(self):
         self.file('documents/letter/lodge.txt', b'the lodge letter')
@@ -723,7 +779,7 @@ class FoldersThatJoinOneSource(BatchBase):
         rc, out, _err = self.run_cli('inbox/*')
         self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1))
         self.assertIn('File its photos into another folder of your photo library: '
-                      '`fha process "inbox/reunion 2" --dest 1880s`', out)
+                      f'`{FHA} process "inbox/reunion 2" --dest 1880s`', out)
         self.assertEqual(self.run_cli('inbox/reunion 2', '--dest', '1880s')[0], EXIT_CLEAN)
         self.assertEqual((self.archive / 'photos/1880s/table.png').read_bytes(), _png(2))
 
