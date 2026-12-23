@@ -193,13 +193,12 @@ CODE MAP
   run_source_set_primary      - #200: move is_primary: true to the named
                                 photo; returns a _lib.Result
   run_source_set              - date, type, citation, repository, people, links: one
-                                write, one undo command; a new type moves the files
+                                write; a new type moves the files
   _set_list_items / _plan_retype_moves / _write_source_set - its list surgery,
                                 its file plan, its all-or-nothing write
   _plan_people / _people_aliases / _listed_person - who the people list names, by
                                 p-id, by name or by a merged record's id
   _field_comments / _key_line_note - the comments in one header field, to keep or name
-  _say_what_is_lost           - what the undo command cannot bring back
   _odd_source_values          - what it warns about and never refuses
   _MergeRefused               - a merge refusal found before any write
   _merge_read_keywords / _merge_write_keywords - exiftool seams (the _lib
@@ -292,11 +291,11 @@ from _lib import (
     SurvivorAliasMap,
     resolve_typed_ref,
     through_survivors,
-    written_link_display,
     yaml_list_link_text,
     private_fence_spans,
     private_fence_tokens,
     take_undo_copy,
+    undo_line,
     without_retired_sid,
     yaml_inline,
     append_file_entry_to_record,
@@ -3740,7 +3739,7 @@ class _PeoplePlan(NamedTuple):
     """What --add-person and --remove-person come to on one source's list."""
     keep: list[bool]                 # which entries stay
     add: list[str]                   # the p-ids to add
-    gone: list[tuple[object, str]]   # each entry taken off, and the p-id that puts it back
+    gone: list[str]                  # who was taken off, by the p-id the list had
     already: list[str]               # to be added, and on the list already
     not_on: list[str]                # to be taken off, and not on the list
     after: list[str | None]          # who each entry counts as, once written
@@ -3769,23 +3768,10 @@ def _plan_people(listed: list, adding: list[str], removing: list[str],
     staying = [one for one, stays in zip(who, keep) if stays]
     already = [pid for pid in adding if through_survivors(pid, aliases) in staying]
     add = [pid for pid in adding if pid not in already]
-    gone = [(entry, ref if id_type_of(ref) == 'P' else one)
-            for entry, ref, one, stays in zip(listed, written, who, keep) if not stays]
-    return _PeoplePlan(keep, add, gone, already, not_on,
+    gone = [ref if id_type_of(ref) == 'P' else one
+            for ref, one, stays in zip(written, who, keep) if not stays]
+    return _PeoplePlan(keep, add, list(dict.fromkeys(gone)), already, not_on,
                        staying + [through_survivors(pid, aliases) for pid in add])
-
-
-def _say_what_is_lost(result: Result, undo: bool, lost: list[str], dry_run: bool) -> None:
-    """After a change, or in its preview: what the undo command does not bring
-    back."""
-    if not lost:
-        return
-    if undo:
-        back = ('The command that undoes this would not bring back' if dry_run
-                else 'That command does not bring back')
-    else:
-        back = 'No command would bring back' if dry_run else 'No command brings back'
-    result.add('warning', f'{"[dry-run] " if dry_run else ""}{back}: {"; ".join(lost)}.')
 
 
 def _plan_retype_moves(
@@ -3903,23 +3889,18 @@ def run_source_set(
     citation, repository, people and web links; return a Result.
 
     These were written once, when the file was processed, and changing one
-    meant opening the record. Every change asked for lands in one write, the
-    rest of the file stays byte for byte as it was, and the result prints the
-    one command that puts it all back. A new type also moves the record and
-    its documents to that type's folders (`_plan_retype_moves`), all or
-    nothing. A value that looks odd is written as asked and named in a
-    warning: the human's word stands. Only what no reader could use is
-    refused (an unreadable date, a type outside SPEC's list, a person with no
-    record).
-
-    What that command cannot bring back (the date and note of a web link, a
-    comment that went with a line, a name he chose for someone) is named, in
-    the preview too.
+    meant opening the record. Every change asked for lands in one write, and
+    the rest of the file stays byte for byte as it was. A new type also moves
+    the record and its documents to that type's folders
+    (`_plan_retype_moves`), all or nothing. A value that looks odd is written
+    as asked and named in a warning: the human's word stands. Only what no
+    reader could use is refused (an unreadable date, a type outside SPEC's
+    list, a person with no record).
 
     `data`: {'status': 'ok'|'already'|'dry-run'|'not-found'|'refused'|'failed',
-    'source_id', 'path', 'changed_fields', 'moved', 'undo', 'lost'}."""
+    'source_id', 'path', 'changed_fields', 'moved'}."""
     result = Result(data={'status': None, 'source_id': None, 'path': None,
-                          'changed_fields': [], 'moved': [], 'undo': None, 'lost': []})
+                          'changed_fields': [], 'moved': []})
 
     def refuse(message: str) -> Result:
         return result_fail(result, 'refused', message)
@@ -3990,14 +3971,11 @@ def run_source_set(
     if located is None:
         return result
     path, text, meta, sid = located
-    shown = fmt_id_display(sid)
     label = _source_label(text, sid)
 
     new_text = text
     changed: set[str] = set()
     said: list[str] = []
-    undo: list[str] = []
-    lost: list[str] = []    # what the undo command does not bring back
     expected: dict[str, object] = {}
     today = datetime.date.today().isoformat()
 
@@ -4014,7 +3992,7 @@ def run_source_set(
     missing: list[str] = []
     try:
         for key, value in values.items():
-            flag, noun = _SET_FIELDS[key]
+            noun = _SET_FIELDS[key][1]
             old = _one_line(meta.get(key))
             if value is None and key not in clear_keys:
                 continue
@@ -4035,12 +4013,6 @@ def run_source_set(
                 put(key, [f'{key}: {yaml_inline(value)}'])
             expected[key] = value
             said.append(f'{noun}: {old or "(none)"} -> {value or "(none)"}')
-            if not old:
-                undo.append(f'--clear {noun}')
-            elif key == 'source_date' and normalize_date(old) is None:
-                lost.append(f'the old date, {old!r}, which the archive cannot read')
-            else:
-                undo.append(shell_flag(flag, old))
 
         old_type = _one_line(meta.get('source_type')).lower()
         if source_type is not None and source_type == old_type:
@@ -4058,8 +4030,6 @@ def run_source_set(
                 put('restricted', ['restricted: dna'])
                 expected['restricted'] = 'dna'
                 said.append(f'restricted: {mark or "(none)"} -> dna, which keeps a DNA record out of what you share')
-                lost.append('how the record could be shared (`restricted: dna` stays on it; if it was '
-                            'never DNA, take that line out by hand)')
             for move in moves:
                 new_text, count = rewrite_file_line(new_text, move['old'], move['new'])
                 if count != 1:
@@ -4068,11 +4038,6 @@ def run_source_set(
                         'new place could not be written. Run `fha lint`, fix the files: list, '
                         'then run this again. Nothing was changed.')
                 changed.add('files')
-            if old_type in SOURCE_TYPES:
-                undo.append(f'--type {old_type}')
-            else:
-                lost.append(f'the old type, {old_type!r}, which is not one the archive uses'
-                            if old_type else 'the type as it was, with nothing in it')
 
         listed = meta.get('people')
         listed = listed if isinstance(listed, list) else ([listed] if listed else [])
@@ -4081,8 +4046,7 @@ def run_source_set(
             claims = [c for c in claims_in_text(text) or [] if isinstance(c, dict)]
             aliases = _people_aliases(archive_root, listed, claims)
             plan = _plan_people(listed, adding, removing, aliases)
-            off = list(dict.fromkeys(pid for _entry, pid in plan.gone))
-            names = record_display_names(archive_root, [*adding, *removing, *off])
+            names = record_display_names(archive_root, [*adding, *removing, *plan.gone])
 
             def who(pid: str) -> str:
                 return f'{names[pid]} ({fmt_id_display(pid)})' if pid in names else fmt_id_display(pid)
@@ -4096,22 +4060,15 @@ def run_source_set(
                     f' It lists {", ".join(unread)} by name, which fits nobody in the archive or '
                     'more than one person, so that was left as it is. If that is who you mean, '
                     f'open {path.name} and take the line out.' if unread else ''))
-            if plan.add or off:
+            if plan.add or plan.gone:
                 new_text = _set_list_items(
                     path, new_text, meta, 'people', listed, plan.keep,
                     link_list_lines('people', plan.add, names,
                                     links=link_writer(archive_root, fha_config))[1:] if plan.add else [])
                 changed.add('people')
-                for word, flag, pids in (('added', '--remove-person', plan.add),
-                                         ('taken off', '--add-person', off)):
-                    if pids:
-                        said.append(f'people {word}: ' + ', '.join(map(who, pids)))
-                        undo.append(f'{flag} ' + ','.join(map(fmt_id_display, pids)))
-                for entry, pid in plan.gone:
-                    chosen = written_link_display(entry)
-                    if chosen and chosen != names.get(pid):
-                        lost.append(f'the name {chosen} for {who(pid)}')
-                gone = {through_survivors(pid, aliases) for pid in off} - set(plan.after)
+                said += [f'people {word}: ' + ', '.join(map(who, pids))
+                         for word, pids in (('added', plan.add), ('taken off', plan.gone)) if pids]
+                gone = {through_survivors(pid, aliases) for pid in plan.gone} - set(plan.after)
                 still_named = [c for c in claims if _claim_person_ids(c, aliases) & gone]
 
         online = meta.get('external_links')
@@ -4128,18 +4085,8 @@ def run_source_set(
                 path, new_text, meta, 'external_links', online, [u not in links_out for u in urls],
                 [ln for u in links_in for ln in _yaml_item_lines({'url': u, 'accessed': today}, 2)])
             changed.add('external_links')
-            for word, flag, some in (('added', '--remove-link', links_in),
-                                     ('taken off', '--add-link', links_out)):
-                if some:
-                    said.append(f'web links {word}: ' + ', '.join(some))
-                    undo += [shell_flag(flag, u) for u in some]
-            for entry, url in zip(online, urls):
-                # A link goes back as its address, dated the day it goes back.
-                more = {k: v for k, v in entry.items() if k != 'url' and v is not None
-                        and (k, str(v)) != ('accessed', today)} if isinstance(entry, dict) else {}
-                if more and url in links_out:
-                    lost.append(', '.join(f'{k}: {_one_line(v) or yaml_inline(v)}'
-                                          for k, v in more.items()) + f' (with {url})')
+            said += [f'web links {word}: ' + ', '.join(some)
+                     for word, some in (('added', links_in), ('taken off', links_out)) if some]
     except _SetRefused as e:
         return refuse(str(e))
 
@@ -4167,17 +4114,10 @@ def run_source_set(
         return refuse(f'Refusing to change {label}: {problem}. Nothing was written. Open {path} '
                       'and make the change by hand, then run `fha lint` to check it.')
 
-    for key in [k for k in meta if k in changed]:
-        went = Counter(_field_comments(text, key)) - Counter(_field_comments(new_text, key))
-        lost += [f'the comment {comment}' for comment in went.elements()]
-
     for line in _odd_source_values(after, meta, changed, still_named, missing):
         result.add('warning', line)
-    base = f'{fha_launcher()} source set {shown} '
     result.data['changed_fields'] = sorted(changed)
-    result.data['undo'] = base + ' '.join(undo) if undo else None
     result.data['moved'] = [(m['old'], m['new']) for m in moves]
-    result.data['lost'] = lost
 
     moving = [f'{m["old"]} -> {m["new"]}' for m in moves]
     if new_path is not None:
@@ -4193,7 +4133,6 @@ def run_source_set(
                                          fromfile=f'{path} (before)', tofile=f'{path} (after)',
                                          lineterm=''):
             result.add('info', line)
-        _say_what_is_lost(result, bool(undo), lost, dry_run)
         result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
         return result
 
@@ -4209,12 +4148,8 @@ def run_source_set(
         result.add('info', f'{label} {line}')
     for line in moving:
         result.add('info', f'Moved {line}')
-    if undo:
-        result.add('info', f'To undo: {result.data["undo"]}')
-    _say_what_is_lost(result, bool(undo), lost, dry_run)
-    if '\n' in str(meta.get('citation') or '').strip() and 'citation' in changed:
-        result.add('info', 'The old citation ran over several lines; the undo command holds it '
-                           'as one.')
+    if line := undo_line():
+        result.add('info', line)
     result.add('info', 'Run `fha index` so lists and search follow.', next_step='fha index')
     return result
 
@@ -4243,6 +4178,9 @@ def _odd_source_values(after: dict, before: dict, changed: set[str],
         if kind == 'proof-argument' and _one_line(after.get('source_class')) != 'authored':
             odd.append('A proof argument is something you wrote, so its source_class: should be '
                        '`authored`.')
+        if kind != 'dna' and _restricted_marker(after) == 'dna':
+            odd.append('It still says `restricted: dna`, which keeps it out of what you share. If '
+                       'it was never DNA, take that line out by hand.')
     for url in _link_urls(after) if 'external_links' in changed else []:
         if url not in _link_urls(before) and not re.match(r'^https?://\S+\.\S+', url, re.I):
             odd.append(f'{url} does not look like a web address (they start with https://). '
@@ -4287,12 +4225,11 @@ Correct a source's date, type, citation, repository, people or web links.
   fha source set s-2b3c4d5e6f --type vital-record --repository "Breton County Clerk"
   fha source set s-2b3c4d5e6f --add-person p-de957bcda1 --remove-person p-075114a0f8
 
-Give as many as you like at once; they are written together, and the command
-that puts them back is printed, with anything it cannot bring back (the date and
-note of a web link you take off, a comment beside it). --type also moves the
-record and its documents to the folders for that type (photos stay where they
-are). Something that looks odd is written as you gave it, with a warning.
-Preview with --dry-run. For the title use set-title."""
+Give as many as you like at once; they are written together, and `fha undo`
+puts them all back. --type also moves the record and its documents to the
+folders for that type (photos stay where they are). Something that looks odd is
+written as you gave it, with a warning. Preview with --dry-run. For the title
+use set-title."""
 
 
 def _add_set_arguments(sub: argparse._SubParsersAction) -> None:
@@ -4675,7 +4612,8 @@ photos keep their names), with their SOURCE: keyword changed to match; its
 claims move over with their ids; its notes, people, places, web links and AI
 passes are added; and its record file is removed. Its id stays in the kept
 record's aliases:, so every old link still finds it, and a merged_from:
-entry lists what moved.
+entry lists what moved. `fha undo` takes back a merge made lately; for an
+older one that entry says what to put back by hand.
 
 Refused, with nothing written, when the two records' accepted claims are
 about different people. Preview first with --dry-run."""

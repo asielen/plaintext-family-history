@@ -4,8 +4,8 @@ test_relate_remove.py - taking a guessed family tie away again
 only a guess joins (TOOLING §3c and §7).
 
 He jotted that Frank Odell may be Ethel Hartley's father, then found Frank
-was in another state. One command takes the guess off both records and prints
-the command that puts it back. A tie a record proves is never taken away
+was in another state. One command takes the guess off both records, and the
+`fha undo` it prints puts it back. A tie a record proves is never taken away
 here: he is shown the claim it rests on. Until he decides, `fha relate` says
 the two are joined by a guess, where it used to say nothing joins them.
 
@@ -17,8 +17,6 @@ Run: py -3.14 -m pytest tests/test_relate_remove.py -q
 import contextlib
 import io
 import json
-import re
-import shlex
 import shutil
 import sys
 import tempfile
@@ -95,9 +93,11 @@ class _Archive(unittest.TestCase):
             code = fha.main([*args, '--root', str(self.root)])
         return code, out.getvalue()
 
-    def undo_from(self, out: str) -> list[list[str]]:
-        (line,) = [x for x in out.splitlines() if 'To put it back:' in x]
-        return [shlex.split(c, posix=False)[1:] for c in re.findall(r'`([^`]+)`', line)]
+    def undo(self, out: str) -> None:
+        """Run the undo command as it was printed."""
+        (line,) = [x for x in out.splitlines() if x.startswith('To undo: ')]
+        code, said = self.fha(*line.split()[3:], '--yes')
+        self.assertEqual(code, EXIT_CLEAN, said)
 
 
 class RemoveTests(_Archive):
@@ -114,9 +114,7 @@ class RemoveTests(_Archive):
         self.assertEqual((self.ties(ETHEL), self.ties(FRANK)), ([], []))
         self.assertIn(ANSWER, out)
 
-        (undo,) = self.undo_from(out)
-        code, out = self.fha(*undo)
-        self.assertEqual(code, EXIT_CLEAN, out)
+        self.undo(out)
         self.assertEqual({p: self.text(p) for p in (ETHEL, FRANK)}, before)
 
     def test_a_guess_only_on_the_other_record_is_found(self):
@@ -124,14 +122,15 @@ class RemoveTests(_Archive):
         code, out = self.fha('person', 'relate', ETHEL, '--remove', FRANK)
         self.assertEqual(code, EXIT_CLEAN, out)
         self.assertEqual(self.ties(FRANK), [])
-        self.assertEqual(self.undo_from(out), [['person', 'relate', FRANK, '--child', ETHEL]])
 
-    def test_a_dry_run_writes_nothing(self):
-        self.build(ethel=_guess(FRANK, 'parent'))
+    def test_a_dry_run_shows_what_would_go_and_writes_nothing(self):
+        self.build(ethel=_guess(FRANK, 'parent', '    note: He lodged with them  # ask Ida\n'))
         before = self.text(ETHEL)
         code, out = self.fha('person', 'relate', ETHEL, '--remove', FRANK, '--dry-run')
         self.assertEqual(code, EXIT_CLEAN, out)
         self.assertIn('Would remove', out)
+        self.assertIn('note: He lodged with them  # ask Ida', out)
+        self.assertNotIn('To undo', out)
         self.assertEqual(self.text(ETHEL), before)
 
     def test_a_proven_tie_is_refused_and_names_its_claim(self):
@@ -151,8 +150,6 @@ class RemoveTests(_Archive):
         (entry,) = self.ties(ETHEL)
         self.assertIn('claims', entry)
         self.assertIn(CLAIM, out)
-        # `relate` would say the parent is already there, so no command is offered.
-        self.assertNotIn('To put it back', out)
 
     def test_an_entry_no_accepted_claim_makes_goes_though_it_is_no_guess(self):
         plain = f'  - to: "[[{FRANK}]]"\n    type: parent\n'
@@ -169,7 +166,6 @@ class RemoveTests(_Archive):
                     self.assertEqual(code, EXIT_CLEAN, out)
                     self.assertEqual((self.ties(ETHEL), self.ties(FRANK)), ([], []))
                     self.assertIn('which no accepted claim says', out)
-                    self.assertIn('    type: parent', out)      # what was written, to copy
 
     def test_an_accepted_claim_keeps_the_tie_whether_or_not_the_entry_cites_it(self):
         plain = f'  - to: "[[{THOMAS}]]"\n    type: parent\n'
@@ -206,15 +202,16 @@ class RemoveTests(_Archive):
         self.assertEqual(code, EXIT_CLEAN, out)
         self.assertEqual(self.ties(ETHEL), [])
 
-    def test_only_that_guess_goes_and_his_own_words_are_shown(self):
+    def test_only_that_guess_goes_and_his_own_words_come_back(self):
         note = '    note: He lodged with them  # ask Ida\n'
         self.build(ethel=_guess(FRANK, 'parent', note)
                    + '  # settled by the birth record\n' + PROVEN)
+        before = self.text(ETHEL)
         _code, out = self.fha('person', 'relate', ETHEL, '--remove', FRANK)
-        self.assertIn('note: He lodged with them  # ask Ida', out)
-        self.assertIn('does not bring back everything', out)
         self.assertIn(f'relationships:\n  # settled by the birth record\n{PROVEN}created:',
                       self.text(ETHEL))
+        self.undo(out)
+        self.assertEqual(self.text(ETHEL), before)
 
     def test_a_guess_written_by_name_is_found(self):
         self.build(ethel='  - to: "[[Frank Odell]]"\n    type: parent\n    status: hypothesis\n')

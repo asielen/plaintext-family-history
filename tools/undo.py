@@ -704,7 +704,7 @@ def _listen(recorder: '_Recorder'):
         sys.addaudithook(_audit)              # for good: Python has no way to take one off
         _listening = True
     watchers = {'outside_write_watcher': recorder.outside_write, 'part_watcher': recorder.one_part,
-                'minted_watcher': recorder.minted}
+                'minted_watcher': recorder.minted, 'change_number': recorder.number}
     before = {name: getattr(_lib, name) for name in watchers}
     vars(_lib).update(watchers)
     _recorder = recorder
@@ -954,6 +954,11 @@ class _Recorder(_Change):
             self._unused |= {rid for rid in map(str.lower, ids) if rid.startswith('s-')}
             if self._inner is not None:
                 self._inner.minted(ids)
+
+    def number(self) -> int | None:
+        """The number of this change, once the command has written something
+        that can be put back (`_lib.undo_line`)."""
+        return self.log.number if self.log is not None and not self.stub else None
 
     def _handle(self, event: str, args: tuple, me: int) -> None:
         if self._off:

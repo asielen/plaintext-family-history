@@ -294,6 +294,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    write_embedded_keywords   - THE keyword writer: add/remove in every field, one call
 #    outside_write / one_part  - what `fha undo` has to be told: another program
 #                                 writes into this file; this is one of many parts
+#    undo_line                 - "To undo: fha undo 412", for a command that ends with it
 #    read_photo_comment / write_photo_comment - the comment a photo's summary is kept in
 #
 #  Record parsing
@@ -8583,6 +8584,18 @@ def one_part(name: str, of: int, files: Iterable[str | Path] = ()):
     if part_watcher is None:
         return contextlib.nullcontext(lambda: False)
     return part_watcher(name, of, files)
+
+
+# And what `fha undo` calls the change this command is making.
+change_number: Callable[[], int | None] | None = None
+
+
+def undo_line() -> str:
+    """`To undo: fha undo 412`, for a command that has written something no
+    other command puts back whole. Empty when nothing remembers it: a tool
+    started by itself, or a drive with no room left."""
+    number = change_number() if change_number else None
+    return f'To undo: {fha_launcher()} undo {number}' if number else ''
 
 
 # How many files one exiftool run reads: enough that its start-up no longer

@@ -202,6 +202,19 @@ class TestWhatIsKept(SmallArchive):
         self.assertEqual({e['line'] for e in undo._History(self.root).passed_over(0)},
                          {'fha install', 'fha update-tools --yes', 'fha capture --ing --all'})
 
+    def test_the_line_a_command_ends_with(self):
+        """`To undo: fha undo 2` names this change, and is not there when
+        there is nothing it could take back."""
+        lines = []
+        for room in (None, None, 0):
+            with (contextlib.nullcontext() if room is None else
+                  mock.patch.object(undo, '_free_at', return_value=room), self.command()):
+                self.assertEqual(_lib.undo_line(), '')      # nothing is written yet
+                (self.root / 'people' / 'a.md').write_text(f'{len(lines)}\n', encoding='utf-8')
+                lines.append(_lib.undo_line().partition(' undo ')[2])
+        self.assertEqual(lines, ['1', '2', ''])
+        self.assertEqual(_lib.undo_line(), '')              # `python tools/source.py`
+
     def test_a_temporary_file_comes_first(self):
         """Python then tries out the folder for them, and whoever asks for that
         folder meanwhile waits: the command must not wait for itself. Only a

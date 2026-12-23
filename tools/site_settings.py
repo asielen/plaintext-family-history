@@ -473,8 +473,8 @@ def _undo_line(lead: str, name: str, old) -> str:
     be typed to `set albums` (commas separate names there), so for that the line
     to write by hand is shown instead of a command that would write two albums."""
     if isinstance(old, list) and any(',' in str(v) for v in old):
-        return (f'{lead}: `fha site set` cannot write an album name that has a comma in it, '
-                f'so put it back by hand in fha.yaml as {name}: {render(old)}')
+        return (f'{lead}: `fha undo`, or write it by hand in fha.yaml as {name}: {render(old)} '
+                '(`fha site set` cannot write an album name that has a comma in it)')
     return f'{lead}: {_quoted_command("set", name, old)}'
 
 

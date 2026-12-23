@@ -384,13 +384,13 @@ Other limits:
 
 **The rule.** When two source records prove to be one piece of evidence, `fha source merge` folds one into the other. The kept record takes the other's files, claims (ids unchanged), notes and links, keeps its id in `aliases:`, and records what moved in `merged_from:`; the other record file is removed. The merge is refused when both records hold accepted claims and no person is named in both.
 
-**Why.** An index entry and the document it indexes are one source, and so are two captures of one record, so a merge is a routine step. By hand it means clearing embedded keywords and staging files under neutral names, which loses the original filename. The `merged_from:` entry exists because a merge with no record of what moved cannot be undone. The people check uses the claims a human has already accepted: two records whose confirmed facts share no one are almost always two records, and a wrong merge is far harder to see than a refusal.
+**Why.** An index entry and the document it indexes are one source, and so are two captures of one record, so a merge is a routine step. By hand it means clearing embedded keywords and staging files under neutral names, which loses the original filename. The `merged_from:` entry exists because `fha undo` reaches recent changes only, and an older merge with no record of what moved could not be undone. The people check uses the claims a human has already accepted: two records whose confirmed facts share no one are almost always two records, and a wrong merge is far harder to see than a refusal.
 
 **Rejected.**
 
 - **A tombstone record for the merged source**, as persons have. A merged source's files all move to the survivor, so nothing would be left for the tombstone to describe; the alias and `merged_from:` carry what it would.
 - **Guessing "different people" from names or dates in the text.** The accepted claims already say who each record is about; anything looser would grow exceptions.
-- **An `unmerge` verb now.** `merged_from:` makes an undo possible by hand; a verb waits until one is needed.
+- **An `unmerge` verb now.** `fha undo` takes back a recent merge, and `merged_from:` makes it possible by hand for an older one; a verb waits until one is needed.
 
 **Finding one record saved from two sites (W162).** The same record set often sits on Ancestry and FamilySearch under different collection numbers, and the batch downloads save a person's sources from both. `fha lint` reports two sources from different sites whose collections are one set in `tools/record_collections.json` (WikiTree Sourcer's map, MIT), that are the same person's entry (the subject each site's saved data names), that name a person in common and whose dates agree. It reports and never merges: which copy to keep is the owner's call. A source's collection comes from the structured data it carries (Ancestry's record address, FamilySearch's saved site data), never from its title.
 

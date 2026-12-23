@@ -20,7 +20,7 @@
     {
       "path": ".agents/skills/edit-site-page/SKILL.md",
       "category": "operating",
-      "sha256": "ae7e9379c224cb1968c5e30a32fbd34228c4251c95ceb06a8781e3d2bdc242b7",
+      "sha256": "9698fb455b28671b7cfe20a01c430e4386a0b382b1d2196663707741d46d7fb3",
       "spec_version": "2.96",
       "src": ".claude/skills/edit-site-page/SKILL.md"
     },
@@ -249,7 +249,7 @@
     {
       "path": ".claude/skills/edit-site-page/SKILL.md",
       "category": "operating",
-      "sha256": "ae7e9379c224cb1968c5e30a32fbd34228c4251c95ceb06a8781e3d2bdc242b7",
+      "sha256": "9698fb455b28671b7cfe20a01c430e4386a0b382b1d2196663707741d46d7fb3",
       "spec_version": "2.96"
     },
     {
@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "cc3f11e1bea0da1a8aaad54ae5c35feba0f52f373adb4795f20764b81c547e04",
+      "sha256": "8888ca3b6debc1d170a40f8bad8da27174584c8f070515d2609e234b212ea9a8",
       "spec_version": "2.96",
       "src": "tools/_lib.py"
     },
@@ -1793,7 +1793,7 @@
     {
       "path": ".fha/tools/person.py",
       "category": "operating",
-      "sha256": "3f743d3d05ed35fac26e006442bd0ddbfa26c89eeb1244b78b2dc0a07f4b442e",
+      "sha256": "bbdc37cefb790c8efcdb3bc048da843c63a8dbed729eed2fee33decaf6e73863",
       "spec_version": "2.96",
       "src": "tools/person.py"
     },
@@ -2122,7 +2122,7 @@
     {
       "path": ".fha/tools/site_hide.py",
       "category": "operating",
-      "sha256": "2b2b22fd37728cc1bd839afa8a1e533f39d53e2c2cb18dbfc4a184628494512e",
+      "sha256": "f2a43627c86d3232a3e2009acbd85a5c2501207e871c08d1c1980b609bc8494b",
       "spec_version": "2.96",
       "src": "tools/site_hide.py"
     },
@@ -2199,7 +2199,7 @@
     {
       "path": ".fha/tools/site_settings.py",
       "category": "operating",
-      "sha256": "5f6dcfb7f765b63a2ba4078ca95cf9cfd4ce566e13a0067c4bf0fb9ced5d7887",
+      "sha256": "64177dca17c08383af73cd600afe15295755561e0ec1a56634e23cf8bcb9b1e9",
       "spec_version": "2.96",
       "src": "tools/site_settings.py"
     },
@@ -2248,14 +2248,14 @@
     {
       "path": ".fha/tools/source.py",
       "category": "operating",
-      "sha256": "a247fdb61eb8145b4a4a7f0e1baa171015ad40ee27af5b70d04860012f878b00",
+      "sha256": "eb6030ae5242ad07fdcf55270510ff950935b698b509c941484f92b01cb72aff",
       "spec_version": "2.96",
       "src": "tools/source.py"
     },
     {
       "path": ".fha/tools/story.py",
       "category": "operating",
-      "sha256": "f840da762026a0b1f8f199b72c609fb8a4bd8fa8db5fdad48c3104227b60b71f",
+      "sha256": "e8df949bf752f7cdb65f517e4c8be3553735a77e22a6771bdba1822ae8eeb736",
       "spec_version": "2.96",
       "src": "tools/story.py"
     },
@@ -2871,7 +2871,7 @@
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "ca74ad051331e94f9c324448051f50a94dec29b50155eb7882c5576382644683",
+      "sha256": "c5373d3acc3d989d94fc770fa58d908ba302ae32ed0081af5aa96e47cc4df9b9",
       "spec_version": "2.96",
       "src": "tools/undo.py"
     },
@@ -2952,7 +2952,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "d755d2945f031b9fd195f23fd2014c247394fe9b82cf57f50ec65f37a592f893",
+      "sha256": "e199a18f12567b167e5483b7489dc704bc39afb6a80a1c29cebe21fa662b52c4",
       "spec_version": "2.96"
     },
     {
@@ -2970,7 +2970,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "bb3a1002b7125a967893e0fa1ab8f20954ae218c0d15ecfdf8adeb43aff33f9e",
+      "sha256": "80d8ff16b724cba8cd4ae90487d5f6121f47c56eb138ae7330232c0090e59527",
       "spec_version": "2.96"
     },
     {
@@ -3012,14 +3012,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "5acab47689b6ce6a4a46e059d6120b427f2409689e8c8dfb6a683d5d320a3249",
+      "sha256": "0da6c4a5c9767a44f6bb6fe7b5dafc68be9b3e369e88c0e8c4f8a964a46bb118",
       "spec_version": "2.96",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "92aacbee7b89ab2c57f4b03f53c2390e92f11a662cff4e462c20de7dfe7c4429",
+      "sha256": "c82d7e06dea687a0d8abdfdb38d30409797b9a846009567503bbdccd9027cede",
       "spec_version": "2.96",
       "src": "TOOLING.md"
     },

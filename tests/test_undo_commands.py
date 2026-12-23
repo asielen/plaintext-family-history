@@ -198,6 +198,10 @@ CHANGES = {
         Row(f'claim {SUGGESTED} --value "A portrait made in the studio" --notes "Checked."'),
         Row(f'claim new --source {CENSUS} --type residence --persons {THOMAS} '
             '--value "Lived in Easton" --date 1850'),
+        Row(f'claim new --source {CENSUS} --type birth --value "Born to Caleb" --date 1840~ '
+            f'--role child:{THOMAS} --role parent:{CALEB}'),
+        # His mother is no parent on it any more: their lines in each other's records go too.
+        Row(f'claim c-2e6b1f9c45 --role child:{THOMAS} --role parent:{CALEB} --role witness:{CHASTINA}'),
     ],
     'decisions': [
         Row('confirm xref c-77a0c5e218 c-fa0000001a --as corroborates'),
@@ -238,6 +242,8 @@ CHANGES = {
         Row(f'person promote {CALEB}'),
         Row(f'person promote {CAESAR} --into connections/'),
         Row(f'person relate {CAESAR} --spouse {CHASTINA} --reciprocal'),
+        Row(f'person relate {CAESAR} --remove {CHASTINA}',
+            first(f'person relate {CAESAR} --spouse {CHASTINA} --reciprocal')),
         Row(f'person set-external-id {THOMAS} findagrave 12345678'),
         Row(f'person set-external-id {THOMAS} findagrave 87654321 --remove',
             first(f'person set-external-id {THOMAS} findagrave 12345678',
@@ -246,6 +252,11 @@ CHANGES = {
     ],
     'sources': [
         Row(f'source set-title {CENSUS} "The Hartleys in the census of 1850"'),
+        Row(f'source set {CENSUS} --date 1850-08-15 --citation "Page 207." --repository "FamilySearch" '
+            f'--add-person {CALVIN} --add-link https://example.org/record/12'),
+        Row(f'source set {CENSUS} --remove-person {THOMAS} --remove-link https://example.org/record/12 '
+            '--clear repository', first(f'source set {CENSUS} --add-link https://example.org/record/12')),
+        Row(f'source set {CENSUS} --type vital-record'),
         Row(f'source note {CENSUS} --text "The corner of the page is torn."'),
         Row('source new --type proof-argument --title "When Thomas Edward Hartley was born"'),
         Row(f'source edit-note {PORTRAIT} --old-text "The corner is torn." --text "It is whole."',

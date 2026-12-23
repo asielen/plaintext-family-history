@@ -2407,12 +2407,11 @@ Correct a source's date, type, citation, repository, people or web links.
   fha source set s-2b3c4d5e6f --type vital-record --repository "Breton County Clerk"
   fha source set s-2b3c4d5e6f --add-person p-de957bcda1 --remove-person p-075114a0f8
 
-Give as many as you like at once; they are written together, and the command
-that puts them back is printed, with anything it cannot bring back (the date and
-note of a web link you take off, a comment beside it). --type also moves the
-record and its documents to the folders for that type (photos stay where they
-are). Something that looks odd is written as you gave it, with a warning.
-Preview with --dry-run. For the title use set-title.
+Give as many as you like at once; they are written together, and `fha undo`
+puts them all back. --type also moves the record and its documents to the
+folders for that type (photos stay where they are). Something that looks odd is
+written as you gave it, with a warning. Preview with --dry-run. For the title
+use set-title.
 ```
 
 | Argument | What it does |
@@ -2568,7 +2567,8 @@ photos keep their names), with their SOURCE: keyword changed to match; its
 claims move over with their ids; its notes, people, places, web links and AI
 passes are added; and its record file is removed. Its id stays in the kept
 record's aliases:, so every old link still finds it, and a merged_from:
-entry lists what moved.
+entry lists what moved. `fha undo` takes back a merge made lately; for an
+older one that entry says what to put back by hand.
 
 Refused, with nothing written, when the two records' accepted claims are
 about different people. Preview first with --dry-run.
@@ -2718,8 +2718,8 @@ Write down a family story, and say when it goes on the family site.
 NAME is the story's file name without .md. A new story is not shared until you
 say so with `set --share true`. Every verb previews with --dry-run. `new` and
 `set` print the command that undoes the write; `edit`, `note` and `edit-note`
-show what changed, and the old words come back by running the verb again with
-them. Words under an AI draft mark are never rewritten by these commands.
+show what changed, and `fha undo` brings the old words back. Words under an AI
+draft mark are never rewritten by these commands.
 ```
 
 | Argument | What it does |

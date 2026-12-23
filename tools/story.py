@@ -737,8 +737,8 @@ Write down a family story, and say when it goes on the family site.
 NAME is the story's file name without .md. A new story is not shared until you
 say so with `set --share true`. Every verb previews with --dry-run. `new` and
 `set` print the command that undoes the write; `edit`, `note` and `edit-note`
-show what changed, and the old words come back by running the verb again with
-them. Words under an AI draft mark are never rewritten by these commands."""
+show what changed, and `fha undo` brings the old words back. Words under an AI
+draft mark are never rewritten by these commands."""
 
 
 def _common(p: argparse.ArgumentParser, *, suppress_root: bool) -> None:
