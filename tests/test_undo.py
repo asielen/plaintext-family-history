@@ -15,6 +15,7 @@ import itertools
 import os
 import random
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -31,6 +32,7 @@ for folder in (HERE.parent, HERE.parent / 'tools', HERE):
         sys.path.insert(0, str(folder))
 
 import undo  # noqa: E402
+from _lib import shell_quote  # noqa: E402
 from index_equivalence import assert_matches_full_rebuild  # noqa: E402
 from test_undo_commands import (  # noqa: E402
     CAESAR, CAESAR_RECORD, CENSUS, CENSUS_RECORD, JAMES_RECORD, SET_ASIDE, SUGGESTED, THOMAS,
@@ -42,6 +44,12 @@ SEX = f'person set-sex {THOMAS} unknown'      # changes one record
 TITLE = f'source set-title {CENSUS} "The census of 1850"'     # another one
 ROSE = 'person new "Rose Tillman" --sex F --birth 1871'       # makes one
 MERGE = f'confirm merge {CAESAR} --into {THOMAS} --reason "The same man"'    # several, and deletes one
+
+
+def as_shown(words: str) -> str:
+    """A command as fha shows it, for a regular expression: with the quotes
+    that this computer's own command line takes."""
+    return re.escape(' '.join(map(shell_quote, ['fha', *shlex.split(words)])))
 
 
 class Undo(unittest.TestCase):
@@ -162,8 +170,8 @@ class TestHeTakesItBack(Undo):
         self.fha(TITLE)
         self.fha(ROSE)
         said = self.fha('undo --list', gives=0)
-        self.assertRegex(said, rf'(?s)    3  today .* fha {ROSE}.*    2 .*    1  today at \d\d:\d\d '
-                               rf'+1 file  fha {SEX}')
+        self.assertRegex(said, rf'(?s)    3  today .* {as_shown(ROSE)}.*    2 .*    1  today at '
+                               rf'\d\d:\d\d +1 file  {as_shown(SEX)}')
         self.fha('undo 1 --yes', gives=0)
         now = tree(self.archive)
         thomas = os.path.split(THOMAS_RECORD)
@@ -270,7 +278,7 @@ class TestALaterEditIsNeverLost(Undo):
         copy = re.search(r'as it was before the command: (.+)', said).group(1)
         self.assertEqual(self.text(copy), earlier)
         # He does that, and then there is nothing left to do.
-        shutil.copy2(self.path(copy), self.path(THOMAS_RECORD))
+        shutil.copyfile(self.path(copy), self.path(THOMAS_RECORD))
         self.assertIn('Every file is already like that', self.fha('undo --yes', gives=0))
         self.assert_as_it_was()
 

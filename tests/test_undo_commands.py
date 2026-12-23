@@ -22,6 +22,7 @@ tests/test_undo_recorder.py covers that path without it.
 import argparse
 import contextlib
 import hashlib
+import importlib.util
 import io
 import os
 import re
@@ -49,6 +50,7 @@ import site_css  # noqa: E402
 import turns  # noqa: E402
 from _lib import load_fha_yaml  # noqa: E402
 from keyword_fixture_files import EXIFTOOL, fixture_bytes, legacy_iptc_write  # noqa: E402
+from site_snapshot import find_browser  # noqa: E402
 from test_places import _write_geonames  # noqa: E402
 from test_source_extract import HAVE_PYPDF, _minimal_pdf  # noqa: E402
 
@@ -63,6 +65,7 @@ class Row(NamedTuple):
     exiftool: bool = False                    # it reads or writes inside photos or documents
     during: Callable[[Path], contextlib.AbstractContextManager] | None = None    # goes around it
     args: dict | None = None                  # the workbench: `words` is the action, these its fields
+    ready: object = True                      # false: something it needs is not on this computer
 
 
 # ── What has to be there first ────────────────────────────────────────────────
@@ -260,11 +263,10 @@ CHANGES = {
         Row(f'source clear-keyword {CENSUS} --keyword Heartley --replace-with Hartley '
             f'--file {CENSUS_NAME}.jpg',
             lambda archive: legacy_iptc_write(archive / CENSUS_SCAN, 'Heartley'), exiftool=True),
-        *([Row('source extract s-bee5000001', each(
+        Row('source extract s-bee5000001', each(
             put('sources/book/county-history_s-bee5000001.md', A_BOOK),
             put('documents/book/county-history_s-bee5000001.pdf',
-                _minimal_pdf(['Hartley arrived 1854', 'He farmed Marsh Creek']))))]
-          if HAVE_PYPDF else []),
+                _minimal_pdf(['Hartley arrived 1854', 'He farmed Marsh Creek']))), ready=HAVE_PYPDF),
     ],
     'events and stories': [
         Row(f'event new --title "A picnic" --kind gathering --subjects {THOMAS} --date 1882-06-14'),
@@ -492,16 +494,16 @@ LEAVES_ALONE = [
     Row('photoindex report', exiftool=True),
     Row('photoindex reconcile', exiftool=True),    # corrects the catalog, not a record
     Row('media dedupe photos'),
-    Row(f'media probe {PORTRAIT_PHOTO}'),
+    Row(f'media probe {PORTRAIT_PHOTO}', ready=shutil.which('ffprobe')),
     Row(f'packet {THOMAS} --no-photos'),
     Row(f'wikitree {THOMAS}'),
     Row(f'gedcom {THOMAS} --out ../tree.ged'),
     Row('backup --to ../backups'),
     Row('working-copy status'),
     Row('site'),
-    Row('site pictures'),
+    Row('site pictures', ready=importlib.util.find_spec('PIL')),
     Row(f'site trace {THOMAS}'),
-    Row('site snapshot index.html --out generated/home.png'),
+    Row('site snapshot index.html --out generated/home.png', ready=find_browser()),
     Row('index.rebuild', args={}),
     Row('site.publish', args={}),
 ]
@@ -566,6 +568,8 @@ def run(archive: Path, words: str, answers: str = '', during=None) -> tuple[int,
 
 def act(archive: Path, action: str, args: dict) -> tuple[int, str]:
     """Do one thing in the workbench; returns its exit code and what it said."""
+    if serve.jinja2 is None:
+        raise unittest.SkipTest('the workbench needs Jinja')
     said = io.StringIO()
     with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
         state = serve.ServeState(archive, load_fha_yaml(archive), 0)
@@ -616,10 +620,8 @@ class Changes(unittest.TestCase):
         return act(self.archive, words, row.args)
 
     def skip_if_it_cannot_run(self, row: Row) -> None:
-        if row.exiftool and not EXIFTOOL:
-            self.skipTest('exiftool is not on this computer')
-        if row.args is not None and serve.jinja2 is None:
-            self.skipTest('the workbench needs Jinja')
+        if not row.ready or row.exiftool and not EXIFTOOL:
+            self.skipTest('something it needs is not on this computer')
 
     def take_back(self, row: Row) -> None:
         self.skip_if_it_cannot_run(row)
@@ -648,7 +650,6 @@ class Changes(unittest.TestCase):
             raise
         shutil.rmtree(self.archive)
         type(self).archive = None
-
 
     def leave_alone(self, row: Row) -> None:
         self.skip_if_it_cannot_run(row)
