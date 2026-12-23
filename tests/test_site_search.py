@@ -168,13 +168,13 @@ class _Base(unittest.TestCase):
         for a in alt:
             self.conn.execute('INSERT INTO place_names(place_id, alt_name) VALUES (?,?)', (lid, a))
 
-    def build(self, *, linked=False, out=None, dry_run=False, today='2026-06-15'):
+    def build(self, *, linked=False, out=None, dry_run=False, today='2026-06-15', workbench=False):
         self.conn.commit()
         future = time.time() + 5
         os.utime(self.root / '.cache' / 'index.sqlite', (future, future))
         write_path_manifest(index_manifest_path(self.root), record_path_manifest(self.root))
         with unittest.mock.patch.object(site, '_today', return_value=today):
-            return site.run_site(self.root, out or self.out, linked=linked, dry_run=dry_run)
+            return site.run_site(self.root, out or self.out, linked=linked, dry_run=dry_run, workbench=workbench)
 
     def data_text(self, out=None) -> str:
         """Both list files a visitor can download: the names, places and

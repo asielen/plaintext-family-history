@@ -883,6 +883,22 @@ class RecordLayoutTests(_Record):
         self.assertEqual(b['says']['t'], b['named']['t'])
         self.assertEqual((b['facts']['t'] - b['about']['b'], b['words']['t'] - b['facts']['b']), (32, 32))
 
+    def test_the_workbenchs_strip_leaves_the_title_its_room(self):
+        # The grey "record:" strip stood on the title's last line and covered
+        # the tails of its letters.
+        self.seed()
+        out = self.root / 'workbench'
+        self.build(linked=True, out=out, workbench=True)
+        cdp = Cdp(CHROME, width=1440, height=900, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.open((out / 'sources' / f'{SID}.html').as_uri())
+        above, below = json.loads(cdp.value("""JSON.stringify((function () {
+            function box(s) { return document.querySelector(s).getBoundingClientRect(); }
+            return [box('.wb-record').top - box('.source-head h1').bottom, box('.source-record').top - box('.wb-record').bottom];
+            }()))"""))
+        self.assertGreaterEqual(above, 8)
+        self.assertLessEqual(below, 32)
+
     def test_a_phone_reads_title_scan_facts_then_words(self):
         _, b = self.boxes((600, 900), 390, True)
         self.assertLessEqual(b['tools']['b'], b['stage']['t'])
@@ -1019,6 +1035,19 @@ class PhotoPageOnPaperTests(tpp._PhotoPages):
 
 @unittest.skipUnless(site._PIL_AVAILABLE and CHROME, 'Pillow or Chrome is not installed')
 class RecordOnPaperTests(_Record):
+    def test_every_page_of_a_record_stands_at_the_left_edge_of_the_sheet(self):
+        # The room beside the picture for the arrows is the screen's: on
+        # paper it stood an upright scan half an inch in from the edge.
+        self.seed(pages=3)
+        cdp = Cdp(CHROME, shared=True)
+        self.addCleanup(cdp.close)
+        cdp.paper()
+        cdp.open((self.out / 'sources' / f'{SID}.html').as_uri())
+        lefts = json.loads(cdp.value("""JSON.stringify(Array.prototype.map.call(
+            document.querySelectorAll('.source-head h1, .ws-item img'), function (e) { return e.getBoundingClientRect().left; }))"""))
+        self.assertEqual(len(lefts), 4)
+        self.assertEqual(len(set(lefts)), 1, lefts)
+
     def test_every_page_of_a_record_prints_upright(self):
         self.seed(pages=5)
         cdp = Cdp(CHROME, shared=True)

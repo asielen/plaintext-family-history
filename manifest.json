@@ -1002,7 +1002,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "6d017502d2c6bdbdf6ee143f790d0d3f1b229e49e878d085a74507d5e917d2a6",
+      "sha256": "e383cb0de27314e613f82017aca8c0dbe187b549af1f930456a60ac2bd10c33b",
       "spec_version": "2.94",
       "src": "design/styles.css"
     },
@@ -2878,7 +2878,7 @@
     {
       "path": ".fha/tools/templates/workbench/workbench.css",
       "category": "operating",
-      "sha256": "02e1612e09166412d5fa01a2027910a130accb32e113b1c81253e91cd7b0c927",
+      "sha256": "8f0a68d248050272c5f9f62682599f659017513164845ee04a9e6da3a5199c4b",
       "spec_version": "2.94",
       "src": "tools/templates/workbench/workbench.css"
     },

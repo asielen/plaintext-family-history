@@ -3643,7 +3643,7 @@ table.family-children th:nth-child(2) { width: 38%; }
   .ws-body { display: block; }
   .ws-stage, .ws-table .ws-stage { height: auto; min-height: 0; max-height: none; aspect-ratio: auto; background: none; }
   .ws-table, .ws-caption { background: none; color: var(--ink); }
-  .ws-viewport { position: static; display: block; padding: 0; overflow: visible; container-type: normal; }
+  .ws-viewport, .ws-arrow ~ .ws-viewport { position: static; display: block; padding: 0; overflow: visible; container-type: normal; }
   .ws-frame img { max-width: 100%; }
   /* Every page of a record prints, one under another and upright: Rotate is
      for reading on the screen, and a page is not cut across two sheets. */
