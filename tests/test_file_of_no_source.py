@@ -91,6 +91,13 @@ class LintNamesIt(LostBase):
         self.assertEqual([DEED in one.message, 'deed-page-2' in one.message, 'other_' in other.message],
                          [True, True, True])
 
+    def test_doctor_counts_it(self) -> None:
+        """Doctor gives the number of lint's warnings, and says to run lint."""
+        config = load_fha_yaml(self.archive)
+        before = lint.run_lint_silent(self.archive, config)[1]
+        self.file(DEED)
+        self.assertEqual(lint.run_lint_silent(self.archive, config)[1], before + 1)
+
     def test_the_example_archive_has_none(self) -> None:
         for name in ('example-archive', 'quickstart-example', 'archive-template'):
             archive = ROOT / name
