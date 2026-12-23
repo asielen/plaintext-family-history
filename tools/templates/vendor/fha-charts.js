@@ -2536,7 +2536,8 @@
     Array.prototype.forEach.call(buttons, function (b) {
       b.addEventListener('click', function () { view = b.getAttribute('data-ptree-view'); free(); render(); });
     });
-    if (stepBtn) stepBtn.addEventListener('click', function () { step = !step; free(); render(); });
+    // The same tree with or without the step-family, at the reader's zoom.
+    if (stepBtn) stepBtn.addEventListener('click', function () { step = !step; free(); render('.chart-root'); });
     // "Show 2 children" under a stacked husband or wife (a click, Enter or
     // Space): their marriage swaps in beside the person, and the keyboard
     // lands on the link that swaps the one it replaced back, or on the

@@ -2465,7 +2465,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-charts.js",
       "category": "operating",
-      "sha256": "3515e4668e9f7e4d858f4379451782fa8b7eea0b4225a47cdffde3bf9a34ae64",
+      "sha256": "75e31c497c2ce59f0dc4c07d6ac8fddbb876944222801d752a708a7808677401",
       "spec_version": "2.93",
       "src": "tools/templates/vendor/fha-charts.js"
     },

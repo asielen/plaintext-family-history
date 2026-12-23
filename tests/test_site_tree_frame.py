@@ -62,6 +62,7 @@ THOMAS = 'p-de957bcda1'
 BRADFORD = 'p-2b3c4d5e6f'
 EDITH = 'p-5e6f7g8h9j'
 CALVIN = 'p-fa7541e871'    # four generations down, a living wife is on his chart
+IDA = 'p-agg57k0gwy'       # her page has the "Step-family" switch
 
 SVG = "document.querySelector('.tree-frame svg.family-chart')"
 BOX = "document.querySelector('.tree-frame-box')"
@@ -201,6 +202,15 @@ class FoldRulesTests(unittest.TestCase):
         self.assertEqual(got['r|w'], [False, 7])
         # Arno (adopted) is Ira and Rosa's; the stepdaughter is not his line.
         self.assertEqual(self.folds_of(self.rows(folds={'r|w2': False}))['r|w2'], [False, 1])
+
+    def test_a_husband_or_wife_without_children_is_in_the_count(self):
+        # Nora's husband Otto has no child on record. He is beside her when
+        # the family is open, so a fold that hides her hides him too.
+        people = dict(self.PEOPLE, otto={'n': 'Otto Webb', 's': 'm', 'sp': [['nora', '1925']]})
+        people['nora'] = dict(people['nora'], sp=[['otto', '1925']])
+        drawn = {k for r in self.rows(gen=6, people=people) for k in (r[1], r[5]) if k}
+        self.assertEqual(len(drawn - {'r', 'w', 'w2', 'arno'}), 8)
+        self.assertEqual(self.folds_of(self.rows(folds={'r|w': False}, people=people))['r|w'], [False, 8])
 
     def test_the_count_is_who_the_open_chart_draws(self):
         # Open everything and count: the same people, by another road.
@@ -696,6 +706,15 @@ class TreeFrameTests(unittest.TestCase):
                 x2, y2 = self.where(cdp, '.tree-frame svg .chart-root, .tree-frame svg .chart-hub')
                 self.assertLess(abs(x2 - x) + abs(y2 - y), 6, 'the box under the pointer moved')
 
+    # The middle of a box well inside the frame and the window.
+    HOLD = f"""(function () {{ var b = {BOX}.getBoundingClientRect(), hit = null;
+        {SVG}.querySelectorAll('a.chart-node').forEach(function (a) {{
+          var r = a.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+          if (!hit && x > b.left + 150 && x < b.right - 150 && y > Math.max(b.top, 0) && y < Math.min(b.bottom, innerHeight)
+              && a.contains(document.elementFromPoint(x, y))) hit = [x, y];
+        }});
+        return hit; }})()"""
+
     def test_a_drag_moves_the_chart_and_is_never_a_click(self):
         for page in (self.PAGES[0], self.PAGES[3]):
             with self.subTest(page=page):
@@ -703,14 +722,7 @@ class TreeFrameTests(unittest.TestCase):
                 cdp.value(f"{BOX}.scrollIntoView({{block: 'center'}})")
                 for _ in range(3):
                     cdp.value("document.querySelector('[data-chart-zoom=\"in\"]').click()")
-                link = cdp.wait_for(f"""(function () {{
-                    var b = {BOX}.getBoundingClientRect(), hit = null;
-                    {SVG}.querySelectorAll('a.chart-node').forEach(function (a) {{
-                      var r = a.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-                      if (!hit && x > b.left + 150 && x < b.right - 150 && y > Math.max(b.top, 0) && y < Math.min(b.bottom, innerHeight)
-                          && a.contains(document.elementFromPoint(x, y))) hit = [x, y];
-                    }});
-                    return hit; }})()""", 5, 'a box to take hold of')
+                link = cdp.wait_for(self.HOLD, 5, 'a box to take hold of')
                 at = cdp.value(f'[{SVG}.getBoundingClientRect().left, location.href]')
                 room = cdp.value(f'[{BOX}.scrollLeft, {BOX}.scrollWidth - {BOX}.clientWidth - {BOX}.scrollLeft]')
                 dx = -100 if room[1] > room[0] else 100
@@ -727,6 +739,70 @@ class TreeFrameTests(unittest.TestCase):
                     cdp.wait_for("!!document.querySelector('.chart-card:not([hidden])')", 5, 'the card')
                 else:
                     cdp.wait_for(f'location.href !== {json.dumps(at[1])}', 10, "the person's page")
+
+    CARD = "!!document.querySelector('.chart-card:not([hidden])')"
+
+    def zoom_in(self, cdp, times=2):
+        for _ in range(times):
+            cdp.value("document.querySelector('[data-chart-zoom=\"in\"]').click()")
+        cdp.frames(2)
+
+    def test_a_press_that_shakes_a_little_is_still_a_press(self):
+        # An unsteady hand moves the mouse a few pixels while it presses:
+        # that opens the card. A pull of 8 pixels moves the chart.
+        cdp = self.tab(self.PAGES[0])
+        cdp.value(f"{BOX}.scrollIntoView({{block: 'center'}})")
+        self.zoom_in(cdp)
+        x, y = cdp.wait_for(self.HOLD, 5, 'a box to take hold of')
+        left = f'{SVG}.getBoundingClientRect().left'
+        at = cdp.value(left)
+        self.drag(cdp, x, y, 3, 2)
+        self.assertEqual(cdp.value(f'[{self.CARD}, {left}]'), [True, at])
+        self.key(cdp, 'Escape')
+        way = 8 if cdp.value(f'{BOX}.scrollLeft') > 8 else -8
+        self.drag(cdp, x, y, way, 0)
+        shut, now = cdp.value(f'[!{self.CARD}, {left}]')
+        self.assertTrue(shut, 'the drag opened a card')
+        self.assertAlmostEqual(now - at, way, delta=1)
+
+    def test_ctrl_and_a_click_is_left_to_the_browser(self):
+        # It opens the person's page in a new tab, as on any link: no card.
+        cdp = self.tab(self.PAGES[0])
+        for key in ('ctrlKey', 'metaKey', 'shiftKey', None):
+            with self.subTest(key=key):
+                got = cdp.value("""(function (key) {
+                    var left = false, how = {bubbles: true, cancelable: true, detail: 1};
+                    function end(e) { left = !e.defaultPrevented; e.preventDefault(); }
+                    window.addEventListener('click', end);
+                    if (key) how[key] = true;
+                    document.querySelector('.chart-root').dispatchEvent(new MouseEvent('click', how));
+                    window.removeEventListener('click', end);
+                    return [left, document.querySelector('.chart-card').hidden]; })(%s)""" % json.dumps(key))
+                self.assertEqual(got, [bool(key)] * 2)
+
+    def test_an_option_keeps_the_zoom_and_the_place(self):
+        root = "document.querySelector('.tree-frame .chart-root, .tree-frame .chart-hub')"
+        look = (f"(function () {{ var s = {SVG}, r = {root}.getBoundingClientRect(); return ["
+                "s.getBoundingClientRect().width / s.getAttribute('viewBox').split(' ')[2], r.left, r.top]; })()")
+        cases = [(f'charts.html#start={BRADFORD}&type={kind}', False, f'[data-chart-opt="{opt}"]')
+                 for kind in ('fan', 'pedigree', 'descendants') for opt in ('shade', 'dates')]
+        for page, phone, option in cases + [(f'persons/{IDA}.html', True, '[data-ptree-step]')]:
+            with self.subTest(page=page, option=option):
+                cdp = self.tab(page, phone)
+                cdp.value(f"{BOX}.scrollIntoView({{block: 'center'}})")
+                opened = cdp.value(look)[0]
+                self.zoom_in(cdp)
+                cdp.value(f'{BOX}.scrollLeft += 25; {BOX}.scrollTop += 15')
+                before = cdp.value(look)
+                self.assertGreater(before[0], opened * 1.3)
+                drawing = cdp.value(f'{SVG}.outerHTML')
+                cdp.value(f"document.querySelector('{option}').click()")
+                cdp.frames(3)
+                self.assertNotEqual(cdp.value(f'{SVG}.outerHTML'), drawing, 'the option changed nothing')
+                after = cdp.value(look)
+                self.assertAlmostEqual(after[0], before[0], delta=0.01)
+                self.assertAlmostEqual(after[1], before[1], delta=2)
+                self.assertAlmostEqual(after[2], before[2], delta=2)
 
     def test_the_card_sits_beside_its_box_and_starts_the_chart_there(self):
         for phone in (False, True):
@@ -907,12 +983,55 @@ class TreeFrameTests(unittest.TestCase):
                 self.assertAlmostEqual(cdp.value(f'{SVG}.getBoundingClientRect().left') - left, -60, delta=3)
 
     def finger(self, cdp, x, y, dx, dy, steps=11):
-        """One finger drawn from (x, y) by (dx, dy), as fast as a hand does it."""
-        cdp.send('Input.dispatchTouchEvent', type='touchStart', touchPoints=[{'x': x, 'y': y, 'id': 0}])
-        for i in range(1, steps + 1):
+        """One finger drawn from (x, y) by (dx, dy) and let go, as fast as a
+        hand does it: each touch says its own time, so a busy machine does not
+        slow the finger down."""
+        start = time.time()
+        for i in range(steps + 2):
+            kind = 'touchStart' if not i else 'touchMove' if i <= steps else 'touchEnd'
+            cdp.send('Input.dispatchTouchEvent', type=kind, timestamp=start + 0.016 * i, touchPoints=[] if i > steps else [
+                {'x': x + dx * i / steps, 'y': y + dy * i / steps, 'id': 0}])
             time.sleep(0.016)
-            cdp.send('Input.dispatchTouchEvent', type='touchMove', touchPoints=[{'x': x + dx * i / steps, 'y': y + dy * i / steps, 'id': 0}])
-        cdp.send('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+
+    def test_a_zoomed_chart_never_holds_a_finger(self):
+        # Zoomed in, one finger moves the chart. Where the chart ends the page
+        # moves instead, so a finger always gets past it, down and up.
+        for page in (self.PAGES[0], self.PAGES[3], self.PAGES[4]):
+            with self.subTest(page=page):
+                cdp = self.tab(page, phone=True)
+                self.zoom_in(cdp)
+                cdp.value(f"{BOX}.scrollIntoView({{block: 'center'}})")
+                cdp.frames(12)
+                at = (f'(function () {{ var r = {BOX}.getBoundingClientRect(); return [r.top, r.bottom,'
+                      ' scrollY < 1, scrollY + innerHeight > document.documentElement.scrollHeight - 1]; })()')
+                for _ in range(40):
+                    top, bottom, _first, last = cdp.value(at)
+                    if bottom < 300 or last:
+                        break
+                    self.finger(cdp, 195, min(bottom - 15, 640), 0, -250)
+                    cdp.frames(3)
+                self.assertTrue(bottom < 300 or last, 'the finger is held above the end of the chart')
+                cdp.value(f"{BOX}.scrollIntoView({{block: 'center'}})")
+                cdp.frames(3)
+                for _ in range(40):
+                    top, bottom, first, _last = cdp.value(at)
+                    if top > 500 or first:
+                        break
+                    self.finger(cdp, 195, max(top + 15, 120), 0, 250)
+                    cdp.frames(3)
+                self.assertTrue(top > 500 or first, 'the finger is held below the top of the chart')
+
+    def test_a_flick_over_a_chart_glides_on(self):
+        # The page scrolls under a finger as it does anywhere else: drawn
+        # quickly and let go, it runs on for a moment.
+        for page in self.PAGES:
+            with self.subTest(page=page):
+                cdp = self.tab(page, phone=True)
+                cdp.value(f"window.scrollTo(0, scrollY + {BOX}.getBoundingClientRect().top - 420)")
+                cdp.frames(12)
+                was = cdp.value('scrollY')
+                self.finger(cdp, 195, 600, 0, -150, steps=8)
+                cdp.wait_for(f'scrollY > {was} + 250', 5, 'the page to run on')
 
     def test_a_finger_drawn_across_a_chart_never_leaves_the_page(self):
         # A finger with no more chart to move that way was the browser's own
