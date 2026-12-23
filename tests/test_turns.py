@@ -141,7 +141,9 @@ class WithRecords(Turns):
     def stop(process: subprocess.Popen) -> None:
         if process.poll() is None:
             process.kill()
-        process.communicate()
+        process.wait(timeout=60)
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            pipe.close()
 
     def end(self, process: subprocess.Popen, send: str = '') -> None:
         """Let a command go on to its end, which must be a good one."""
