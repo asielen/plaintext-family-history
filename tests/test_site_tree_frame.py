@@ -17,9 +17,10 @@ What a relative gets:
   boxes that line up on a phone.
 - On Descendants a family folds away beside its couple, and "+ 14 below"
   says how many people a fold or the generations setting hides.
-- On a phone Descendants shows a couple together, and Pedigree a person and
-  both parents: the boxes are as wide as the names need, and a long name goes
-  on to a second line, never cut.
+- On a phone the chart comes before the words about it. Descendants shows a
+  couple together, and Pedigree and Fan a person and both parents on the first
+  screen: the boxes are as wide, and the rings as thick, as the names need,
+  and a long name goes on to a second line, never cut.
 - Descendants prints on as many sheets as its names need to stay readable,
   each with the start person's name.
 - By keyboard a chart is one Tab stop, and the arrow keys go box to box.
@@ -416,6 +417,51 @@ class PhonePedigreeTests(unittest.TestCase):
         self.assertEqual(self.draw(people, room=300, paper={'paper': True}), self.draw(people, room=None, paper={'paper': True}))
 
 
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class PhoneFanTests(unittest.TestCase):
+
+    def draw(self, people, room=300, wide=False, **state):
+        """The fan's height, its type sizes and what each person's cell says."""
+        s = {'type': 'fan', 'root': 'a1', 'gen': 3, 'dates': True, 'hide': False, 'shade': True, 'walls': True, 'room': room}
+        s.update(state)
+        svg = node(CHARTS_JS, 'out(M.draw({people: %s}, %s, %s).svg);' % (json.dumps(people), json.dumps(s), json.dumps(wide)))
+        said = {}
+        for key, body in re.findall(r'data-id="(a\d+)"[^>]*>(.*?)</g>', svg):
+            lines = re.findall(r'<(?:tspan|text class="chart-years"|text x)[^>]*>([^<]+)<', body)
+            said[key] = ' '.join(lines)
+        return float(re.search(r'viewBox="0 0 \S+ (\S+)"', svg).group(1)), sorted(re.findall(r'font-size="([\d.]+)"', svg)), said, svg
+
+    def test_its_rings_are_only_as_thick_as_the_names_need(self):
+        # The start person, at the foot, was under a phone's first screen.
+        for names in (['Ida Marr', 'Ira Cole'], ['Hiram Hartley', 'Harriet Josephine Webb', 'Calvin George Hartley', 'Edith Webb']):
+            people = _ancestors(names, gens=3)
+            usual, phone = self.draw(people, room=None), self.draw(people)
+            with self.subTest(names=names):
+                self.assertLess(phone[0], usual[0] - 28)
+                self.assertEqual(phone[1], usual[1], 'the same sizes of type')
+                self.assertEqual(phone[2], {k: f"{p['n']} 1876 to 1944" for k, p in people.items()})
+
+    def test_a_name_never_loses_a_letter_to_a_thinner_ring(self):
+        # A name too long for even the usual ring keeps that ring; the other
+        # ring is still only as thick as its own names need.
+        people = _ancestors(['Ida Marr', 'Ira Cole'], gens=3)
+        for key in ('a2', 'a3'):
+            people[key]['n'] = 'Bartholomew Maximilian Hartley-Wickstead'
+        usual, phone = self.draw(people, room=None), self.draw(people)
+        self.assertIn('…', usual[2]['a2'])
+        self.assertEqual(phone[2], usual[2])
+        self.assertLess(phone[0], usual[0] - 28)
+        people = _ancestors(['Bartholomew Maximilian Hartley-Wickstead'], gens=3)
+        self.assertEqual(self.draw(people)[2], self.draw(people, room=None)[2])
+
+    def test_paper_a_wide_screen_and_more_generations_have_the_usual_rings(self):
+        people = _ancestors(['Ida Marr', 'Ira Cole'], gens=4)
+        usual = self.draw(people, room=None)
+        self.assertEqual(self.draw(people, room=902)[3], usual[3])
+        self.assertEqual(self.draw(people, room=300, wide=True)[3], usual[3])
+        self.assertEqual(self.draw(people, gen=4)[3], self.draw(people, room=None, gen=4)[3])
+
+
 def _big_family() -> dict:
     """Ira Hartley with two wives; by the second, twenty children, each with
     a wife and two children of their own; one of the wives is living."""
@@ -531,6 +577,8 @@ class TreeFrameTests(unittest.TestCase):
         cls.out, _ = example_site(site)
 
     PHONES = ((390, 844), (360, 800))
+    # The same two with the browser's own bars on the screen.
+    BARS = ((390, 664), (360, 640))
 
     def tab(self, page, phone=False, width=1440, height=900):
         """`page`, its tree drawn, in a window or on a phone (True, or its size)."""
@@ -678,8 +726,9 @@ class TreeFrameTests(unittest.TestCase):
 
     def test_on_a_phone_a_low_box_has_its_card_over_it_clear_of_the_buttons(self):
         cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants', phone=True)
-        box, card = f"{SVG}.querySelectorAll('.chart-node')[6]", "document.querySelector('.chart-card')"
+        box, card = 'window.low', "document.querySelector('.chart-card')"
         choose = f"{box}.dispatchEvent(new MouseEvent('click', {{bubbles: true, cancelable: true, detail: 1}}))"
+        cdp.value(f"{box} = [...{SVG}.querySelectorAll('.chart-node')].find(n => n.getBoundingClientRect().top > innerHeight - 200); 1")
         cdp.value(choose)
         # So low that the card fits under its box only by lying over the buttons.
         cdp.value(f'window.scrollBy(0, {box}.getBoundingClientRect().bottom + {card}.offsetHeight + 28 - innerHeight)')
@@ -1073,9 +1122,22 @@ class TreeFrameTests(unittest.TestCase):
                   foot.top - Math.max(...r.map(q => q.bottom)), innerHeight - foot.bottom];
         }}); }})()"""
 
+    def test_on_a_phone_the_words_about_the_chart_come_after_it(self):
+        # On the screen and in the page, so a screen reader and the Tab key
+        # meet them where the eye does.
+        for phone in (False, True):
+            with self.subTest(phone=phone):
+                cdp = self.tab(self.PAGES[0], phone)
+                got = cdp.value("""(function () { var words = document.querySelector('.chart-lede');
+                    function before(a, b) { return !!(a.compareDocumentPosition(b) & 4) && a.getBoundingClientRect().bottom <= b.getBoundingClientRect().top; }
+                    return [before(words, document.querySelector('.chart-bar')), before(document.querySelector('.tree-frame'), words),
+                            before(document.querySelector('[data-chart-key]'), words), !!words.querySelector('a[href="related.html"]')]; })()""")
+                self.assertEqual(got, [not phone, phone, phone, True])
+
     def test_a_phones_fan_opens_on_a_person_and_both_parents_whole(self):
-        # At four generations the start person's name was half behind the strip.
-        for size in self.PHONES:
+        # At four generations the start person's name was half behind the
+        # strip, and under a browser's bars it was not on the screen at all.
+        for size in self.PHONES + self.BARS:
             for who in (EDITH, CALVIN, THOMAS, BRADFORD):
                 with self.subTest(size=size, who=who):
                     cdp = self.tab(f'charts.html#start={who}&type=fan', phone=size)
@@ -1086,7 +1148,7 @@ class TreeFrameTests(unittest.TestCase):
                     self.assertGreaterEqual(min(map(min, got)), 0, got)
 
     def test_a_phones_first_screen_shows_a_person_and_both_parents_whole(self):
-        for size in self.PHONES:
+        for size in self.PHONES + self.BARS:
             for who in (EDITH, CALVIN, THOMAS, 'long names'):
                 with self.subTest(size=size, who=who):
                     cdp = self.tab(f"charts.html#start={EDITH if who == 'long names' else who}&type=pedigree", phone=size)
@@ -1143,6 +1205,25 @@ class TreeFrameTests(unittest.TestCase):
                 cdp.wait_for(f'{width} >= {wide}', 5, 'the wide boxes')
                 cdp.phone()
                 cdp.wait_for(f'{width} < 138', 5, 'the narrow boxes')
+
+    def test_a_turned_phone_and_paper_have_the_usual_fan(self):
+        cdp = self.tab(f'charts.html#start={THOMAS}&type=fan', phone=True)
+        high = f"+{SVG}.getAttribute('viewBox').split(' ')[3]"
+        preview = "document.querySelector('[data-chart-opt=preview]').click()"
+        phone = cdp.value(high)
+        cdp.value(preview)
+        usual = cdp.value(high)
+        self.assertGreater(usual, phone + 20)
+        cdp.value(preview)
+        self.assertEqual(cdp.value(high), phone)
+        cdp.value("window.dispatchEvent(new Event('beforeprint'))")
+        self.assertEqual(cdp.value(high), usual, 'it prints as the preview shows it')
+        cdp.value("window.dispatchEvent(new Event('afterprint'))")
+        self.assertEqual(cdp.value(high), phone)
+        cdp.phone(844, 390)
+        cdp.wait_for(f'{high} === {usual}', 5, 'the usual rings')
+        cdp.phone()
+        cdp.wait_for(f'{high} === {phone}', 5, 'the thin rings')
 
     def test_the_controls_are_one_row_and_the_chart_is_on_the_first_screen(self):
         rows = """(function () { var bar = [...document.querySelector('.chart-bar').children].map(function (c) {

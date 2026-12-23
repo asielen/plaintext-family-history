@@ -405,6 +405,28 @@
     return best.map(function (line, k) { return fit(line, Math.floor(rooms2[k] / (size * 0.56))); });
   }
 
+  // The rings of a phone's fan, from the thinnest tried to the usual.
+  var RINGS = { least: 40, usual: 72, step: 4 };
+
+  /* The fan as the frame shows it. In a narrow one, at the three
+   * generations a phone opens at, the rings are only as thick as the names
+   * on them need, at the usual size: the start person, at the foot, is then
+   * on the first screen, with nearly all of the fan across it. No name says
+   * less than on the usual rings. */
+  function fanSvg(data, state, marks) {
+    var tries = [], thick = null;
+    if (isSlim(state) && state.gen === 3) {
+      for (var a = RINGS.least; a <= RINGS.usual; a += RINGS.step) {
+        for (var b = RINGS.least; b <= RINGS.usual; b += RINGS.step) tries.push([a, b]);
+      }
+      // The lowest fan first, and of two as low the one with its rings alike.
+      tries.sort(function (p, q) { return p[0] + p[1] - q[0] - q[1] || Math.abs(p[0] - p[1]) - Math.abs(q[0] - q[1]); });
+      var usual = drawFan(data, state, newMarks()).cut;
+      tries.some(function (t) { thick = t; return drawFan(data, state, newMarks(), t).cut === usual; });
+    }
+    return drawFan(data, state, marks, thick).svg;
+  }
+
   /* The fan: the start person at the hub and the ancestors in rings, over
    * the angle the archive's fan_degrees sets (180, 270 or 360). Inner
    * rings write the name along the ring; a ring whose cells are too short
@@ -414,9 +436,11 @@
    * given names over the family name; only a cell of the outer rings too
    * small for either cuts it. The hub grows to hold the start person's
    * name whole, and the drawing ends at the last ring with anyone in it,
-   * so a fan of three generations fills its frame. */
-  function fanSvg(data, state, marks) {
-    var G = state.gen;
+   * so a fan of three generations fills its frame. `thick` gives the rings
+   * another thickness than the usual. Returns the drawing, and what each
+   * cell too small for its name or its years says instead (`cut`). */
+  function drawFan(data, state, marks, thick) {
+    var G = state.gen, cut = '';
     var span = (data.fan_degrees || 180) * Math.PI / 180;
     var s = slots(data, state.root, G);
     var full = span > Math.PI * 1.01;
@@ -455,7 +479,7 @@
       var arcAtMid = (r + 32) * span / Math.pow(2, g);
       var mode = arcAtMid >= 72 ? 'arc' : 'radial';
       // An arc ring holds a name on two or three lines and its years.
-      var w = mode === 'arc' ? 72 : 120;
+      var w = mode === 'arc' ? (thick ? thick[g - 1] : RINGS.usual) : 120;
       rings.push({ mode: mode, rin: r, rout: r + w });
       r += w;
     }
@@ -467,7 +491,7 @@
         if (s.ids[j] || (state.walls && parentKnown)) { last = g; break; }
       }
     }
-    var R = last ? rings[last - 1].rout : r0, pad = 12;
+    var R = last ? rings[last - 1].rout : r0, pad = thick ? SLIM.edge : 12;
     var cx = R + pad, cy = R + pad;
     var top = Math.PI / 2 + span / 2;
     var bottom = cy + R * Math.max(0, -Math.cos(span / 2));
@@ -540,8 +564,10 @@
         }
         // `most` counts the name's lines, the years' line (when shown)
         // already set under them.
-        var lines = cellName(nameOf(data, key, state), size, most, roomFor);
+        var name = nameOf(data, key, state);
+        var lines = cellName(name, size, most, roomFor);
         var yrs = hasYears ? fanYears(data, key, state, Math.floor(yearsRoom(lines.length) / (ysz * 0.56)), marks) : '';
+        if (lines.join(' ') !== nameSplits(name, 1)[0][0] || yrs !== yearsOf(data, key, state)) cut += n + ' ' + lines.join(' ') + ' ' + yrs + '|';
         var st2 = stackLines(sizesFor(lines.length, !!yrs));
         var body = lines.map(function (line, k) {
           return '<tspan x="0" y="' + st2.base[k].toFixed(1) + '">' + esc(line) + '</tspan>';
@@ -573,10 +599,10 @@
     }).join('');
     var hubTags = nodeTags(data, state.root, state, 'chart-hub', marks);
     out.push(hubTags[0] + hub + hubText + hubTags[1]);
-    return '<svg class="family-chart chart-fan' + (state.sexes ? ' chart-sexes' : '') + '" data-name-size="' +
+    return { cut: cut, svg: '<svg class="family-chart chart-fan' + (state.sexes ? ' chart-sexes' : '') + '" data-name-size="' +
       smallest + '" viewBox="0 0 ' +
       W.toFixed(0) + ' ' + H.toFixed(0) + '" role="group" aria-label="Fan chart of the ancestors of ' +
-      esc(nameOf(data, state.root, state)) + '">' + out.join('') + '</svg>';
+      esc(nameOf(data, state.root, state)) + '">' + out.join('') + '</svg>' };
   }
 
   /* The pedigree: the start person on the left and each generation of
@@ -2325,9 +2351,9 @@
     function refit() {
       if (settle) global.clearTimeout(settle);
       settle = global.setTimeout(function () {
-        if (state.type === 'fan' || state.preview || printing || body.classList.contains('chart-leaves')) return;
+        if (state.preview || printing || body.classList.contains('chart-leaves')) return;
         var room = frame.room() / BOX_SCALE;
-        if (Math.min(room, state.room) < SLIM.under && Math.abs(room - state.room) > 20) render('.chart-root');
+        if (Math.min(room, state.room) < SLIM.under && Math.abs(room - state.room) > 20) render('.chart-root, .chart-hub');
       }, 150);
     }
     global.addEventListener('resize', refit);
@@ -2346,13 +2372,15 @@
       body.setAttribute('data-orient', state.orient);
       q('[data-chart-tiles-print]').innerHTML = '';
     });
-    // A pedigree is drawn again for the paper: tighter boxes, turned to
-    // the other orientation or split over two sheets when that is what
-    // keeps its names at 8 points (pedigreePrintPlan). The reader's own
-    // drawing comes back afterwards as they left it.
+    // A fan is drawn again for the paper as a wide screen has it, and a
+    // pedigree in tighter boxes, turned to the other orientation or split
+    // over two sheets when that is what keeps its names at 8 points
+    // (pedigreePrintPlan). The reader's own drawing comes back afterwards
+    // as they left it.
     global.addEventListener('beforeprint', function () {
-      if (state.type !== 'pedigree' || state.tiles > 1) return;
+      if (state.type === 'descendants' || state.tiles > 1) return;
       printing = true;
+      if (state.type === 'fan') { frame.forPaper(draw(data, state, true).svg); return; }
       var plan = pedigreePrintPlan(data, state);
       var marks = newMarks(), paperState = shaded(state);
       frame.forPaper(pedigreeSvg(data, paperState, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw }));
@@ -2370,7 +2398,7 @@
       if (!printing) return;
       printing = false;
       body.classList.remove('chart-halves');
-      if (state.preview) { render('.chart-root'); return; }
+      if (state.preview) { render('.chart-root, .chart-hub'); return; }
       frame.fromPaper();
       body.setAttribute('data-orient', state.orient);
       q('[data-chart-title]').textContent = chartTitle(data, state);
@@ -2379,6 +2407,8 @@
     });
     q('[data-chart-tools]').hidden = false;
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-how]'), function (el) { el.hidden = false; });
+    // On a phone the chart comes first and the words about it after it.
+    if (narrow) root.appendChild(q('.chart-lede'));
     render();
   }
 

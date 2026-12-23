@@ -470,6 +470,7 @@
         if (before.focus && doc.activeElement === doc.body) before.focus.focus({ preventScroll: true });
         global.scrollTo({ top: before.y, behavior: 'instant' });
         before = null;
+        changed();    // (a card beside its box was placed for another scroll)
       }, 0);
     });
 

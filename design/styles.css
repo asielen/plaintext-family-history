@@ -2569,11 +2569,14 @@ html:has(.tree-frame) { overscroll-behavior-x: contain; }
   .tree-frame-area a, .tree-frame-area [role="button"], .chart-card { scroll-margin-bottom: 3.25rem; }
 }
 .chart-sheet { margin: var(--space-3) 0; }
-/* On a phone the chart starts as close under the controls as their rows are
-   to each other, so its first screen holds more of it. */
+/* On a phone the title, the controls and the chart are as close as the rows
+   of controls are to each other, so the first screen holds more of the
+   chart; the words about it come after it (vendor/fha-charts.js). */
 @media screen and (max-width: 40rem) {
-  .chart-tools { margin-bottom: var(--space-2); }
+  .chart-page > h1 { margin-bottom: var(--space-2); }
+  .chart-tools { margin: var(--space-2) 0; }
   .chart-sheet, .chart-sheet .chart-body { margin-top: 0; }
+  .chart-page > .chart-lede:last-child { margin-top: var(--space-3); }
 }
 /* A chart wider than the screen scrolls sideways with the family tree's
    soft shadow at the edge it runs past, so it never looks cut off. */
