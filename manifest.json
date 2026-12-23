@@ -167,7 +167,7 @@
     {
       "path": ".agents/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "28ff6d1be756e202a1c5a169af11137c6e39e31c95c650f7d1dc45c1d19288b0",
+      "sha256": "70d293b4b3a193e0b9d16cc2868afb0af872f0d2ab3e0168d84f95fcb7ae471a",
       "spec_version": "2.95",
       "src": ".claude/skills/process-source/already-held.md"
     },
@@ -508,7 +508,7 @@
     {
       "path": ".claude/skills/process-source/already-held.md",
       "category": "operating",
-      "sha256": "28ff6d1be756e202a1c5a169af11137c6e39e31c95c650f7d1dc45c1d19288b0",
+      "sha256": "70d293b4b3a193e0b9d16cc2868afb0af872f0d2ab3e0168d84f95fcb7ae471a",
       "spec_version": "2.95"
     },
     {

@@ -216,7 +216,11 @@
   files: [.claude/skills/process-source/SKILL.md]
 - id: PS-02b
   rule: Another copy of a record, held on its own, is its own source joined by copy_of, and the two count as one piece of evidence
-  phrase: "The two are one piece of evidence, and their claims never back each other up."
+  phrase: "the two sources are one piece of evidence, and their claims never back each other up"
+  files: [.claude/skills/process-source/already-held.md]
+- id: PS-02c
+  rule: The document an index entry points at is filed as its own source and named on the entry, never tucked into it
+  phrase: "File it as a source of its own and draft from it in full."
   files: [.claude/skills/process-source/already-held.md]
 - id: LT-03
   rule: records-to-get sends a letter request to the page that holds the letter's privacy rules

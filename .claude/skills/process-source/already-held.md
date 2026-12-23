@@ -31,12 +31,13 @@ Ask whether both pictures show **the same sheet, or the same line of the same sh
 - the same article, in the same paper, on the same day, however it was clipped, photographed or printed out;
 - the same census sheet, from any website, and a household that runs over onto the next page;
 - the same certificate or the same register entry, one of them a phone photo of the other;
-- an index entry and the very document it was made from;
+- an index entry for a document the archive already has;
 - a photo of a gravestone and an online memorial for that grave.
 
-**One record in two copies, each held on its own.** Two sources that count as one:
+**One record, held twice.** Two sources that count as one:
 - a county's copy and a state's copy of one certificate;
-- a certificate written out from a register, and the entry in the register.
+- a certificate written out from a register, and the entry in the register;
+- the document itself, where the archive has only an index entry or an abstract of it.
 
 **Two pieces of evidence, kept apart:**
 - one story printed in two papers, or in one paper on two days;
@@ -62,7 +63,10 @@ Show him both, say why they are the same, and ask. Nothing below happens without
   fha source merge <keep> <fold in>
   ```
   It refuses when the two hold accepted facts about different people. That is a sign they are not the same paper, or that one was put on the wrong person: stop and show him.
-- **It is another copy, held on its own** (the state's, where the archive has the county's). File it as a source of its own that names the first in its frontmatter, `copy_of: s-…` (SPEC A.6). Draft only what it says that the first does not. The two are one piece of evidence, and their claims never back each other up.
+- **It is another copy, held on its own** (the state's, where the archive has the county's). File it as a source of its own that names the first in its frontmatter, `copy_of: s-…` (SPEC A.6). Draft only what it says that the first does not.
+- **It is the document itself, and the archive has only the index entry** (the certificate he sent for has come). File it as a source of its own and draft from it in full. The index entry names it, `obtained: s-…` under its `original:`, and it leaves his list of records to get ([`questions.md`](questions.md)).
+
+In the last two, the two sources are one piece of evidence, and their claims never back each other up.
 
 Afterwards, look for anything one picture shows that the other does not (a margin note, the back, a line cut off) and add it to the transcript or `## Notes`. Claims that now say the same thing twice from one record are his to settle in `review-claims`.
 
