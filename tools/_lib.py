@@ -19467,13 +19467,15 @@ def _extend_relationship_entry(
 
 
 def _tie_entry_lines(people: dict[str, tuple[Path, dict]], other: str, entry_type: str,
-                     nature: str, claim_id: str) -> list[str]:
-    """The entry a tool writes for one tie a claim makes. Biological is the
-    default nature of a parent or child entry (SPEC §9), so it is not
-    written out."""
+                     nature: str, claim_id: str, links: LinkWriter | None) -> list[str]:
+    """The entry a tool writes for one tie a claim makes, with its links as this
+    archive writes them (`links: obsidian`, SPEC §18). Biological is the default
+    nature of a parent or child entry (SPEC §9), so it is not written out."""
     default = nature == 'biological' and entry_type in ('parent', 'child')
-    return format_relationship_entry(other, _person_label(people, other), entry_type,
-                                     '' if default else nature, [claim_id])
+    head = ['---', 'relationships:']
+    text = '\n'.join([*head, *format_relationship_entry(
+        other, _person_label(people, other), entry_type, '' if default else nature, [claim_id]), '---', ''])
+    return convert_written_links('', text, links).split('\n')[len(head):-2]
 
 
 def plan_relationship_entries(
@@ -19482,7 +19484,7 @@ def plan_relationship_entries(
     alias_map: dict[str, str] | None,
     *, only: set[tuple[str, str]] | None = None,
     claim_sources: dict[str, str] | None = None,
-    read_text=None,
+    read_text=None, links: LinkWriter | None = None,
 ) -> dict:
     """The `relationships:` edits a set of accepted claims calls for, worked
     out in memory before anything is written.
@@ -19499,7 +19501,7 @@ def plan_relationship_entries(
     there, must hold every tie. `only` limits the work to `(person, claim)`
     pairs (lint's W115 set). `claim_sources` maps a claim id to the source
     it sits in. `read_text(path)` reads a record exactly (defaults to
-    `read_text_exact`).
+    `read_text_exact`). `links` is how this archive writes its links.
 
     Returns {'edits': {path: {'pid', 'before', 'after', 'lines'}},
     'problems': [plain text], 'no_list': [(pid, other, type, cid)]}. Every
@@ -19562,7 +19564,7 @@ def plan_relationship_entries(
                     changed_keys={'relationships'})
                 new_text = extended if why is None else None
             else:
-                item = _tie_entry_lines(people, other, entry_type, nature, cid)
+                item = _tie_entry_lines(people, other, entry_type, nature, cid, links)
                 new_text, why = add_relationship_entry(edit['after'], item, resolve=resolve)
             if new_text is None:
                 problems.append(
@@ -19685,8 +19687,9 @@ def _drop_tool_entries(
     line, what `written` gives for it: the keys a tool writes in the order it
     writes them, the same quotes and link, no comment, at this list's own
     indent. Anything else in an entry means the owner had a hand in it, and
-    then it is his: a bare `to: Margaret` he typed gains only a `claims:` line
-    when the claim is accepted. Returns `(new text, entries gone)`."""
+    then it is his. A tie he typed never comes to read like this: a claim that
+    joins it is listed on a line of its own (`_item_with_claims`). Returns
+    `(new text, entries gone)`."""
     lines = text.split('\n')
     located = _relationship_block_items(lines)
     if located is None:
@@ -19759,16 +19762,14 @@ def plan_relationship_corrections(
         return relationship_entry_support(claim, pid, entry, alias_map)
 
     def lost(pid: str, entry: dict) -> bool:
-        return (not is_merged_meta(people[pid][1])
-                and support(after, pid, entry) < support(before, pid, entry))
+        return support(after, pid, entry) < support(before, pid, entry)
 
     def written(_pid: str, entry: dict) -> list[str]:
         role = str(entry.get('type') or '').strip().lower()
         other = relationship_entry_target(entry, alias_map)
         if other is None or role not in _ENTRY_TYPE_PHRASE:
             return []
-        return _links_as_written(_tie_entry_lines(
-            people, other, role, claim_relationship_nature(before, role), cid), links)
+        return _tie_entry_lines(people, other, role, claim_relationship_nature(before, role), cid, links)
 
     def unsaid(pid: str, entry: dict) -> tuple[str, bool] | None:
         """(what an entry left as it is has that the claim does not say, whether
@@ -19791,11 +19792,9 @@ def plan_relationship_corrections(
     plan = plan_relationship_removals([cid], people, alias_map, only=lost, written=written)
     edits = plan['edits']
     added = plan_relationship_entries(
-        [after], people, alias_map, claim_sources=sources,
+        [after], people, alias_map, claim_sources=sources, links=links,
         read_text=lambda path: edits[path]['after'] if path in edits else read_text_exact(path))
     for path, edit in added['edits'].items():
-        # Now, since a line just taken out of his entry may read like one of the new entry's.
-        edit['after'] = convert_written_links(edit['before'], edit['after'], links)
         edits[path] = {**edit, 'before': edits[path]['before'],
                        'lines': edits[path]['lines'] + edit['lines']} if path in edits else edit
     stranded = []
@@ -19809,14 +19808,6 @@ def plan_relationship_corrections(
                 stranded.append((pid, name, phrase, found[0], other if found[1] else ''))
     return {'edits': edits, 'problems': plan['problems'] + added['problems'],
             'no_list': added['no_list'], 'stranded': stranded}
-
-
-def _links_as_written(item_lines: list[str], links: LinkWriter | None) -> list[str]:
-    """An entry's lines with its links as this archive writes them
-    (`links: obsidian`, SPEC §18), by the pass that writes every record."""
-    head = ['---', 'relationships:']
-    text = '\n'.join([*head, *item_lines, '---', ''])
-    return convert_written_links('', text, links).split('\n')[len(head):-2]
 
 
 def relationship_plan_lines(

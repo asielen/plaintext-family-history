@@ -12252,8 +12252,9 @@ def _fix_applied(
         claim = _claim_by_id(registry, cid)
         if claim is not None:
             by_cid[cid] = claim
+    links = _link_writer_for(registry)
     plan = plan_relationship_entries(list(by_cid.values()), people, registry.alias_map,
-                                     only=registry.unapplied_claims)
+                                     only=registry.unapplied_claims, links=links)
     # A claim naming only one side of its tie (a child with no parent named)
     # owes no entry anyone can write; say so rather than skip it quietly.
     for pid, cid in sorted(registry.unapplied_claims):
@@ -12266,7 +12267,6 @@ def _fix_applied(
                 "the tie, so there is no entry to write. Add the other person to the claim's "
                 "roles:, or write the entry by hand.")
     prefix = '--fix-applied dry-run: ' if dry_run else ''
-    links = _link_writer_for(registry)
     for edit in plan['edits'].values():
         edit['after'] = convert_written_links(edit['before'], edit['after'], links)
     for path, edit in plan['edits'].items():

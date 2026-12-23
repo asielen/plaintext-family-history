@@ -2936,7 +2936,8 @@ def _apply_relationships(
             plan = plan_relationship_corrections(*corrected, people, aliases,
                                                  claim_sources=sources, links=links)
         elif accepted:
-            plan = plan_relationship_entries(accepted, people, aliases, claim_sources=sources)
+            plan = plan_relationship_entries(accepted, people, aliases, claim_sources=sources,
+                                             links=links)
         else:
             plan = plan_relationship_removals(uncited, people, aliases)
         for pid in sorted({p for c in named for p in claim_person_pids(c, aliases)} - set(people)):

@@ -236,20 +236,27 @@ class TheTieMovesTests(_Corrections):
                       self.record(JOHN).read_text(encoding='utf-8'))
 
     def test_a_new_entry_has_the_archives_links_whatever_he_typed(self) -> None:
-        # The line this takes out of his entry is, word for word, how the line
-        # of the new one starts out. Left that way it is a link to nothing, and
-        # the next correction would not know the entry for a tool's.
-        self.in_obsidian(_claim(BIRTH))
-        claim.run_claim(self.root, claim_id=CID, status='accepted')
-        self.give(ADA, _entry(THOMAS, 'parent', CID, more='    note: Ask Rose.\n'))
-        code, said = self.run_cli(CID, '--persons', f'{ADA},{MARGARET}',
-                                  '--role', f'child:{ADA}', '--role', f'parent:{MARGARET}')
-        self.assertEqual(code, EXIT_CLEAN, said)
-        self.assertEqual(self.listed(ADA), [(THOMAS, 'parent', []), (MARGARET, 'parent', [CID])])
-        self.assertNotIn(f'[[{CID}]]', self.record(ADA).read_text(encoding='utf-8'))
-        code, said = self.run_cli(CID, *self.TO_JOHN)
-        self.assertEqual(code, EXIT_CLEAN, said)
-        self.assertEqual(self.listed(ADA), [(THOMAS, 'parent', [])])
+        # He cites the birth by its bare id, on a line this takes out, or in an
+        # entry that is folded into another. An entry written the same way holds
+        # a link to nothing, and the next correction does not know it for a tool's.
+        for his, left in ((_entry(THOMAS, 'parent', CID, more='    note: Ask Rose.\n'), [(THOMAS, 'parent', [])]),
+                          (_entry(MARGARET, 'parent', CID), [])):
+            with self.subTest(his=his):
+                self.in_obsidian(_claim(BIRTH))
+                claim.run_claim(self.root, claim_id=CID, status='accepted')
+                path = self.record(ADA)
+                path.write_text(path.read_text(encoding='utf-8').removesuffix('---\n')
+                                + f'{his}---\n\n# Ada Hartley\n\nBorn on the farm.\n', encoding='utf-8',
+                                newline='\n')
+                code, said = self.run_cli(CID, '--persons', f'{ADA},{MARGARET},{JOHN}',
+                                          '--role', f'child:{ADA}', '--role', f'parent:{MARGARET},{JOHN}')
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.assertRegex(path.read_text(encoding='utf-8'),
+                                 rf'"\[\[hartley__john_{JOHN}\|John Hartley\]\]"\n    type: parent\n'
+                                 rf'    claims: \["\[\[[^\]|]+#Claims\|{CID}\]\]"\]\n')
+                code, said = self.run_cli(CID, *self.TO_JOHN)
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.assertEqual(self.listed(ADA), left)
 
     def test_windows_line_endings_are_kept(self) -> None:
         self.accepted(_claim(BIRTH))
@@ -663,6 +670,12 @@ class WhatTheClaimNeverMadeTests(_Corrections):
             code, said = self.run_cli(CID, '--type', ctype)
             self.assertEqual(code, EXIT_CLEAN, said)
             self.assertNotIn('does not say so', said)
+        # One that names Ada as a parent, of John, does not give her Margaret for one.
+        self.accepted(_claim(f'  roles:\n    deceased: {JOHN}\n    parent: {ADA}\n    informant: {MARGARET}\n',
+                             ctype='death', people=(JOHN, ADA, MARGARET)))
+        self.give(ADA, _entry(MARGARET, 'parent', CID))
+        code, said = self.run_cli(CID, '--type', 'death')
+        self.assertIn(f'Margaret Cole as a parent, citing {CID}, which does not say so.', said)
         before = self._cited('marriage')
         code, said = self.run_cli(CID, '--persons', f'{JOHN},{MARGARET}', '--role',
                                   f'spouse:{JOHN},{MARGARET}')
