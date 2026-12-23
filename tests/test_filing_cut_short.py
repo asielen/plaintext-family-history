@@ -140,7 +140,7 @@ class CutShortBase(BatchBase):
         return re.findall(r'^  (\S.*?): (.*)$', said, re.M)
 
     def as_told(self, said):
-        """Move things as the lines say."""
+        """Move things as the lines say, and nothing else."""
         aside = self.archive.parent / 'aside'
         aside.mkdir(exist_ok=True)
         for name, what in self.lines(said):
@@ -148,7 +148,7 @@ class CutShortBase(BatchBase):
             if what.startswith('it may be the only whole one'):     # he looks, and it is the good one
                 shutil.copy2(path, path.with_name(path.name.removesuffix('_exiftool_tmp')))
                 path.rename(aside / path.name)
-            elif what.startswith(('a copy of', 'where the copy of', 'left from')):
+            elif what.startswith(('a copy of', 'where the copy of')) or what.endswith('so move the two together'):
                 path.rename(aside / path.name)
         for name, what in self.lines(said):
             if own := re.match(r'(?:the original of|this is) (.*)', what):
@@ -471,6 +471,13 @@ class TheNote(CutShortBase):
                 self.assertEqual(seen, [('inbox/scans/ash.txt', 0, 3, command), ('inbox/scans/birch.txt', 1, 3, command),
                                         ('inbox/scans/cedar.txt', 1, 3, command)][:count])
                 self.assertEqual(self.notes(), [])
+
+    def test_when_the_last_one_was_cut_short_there_are_no_others(self):
+        self.cut_at(3, False, *self.three_letters(), only='_write_new_record')
+        self.answer = 'n'
+        said = self.notice('inbox/none.txt')
+        self.assertIn('cut short at inbox/scans/cedar.txt, with 2 of 3 filed', said)
+        self.assertNotIn('For the others', said)
 
     def test_it_has_no_path_of_this_computer(self):
         self.person()

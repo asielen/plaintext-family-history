@@ -5248,7 +5248,7 @@ def filings_cut_short(archive_root: str | Path, fha_config: dict, *, typed_root:
                     + (f'{note["source_id"]} does not list its files yet' if note['joins'] else
                        'That one has no record yet') + ', and this is where its files are now:')
             how = half['how']
-            if note['total'] > 1:
+            if note['done'] + 1 < note['total']:
                 how += ('\nFor the others, run the whole command again:\n  '
                         + _with_root(note['command'], typed_root))
             found.append({'said': said, 'files': half['files'], 'how': how + (
@@ -5318,7 +5318,8 @@ def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
                 f'the original of {own}' if alias == original else f'this is {own}'))
             if alias in half:
                 lines.append(f'{alias}{EXIFTOOL_TMP_SUFFIX}: ' + (
-                    'left from writing into that copy' if copy else 'it may be the only whole one, so do not delete it'))
+                    'left from writing into that copy, so move the two together' if copy else
+                    'it may be the only whole one, so do not delete it'))
                 damaged += [] if copy else [path]
             move_out |= copy
             move_back |= not copy and alias != own
