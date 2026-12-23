@@ -476,6 +476,27 @@ class TypeTests(_Base):
             reorganize._standalone_main(['--root', str(self.root), *words[1:], '--yes'])
         self.assertTrue((self.root / f'documents/census/census_{SID}.jpg').is_file(), said)
 
+    def test_a_record_called_dna_is_kept_out_of_what_he_shares(self) -> None:
+        # Filing a DNA result marks it (SPEC §8.5.5); so does saying later that it is one.
+        for before, after, says in (
+                ('', 'dna', True), ('restricted: false\n', 'dna', True), ('restricted: true\n', 'dna', True),
+                ('restricted: dna\n', 'dna', False), ('restricted: by-request\n', 'by-request', False)):
+            with self.subTest(before=before):
+                self.src.write_bytes(RECORD.replace('external_links:', before + 'external_links:').encode())
+                code, preview = self.set('--type', 'dna', '--dry-run')
+                self.assertEqual(code, EXIT_CLEAN, preview)
+                self.assertEqual('restricted: ' in preview.replace('\n restricted:', '\n '), says, preview)
+                code, said = self.set('--type', 'dna')
+                self.assertEqual(code, EXIT_CLEAN, said)
+                moved = self.root / f'sources/dna/census_{SID}.md'
+                self.assertEqual(self.meta(moved)['restricted'], after)
+                self.assertEqual('restricted: ' in said, says, said)
+                self.assertEqual('`restricted: dna` stays on it' in said, says, said)
+                self.undo(said)
+                # The type goes back; a private record is never opened by an undo.
+                self.assertEqual(self.meta()['source_type'], 'other')
+                self.assertEqual(self.meta()['restricted'], after)
+
     def test_odd_types_are_written_and_warned_about(self) -> None:
         for kind, words in (('proof-argument', '`authored`'), ('photo', 'documents folders')):
             with self.subTest(kind=kind):

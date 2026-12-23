@@ -4051,6 +4051,15 @@ def run_source_set(
             put('source_type', [f'source_type: {source_type}'])
             expected['source_type'] = source_type
             said.append(f'type: {old_type or "(none)"} -> {source_type}')
+            mark = _restricted_marker(meta)
+            if source_type == 'dna' and mark not in ('dna', 'by-request'):
+                # DNA never goes into anything shared (SPEC §19, lint E017), so
+                # the mark `fha process --type dna` writes is written here too.
+                put('restricted', ['restricted: dna'])
+                expected['restricted'] = 'dna'
+                said.append(f'restricted: {mark or "(none)"} -> dna, which keeps a DNA record out of what you share')
+                lost.append('how the record could be shared (`restricted: dna` stays on it; if it was '
+                            'never DNA, take that line out by hand)')
             for move in moves:
                 new_text, count = rewrite_file_line(new_text, move['old'], move['new'])
                 if count != 1:
