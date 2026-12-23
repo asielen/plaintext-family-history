@@ -223,6 +223,131 @@ class ChartDataPrivacyTests(_ChartsBase):
         self.assertTrue(data['people'][father]['pv'])
         self.assertEqual(data['people'][father]['p'][0][0], 'p-cccccccccc')
 
+    def test_a_dead_grandson_hangs_under_his_living_mother(self):
+        # Pat is living with a recorded child, so an adult: a Private card, with
+        # her dead son Carl under her. Kim is living with no birth and no child
+        # recorded, so may be a child: not in the file.
+        people = {'p-aaaaaaaaaa': ('Gus Hartley', 'false'), 'p-bbbbbbbbbb': ('Pat Hartley', 'true'),
+                  'p-cccccccccc': ('Carl Webb', 'false'), 'p-dddddddddd': ('Umberto Hartley', 'false'),
+                  'p-eeeeeeeeee': ('Kim Hartley', 'true')}
+        for pid, (name, living) in people.items():
+            self._seed_person(pid, name, surname=name.split()[-1], living=living)
+        for child, parent in (('p-bbbbbbbbbb', 'p-aaaaaaaaaa'), ('p-cccccccccc', 'p-bbbbbbbbbb'),
+                              ('p-dddddddddd', 'p-aaaaaaaaaa'), ('p-eeeeeeeeee', 'p-dddddddddd')):
+            self._parent(child, parent)
+        self._run(linked=False)
+        data = self._data()['people']
+        self.assertEqual(set(data), {'p-aaaaaaaaaa', 'p-cccccccccc', 'p-dddddddddd', 'x1'})
+        self.assertEqual(data['x1'], {'pv': 1, 'p': [['p-aaaaaaaaaa', '', '']]})
+        self.assertEqual([t[0] for t in data['p-cccccccccc']['p']], ['x1'])
+        # A link goes only to a page that is there.
+        for person in data.values():
+            if person.get('u'):
+                self.assertTrue((self.out_dir / person['u']).is_file(), person['u'])
+
+    def _written(self):
+        """(name, text) of each page and data file the build wrote from the
+        records (the scripts in vendor/ are the same on every site)."""
+        for path in sorted(self.out_dir.rglob('*')):
+            if path.suffix in ('.html', '.json', '.js') and path.parent.name != 'vendor':
+                yield path.name, path.read_text(encoding='utf-8')
+
+    def _two_records(self):
+        self._seed_person('p-aaaaaaaaaa', 'Pat Hartley', surname='Hartley', sex='F')
+        self._seed_person('p-bbbbbbbbbb', 'Gus Hartley', surname='Hartley')
+        self._seed_source('s-1111111111', 'Family record', source_type='interview')
+        self._seed_source('s-2222222222', 'Sealed record', source_type='vital-record', restricted=1)
+
+    def _tie(self, n, child, parent, confidence='high', *, source='s-1111111111', subtype=None):
+        cid = f'c-{n:010d}'
+        self._seed_claim(cid, source, 'relationship', 'Parent', confidence=confidence,
+                         subtype=subtype, persons=(child, parent),
+                         roles={child: 'child', parent: 'parent'})
+        self._parent(child, parent, claim_id=cid)
+        return cid
+
+    def test_a_sealed_certificate_does_not_lift_a_family_story(self):
+        # A family story on the shared record, a certificate in a sealed one.
+        # A firm line on the shared site would say that better proof exists.
+        self._two_records()
+        self._tie(1, 'p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'low')
+        self._tie(2, 'p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'high', source='s-2222222222')
+        for linked, mark in ((False, 'w'), (True, '')):
+            self._run(linked=linked)
+            self.assertEqual(self._data()['people']['p-aaaaaaaaaa']['p'],
+                             [['p-bbbbbbbbbb', '', mark]], linked)
+
+    def test_a_census_naming_both_does_not_draw_a_sealed_tie(self):
+        # That Pat is Sam's mother is in a sealed record only. A shared census
+        # line names the two of them, and says nothing about whose child he is.
+        for living in ('false', 'true'):
+            with self.subTest(living=living):
+                self.tearDown()
+                self.setUp()
+                self._two_records()
+                self.conn.execute("UPDATE persons SET living = ? WHERE id = 'p-aaaaaaaaaa'", (living,))
+                self._born('p-aaaaaaaaaa', '1961')
+                self._seed_person('p-cccccccccc', 'Sam Webb', surname='Webb')
+                self._tie(1, 'p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+                sealed = self._tie(2, 'p-cccccccccc', 'p-aaaaaaaaaa', source='s-2222222222')
+                self._seed_source('s-3333333333', '1990 census')
+                self._seed_claim('c-3333333333', 's-3333333333', 'residence', 'Lived at 4 Elm St',
+                                 persons=('p-aaaaaaaaaa', 'p-cccccccccc'))
+                self._run(linked=False)
+                self.assertNotIn('p', self._data()['people']['p-cccccccccc'])
+                for name, text in self._written():
+                    self.assertNotIn(sealed, text, name)
+
+    def test_a_tie_to_a_private_card_says_nothing_about_its_proof(self):
+        # Every tie is a family story. Umberto's own fades. Pat is living, so
+        # neither her tie to Gus nor her dead son Carl's tie to her does: a
+        # faded line would tell a visitor that her parentage rests on a story.
+        self._two_records()
+        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-aaaaaaaaaa'")
+        self._seed_person('p-cccccccccc', 'Carl Webb', surname='Webb')
+        self._seed_person('p-dddddddddd', 'Umberto Hartley', surname='Hartley')
+        self._tie(1, 'p-aaaaaaaaaa', 'p-bbbbbbbbbb', 'low')
+        self._tie(2, 'p-cccccccccc', 'p-aaaaaaaaaa', 'low')
+        self._tie(3, 'p-dddddddddd', 'p-bbbbbbbbbb', 'low')
+        self._run(linked=False)
+        data = self._data()['people']
+        self.assertEqual(data['p-dddddddddd']['p'], [['p-bbbbbbbbbb', '', 'w']])
+        self.assertEqual(data['x1']['p'], [['p-bbbbbbbbbb', '', '']])
+        self.assertEqual([t[:3] for t in data['p-cccccccccc']['p']], [['x1', '', '']])
+
+    def test_withheld_mothers_and_a_sealed_marriage_leave_no_trace(self):
+        # Tom has a son by one restricted woman and a daughter by another, and
+        # married Cleo, the daughter's stepmother, in a sealed record.
+        self._seed_person('p-aaaaaaaaaa', 'Tom Webb', surname='Webb')
+        for pid, name in (('p-bbbbbbbbbb', 'Ann Secret'), ('p-cccccccccc', 'Bea Hidden')):
+            self._seed_person(pid, name, surname=name.split()[-1], sex='F',
+                              frontmatter_extra='restricted: true')
+        self._seed_person('p-dddddddddd', 'Sam Webb', surname='Webb')
+        self._seed_person('p-eeeeeeeeee', 'Sue Webb', surname='Webb', sex='F')
+        self._seed_person('p-ffffffffff', 'Cleo Ford', surname='Ford', sex='F')
+        self._seed_source('s-1111111111', 'Family record', source_type='vital-record')
+        self._seed_source('s-2222222222', 'Sealed record', source_type='vital-record', restricted=1)
+        self._seed_source('s-3333333333', 'Birth record', source_type='vital-record')
+        self._tie(1, 'p-dddddddddd', 'p-aaaaaaaaaa')
+        self._tie(2, 'p-dddddddddd', 'p-bbbbbbbbbb', source='s-3333333333')
+        self._tie(3, 'p-eeeeeeeeee', 'p-aaaaaaaaaa')
+        self._tie(4, 'p-eeeeeeeeee', 'p-cccccccccc', source='s-3333333333')
+        self._tie(5, 'p-eeeeeeeeee', 'p-ffffffffff', subtype='step')
+        self._seed_claim('c-6666666666', 's-2222222222', 'marriage', 'Married', date_edtf='1950',
+                         persons=('p-aaaaaaaaaa', 'p-ffffffffff'),
+                         roles={'p-aaaaaaaaaa': 'spouse', 'p-ffffffffff': 'spouse'})
+        self._spouses('p-aaaaaaaaaa', 'p-ffffffffff', '1950-01-01', claim_id='c-6666666666')
+        self._run(linked=False)
+        data = self._data()['people']
+        # Each child sits under Tom, with no hint of a mother held back.
+        self.assertEqual(data['p-dddddddddd']['p'], [['p-aaaaaaaaaa', '', '']])
+        self.assertEqual(data['p-eeeeeeeeee']['p'],
+                         [['p-aaaaaaaaaa', '', ''], ['p-ffffffffff', 'step', '']])
+        self.assertFalse([k for k, v in data.items() if v.get('sp') or v.get('pv')])
+        for name, text in self._written():
+            for word in ('p-bbbbbbbbbb', 'p-cccccccccc', 'c-6666666666', '1950'):
+                self.assertNotIn(word, text, f'{word} in {name}')
+
     def test_a_private_cards_own_living_family_stays_out(self):
         # A living adult's living wife and living children are not drawn
         # through them, even as Private cards.
@@ -287,7 +412,7 @@ class ChartDataPrivacyTests(_ChartsBase):
         for k in private:
             self.assertNotIn('sp', data['people'][k])
 
-    def test_a_weak_tie_is_marked_and_a_private_tie_is_not(self):
+    def test_a_weak_tie_is_marked(self):
         self._seed_person('p-aaaaaaaaaa', 'Thomas Hartley', surname='Hartley')
         self._seed_person('p-bbbbbbbbbb', 'Story Father', surname='Hartley')
         self._seed_source('s-1111111111', 'Family story', source_type='interview')

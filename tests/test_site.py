@@ -239,34 +239,6 @@ class _Base(unittest.TestCase):
 
 
 
-def _run_with_tree_data(self, *, linked=False, dry_run=False, workbench=False):
-    """Build the site, then write the neutral tree data beside it
-    (`data/tree_{p}_descendants.json` and `_hourglass.json` for each person
-    with a page and a family), straight from the engine (`_build_tree_data`).
-    No page draws from it; these tests keep its privacy rules proved, and it
-    in step with `fha views tree`."""
-    result = _Base._run(self, linked=linked, dry_run=dry_run, workbench=workbench)
-    conn = site.open_index_db(self.archive_root, site._REQUIRED_TABLES, strict=False)
-    try:
-        builder = site._SiteBuilder(conn, self.archive_root,
-                                    site.load_fha_yaml(self.archive_root, strict=False),
-                                    self.out_dir, linked=linked)
-        builder.prepare()
-        data = self.out_dir / 'data'
-        data.mkdir(parents=True, exist_ok=True)
-        for pid in sorted(builder.person_pages):
-            trees = {mode: builder._build_tree_data(pid, mode, site._DESCENDANT_TREE_MAX_HOPS,
-                                                    builder.persons_dir)
-                     for mode in ('descendants', 'hourglass')}
-            if any(e['type'] in ('parent', 'child') for e in trees['descendants']['edges']):
-                for mode, tree in trees.items():
-                    (data / f'tree_{pid}_{mode}.json').write_text(
-                        json.dumps(tree, indent=2, ensure_ascii=False), encoding='utf-8')
-    finally:
-        conn.close()
-    return result
-
-
 class SourcePageTests(_Base):
     def test_source_page_has_citation_claims_and_status(self):
         self._seed_person('p-aaaaaaaaaa', 'Jane Doe')
@@ -6831,14 +6803,6 @@ class StandaloneRedactionAuditTests(_Base):
         # The redacted source/person pages must not exist at all.
         self.assertFalse((self.out_dir / 'sources' / 's-2222222222.html').exists())
         self.assertFalse((self.out_dir / 'persons' / 'p-bbbbbbbbbb.html').exists())
-        # The tree JSON artifacts are another surface: no node url may point at a
-        # person page that wasn't generated, and no living person may be named.
-        for data in self.out_dir.glob('data/*.json'):
-            tree = json.loads(data.read_text(encoding='utf-8'))
-            for n in tree['nodes']:
-                if n['url']:
-                    self.assertTrue((self.out_dir / 'persons' / Path(n['url']).name).exists(),
-                                    f'{data.name} node url -> missing page {n["url"]}')
 
 
 # XML namespace URIs are required string constants in an SVG library, not
@@ -6862,8 +6826,7 @@ def _remote_urls_in_vendor_js(text):
 
 class TreeTests(_Base):
     """The chart scripts go out with the site and load nothing from the
-    network, a site with no root person still builds, and the neutral tree
-    data shows a living adult as Private and leaves a living child out."""
+    network, and a site with no root person still builds."""
 
     def test_vendor_copied_and_offline(self):
         self._seed_person('p-aaaaaaaaaa', 'Solo')
@@ -6903,49 +6866,14 @@ class TreeTests(_Base):
         # No home family chart (it would be on charts.html).
         self.assertNotIn('id="fha-pedigree"', self._read('charts.html'))
 
-    def test_tree_shows_a_living_adult_as_private_and_drops_a_living_child(self):
-        # A living person reached mid-tree used to be dropped outright with
-        # the whole line below. Under owner decisions D16 and D20 (chart plan
-        # 13-2) the tree data follows the home tree's rule instead: Pat is
-        # living with a recorded child, so an adult, and is a "Private" card
-        # under a placeholder id, and her dead son Carl shows below her. A
-        # living person not known to be an adult (Kim: no birth and no child
-        # recorded) is still dropped outright.
-        self._seed_person('p-cccccccccc', 'Grandparent Gus', surname='Gus')
-        self._seed_person('p-bbbbbbbbbb', 'Parent Pat', surname='Pat', living='true')
-        self._seed_person('p-aaaaaaaaaa', 'Child Carl', surname='Carl')
-        self._seed_person('p-dddddddddd', 'Uncle Umberto', surname='Umberto')
-        self._seed_person('p-ffffffffff', 'Cousin Kim', surname='Kim', living='true')
-        for parent, child in (('p-cccccccccc', 'p-bbbbbbbbbb'), ('p-bbbbbbbbbb', 'p-aaaaaaaaaa'),
-                              ('p-cccccccccc', 'p-dddddddddd'), ('p-dddddddddd', 'p-ffffffffff')):
-            self._seed_rel(parent, 'child', child)
-            self._seed_rel(child, 'parent', parent)
-        (self.archive_root / 'fha.yaml').write_text(
-            'roots: {}\nroot_person: P-cccccccccc\n', encoding='utf-8')
-        self._run(linked=False)
-        tree = json.loads(
-            (self.out_dir / 'data' / 'tree_p-cccccccccc_descendants.json').read_text(encoding='utf-8'))
-        ids = {n['p_id'] for n in tree['nodes']}
-        # Gus, Umberto and Carl show; Pat is a private card; Kim is absent.
-        self.assertEqual(ids, {'p-cccccccccc', 'p-dddddddddd', 'p-aaaaaaaaaa', 'private-1'})
-        self.assertNotIn('Parent Pat', json.dumps(tree))
-        self.assertNotIn('Cousin Kim', json.dumps(tree))
-        # Every node url that is set must point to a generated person page.
-        for n in tree['nodes']:
-            if n['url']:
-                self.assertTrue((self.out_dir / 'persons' / Path(n['url']).name).exists())
 
-    _run = _run_with_tree_data
-
-
-
-class TreeJsonConfidenceTests(_Base):
-    """The tree data says how well each parent tie is proven, so the
-    charts can show which part of his tree rests on a family story (chart
-    plan 08-6; the drawing is 08-7). On the shared site only evidence a
-    visitor could see counts, and a living adult in the line is a card
-    reading "Private" with nothing else on it, while a living child is left
-    out (chart plan 13-2, owner decisions D16 and D20)."""
+class LineConfidenceTests(_Base):
+    """The charts show which part of his tree rests on a family story (chart
+    plan 08-6; the drawing is 08-7). On the shared site a living adult in the
+    line is a card reading "Private" with nothing else on it, nobody behind
+    that card fades for her ties, and a living child is left out (chart plan
+    13-2, owner decisions D16 and D20). What reaches the charts' data file is
+    in tests/test_site_charts.py."""
 
     TODAY = '2026-06-01'
 
@@ -6955,57 +6883,27 @@ class TreeJsonConfidenceTests(_Base):
         patcher.start()
         self.addCleanup(patcher.stop)
         self._seed_source('s-1111111111', 'Family record', source_type='vital')
-        self._seed_source('s-2222222222', 'Sealed record', source_type='vital', restricted=1)
         self._claims = 0
 
-    def _parent(self, child, parent, confidence='high', *, source='s-1111111111'):
+    def _parent(self, child, parent):
         self._claims += 1
         cid = f'c-p{self._claims:09d}'
-        self._seed_claim(cid, source, 'relationship', 'parent of', confidence=confidence,
+        self._seed_claim(cid, 's-1111111111', 'relationship', 'parent of', confidence='high',
                          persons=(child, parent), roles={child: 'child', parent: 'parent'})
         self._seed_rel(child, 'parent', parent, claim_id=cid)
         self._seed_rel(parent, 'child', child, claim_id=cid)
-        return cid
 
     def _born(self, pid, date):
         self._claims += 1
         self._seed_claim(f'c-b{self._claims:09d}', 's-1111111111', 'birth', 'born',
                          date_edtf=date, persons=(pid,), roles={pid: 'child'})
 
-    def _tree(self, seed):
-        return json.loads((self.out_dir / 'data' / f'tree_{seed}_descendants.json')
-                          .read_text(encoding='utf-8'))
-
-    def _gus_and_pat(self):
-        self._seed_person('p-cccccccccc', 'Grandparent Gus', surname='Gus')
-        self._seed_person('p-bbbbbbbbbb', 'Parent Pat', surname='Pat')
-
-
-    def _sealed_child_behind(self, pat_living):
-        # Pat (born 1961) is Gus's daughter on the shared record. That Pat is
-        # Sam's parent is recorded ONLY in a sealed record; a public census
-        # line names both Pat and Sam.
-        self._gus_and_pat()
-        if pat_living:
-            self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-bbbbbbbbbb'")
-        self._born('p-bbbbbbbbbb', '1961-07-14')
-        self._seed_person('p-aaaaaaaaaa', 'Secret Sam', surname='Sam')
-        self._seed_source('s-3333333333', '1990 census', source_type='census')
-        self._parent('p-bbbbbbbbbb', 'p-cccccccccc')
-        sealed = self._parent('p-aaaaaaaaaa', 'p-bbbbbbbbbb', source='s-2222222222')
-        self._seed_claim('c-ce00000001', 's-3333333333', 'residence', 'lived at 4 Elm St',
-                         persons=('p-bbbbbbbbbb', 'p-aaaaaaaaaa'))
-        return sealed
-
-    def _assert_sealed_tie_stays_home(self, sealed):
-        self._run(linked=False)
-        tree = self._tree('p-cccccccccc')
-        self.assertNotIn('p-aaaaaaaaaa', [n['p_id'] for n in tree['nodes']])
-        self.assertEqual(len(tree['edges']), 1)
-        for path in self.out_dir.rglob('*'):
-            if path.suffix in ('.html', '.json', '.js'):
-                self.assertNotIn(sealed, path.read_text(encoding='utf-8'), path)
-
+    def _every_file(self):
+        """(name, text) of each page and data file the build wrote from the
+        records (the scripts in vendor/ are the same on every site)."""
+        for path in sorted(self.out_dir.rglob('*')):
+            if path.suffix in ('.html', '.json', '.js') and path.parent.name != 'vendor':
+                yield path.name, path.read_text(encoding='utf-8')
 
     def test_ahnentafel_carries_line_confidence(self):
         # Chart case C18: the father tie is a family story, everything above
@@ -7028,8 +6926,8 @@ class TreeJsonConfidenceTests(_Base):
         # Gus (dead) has three children: Pat, living and born 1961, whose own
         # child Carl is dead; Mina, living and born 2015, a child; and
         # Umberto, dead.
-        self._gus_and_pat()
-        self.conn.execute("UPDATE persons SET living = 'true' WHERE id = 'p-bbbbbbbbbb'")
+        self._seed_person('p-cccccccccc', 'Grandparent Gus', surname='Gus')
+        self._seed_person('p-bbbbbbbbbb', 'Parent Pat', surname='Pat', living='true')
         self._born('p-bbbbbbbbbb', '1961-07-14')
         self._seed_person('p-aaaaaaaaaa', 'Child Carl', surname='Carl')
         self._seed_person('p-eeeeeeeeee', 'Minor Mina', surname='Mina', living='true', sex='F')
@@ -7040,22 +6938,18 @@ class TreeJsonConfidenceTests(_Base):
         self._parent('p-eeeeeeeeee', 'p-cccccccccc')
         self._parent('p-dddddddddd', 'p-cccccccccc')
 
-
     def test_the_shared_site_never_carries_a_private_persons_id_name_or_dates(self):
         self._seed_living_family()
         self._run(linked=False)
-        for path in sorted(p for p in self.out_dir.rglob('*') if p.suffix in ('.html', '.json')):
-            text = path.read_text(encoding='utf-8')
+        for name, text in self._every_file():
             for word in ('p-bbbbbbbbbb', 'Parent Pat', '1961', 'p-eeeeeeeeee', 'Minor Mina',
                          '2015'):
-                self.assertNotIn(word, text, f'{word!r} leaked into {path.name}')
-
+                self.assertNotIn(word, text, f'{word!r} leaked into {name}')
 
     def test_nobody_behind_a_private_card_fades_for_her_ties(self):
         # Only Pat's tie to her father Gus is a family story. On dead Carl's
-        # page, Gus sits behind Private Pat on the family chart and the fan;
-        # in Gus's tree data, Carl sits under her. Fading either, or printing
-        # the key, would say Pat's parentage is weak.
+        # page, Gus sits behind Private Pat on the family chart and the fan.
+        # Fading him, or printing the key, would say Pat's parentage is weak.
         self._seed_living_family()
         # Dated births give Carl and Gus more than family ties, so neither
         # page is the short "almost nothing is recorded" one: both draw
@@ -7072,277 +6966,26 @@ class TreeJsonConfidenceTests(_Base):
             for word in ('ped-weak', 'fan-seg-weak', 'low-confidence record'):
                 self.assertNotIn(word, page, f'{word!r} on {pid}')
 
-    def test_tree_json_takes_the_strongest_public_claim_only(self):
-        # A family story on the shared record, a certificate in a sealed one.
-        # Showing "high" on the shared site would tell visitors that stronger,
-        # unshown evidence exists.
-        self._gus_and_pat()
-        self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'low')
-        self._parent('p-bbbbbbbbbb', 'p-cccccccccc', 'high', source='s-2222222222')
-        self._run(linked=False)
-        edge, = self._tree('p-cccccccccc')['edges']
-        self.assertEqual(edge['confidence'], 'low')
-        self._run(linked=True)
-        edge, = self._tree('p-cccccccccc')['edges']
-        self.assertEqual(edge['confidence'], 'high')
-
-    def test_a_sealed_tie_is_not_walked_through_a_private_card(self):
-        # A shared census line must not publish the child the owner sealed,
-        # hung under Pat's Private card with the sealed record's id.
-        self._assert_sealed_tie_stays_home(self._sealed_child_behind(pat_living=True))
-
-    def test_a_sealed_tie_is_not_walked_from_a_dead_parent_either(self):
-        self._assert_sealed_tie_stays_home(self._sealed_child_behind(pat_living=False))
-
-    def test_a_living_adult_is_a_private_card_and_a_living_child_is_left_out(self):
-        self._seed_living_family()
-        self._run(linked=False)
-        tree = self._tree('p-cccccccccc')
-        nodes = {n['p_id']: n for n in tree['nodes']}
-        private = [n for n in tree['nodes'] if n.get('private')]
-        self.assertEqual(len(private), 1)
-        card = private[0]
-        self.assertEqual(card['p_id'], 'private-1')
-        self.assertEqual(card['name'], 'Private')
-        self.assertIsNone(card['url'])
-        self.assertIsNone(card['sex'])
-        self.assertEqual(card['vitals'], {'birth': None, 'death': None})
-        self.assertNotIn('photo', card)
-        # The dead child behind the private card still shows, hung under it.
-        self.assertIn('p-aaaaaaaaaa', nodes)
-        self.assertIn({'from': card['p_id'], 'to': 'p-aaaaaaaaaa'},
-                      [{'from': e['from'], 'to': e['to']} for e in tree['edges']])
-        self.assertIn('p-dddddddddd', nodes)
-        self.assertEqual(len(tree['nodes']), 4)   # Gus, the card, Carl, Umberto: no Mina
-
-    def test_a_private_card_and_its_ties_say_nothing_about_their_evidence(self):
-        # Every parent tie is a family story. Umberto, dead, is Gus's son on
-        # his own story and fades. Carl, dead, sits under Private Pat: the
-        # only ties linking him to Gus name Pat, a living woman, so they
-        # count as unrated and he is not faded. A faded Carl would tell a
-        # visitor that Pat's own parentage rests on a family story.
-        self._seed_living_family()
-        self.conn.execute("UPDATE claims SET confidence = 'low' WHERE id LIKE 'c-p%'")
-        self._run(linked=False)
-        tree = self._tree('p-cccccccccc')
-        nodes = {n['p_id']: n for n in tree['nodes']}
-        self.assertIsNone(nodes['private-1']['line_confidence'])
-        for e in tree['edges']:
-            if 'private-1' in (e['from'], e['to']):
-                self.assertIsNone(e['confidence'], e)
-        self.assertIsNone(nodes['p-aaaaaaaaaa']['line_confidence'])
-        self.assertEqual(nodes['p-dddddddddd']['line_confidence'], 'low')
-
-    _run = _run_with_tree_data
-
-
-
-class TreeFamilyKeyTests(_Base):
-    """The tree data says which couple each child belongs to, so a
-    tree can keep the children of a man's first and second marriages
-    under the right wife (chart plan 08-8). The shared site names only
-    couples a visitor may see: a withheld partner is never in a key, a
-    sealed marriage never pairs anyone, and a living adult is a Private
-    placeholder there as everywhere else in the tree."""
-
-    TODAY = '2026-06-01'
-
-    def setUp(self):
-        super().setUp()
-        patcher = unittest.mock.patch.object(site, '_today', return_value=self.TODAY)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def _case(self, name):
-        self.tearDown()
-        self.setUp()
-        return chart_cases.build_case(self.conn, self.archive_root, name)
-
-    def _tree(self, seed):
-        path = self.out_dir / 'data' / f'tree_{seed}_descendants.json'
-        return json.loads(path.read_text(encoding='utf-8'))
-
-    @staticmethod
-    def _keys(tree):
-        return {(e['type'], e['from'], e['to']): e.get('family') for e in tree['edges']}
-
-    def test_the_site_and_fha_views_name_the_same_families_in_every_case(self):
-        # One contract, two writers: the site and `fha views tree` must
-        # agree on every family, or a chart drawn from one disagrees with
-        # the other.
-        import views
-        for name in chart_cases.CASE_NAMES:
-            with self.subTest(case=name):
-                case = self._case(name)
-                self._run(linked=True)
-                path = self.out_dir / 'data' / f"tree_{case['seed']}_descendants.json"
-                if not path.exists():
-                    continue   # no children: no tree data
-                tree = json.loads(path.read_text(encoding='utf-8'))
-                nodes, edges = views._traverse_tree(self.conn, case['seed'], 'descendants', None)
-                want = json.loads(views._tree_to_json(case['seed'], 'descendants', nodes, edges))
-                self.assertEqual(self._keys(tree), self._keys(want))
-                self.assertEqual({n['p_id'] for n in tree['nodes']},
-                                 {n['p_id'] for n in want['nodes']})
-                # Every field a chart draws by agrees too, not just the keys.
-                fields = ('subtype', 'genetic', 'kind', 'confidence')
-                self.assertEqual(
-                    {(e['type'], e['from'], e['to']): tuple(e[f] for f in fields)
-                     for e in tree['edges']},
-                    {(e['type'], e['from'], e['to']): tuple(e[f] for f in fields)
-                     for e in want['edges']})
-                self.assertEqual({n['p_id']: n['line_confidence'] for n in tree['nodes']},
-                                 {n['p_id']: n['line_confidence'] for n in want['nodes']})
-
-
-    def _weak_grandson(self):
-        # Thomas Hartley's son Samuel is on a birth record (high). Samuel's
-        # son Gus rests on one family story (low). Gus's mother Ann, Samuel's
-        # wife, is on Gus's birth record (high).
-        self._seed_source('s-1111111111', 'Family record', source_type='vital')
-        people = {'tom': 'p-aaaaaaaaaa', 'sam': 'p-bbbbbbbbbb',
-                  'ann': 'p-cccccccccc', 'gus': 'p-dddddddddd'}
-        for key, name, sex in (('tom', 'Thomas Hartley', 'M'), ('sam', 'Samuel Hartley', 'M'),
-                               ('ann', 'Ann Hartley', 'F'), ('gus', 'Gus Hartley', 'M')):
-            self._seed_person(people[key], name, surname='Hartley', sex=sex)
-        for n, (child, parent, conf) in enumerate((('sam', 'tom', 'high'),
-                                                   ('gus', 'sam', 'low'),
-                                                   ('gus', 'ann', 'high')), 1):
-            cid = f'c-p{n:09d}'
-            self._seed_claim(cid, 's-1111111111', 'relationship', 'parent of',
-                             confidence=conf, persons=(people[child], people[parent]),
-                             roles={people[child]: 'child', people[parent]: 'parent'})
-            self._seed_rel(people[child], 'parent', people[parent], claim_id=cid)
-            self._seed_rel(people[parent], 'child', people[child], claim_id=cid)
-        self._seed_claim('c-m000000001', 's-1111111111', 'marriage', 'married',
-                         confidence='high', persons=(people['sam'], people['ann']))
-        for a, b in (('sam', 'ann'), ('ann', 'sam')):
-            self._seed_rel(people[a], 'spouse', people[b], claim_id='c-m000000001')
-        return people
-
-
-    def _tom_and_partners(self):
-        # Tom (dead) has a son by Ann and a daughter by Bea; both women are
-        # restricted. Cleo, dead, married Tom in a sealed record and is
-        # stepmother to the daughter on the shared record.
-        self._seed_source('s-1111111111', 'Family record', source_type='vital')
-        self._seed_source('s-2222222222', 'Sealed record', source_type='vital', restricted=1)
-        # The records naming the two withheld women are their own.
-        self._seed_source('s-3333333333', 'Birth record', source_type='vital')
-        self._seed_person('p-aaaaaaaaaa', 'Tom Webb', surname='Webb')
-        self._seed_person('p-bbbbbbbbbb', 'Ann Secret', surname='Secret', sex='F',
-                          frontmatter_extra='restricted: true')
-        self._seed_person('p-cccccccccc', 'Bea Hidden', surname='Hidden', sex='F',
-                          frontmatter_extra='restricted: true')
-        self._seed_person('p-dddddddddd', 'Sam Webb', surname='Webb')
-        self._seed_person('p-eeeeeeeeee', 'Sue Webb', surname='Webb', sex='F')
-        self._seed_person('p-ffffffffff', 'Cleo Ford', surname='Ford', sex='F')
-        n = 0
-        for child, parent, subtype in (('p-dddddddddd', 'p-aaaaaaaaaa', None),
-                                       ('p-dddddddddd', 'p-bbbbbbbbbb', None),
-                                       ('p-eeeeeeeeee', 'p-aaaaaaaaaa', None),
-                                       ('p-eeeeeeeeee', 'p-cccccccccc', None),
-                                       ('p-eeeeeeeeee', 'p-ffffffffff', 'step')):
-            n += 1
-            cid = f'c-p{n:09d}'
-            source = ('s-3333333333' if parent in ('p-bbbbbbbbbb', 'p-cccccccccc')
-                      else 's-1111111111')
-            self._seed_claim(cid, source, 'relationship', 'parent of',
-                             confidence='high', subtype=subtype, persons=(child, parent),
-                             roles={child: 'child', parent: 'parent'})
-            self._seed_rel(child, 'parent', parent, claim_id=cid)
-            self._seed_rel(parent, 'child', child, claim_id=cid)
-        self._seed_claim('c-m000000001', 's-2222222222', 'marriage', 'married',
-                         confidence='high', date_edtf='1950',
-                         persons=('p-aaaaaaaaaa', 'p-ffffffffff'))
-        for a, b in (('p-aaaaaaaaaa', 'p-ffffffffff'), ('p-ffffffffff', 'p-aaaaaaaaaa')):
-            self.conn.execute(
-                'INSERT INTO relationships(person_id, rel, other_id, claim_id, date_start) '
-                "VALUES (?,'spouse',?,'c-m000000001','1950-01-01')", (a, b))
-
-    def test_a_private_couple_is_two_placeholders_with_no_wedding_date_c13(self):
-        case = self._case('C13')
-        p = case['people']
-        self._run(linked=False)
-        tree = self._tree(case['seed'])
-        keys = self._keys(tree)
-        self.assertEqual(keys[('child', 'private-1', p['grandchild'])], 'fam:private-1+private-2')
-        self.assertEqual(keys[('child', 'private-2', p['grandchild'])], 'fam:private-1+private-2')
-        couple = [e for e in tree['edges'] if e['type'] == 'spouse']
-        # Her husband is a one-hop leaf, so the tie is listed from her side.
-        self.assertEqual([(e['from'], e['to']) for e in couple], [('private-1', 'private-2')])
-        for edge in couple:
-            # Nothing about a living couple's marriage: no date, no record id,
-            # no word on how well the record proves it.
-            self.assertEqual(edge['dates'], {'start': None, 'end': None})
-            self.assertIsNone(edge['claim_id'])
-            self.assertIsNone(edge['confidence'])
-            self.assertEqual(edge['family'], 'fam:private-1+private-2')
-        text = (self.out_dir / 'data' / f"tree_{case['seed']}_descendants.json").read_text(
-            encoding='utf-8')
-        self.assertNotIn('1985', text)
-        for pid in case['living']:
-            self.assertNotIn(pid, text)
-
-    def test_no_tie_to_a_private_card_names_a_record_or_a_rating_c13(self):
-        # Owner decision (08-8 review): a living person's ties stay home. A
-        # parent or child tie to a Private card still draws, but carries no
-        # record id, date or confidence, so a relative cannot look up the
-        # record or learn how well it proves a living person's parentage.
-        case = self._case('C13')
-        self._run(linked=False)
-        tree = self._tree(case['seed'])
-        touching = [e for e in tree['edges']
-                    if e['from'].startswith('private-') or e['to'].startswith('private-')]
-        self.assertEqual({e['type'] for e in touching}, {'child', 'spouse'})
-        for edge in touching:
-            with self.subTest(edge=(edge['type'], edge['from'], edge['to'])):
-                self.assertIsNone(edge['claim_id'])
-                self.assertIsNone(edge['confidence'])
-                self.assertEqual(edge['dates'], {'start': None, 'end': None})
-                self.assertTrue(edge['family'])
-        nodes = {n['p_id']: n for n in tree['nodes']}
-        self.assertIsNone(nodes['private-1']['line_confidence'])
-        self.assertIsNone(nodes['private-2']['line_confidence'])
-        # Their ties count as unrated (#518): their dead daughter's descent
-        # runs only through them, so it carries no rating either, and her
-        # card can never hint at how well her living parents are proven.
-        self.assertIsNone(nodes[case['people']['grandchild']]['line_confidence'])
+    def test_no_file_names_a_record_behind_a_living_persons_ties_c13(self):
+        # Owner decision (08-8 review): a living person's ties stay home. The
+        # line to a Private card still draws, but no page or data file carries
+        # the id of a record behind it, which a relative could look up.
+        case = chart_cases.build_case(self.conn, self.archive_root, 'C13')
+        living = list(case['living'])
+        marks = ','.join('?' * len(living))
         claims = {r[0] for r in self.conn.execute(
-            "SELECT DISTINCT claim_id FROM relationships WHERE claim_id IS NOT NULL "
-            "AND (person_id IN ({0}) OR other_id IN ({0}))".format(
-                ','.join('?' * len(case['living']))), list(case['living']) * 2)}
+            f'SELECT DISTINCT claim_id FROM relationships WHERE claim_id IS NOT NULL '
+            f'AND (person_id IN ({marks}) OR other_id IN ({marks}))', living * 2)}
         self.assertTrue(claims)
-        for path in self.out_dir.rglob('*'):
-            if path.suffix in ('.html', '.json', '.js'):
-                text = path.read_text(encoding='utf-8')
-                for cid in claims:
-                    self.assertNotIn(cid, text, f'{cid} leaked into {path.name}')
-        # The linked preview still names them.
-        self._run(linked=True)
-        self.assertTrue(any(e['claim_id'] for e in self._tree(case['seed'])['edges']
-                            if e['type'] == 'child'))
-
-    def test_a_withheld_partner_is_never_in_a_key(self):
-        self._tom_and_partners()
         self._run(linked=False)
-        tree = self._tree('p-aaaaaaaaaa')
-        keys = self._keys(tree)
-        # Both children sit in Tom's own family: nothing hints that each
-        # had a different mother the site does not show.
-        self.assertEqual(keys[('child', 'p-aaaaaaaaaa', 'p-dddddddddd')], 'fam:p-aaaaaaaaaa')
-        self.assertEqual(keys[('child', 'p-aaaaaaaaaa', 'p-eeeeeeeeee')], 'fam:p-aaaaaaaaaa')
-        # The sealed marriage neither shows nor pairs the stepmother with Tom.
-        self.assertEqual(keys[('child', 'p-ffffffffff', 'p-eeeeeeeeee')], 'fam:p-ffffffffff')
-        self.assertNotIn('spouse', {e['type'] for e in tree['edges']})
-        for path in self.out_dir.rglob('*'):
-            if path.suffix in ('.html', '.json'):
-                text = path.read_text(encoding='utf-8')
-                for word in ('p-bbbbbbbbbb', 'p-cccccccccc', 'c-m000000001'):
-                    self.assertNotIn(word, text, f'{word} leaked into {path.name}')
-
-    _run = _run_with_tree_data
-
+        for name, text in self._every_file():
+            for word in (*claims, *living):
+                self.assertNotIn(word, text, f'{word} leaked into {name}')
+        # The linked preview names them, so the check above looked for
+        # something that can be there.
+        self._run(linked=True)
+        preview = ''.join(text for _name, text in self._every_file())
+        self.assertTrue(any(cid in preview for cid in claims))
 
 
 _NODE = shutil.which('node')
@@ -7403,9 +7046,9 @@ class WeakLineDrawingTests(unittest.TestCase):
         self.assertRegex(css, r'\.fan-seg-weak[^}]*stroke-dasharray')
 
 
-class TreeHourglassTests(_Base):
-    """The tree data (`_build_tree_data`, mode hourglass) of a woman whose
-    parents are living and whose grandfather's line is sealed."""
+class PrivateLineTests(_Base):
+    """The page of a woman whose parents are living and whose grandfather's
+    line is sealed."""
 
     TODAY = '2026-06-01'
 
@@ -7414,10 +7057,6 @@ class TreeHourglassTests(_Base):
         patcher = unittest.mock.patch.object(site, '_today', return_value=self.TODAY)
         patcher.start()
         self.addCleanup(patcher.stop)
-
-    def _tree(self, seed, mode='hourglass'):
-        path = self.out_dir / 'data' / f'tree_{seed}_{mode}.json'
-        return json.loads(path.read_text(encoding='utf-8'))
 
     def _private_line(self):
         """Wren, dead, with a dead son Kit; her parents are living (Private
@@ -7458,26 +7097,20 @@ class TreeHourglassTests(_Base):
         return c.result('wren')
 
     def test_the_shared_site_never_names_the_living_or_the_sealed_line(self):
+        from test_site_family_tree import tree_data
         case = self._private_line()
         self._run(linked=False)
         p = case['people']
-        tree = self._tree(p['wren'])
         page = self._read(f"persons/{p['wren']}.html")
-        shown = json.dumps(tree) + page
-        for word in ('Jessamy', 'Fenwick', 'Silas', 'Abel', '1985'):
-            self.assertNotIn(word, shown)
-        for who in ('jess', 'fen', 'silas', 'abel'):
-            self.assertNotIn(p[who], shown)
-        ids = [n['p_id'] for n in tree['nodes']]
-        # The walk passes through her living parents to her grandfather.
-        self.assertIn(p['calvin'], ids)
-        self.assertIn(p['kit'], ids)
-        self.assertEqual(sorted(i for i in ids if i.startswith('private-')),
-                         ['private-1', 'private-2'])
-        self.assertEqual(len(ids), 5)
-
-    _run = _run_with_tree_data
-
+        for word in ('Jessamy', 'Fenwick', 'Silas', 'Abel', '1985',
+                     *(p[who] for who in ('jess', 'fen', 'silas', 'abel'))):
+            self.assertNotIn(word, page)
+        # Her family tree passes through her living parents to her grandfather,
+        # and stops there.
+        people = tree_data(page)['people']
+        self.assertEqual({k for k, v in people.items() if not v.get('pv')},
+                         {p['wren'], p['calvin'], p['kit']})
+        self.assertEqual(len(people), 5)
 
 
 class PedigreeGeometryGuardTests(unittest.TestCase):

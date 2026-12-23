@@ -498,8 +498,8 @@
     var W = 2 * (R + pad), H = Math.max(bottom, cy + (span > Math.PI ? 0 : 4)) + pad;
     function pt(rad, a) { return (cx + rad * Math.cos(a)).toFixed(1) + ' ' + (cy - rad * Math.sin(a)).toFixed(1); }
     var out = [];
-    // Names at 12 or more in the drawing's units, so at its opening zoom
-    // (applyZoom) no name on the screen is under 12px.
+    // Names at 12 or more in the drawing's units, so no name is under 12px
+    // on the screen at the size the fan opens at (the frame's `open`).
     var fs = [14, 13, 12.5, 12, 12, 12];
     var smallest = HUB;
     for (g = 1; g <= last; g++) {

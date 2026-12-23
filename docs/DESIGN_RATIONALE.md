@@ -617,9 +617,9 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 26. A family in the tree data is its parent pair
 
-**The rule.** Every parent, child and spouse tie in the tree data names the family it belongs to: `fam:` and the parents' ids, sorted. A child's birth parents are one family. A step or adoptive parent joins the parent they married. A spouse tie names the couple, children or not. On the shared site a co-parent the site does not show is left out of the key.
+**The rule.** Every parent, child and spouse tie in the data `fha views tree` writes names the family it belongs to: `fam:` and the parents' ids, sorted. A child's birth parents are one family. A step or adoptive parent joins the parent they married. A spouse tie names the couple, children or not. The site's charts go by the same pair, read from each child's own parents, and on the shared site a co-parent the site does not show is not among them.
 
-**Why.** A man with three wives has children by two of them, and a chart has to know which child goes under which wife. A marriage record cannot say: plenty of couples never married, and plenty of weddings were never found, yet their children are still theirs. The parent pair is in every child's record already, so the key needs nothing new, comes out the same from `fha views tree` and the site, and a reader can work it out by hand. Leaving a withheld partner out of the key, instead of writing a blank or a count, means the child simply sits in the shown parent's family, so the key never tells a visitor that someone is missing.
+**Why.** A man with three wives has children by two of them, and a chart has to know which child goes under which wife. A marriage record cannot say: plenty of couples never married, and plenty of weddings were never found, yet their children are still theirs. The parent pair is in every child's record already, so the key needs nothing new, and a reader can work it out by hand. Leaving a withheld partner out, instead of writing a blank or a count, means the child simply sits in the shown parent's family, so a chart never tells a visitor that someone is missing.
 
 **Rejected.**
 

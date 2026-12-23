@@ -236,14 +236,13 @@ CODE MAP
     _people_words              - the people named on a record row in the Sources index
     _index_range_text          - "Showing 1 to 50 of 104 records" over a filter bar's list
 
-  Interactive tree (per-person since #115) + shared chart redaction
+  Charts and family trees: who may be shown, and the drawn charts
     _apex_ancestor             - #115: repurposed from "deepest ancestor of
                                  root_person" (the old home-tree seed) to the
                                  home pedigree's redaction-safe hub walk -
                                  closest non-living/non-redacted ancestor
-    _build_tree_data           - BFS relationships → neutral tree JSON + url + redaction
-    _tree_node, _person_vitals - one redacted node; its birth/death labels
-                                 (scoped to the person's OWN vitals, #126)
+    _person_vitals             - a person's birth and death labels (scoped to
+                                 the person's OWN vitals, #126)
     _chart_entry               - one redacted {name,url,dates} node; shared by the
                                  Ahnentafel walk and the family-wings walk below
     _tree_card_kind            - shared site: 'shown', 'private' (living adult)
@@ -561,8 +560,6 @@ from _lib import (
     EXIT_FAILURE,
     EXIT_WARNINGS,
     extract_bare_ids,
-    family_key,
-    family_keys,
     build_ahnentafel_map,
     FhaConfigError,
     place_history_context, place_history_phrase, place_visits_from_rows, insert_context_rows,
@@ -585,7 +582,6 @@ from _lib import (
     is_valid_edtf,
     is_valid_id,
     is_working_copy,
-    line_confidence,
     load_fha_yaml,
     stronger_confidence,
     weaker_confidence,
@@ -1542,13 +1538,6 @@ def _period_bar(periods: list[dict]) -> list[dict]:
     return [dict(p, share=round(int(p['count']) * 100 / total, 1), count_text=f"{int(p['count']):,}")
             for p in rows]
 
-
-# How many steps `_build_tree_data` walks from its seed at most: a safety net
-# against a corrupt dataset, far past any depth a real family reaches, never a
-# visible limit. A walk that hits it warns. The rows each person needs are read
-# once for the whole build (`_tree_edges_cache`), however many trees pass
-# through them.
-_DESCENDANT_TREE_MAX_HOPS = 500
 
 # The family map's panel names this many people per pin, most placed there
 # first, and counts the rest; the place page lists everyone.
@@ -11633,14 +11622,10 @@ class _SiteBuilder:
         # Per source: the ids of its claims marked restricted, or None when the
         # source is private or unreadable (`_research_claim_ok`).
         self._research_private_claims_cache: dict[str, set | None] = {}
-        # One person's `relationships` rows for a given direction ('parent' or
-        # 'child'), memoized across every descendant/ancestor tree BFS in this
-        # build (#152 review fix, P2, finding 1 - see `_DESCENDANT_TREE_MAX_
-        # HOPS`'s comment). Curated people's descendant trees overlap heavily
-        # along a shared lineage - a person's descendants include their
-        # children's descendants, and so on - so without this cache a lineage
-        # of N curated people re-issues roughly the same SELECT up to N times,
-        # walking the same shrinking tail each page below re-walks in full.
+        # One person's `relationships` rows for a given direction ('parent',
+        # 'child' or 'spouse'), read once for the whole build (#152 review
+        # fix, P2, finding 1): the charts' data, the "may a visitor see this
+        # tie" checks and every relative's page ask for the same rows again.
         # Keyed (person_id, rel); value is the raw `sqlite3.Row` list.
         self._tree_edges_cache: dict[tuple[str, str], list] = {}
         # Per-person-page footnote registry: cited sources become numbered
@@ -11736,7 +11721,7 @@ class _SiteBuilder:
         # One page per written story (SPEC §17e), at stories/{slug}.html.
         self.stories_dir = out_dir / 'stories'
         self.media_dir = out_dir / 'media'
-        self.data_dir = out_dir / 'data'       # neutral tree JSON artifacts
+        self.data_dir = out_dir / 'data'       # what the scripts read (chart-data.js, ...)
         self.vendor_dir = out_dir / 'vendor'    # the vendored scripts
         self.assets_dir = out_dir / 'assets'    # design system: stylesheet, override, fonts
 
@@ -23599,7 +23584,7 @@ class _SiteBuilder:
         a person's record), where there is no tie record to judge.
 
         Every place the site draws a family tie asks this one rule, so the
-        tree data, the home tree, the family chart and the family lists
+        charts' data, the home tree, the family chart and the family lists
         cannot disagree about a tie. The caller handles `--linked` (which
         shows every tie)."""
         if r['status'] is None:
@@ -30944,7 +30929,7 @@ class _SiteBuilder:
         self._write_page(self.out_dir / 'whats-new.html', 'whats-new.html', {
             'months': months, 'older_not_listed': older_not_listed, 'root_prefix': '.'})
 
-    # - interactive tree -
+    # - who may be on a family chart, and with what under the name -
 
     def _person_vitals(self, pid: str) -> dict:
         """First accepted birth/death `date_edtf` for a person, for tree labels.
@@ -31030,10 +31015,11 @@ class _SiteBuilder:
 
         An id the index does not hold is 'omit' too. `--linked` (the local
         preview and workbench) always answers 'shown'. The home tree, the
-        person page's family chart and fan, and the tree data
-        (`_build_tree_data`) all ask it (chart plan 13-2); person pages,
-        timelines and search keep their own rules. The answer depends on the build date (`_today`):
-        a child who turns 18 appears on the next rebuild."""
+        person page's family chart and fan, and the charts' data
+        (`_chart_people`) all ask it (chart plan 13-2); person pages,
+        timelines and search keep their own rules. The answer depends on the
+        build date (`_today`): a child who turns 18 appears on the next
+        rebuild."""
         if self._for_preview():
             return 'shown'
         kind = self._shared_tree_card_kind(pid)
@@ -31563,29 +31549,29 @@ class _SiteBuilder:
         Before #115 this walked ALL THE WAY to the single deepest recorded
         ancestor (ties broken low-id) and was the home page's DESCENDANTS-mode
         seed, fanning an older collapsible tree forward across the whole
-        line; that tree is gone, so this function lost its only caller and is repurposed here rather than deleted, per #115's
-        design. The graph walk (BFS over `parent` edges) is UNCHANGED; only
+        line; that tree is gone, so this function lost its only caller and is
+        repurposed here rather than deleted, per #115's design. The graph walk
+        (BFS over `parent` edges) is UNCHANGED; only
         the selection rule (closest-eligible instead of deepest-of-all) and
         the redaction check are new.
 
         EDGE eligibility (review fix, PR #152): a candidate is not just the
         far end of SOME parent edge - it is the far end of a specific tie,
         and that tie must itself be publishable, exactly like every other
-        ancestor/descendant walk in this file (`_build_ahnentafel`,
-        `_build_tree_data`) already requires via `_has_public_tie`. Without
-        this, a parent tie backed only by a restricted claim or a claim
-        sourced exclusively from a hard-restricted source (DNA/by-request/
-        publication_ok:false) - the exact case that mechanism exists to keep
-        off the public site - could still promote that ancestor to be the
-        home page's PUBLIC-FACING hub: their real name, dates, and a link to
-        their own page, once removed from a living seed by nothing sturdier
-        than the very tie the marker says not to publish. A non-public edge
-        is skipped outright (`continue` before `other` is ever added to
-        `seen`/the next level), so - like the other walks - it also cannot be
-        used to reach further ancestors THROUGH it: there is no public path
-        across an unpublishable tie, so nothing beyond it is reachable
-        either. `root_pid` itself needs no such check (it has no incoming
-        edge to cross to be considered)."""
+        walk along family ties in this file (`_build_ahnentafel`,
+        `_chart_people`). Without this, a parent tie backed only by a
+        restricted claim or a claim sourced exclusively from a hard-restricted
+        source (DNA/by-request/publication_ok:false) - the exact case that
+        rule exists to keep off the public site - could still promote that
+        ancestor to be the home page's PUBLIC-FACING hub: their real name,
+        dates, and a link to their own page, once removed from a living seed
+        by nothing sturdier than the very tie the marker says not to publish.
+        A non-public edge is skipped outright (`continue` before `other` is
+        ever added to `seen`/the next level), so - like the other walks - it
+        also cannot be used to reach further ancestors THROUGH it: there is
+        no public path across an unpublishable tie, so nothing beyond it is
+        reachable either. `root_pid` itself needs no such check (it has no
+        incoming edge to cross to be considered)."""
         if root_pid in self.person_meta and not self._person_is_redacted(self.person_meta[root_pid]):
             return root_pid
         seen = {root_pid}
@@ -31624,34 +31610,10 @@ class _SiteBuilder:
             queue.extend(level)
         return None
 
-    def _tree_node(self, pid: str, page_dir: Path) -> dict:
-        """One neutral-JSON tree node, with redaction and a `url` applied here
-        (server-side) so a standalone tree file never carries a living person's
-        name, vitals, or a link to a page that wasn't generated."""
-        meta = self.person_meta.get(pid)
-        display = fmt_id_display(pid)
-        if meta is None:
-            return {'p_id': display, 'name': display, 'sex': None,
-                    'vitals': {'birth': None, 'death': None}, 'url': None}
-        if self._withholds(lambda: self._person_is_redacted(meta)):
-            return {'p_id': display, 'name': _LIVING_LABEL, 'sex': None,
-                    'vitals': {'birth': None, 'death': None}, 'url': None}
-        # A tie recorded with an old merged id shows the survivor (#237).
-        meta = self._shown_row(meta)
-        shown = meta['id']
-        url = None
-        if shown in self.person_pages:
-            url = _rel_href(self.persons_dir / _page_filename(shown), page_dir)
-        return {'p_id': display, 'name': meta['name'] or display, 'sex': meta['sex'],
-                'vitals': dict(self._vitals_cached(shown)), 'url': url,
-                'photo': self._profile_photo_href(shown, page_dir)}
-
     def _tree_relationship_rows(self, pid: str, rel: str) -> list:
-        """One person's `relationships` rows for direction `rel`, memoized for
-        the whole build (#152 review fix, P2, finding 1 - see
-        `_tree_edges_cache`'s comment in `__init__` and `_DESCENDANT_TREE_MAX_
-        HOPS`'s comment for why this matters: it is the fix that lets the BFS
-        below stay unbounded without re-paying an O(N^2) query cost)."""
+        """One person's `relationships` rows for direction `rel`, read once
+        for the whole build however many charts and lists ask for them (#152
+        review fix, P2, finding 1; `_tree_edges_cache`)."""
         key = (pid, rel)
         rows = self._tree_edges_cache.get(key)
         if rows is None:
@@ -31668,270 +31630,13 @@ class _SiteBuilder:
             self._tree_edges_cache[key] = rows
         return rows
 
-    def _build_tree_data(self, seed: str, mode: str, max_hops: int | None, page_dir: Path) -> dict:
-        """BFS the `relationships` graph from `seed` and emit the neutral tree
-        JSON (TOOLING §7/§14b) plus a per-node `url`. `descendants` follows
-        `child` edges, `ancestors` follows `parent` edges, and `hourglass`
-        runs the ancestors walk then the descendants walk (chart plan 08-10);
-        a visited set per walk guards cousin-marriage cycles. Redaction is applied per node in `_tree_node`.
-        `max_hops` is a safety net, not a display bound (#152 review fix, P2,
-        finding 1) - see `_DESCENDANT_TREE_MAX_HOPS`'s comment. Hitting it
-        drops real genealogy data, so callers pass a bound generous enough
-        that no real archive should ever reach it, and a hit is warned about
-        below rather than silently accepted.
-
-        Version 2 of the JSON (TOOLING §7) says how well each tie is proven,
-        so a chart can show which part of his tree rests on a family story:
-        each edge's `confidence` is the strongest over the claims behind it
-        that the build may show (a sealed certificate must not lift a shared
-        family story, or the shared site would hint that stronger, unshown
-        evidence exists), and each node's `line_confidence` is the weakest
-        tie on their best route to the seed. A tie two records prove is one
-        edge, not one per record, so the person no longer appears twice.
-
-        Each parent, child and spouse edge names its family (`family`, chart
-        plan 08-8), so a tree can keep the children of a man's first
-        and second marriages under the right wife. For that, a descendant
-        tree also carries each child's other parents and each descendant's
-        husbands and wives, as one-hop leaves the walk never follows, the
-        way `fha views tree` does; the families are the same in both
-        (`_tree_families`). A tie to anyone left out is not in the data and
-        never in a key. Any tie touching a Private card (parent, child or
-        spouse) still draws but carries no date, record id or confidence.
-
-        PRIVATE CARDS (shared build, chart plan 13-2, owner decisions D16 and
-        D20): every person past the seed is sorted by `_tree_card_kind`. A
-        living adult is a node reading "Private" under a placeholder id
-        (`private-1`, `private-2`, in the order reached), with no name,
-        dates, sex, photo or link, and the walk carries on through them, so a
-        dead grandchild still shows. Anyone left out (a possible child, or
-        anyone restricted or by-request) is dropped with everyone reached
-        only through them. A dead person with no page is an unlinked
-        name, so the line is not cut at them."""
-        rel = 'parent' if mode == 'ancestors' else 'child'
-        order = [seed]
-        seen = {seed}       # in the data: walked, or a one-hop leaf
-        # (a, b, type) -> the one edge for that tie, plus the row it names.
-        ties: dict[tuple[str, str, str], dict] = {}
-        # A child's other parents and their tie to that child (descendants):
-        # one-hop leaves, as `fha views tree` adds them, kept apart until the
-        # walk ends so an edge the walk reaches itself keeps its place.
-        coparent_ties: dict[tuple[str, str, str], dict] = {}
-        coparented: set[str] = set()
-        kinds: dict[str, str] = {}
-
-        def card_kind(pid: str) -> str:
-            # Asked once per person: a big family reaches one person by many ties.
-            if pid not in kinds:
-                kinds[pid] = self._tree_card_kind(pid)
-            return kinds[pid]
-
-        def tie_shown(a: str, b: str, r) -> bool:
-            """May this build show tie row `r` from `a` to `b`?"""
-            if self.linked:
-                return True
-            if card_kind(b) == 'omit':
-                return False
-            # Each tie is judged by its own records: a census line naming
-            # both must not publish a parent tie the owner sealed, or hang
-            # the sealed child under a Private card.
-            return self._tie_row_shown(a, b, r)
-
-        def add_tie(store: dict, a: str, b: str, etype: str, r) -> None:
-            tie = store.get((a, b, etype))
-            if tie is None:
-                tie = store[(a, b, etype)] = {'row': r, 'confidence': None}
-            elif (not is_genetic_parent_subtype(_tree_row_subtype(tie['row']))
-                  and is_genetic_parent_subtype(_tree_row_subtype(r))):
-                # A father with both a birth record and an adoption record
-                # for his son is drawn as the father, as his pedigree
-                # seats him; the edge names that birth record.
-                tie['row'] = r
-            tie['confidence'] = stronger_confidence(tie['confidence'], r['confidence'])
-
-        def add_node(pid: str) -> None:
-            if pid not in seen:
-                seen.add(pid)
-                order.append(pid)
-
-        truncated = False
-        # An hourglass (his ancestors above him, his descendants below) is
-        # the ancestors walk and then the descendants walk from the same
-        # seed, as `fha views tree --mode hourglass` builds it: the
-        # ancestors' other children (his brothers and sisters) are never
-        # followed. Both walks share one set of cards, so a Private card
-        # keeps one placeholder id and the same privacy rules cut both.
-        for rel in (('parent', 'child') if mode == 'hourglass' else (rel,)):
-            walked = {seed}
-            queue: deque[tuple[str, int]] = deque([(seed, 0)])
-            while queue:
-                cur, hop = queue.popleft()
-                if max_hops is not None and hop >= max_hops:
-                    truncated = True
-                else:
-                    for r in self._tree_relationship_rows(cur, rel):
-                        other = r['other_id']
-                        if not tie_shown(cur, other, r):
-                            continue
-                        add_tie(ties, cur, other, rel, r)
-                        add_node(other)
-                        if other not in walked:
-                            walked.add(other)
-                            queue.append((other, hop + 1))
-                        if rel == 'child' and other not in coparented:
-                            coparented.add(other)
-                            for up in self._tree_relationship_rows(other, 'parent'):
-                                if up['other_id'] != cur and tie_shown(other, up['other_id'], up):
-                                    add_tie(coparent_ties, up['other_id'], other, 'child', up)
-                                    add_node(up['other_id'])
-                if rel == 'child':
-                    # Husbands and wives as one-hop leaves (never walked, so
-                    # an in-law's own family stays out), as `fha views tree`
-                    # does.
-                    for r in self._tree_relationship_rows(cur, 'spouse'):
-                        if r['other_id'] != cur and tie_shown(cur, r['other_id'], r):
-                            add_tie(ties, cur, r['other_id'], 'spouse', r)
-                            add_node(r['other_id'])
-        leaf_keys = set()
-        for key, tie in coparent_ties.items():
-            if key not in ties:
-                ties[key] = tie
-                leaf_keys.add(key)
-        # A private card's id never reaches the shared site: a placeholder
-        # stands in for it, numbered in the order the walk reached them.
-        shown_id: dict[str, str] = {}
-        placeholders = 0
-        for pid in order:
-            if pid != seed and self._withholds(lambda: card_kind(pid) == 'private'):
-                placeholders += 1
-                shown_id[pid] = f'private-{placeholders}'
-            else:
-                shown_id[pid] = fmt_id_display(pid)
-        families = self._tree_families(ties, shown_id, tie_shown)
-        edges: list[dict] = []
-        # (from, to, type), one per edge, so the line search below can tell
-        # a co-parent's leaf tie from a route onward.
-        edge_keys: list[tuple[str, str, str]] = []
-        for (cur, other, etype), tie in ties.items():
-            r = tie['row']
-            # The edge's nature (SPEC §12.2): a non-genetic parent/child bond
-            # (adoptive, step, foster, guardian, …) draws distinctly from the
-            # genetic line. Unset/legacy subtypes default to genetic.
-            subtype = _tree_row_subtype(r)
-            if etype == 'spouse' and subtype and self.conn.execute(
-                    "SELECT 1 FROM relationships WHERE claim_id = ? "
-                    "AND rel IN ('parent', 'child') LIMIT 1", (r['claim_id'],)).fetchone():
-                # On a claim that also records a parent tie, `subtype:` is
-                # that tie's nature (SPEC §8.2): a wife named on a
-                # stepmother record is a wife, not a "step" marriage. Same
-                # rule as `fha views tree`. Asked only of a marriage with a
-                # subtype, which is rare.
-                subtype = None
-            genetic = is_genetic_parent_subtype(subtype)
-            edge = {
-                'type': etype, 'from': shown_id[cur], 'to': shown_id[other],
-                'claim_id': fmt_id_display(r['claim_id']) if r['claim_id'] else None,
-                'subtype': subtype,
-                'genetic': genetic,
-                # Edge kind for the renderer (SPEC §12.2): 'genetic', or 'legal'
-                # for a non-genetic parent/child bond (adoptive/step/foster/
-                # guardian). Lateral 'other' ties (friend/associate/neighbor)
-                # are not parent/child edges and never enter the tree. `genetic`
-                # is kept for back-compat with the neutral-JSON contract.
-                'kind': 'genetic' if genetic else 'legal',
-                'confidence': tie['confidence'],
-                'dates': {'start': None, 'end': None},
-            }
-            touches_private = (shown_id[cur].startswith('private-')
-                               or shown_id[other].startswith('private-'))
-            if touches_private:
-                # A living person's ties stay home: the line still draws,
-                # but with no record id a relative could look up, no
-                # wedding date, no word on how well a record proves it.
-                edge['claim_id'] = edge['confidence'] = None
-            if etype == 'spouse':
-                if not touches_private:
-                    edge['dates'] = {'start': r['date_start'] or None,
-                                     'end': r['date_end'] or None}
-                edge['family'] = family_key([shown_id[cur], shown_id[other]])
-            else:
-                child, parent = (cur, other) if etype == 'parent' else (other, cur)
-                edge['family'] = families[child][parent]
-            edge_keys.append((cur, other, etype))
-            edges.append(edge)
-        if truncated:
-            # Should not happen in any real archive (see `_DESCENDANT_TREE_
-            # MAX_HOPS`'s comment) - surfaced loudly rather than silently
-            # dropping generations from the reusable JSON artifact.
-            self.messages.append(
-                f'WARNING: {mode} tree for {fmt_id_display(seed)} exceeded '
-                f'{max_hops} generations and was truncated; some real '
-                f'genealogy data was omitted from its tree JSON.')
-        # A co-parent's tie to the child brings them in but is never a route
-        # onward, so a wife's strong tie to her son cannot hide that his
-        # descent rests on a family story.
-        # A Private card carries no detail about itself, and that includes how
-        # well its ties are proven. Those ties are claims naming a living
-        # person, so they count as unrated (their edges' confidence is already
-        # blanked above): a dead grandchild faded only because Pat's own
-        # parentage is a family story would tell every visitor that about Pat.
-        lines = line_confidence(shown_id[seed], [
-            (e['from'], e['to'], e['type'], e['confidence'])
-            for key, e in zip(edge_keys, edges) if key not in leaf_keys
-        ], leaf_ties=[(e['from'], e['to'], e['confidence'])
-                      for key, e in zip(edge_keys, edges) if key in leaf_keys])
-        nodes = []
-        for pid in order:
-            if shown_id[pid].startswith('private-'):
-                node = {'p_id': shown_id[pid], 'name': 'Private', 'private': True,
-                        'sex': None, 'vitals': {'birth': None, 'death': None}, 'url': None}
-            else:
-                node = self._tree_node(pid, page_dir)
-            node['line_confidence'] = (None if node.get('private')
-                                       else lines.get(shown_id[pid]))
-            nodes.append(node)
-        return {
-            'version': 2,
-            'seed': fmt_id_display(seed), 'mode': mode,
-            'nodes': nodes,
-            'edges': edges,
-        }
-
-    def _tree_families(self, ties: dict, shown_id: dict, tie_shown) -> dict:
-        """{child: {parent: family key}} for every child in the walk's parent
-        and child ties, so a tree can keep the children of a first and
-        a second marriage under the right couple (`_lib.family_keys`, chart
-        plan 08-8). Keys are written in the ids the build shows (a Private
-        card's placeholder), and only from what the build shows: a parent
-        the walk left out is in no key, and a step-parent is paired with the
-        parent they married only when the build may show that marriage. The
-        walk gathers every parent it may show for each child it reaches, so
-        the key is the same whichever way the child was reached."""
-        parents: dict[str, dict[str, bool]] = {}
-        for (a, b, etype), tie in ties.items():
-            if etype == 'spouse':
-                continue
-            child, parent = (a, b) if etype == 'parent' else (b, a)
-            parents.setdefault(child, {})[parent] = is_genetic_parent_subtype(
-                _tree_row_subtype(tie['row']))
-        families: dict[str, dict[str, str]] = {}
-        for child, of in parents.items():
-            married = {
-                frozenset((shown_id[n], shown_id[r['other_id']]))
-                for n, genetic in of.items() if not genetic
-                for r in self._tree_relationship_rows(n, 'spouse')
-                if r['other_id'] in of and r['other_id'] != n and tie_shown(n, r['other_id'], r)}
-            keys = family_keys({shown_id[p]: g for p, g in of.items()}, married)
-            families[child] = {p: keys[shown_id[p]] for p in of}
-        return families
     def _chart_entry(self, pid: str, page_dir: Path) -> dict:
         """One redacted display node {'name','url','redacted','dates'} for any
         static chart (pedigree ancestors, and - as of the family-chart win -
         spouses/children too). Shared so every chart node gets identical
-        redaction treatment (mirrors `_tree_node`, the interactive-tree
-        equivalent): a living/restricted person redacts to a blank name, a
-        stub (no meta row) shows its bare id unlinked, everyone else gets
-        their real name plus a link when they have a page."""
+        redaction treatment: a living/restricted person redacts to a blank
+        name, a stub (no meta row) shows its bare id unlinked, everyone else
+        gets their real name plus a link when they have a page."""
         no_dates = {'birth': None, 'death': None}
         meta = self.person_meta.get(pid)
         if meta is None:

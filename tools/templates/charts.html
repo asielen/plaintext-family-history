@@ -6,14 +6,14 @@
 {% block content %}
 {#- The Charts page (TOOLING 12, "Charts page"). vendor/fha-charts.js draws
     the fan, pedigree and descendants from data/chart-data.js, starting from
-    anyone in it, in the site's one tree frame
-    (vendor/fha-frame.js), and runs the options, the card beside a chosen box
-    and the print preview. Without script the page is the start person's ancestor fan,
-    drawn by fha site: the family chart of the home person (the
-    _pedigree_home.html partial, at site.home_pedigree_generations), else
-    the start person's ancestor fan. Every person in the data file has already been
-    through the site's privacy rules: a living relative is a "Private" card
-    with nothing else, and anyone the site leaves out is not in it. -#}
+    anyone in it, in the site's one tree frame (vendor/fha-frame.js), and
+    runs the options, the card beside a chosen box and the print preview.
+    Without script the page shows a chart fha site has drawn: the family
+    chart of the home person (the _pedigree_home.html partial, at
+    site.home_pedigree_generations), else the start person's ancestor fan.
+    Every person in the data file has already been through the site's privacy
+    rules: a living relative is a "Private" card with nothing else, and
+    anyone the site leaves out is not in it. -#}
 <article class="chart-page" data-archive="{{ site_title }}">
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}Family tree charts</h1>
   <p class="index-lede chart-lede"><span data-chart-how hidden>Drag to move about. Choose anyone to open their page or start from them.</span>
