@@ -3432,6 +3432,23 @@ class EventClaimSaysWhoseEventE021Tests(unittest.TestCase):
                   '  confidence: high\n')
         self.assertEqual([f.code for f in self._lint(claims)], ['E021'])
 
+    def test_a_suggested_marriage_says_what_accepting_it_will_do(self) -> None:
+        # `fha claim` fills in a couple of two, and asks about anybody else.
+        def said(people: str, roles: str = '') -> str:
+            found = self._lint(f'- value: married\n  id: c-2222222222\n  type: marriage\n'
+                               f'  persons: [{people}]\n{roles}  status: suggested\n'
+                               '  confidence: high\n')
+            self.assertEqual([f.code for f in found], ['W147'])
+            return found[0].message
+        two = f'{self.FATHER}, {self.MOTHER}'
+        for message in (said(two), said(two, f'  roles:\n    husband: {self.FATHER}\n')):
+            self.assertIn('records the two as the couple, unless the archive already has them as '
+                          'parent and child', message)
+            self.assertNotIn('will not accept it', message)
+        for message in (said(f'{two}, {self.SON}'),
+                        said(two, f'  roles:\n    parent: {self.FATHER}\n')):
+            self.assertIn('will not accept it', message)
+
     def test_a_source_titled_after_a_survivor_is_flagged(self) -> None:
         # A son's case: his mother's obituary, indexed under his name.
         claims = (f'- value: "Mary died"\n  id: c-3333333333\n  type: death\n'
