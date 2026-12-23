@@ -1159,7 +1159,7 @@
     } };
   }
 
-  /* How Descendants goes to paper: {orient, scale, width, pages: [{svg,
+  /* How Descendants goes to paper: {orient, scale, marks, pages: [{svg,
    * share, title, note}]}. On one sheet when its names hold 8 points
    * there; else on as many as it needs, cut between two rows, each under
    * the start person's name and a line that says whose children or
@@ -1170,9 +1170,8 @@
    * part of the paper's. */
   var PAGE_WORDS = 150;    // the room for the title and the key, in pixels
 
-  function descendantsPages(data, state, marks) {
-    marks = marks || newMarks();
-    var own = shaded(state), floor = PRINT_NAME_PT * 4 / 3 / 12, years = PRINT_YEARS_PT * 4 / 3 / 10.5;
+  function descendantsPages(data, state) {
+    var marks = newMarks(), own = shaded(state), floor = PRINT_NAME_PT * 4 / 3 / 12, years = PRINT_YEARS_PT * 4 / 3 / 10.5;
     own.plain = true;
     floor = Math.max(floor, years);
     function sheet(orient) {
@@ -1222,7 +1221,7 @@
                    title: i ? TITLES.descendants + ' ' + nameOf(data, state.root, state) + ', continued' : chartTitle(data, state),
                    note: i ? goesOn(i) : '' });
     }
-    return { orient: best.orient, scale: best.scale, pages: pages };
+    return { orient: best.orient, scale: best.scale, marks: marks, pages: pages };
   }
 
   /* The hourglass of a person page: the parents above the person, joined
@@ -1871,15 +1870,37 @@
     return found;
   }
 
-  /* How the chart goes to paper: {orient, sheets}, `sheets` how many, and
-   * what its kind needs: the `pages` of Descendants (descendantsPages), the
-   * `svg` of a chart spread over sheets put together (spread), or `halves`
-   * and `bw` for a pedigree (pedigreePrintPlan), a side of the family on
-   * each of two sheets also when side by side is not enough. */
-  function paperPlan(data, state, marks) {
-    var plan = state.type === 'descendants' ? descendantsPages(data, state, marks) : state.tiles > 1 && spread(data, state);
-    plan = plan || (state.type === 'fan' ? { orient: state.orient } : pedigreePrintPlan(data, state));
-    plan.sheets = plan.pages ? plan.pages.length : plan.svg ? state.tiles : plan.halves ? 2 : 1;
+  /* How the chart goes to paper: {orient, pages, marks}, a {svg, title} for
+   * each sheet in order, and what they drew, for the key. Descendants has
+   * pages of its own (descendantsPages). A fan or a pedigree takes one
+   * sheet; or it is `tiled` over the two or four the reader chose (spread);
+   * or a pedigree whose names need more room, side by side too, is in
+   * `halves`, a side of the family on each of two (pedigreePrintPlan). */
+  function paperPlan(data, state) {
+    if (state.type === 'descendants') return descendantsPages(data, state);
+    state = shaded(state);
+    state.plain = true;
+    var wide = draw(data, state, true), title = chartTitle(data, state);
+    var plan = state.tiles > 1 && spread(data, state);
+    if (plan) {
+      plan.tiled = true;
+      plan.pages = tiles(/viewBox="([^"]+)"/.exec(plan.svg)[1].split(' ').map(Number), state.tiles).map(function (t, i) {
+        // Each part lies against the edges it was cut at, so no sheet has a
+        // piece of its neighbour's on it.
+        var against = 'x' + (i % 2 ? 'Min' : 'Max') + 'Y' + (state.tiles < 4 ? 'Mid' : i < 2 ? 'Max' : 'Min');
+        return { title: title, svg: plan.svg.replace(/viewBox="[^"]+"/, 'viewBox="' + t.map(function (v) { return v.toFixed(1); }).join(' ') +
+          '" preserveAspectRatio="' + against + '"') };
+      });
+    } else if (state.type === 'fan') {
+      plan = { orient: state.orient, pages: [{ title: title, svg: wide.svg }] };
+    } else {
+      plan = pedigreePrintPlan(data, state);
+      plan.pages = (plan.halves ? [1, 2] : [0]).map(function (h) {
+        return { title: title + ['', '. The father’s side; the mother’s side is on the next sheet.', ', continued: the mother’s side'][h],
+                 svg: pedigreeSvg(data, state, newMarks(), { paper: true, half: h, bw: plan.bw }) };
+      });
+    }
+    plan.marks = wide.marks;
     return plan;
   }
 
@@ -1944,18 +1965,11 @@
     return out.join(' ');
   }
 
-  /* The lines printed under the chart: its title, its key, and where and
-   * when it was printed. */
-  function printLines(data, state, marks, archive, when) {
-    return [chartTitle(data, state), legend(marks, state),
-      (archive ? archive + '. ' : '') + 'Printed ' + dateWords(when) + '.'];
-  }
-
-  /* The same lines under page i (from 0) of n print tiles, with the page. */
-  function tileLines(data, state, marks, archive, when, i, n) {
-    var lines = printLines(data, state, marks, archive, when);
-    lines[2] += ' Page ' + (i + 1) + ' of ' + n + '.';
-    return lines;
+  /* The lines at the foot of printed page i (from 0) of n: the key, and
+   * where and when it was printed. */
+  function footLines(state, marks, archive, when, i, n) {
+    return [legend(marks, state), (archive ? archive + '. ' : '') + 'Printed ' + dateWords(when) + '.' +
+      (n > 1 ? ' Page ' + (i + 1) + ' of ' + n + '.' : '')];
   }
 
   /* "grandmother", "great-grandson", "3rd great-grandfather": the word for
@@ -2035,11 +2049,13 @@
     return slug(chartTitle(data, state) + (state.type === 'fan' ? ' fan' : ''));
   }
 
-  /* A file name from the chart's title, never an id, its letters and marks
-   * read as every box on the site reads them (vendor/fha-fold.js). */
+  /* A file name from the chart's title, never an id. Its Latin letters and
+   * marks are read as every box on the site reads them (vendor/fha-fold.js);
+   * the letters of any other script stay as they are written. */
   function slug(text) {
     var folding = global.FhaFold || require('./fha-fold.js');
-    return folding.fold(text).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'family-chart';
+    return text.replace(/[\p{Script=Latin}\p{Script=Common}]\p{M}*/gu, function (c) { return folding.fold(c); })
+      .toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'family-chart';
   }
 
   function dateWords(d) {
@@ -2088,7 +2104,7 @@
     hourglassSvg: hourglassSvg, personView: personView, personKey: personKey,
     printScale: printScale, paperView: paperView, openScale: openScale, MIN_NAME_PX: MIN_NAME_PX, BOX_SCALE: BOX_SCALE, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE, PRINT_HEIGHT: PRINT_HEIGHT,
     draw: draw, chartTitle: chartTitle, legend: legend, cardHtml: cardHtml, relationWords: relationWords, lineWord: lineWord, tiles: tiles,
-    printLines: printLines, tileLines: tileLines,
+    footLines: footLines,
     slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords,
     // The box parts the relationship page (fha-relate.js) draws with.
     esc: esc, fit: fit, nameOf: nameOf, yearsOf: yearsOf, nameLines: nameLines };
@@ -2127,31 +2143,23 @@
       closeCard();
       if (state.preview) { frame.putAside(); fresh = fresh || !hold; }
       else if (fresh) { hold = null; fresh = false; }
-      // Descendants has print pages of its own, and the preview shows them.
-      var paged = state.type === 'descendants', leavesUp = state.preview && paged;
       // How it will print is worked out only while something needs it.
-      var marks = newMarks();
-      var plan = state.preview || printMenu.open || (state.tiles > 1 && !paged) ? paperPlan(data, state, marks) : null;
-      // The frame as this drawing will have it, before its width is read.
-      sheet.classList.toggle('chart-preview', state.preview && !paged);
-      sheet.hidden = leavesUp;
+      var paged = state.type === 'descendants';
+      var plan = state.preview || printMenu.open ? paperPlan(data, state) : null;
+      // The preview's sheets take the frame's place, which keeps the drawing
+      // a saved picture is made from. Back again before its width is read.
+      sheet.hidden = state.preview;
       if (frame.wrap.clientWidth) state.room = frame.room() / BOX_SCALE;
       var drawn = draw(data, state, state.preview && !paged);
       var svg = state.preview ? frame.forPaper(drawn.svg) :
         frame.show(drawn.svg, { start: '.chart-root, .chart-hub', cap: state.type !== 'descendants', hold: hold });
       if (svg) svg.setAttribute('data-fha-chart', chartFileName(data, state));
-      var lines = printLines(data, state, drawn.marks, archive, new Date());
-      q('[data-chart-title]').textContent = lines[0];
-      q('[data-chart-legend]').textContent = lines[1];
-      q('[data-chart-from]').textContent = lines[2];
-      // The same key on screen, under the chart; the preview shows it on
-      // the sheet instead.
+      // The key on screen, under the chart; the preview shows it on the
+      // sheet instead.
       var key = q('[data-chart-key]');
-      if (key) { key.textContent = lines[1]; key.hidden = !lines[1] || state.preview; }
+      key.textContent = legend(drawn.marks, state);
+      key.hidden = !key.textContent || state.preview;
       body.setAttribute('data-paper', state.paper);
-      body.setAttribute('data-orient', plan ? plan.orient : state.orient);
-      body.classList.toggle('chart-tiled', !!(plan && plan.svg));
-      body.classList.toggle('chart-leaves', leavesUp);
       q('[data-chart-across]').hidden = paged;
       q('[data-chart-paper-note]').hidden = !state.preview;
       if (plan) tellPaper(plan);
@@ -2162,10 +2170,7 @@
       if (shadeLabel) shadeLabel.textContent = shadeWords(state.type);
       var picker = q('#chart-start');
       if (picker && doc.activeElement !== picker) picker.value = nameOf(data, state.root, state);
-      q('[data-chart-tiles-print]').setAttribute('aria-hidden', String(!leavesUp));
-      q('[data-chart-tiles-print]').innerHTML = '';
-      if (leavesUp) leaves(plan, marks);
-      else if (plan && plan.svg) buildTiles(plan.svg, drawn.marks);
+      paper(state.preview ? plan : null);
     }
 
     /* The controls and the preview's note say how the chart will print: the
@@ -2180,50 +2185,32 @@
       why.textContent = whyNot(plan, state);
       why.hidden = !why.textContent;
       q('[data-chart-paper-note]').textContent = 'Shown on ' + ({ letter: 'Letter', a4: 'A4', tabloid: 'Tabloid', a3: 'A3' })[state.paper] +
-        ' paper, ' + plan.orient + (plan.svg ? ', across ' + plan.sheets + ' pages' : plan.sheets === 1 ? ', on one page' :
-          ', on ' + plan.sheets + ' pages' + (plan.halves ? ', one for each side of the family' : '')) +
+        ' paper, ' + plan.orient + (plan.pages.length === 1 ? ', on one page' : (plan.tiled ? ', across ' : ', on ') + plan.pages.length + ' pages') +
+        (plan.halves ? ', one for each side of the family' : '') +
         '. Your browser’s print window has the last word: choose the same paper and orientation there.';
     }
     printMenu.addEventListener('toggle', function () { if (printMenu.open) tellPaper(paperPlan(data, state)); });
 
-    /* The printed pages of Descendants, for the preview and the paper. */
-    function leaves(plan, marks) {
-      var n = plan.pages.length;
-      q('[data-chart-tiles-print]').innerHTML = plan.pages.map(function (page, i) {
-        var foot = tileLines(data, state, marks, archive, new Date(), i, n);
+    /* The sheets of `plan` (paperPlan) up, or with none down again. The
+     * preview and the printer both have them from here, so what the reader
+     * sees is what prints. */
+    function paper(plan) {
+      var box = q('[data-chart-tiles-print]');
+      body.classList.toggle('chart-leaves', !!plan);
+      body.classList.toggle('chart-tiled', !!(plan && plan.tiled));
+      body.setAttribute('data-orient', plan ? plan.orient : state.orient);
+      box.setAttribute('aria-hidden', String(!plan));
+      box.innerHTML = !plan ? '' : plan.pages.map(function (page, i, all) {
+        var foot = footLines(state, plan.marks, archive, new Date(), i, all.length);
+        if (!page.share) {
+          return '<div class="chart-tile">' + page.svg + '<div class="chart-print-head"><p class="chart-print-title">' + esc(page.title) +
+            '</p><p class="chart-print-legend">' + esc(foot[0]) + '</p><p class="chart-print-from">' + esc(foot[1]) + '</p></div></div>';
+        }
         return '<div class="chart-leaf"><p class="chart-leaf-title">' + esc(page.title) + '</p>' +
           (page.note ? '<p class="chart-leaf-note">' + esc(page.note) + '</p>' : '') +
           '<div class="chart-leaf-body" style="width: ' + (100 * page.share).toFixed(2) + '%">' + page.svg + '</div>' +
-          '<div class="chart-leaf-foot"><p>' + esc(foot[1]) + '</p><p>' + esc(foot[2]) + '</p></div></div>';
+          '<div class="chart-leaf-foot"><p>' + esc(foot[0]) + '</p><p>' + esc(foot[1]) + '</p></div></div>';
       }).join('');
-    }
-
-    /* A pedigree or a fan over two or four sheets put together, cut from
-     * the whole drawing `text` (spread): a phone's boxes and the reader's
-     * zoom stay on the screen. */
-    function buildTiles(text, marks) {
-      var box = q('[data-chart-tiles-print]'), whole = doc.createElement('div');
-      whole.innerHTML = text;
-      var svg = whole.firstChild;
-      var vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
-      tiles(vb, state.tiles).forEach(function (t, i, all) {
-        var div = doc.createElement('div');
-        div.className = 'chart-tile';
-        var copy = svg.cloneNode(true);
-        copy.setAttribute('viewBox', t.map(function (v) { return v.toFixed(1); }).join(' '));
-        div.appendChild(copy);
-        // Every sheet carries the title, the key and where it came from.
-        var head = doc.createElement('div');
-        head.className = 'chart-print-head';
-        tileLines(data, state, marks, archive, new Date(), i, all.length).forEach(function (text, k) {
-          var line = doc.createElement('p');
-          line.className = ['chart-print-title', 'chart-print-legend', 'chart-print-from'][k];
-          line.textContent = text;
-          head.appendChild(line);
-        });
-        div.appendChild(head);
-        box.appendChild(div);
-      });
     }
 
     // ---- the card beside a box ----
@@ -2403,66 +2390,20 @@
     }
     // A narrow frame has boxes sized to it: they are drawn again when a phone
     // is turned, but never while the chart is up as it prints.
-    var settle = null, printing = false, lay = '';    // (`lay`: data-orient before the print)
+    var settle = null;
     function refit() {
       if (settle) global.clearTimeout(settle);
       settle = global.setTimeout(function () {
-        if (state.preview || printing || body.classList.contains('chart-leaves')) return;
+        if (body.classList.contains('chart-leaves')) return;
         var room = frame.room() / BOX_SCALE;
         if (Math.min(room, state.room) < SLIM.under && Math.abs(room - state.room) > 20) render('.chart-root, .chart-hub');
       }, 150);
     }
     global.addEventListener('resize', refit);
-    // Descendants prints on as many pages as its names need (leaves), the
-    // chart on the screen staying as the reader left it.
-    global.addEventListener('beforeprint', function () {
-      if (state.type !== 'descendants' || state.preview) return;
-      var marks = newMarks(), plan = paperPlan(data, state, marks);
-      leaves(plan, marks);
-      lay = body.getAttribute('data-orient');
-      body.setAttribute('data-orient', plan.orient);
-      body.classList.add('chart-leaves');
-    });
-    global.addEventListener('afterprint', function () {
-      if (state.type !== 'descendants' || state.preview) return;
-      body.classList.remove('chart-leaves');
-      body.setAttribute('data-orient', lay);
-      q('[data-chart-tiles-print]').innerHTML = '';
-    });
-    // A fan is drawn again for the paper as a wide screen has it, and a
-    // pedigree in tighter boxes, turned to the other orientation or split
-    // over two sheets when that is what keeps its names at 8 points
-    // (pedigreePrintPlan). The reader's own drawing comes back afterwards
-    // as they left it.
-    global.addEventListener('beforeprint', function () {
-      var plan = state.type === 'descendants' ? null : paperPlan(data, state);
-      if (!plan || plan.svg) return;    // (its pages, or its sheets put together, are ready)
-      printing = true;
-      lay = body.getAttribute('data-orient');
-      if (state.type === 'fan') { frame.forPaper(draw(data, state, true).svg); return; }
-      var marks = newMarks(), paperState = shaded(state);
-      frame.forPaper(pedigreeSvg(data, paperState, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw }));
-      body.setAttribute('data-orient', plan.orient);
-      if (plan.halves) {
-        var box = q('[data-chart-tiles-print]');
-        box.innerHTML = '<div class="chart-tile">' + pedigreeSvg(data, paperState, newMarks(), { paper: true, half: 2, bw: plan.bw }) +
-          '<div class="chart-print-head"><p class="chart-print-title">' + esc(chartTitle(data, state)) +
-          ', continued: the mother’s side</p></div></div>';
-        body.classList.add('chart-halves');
-        q('[data-chart-title]').textContent = chartTitle(data, state) + '. The father’s side; the mother’s side is on the next sheet.';
-      }
-    });
-    global.addEventListener('afterprint', function () {
-      if (!printing) return;
-      printing = false;
-      body.classList.remove('chart-halves');
-      if (state.preview) { render('.chart-root, .chart-hub'); return; }
-      frame.fromPaper();
-      body.setAttribute('data-orient', lay);
-      q('[data-chart-title]').textContent = chartTitle(data, state);
-      q('[data-chart-tiles-print]').innerHTML = '';
-      refit();
-    });
+    // With no preview up the printer has its sheets now, the chart on the
+    // screen staying as the reader left it.
+    global.addEventListener('beforeprint', function () { if (!state.preview) paper(paperPlan(data, state)); });
+    global.addEventListener('afterprint', function () { if (!state.preview) { paper(null); refit(); } });
     q('[data-chart-tools]').hidden = false;
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-how]'), function (el) { el.hidden = false; });
     // On a phone the chart comes first and the words about it after it.

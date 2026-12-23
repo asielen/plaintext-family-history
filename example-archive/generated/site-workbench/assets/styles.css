@@ -512,8 +512,9 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 }
 .home-way-map .drawn-map { max-width: none; }
 .home-way-time .period-bar li { min-width: 6rem; }
-/* On a phone four periods share one line, each a quarter at least. */
-@media (max-width: 40rem) { .home-way-time .period-bar li { min-width: calc(25% - 1px); } }
+/* On a phone four periods share one line, each a quarter at least and never
+   narrower than its years. */
+@media (max-width: 40rem) { .home-way-time .period-bar li { min-width: max(25% - 1px, 5.2rem); } }
 .home-way-time .pb-label { white-space: nowrap; }
 .home-way h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
                border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
@@ -553,7 +554,7 @@ ul.pcards.is-wide { grid-template-columns: minmax(0, 1fr); max-width: var(--meas
   ul.pcards.is-wide .pcard-body { flex: 1 1 auto; align-self: center; }
 }
 /* The foot of the home page: two columns that stack on a phone. */
-.home-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--space-5) var(--space-7);
+.home-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: var(--space-5) var(--space-7);
              margin-top: var(--space-7); }
 .home-foot h2 { font-size: var(--text-xl); border-top: var(--rule-heavy); padding-top: var(--space-2); margin: 0 0 var(--space-3); }
 ul.home-recent { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
@@ -1012,12 +1013,14 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .index-actions .ctl:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: none; border-top: var(--rule-heavy); }
 .sgroups > li { margin: 0; border-bottom: 1px solid var(--rule); }
-.sgroup-head { display: flex; align-items: center; gap: var(--space-3); margin: 0; min-height: 2.75rem; max-width: none; }
+/* The count and "About the name" go under a name that leaves no room for
+   them: a long one on a phone, or any with the text made large. */
+.sgroup-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); margin: 0; min-height: 2.75rem; max-width: none; }
 .sgroup-name { font-weight: 700; }
 .sgroup-n { color: var(--muted); font-size: var(--text-sm); font-weight: 400; font-variant-numeric: tabular-nums lining-nums;
             margin-left: auto; white-space: nowrap; }
 .sgroup-head > .sgroup-name:first-child + .sgroup-n { margin-left: auto; }
-.sgroup-toggle { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 auto; min-width: 0; min-height: 2.75rem;
+.sgroup-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); flex: 1 1 auto; min-width: 0; min-height: 2.75rem;
                  padding: var(--space-1) var(--space-1); border: 0; background: none; color: var(--ink);
                  font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-md); }
 .sgroup-toggle:hover { background: var(--surface); }
@@ -1025,7 +1028,7 @@ ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: none; border-to
 .sgroup-chev { flex: none; width: 0.55rem; height: 0.55rem; margin: 0 0.15rem 0 0.25rem; border-right: 2px solid var(--muted);
                border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.15s; }
 .sgroup.is-open > .sgroup-head .sgroup-chev { transform: rotate(45deg); }
-.sgroup-page { flex: none; font-size: var(--text-sm); }
+.sgroup-page { flex: none; margin-left: auto; font-size: var(--text-sm); }
 .sgroup-body { padding: 0 0 var(--space-3) var(--space-5); }
 .sgroup-body[hidden] { display: none; }
 .sgroup-body ul.prows { max-width: none; border-top: 1px solid var(--rule); }
@@ -2583,9 +2586,10 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
    like a map, its buttons in the corner. They keep to the foot of the screen
    while a long chart scrolls past, and a drawing too wide for the room
    beside them stops short of them, so no box is ever under them. */
-/* A finger drawn sideways past the end of a chart is not the browser's own
-   "Back": the reader would lose the page, the folds and the zoom. */
-html:has(.tree-frame) { overscroll-behavior-x: contain; }
+/* While the pointer or a finger is on a chart (vendor/fha-frame.js), a swipe
+   past its end is not the browser's own "Back": the reader would lose the
+   page, the folds and the zoom. Anywhere else on the page it is. */
+.on-tree { overscroll-behavior-x: contain; }
 .tree-frame { position: relative; }
 .tree-frame.is-empty { display: none; }
 .tree-frame-box { overflow: hidden; overflow-x: auto; scrollbar-width: none; cursor: grab; user-select: none; -webkit-user-select: none;
@@ -2607,7 +2611,6 @@ html:has(.tree-frame) { overscroll-behavior-x: contain; }
    screen, and the rows pass behind it as behind a toolbar. */
 @media screen and (max-width: 40rem) {
   .tree-frame { padding-bottom: 2.75rem; }
-  .chart-preview .tree-frame { padding-bottom: 0; }
   .tree-frame-box { border-radius: var(--radius-md) var(--radius-md) 0 0; }
   .tree-frame-tools { padding: 0; }
   .tree-frame-buttons { bottom: 0; align-self: stretch; flex-direction: row; justify-content: flex-end; align-items: center;
@@ -2634,10 +2637,9 @@ html:has(.tree-frame) { overscroll-behavior-x: contain; }
     linear-gradient(to right, rgb(0 0 0 / 0.16), transparent) left / 1rem 100% no-repeat scroll,
     linear-gradient(to left, rgb(0 0 0 / 0.16), transparent) right / 1rem 100% no-repeat scroll; }
 /* On screen a chart is as large as its frame says, so names stay readable
-   on a phone; the preview and the printer fit it to the paper. */
+   on a phone. */
 .chart-body svg { display: block; max-width: none; height: auto; margin: 0 auto; }
 .chart-body .chart-fallback svg { max-width: 100%; }
-.chart-sheet.chart-preview .chart-body svg, .chart-tile svg { width: 100%; height: auto; }
 .family-chart { font-family: var(--font-sans); }
 .family-chart .chart-node { cursor: pointer; }
 .family-chart .chart-node:focus { outline: none; }
@@ -2744,37 +2746,21 @@ html:has(.tree-frame) { overscroll-behavior-x: contain; }
 .family-chart .chart-fold text { fill: var(--ink); }
 .family-chart .chart-fold:hover .chart-fold-mark, .family-chart .chart-fold:focus-visible .chart-fold-mark { stroke: var(--link); stroke-width: 2.5; }
 @media print { .family-chart .chart-fold-open { display: none; } }
-.chart-print-head { display: none; border-top: 1px solid var(--ink); padding-top: var(--space-1);
-                    font-size: var(--text-xs); }
+.chart-print-head { border-top: 1px solid var(--ink); padding-top: var(--space-1); font-size: var(--text-xs); }
 .chart-print-head p { margin: 0; }
 .chart-print-title { font-weight: 700; }
 .chart-print-legend, .chart-print-from { color: var(--muted); }
 .chart-key { font-size: var(--text-sm); margin: var(--space-2) 0 0; }
 .chart-key[hidden] { display: none; }
 @media print { .chart-key { display: none !important; } }
-/* The print preview: the chart on an outline of the chosen paper. */
-.chart-sheet.chart-preview { border: 1px solid var(--rule-strong); padding: 3%; margin: var(--space-3) auto;
-  display: flex; flex-direction: column; max-width: 62rem; background: var(--paper); }
-.chart-sheet.chart-preview .tree-frame { flex: 1; min-height: 0; display: flex; }
-.chart-sheet.chart-preview .tree-frame-tools { display: none; }
-.chart-sheet.chart-preview .chart-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: none; }
-.chart-sheet.chart-preview .chart-body svg { max-height: 100%; width: auto; max-width: 100%; }
-.chart-sheet.chart-preview .chart-print-head { display: block; }
-/* Its proportions, on the screen alone: on paper they would push the chart
-   on to a second, empty sheet. */
-@media screen {
-  .chart-sheet.chart-preview { aspect-ratio: 11 / 8.5; }
-  [data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 8.5 / 11; max-width: 40rem; }
-  [data-paper="a4"] .chart-sheet.chart-preview, [data-paper="a3"] .chart-sheet.chart-preview { aspect-ratio: 297 / 210; }
-  [data-paper="a4"][data-orient="portrait"] .chart-sheet.chart-preview,
-  [data-paper="a3"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 210 / 297; }
-  [data-paper="tabloid"] .chart-sheet.chart-preview { aspect-ratio: 17 / 11; }
-  [data-paper="tabloid"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 11 / 17; }
-}
+/* The sheets a chart prints on. The print preview shows the same ones, each
+   on an outline of the chosen paper; on a wide screen a fan or a pedigree
+   spread over two or four lies as the sheets go together. A sheet of a fan
+   or a pedigree (.chart-tile) is the drawing over its title and key; one of
+   Descendants (.chart-leaf) has the start person's name at its top, and the
+   key and the page number at its foot. */
 .chart-tiles-print { display: none; }
-/* The pages Descendants prints on: the start person's name at the top of
-   each, the key and the page number at its foot. The print preview shows
-   the same pages, each on an outline of the paper. */
+.chart-tile svg { display: block; width: 100%; height: auto; }
 .chart-leaf { display: flex; flex-direction: column; }
 .chart-leaf p { margin: 0; }
 .chart-leaf-title { font-weight: 700; font-size: var(--text-base); }
@@ -2786,13 +2772,16 @@ html:has(.tree-frame) { overscroll-behavior-x: contain; }
 .chart-leaf-foot { margin-top: auto; border-top: 1px solid var(--ink); padding-top: var(--space-1); color: var(--muted); font-size: var(--text-sm); }
 @media screen {
   .chart-leaves .chart-tiles-print { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-  .chart-leaf { box-sizing: border-box; width: 100%; min-width: 0; max-width: 51rem; margin: 0 auto; border: 1px solid var(--rule-strong); padding: 4.6%; background: var(--paper); aspect-ratio: 11 / 8.5; }
-  [data-orient="portrait"] .chart-leaf { aspect-ratio: 8.5 / 11; }
-  [data-paper="a4"] .chart-leaf, [data-paper="a3"] .chart-leaf { aspect-ratio: 297 / 210; }
-  [data-paper="a4"][data-orient="portrait"] .chart-leaf, [data-paper="a3"][data-orient="portrait"] .chart-leaf { aspect-ratio: 210 / 297; }
-  [data-paper="tabloid"] .chart-leaf { aspect-ratio: 17 / 11; }
-  [data-paper="tabloid"][data-orient="portrait"] .chart-leaf { aspect-ratio: 11 / 17; }
+  .chart-tiles-print > div { box-sizing: border-box; width: 100%; min-width: 0; max-width: 62rem; margin: 0 auto; border: 1px solid var(--rule-strong); padding: 4.6%; background: var(--paper); aspect-ratio: 11 / 8.5; }
+  [data-orient="portrait"] .chart-tiles-print > div { max-width: 51rem; aspect-ratio: 8.5 / 11; }
+  [data-paper="a4"] .chart-tiles-print > div, [data-paper="a3"] .chart-tiles-print > div { aspect-ratio: 297 / 210; }
+  [data-paper="a4"][data-orient="portrait"] .chart-tiles-print > div, [data-paper="a3"][data-orient="portrait"] .chart-tiles-print > div { aspect-ratio: 210 / 297; }
+  [data-paper="tabloid"] .chart-tiles-print > div { aspect-ratio: 17 / 11; }
+  [data-paper="tabloid"][data-orient="portrait"] .chart-tiles-print > div { aspect-ratio: 11 / 17; }
+  .chart-tile { display: flex; flex-direction: column; min-height: 0; }
+  .chart-tile svg { min-height: 0; }
 }
+@media screen and (min-width: 60rem) { .chart-tiled .chart-tiles-print { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media screen and (max-width: 40rem) { .chart-leaf-title, .chart-leaf-note, .chart-leaf-foot { font-size: var(--text-xs); } }
 /* On paper the frame is out of the way and the chart is whole, however it
    was zoomed or dragged. */
@@ -3421,11 +3410,10 @@ a.ctl:hover { border-color: var(--ink); }
   .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; --leaf-h: calc(420mm - 2cm); }
   .charts-page .site-header, .charts-page .site-footer, .charts-page h1, .charts-page .index-lede,
   .chart-tools, .chart-card, .chart-paper-note { display: none !important; }
-  .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; max-width: none; display: block; }
+  .chart-sheet { margin: 0; }
   /* The screen's zoom (an inline width) never reaches the paper: the
      chart fills the sheet's width or its height, whichever it meets first. */
-  .chart-body svg, .chart-tile svg,
-  .chart-sheet.chart-preview .chart-body svg { max-height: calc(var(--chart-h, 6.6in) - var(--chart-head-h, 0in)); width: 100% !important;
+  .chart-body svg, .chart-tile svg { max-height: calc(var(--chart-h, 6.6in) - var(--chart-head-h, 0in)); width: 100% !important;
     max-width: 100% !important; min-width: 0 !important; height: auto; }
   /* The chart and its key share one sheet: the drawing leaves room for the
      key's three short lines (two for the key itself when it wraps), and
@@ -3437,15 +3425,8 @@ a.ctl:hover { border-color: var(--ink); }
      on a sheet of its own. */
   .charts-page .print-only, .charts-page .print-foot { display: none !important; }
   .chart-print-head { break-inside: avoid; break-before: avoid; }
-  .chart-sheet.chart-preview .chart-body { display: block; overflow: visible; }
-  .chart-print-head { display: block; }
   .family-chart { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .family-chart .chart-selected rect, .family-chart .chart-selected path { stroke: var(--rule-strong); stroke-width: 1; }
-  .chart-tiled .chart-sheet { display: none; }
-  .chart-tiled .chart-tiles-print { display: block; }
-  /* A pedigree too tall for one sheet at its least type size: the
-     mother's side on a second sheet, after the title and key. */
-  .chart-halves .chart-tiles-print { display: block; break-before: page; }
   .chart-leaves .chart-sheet { display: none; }
   .chart-leaves .chart-tiles-print { display: block; }
   /* A hair under the sheet's own height, so a page never spills. */

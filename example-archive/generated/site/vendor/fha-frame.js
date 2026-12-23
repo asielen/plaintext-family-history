@@ -100,6 +100,13 @@
   };
   var WORDS = { 'in': 'Zoom in', out: 'Zoom out', fit: 'Show the whole chart' };
 
+  // Whether the pointer is on a chart, for a sideways swipe (.on-tree in
+  // design/styles.css). A finger is told as it comes down; by :hover it would
+  // not be known until it had rested.
+  global.document.addEventListener('pointerover', function (e) {
+    global.document.documentElement.classList.toggle('on-tree', !!e.target.closest('.tree-frame'));
+  });
+
   var made = 0;
 
   function make(box, opts) {
