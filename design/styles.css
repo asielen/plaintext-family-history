@@ -512,8 +512,9 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 }
 .home-way-map .drawn-map { max-width: none; }
 .home-way-time .period-bar li { min-width: 6rem; }
-/* On a phone four periods share one line, each a quarter at least. */
-@media (max-width: 40rem) { .home-way-time .period-bar li { min-width: calc(25% - 1px); } }
+/* On a phone four periods share one line, each a quarter at least and never
+   narrower than its years. */
+@media (max-width: 40rem) { .home-way-time .period-bar li { min-width: max(25% - 1px, 5.2rem); } }
 .home-way-time .pb-label { white-space: nowrap; }
 .home-way h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
                border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
@@ -553,7 +554,7 @@ ul.pcards.is-wide { grid-template-columns: minmax(0, 1fr); max-width: var(--meas
   ul.pcards.is-wide .pcard-body { flex: 1 1 auto; align-self: center; }
 }
 /* The foot of the home page: two columns that stack on a phone. */
-.home-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--space-5) var(--space-7);
+.home-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: var(--space-5) var(--space-7);
              margin-top: var(--space-7); }
 .home-foot h2 { font-size: var(--text-xl); border-top: var(--rule-heavy); padding-top: var(--space-2); margin: 0 0 var(--space-3); }
 ul.home-recent { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
@@ -1012,12 +1013,14 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .index-actions .ctl:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: none; border-top: var(--rule-heavy); }
 .sgroups > li { margin: 0; border-bottom: 1px solid var(--rule); }
-.sgroup-head { display: flex; align-items: center; gap: var(--space-3); margin: 0; min-height: 2.75rem; max-width: none; }
+/* The count and "About the name" go under a name that leaves no room for
+   them: a long one on a phone, or any with the text made large. */
+.sgroup-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); margin: 0; min-height: 2.75rem; max-width: none; }
 .sgroup-name { font-weight: 700; }
 .sgroup-n { color: var(--muted); font-size: var(--text-sm); font-weight: 400; font-variant-numeric: tabular-nums lining-nums;
             margin-left: auto; white-space: nowrap; }
 .sgroup-head > .sgroup-name:first-child + .sgroup-n { margin-left: auto; }
-.sgroup-toggle { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 auto; min-width: 0; min-height: 2.75rem;
+.sgroup-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); flex: 1 1 auto; min-width: 0; min-height: 2.75rem;
                  padding: var(--space-1) var(--space-1); border: 0; background: none; color: var(--ink);
                  font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-md); }
 .sgroup-toggle:hover { background: var(--surface); }
@@ -1025,7 +1028,7 @@ ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: none; border-to
 .sgroup-chev { flex: none; width: 0.55rem; height: 0.55rem; margin: 0 0.15rem 0 0.25rem; border-right: 2px solid var(--muted);
                border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.15s; }
 .sgroup.is-open > .sgroup-head .sgroup-chev { transform: rotate(45deg); }
-.sgroup-page { flex: none; font-size: var(--text-sm); }
+.sgroup-page { flex: none; margin-left: auto; font-size: var(--text-sm); }
 .sgroup-body { padding: 0 0 var(--space-3) var(--space-5); }
 .sgroup-body[hidden] { display: none; }
 .sgroup-body ul.prows { max-width: none; border-top: 1px solid var(--rule); }

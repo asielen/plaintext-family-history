@@ -605,6 +605,43 @@ class EmptyListTests(idx._Indexes):
             c.close()
 
 
+class LargeTextTests(unittest.TestCase):
+    """A phone with its text at double size."""
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_every_word_is_on_the_screen_with_nothing_over_it(self):
+        # On People "About the name" lay over every family name and its count,
+        # and a long name made the page wider than the screen, as "Recently
+        # added" did on the home page. There each period's years ran under the
+        # next one's box.
+        from _cdp import Cdp
+        from example_site import example_site
+        out, _ = example_site(site)
+        covered = """[...document.querySelectorAll('%s')].filter(function (e) {
+            e.scrollIntoView({block: 'center'});
+            var words = document.createRange();
+            words.selectNodeContents(e);
+            var r = words.getBoundingClientRect();
+            // Half a digit in from each end: a word may touch the line beside it.
+            return [r.left + 4, r.right - 4].some(x => document.elementFromPoint(x, (r.top + r.bottom) / 2) !== e);
+        }).map(e => e.textContent)"""
+        c = Cdp(idx.CHROME, shared=True)
+        try:
+            c.phone(390)
+            for page, words in (('people.html', '.sgroup-toggle .sgroup-name, .sgroup-n, .sgroup-page'), ('index.html', '.pb-label')):
+                with self.subTest(page=page):
+                    c.open((out / page).as_uri())
+                    if page == 'people.html':
+                        c.wait_for("!!document.querySelector('.sgroup-page')", 20, 'the list to come alive')
+                        c.value("document.querySelector('.sgroup-toggle .sgroup-name').textContent = 'Featherstonehaugh'")
+                    c.value("document.documentElement.style.fontSize = '200%'")
+                    c.frames(6)
+                    self.assertEqual(c.value(covered % words), [])
+                    self.assertEqual(c.value('innerWidth'), 390, 'the page is wider than the screen')
+        finally:
+            c.close()
+
+
 class SearchWordsTests(unittest.TestCase):
     """P10 and P11, run in node over the real scripts."""
 
