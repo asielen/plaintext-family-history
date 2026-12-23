@@ -64,6 +64,7 @@ CODE MAP
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import dataclasses
 import datetime
@@ -117,7 +118,8 @@ _FORMAT = 1                                   # of a log: another number, and it
 KEEP_CHANGES = 50                             # the newest this many, and
 KEEP_DAYS = 30                                # anything newer than this,
 KEEP_BYTES = 300 * 1024 * 1024                # but never more than this in all
-_COMPARE_BYTES = 64 * 1024 * 1024             # a bigger file is known by size and time
+_COMPARE_BYTES = 64 * 1024 * 1024             # a bigger file is known by size and time,
+_COMPARE_MOVED_BYTES = 256 * 1024             # and one that was only moved from this size on
 _UNDO_KEEPS_BYTES = 64 * 1024 * 1024          # a bigger file is not kept for --redo
 
 # Folders at the top of the archive that hold nothing an undo should touch: what
@@ -127,6 +129,7 @@ _MADE_FOR_HIM = frozenset({'generated', 'out'})
 _NOT_KEPT = _MADE_FOR_HIM | {'.cache', '.git', '.fha'}
 _KEPT_ANYWAY = ('.fha/design/custom.css', '.fha/design/css/', '.fha/obsidian-bases.txt',
                 '.cache/convert_mapping.csv')
+_KEPT_FOLDERS = ('.fha', '.fha/design', '.fha/design/css')    # those files' own folders, if new
 
 # Commands that bring files in from somewhere else. They are watched, so
 # `fha undo` can say it is passing one over, but there is nothing to put back.
@@ -250,19 +253,17 @@ class _Places:
             if os.path.isdir(real):
                 self._real[folder] = real
         full_real = os.path.join(real, leaf)
-        for base, top in self._order:
-            rel = _below(full_real, top)
-            if rel is not None:
-                break
-        else:
-            base, rel = '', _below(full, self._typed)
-            if rel is None:
-                return None if _below(full_real, self._temp) is not None else 'made'
+        base, rel = next(((base, rel) for base, top in self._order
+                          if (rel := _below(full_real, top)) is not None),
+                         ('', _below(full, self._typed)))
+        if rel is None:
+            return None if _below(full_real, self._temp) is not None else 'made'
         if '__pycache__' in rel:
             return None                       # Python's own copies of the tools
         if base == '':
-            first = rel.split('/', 1)[0].lower()
-            if first in _NOT_KEPT and not rel.lower().startswith(_KEPT_ANYWAY):
+            low = rel.lower()
+            first = low.split('/', 1)[0]
+            if first in _NOT_KEPT and not low.startswith(_KEPT_ANYWAY) and low not in _KEPT_FOLDERS:
                 return 'made' if first in _MADE_FOR_HIM else None
         return base, rel
 
@@ -510,12 +511,13 @@ def _audit(event: str, args: tuple) -> None:
 
 
 @contextlib.contextmanager
-def recording(words, *, archive_root: str | Path | None = None, line: str = '',
+def recording(words, *, archive_root: str | Path | None = None, line='',
               quiet: bool = False):
     """Remember what the code inside the `with` block changes in the archive.
 
     `words` is the command as typed, without `fha`; `line` is that command as
-    he should read it, when the words are not what he typed (the workbench).
+    he should read it, when the words are not what he typed (the workbench),
+    or a function that says it once the first write is announced.
     A recording inside another is part of the outer one. A command that
     changes nothing leaves nothing behind. `quiet` keeps the one line there
     may be to say (a change too big to keep) for the caller to show, in
@@ -695,7 +697,7 @@ class _Log:
 class _Recorder(_Change):
     """Watches one command and keeps what it changes, as it was."""
 
-    def __init__(self, words, *, archive_root=None, line: str = '', covered: bool = True,
+    def __init__(self, words, *, archive_root=None, line='', covered: bool = True,
                  undo_of: int | None = None) -> None:
         super().__init__(None)
         self.words = list(words)
@@ -1138,7 +1140,8 @@ class _Recorder(_Change):
                 'pid': os.getpid(), 'born': process_start_time(os.getpid())}
 
     def _line(self) -> str:
-        return self.line or ' '.join(['fha', *(shell_quote(w) for w in self.words)])
+        line = self.line() if callable(self.line) else self.line
+        return line or ' '.join(['fha', *(shell_quote(w) for w in self.words)])
 
     def _give_up(self, why: str) -> None:
         """Stop keeping earlier files, and give the disk back what they took:
@@ -1197,11 +1200,12 @@ class _Recorder(_Change):
                 if item.holds == item.n:
                     item.holds = None
         for item in self.items:
-            if item.now[0] != 'file' or item.holds:
+            if item.now[0] != 'file' or item.holds == item.n or (
+                    item.holds and item.now[1] > _COMPARE_MOVED_BYTES):
                 continue
             if item.sha is None and _look(item.path) == item.now:
                 item.sha = _sha_of(item.path)
-            if item.kept and item.sha and item.sha == item.kept['sha']:
+            if not item.holds and item.kept and item.sha and item.sha == item.kept['sha']:
                 item.holds, item.edits = item.n, None   # written again just as it was
         changed = self.changed()
         if not changed and self.undo_of is None:
@@ -1603,6 +1607,13 @@ def _describe(change: _Change, redo: bool = False) -> list[tuple[str, list[str]]
     [(a heading, the files)]. Told from the change alone, so it reads the same
     however often it is started."""
     out: dict[str, list[str]] = {}
+    changed = change.changed()
+    carriers = change.carriers()
+    moved = {_fold(k.path): _fold(own.path) for k in changed    # folders: new place -> old place
+             if k.now == ('folder',) and (own := change.original(k)) and own is not k}
+    holding = collections.Counter(folder for i in changed if i.now[0] == 'file'
+                                  for folder in _above(_fold(i.path)))
+    above_a_change = {folder for i in changed for folder in _above(_fold(i.path))}
 
     def say(key: str, what: str) -> None:
         out.setdefault(_WORDS[key][redo], []).append(what)
@@ -1611,21 +1622,31 @@ def _describe(change: _Change, redo: bool = False) -> list[tuple[str, list[str]]
         src, dst = (own, k) if redo else (k, own)
         slash = '/' if k.now == ('folder',) else ''
         say('move', f'{src.shown}{slash}  to  {dst.shown}{slash}{note}')
-    changed = change.changed()
-    carriers = change.carriers()
-    folders = [(k, own) for k in changed
-               if k.now == ('folder',) and (own := change.original(k)) and own is not k]
 
     def carried(k: _Item, own: _Item) -> bool:
         """Whether a file only came along in a folder that was moved."""
-        return any(_below(k.path, new.path) is not None
-                   and _below(k.path, new.path) == _below(own.path, old.path)
-                   for new, old in folders)
-    for k, own in folders:
-        if not carried(k, own):
-            inside = sum(1 for i in changed if i.now[0] == 'file' and _below(i.path, k.path))
+        path, home = _fold(k.path), _fold(own.path)
+        return any(folder in moved and home == moved[folder] + path[len(folder):]
+                   for folder in _above(path))
+    for k in changed:
+        own = change.original(k)
+        if _fold(k.path) in moved and not carried(k, own):
+            inside = holding[_fold(k.path)]
             say_move(k, own, f'  ({_count(inside, "file")})' if inside else '')
+    # A record written in one folder and deleted from another has moved, as he
+    # sees it.
+    gone = {os.path.basename(i.path): i for i in changed
+            if i.was[0] == 'file' and i.now == _NONE and i.n not in carriers}
+    rewritten = {i.n: before for i in changed if i.was == _NONE and i.now[0] == 'file'
+                 and change.original(i) is None
+                 and (before := gone.get(os.path.basename(i.path)))}
     for item in changed:
+        if item.n in rewritten:
+            say_move(item, rewritten[item.n], '  (with the text it had then)' if redo else
+                     '  (with the text it had before)')
+            continue
+        if item in rewritten.values():
+            continue
         own = change.original(item)
         if item.now[0] == 'file' and own is not None and own is not item:
             if not carried(item, own):
@@ -1643,8 +1664,7 @@ def _describe(change: _Change, redo: bool = False) -> list[tuple[str, list[str]]
         elif item.was == _NONE and item.now[0] == 'file' and own is None:
             say('delete', item.shown)
         elif 'folder' in (item.was[0], item.now[0]) and item.was[0] != item.now[0]:
-            if item.n in carriers or own is not None or any(
-                    i is not item and _below(i.path, item.path) for i in changed):
+            if item.n in carriers or own is not None or _fold(item.path) in above_a_change:
                 continue                      # said already, or plain from the files in it
             say('make' if item.was[0] == 'folder' else 'empty', f'{item.shown}/')
     return list(out.items())
@@ -1668,6 +1688,73 @@ class _Plan:
 
 def _depth(item: _Item) -> int:
     return item.rel.count('/')
+
+
+class _Spot:
+    """A file or folder in the plan's own picture of the disk: moving a folder
+    in it takes everything inside along, however much that is."""
+    __slots__ = ('name', 'within', 'inside')
+
+    def __init__(self, name: str = '', within: '_Spot | None' = None) -> None:
+        self.name, self.within = name, within
+        self.inside: dict[str, _Spot] = {}
+
+    @property
+    def path(self) -> str:
+        names, spot = [], self
+        while spot.within is not None:
+            names.append(spot.name)
+            spot = spot.within
+        return os.path.join(*reversed(names))
+
+    def find(self, path: str, make: bool = False) -> '_Spot | None':
+        """What is at a path, looked for from the top."""
+        spot = self
+        for name in Path(path).parts:
+            below = spot.inside.get(_fold(name))
+            if below is None:
+                if not make:
+                    return None
+                below = spot.inside[_fold(name)] = _Spot(name, spot)
+            spot = below
+        return spot
+
+    def move(self, spot: '_Spot', path: str) -> None:
+        del spot.within.inside[_fold(spot.name)]
+        folder, spot.name = os.path.split(path)
+        spot.within = self.find(folder, make=True)
+        spot.within.inside[_fold(spot.name)] = spot
+
+
+def _at_home(path: str, home: str) -> bool:
+    """Whether a path is the one meant, the case of its own name included."""
+    return _fold(path) == _fold(home) and os.path.basename(path) == os.path.basename(home)
+
+
+def _above(path: str):
+    """Every folder a path is in (as `_fold` spells them), the nearest first."""
+    while path := path.rpartition('/')[0]:
+        yield path
+
+
+def _plan_folders(plan: '_Plan', disk: _Spot, homes: dict[str, tuple[_Item, _Spot]]) -> None:
+    """Move whole folders back where that can be done, taking along what he
+    has put in them since. `homes` says which: {its old path: (its item, where
+    it is now)}, and is left holding the ones that cannot be: another folder
+    has the old place now, so their files go home one by one."""
+    moving = True
+    while moving:
+        moving = False
+        for old, (own, spot) in sorted(homes.items(), key=lambda home: _depth(home[1][0])):
+            src, dst = spot.path, own.path
+            if (disk.find(dst) not in (None, spot) or _below(dst, src) is not None
+                    or any(folder in homes for folder in _above(old))):
+                continue
+            if not _at_home(src, dst):
+                plan.steps.append(('folder', src, dst))
+                disk.move(spot, dst)
+            del homes[old]
+            moving = True
 
 
 def _plan(change: _Change, careful: bool = False) -> _Plan:
@@ -1696,7 +1783,7 @@ def _plan(change: _Change, careful: bool = False) -> _Plan:
             found[item.n] = there, None if there == _NONE else item.n, False
         elif k is not None and k.edits and _same(k.now, there, item.path, k.sha, careful):
             found[item.n] = there, item.n, True          # home, its earlier keywords not back yet
-        elif item.edits and _same(own.was, there, item.path, own.kept['sha'], careful):
+        elif item.edits and own.kept and _same(own.was, there, item.path, own.kept['sha'], careful):
             found[item.n] = there, item.edits, False     # its earlier keywords back, not home yet
         else:
             plan.conflicts.append((item, there))
@@ -1715,29 +1802,27 @@ def _plan(change: _Change, careful: bool = False) -> _Plan:
     if plan.conflicts:
         return plan
 
-    moved: list[tuple[str, str]] = []         # the folders moved back so far: (from, to)
+    disk = _Spot()
+    spots: dict[int, _Spot] = {}
+    for item in changed:
+        if found[item.n][0] != _NONE:
+            spots[item.n] = disk.find(item.path, make=True)
+            if item.spelled:
+                spots[item.n].name = item.spelled
+    homes = {_fold(own.path): (own, spots[k.n]) for n, k in where.items()
+             if found[k.n][0] == ('folder',) and (own := change.items[n - 1])}
+    for own, _spot in homes.values():
+        if _look(own.path) != _NONE:
+            disk.find(own.path, make=True)    # a new folder with the old name, perhaps
+    _plan_folders(plan, disk, homes)
+    file_by_file = {own.n for own, _spot in homes.values()}
+    for item in sorted(changed, key=_depth):
+        if item.was == ('folder',) and (item.n not in where or item.n in file_by_file):
+            plan.steps.append(('make', item.path))
 
     def at(item: _Item) -> str:
         """Where the thing at a path is, once those folders have moved."""
-        path = item.path
-        if item.spelled:
-            path = os.path.join(os.path.dirname(path), item.spelled)
-        for src, dst in moved:
-            rel = _below(path, src)
-            if rel is not None:
-                path = os.path.normpath(os.path.join(dst, rel))
-            elif _fold(path) == _fold(src):
-                path = dst
-        return path
-
-    for n, k in sorted(where.items(), key=lambda pair: _depth(pair[1])):
-        src, dst = at(k), change.items[n - 1].path
-        if found[k.n][0] == ('folder',) and src != dst:
-            plan.steps.append(('folder', src, dst))
-            moved.append((src, dst))
-    for item in sorted(changed, key=_depth):
-        if item.was == ('folder',) and item.n not in where:
-            plan.steps.append(('make', item.path))
+        return spots[item.n].path
 
     # Now the files, wherever they are once those folders are back.
     files = {_fold(at(i)): i for i in changed if found[i.n][0][0] == 'file'}
@@ -1752,7 +1837,7 @@ def _plan(change: _Change, careful: bool = False) -> _Plan:
             there = own.was
         elif there[2:] != own.was[2:]:
             plan.tidy.append(('as', own.path, own.was))
-        if src != own.path:
+        if not _at_home(src, own.path):
             moves.append((src, own.path, there))
     leaving = {_fold(src) for src, _dst, _there in moves}
     late: set[str] = set()                    # places that are only free after the last steps
@@ -1793,13 +1878,15 @@ def _plan(change: _Change, careful: bool = False) -> _Plan:
         if item.was[0] == 'file' and item.n not in where:
             add(('write', item.path, is_at(item.path), item, None), item.path)
             filled.add(_fold(item.path))
-    for path, item in files.items():
-        if item.was == _NONE and where.get(found[item.n][1]) is not item and path not in filled:
+    for path, item in files.items():          # what the command made, wherever that is now
+        if where.get(found[item.n][1]) is not item and path not in filled:
             add(('delete', at(item), found[item.n][0]), at(item))
 
     going = {_fold(i.path) for i in changed if i.was == _NONE and found[i.n][0] != _NONE}
     for item in sorted(changed, key=_depth, reverse=True):
-        if item.was != _NONE or found[item.n][0] != ('folder',) or found[item.n][1]:
+        whose = found[item.n][1]
+        if item.was != _NONE or found[item.n][0] != ('folder',) or (
+                where.get(whose) is item and whose not in file_by_file):
             continue
         if all(_fold(os.path.join(item.path, name)) in going for name in _names_in(item.path)):
             plan.tidy.append(('empty', at(item), item))
@@ -1884,25 +1971,26 @@ def _do(change: _Change, step: tuple, recorder: '_Recorder | None') -> None:
     elif what == 'write':
         there, item, made_from = rest
         _check(path, there)
+        _unlock(path)
         _write_back(change, item, path, made_from, recorder)
     elif what == 'move':
         dst, there, there_too = rest
         _check(path, there)
         if _fold(path) != _fold(dst):
             _check(dst, there_too)
+            _unlock(dst)
         os.makedirs(_long(os.path.dirname(dst)), exist_ok=True)
         _move(path, dst)
     elif what == 'delete':
         _check(path, rest[0])
+        _unlock(path)
         _patiently(os.remove, path)
 
 
 def _check(path: str, there: tuple) -> None:
-    """Stop if a file is not what it was when the plan was made; otherwise see
-    that it can be written over."""
+    """Stop if a file is not what it was when the plan was made."""
     if not _same(there, _look(path), path, None):
         raise _Changed(f'{path} has just changed')
-    _unlock(path)
 
 
 def _move(src: str, dst: str) -> None:
@@ -2051,21 +2139,22 @@ def _refuse_named_since(history: _History, change: _Change) -> None:
     for item in change.changed():
         if not item.rel.lower().endswith(_RECORD_SUFFIXES):
             continue
-        if item.now[0] == 'file' and item.holds is None:
+        if item.now[0] == 'file' and item.holds is None and item.edits is None:
             text = _text_of(_read(item.path))
             names = _NAME_LINE_RE.search(text)
             for i, m in enumerate(_ID_LINE_RE.finditer(text)):
                 rid = m.group(1).lower()
                 made[rid] = f'{names.group(1)} ({rid})' if names and not i else rid
-        if item.kept:
+        if item.kept and 'pieces' not in item.kept:
             before |= {m.lower() for m in _ID_LINE_RE.findall(_text_of(change.earlier(item)))}
     made = {rid: name for rid, name in made.items() if rid not in before}
     if not made:
         return
     any_of = re.compile(r'\b(?:' + '|'.join(made) + r')\b', re.I)
     newer = history.newer_than(change)
+    done = change.end['end'] if change.end else change.path.stat().st_mtime
     named = []
-    for rel, path in _records_since(history.archive_root, change.head['at'] - 2):
+    for rel, path in _records_since(history.archive_root, done):
         item = change.by_key.get(change.key('', rel))
         if item is not None and change.is_changed(item):
             continue
@@ -2073,14 +2162,17 @@ def _refuse_named_since(history: _History, change: _Change) -> None:
         found = {m.lower() for m in any_of.findall(text)}
         if not found or is_generated_text(text):
             continue
-        for c in newer:                       # a mention older than this change is no obstacle
-            other = c.by_key.get(c.key('', rel))
-            if other is not None and other.kept and any_of.search(_text_of(c.earlier(other))):
-                break
-        else:
-            whose = [c.number for c in newer
-                     if (other := c.by_key.get(c.key('', rel))) and c.is_changed(other)]
-            named.append((rel, sorted(made[rid] for rid in found), max(whose, default=None)))
+        since = [(c, other) for c in newer
+                 if (other := c.by_key.get(c.key('', rel))) and c.is_changed(other)]
+        if since:
+            # Named there already when the command ended (`fha stubs` makes the
+            # record for a name that is waiting for one): no obstacle.
+            c, other = since[0]
+            if (other.kept and 'pieces' not in other.kept and not _since_then(other.was[2], done)
+                    and any_of.search(_text_of(c.earlier(other)))):
+                continue
+        named.append((rel, sorted(made[rid] for rid in found),
+                      max((c.number for c, _other in since), default=None)))
     if not named:
         return
     out = ['This change cannot be taken back, because it made records that other records name now:']
@@ -2105,6 +2197,12 @@ def _text_of(data) -> str:
     return b''.join(data).decode('utf-8', 'replace')
 
 
+def _since_then(mtime_ns: int, at: float) -> bool:
+    """Whether a file was written after a moment. The clock files are dated by
+    ticks a little behind, and a USB stick may round to two seconds."""
+    return mtime_ns / 1e9 >= at - (0.05 if mtime_ns % 1_000_000_000 else 2)
+
+
 def _records_since(archive_root: Path, at: float):
     """The record files written since then: (name in the archive, path)."""
     waiting = [archive_root]
@@ -2121,7 +2219,7 @@ def _records_since(archive_root: Path, at: float):
                         'photos', 'tools', 'docs'}:
                     waiting.append(path)
             elif (entry.name.lower().endswith(_RECORD_SUFFIXES)
-                    and entry.stat(follow_symlinks=False).st_mtime >= at):
+                    and _since_then(entry.stat(follow_symlinks=False).st_mtime_ns, at)):
                 yield path.relative_to(archive_root).as_posix(), _long(str(path))
 
 
@@ -2135,7 +2233,8 @@ def _refuse_open_files(plan: _Plan) -> None:
     for path in paths:
         if _look(path)[0] == 'file':
             try:
-                _patiently(os.rename, path, path)
+                name = os.path.realpath(_long(path))      # spelled as it is, or this would respell it
+                _patiently(os.rename, name, name)
             except PermissionError:
                 busy.append(path)
             except OSError:
@@ -2168,21 +2267,36 @@ def _some(names: list[str]) -> str:
     return ', '.join(names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
 
 
-# Three commands have a parser of their own, which the full one does not list.
-_APART = {'claim new': 'Write down a new claim in a source record.',
-          'process refile': 'Move a filed scan or photo to the other folder.',
-          'gedcom import': 'Bring a tree from another genealogy program into the archive.'}
+# Said here where a command's own line of help cannot be found (it has a parser
+# of its own, or reads its second word itself) or is not in plain words.
+_PLAIN = {
+    'claim new': 'Write down a new claim in a source record.',
+    'confirm merge': 'Make two records of one person into one.',
+    'convert-mining': 'Bring an old research export into the archive.',
+    'gedcom import': 'Bring a tree from another genealogy program into the archive.',
+    'process refile': 'Move a filed scan or photo to the other folder.',
+    'site hide': 'Leave a part off a page of the family site.',
+    'site home': 'Write the words on the home page of the family site.',
+    'site look': 'Change how the family site looks.',
+    'site set': 'Change a setting of the family site.',
+    'site unhide': 'Put a part back on a page of the family site.',
+    'site unset': 'Put a setting of the family site back to what it is by itself.',
+    'views brackets': 'File people in the couple folders, or put the names on those folders right.',
+}
 
 
 def _in_plain_words(line: str) -> str:
     """The command's own line of help: what it does, for somebody who does not
     read command lines."""
-    words = line.split()[1:]
+    first, *words = line.split()
+    if first != 'fha':                        # a file dropped on the workbench's inbox
+        return ''
     try:
         verb = _verb(words)
         rest = words[words.index(verb):]
-        if ' '.join(rest[:2]) in _APART:
-            return _APART[' '.join(rest[:2])]
+        said = _PLAIN.get(' '.join(rest[:2])) or _PLAIN.get(verb)
+        if said:
+            return said
         import fha                            # the dispatcher holds every command's parser
         parser, said = fha.build_full_parser(verb), ''
         while True:
@@ -2322,7 +2436,10 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
         result.add('info', f'{folder} stays, because it holds other files now.')
     result.add('info', f'To take it back again: {fha_launcher()} undo {n}' if redo else
                f'To put it back again: {fha_launcher()} undo --redo')
-    if (history.archive_root / '.cache' / 'photos.sqlite').exists() and any(
+    cache = history.archive_root / '.cache'
+    if not (cache / 'index.sqlite').exists():     # some commands drop it, and ask for a new one
+        result.add('info', f'Next: run `{fha_launcher()} index` to make the search index again.')
+    if (cache / 'photos.sqlite').exists() and any(
             history.places.is_photo(i.path) for i in changed if 'file' in (i.was[0], i.now[0])):
         result.add('info', f'Next: run `{fha_launcher()} photoindex` to refresh the photo catalog.')
     return result

@@ -146,6 +146,7 @@ import person  # noqa: E402
 import places as places_mod  # noqa: E402
 import process as process_mod  # noqa: E402
 import source as source_mod  # noqa: E402
+import undo as undo_mod  # noqa: E402 - keeps what each action changes, for `fha undo`
 import xref as xref_mod  # noqa: E402
 
 try:
@@ -2731,7 +2732,8 @@ def _echo_home_edit(kw):
 
 # key -> (schema, run, echo, reindex-policy). reindex: 'source' or 'full' (a
 # targeted index update of what the save wrote, `_index_catch_up`; the two
-# names are kept for what the save touches), or 'none'.
+# names are kept for what the save touches), or 'none'. line: the command
+# `fha undo` shows for it, where the echo is not one.
 VERBS: dict[str, dict] = {
     'claim.review': {'schema': {'claim_id': 'str', 'claim_ids': 'list', 'status': 'str',
                                'value': 'str', 'date': 'str', 'claim_type': 'str',
@@ -2820,7 +2822,7 @@ VERBS: dict[str, dict] = {
     'site.publish': {'schema': {}, 'run': _verb_publish, 'echo': _echo_publish, 'reindex': 'none'},
     'index.rebuild': {'schema': {}, 'run': _verb_index, 'echo': _echo_index, 'reindex': 'none'},
     'home.edit': {'schema': {'text': 'str'}, 'run': _verb_home_edit, 'echo': _echo_home_edit,
-                  'reindex': 'full'},
+                  'line': 'fha site home', 'reindex': 'full'},
 }
 
 
@@ -2887,7 +2889,11 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
                 with scan_caches_read_only():
                     result = spec['run'](state, kw, dry_run)
             else:
-                result = spec['run'](state, kw, dry_run)
+                with undo_mod.recording([verb], archive_root=state.archive_root, quiet=True,
+                                        line=lambda: spec.get('line') or spec['echo'](kw)) as kept:
+                    result = spec['run'](state, kw, dry_run)
+                if kept.notice:
+                    result.add('warning', kept.notice)
         except Exception as e:  # noqa: BLE001 - never leak a traceback to the browser
             traceback.print_exc()
             return 500, {'ok': False, 'exit_code': EXIT_FAILURE,
@@ -3116,7 +3122,8 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
     def _sidecar_name(dest_name: str) -> str:
         return os.path.splitext(dest_name)[0] + '.notes.md'
 
-    with state.lock:
+    with state.lock, undo_mod.recording(['upload'], archive_root=state.archive_root,
+                                        line=f'Put {base} in the inbox (in the workbench)'):
         inbox.mkdir(parents=True, exist_ok=True)
         dest = inbox / base
         stem, ext = os.path.splitext(base)

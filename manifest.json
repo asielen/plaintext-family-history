@@ -1884,7 +1884,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "b06f1cfa5a91180c32d9b8a42457b38c787841669d10ff2602f052c961e13dff",
+      "sha256": "9292c4ff8bae1f34ec90ba2df6a404898509a4cd713e67f1761dc9040d6c9381",
       "spec_version": "2.93",
       "src": "tools/serve.py"
     },
@@ -2703,7 +2703,7 @@
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "56d0ef784241a3deb01a7763cc65064a946ecd2ecffd6f3e7dd39c6e37df1104",
+      "sha256": "0351b90364ad38a0bb81bf95990b8d6ceef901b5ab744579f6a2db49cf1cee2d",
       "spec_version": "2.93",
       "src": "tools/undo.py"
     },
