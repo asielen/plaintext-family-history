@@ -196,7 +196,6 @@ CODE MAP
 
   Photo-catalog keys
     _live_alias                - the real path under a reconcile 'MISSING:' key
-    _is_missing_key            - is this catalog key a photo that is not on disk?
     _under_ignored_path        - does a photos-root path fall under photos_ignore:?
     _under_ignored_dir         - the same, for an absolute folder (sifts the
                                  unreadable list before it can spoil a count)
@@ -568,6 +567,7 @@ from _lib import (
     family_key,
     family_keys,
     build_ahnentafel_map,
+    catalog_photo_named,
     FhaConfigError,
     place_history_context, place_history_phrase, place_visits_from_rows, insert_context_rows,
     fmt_id_display,
@@ -772,7 +772,7 @@ _RECORDING_KEPT_LABEL = 'a recording, kept in the archive'
 # synthetic key 'MISSING:' + its last known path, so the caption, keywords and
 # person tags it carried outlive the file. photoindex.py owns the rule; it is
 # restated here because tools never import tools (TOOLING §15). The site is a
-# page of pictures: anything that ends in an <img> must ask _is_missing_key
+# page of pictures: anything that ends in an <img> leaves such a row out
 # first, while anything that asks WHERE a photo lived (or WHO is in it) reads
 # through _live_alias instead.
 _MISSING_PREFIX = 'MISSING:'
@@ -792,17 +792,6 @@ def _sql_lower(text) -> str:
 def _live_alias(path: str) -> str:
     """The alias a cached photo key names, with any 'MISSING:' prefix off."""
     return path[len(_MISSING_PREFIX):] if path.startswith(_MISSING_PREFIX) else path
-
-
-def _is_missing_key(path: str) -> bool:
-    """True when a cached photo path is reconcile's synthetic missing-file key.
-
-    Such a row can never produce an image: there is no file to copy, resize, or
-    link to. Filtering on it early also keeps a vanished variant from being
-    chosen as its group's representative and taking a still-present sibling
-    down with it.
-    """
-    return path.startswith(_MISSING_PREFIX)
 
 
 def _under_ignored_path(rel: str, is_ignored) -> bool:
@@ -28524,13 +28513,9 @@ class _SiteBuilder:
         return None
 
     def _resolve_photo_ref(self, ref: str) -> str | None:
-        """Map a `profile_photo:` value to a stored photo path via the catalog.
-        Tries, in order: an S-id (the source's primary photo), the exact stored
-        path, then a basename match (so a moved file still resolves). Prefers a
-        photo that is still on disk, then the group's primary variant: the
-        answer here is going to be opened, and a vanished variant's row keeps
-        its `is_primary` flag, so ranking on primary alone would hand back a
-        file that cannot be read while a good sibling sat behind it."""
+        """Map a `profile_photo:` value to a stored photo path via the catalog
+        (`_lib.catalog_photo_named`): an S-id, the stored path, then the file
+        name."""
         if self.photos_conn is None:
             # A record's photo by its S-id: the catalog may pick another of
             # its files than the record's own list does. Any other reference
@@ -28540,34 +28525,7 @@ class _SiteBuilder:
             elif ref.strip():
                 self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
-        r = ref.strip().replace('\\', '/')
-
-        def pick(sql: str, params: tuple) -> str | None:
-            try:
-                rows = self.photos_conn.execute(sql, params).fetchall()
-            except sqlite3.DatabaseError:
-                return None
-            if not rows:
-                return None
-            rows = sorted(
-                rows,
-                key=lambda x: (1 if _is_missing_key(x['path']) else 0,
-                               0 if x['is_primary'] else 1),
-            )
-            return rows[0]['path']
-
-        if re.match(r'(?i)^s-[0-9a-z]+$', r):
-            hit = pick('SELECT path, is_primary FROM photos WHERE lower(source_id) = lower(?)', (r,))
-            if hit:
-                return hit
-        hit = pick('SELECT path, is_primary FROM photos WHERE path = ?', (r,))
-        if hit:
-            return hit
-        base = r.rsplit('/', 1)[-1]
-        tail = '/' + base   # literal: a `_` in the name is not a wildcard; case folded
-        return pick('SELECT path, is_primary FROM photos WHERE path = ? '
-                    'OR lower(substr(path, -?)) = lower(?)',
-                    (base, len(tail), tail))
+        return catalog_photo_named(self.photos_conn, ref)
 
     def _photo_is_public(self, path: str) -> bool:
         """Standalone gate for a single photo: its source (if any) must be

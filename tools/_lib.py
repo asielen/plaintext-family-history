@@ -243,6 +243,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    photoindex_config_drift   - plain words for how those settings changed since
 #    photoindex_status         - classify .cache/photos.sqlite freshness for find/doctor
 #    photo_reconcile_route     - can `fha reconcile` find a moved photo here, and how
+#    catalog_photo_named       - the cataloged photo a written reference means (s-id, path, file name)
 #    photo_retie_same_named    - which same-named files count as candidates (#297)
 #    photo_retie_target        - the one file a missing photo may be re-tied to (#297)
 #    photo_retie_candidates    - "possible matches" wording for one that was not
@@ -6518,6 +6519,33 @@ def photo_reconcile_route(archive_root: str | Path, fha_config: dict) -> str:
     if shutil.which('exiftool'):
         return 'exif'
     return 'none'
+
+
+def catalog_photo_named(conn: sqlite3.Connection, ref: str) -> str | None:
+    """The photo a written reference means (`profile_photo:`, a picture put
+    in a story), by its path in the photo catalog, or None: a record's photo
+    by its S-id, the path as stored, else the file name, so a photo that was
+    moved is still found. One on disk comes before one marked missing, then
+    the main picture of its group: the answer is going to be opened, and a
+    vanished file's row keeps its `is_primary` flag.
+
+    Shared by `fha site`, which shows the photo, and `fha set-aside`, which
+    takes off the one the page shows."""
+    ref = ref.strip().replace('\\', '/')
+    tail = '/' + ref.rsplit('/', 1)[-1]     # literal: a `_` in the name is not a wildcard
+    lookups = [('path = ?', (ref,)),
+               ('path = ? OR lower(substr(path, -?)) = lower(?)', (tail[1:], len(tail), tail))]
+    if re.match(r'(?i)^s-[0-9a-z]+$', ref):
+        lookups.insert(0, ('lower(source_id) = lower(?)', (ref,)))
+    for where, params in lookups:
+        try:
+            rows = conn.execute(
+                f'SELECT path, is_primary FROM photos WHERE {where}', params).fetchall()
+        except sqlite3.DatabaseError:
+            continue
+        if rows:
+            return min(rows, key=lambda row: (row[0].startswith('MISSING:'), not row[1]))[0]
+    return None
 
 
 def photo_retie_target(

@@ -22,9 +22,12 @@ Run: py -3.14 -m pytest tests/test_set_aside_alone.py -q
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import re
+import shlex
 import sqlite3
 import sys
 import unittest
@@ -36,6 +39,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import _lib  # noqa: E402
 import lint  # noqa: E402
+import photoindex  # noqa: E402
 import set_aside  # noqa: E402
 from _lib import EXIT_CLEAN, EXIT_FAILURE, load_fha_yaml  # noqa: E402
 
@@ -1002,6 +1006,156 @@ class RefusalTests(_Base):
         self.assertEqual(code, EXIT_FAILURE)
         self.assertIn('everything was put back as it was', err)
         self.assertEqual(self.a.kept(), before)
+
+
+def scan_photos(root: Path, words: dict | None = None, faces: dict | None = None) -> None:
+    """The photo catalog as `fha photoindex` makes it, with the keywords and
+    the face names given here for a file in place of exiftool's reading."""
+    def read(paths):
+        return [{'SourceFile': str(p), 'Keywords': (words or {}).get(Path(p).name, []),
+                 'RegionInfo': {'RegionList': [{'Name': name, 'Type': 'Face'}
+                                               for name in (faces or {}).get(Path(p).name, [])]}}
+                for p in paths]
+    with mock.patch.object(photoindex, '_run_exiftool', read), \
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        photoindex.run_scan(root, load_fha_yaml(root))
+
+
+class PortraitTests(_Base):
+    """The photo kept with the Pryor notes is Nora's portrait. The notes turn
+    out to be another family's, and so does the woman in the picture."""
+
+    PHOTO, NORA_FILE = apply_fixture.PHOTO, undo_fixture.NORA_FILE
+
+    def portrait(self, value: str, pid: str = NORA, rel: str = NORA_FILE) -> None:
+        self.a.write(rel, self.a.person_text(pid, f'profile_photo: {value}\n', 'She kept bees.\n'))
+        self.a.reindex()
+
+    def notes(self, *argv: str) -> str:
+        return self.ok(self.a.cli(NOTES_SRC, '--alone', '--reason', REASON, *argv))
+
+    def off(self) -> list[tuple[str, str]]:
+        return [(e['path'], e['photo']) for e in self.a.plan([NOTES_SRC], alone=True).data['field_edits']
+                if e['field'] == 'profile_photo']
+
+    def test_it_leaves_her_page_with_the_record_and_comes_back_with_it(self) -> None:
+        self.portrait('edwin-and-nora.jpg')
+        original, photo = self.a.kept(), self.a.root / self.PHOTO
+        stamp = photo.stat().st_mtime_ns
+        self.assertIn(f'    Portraits:\n      {self.NORA_FILE} line 7: profile_photo: {self.PHOTO}, a photo '
+                      f'of Pryor family notes ({NOTES_SRC}), taken off\n', self.notes())
+        self.notes('--apply')
+        self.assertNotIn('profile_photo', self.a.read(self.NORA_FILE))
+        self.a.name = self.a.folder().name
+        self.ok(self.a.undo('--apply'))
+        self.assertEqual(self.a.kept(), original)
+        self.assertEqual(photo.stat().st_mtime_ns, stamp)       # never written to
+
+    def test_however_the_photo_is_named(self) -> None:
+        said = {'with': [], 'without': []}
+        ways = ('edwin-and-nora.jpg', 'Edwin-and-Nora.JPG', 'pryor/edwin-and-nora.jpg', self.PHOTO,
+                self.PHOTO.replace('/', '\\'), f'"{(self.a.root / self.PHOTO).as_posix()}"')
+        for catalog, found in said.items():
+            for way in ways:
+                self.portrait(way)
+                if catalog == 'with':
+                    scan_photos(self.a.root)
+                found += self.off()
+            (self.a.root / '.cache' / 'photos.sqlite').unlink(missing_ok=True)
+        self.assertEqual(said, {k: [(self.NORA_FILE, self.PHOTO)] * len(ways) for k in said})
+
+    def test_a_crop_of_it_or_another_photo_filed_under_the_record(self) -> None:
+        # The catalog knows both: one by its name, one by the code in the file.
+        for name in ('pryor/edwin-and-nora-crop.jpg', 'faces/nora.jpg'):
+            self.a.write(f'photos/{name}', 'jpg')
+        for name in ('edwin-and-nora-crop.jpg', 'nora.jpg'):
+            self.portrait(name)
+            scan_photos(self.a.root, {'nora.jpg': [f'SOURCE: {NOTES_SRC}']})
+            self.assertEqual([photo.rsplit('/', 1)[-1] for _rel, photo in self.off()], [name])
+        # A crop that carries the code of a record that stays is that record's.
+        (self.a.root / '.cache' / 'photos.sqlite').unlink()
+        self.portrait('edwin-and-nora-crop.jpg')
+        scan_photos(self.a.root, {'edwin-and-nora-crop.jpg': [f'SOURCE: {MARRIAGE_SRC}']})
+        self.assertEqual(self.off(), [])
+
+    def test_a_photo_a_record_that_stays_lists_too(self) -> None:
+        self.a.write(HARTLEY, self.a.read(HARTLEY).replace(
+            '\n---\n', f'\nfiles:\n  - file: {self.PHOTO}\n---\n', 1))
+        self.portrait('edwin-and-nora.jpg')
+        self.assertEqual(self.off(), [(self.NORA_FILE, self.PHOTO)])
+
+    def test_the_photos_on_a_drive_that_is_not_connected(self) -> None:
+        away = Path(self.a.tmp.name) / 'drive'
+        self.a.write('fha.yaml', self.a.config_text.replace('photos: photos', f'photos: {away.as_posix()}'))
+        for way in ('edwin-and-nora.jpg', self.PHOTO, f'"{away.as_posix()}/pryor/edwin-and-nora.jpg"'):
+            with self.subTest(way=way):
+                self.portrait(way)
+                self.assertEqual(self.off(), [(self.NORA_FILE, self.PHOTO)])
+
+    def test_a_portrait_from_anywhere_else_stays(self) -> None:
+        for rel in ('photos/nora-at-home.jpg', 'photos/1910/edwin-and-nora.jpg'):
+            self.a.write(rel, 'jpg')
+        for way in ('nora-at-home.jpg', 'photos/1910/edwin-and-nora.jpg', '1910/edwin-and-nora.jpg',
+                    'not-there.jpg', 'none'):
+            for catalog in (False, True):
+                with self.subTest(way=way, catalog=catalog):
+                    self.portrait(way)
+                    if catalog:
+                        scan_photos(self.a.root)
+                    self.assertEqual(self.off(), [])
+
+    def test_a_photo_that_carries_her_code_still_shows_as_hers(self) -> None:
+        # Her code is on the back, which the catalog keeps with the front.
+        back = 'photos/pryor/edwin-and-nora-back.jpg'
+        self.a.write(back, 'jpg')
+        self.portrait('edwin-and-nora.jpg')
+        scan_photos(self.a.root, {'edwin-and-nora-back.jpg': [NORA.upper(), 'bees']})
+        before = self.a.kept()
+        plan = self.notes()
+        self.assertIn(f"  Photos left where they are (1): {self.PHOTO} ({NOTES_SRC})\n", plan)
+        said, command = plan.split('    ' + back)[1].splitlines()[:2]
+        self.assertEqual(said, f' still shows as Nora Pryor ({NORA})')
+        words = shlex.split(command.replace('\\', '/'))[1:]
+        self.assertEqual(words, ['photoindex', 'untag-person', back, NORA])
+        self.assertEqual(self.a.kept(), before)
+        self.assertIn(command, self.notes('--apply'))
+        scan_photos(self.a.root, {'edwin-and-nora-back.jpg': [NORA.upper(), 'bees']})
+        got = photoindex.run_untag_person_plan(self.a.root, load_fha_yaml(self.a.root), words[3], [words[2]])
+        self.assertEqual(got['candidates'], [back])
+
+    def test_a_photo_with_her_name_on_a_face(self) -> None:
+        scan_photos(self.a.root, faces={'edwin-and-nora.jpg': ['Nora Pryor', 'Someone Else']})
+        out = self.notes()
+        self.assertIn(f'    {self.PHOTO} still shows as Nora Pryor ({NORA}), by the name on a face in it', out)
+        self.assertNotIn('untag-person', out)
+
+    def test_a_photo_nobody_is_named_on_needs_no_word(self) -> None:
+        # A person set aside before, and one never in the archive, are in no photo.
+        scan_photos(self.a.root, {'edwin-and-nora.jpg': ['bees', 'p-0000000000']})
+        out = self.notes()
+        self.assertNotIn('still shows as', out)
+        self.assertNotIn('photo catalog', out)
+
+    def test_without_the_photo_catalog_it_says_what_it_cannot_tell(self) -> None:
+        self.assertIn('whether a photo still shows as someone', self.notes())
+        self.assertNotIn('whether a photo still shows as someone', self.ok(self.a.alone()))  # no photos
+
+    def test_a_picture_in_his_writing_or_on_the_front_page_is_his_to_change(self) -> None:
+        self.portrait('nora-at-home.jpg')
+        self.a.write(self.NORA_FILE, self.a.read(self.NORA_FILE)
+                     + '\n![[edwin-and-nora.jpg|Nora with her bees]]\n![[nora-at-home.jpg]]\n')
+        self.a.write('fha.yaml', self.a.config_text + '  hero:\n    image: edwin-and-nora.jpg\n')
+        self.a.reindex()
+        out = self.notes()
+        self.assertIn('  Still naming it, for you to change by hand (2):\n'
+                      f'    {self.NORA_FILE} line 15: ![[edwin-and-nora.jpg|Nora with her bees]]\n'
+                      '    fha.yaml line 8: image: edwin-and-nora.jpg\n', out)
+
+    def test_someone_who_stays_when_people_are_set_aside(self) -> None:
+        self.portrait('edwin-and-nora.jpg', CALVIN, CALVIN_FILE)
+        out = self.ok(self.a.cli('--group-of', EDWIN, '--reason', REASON))
+        self.assertIn(f'    {CALVIN_FILE} line 7: profile_photo: {self.PHOTO}, a photo of Pryor family '
+                      f'notes ({NOTES_SRC}), taken off\n', out)
 
 
 class PeopleSetAsideTests(_Base):
