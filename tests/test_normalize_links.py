@@ -270,6 +270,19 @@ class NamesBesideIdsTests(unittest.TestCase):
             'places:\n'
             '  - "[[l-4444444444|Fairview]]"\n', text)
 
+    def test_a_comma_or_a_colon_in_a_name_typed_without_quotes_is_kept(self) -> None:
+        # YAML cuts the words of `- [[p-…|Hartley, Thomas]]` at the comma, and
+        # at a colon: written back joined wrong, his record lost the comma or
+        # got a line of program text for a name.
+        text = self.record.read_text(encoding='utf-8')
+        for old, new in (('"[[p-2222222222|Tom Hartley]]"', '[[p-2222222222|Hartley, Thomas]]'),
+                         ('"[[Nobody Known]]"', '[[On the back: Nobody]]')):
+            self.assertIn(old, text)
+            text = text.replace(old, new, 1)
+        self.record.write_text(text, encoding='utf-8')
+        self.assertIn('  - "[[p-2222222222|Hartley, Thomas]]"\n  - p-3333333333\n'
+                      '  - "[[On the back: Nobody]]"\n', self._run())
+
     def test_claim_persons_one_per_line_roles_and_place_stay_bare(self) -> None:
         text = self._run()
         self.assertIn(

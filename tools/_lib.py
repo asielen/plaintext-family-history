@@ -17826,10 +17826,18 @@ def yaml_list_link_text(item: list) -> str:
     `[['p-…']]`, and so does each item of the flow list `[[[p-…]]]`. Each
     single-entry level is unwrapped down to the innermost list of words,
     which is rejoined, so the link reads `[[p-…]]` again rather than the
-    Python text of a list."""
+    Python text of a list. YAML cuts the words at a comma (a longer list)
+    and at a colon (a one-key mapping), so `[[s-…|Notice: Fairview, 1891]]`
+    is put together again with both."""
     while isinstance(item, list) and len(item) == 1 and isinstance(item[0], list):
         item = item[0]
-    return '[[' + ' '.join(str(x) for x in item).strip() + ']]'
+
+    def words(part: Any) -> str:
+        if isinstance(part, dict) and len(part) == 1:
+            (before, after), = part.items()
+            return f'{before}: {"" if after is None else after}'
+        return str(part)
+    return '[[' + ', '.join(words(part) for part in item).strip() + ']]'
 
 
 def link_field_refs(value: Any) -> list[str]:
