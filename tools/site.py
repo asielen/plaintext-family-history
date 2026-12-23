@@ -11315,6 +11315,7 @@ class _SiteBuilder:
         self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
         self._set_aside_ids: dict = {}
         self._set_aside_photos: dict[str, list[str]] | None = None
+        self._held_by_name: dict[str, list[tuple[str, Path]]] = {}
         self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
         self._listed_photos: set[str] | None = None
         # The records another was merged into (`_merged_pictures`).
@@ -26261,7 +26262,7 @@ class _SiteBuilder:
     def _judge_group(self, key: str) -> tuple[bool, set[str], set[Path]]:
         """`_group_withheld_here`'s reading of one group: (is it held back
         whole, the photos in it (`_lib.same_photo_key`) whose record was set
-        aside and that no other lists, the set-aside records read to tell)."""
+        aside and that no other lists, the files read or looked for to tell)."""
         conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
         rows: list = []
         if conn is not None:
@@ -26283,7 +26284,7 @@ class _SiteBuilder:
         for path, sid in rows:
             code = normalize_id(str(sid)) if sid and str(sid).lower() not in published else ''
             photo = same_photo_key(_live_alias(path)) if code or aside else ''
-            for gone in aside.get(photo, []) + ([code] if code else []):
+            for gone in (self._aside_with(_live_alias(path), read) if aside else []) + ([code] if code else []):
                 was_open, record = self._set_aside_code(gone)
                 if record is not None:
                     read.add(record)
@@ -26318,6 +26319,8 @@ class _SiteBuilder:
             self._set_aside_ids = read_set_aside(self.archive_root)
             for sid, entry in self._set_aside_ids.items():
                 for photo in entry.photos_held:
+                    was = resolve_path(photo, self.fha_config, self.archive_root)
+                    self._held_by_name.setdefault(was.name.casefold(), []).append((sid, was))
                     self._set_aside_photos.setdefault(same_photo_key(photo), []).append(sid)
                     self._set_aside_codes[sid] = False, self.archive_root / entry.manifest
                 if not sid.startswith('s-') or not entry.path:
@@ -26332,6 +26335,15 @@ class _SiteBuilder:
                         self._set_aside_photos.setdefault(
                             same_photo_key(str(item['file'])), []).append(sid)
         return self._set_aside_photos
+
+    def _aside_with(self, path: str, read: set[Path]) -> list[str]:
+        """What was set aside with the photo at `path` (`_photos_listed_aside`).
+        He may move a photo that stays home for somebody (`photos_held:`), so
+        when one is no longer where the manifest lists it, a photo with its
+        file name is taken for it. `read` takes the places looked at."""
+        listed, named = self._photos_listed_aside(), self._held_by_name.get(posixpath.basename(path).casefold(), [])
+        read.update(was for _pid, was in named)
+        return listed.get(same_photo_key(path), []) + [pid for pid, was in named if not was.is_file()]
 
     def _set_aside_code(self, sid: str) -> tuple[bool, Path | None]:
         """(may a photo of the record `sid`, which has no page here, be
@@ -28957,7 +28969,7 @@ class _SiteBuilder:
 
     def _sources_listing(self, alias_path: str) -> list[str]:
         """The sources whose `files:` list this path, as the record spells it,
-        and what was set aside with it (`_photos_listed_aside`)."""
+        and what was set aside with it (`_aside_with`)."""
         try:
             if self._sources_by_lower_path is None:
                 by_path: dict[str, list] = {}
@@ -28966,7 +28978,7 @@ class _SiteBuilder:
                 self._sources_by_lower_path = by_path
         except sqlite3.DatabaseError:
             return []
-        aside = self._photos_listed_aside().get(same_photo_key(alias_path or ''), [])
+        aside = self._aside_with(alias_path or '', set())
         return aside + self._sources_by_lower_path.get(_sql_lower(alias_path), []) if alias_path is not None else []
 
     def _group_sources(self, key: str) -> list[str]:

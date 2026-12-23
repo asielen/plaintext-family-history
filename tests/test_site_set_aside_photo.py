@@ -17,7 +17,8 @@ someone living.
 
 So does a photo that only a living person kept home, when they are set aside
 and its record stays. The plan says how many there are, MANIFEST.md lists
-them, and once the folder is put back their own record decides again.
+them, and once the folder is put back their own record decides again. One he
+moves to another folder is known by its file name.
 
 The archive is test_set_aside_plan.py's Pryor example (example-archive
 names): the photo of Edwin and Nora carries the code of the Pryor family
@@ -680,9 +681,10 @@ class QuickBuildTests(_ArchiveCase):
         self.quick()
         self.assertEqual(self.shown(), set())
 
-    def test_somebody_living_in_it_goes(self) -> None:
-        # Frank stands beside Thomas in the portrait. It stays home while the
-        # folder he went into is there, and comes out when he throws it away.
+    def frank_goes(self) -> str:
+        """Frank, who is living, stands beside Thomas in the portrait, so it
+        is nowhere on the site, before he is set aside or after. Returns the
+        folder he went into."""
         frank = 'p-fr4nk00001'
         self.write(f'people/stubs/pryor__frank_{frank}.md',
                    f'---\nid: {frank}\nname: Frank Pryor\nliving: true\ntier: stub\n---\n')
@@ -694,9 +696,36 @@ class QuickBuildTests(_ArchiveCase):
         write_photo_catalog(self.root)
         self.quick()
         self.assertEqual(self.shown(), set())
+        return folder
+
+    def test_somebody_living_in_it_goes(self) -> None:
+        # It comes out when he throws away the folder Frank went into.
+        folder = self.frank_goes()
         shutil.rmtree(self.root / 'set-aside' / folder)
         self.quick()
         self.assertEqual(self.shown(), {self.CARD_SRC, self.PORTRAIT_SRC, 'people'})
+
+    def test_somebody_living_in_it_goes_and_then_he_moves_it(self) -> None:
+        self.frank_goes()
+        # Another photo has the same file name. It shows for as long as the
+        # portrait is where MANIFEST.md lists it.
+        name = Path(self.PICTURE).name
+        other, moved = f'photos/school/{name}', f'photos/studio/{name}'
+        for photo in (other, moved):
+            (self.root / photo).parent.mkdir()
+        shutil.copyfile(self.root / 'photos/calvin-hartley-garden.jpg', self.root / other)
+        marked = {other: ['PUBLISH: Family Site', 'RELATED: p-7g8h9jkamb']}
+        write_photo_catalog(self.root, extra_files=marked)
+        self.assertEqual(_quiet(site.run_site, self.root, self.out)['status'], 'ok')
+        self.assertIn('people', web_copies(site_files(self.out), other))
+        (self.root / self.PICTURE).rename(self.root / moved)
+        for record in (PORTRAIT, self.CARD):
+            self.edit(record, self.PICTURE, moved)
+        _quiet(index_mod.build_index, self.root, {})
+        write_photo_catalog(self.root, extra_files=marked, folders={name: 'studio'})
+        self.PICTURE = moved
+        self.quick()
+        self.assertEqual(self.shown(), set())
 
     def test_a_private_record_that_lists_it_goes(self) -> None:
         # The portrait carries the code of the record that stays. It stays
