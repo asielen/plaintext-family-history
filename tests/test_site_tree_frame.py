@@ -857,6 +857,32 @@ class TreeFrameTests(unittest.TestCase):
             self.drag(cdp, 200, 400, 0, -100)
         self.assertGreater(cdp.value(clear), 0)
 
+    def test_nothing_of_the_chart_shows_outside_the_round_corners(self):
+        # A chart is shaded at an edge it runs past, and the shade filled the
+        # corner of the page outside the frame's round border.
+        corners = """(function () { var f = document.querySelector('.tree-frame'), out = [];
+            ['start', 'end'].forEach(function (block) {
+              f.scrollIntoView({block: block, behavior: 'instant'});
+              var r = f.getBoundingClientRect(), top = block === 'start';
+              [1, -1].forEach(function (in_) {
+                // Half a pixel in from the corner, and five.
+                out.push([0.5, 5].map(function (d) {
+                  var e = document.elementFromPoint((in_ > 0 ? r.left : r.right) + in_ * d, top ? r.top + d : r.bottom - d);
+                  return !!e && !!e.closest('.tree-frame-box, .tree-frame-buttons');
+                }));
+              });
+            });
+            return out; })()"""
+        for page in self.PAGES:
+            for phone in (False, True):
+                with self.subTest(page=page, phone=phone):
+                    got = self.tab(page, phone).value(corners)
+                    self.assertEqual([c[0] for c in got], [False] * 4)
+                    # On a wide screen the chart stops short of the buttons at the right.
+                    self.assertEqual([got[0][1], got[2][1]], [True, True])
+                    if phone:
+                        self.assertEqual([got[1][1], got[3][1]], [True, True])
+
     def test_a_drawing_with_room_for_the_buttons_stands_in_the_middle(self):
         got = node(FRAME_JS, 'out([M.beside(896, 1000), M.beside(897, 1000), M.fitScale(2000, 100, 1000, 500, 1.4), M.fitScale(100, 100, 1000, 500, 1.4)]);')
         self.assertEqual(got, [False, True, 0.5, 1.4])
