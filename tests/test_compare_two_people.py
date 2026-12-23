@@ -459,6 +459,22 @@ class ClosingCommandsTests(_Base):
         self.assertEqual((two.person_a, two.person_b, two.not_same_person), (TOM, TWIN, True))
         self.assertTrue(text.rstrip().endswith('--not-same-person'))
 
+    def test_the_merge_runs_as_it_is_printed(self):
+        """PowerShell takes `<` and `>` for its own, so a pasted command that
+        holds one does nothing but print an error."""
+        self.a.source([_vital('birth', TWIN, '1849')])
+        _code, text = self.cli(TOM, TWIN)
+        line = next(line.strip() for line in text.splitlines() if ' confirm merge ' in line)
+        self.assertNotRegex(line, '[<>]')
+        self.assertIn('Put your own reason between the quotes.', text)
+        before = {p: p.read_bytes() for p in self.a.root.rglob('*') if p.is_file()}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = confirm._standalone_main([*shlex.split(line)[2:], '--root', str(self.a.root)])
+        self.assertEqual(code, EXIT_CLEAN, out.getvalue())
+        self.assertIn('one person recorded twice', out.getvalue())
+        self.assertEqual({p: p.read_bytes() for p in self.a.root.rglob('*') if p.is_file()}, before)
+
     def test_a_merge_keeps_the_full_page_over_the_short_one(self):
         folder = self.a.root / 'people' / '010 Thomas Hartley'
         folder.mkdir()

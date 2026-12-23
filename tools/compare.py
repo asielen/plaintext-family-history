@@ -1233,9 +1233,10 @@ def run_compare_pair(archive_root: Path, *, person: str, other: str, accepted_on
             'differ': differ, 'only_one': section(_ONLY_ONE, rows),
             'too_little': _too_little(rows, shared),
             'not_compared': pair.not_compared(),
+            # Each command runs as it is printed, in PowerShell too, where `<` and `>` cannot stand.
             'next': {
                 'merge': f'{fha_launcher()} confirm merge {fmt_id_display(away)} --into '
-                         f'{fmt_id_display(keep)} --reason "<why>" --dry-run',
+                         f'{fmt_id_display(keep)} --reason "one person recorded twice" --dry-run',
                 'two_people': f'{fha_launcher()} confirm dismiss {ids} --not-same-person',
                 'take_back': (f'{fha_launcher()} confirm undismiss {ids} --not-same-person'
                               if both in noted else None)}})
@@ -1344,8 +1345,8 @@ def _print_pair(d: dict) -> None:
         on = f" on {humanize_edtf(noted['date'])}" if noted['date'] else ''
         print(f'You noted{on} that these are two different people. To take that back:\n'
               f"  {commands['take_back']}")
-    print('If they are one person, see what a merge would change, then run it without --dry-run:\n'
-          f"  {commands['merge']}")
+    print('If they are one person, see what a merge would change, then run it without --dry-run. '
+          f"Put your own reason between the quotes.\n  {commands['merge']}")
     if not noted:
         print('If they are two people, note it, and the report stops offering them as one:\n'
               f"  {commands['two_people']}")
