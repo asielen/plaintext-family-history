@@ -153,7 +153,7 @@ This table is the spec's own and editable; editing it is a spec change (see Gove
 
 The vocabulary is mostly closed: new normalized types are added here deliberately; everything else lands in `event`/`note` + `subtype`, so no fact ever stalls for lack of a category.
 
-A `subtype` belongs to the type it was written under: the nature of a `relationship`, or of the parents' tie on a `birth`, and any other word on an `event` or `note`. When a claim's type is corrected, a word that means nothing on the new type comes off, and the tool says which word it was. Left on, `civil`, from a record first typed as a marriage, would read as how the parents on a birth are related to the child.
+When a claim's type is corrected, its `subtype` stays where the new type can have it: on a `relationship` it is the nature of the tie, on a `birth` the nature of the parents' tie, and on any other type a word of its own (`deacon` on an `occupation`). Otherwise it comes off, and the tool says which word it was. Left on, `civil`, from a record first typed as a marriage, would read as how the parents on a birth are related to the child. A nature stays only on those two types, and a word listed above for an `event` only on an `event` or a `note`.
 
 ### 8.3 Multi-subject claims and roles
 

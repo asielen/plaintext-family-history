@@ -178,54 +178,45 @@ is his answer, and marks them.
 **Accepting a kin claim writes the relationships: entries.** A relationship,
 marriage or birth claim the command moves into accepted (one claim, a batch,
 or `fha claim new`) is applied to the person records it connects that already
-keep a `relationships:` list (SPEC §9): `_apply_relationships` reads the
-shared rule (`_lib.claim_owed_relationship_entries`, the one lint W115 checks
-against) and writes each record once, after working every edit out in memory.
-Disputing, rejecting or superseding a claim, or parking an accepted one at
-suggested, takes it back out of every `claims:` list. A record with no list is never given one.
-Correcting who is on a claim that stays accepted, or what it records, undoes
-only what the claim itself made: the ties it made as it was and does not make
-as corrected leave the records, the ones it makes now go on
-(`_lib.plan_relationship_corrections`), and the output names whose records
-changed. An entry is removed only when it says, line for line, what a tool
-writes for that tie; anything else is his, and only loses the claim. An entry
-that cites the claim for a tie it never made is left as it is, and named. An
-event record that still names someone the claim has dropped is reported,
-never edited (`_say_events_still_naming`).
+keep a `relationships:` list (SPEC §9), by the rule lint W115 checks
+(`_apply_relationships`). Disputing, rejecting or superseding a claim, or
+parking an accepted one at suggested, takes it back out of every `claims:`
+list. Correcting one that stays accepted undoes only what the claim itself
+made, and adds what it makes now (`_lib.plan_relationship_corrections`): an
+entry goes only when it says, line for line, what a tool writes for that tie;
+anything else is his, and only loses the claim. An entry that cites the claim
+for a tie it never made is left as it is, and named, and so is an event record
+that still names someone the claim has dropped (`_say_events_still_naming`).
 
 **`fha claim new`** mints a brand-new claim onto an EXISTING source record - the
 CLI-driven counterpart to hand-typing a claim item under `## Claims`. It shares
 `_lib.append_claim_to_source` with `fha confirm cooccur` (both mint a claim and
 append it to a source's block) rather than a third copy of that machinery.
 
-**Who is who (`--role`, both verbs).** A birth certificate that names a child
-and her parents records nothing about the family until the claim says which is
-which, and that used to mean opening the file and typing a `roles:` map (SPEC
-§8.3). `--role child:p-a --role parent:p-b,p-c` writes it. Everyone given a
-part is added to `persons:`; on a claim that already has a map the flag
-REPLACES it, like every other field flag, and refuses to leave someone who had
-a part with none (`_settle_roles`). Two people on a marriage or divorce are
-both spouses without the flag (`_couple_roles`), unless accepted claims
-already make them parent and child, or brother and sister: a record of a bride
-and her father, the groom not in the archive, names two people as well, so
-then he is asked (`_already_kin`). `--type relationship` is
-allowed once the roles name both sides of a tie (`_relationship_problem`).
-The words are SPEC §8.3's: a near miss (`parents`) is refused, another
-word is kept as a description that makes no tie. What was written is said with
-names, and anyone taken off, or who lost a part they had, is said as before
-and now (`_who_changed`): two swapped ids look alike.
+**Who is who (`--role`, both verbs).** A birth certificate records nothing
+about the family until the claim says who is the child and who her parents
+are: `--role child:p-a --role parent:p-b,p-c` writes that `roles:` map (SPEC
+§8.3). Everyone given a part is added to `persons:`; on a claim that already
+has a map the flag REPLACES it, like every other field flag, and refuses to
+leave someone who had a part with none (`_settle_roles`). Two people on a
+marriage or divorce are both spouses without the flag (`_couple_roles`), but a
+record of a bride and her father names two people as well, so he is asked when
+accepted claims already make them close family (`_already_kin`). `--type
+relationship` is allowed once the roles name both sides of a tie
+(`_relationship_problem`). The words are SPEC §8.3's: a near miss (`parents`)
+is refused, another word is kept as a description that makes no tie. What was
+written is said with names, and what was taken away as before and now
+(`_who_changed`): two swapped ids look alike.
 
 **A refusal is a question with its answers (`_Ask`).** It says why nothing was
 written, then prints each likely answer as a whole command to paste, every
-flag he typed included. The correction comes first: `--role spouse:p-a,p-b` on
-a marriage of p-a and p-c most likely means p-c was wrong
-(`_left_with_no_part`). Each command is tried before it is printed, by the code
-that will run it, and the line above it, saying who gets a part and who gives
-one up, is worked out from the parts before and after (`_offering`). One that
-would be refused is not printed, nor one that marries three people or gives one
-birth two children. The parts are guesses, only ever shown, never written. The
-workbench's page has no field for a part, so `fha serve` shows the same commands
-to run in the archive folder.
+flag he typed included, the correction first (`_left_with_no_part`). Each is
+tried before it is printed, by the code that will run it, and the line above
+it is worked out from the parts before and after (`_offering`). One that would
+be refused is not printed, nor one that marries three people or gives one birth
+two children. The parts are guesses, only ever shown, never written. The
+workbench's page has no field for a part, so `fha serve` shows the same
+commands to run in the archive folder.
 
 CODE MAP
 --------
@@ -622,17 +613,8 @@ def _role_people(roles: RoleMap | None) -> list[str]:
 def _claim_people(claim: dict) -> tuple[list[str], bool]:
     """(the p-ids on the claim's `persons:`, whether it also names anyone by
     a name link this tool cannot resolve without the index)."""
-    ids: list[str] = []
-    named = False
-    for ref in link_field_refs(claim.get('persons')):
-        ref = strip_link_wrapper(str(ref)).strip()
-        if is_valid_id(ref) and id_type_of(ref) == 'P':
-            pid = normalize_id(ref)
-            if pid not in ids:
-                ids.append(pid)
-        elif ref:
-            named = True
-    return ids, named
+    ids, names = _everyone_on({'persons': claim.get('persons')}, lambda _name: None)
+    return ids, bool(names)
 
 
 def _written_roles(claim: dict, find: Callable[[str], str | None] | None = None) -> RoleMap:
@@ -2924,14 +2906,11 @@ def _apply_relationships(
     left citing no evidence is named in a plain line for the owner, with the
     command that takes it away.
 
-    `corrected` is a claim that was and stays accepted, after a command that
-    changed who is on it or what it records, or said it again: `(as it was,
-    as written, every claim of its source as written)`. Only the ties it made
-    as it was and does not make now leave the records, the ones it makes are
-    added, and any other entry that cites it, though it does not say so, is
-    named (`_lib.plan_relationship_corrections`). One line says it is still
-    accepted and whose records changed. A batch sets a status and nothing
-    else, so it never corrects a claim.
+    `corrected` is `(the claim as it was, as written, every claim of its
+    source as written)`, for one that was and stays accepted: only the ties it
+    made and does not make now leave the records
+    (`_lib.plan_relationship_corrections`). One line says it is still accepted
+    and whose records changed. A batch only sets a status, so it corrects none.
     `sources` maps a claim id to its source, so an entry citing that source
     with `source:` counts as already applying the claim.
 
@@ -2955,7 +2934,7 @@ def _apply_relationships(
         # when fha.yaml says links: obsidian (SPEC §18).
         links = link_writer(archive_root)
         if corrected:
-            plan = plan_relationship_corrections([corrected], people, aliases,
+            plan = plan_relationship_corrections(*corrected, people, aliases,
                                                  claim_sources=sources, links=links)
         elif accepted:
             plan = plan_relationship_entries(accepted, people, aliases, claim_sources=sources)

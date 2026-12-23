@@ -485,9 +485,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #
 #  relationships: entries - one per person and role (SPEC §9)
 #    relationship_entry_claim_ids - an entry's claim ids, from its `claims:` list
-#    relationship_claims_value - the `claims: ["[[c-…]]", …]` value tools write in an
-#                                 entry of their own; in his the claims go on dash lines
-#                                 (_item_with_claims)
+#    relationship_claims_value - the one-line `claims:` value of an entry a tool wrote; in
+#                                 the owner's they go on dash lines (_item_with_claims)
 #    collapse_relationship_entries - fold entries for the same tie into one `claims:` list
 #
 #  Applying relationship claims to person records (SPEC §9; lint W115, fha claim)
@@ -495,7 +494,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    claim_backs_relationship_entry / claim_relationship_entry_types: the two
 #                                 directions lint W115 checks, on the same rule
 #    claim_spouse_pids / claim_parentage_pids: the couple / the child and parents
-#    claim_subtype_fits: does a claim's subtype: mean anything on this type of claim
+#    claim_subtype_fits: can a claim that becomes this type keep the subtype: it had
 #    relationship_entry_applies: does an entry already apply one owed entry
 #                                 (cites the claim, or its source)
 #    format_relationship_entry / append_relationship_entry / add_relationship_entry
@@ -18754,20 +18753,19 @@ def claim_relationship_nature(claim: dict, entry_type: str | None = None) -> str
 
 
 def claim_subtype_fits(claim_type: str, subtype: object) -> bool:
-    """Does this `subtype:` still mean something once the claim is `claim_type`?
+    """Can a claim that becomes `claim_type` keep this `subtype:` (SPEC §8.2)?
 
-    On a relationship it is the nature of the tie, and on a birth the nature of
-    the parents' tie, so correcting the type never turns an adoptive parent into
-    a birth parent. On an event or a note it is any word that is not one of
-    those. SPEC §8.2 gives it no meaning on another type, and a word left behind
-    is read as one: `civil`, from the marriage it was first typed as, would be
-    how the parents on a birth are related to the child."""
-    nature = relationship_nature_word(subtype)
-    if claim_type == 'relationship':
-        return nature in RELATIONSHIP_NATURES
+    On a relationship it is read as the nature of the tie, and on a birth as
+    that of the parents' tie, so only a nature stays there: `civil`, from the
+    marriage it was first typed as, would be how the parents on a birth are
+    related to the child. Anywhere else a word of his own stays (`deacon` on an
+    occupation), while a nature, or a word SPEC lists for an event, does not."""
+    word = relationship_nature_word(subtype)
     if claim_type == 'birth':
-        return nature in GENETIC_PARENT_SUBTYPES | SOCIAL_PARENT_SUBTYPES
-    return claim_type in ('event', 'note') and nature not in RELATIONSHIP_NATURES
+        return word in GENETIC_PARENT_SUBTYPES | SOCIAL_PARENT_SUBTYPES
+    if claim_type == 'relationship' or word in RELATIONSHIP_NATURES:
+        return claim_type == 'relationship' and word in RELATIONSHIP_NATURES
+    return claim_type in ('event', 'note') or word not in CLAIM_SUBTYPE_WORDS
 
 
 def claim_all_roles_by_person(
@@ -19388,16 +19386,15 @@ def relationship_entry_support(
     claim: dict, owner: str, entry: Any, alias_map: dict[str, str] | None = None,
 ) -> int:
     """How far one claim bears out an entry on `owner`'s record: 2 when it is
-    accepted and records that tie, 1 when it may (it records the tie with
-    another nature, the entry saying step and the claim biological, or the
-    entry's word has no rule here), 0 when it does not.
+    accepted and records that tie, 1 when it records the tie with another
+    nature (the entry says step, the claim biological), 0 when it does not.
 
     What a corrected claim stops backing and what `fha person relate
     --remove` may take away both turn on this answer. It reads the kin and
-    power ties as lint W115 does (`claim_backs_relationship_entry`). A
-    `sibling` entry needs both people under the claim's `sibling:` part. Any
-    other word (a friend, a godparent) is 1 for a claim naming both people. A
-    `to:` name that no record answers to is judged by the owner's side alone."""
+    power ties as lint W115 does (`claim_backs_relationship_entry`). Any other
+    word (`sibling`, `friend`) needs both people under the claim's part of that
+    name. A `to:` name that no record answers to is judged by the owner's side
+    alone."""
     if (not isinstance(entry, dict) or not isinstance(claim, dict)
             or str(claim.get('status') or '').strip().lower() != 'accepted'
             or claim.get('negated') in (True, 'true')):
@@ -19409,9 +19406,8 @@ def relationship_entry_support(
             return 0
         said, shown = claim_relationship_nature(claim, role), relationship_entry_nature(entry)
         return 1 if said and shown and said != shown else 2
-    named, answer = ((claim_pids_in_role(claim, 'sibling', alias_map), 2) if role == 'sibling'
-                     else (set(claim_person_pids(claim, alias_map)), 1))
-    return answer if owner in named and (other is None or other in named) else 0
+    named = claim_pids_in_role(claim, role, alias_map)
+    return 2 if owner in named and (other is None or other in named) else 0
 
 
 def _entry_can_take(
@@ -19590,7 +19586,6 @@ def plan_relationship_removals(
     alias_map: dict[str, str] | None = None,
     *, only: Callable[[str, dict], bool] | None = None,
     written: Callable[[str, dict], list[str]] | None = None,
-    read_text=None,
 ) -> dict:
     """The `relationships:` edits that take claims out of every person
     record citing them (`remove_claims_from_relationships`), worked out in
@@ -19602,10 +19597,9 @@ def plan_relationship_removals(
     Same shape as `plan_relationship_entries`; each line is `(other name,
     phrase, what, cid, other p-id)` with `what` 'unlinked' (the claim left
     the entry), 'bare' (that left it citing no evidence) or 'dropped' (the
-    entry went). The p-id is None when the entry names nobody on record. An
-    entry written in a form not edited here is in `problems`, by name, with
-    the hand fix."""
-    read_text = read_text or read_text_exact
+    entry went, and no other says the same). The p-id is None when the entry
+    names nobody on record. An entry written in a form not edited here is in
+    `problems`, by name, with the hand fix."""
     drop = [normalize_id(str(c)) for c in claim_ids]
     edits: dict[Path, dict] = {}
     problems: list[str] = []
@@ -19620,7 +19614,7 @@ def plan_relationship_removals(
         if not citing:
             continue
         try:
-            before = read_text(path)
+            before = read_text_exact(path)
         except (OSError, UnicodeDecodeError):
             problems.append(
                 f"{_person_label(people, pid)}'s record ({path.name}) could not be read as "
@@ -19655,11 +19649,15 @@ def plan_relationship_removals(
                   "whole entry if it is wrong, then run `fha lint`.")
         if after == before:
             continue
+        there = [_entry_in_words(e, people, alias_map) for e in
+                 (_strict_meta(after).get('relationships') or () if dropped else ()) if isinstance(e, dict)]
         lines = []
         for entry, what in [*((e, 'dropped') for e in dropped), *changes]:
             if what == 'stuck':
                 continue
-            other, other_name, phrase = _entry_in_words(entry, people, alias_map)
+            other, other_name, phrase = words = _entry_in_words(entry, people, alias_map)
+            if what == 'dropped' and words in there:
+                what = 'unlinked'
             cited = [c for c in relationship_entry_claim_ids(entry) if c in drop]
             lines.append((other_name, phrase, what, cited[0] if cited else drop[0], other))
         edits[path] = {'pid': pid, 'before': before, 'after': after, 'lines': lines}
@@ -19711,35 +19709,33 @@ def _claim_puts_them_so(
     claim: dict, owner: str, entry: dict, alias_map: dict[str, str] | None,
 ) -> bool:
     """Whether a claim's own parts say what an entry says of its two people,
-    though the archive makes no tie from a record of that kind: the death
-    certificate that names the mother, the census that names a wife. Nobody
-    is told that such a record does not say so."""
+    though the archive makes no such tie from a record of that kind: the death
+    certificate that names the mother, the obituary that names a brother, the
+    census with two children. Nobody is told that such a record does not say so,
+    nor that one naming both does not call them friends."""
     role = str(entry.get('type') or '').strip().lower()
-    other = relationship_entry_target(entry, alias_map)
-    if other is None or not {owner, other} <= set(claim_person_pids(claim, alias_map)):
+    two = {owner, relationship_entry_target(entry, alias_map)}
+    made = {'marriage': ('spouse',), 'birth': ('parent', 'child'),
+            'relationship': RELATIONSHIP_ENTRY_ROLES}.get(str(claim.get('type') or ''), ())
+    if role in made or not two <= set(claim_person_pids(claim, alias_map)):
         return False
-    if role in ('parent', 'child'):
-        parent, child = (other, owner) if role == 'parent' else (owner, other)
-        children = claim_pids_in_role(claim, 'child', alias_map)
-        return (parent in claim_pids_in_role(claim, 'parent', alias_map)
-                and (not children or child in children))
-    named = claim_pids_in_role(claim, role, alias_map)
-    return bool(named) and named <= {owner, other}
+    mine, theirs, children = (two & claim_pids_in_role(claim, part, alias_map) for part in (
+        *RELATIONSHIP_ENTRY_ROLES.get(role, (role, role)), 'child'))
+    return (owner in mine or bool(theirs - {owner}) or role == 'sibling' and children == two
+            or role not in (*RELATIONSHIP_ENTRY_ROLES, 'sibling'))
 
 
 def plan_relationship_corrections(
-    corrections: Iterable[tuple[dict, dict, list[dict]]],
-    people: dict[str, tuple[Path, dict]],
-    alias_map: dict[str, str] | None,
-    *, claim_sources: dict[str, str] | None = None, read_text=None,
-    links: LinkWriter | None = None,
+    before: dict, after: dict, beside: Iterable[dict],
+    people: dict[str, tuple[Path, dict]], alias_map: dict[str, str] | None,
+    *, claim_sources: dict[str, str] | None = None, links: LinkWriter | None = None,
 ) -> dict:
     """The `relationships:` edits an accepted claim calls for when it is
     corrected and stays accepted, worked out in memory before anything is
     written: the parents leave Ada's record and reach John's.
 
-    Each correction is `(the claim as it was, as it now is, every claim of
-    its source as they now are)`. It undoes only what this claim made: on a
+    `before` is the claim as it was, `after` as it now is, `beside` every claim
+    of its source as they now are. It undoes only what this claim made: on a
     record that keeps a list,
       - an entry the claim bore out as it was, and does not (or does less) as
         it is (`relationship_entry_support`), stops citing it. The entry goes
@@ -19753,68 +19749,64 @@ def plan_relationship_corrections(
         does not say what the entry says.
 
     Returns the shape of `plan_relationship_entries`, with `stranded` as
-    `[(owner, name, phrase, why, other p-id)]`; the p-id is '' when the entry
-    cites other claims too, since they may prove the tie."""
-    base = read_text or read_text_exact
+    `[(owner, name, phrase, why, other p-id)]`; the p-id is '' where removing
+    the tie is no answer: the entry cites other claims too, which may prove
+    it, or only its `subtype:` is out of date."""
+    cid = normalize_id(str(after.get('id') or ''))
     sources = {normalize_id(k): normalize_id(v) for k, v in (claim_sources or {}).items()}
-    edits: dict[Path, dict] = {}
-    out: dict = {'edits': edits, 'problems': [], 'no_list': [], 'stranded': []}
 
-    def text_now(path: Path) -> str:
-        return edits[path]['after'] if path in edits else base(path)
+    def support(claim: dict, pid: str, entry: dict) -> int:
+        return relationship_entry_support(claim, pid, entry, alias_map)
 
-    def take(plan: dict) -> None:
-        for path, edit in plan['edits'].items():
-            whole = edits.setdefault(path, {**edit, 'lines': []})
-            whole['after'] = edit['after']
-            whole['lines'] += edit['lines']
-        out['problems'] += plan['problems']
-        out['no_list'] += plan.get('no_list', [])
+    def lost(pid: str, entry: dict) -> bool:
+        return (not is_merged_meta(people[pid][1])
+                and support(after, pid, entry) < support(before, pid, entry))
 
-    for before, after, beside in corrections:
-        cid = normalize_id(str(after.get('id') or ''))
+    def written(_pid: str, entry: dict) -> list[str]:
+        role = str(entry.get('type') or '').strip().lower()
+        other = relationship_entry_target(entry, alias_map)
+        if other is None or role not in _ENTRY_TYPE_PHRASE:
+            return []
+        return _links_as_written(_tie_entry_lines(
+            people, other, role, claim_relationship_nature(before, role), cid), links)
 
-        def lost(pid: str, entry: dict) -> bool:
-            return (not is_merged_meta(people[pid][1])
-                    and relationship_entry_support(after, pid, entry, alias_map)
-                    < relationship_entry_support(before, pid, entry, alias_map))
+    def unsaid(pid: str, entry: dict) -> tuple[str, bool] | None:
+        """(what an entry left as it is has that the claim does not say, whether
+        the command that removes the tie is an answer), or None."""
+        role = str(entry.get('type') or '').strip().lower()
+        cited, sid = relationship_entry_claim_ids(entry), normalize_id(
+            strip_link_wrapper(str(entry.get('source') or '')))
+        if cid in cited and not lost(pid, entry):
+            if not support(after, pid, entry) and not _claim_puts_them_so(after, pid, entry, alias_map):
+                return f'citing {fmt_id_display(cid)}, which does not say so', len(cited) < 2
+            word = claim_relationship_nature(before, role)
+            if (word and word == relationship_entry_nature(entry)
+                    and not claim_relationship_nature(after, role)):
+                return f'with the word {word}, which {fmt_id_display(cid)} does not have', False
+        if not cited and sid and sid == sources.get(cid) and lost(pid, entry) and not any(
+                support(c, pid, entry) for c in beside):
+            return f'resting on {fmt_id_display(sid)}, whose accepted claims no longer say so', True
+        return None
 
-        def written(_pid: str, entry: dict) -> list[str]:
-            role = str(entry.get('type') or '').strip().lower()
-            other = relationship_entry_target(entry, alias_map)
-            if other is None or role not in _ENTRY_TYPE_PHRASE:
-                return []
-            return _links_as_written(_tie_entry_lines(
-                people, other, role, claim_relationship_nature(before, role), cid), links)
-
-        def rests_on(pid: str, entry: dict) -> str | None:
-            """What an entry this claim does not bear out still rests on."""
-            cited, source = relationship_entry_claim_ids(entry), entry.get('source')
-            sid = normalize_id(strip_link_wrapper(str(source or '')))
-            if cid in cited and not lost(pid, entry) and not (
-                    relationship_entry_support(after, pid, entry, alias_map)
-                    or _claim_puts_them_so(after, pid, entry, alias_map)):
-                return f'citing {fmt_id_display(cid)}, which does not say so'
-            if not cited and source and sid == sources.get(cid) and lost(pid, entry) and not any(
-                    relationship_entry_support(c, pid, entry, alias_map) for c in beside):
-                return f'resting on {fmt_id_display(sid)}, whose accepted claims no longer say so'
-            return None
-
-        take(plan_relationship_removals([cid], people, alias_map, only=lost, written=written,
-                                        read_text=text_now))
-        take(plan_relationship_entries([after], people, alias_map, claim_sources=sources,
-                                       read_text=text_now))
-        for pid, (path, meta) in people.items():
-            block = (_strict_meta(edits[path]['after']) if path in edits else meta
-                     ).get('relationships')
-            for entry in block if isinstance(block, list) and not is_merged_meta(meta) else []:
-                why = (rests_on(pid, entry) if isinstance(entry, dict)
-                       and not relationship_entry_is_guess(entry) else None)
-                if why:
-                    other, name, phrase = _entry_in_words(entry, people, alias_map)
-                    alone = len(relationship_entry_claim_ids(entry)) < 2
-                    out['stranded'].append((pid, name, phrase, why, other if alone else ''))
-    return out
+    plan = plan_relationship_removals([cid], people, alias_map, only=lost, written=written)
+    edits = plan['edits']
+    added = plan_relationship_entries(
+        [after], people, alias_map, claim_sources=sources,
+        read_text=lambda path: edits[path]['after'] if path in edits else read_text_exact(path))
+    for path, edit in added['edits'].items():
+        edits[path] = {**edit, 'before': edits[path]['before'],
+                       'lines': edits[path]['lines'] + edit['lines']} if path in edits else edit
+    stranded = []
+    for pid, (path, meta) in people.items():
+        block = (_strict_meta(edits[path]['after']) if path in edits else meta).get('relationships')
+        for entry in block if isinstance(block, list) and not is_merged_meta(meta) else []:
+            found = (unsaid(pid, entry) if isinstance(entry, dict)
+                     and not relationship_entry_is_guess(entry) else None)
+            if found:
+                other, name, phrase = _entry_in_words(entry, people, alias_map)
+                stranded.append((pid, name, phrase, found[0], other if found[1] else ''))
+    return {'edits': edits, 'problems': plan['problems'] + added['problems'],
+            'no_list': added['no_list'], 'stranded': stranded}
 
 
 def _links_as_written(item_lines: list[str], links: LinkWriter | None) -> list[str]:
@@ -19860,14 +19852,12 @@ def relationship_plan_lines(
                                     f"(claim {fmt_id_display(cid)}).", path))
                 continue
             other, phrase, what, cid, other_pid = line
-            if what == 'dropped':
-                verb = 'would no longer list' if dry_run else 'no longer lists'
-                out.append(('info', f"{name}'s record {verb} {other} as {phrase} "
-                                    f"(claim {fmt_id_display(cid)}).", path))
-                continue
-            verb = 'would no longer cite' if dry_run else 'no longer cites'
-            out.append(('info', f"{name}'s record {verb} claim {fmt_id_display(cid)} "
-                                f"for {other} ({phrase}).", path))
+            lead, s = ('would no longer', '') if dry_run else ('no longer', 's')
+            said = (f"{name}'s record {lead} list{s} {other} as {phrase} (claim {fmt_id_display(cid)})."
+                    if what == 'dropped' else
+                    f"{name}'s record {lead} cite{s} claim {fmt_id_display(cid)} for {other} ({phrase}).")
+            if ('info', said, path) not in out:
+                out.append(('info', said, path))
             if what == 'bare':
                 still_lists(edit['pid'], other, phrase, 'with no evidence now', other_pid, path)
     for pid, other, phrase, why, other_pid in plan.get('stranded', []):

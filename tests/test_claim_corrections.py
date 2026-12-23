@@ -164,7 +164,7 @@ class TheTieMovesTests(_Corrections):
         before = self.only_claim()
         people = _lib.read_person_records(self.root)
         plan = _lib.plan_relationship_corrections(
-            [(before, {**before, 'subtype': 'adoptive'}, [])], people, _lib.person_alias_map(people))
+            before, {**before, 'subtype': 'adoptive'}, [], people, _lib.person_alias_map(people))
         text = plan['edits'][self.record(ADA)]['after']
         self.assertEqual(text.count('type: parent'), 1)
         self.assertIn('subtype: adoptive', text)
@@ -378,6 +378,22 @@ class OnlyWhatAToolWroteGoesTests(_Corrections):
         self.assertEqual((self.listed(ADA), self.listed(THOMAS)),
                          ([(THOMAS, 'parent', [])], [(JOHN, 'child', [CID])]))
         self.assertIn(f'person relate {ADA} --remove {THOMAS}', said)
+
+    def test_no_longer_lists_is_said_only_when_it_is_so(self) -> None:
+        # He has Margaret there a second time: by name, as a guess, or citing the claim as well.
+        mine = '  - to: "[[Margaret Cole]]"\n    type: parent\n    note: Ask Rose.\n'
+        for his in (mine, _entry(MARGARET, 'parent', more='    status: hypothesis\n'),
+                    f'{mine}    claims:\n      - "[[{CID}]]"\n'):
+            with self.subTest(his=his):
+                self.accepted(_claim(BIRTH))
+                self.give(ADA, _entry(MARGARET, 'parent', CID) + _entry(THOMAS, 'parent', CID) + his)
+                code, said = self.run_cli(CID, *TheTieMovesTests.TO_JOHN)
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.assertEqual(self.record(ADA).read_text(encoding='utf-8').count('type: parent'), 1)
+                self.assertNotIn('no longer lists Margaret Cole', said)
+                self.assertEqual(said.count(f"Ada Hartley's record no longer cites claim {CID} for "
+                                            'Margaret Cole (a parent).'), 1, said)
+                self.assertIn("Ada Hartley's record no longer lists Thomas Hartley as a parent", said)
 
     def test_a_word_he_wrote_for_the_bond_keeps_the_entry(self) -> None:
         # The register does not say adopted, and he does.
@@ -598,11 +614,45 @@ class WhatTheClaimNeverMadeTests(_Corrections):
                 code, said = self.run_cli(CID, '--type', ctype)
                 self.assertEqual((code, self.people_text()), (EXIT_CLEAN, before), said)
                 self.assertNotIn('does not say so', said)
+        # An obituary with two brothers in it, and a census with their two nieces.
+        for ctype, parts in (('death', f'deceased: {ADA}\n    sibling: [{JOHN}, {THOMAS}]'),
+                             ('census', f'head: {JOHN}\n    child: [{ADA}, {THOMAS}]')):
+            self.accepted(_claim(f'  roles:\n    {parts}\n', ctype=ctype, people=(ADA, JOHN, THOMAS)))
+            self.give(ADA, _entry(THOMAS, 'sibling', CID)
+                      + _entry(JOHN, 'sibling' if ctype == 'death' else 'parent', CID))
+            code, said = self.run_cli(CID, '--type', ctype)
+            self.assertEqual(code, EXIT_CLEAN, said)
+            self.assertNotIn('does not say so', said)
+        before = self._cited('marriage')
         code, said = self.run_cli(CID, '--persons', f'{JOHN},{MARGARET}', '--role',
                                   f'spouse:{JOHN},{MARGARET}')
         self.assertEqual((code, self.people_text()), (EXIT_CLEAN, before), said)
         self.assertIn(f"John Hartley's record still lists Thomas Hartley as a parent, citing {CID}, "
                       'which does not say so.', said)
+
+    def test_a_friend_or_a_brother_is_his_too(self) -> None:
+        # No tool writes such an entry, and a census that names the two does
+        # not say it. The claim leaves one only when it said that very word.
+        for role, subtype in (('friend', '  subtype: friend\n'), ('sibling', '')):
+            parts = f'{subtype}  roles:\n    {role}: [{ADA}, {JOHN}]\n'
+            for ctype, roles in (('census', ''), ('relationship', parts)):
+                with self.subTest(role=role, ctype=ctype):
+                    self.accepted(_claim(roles, ctype=ctype, people=(ADA, JOHN)))
+                    self.give(ADA, _entry(JOHN, role, CID))
+                    refused = person.run_unrelate(self.root, ADA, JOHN, dry_run=True)
+                    self.assertEqual(refused.data['status'], 'refused' if roles else 'dry-run')
+                    code, said = self.run_cli(CID, '--type', ctype, '--persons', f'{ADA},{JOHN}')
+                    self.assertEqual(code, EXIT_CLEAN, said)
+                    self.assertEqual('does not say so' in said, (role, ctype) == ('sibling', 'census'))
+                    code, said = self.run_cli(
+                        CID, '--persons', f'{ADA},{THOMAS}',
+                        *(('--role', f'{role}:{ADA},{THOMAS}') if roles else ()))
+                    self.assertEqual(code, EXIT_CLEAN, said)
+                    self.assertEqual(self.listed(ADA), [(JOHN, role, [] if roles else [CID])])
+                    self.assertEqual(said.count(f'citing {CID}, which does not say so.'), 0 if roles else 1)
+                    self.assertEqual(said.count(f'person relate {ADA} --remove {JOHN}'), 1, said)
+                    person.run_unrelate(self.root, ADA, JOHN)
+                    self.assertEqual(self.listed(ADA), [])
 
     def test_a_date_fix_and_a_second_accept_read_nobodys_record(self) -> None:
         # Seconds each in an archive of thousands of people, for nothing.
@@ -747,7 +797,10 @@ class AnotherKindOfRecordTests(_Corrections):
             ('relationship', 'adoptive', 'baptism', False), ('birth', 'home', 'relationship', False),
             ('event', 'visit', 'note', True), ('event', 'visit', 'residence', False),
             ('relationship', 'friend', 'event', False), ('marriage', 'civil', 'event', True),
-            ('marriage', 'civil', 'divorce', False), ('marriage', 'civil', 'marriage', True),
+            ('marriage', 'civil', 'relationship', False), ('marriage', 'civil', 'marriage', True),
+            # A word of his own stays wherever it is not read as something else.
+            ('event', 'deacon', 'occupation', True), ('marriage', 'civil', 'divorce', True),
+            ('relationship', 'friend', 'occupation', False),
         )
         for was, word, now, stays in cases:
             with self.subTest(was=was, word=word, now=now):
@@ -758,6 +811,30 @@ class AnotherKindOfRecordTests(_Corrections):
                 self.assertEqual(self.tie_findings(), [])
                 if (now, stays) == ('birth', True):
                     self.assertIn('subtype: adoptive', self.record(ADA).read_text(encoding='utf-8'))
+
+
+    def test_a_word_left_on_the_records_is_named(self) -> None:
+        def couple(word: str, ctype: str) -> None:
+            self.accepted(_claim(f'  subtype: {word}\n{COUPLE}', ctype=ctype, people=(MARGARET, THOMAS)))
+
+        couple('civil', 'marriage')
+        before = self.people_text()
+        for dry, lists in ((('--dry-run',), 'would still list'), ((), 'still lists')):
+            code, said = self.run_cli(CID, '--type', 'relationship', *dry)
+            self.assertEqual(code, EXIT_CLEAN, said)
+            for one, other in ((MARGARET, THOMAS), (THOMAS, MARGARET)):
+                self.assertEqual(said.count(
+                    f"{_NAMES[one]}'s record {lists} {_NAMES[other]} as a spouse, with the word "
+                    f'civil, which {CID} does not have.'), 1, said)
+            self.assertNotIn('--remove', said)      # the tie is right
+        self.assertEqual(self.people_text(), before)
+        # Where the word stays on the claim, the claim and the records agree.
+        couple('divorced', 'relationship')
+        before = self.people_text()
+        code, said = self.run_cli(CID, '--type', 'marriage')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual((self.only_claim()['subtype'], self.people_text()), ('divorced', before))
+        self.assertNotIn('divorced', said)
 
 
 class LockedRecordTests(_Corrections):
@@ -801,16 +878,20 @@ class LockedRecordTests(_Corrections):
             self.assertIn('run the same command again', said)
             code, said = self.run_cli(*argv)
             self.assertEqual(code, EXIT_CLEAN, said)
-            left = [t for t in self.listed(pid) if ADA in (pid, t[0])]
-            self.assertEqual(len(left), {ADA: 2, JOHN: 0}.get(pid, 1))
-            self.assertEqual(said.count(f', citing {CID}, which does not say so.'), len(left), said)
+            self.assertEqual(said.count(f', citing {CID}, which does not say so.'), left.get(pid, 1), said)
             for a, b in re.findall(r'person relate (p-\w+) --remove (p-\w+)', said):
                 self.assertEqual(person.run_unrelate(self.root, a, b).exit_code, EXIT_CLEAN)
             self.assertEqual(self.people_text(), whole)
 
-        for more in ((), ('--status', 'accepted')):
-            argv = (CID, *TheTieMovesTests.TO_JOHN, *more)
-            self._with_one_locked(lambda: self.accepted(_claim(BIRTH)), again, *argv)
+        birth, couple = _claim(BIRTH), _claim(COUPLE, ctype='marriage', people=(MARGARET, THOMAS))
+        for was, now, left in (
+                (birth, TheTieMovesTests.TO_JOHN, {ADA: 2, JOHN: 0}),
+                (birth, (*TheTieMovesTests.TO_JOHN, '--status', 'accepted'), {ADA: 2, JOHN: 0}),
+                # They stay on the record, in another part.
+                (birth, ('--role', f'child:{ADA}', '--role', f'informant:{MARGARET},{THOMAS}'), {ADA: 2}),
+                (couple, ('--role', f'spouse:{MARGARET},{JOHN}', '--role', f'witness:{THOMAS}'), {JOHN: 0})):
+            argv = (CID, *now)
+            self._with_one_locked(lambda was=was: self.accepted(was), again, *argv)
 
     def test_accepting_points_to_the_check_that_adds_the_rest(self) -> None:
         both = _claim(f'  roles:\n    child: {ADA}\n    parent: {MARGARET}\n', people=(ADA, MARGARET))
