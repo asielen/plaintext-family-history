@@ -1002,7 +1002,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "b68509976effd947b314ac9cda0e879edc9f56bb2b84646c7df2edfe4d9e46e0",
+      "sha256": "e000e556ffdc66b8263a0082123a46c6200ab9621e04d090eb4c61b023d48383",
       "spec_version": "2.95",
       "src": "design/styles.css"
     },

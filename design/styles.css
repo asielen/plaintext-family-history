@@ -422,18 +422,19 @@ ul.tag-pills { list-style: none; display: flex; flex-wrap: wrap; padding: 0;
 .home-welcome h1 { margin: 0 0 var(--space-3); line-height: 1.1; }
 .home-lede { font-size: var(--text-lg); max-width: 35rem; margin: 0 0 var(--space-4); }
 /* The search box: a 48px box with the magnifier inside and its own
-   button, not the header box's place in the masthead. */
+   button, not the header box's place in the masthead. With large text on a
+   phone the button goes under the words, so there is room to type them. */
 .site-search.home-search { position: relative; margin: 0; max-width: 40rem; width: 100%; order: 0; align-self: stretch;
-                           display: flex; align-items: center; gap: var(--space-2); min-height: 3rem;
+                           display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: 3rem;
                            padding: 0 0.3rem 0 var(--space-3); border: 1px solid var(--rule-strong);
                            border-radius: var(--radius-md); background: var(--paper); }
 .site-search.home-search:focus-within { border-color: var(--ink); }
 .site-search.home-search .home-search-label { display: flex; flex: none; }
 .site-search.home-search .home-search-label .icon { flex: none; width: 1.25rem; height: 1.25rem; color: var(--muted); }
-.site-search.home-search input { flex: 1 1 auto; min-width: 0; width: auto; border: 0; background: transparent;
+.site-search.home-search input { flex: 1 1 7rem; min-width: 0; width: auto; border: 0; background: transparent;
                                  font-size: max(var(--text-base), 16px); padding: 0.6em 0; }
 .site-search.home-search input:focus { outline: none; }
-.site-search.home-search .home-search-go { flex: none; text-decoration: none; font: inherit; font-size: var(--text-sm); font-weight: 700; min-height: 2.4rem;
+.site-search.home-search .home-search-go { flex: none; margin: 0.2rem 0 0.2rem auto; text-decoration: none; font: inherit; font-size: var(--text-sm); font-weight: 700; min-height: 2.4rem;
                   padding: 0 var(--space-4); border: 0; border-radius: calc(var(--radius-md) - 2px);
                   background: var(--ink); color: var(--paper); cursor: pointer; }
 .site-search.home-search .combo-list { top: calc(100% + 4px); left: 0; right: 0; width: auto; }
@@ -896,8 +897,8 @@ button.ctl:hover { border-color: var(--ink); }
 .fbar-size .seg > button { min-height: 1.9rem; padding: 0 var(--space-2); font-variant-numeric: tabular-nums; }
 @media (max-width: 40rem) {
   .fbar-toggle { display: inline-flex; }
-  .fbar-find { order: -1; flex-basis: 100%; }
-  .fbar-find .ctl-search { flex: 1 1 auto; }
+  .fbar-find { order: -1; flex-basis: 100%; flex-wrap: wrap; }   /* large text: the button goes under the box */
+  .fbar-find .ctl-search { min-width: 0; }
   .fbar-more { display: none; }
   .fbar.is-open { position: static; }
   .fbar.is-open .fbar-more { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); flex: 1 1 100%; }
@@ -1983,9 +1984,9 @@ article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
    "The argument" as small headings, so the section's title reads first. */
 article.source .proof-argument .prose h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: var(--space-5) 0 var(--space-2); }
 .source-facts > .section:first-child > h2:first-child { margin-top: 0; }
-/* A mark stays with its words; the long "no mark" sentence wraps, so it never
-   pushes a phone's page sideways. */
-.mark-legend .legend-item { white-space: nowrap; }
+/* A mark stays with its words, and wraps only where a line cannot hold them
+   (large text on a phone), so it never pushes the page sideways. */
+.mark-legend .legend-item { display: inline-block; }
 /* The citation: a soft box, the small Copy button at its corner. */
 .cite-box { display: flex; gap: var(--space-3); align-items: flex-start; margin: var(--space-4) 0;
             padding: var(--space-3) var(--space-4); background: var(--surface); border-radius: var(--radius-md); }
@@ -2047,8 +2048,8 @@ table.claims.says td.say-for { width: 32%; color: var(--ink-soft); font-size: va
 .not-typed { color: var(--muted); }
 details.household-answers { margin: var(--space-4) 0; }
 details.household-answers > summary { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-lg); cursor: pointer; }
-.answer-groups { display: grid; gap: 0 var(--space-6); grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
-dl.answers { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 1fr); margin: 0;
+.answer-groups { display: grid; gap: 0 var(--space-6); grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); }
+dl.answers { display: grid; grid-template-columns: minmax(min(8rem, 45%), 1fr) minmax(0, 1fr); margin: 0;
              border-top: var(--rule-heavy); font-size: var(--text-sm); }
 dl.answers dt, dl.answers dd { margin: 0; padding: var(--space-2) var(--space-3) var(--space-2) 0;
                                border-bottom: 1px solid var(--rule); }

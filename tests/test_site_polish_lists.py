@@ -641,6 +641,36 @@ class LargeTextTests(unittest.TestCase):
         finally:
             c.close()
 
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_no_page_is_pushed_sideways_and_every_box_can_be_typed_in(self):
+        # A census's typed answers, the key to its marks and the bar over a list
+        # each made the page wider than the phone, so each line had to be read by
+        # pushing the page from side to side.
+        from _cdp import Cdp
+        from example_site import example_site
+        out, _ = example_site(site)
+        def text(page):
+            return page.read_text(encoding='utf-8')
+        pages = [p for p in out.glob('*.html') if 'http-equiv="refresh"' not in text(p)]
+        pages += [min(d.glob('*.html')) for d in out.iterdir() if d.name in ('persons', 'places', 'events', 'families', 'stories')]
+        typed = [p for p in (out / 'sources').glob('*.html') if '<dl class="answers"' in text(p) or 'mark-legend' in text(p)]
+        self.assertTrue(typed)
+        narrow = """[...document.querySelectorAll('input[type=search], input[type=text]')]
+            .filter(e => e.offsetParent && e.getBoundingClientRect().width < 120)
+            .map(e => e.placeholder + ' ' + e.getBoundingClientRect().width)"""
+        c = Cdp(idx.CHROME, shared=True)
+        try:
+            c.phone(390)
+            for page in sorted(pages + typed):
+                with self.subTest(page=page.relative_to(out).as_posix()):
+                    c.open(page.as_uri())
+                    c.value("document.documentElement.style.fontSize = '200%'")
+                    c.frames(3)
+                    self.assertLessEqual(c.value('Math.max(innerWidth, document.documentElement.scrollWidth)'), 391)
+                    self.assertEqual(c.value(narrow), [])
+        finally:
+            c.close()
+
 
 class SearchWordsTests(unittest.TestCase):
     """P10 and P11, run in node over the real scripts."""
