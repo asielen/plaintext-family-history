@@ -674,6 +674,10 @@ class WhoIsLeftOutTests(_Archive):
              [f'father:{JOHN}'], [
                 ([ADA, MARGARET, JOHN], {'child': [ADA], 'mother': [MARGARET], 'father': [JOHN]}),
                 (None, {'child': [ADA], 'mother': [MARGARET], 'father': [JOHN], 'witness': [THOMAS]})]),
+            ('there is one father, with room for a mother',
+             ('birth', (ADA, THOMAS), {'child': [ADA], 'father': [THOMAS]}), [f'father:{JOHN}'], [
+                ([ADA, JOHN], {'child': [ADA], 'father': [JOHN]}),
+                (None, {'child': [ADA], 'father': [JOHN], 'witness': [THOMAS]})]),
             ('one parent was John', self.BIRTH, [f'parent:{JOHN}'], [
                 ([ADA, MARGARET, JOHN], {'child': [ADA], 'parent': [MARGARET, JOHN]}),
                 ([ADA, THOMAS, JOHN], {'child': [ADA], 'parent': [THOMAS, JOHN]})]),

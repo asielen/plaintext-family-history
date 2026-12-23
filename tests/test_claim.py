@@ -28,6 +28,7 @@ one --dry-run previews every edit, and duplicate ids are deduped with a note.
 
 import contextlib
 import io
+import itertools
 import os
 import re
 import shlex
@@ -4030,14 +4031,16 @@ class DeathClaimReviewFixTests(_DeathFixture, unittest.TestCase):
     # accepting one asks, and his one yes settles both.
     def test_an_accepted_death_moved_onto_someone_living_asks_first(self) -> None:
         cases = (
-            ('who is on it', ('death', _ADA, ''), {'persons': [_THOMAS]}),
+            ('who is on it', ('death', _ADA, ''), {'persons': [_THOMAS]}, ''),
             ('who has which part', ('burial', f'{_ADA}, {_THOMAS}',
                                     f'  roles:\n    deceased: [{_ADA}]\n    spouse: [{_THOMAS}]\n'),
-             {'roles': {'deceased': [_THOMAS], 'spouse': [_ADA]}}),
-            ('what kind of record it is', ('residence', _THOMAS, ''), {'claim_type': 'death'}),
+             {'roles': {'deceased': [_THOMAS], 'spouse': [_ADA]}},
+             'Puts Thomas Hartley in as deceased instead of spouse, and Ada Hartley in as spouse '
+             'instead of deceased. '),
+            ('what kind of record it is', ('residence', _THOMAS, ''), {'claim_type': 'death'}, ''),
         )
         (self.root / 'fha.yaml').write_text('roots:\n  documents: documents\n', encoding='utf-8')
-        for label, (ctype, people, roles), asked in cases:
+        for label, (ctype, people, roles), asked, loses in cases:
             with self.subTest(label):
                 _death_person(self.root, _ADA, 'Ada Hartley', 'false')
                 _death_person(self.root, _THOMAS, 'Thomas Hartley', 'true', 'M')
@@ -4051,7 +4054,10 @@ class DeathClaimReviewFixTests(_DeathFixture, unittest.TestCase):
                     self.assertEqual((self.thomas.read_bytes(), source.read_bytes()), before)
                     self.assertIn('was not changed: it records the ', text)
                     self.assertIn('of Thomas Hartley (p-bbbbbbbbbb), who is marked as living', text)
-                line = next(ln for ln in text.splitlines() if '--confirm-deceased' in ln)
+                # Whoever gives up a part by it is named before the question.
+                above, line = next(two for two in itertools.pairwise(text.splitlines())
+                                   if '--confirm-deceased' in two[1])
+                self.assertTrue(above.startswith(f'{loses}If you have checked '), above)
                 words = shlex.split(re.sub(r'^\s*\S*fha claim ', '', line))
                 for dry in (['--dry-run'], []):
                     out = io.StringIO()
