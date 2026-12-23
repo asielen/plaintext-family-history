@@ -102,10 +102,9 @@ import io
 import json
 import os
 import re
-import sqlite3
 import sys
 import textwrap
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -115,7 +114,6 @@ from _lib import (  # noqa: E402
     EXIT_FAILURE,
     FhaConfigError,
     CLAIM_KIND_WORDS,
-    PICTURE_SUFFIXES,
     PLACES_AGREE,
     PlaceReader,
     Result,
@@ -144,6 +142,9 @@ from _lib import (  # noqa: E402
     export_privacy,
     extract_tokens,
     extract_wikilinks,
+    find_event_record_path,
+    find_person_record_path,
+    find_source_record_path,
     fmt_id_display,
     fold_accents,
     frontmatter_fence_span,
@@ -163,6 +164,7 @@ from _lib import (  # noqa: E402
     load_fha_yaml,
     normalize_id,
     open_index_db,
+    open_photo_catalog,
     parentage_parties,
     person_is_living,
     person_withheld,
@@ -174,6 +176,7 @@ from _lib import (  # noqa: E402
     extract_bare_ids,
     parse_filename,
     path_to_alias,
+    picture_shown,
     read_event,
     read_record,
     read_text_exact,
@@ -192,8 +195,6 @@ from _lib import (  # noqa: E402
     slugify,
     split_yaml_comment,
     spouse_parties,
-    sqlite_cache_schema_status,
-    sqlite_readonly_uri,
     strip_link_wrapper,
     stub_slug_name,
     unfinished_set_aside_text,
@@ -206,7 +207,6 @@ from _lib import (  # noqa: E402
     DOCUMENTS_SET_ASIDE_DIR,
     FRONT_RE,
     PENDING_REBUILD_PREFIX,
-    PHOTOINDEX_SCHEMA_VERSION,
     SUMMARY_LABEL_RE,
     SET_ASIDE_DIR,
     SET_ASIDE_JOURNAL,
@@ -1084,12 +1084,9 @@ class _Photos:
             for path in _source_files(arch, sid):
                 self.staying.setdefault(same_photo_key(path), []).append(sid)
         self.cataloged: list[str] = []
-        db = arch.root / '.cache' / 'photos.sqlite'
-        if sqlite_cache_schema_status(
-                db, PHOTOINDEX_SCHEMA_VERSION,
-                ('photos', 'photo_keywords', 'photo_people', 'photo_face_regions'))[0] != 'fresh':
+        self.conn = open_photo_catalog(arch.root)
+        if self.conn is None:
             return
-        self.conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
         rows = [(path, normalize_id(source or ''), group or path) for path, source, group in
                 self.conn.execute("SELECT path, source_id, group_id FROM photos "
                                   "WHERE path NOT LIKE 'MISSING:%' ORDER BY path")]
@@ -1148,16 +1145,13 @@ class _Photos:
         hit = self._named(ref)
         return hit if hit and not self.kept_by(hit[0]) else None
 
-    def shown_by(self, sid: str) -> tuple[str, str] | None:
-        """(the photo, a record that stays and lists it) for a portrait given
-        as the code of a record that goes, or None when no record that stays
-        lists it. The photo is the one `fha site` shows for the code: the one
-        the catalog has under it, else the record's first picture by name."""
-        path = catalog_photo_named(self.conn, sid) if self.conn else None
-        if path is None:
-            path = min((p for p in _source_files(self.arch, sid)
-                        if PurePosixPath(p).suffix.lower() in PICTURE_SUFFIXES), default='')
-        path = path.removeprefix('MISSING:')
+    def shown_by(self, sid: str, written: object) -> tuple[str, str] | None:
+        """(the photo, a record that stays and lists it) for a portrait
+        `written` as the code of the record `sid` that goes, or as the code of
+        one that was joined to it, or None when no record that stays lists it.
+        The photo is the one `fha site` shows for the code."""
+        code = next((i for i in extract_bare_ids(_as_ref(written)) if self.arch.canon(i) == sid), sid)
+        path = picture_shown(self.arch.sources[sid]['meta'], code, self.conn) or ''
         kept = self.kept_by(path)
         return (path, kept[0]) if kept else None
 
@@ -1295,7 +1289,8 @@ def _plan_fields(arch: _Archive, going: set[str], going_sources: set[str],
             if sid:
                 top = _TOP_KEY_RE.match(lines[i])
                 whole = top and re.match(r'(?!\[)|\[\[(?!\[)', top.group(2).strip())
-                stays = photos.shown_by(sid) if key == 'profile_photo' and whole and not photo else None
+                stays = photos.shown_by(sid, value) \
+                    if key == 'profile_photo' and whole and not photo else None
                 add(i, 'value' if stays else 'scalar' if whole else 'item', key, sid, photo, stays)
         end = frontmatter_fence_span(lines)[1]
         at = next((i for i in range(end) if re.match(r'^original:\s*(#.*)?$', lines[i])), None)
@@ -4471,6 +4466,22 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
               '`fha find <id>` shows where it is now: keep one of the two, delete the set-aside '
               'copy if that one is it, then run the same command again. Nothing was written.',
             'back-elsewhere')
+    where_now: dict[str, str] = {}
+
+    def now_at(rel: str) -> str:
+        """Where a record the set-aside changed stands now: its own place, or
+        the one with its code when it was moved since (`fha source set --type`
+        moves a record to its new type's folder)."""
+        if rel not in where_now:
+            where_now[rel] = rel
+            parsed = parse_filename(Path(rel)) or {}
+            find = {'people': find_person_record_path, 'sources': find_source_record_path,
+                    'events': find_event_record_path}.get(rel.split('/')[0])
+            if (find and parsed.get('id_str') and not parsed.get('is_companion')
+                    and not (archive_root / rel).is_file()):
+                found = find(archive_root, parsed['id_str'])
+                where_now[rel] = _rel(found, archive_root) if found else rel
+        return where_now[rel]
     # The lines of the records that stay, put back run by run.
     runs_by_file: dict[str, list[dict]] = collections.defaultdict(list)
     for run in data.get('edits') or ():
@@ -4481,6 +4492,7 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
             raise damaged('a changed-lines entry without its file, line, before and after')
         if rel.split('/')[0] not in _RECORD_DIRS:
             raise damaged(f'a changed-lines entry for a file outside the record folders ({rel})')
+        rel = now_at(rel)
         entry = {'file': rel, 'line': run['line'],
                  'before': [str(x) for x in run['before']],
                  'after': [str(x) for x in run['after']]}
@@ -4551,6 +4563,7 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
             continue
         if rel.split('/')[0] != 'sources':
             raise damaged(f'a claim whose record is outside sources/ ({rel})')
+        rel = now_at(rel)
         if rel not in texts:
             text = _read_or_none(archive_root / rel)
             if text is None:
@@ -5034,6 +5047,9 @@ def _change_lines(data: dict, label) -> list[tuple[str, str, int | None, str]]:
         what = 'taken off' if e['names_them'] else f'loses {_and(loses)}'
         if e['bare']:
             what += ', which leaves no record behind it'
+            if e['to']:
+                what += (f" (`{fha_launcher()} person relate {fmt_id_display(e['person'])} "
+                         f"--remove {fmt_id_display(e['to'])}` takes the tie away too)")
         out.append(('relationship', e['path'], e['line'],
                     f"{label(e['person'])} to {label(e['to']) if e['to'] else 'someone'}"
                     f"{' (a guess)' if e['guess'] else ''}, {what}"))

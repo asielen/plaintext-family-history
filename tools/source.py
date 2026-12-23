@@ -333,8 +333,11 @@ from _lib import (
     OriginalBackup,
     parse_frontmatter_strict,
     PHOTO_EXTENSIONS,
+    PICTURE_SUFFIXES,
     files_entry_is_main,
+    open_photo_catalog,
     parse_media_filename,
+    picture_shown,
     PYPDF_REQUIREMENT,
     pip_command,
     read_keyword_row,
@@ -2524,6 +2527,33 @@ def _plan_merge_files(
     return plans, first_move
 
 
+def _pictures_by_id(archive_root: Path, records: tuple, plans: list[dict],
+                    first_move: dict | None) -> dict[str, str]:
+    """`pictures:` of the merge note (SPEC §14): the picture a portrait or a
+    picture in a story placed by each of the two ids shows while each still
+    has its own record (`_lib.picture_shown`), by its path after the merge. The
+    kept record then has the pictures of both, and nothing else in it would say
+    which one his caption was under. {} when there is only one picture."""
+    now = {p['alias'].casefold(): p['new_alias'] for p in plans}
+    if first_move is not None:
+        now[first_move['old_alias'].casefold()] = first_move['new_alias']
+
+    def after(path: str) -> str:
+        return now.get(path.casefold(), path)
+    conn = open_photo_catalog(archive_root)
+    try:
+        shown = {fmt_id_display(sid): after(path) for sid, meta in records
+                 if (path := picture_shown(meta, sid, conn))}
+    finally:
+        if conn is not None:
+            conn.close()
+    listed = [after(str(_entry_as_dict(f).get('file')).replace('\\', '/'))
+              for _sid, meta in records for f in _as_list(meta.get('files'))]
+    pictures = {p.casefold() for p in [*shown.values(), *listed]
+                if PurePosixPath(p).suffix.lower() in PICTURE_SUFFIXES}
+    return shown if len(pictures) > 1 else {}
+
+
 def _merge_notes_paragraph(
     *, retiree_label: str, retiree_shown: str, date: str, n_files: int, n_claims: int,
     differences: list[tuple[str, object]], comments: list[tuple[str, str]] = (),
@@ -2969,6 +2999,9 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
         keeper_meta=keeper_meta, keeper_path=keeper_path, keeper_text=keeper_text,
         retiree_meta=retiree_meta, retiree_path=retiree_path, warnings=warnings)
 
+    pictures = _pictures_by_id(archive_root, ((retiree_sid, retiree_meta), (keeper_sid, keeper_meta)),
+                               plans, first_move)
+
     # ── The keeper's new text, built and checked before anything is written ──
     today = _merge_today()
     cr = '\r' if '\r\n' in keeper_text else ''
@@ -3010,6 +3043,7 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
                       if first_move is not None else [])
                      + [{'from': p['alias'], 'to': p['new_alias']} for p in plans],
             'claims': [fmt_id_display(c) for c in retiree_cids],
+            **({'pictures': pictures} if pictures else {}),
         }],
     }
     planned_meta = dict(keeper_meta)

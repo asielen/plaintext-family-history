@@ -13,12 +13,12 @@ ALGORITHM
 ---------
 For every person, group their accepted/parked claims by claim `type`
 (relationship claims are further split by `subtype` - the *nature* of the bond,
-e.g. biological vs. adoptive - this person's `role`, and the other person(s)
-named in the claim, since a person can be e.g. a child in one relationship claim
-and a parent in another, and a biological and an adoptive parent of the same
-child are co-valid edges rather than a contradiction). Within each group,
-every pair of claims from *different* sources that isn't already linked via
-`claim_links` is a candidate:
+e.g. biological vs. adoptive - this person's part, and who is at the other end of
+the tie (`_ties_by_person`), since a person can be e.g. a child in one relationship claim
+and a parent in another, a biological and an adoptive parent of the same child are
+co-valid edges rather than a contradiction, and one couple's two children are two
+ties). Within each group, every pair of claims from *different* sources that isn't
+already linked via `claim_links` is a candidate:
 
   - negation polarity differs (`negated`)          -> contradiction candidate,
                                                         when bounds overlap and
@@ -31,10 +31,12 @@ every pair of claims from *different* sources that isn't already linked via
     (residence, occupation, ... recur by design, §8.2; non-overlapping dates
     are expected, not a conflict)
   - bounds overlap, vital/relationship/divorce type  -> corroboration candidate
-  - vital type AND bounds overlap AND both claims     -> also a contradiction
-    carry a `place_id`/`place_text` that disagree        candidate (incompatible
-                                                          value), even though the
-                                                          dates don't conflict
+  - vital type AND bounds overlap AND the recorded    -> contradiction candidate,
+    places rule each other out                           though the dates agree
+    (`_lib.compare_claim_places`, as `fha compare`)
+  - the same, but the words cannot say whether the    -> `may disagree`: a pair to
+    places are one or two, or a place is only read       read, never a contradiction
+    out of a claim's wording ("born in Ohio")            by itself (#955)
   - bounds overlap, any other type                   -> corroboration candidate
     ONLY when something specific agrees (#245): see
     "WHAT COUNTS AS AGREEMENT" below. `event`/`note`
@@ -45,7 +47,8 @@ WHAT COUNTS AS AGREEMENT (#245)
 For a vital type, a relationship, or a divorce, the bucket a claim lands in
 already says WHICH fact it is (this person's one birth; this bond with this
 counterpart; this couple's divorce), so overlapping dates are enough to call
-two claims a match. Every other type recurs: a person has many residences,
+two claims a match, once a vital's places agree too ("THE PLACE OF A VITAL"
+below). Every other type recurs: a person has many residences,
 occupations, censuses, events. "Same person, same type, dates overlap" said
 nothing there - and an undated claim gets unbounded bounds, so it overlapped
 everything. One undated interview anecdote was proposed as corroborating
@@ -96,13 +99,25 @@ through the same `_places_differ` test ("did not live in Topeka" and "lived in
 Boston" can both be true; "never lived in Riverton" against "Riverton,
 Hamilton Co., Ohio" is a real conflict). `event` and `note` never produce
 one - "never went to sea" says nothing about a mortgage. Relationship and
-divorce keep the original exact place-text comparison here; vital types are
-unchanged.
+divorce are held against each other by `_lib.compare_claim_places`: a
+"did not divorce" about another town is no conflict. A vital's negation always
+is one.
 
-Place comparison prefers structured `place_id` when both claims have one;
-it falls back to normalized `place_text`, then to a place phrase parsed out
-of free-prose `value`, since `value` itself is not reliably comparable
-across claims. A claim with no `date_edtf` gets the unbounded
+THE PLACE OF A VITAL
+--------------------
+Two births, deaths, marriages, baptisms or burials are held against each other
+by `_lib.compare_claim_places`, the comparison `fha compare` and the site use:
+"Kans." is Kansas, a town agrees with the county it sits in, and only two
+places that rule each other out are a contradiction. "Breton County" beside
+"Fairview, Kansas" may be one place or two, so such a pair is listed as
+`may disagree`, for a person to read.
+
+A claim that records no place at all may still name one in its `value` ("born
+in Ohio"). That wording is free prose: a county mentioned in passing once made
+a contradiction out of two records that agree (#955). So a place read from it
+never contradicts anything by itself; at most the pair `may disagree`.
+
+A claim with no `date_edtf` gets the unbounded
 `('0001-01-01', '9999-12-31')` bounds from `edtf_bounds`, so an undated claim
 always overlaps rather than being treated as conflicting.
 
@@ -199,8 +214,8 @@ CODE MAP
   DB / root helpers - open_index_db, resolve_root_arg, both shared via _lib.py
 
   Classification
-    _place_from_vital_value     - vital-claim place extraction (uses _lib.normalize_place_text)
-    _classify_pair              - corroborates/contradicts for one claim pair
+    _place_from_vital_value     - the place a vital claim's wording names, if any
+    _classify_pair              - corroborates/contradicts/may disagree for one claim pair
     _recurring_agreement        - "same place or agreeing dates" test for recurring types (#245)
     _places_differ / _compare_place_texts
                                 - "do these claims name two different places?" (ids, else
@@ -229,7 +244,16 @@ from _lib import (
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_FAILURE,
+    NON_PARTY_ROLES,
+    PLACES_AGREE,
+    PLACES_DISAGREE,
+    POWER_TIE_ROLES,
+    PlaceReader,
     Result,
+    SOCIAL_TIE_SUBTYPES,
+    _MONTH_NAMES,
+    _written_country,
+    _written_state,
     edtf_bounds,
     fmt_id_display,
     fold_accents,
@@ -237,7 +261,9 @@ from _lib import (
     place_text_cluster_key,
     open_index_db,
     resolve_root_arg,
+    claim_relationship_nature,
     claim_role_pairs,
+    relationship_claim_parties,
     role_meaning,
     source_copy_groups,
     spouse_parties,
@@ -257,9 +283,18 @@ _PINNED_TYPES = _VITAL_TYPES | {'divorce', 'relationship'}
 # so two of them are never proposed as corroborating each other (#245).
 _NO_CORROBORATION_TYPES = {'event', 'note'}
 
+# The parts in a relationship whose tie is plain: the family tree's, and a brother's.
+_TIED_PARTS = {'child', 'parent', 'spouse', 'sibling', *SOCIAL_TIE_SUBTYPES,
+               *(role for sides in POWER_TIE_ROLES for role, _edge in sides)}
+
 # How wide (in calendar years) each claim's date may be for a date match to
 # count as agreement on a recurring type (#245). Three admits `1880~`.
 _CLOSE_DATE_MAX_YEARS = 3
+
+# Two records of one vital whose dates agree, but whose places may be one or two:
+# the words cannot say, or a place is named only in a claim's wording. A pair for
+# a person to read, not a contradiction (#955).
+MAY_DISAGREE = 'may disagree'
 
 _REQUIRED_TABLES = ('persons', 'claims', 'sources', 'claim_persons', 'claim_links')
 
@@ -267,41 +302,113 @@ _REQUIRED_TABLES = ('persons', 'claims', 'sources', 'claim_persons', 'claim_link
 # ── Core query ────────────────────────────────────────────────────────────────
 
 
-def _place_from_vital_value(text: str | None) -> str:
-    """
-    Extract a conservative place phrase from a vital claim value.
+_LEADS_INTO_A_DATE = r'(?:(?:in|on|about|abt\.?|around|circa|ca?\.|before|after|between)\s+)'
+_MONTH_OR_SEASON = (r'(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?)?(?:'
+                    + '|'.join([*_MONTH_NAMES, 'spring', 'summer', 'autumn', 'fall', 'winter']) + r')\b\.?')
 
-    Vital `value` is free prose, so comparing whole strings would turn harmless
-    wording differences into contradictions. The stable conflict signal is a
-    place-like phrase introduced by common vital wording ("born in ...",
-    "birthplace: ...", etc.); if no such phrase is present, the value is not
-    used for contradiction classification.
-    """
-    if not text:
-        return ''
-    # The place capture stops before a trailing date/preposition clause
-    # ("born in Springfield in 1840" -> "Springfield", not "Springfield in
-    # 1840") as well as at sentence punctuation, since the date belongs to
-    # the structured `date_edtf` field, not the place comparison.
-    patterns = (
-        r'\b(?:born|died|married|buried|baptized|baptised)\s+(?:in|at)\s+'
-        r'([^.;\n]+?)(?:\s+(?:in|on|circa|c\.)\s+\d|[.;\n]|$)',
-        r'\b(?:birthplace|deathplace|marriage place|burial place|baptism place|place)\s*:\s*'
-        r'([^.;\n]+?)(?:\s+(?:in|on|circa|c\.)\s+\d|[.;\n]|$)',
-    )
-    for pattern in patterns:
-        match = re.search(pattern, text, re.I)
-        if match:
-            return normalize_place_text(match.group(1))
-    return ''
+# A date in a claim's wording, with the words that lead into it: "in 1840", ", 3 May
+# 1840", "in the spring of 1840", "in May". A town whose name holds a month or a season
+# ("March, Ohio", "Spring Hill", "Cape May") is not a date.
+_DATE_IN_WORDING_RE = re.compile(
+    rf'(?<!\s),?\s+(?:{_LEADS_INTO_A_DATE}{{0,2}}(?:the\s+)?'
+    rf'(?:{_MONTH_OR_SEASON}(?:\s+of)?(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s+)?\d{{4}}s?\b'
+    rf'|{_LEADS_INTO_A_DATE}(?:the\s+)?{_MONTH_OR_SEASON}(?=\s*(?:[.;\n]|$)|\s+(?:in|at)\b))', re.I)
+
+# The place after a claim's own verb. A marriage's "born 1812 in Ohio, married Margaret
+# Cole" says where he was born, so it says nothing about the wedding. `\0` is a date
+# taken out. A dot ends the place, but not in "St.", "Breton Co." or "N.Y.".
+_PLACE_IN_WORDING_RES = {
+    claim_type: re.compile(
+        rf'(?:\b(?:{verb})[\s\0]+(?:in|at)\s+(?:the\s+)?'
+        rf'|(?:\b{claim_type}\s*place|\bplace\s+of\s+{claim_type}|(?<!\w\s)\bplace)\s*:\s*)'
+        r'((?:\b(?:st|mt|ft|co|[a-z])\.|[^.;\n()\0])+)', re.I)
+    for claim_type, verb in (('birth', 'born'), ('death', 'died'), ('marriage', 'married'),
+                             ('burial', 'buried'), ('baptism', 'baptized|baptised'))}
+
+# What a wording says before the place's own name: "her home in Fairview", "town of
+# Easton", "age 34 in Ohio". A name starts with a capital, or in a script that has
+# none, after any house number: "12 Elm Street", but not "infancy" or "aged 9".
+_BEFORE_THE_NAME_RE = re.compile(r"^(?:[a-z\d][\w'’-]*\s+)+(?:in|at|of)\s+(?=[^\W\d_a-z])")
+_STARTS_A_NAME_RE = re.compile(r'(?:\d+\w*\s+)?[^\W\d_a-z]')
 
 
-def _classify_pair(a: dict, b: dict) -> str | None:
+def _place_from_vital_value(claim_type: str, text: str | None) -> str:
+    """The place a vital claim's free-prose `value` names for its own event
+    ("born in ...", "birth place: ..."), or '' when it names none: "born in
+    1840", "died in infancy", "died at age 34"."""
+    # Dates come out first: "in" leads into a year as often as into a town.
+    match = _PLACE_IN_WORDING_RES[claim_type].search(_DATE_IN_WORDING_RE.sub('\0', text or ''))
+    words = _BEFORE_THE_NAME_RE.sub('', match.group(1).strip()) if match else ''
+    parts = [part.strip() for part in words.split(',')]
+    # The wording goes on after the place: "Easton, New York, daughter of ...".
+    ends = next((n for n, part in enumerate(parts) if not _STARTS_A_NAME_RE.match(part)), len(parts))
+    if not ends:
+        # Typed without capitals, "ohio" and "easton, new york" still end in a
+        # state or a country, and "infancy" doesn't. Two letters may be a word.
+        ends = max((n for n, part in enumerate(parts, 1)
+                    if len(part) > 3 and (_written_state(part) or _written_country(part))), default=0)
+    return ', '.join(parts[:ends])
+
+
+def _ties_by_person(people: list[tuple[str, str | None]], subtype: str | None) -> dict[str, list[tuple]]:
+    """The ties a relationship claim makes, under each of its people: (the tie's
+    nature, this person's part, who is at the other end). `people` is every
+    (person, role) on the claim.
+
+    A parent, child, spouse, friend or employer is tied to whom the family tree
+    ties them to (`relationship_claim_parties`): a parent to the child, never to
+    the other parent, so a record of one child says nothing about another, and
+    whoever only told it to nobody. The tree draws nothing for a brother, who is
+    tied to the others and to the child the record is about, nor for a grandparent
+    or a stepmother, nor where nobody's part is written: `across` picks who those
+    are tied to."""
+    parts = [(p, role_meaning(r) if r else None) for p, r in people]
+    parts = [(p, part) for p, part in parts if part not in NON_PARTY_ROLES]
+    pairs = [(a, 'sibling', b, 'sibling') for a, part in parts if part == 'sibling'
+             for b, theirs in parts if theirs in ('sibling', 'child')]
+    for kind, parties in relationship_claim_parties(people, subtype):
+        if kind == 'parentage':
+            pairs += [(child, 'child', parent, 'parent') for child in parties[0] for parent in parties[1]]
+        elif kind == 'power':
+            pairs += parties
+        else:
+            pairs += [(a, kind, b, kind) for n, a in enumerate(parties) for b in parties[n + 1:]]
+    ties: dict[str, list[tuple[str | None, str]]] = {}
+    for a, part_a, b, part_b in pairs:
+        if a != b:
+            ties.setdefault(a, []).append((part_a, b))
+            ties.setdefault(b, []).append((part_b, a))
+
+    tied = set(ties)
+    for person, part in parts:
+        if person in tied and (part is None or part in _TIED_PARTS):
+            continue
+        others = [(p, theirs) for p, theirs in parts if p != person]
+        across = next(filter(None, (
+            [p for p, theirs in others if theirs in ('child', 'grandchild') and part not in ('child', 'grandchild', 'spouse')],
+            [p for p, theirs in others if part != theirs == 'subject'],
+            [p for p, theirs in others if part != theirs],
+            [p for p, _theirs in others])), [])
+        ties.setdefault(person, []).extend((part, p) for p in across)
+
+    claim = {'type': 'relationship', 'subtype': subtype, 'roles': {role: p for p, role in people if role}}
+    return {person: list(dict.fromkeys((claim_relationship_nature(claim, part), part, other) for part, other in found))
+            for person, found in ties.items()}
+
+
+def _with_place_from_wording(claim: dict) -> dict:
+    """The claim, with the place its wording names when it records none."""
+    if claim['place_id'] or claim['place_text']:
+        return claim
+    return {**claim, 'place_text': _place_from_vital_value(claim['type'], claim['value'])}
+
+
+def _classify_pair(a: dict, b: dict, places: PlaceReader) -> str | None:
     """
-    Return 'corroborates', 'contradicts', or None (not a comparable pair) for a
-    same-person, same-type pair. Overlapping dates are enough to corroborate
-    only for `_PINNED_TYPES`; every other type goes through
-    `_recurring_agreement` (#245).
+    Return 'corroborates', 'contradicts', 'may disagree' (MAY_DISAGREE), or
+    None (not a comparable pair) for a same-person, same-type pair.
+    Overlapping dates are enough to corroborate only for `_PINNED_TYPES`;
+    every other type goes through `_recurring_agreement` (#245).
     """
     a_min, a_max = edtf_bounds(a['date_edtf'])
     b_min, b_max = edtf_bounds(b['date_edtf'])
@@ -324,15 +431,9 @@ def _classify_pair(a: dict, b: dict) -> str | None:
         # negated "did not reside in Topeka" doesn't conflict with a positive
         # "resided in Boston" the same year, since both can be true at once.
         if a['type'] in _PINNED_TYPES - _VITAL_TYPES:
-            # relationship / divorce: unchanged.
-            if a['place_id'] and b['place_id']:
-                if a['place_id'] != b['place_id']:
-                    return None
-            else:
-                place_a = normalize_place_text(a['place_text'])
-                place_b = normalize_place_text(b['place_text'])
-                if place_a and place_b and place_a != place_b:
-                    return None
+            # relationship / divorce
+            if places.compare(a, b) == PLACES_DISAGREE:
+                return None
         elif a['type'] not in _VITAL_TYPES:
             # An undated "never went to sea" is not in conflict with every
             # other event on file (#245's contradiction-side twin).
@@ -345,15 +446,11 @@ def _classify_pair(a: dict, b: dict) -> str | None:
         return 'contradicts'
 
     if a['type'] in _VITAL_TYPES:
-        if a['place_id'] and b['place_id']:
-            if a['place_id'] != b['place_id']:
-                return 'contradicts'
-        else:
-            place_a = normalize_place_text(a['place_text']) or _place_from_vital_value(a['value'])
-            place_b = normalize_place_text(b['place_text']) or _place_from_vital_value(b['value'])
-            if place_a and place_b and place_a != place_b:
-                return 'contradicts'
-        return 'corroborates'
+        if places.compare(a, b) == PLACES_DISAGREE:
+            return 'contradicts'
+        if places.compare(_with_place_from_wording(a), _with_place_from_wording(b)) == PLACES_AGREE:
+            return 'corroborates'
+        return MAY_DISAGREE
 
     if a['type'] in _PINNED_TYPES:
         return 'corroborates'
@@ -531,7 +628,9 @@ def run_xref(archive_root: Path) -> Result:
     `result['groups']` unchanged.
 
     Each claim dict embedded in a pair (or in `unscoped`) carries: id,
-    source_id, source_title, type, date_edtf, place_text, value.
+    source_id, source_title, type, date_edtf, place_text, value, and
+    `place_shown`: the place as the claim wrote it, else the registered place's
+    whole path, so two towns of one name look like two.
 
     `unscoped` is the secondary "here's what I couldn't do" list (matching
     `run_index`'s `unreadable_records`/warnings shape) - claims left out of
@@ -572,10 +671,11 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
         row['id']: dict(row)
         for row in conn.execute(
             '''
-            SELECT id, source_id, type, subtype, date_edtf, place_id, place_text,
-                   value, negated
-            FROM claims
-            WHERE (status = 'accepted' OR (status = 'suggested' AND COALESCE(reviewed, '') != ''))
+            SELECT c.id, c.source_id, c.type, c.subtype, c.date_edtf, c.place_id, c.place_text,
+                   COALESCE(NULLIF(c.place_text, ''), NULLIF(p.hierarchy, ''), p.name) AS place_shown,
+                   c.value, c.negated
+            FROM claims c LEFT JOIN places p ON p.id = c.place_id
+            WHERE (c.status = 'accepted' OR (c.status = 'suggested' AND COALESCE(c.reviewed, '') != ''))
             '''
         )
     }
@@ -618,6 +718,7 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
 
     person_names = {row['id']: row['name'] for row in conn.execute('SELECT id, name FROM persons')}
     copy_groups = source_copy_groups(conn)
+    places = PlaceReader(conn)      # one reading of the registry for every pair
 
     _COUNTERPART_VITAL_TYPES = {'marriage', 'divorce'}
 
@@ -738,6 +839,13 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
         if subjects == [] and not any(role for _pid, role in persons_with_roles):
             unscoped_vital_claim_ids.add(cid)
 
+    # Read once per claim: everyone named on it shares the answer.
+    claim_ties = {
+        cid: _ties_by_person(claim_role_pairs(
+            (pid, claim_role.get((cid, pid))) for pid in claim_persons.get(cid, [])), claim['subtype'])
+        for cid, claim in claims_by_id.items() if claim['type'] == 'relationship'
+    }
+
     groups = []
     for person_id, claim_ids in sorted(claims_by_person.items()):
         by_group: dict[tuple, list[str]] = {}
@@ -755,26 +863,16 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
             if claim['type'] == 'relationship':
                 # A person can be e.g. a child in one relationship claim and a
                 # parent in another - only pair claims with the same subtype
-                # (nature) and this person's role, so a biological and an
+                # (nature) and this person's part, so a biological and an
                 # adoptive parent of the same child never read as a contradiction.
-                # A claim can bundle several
-                # counterparts at once (e.g. roles: parent: [P2, P3]), so it's
-                # bucketed once per individual counterpart rather than once
-                # per whole counterpart set - otherwise a claim naming {P2, P3}
-                # would never compare against one naming only {P2}.
-                # Bucketed once per ROLE too (#266 review): the column holds
-                # every role this person carries, so keying on it whole would
-                # never pair the informant-and-parent claim with a plain
-                # parent one, and would split two claims that listed the same
-                # roles in a different order.
-                roles = [role_meaning(r) if r else None
-                         for _p, r in claim_role_pairs(
-                             [(person_id, claim_role.get((cid, person_id)))])]
-                others = [p for p in claim_persons.get(cid, []) if p != person_id]
-                for role in roles:
-                    for other in others:
-                        key = (claim['type'], claim['subtype'], role, other)
-                        by_group.setdefault(key, []).append(cid)
+                # A claim can bundle several ties at once (e.g. roles: child:
+                # [P2, P3]), so it's bucketed once per tie rather than once per
+                # whole set - otherwise a claim naming {P2, P3} would never
+                # compare against one naming only {P2}. `claim_role_pairs`
+                # gives each of a person's roles by itself (#266 review), so an
+                # informant who is also the parent meets a plain parent claim.
+                for tie in claim_ties[cid].get(person_id, ()):
+                    by_group.setdefault((claim['type'], *tie), []).append(cid)
             elif claim['type'] in _COUNTERPART_VITAL_TYPES:
                 parties = claim_parties.get(cid, [])
                 if parties and person_id not in parties:
@@ -864,7 +962,7 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
                 return
             if pair_key in linked_pairs:
                 return
-            kind = _classify_pair(claim_a, claim_b)
+            kind = _classify_pair(claim_a, claim_b, places)
             if kind is None:
                 return
             # Two copies of one record (`copy_of:`) are one witness: their
@@ -935,7 +1033,7 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
 
 def _fmt_claim(c: dict) -> str:
     date_label = c['date_edtf'] or '(no date)'
-    place = f"  @ {c['place_text']}" if c.get('place_text') else ''
+    place = f"  @ {c['place_shown']}" if c.get('place_shown') else ''
     return (
         f"{fmt_id_display(c['id'])}  [{c['source_title']} / {fmt_id_display(c['source_id'])}]  "
         f"{date_label}{place} - {c['value']}"
@@ -980,7 +1078,8 @@ def _cmd_xref(args: argparse.Namespace) -> int:
         for group in groups:
             print(f"\n{group['person_name']}  [{fmt_id_display(group['person_id'])}]")
             for pair in group['pairs']:
-                print(f"  {pair['kind']}:")
+                why = ' (the dates agree, so check the places)' if pair['kind'] == MAY_DISAGREE else ''
+                print(f"  {pair['kind']}{why}:")
                 print(f"    A: {_fmt_claim(pair['claim_a'])}")
                 print(f"    B: {_fmt_claim(pair['claim_b'])}")
     else:
@@ -1019,8 +1118,9 @@ Find which of your facts back each other up and which ones conflict.
 
   fha xref
 
-Read-only: it lists corroboration and contradiction candidates for you to act
-on with `fha confirm xref`. It never writes to the archive."""
+Read-only: it lists pairs that agree, pairs that conflict, and pairs whose dates
+agree but whose places you should check. Record what you decide with
+`fha confirm xref`. It never writes to the archive."""
 
 
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
