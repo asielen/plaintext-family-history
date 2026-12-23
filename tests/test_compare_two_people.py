@@ -114,6 +114,24 @@ class DatesAndPlacesTests(_Base):
         self.a.source([_vital('birth', TWIN, '1852')])
         self.one_row(self.pair(), 'differ', 'birth')
 
+    def test_dates_a_link_would_join_as_one_event_are_no_clash(self):
+        """The rule of lint W174: twelve days are the old calendar beside the
+        new, and an English winter before 1753 is written with either year.
+        A day more than two weeks and it is two events."""
+        for one, other, section in (('1868-04-05', '1868-04-17', 'differ'),
+                                    ('1724-02-24', '1725-02-24', 'differ'),
+                                    ('1868-04-05', '1868-04-20', 'clashes')):
+            with self.subTest(one=one, other=other):
+                self.a = _Archive()
+                self.addCleanup(self.a.cleanup)
+                self.a.person(HENRY, 'Henry Hartley', sex='M')
+                self.a.person(CALEB, 'Caleb Hartley', sex='M')
+                self.a.source([_vital('birth', TOM, one), _vital('death', HENRY, one), _parent(TOM, HENRY)])
+                self.a.source([_vital('birth', TWIN, other), _vital('death', CALEB, other), _parent(TWIN, CALEB)])
+                data = self.pair()
+                self.one_row(data, section, 'birth')
+                self.one_row(data, section, 'parents')
+
     def test_years_too_far_apart_to_be_drift_clash(self):
         self.a.source([_vital('birth', TOM, '1849~')])
         self.a.source([_vital('birth', TWIN, '1861~')])

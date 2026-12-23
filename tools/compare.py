@@ -73,6 +73,7 @@ from _lib import (
     clean_role_word,
     completeness_context,
     configure_utf8_stdout,
+    dates_are_two_events,
     edtf_bounds,
     fha_launcher,
     fmt_id_display,
@@ -536,6 +537,7 @@ def run_compare(archive_root: Path, fha_config: dict, *, person: str, fact: str 
 #
 #   _VITALS          - the four vital facts, and which happen to a person once
 #   _JOINED_LIFE     - each impossible life in one plain sentence
+#   _two_dates       - can two dates of a birth or a death not be one event?
 #   _verdict         - can both sides' readings of one fact belong to one person?
 #   _Pair            - the two people's records, read once, and the rows they make
 #   _too_little      - what he is told when almost nothing ties the two together
@@ -636,14 +638,23 @@ def _middle_names_fit(a: list[str], b: list[str]) -> bool:
     return all(any(x.startswith(y) or y.startswith(x) for y in many) for x in few)
 
 
+def _two_dates(a: dict | None, b: dict | None) -> bool:
+    """Would one person have two births, or two deaths, with both of these
+    dates (windows of years, `person_vital_window`)? The possible-duplicate
+    list calls them different, and so does lint W174, which takes two exact
+    dates up to two weeks apart as one event."""
+    return _vital_relation(a, b) == 'different' and not (
+        a['exact'] and b['exact']
+        and not dates_are_two_events(*edtf_bounds(a['exact']), *edtf_bounds(b['exact'])))
+
+
 def _dates_relation(x: dict, y: dict) -> str:
     """'agree', 'apart' (one event cannot have both dates) or 'unsure'.
 
-    Apart takes both of the tools' date rules: the ranges do not overlap, and
-    the possible-duplicate list would call them different, which lets "about
-    1849" and 1852 be one birth because a census age drifts. An open date
-    ("before 1880") fits a great many people, so it can rule one out but
-    never counts as agreeing."""
+    Apart takes all of the tools' date rules: the ranges do not overlap, and
+    `_two_dates`, which lets "about 1849" and 1852 be one birth because a
+    census age drifts. An open date ("before 1880") fits a great many people,
+    so it can rule one out but never counts as agreeing."""
     if not claim_dates_rule_out(x['d_lo'], x['d_hi'], y['d_lo'], y['d_hi']):
         both_ends = _closed(x['d_lo'], x['d_hi']) and _closed(y['d_lo'], y['d_hi'])
         return 'agree' if both_ends else 'unsure'
@@ -651,7 +662,7 @@ def _dates_relation(x: dict, y: dict) -> str:
     def window(c):
         return {'lo': c['y_lo'], 'hi': c['y_hi'],
                 'exact': c['date'] if _EXACT_DATE_RE.match(c['date']) else None}
-    return 'apart' if _vital_relation(window(x), window(y)) == 'different' else 'unsure'
+    return 'apart' if _two_dates(window(x), window(y)) else 'unsure'
 
 
 def _verdict(mine: list[dict], theirs: list[dict], relate) -> str:
@@ -921,14 +932,13 @@ class _Pair:
 
     def two_people(self, p: str, q: str) -> str | None:
         """Why two relatives cannot be one person, or None: the stops the
-        report's list of possible duplicates uses."""
+        report's list of possible duplicates uses, dates by `_two_dates`."""
         if frozenset((p, q)) in self.noted:
             return 'you noted that they are two people'
         if any(q in others for others in self.ties(p).values()):
             return 'a record ties them to each other'
         for kind in ('birth', 'death'):
-            if _vital_relation(*(person_vital_window(self.ctx, x, kind, self.statuses)
-                                 for x in (p, q))) == 'different':
+            if _two_dates(*(person_vital_window(self.ctx, x, kind, self.statuses) for x in (p, q))):
                 return f'their {kind} dates cannot both be right'
         return None
 

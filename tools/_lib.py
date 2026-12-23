@@ -163,6 +163,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 dates (claim_dates_rule_out) or places
 #                                 (claim_places_rule_out); read by compare, the
 #                                 timeline view and lint W174
+#    dates_are_two_events      - can two dates not be one event, with two weeks
+#                                 and an Old Style year allowed (lint W174, and
+#                                 compare with two people)
 #    compare_claim_places      - do two records' places agree, disagree, or can the
 #                                 words not say (PlaceReader keeps the registry
 #                                 for a caller with many records to compare)
@@ -2249,6 +2252,58 @@ def claim_dates_rule_out(a_min: Any, a_max: Any, b_min: Any, b_max: Any) -> bool
     if not (claim_has_dates(a_min, a_max) and claim_has_dates(b_min, b_max)):
         return False
     return str(a_max) < str(b_min) or str(b_max) < str(a_min)
+
+
+# Two records of one event often disagree by a few days (a birth and its
+# registration, a christening, a slip of the pen), and an Old Style date runs
+# 10 to 13 days off its New Style twin.
+ONE_EVENT_DAYS = 14
+
+
+def _iso_day(iso: Any) -> datetime.date | None:
+    """An ISO bound as a date; None for one out of range."""
+    try:
+        return datetime.date.fromisoformat(str(iso)[:10])
+    except ValueError:
+        return None
+
+
+def _old_style_years(lo: datetime.date, hi: datetime.date
+                     ) -> list[tuple[datetime.date, datetime.date]]:
+    """The range a year either way, when it sits between 1 January and
+    24 March before 1753: an English year then began on 25 March, so
+    "24 February 1724/5" is written 1724 in one record and 1725 in another
+    (SPEC §11)."""
+    out = []
+    if (lo.year == hi.year and lo.year < 1753 and (hi.month, hi.day) <= (3, 24)):
+        for step in (-1, 1):
+            try:
+                out.append((lo.replace(year=lo.year + step), hi.replace(year=hi.year + step)))
+            except ValueError:   # 29 February in a year without one
+                pass
+    return out
+
+
+def dates_are_two_events(a_min: Any, a_max: Any, b_min: Any, b_max: Any) -> bool:
+    """Can two records' dates not be one event, allowing ONE_EVENT_DAYS between
+    them and an Old Style year? Starts from `claim_dates_rule_out` and only
+    ever answers yes less often. For lint W174 and `fha compare` with two
+    people; the table of one fact shows every difference."""
+    if not claim_dates_rule_out(a_min, a_max, b_min, b_max):
+        return False
+    days = [_iso_day(x) for x in (a_min, a_max, b_min, b_max)]
+    if None in days:
+        return True
+    # Differences of dates, never a date moved by the tolerance: an open end
+    # ("on or before 1838") sits on the calendar's first or last day.
+    # At most one year between them: shift one side, never both, or 1724
+    # and 1726 would meet in 1725.
+    a_range, b_range = (days[0], days[1]), (days[2], days[3])
+    options = ([(a_range, b_range)]
+               + [(shifted, b_range) for shifted in _old_style_years(*a_range)]
+               + [(a_range, shifted) for shifted in _old_style_years(*b_range)])
+    return not any((alo - bhi).days <= ONE_EVENT_DAYS and (blo - ahi).days <= ONE_EVENT_DAYS
+                   for (alo, ahi), (blo, bhi) in options)
 
 
 def claim_place_parts(text: Any) -> tuple[str, ...]:
