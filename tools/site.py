@@ -10149,7 +10149,8 @@ def _spread_picks(count: int, show: int = _STORIES_FOLD_SHOW) -> list[int]:
 # the ones who share the most records; the rest are counted ("The 60 who
 # share most are shown, and 12 more are not.").
 _SWARM_CAP = 60
-# How many of them, the largest bubbles, are named in the fold under it.
+# How many of them, the highest numbers of records and photographs shared,
+# are named in the fold under it.
 _SWARM_TOP = 10
 # A record that names more people than this (a long interview, a county
 # history) counts for less on the chart when no one fact in it names both
@@ -31468,14 +31469,19 @@ class _SiteBuilder:
         return rows
 
     def _swarm_nodes(self, pid: str) -> tuple[int, list[dict]]:
-        """(how many people share records with `pid`, the first
-        `_SWARM_CAP` of them as chart bubbles without their links) by this
-        build's own rules (`_person_shared_records`). A bubble's `w` is its
-        weight (`_swarm_rows`), which sizes it; `s` and `p` are the counts
-        its words give."""
+        """(how many people share records with `pid`, `_SWARM_CAP` of them
+        as chart bubbles without their links) by this build's own rules
+        (`_person_shared_records`). A bubble's `w` is its weight
+        (`_swarm_rows`), which sizes it; `s` and `p` are the counts its words
+        give. The largest bubbles are drawn, and always one for each of the
+        `_SWARM_TOP` people the list names, who may have a small one."""
         rows = self._swarm_rows(pid)
+        most = sorted(rows, key=lambda r: -(r[2] + r[3]))[:_SWARM_TOP]
+        drawn = {r[0] for r in (most + [r for r in rows if r not in most])[:_SWARM_CAP]}
         nodes = []
-        for other, name, n_src, n_pho, score in rows[:_SWARM_CAP]:
+        for other, name, n_src, n_pho, score in rows:
+            if other not in drawn:
+                continue
             group, words = self._swarm_group(pid, other)
             nodes.append({'id': other, 'n': name, 'rel': words, 'g': group,
                           's': n_src, 'p': n_pho, 'w': round(float(score), 2)})
@@ -31493,10 +31499,10 @@ class _SiteBuilder:
         restricted or by-request people, SPEC §21) with no trace. The
         owner's preview draws everyone. The chart holds the `_SWARM_CAP`
         people who share the most and says how many more there are; the
-        `_SWARM_TOP` largest are named with their counts in a fold under it
-        (`top`), under words to press (`top_line`) that are a title on paper
-        (`top_title`). A bubble links a page only when the person has one
-        here.
+        `_SWARM_TOP` with the highest counts are named with them in a fold
+        under it (`top`), under words to press (`top_line`) that are a title
+        on paper (`top_title`). A bubble links a page only when the person
+        has one here.
 
         The ids the chart names are kept with the page's build record
         (`_unit['swarm']`), so a `--changed` build rebuilds only the charts
@@ -31515,14 +31521,15 @@ class _SiteBuilder:
                  for n in nodes]
         name = self._shown_row(self.person_meta[pid])['name'] or fmt_id_display(pid)
         present = {n['g'] for n in nodes}
-        listed = [dict(n, counts=_swarm_counts_text(n['s'], n['p'])) for n in nodes]
+        # By the number the reader sees beside each name, the highest first;
+        # of two the same, the larger bubble (`nodes` are in that order).
+        listed = sorted((dict(n, counts=_swarm_counts_text(n['s'], n['p'])) for n in nodes),
+                        key=lambda n: -(n['s'] + n['p']))
         some = f'{_count_word(_SWARM_TOP)} who share most' if len(nodes) > _SWARM_TOP else ''
         return {
             'name': name,
             'nodes': listed,
-            # The people of the largest bubbles by name, the highest count
-            # first, so the numbers a reader sees run down.
-            'top': sorted(listed[:_SWARM_TOP], key=lambda n: -(n['s'] + n['p'])),
+            'top': listed[:_SWARM_TOP],
             'top_line': f'See the {some}' if some else 'See everyone as a list',
             'top_title': f'The {some}' if some else 'Everyone, those who share most first',
             'more': count - len(nodes),

@@ -468,6 +468,52 @@ class SwarmPageTests(_SwarmBase):
         page = self._read(f'persons/{T}.html')
         self.assertRegex(page, r'<noscript><style>[^<]*\.swarm-top \{ display: none; \}')
 
+    def _crowded(self):
+        """Ada and Bea are in six records that name many; Cal is in four and
+        Dan in three that name only him and Thomas; Fay is in four that name
+        many. With `_SWARM_CROWD` at 2 the bubbles run Cal 4, Dan 3, Ada and
+        Bea 2.4, Fay 1.6; the numbers in words run 6, 6, 4, 4, 3."""
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        ids = {n: f'p-{n[0].lower() * 10}' for n in ('Bea', 'Cal', 'Dan', 'Fay')} | {'Ada': 'p-zzzzzzzzzz'}
+        for name, pid in ids.items():
+            self._seed_person(pid, name, surname='')
+        for n in range(8):
+            self._seed_person(f'p-0000000{n:03}', f'Guest {n}', surname='')
+        def record(n, *who):
+            self._seed_source(f's-{n:010}', f'Record {n}', source_type='directory', people=(T, *who))
+        guest = [f'p-0000000{n:03}' for n in range(8)]
+        for n in range(6):
+            record(n, ids['Ada'], ids['Bea'], guest[n], guest[n + 1])
+        for n in range(4):
+            record(10 + n, ids['Cal'])
+            record(20 + n, ids['Fay'], guest[n], guest[n + 2], guest[n + 4])
+        for n in range(3):
+            record(30 + n, ids['Dan'])
+
+    def test_the_list_goes_by_the_number_it_prints(self):
+        # Crowded records make a small bubble, and people with a higher
+        # number beside their name than the last of the ten were missing.
+        self._crowded()
+        site = test_site.site
+        with unittest.mock.patch.multiple(site, _SWARM_CROWD=2, _SWARM_TOP=4):
+            self._run(linked=False)
+        self.assertEqual([n['n'] for n in self._swarm()['nodes'][:4]], ['Cal', 'Dan', 'Ada', 'Bea'])
+        rows = self._top()[1]
+        # Cal and Fay print the same number: the bigger bubble goes first.
+        self.assertEqual(rows, ['Ada 6 shared sources', 'Bea 6 shared sources', 'Cal 4 shared sources', 'Fay 4 shared sources'])
+        # So does the whole list a reader without script gets.
+        numbers = [int(n) for n in re.findall(r': (\d+) shared', self._noscript_list())]
+        self.assertEqual(len(numbers), 13)
+        self.assertEqual(numbers, sorted(numbers, reverse=True))
+
+    def test_everyone_in_the_list_has_a_bubble(self):
+        self._crowded()
+        site = test_site.site
+        with unittest.mock.patch.multiple(site, _SWARM_CROWD=2, _SWARM_TOP=2, _SWARM_CAP=3):
+            self._run(linked=False)
+        self.assertEqual(self._top()[1], ['Ada 6 shared sources', 'Bea 6 shared sources'])
+        self.assertEqual([n['n'] for n in self._swarm()['nodes']], ['Cal', 'Ada', 'Bea'])
+
     def test_a_few_people_are_all_in_the_list(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')
         self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
