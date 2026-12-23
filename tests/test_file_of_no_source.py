@@ -222,6 +222,16 @@ class ThePrintedCommandsWork(LostBase):
         self.assertNotIn('original_filename', record['meta']['files'][0])       # what it was called is not known
         self.assertEqual((self.archive / DEED).read_bytes(), b'the deed')
 
+    def test_a_letter_with_his_notes_on_it(self) -> None:
+        self.file(DEED, b'the deed')
+        [found] = self.w218()
+        beside = re.search(r'if you wrote a notes file for it, copy that to (\S+) first', found.message)
+        self.file(beside[1], b'---\ntitle: The farm\nsource_date: 1888\n---\nFrom Aunt Ruth.\n')
+        self.do_as_told()
+        record = self.record(LOST)
+        self.assertEqual((record['meta']['title'], str(record['meta']['source_date'])), ('The farm', '1888'))
+        self.assertIn('From Aunt Ruth.', record['body'])
+
     def test_the_pages_of_a_captured_folder(self) -> None:
         folder = f'documents/land-record/farm-deed_{LOST}'
         names = [f'{folder}/farm-deed{part}_{LOST}.{ext}'

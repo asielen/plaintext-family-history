@@ -28011,17 +28011,20 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
     A filing that was cut short leaves such files, and so does a record that got
     lost. Nobody but he can tell which it was, and a new record in place of a
     lost one would be empty, so getting the record back comes first. The
-    commands can be run as they are printed. `folder` names the folder the
-    files are in now, when that is what is filed.
+    commands can be run as they are printed. They take his words from a notes
+    file only when it lies beside the file under its name. `folder` names the
+    folder the files are in now, when that is what is filed.
     """
     sid, files = fmt_id_display(source_id), sorted(files)
     several = len(files) > 1
     it, they, name = ('them', 'they', 'names') if several else ('it', 'it', 'name')
-    commands, first = [shell_quote(folder)] if folder else _file_again_commands(sid, files), ''
-    if not folder:
-        first = (f' look in your inbox first. If the rest of the folder {they} came from is still there, '
-                 f'put {it} back in there, under the old {name} if its notes.md gives {it}, and file that '
-                 'folder as you did before. Otherwise')
+    main, commands = (folder, [shell_quote(folder)]) if folder else _file_again_commands(sid, files)
+    first = '' if folder else (
+        f' look in your inbox first. If the rest of the folder {they} came from is still there, '
+        f'put {it} back in there, under the old {name} if its notes.md gives {it}, and file that '
+        f'folder as you did before. Otherwise, if you wrote a notes file for {it}, copy that to '
+        f'{PurePosixPath(main).with_suffix(".notes.md")} first (it may be in inbox/processed), or its title, '
+        'date and words stay out of the record. Then')
     at = PurePosixPath(files[0]).parent
     together = several and all(PurePosixPath(f).parent == at for f in files)
     named = [PurePosixPath(f).name for f in files] if together else files
@@ -28036,9 +28039,10 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
             + (', and the others in the same way' if len(commands) > _LOST_FILES_NAMED else '') + '.')
 
 
-def _file_again_commands(sid: str, files: list[str]) -> list[str]:
-    """`fha process` for these files (aliases) of one lost source: the main one
-    first, then the others added to it, but for the other scans of one photo."""
+def _file_again_commands(sid: str, files: list[str]) -> tuple[str, list[str]]:
+    """The main one of these files (aliases) of one lost source, and `fha process`
+    for them: that one first, then the others added to it, but for the other
+    scans of one photo."""
     parsed = {f: parse_media_filename(_DOCUMENTS_NAME_SID_RE.sub('', PurePosixPath(f).stem)) for f in files}
     documents = [f for f in files if not f.startswith('photos/')]
     scans = [f for f in documents if PurePosixPath(f).suffix.lower() in EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES]
@@ -28049,8 +28053,8 @@ def _file_again_commands(sid: str, files: list[str]) -> list[str]:
                   and source_documents_type_folder(t) == at.parts[1]), None)
     of_one_photo = {f for f in files if f != main and not documents and PurePosixPath(f).parent == at.parent
                     and grouping_stem(parsed[f]) == grouping_stem(parsed[main])}
-    return [shell_quote(main) + (f' --type {stype}' if stype else '')
-            + (' --variants one' if of_one_photo else '')] + [
+    return main, [shell_quote(main) + (f' --type {stype}' if stype else '')
+                  + (' --variants one' if of_one_photo else '')] + [
         f'{sid} --more {shell_quote(f)} {bundle_role(parsed[f]) or "attachment"}'
         for f in files if f != main and f not in of_one_photo]
 
