@@ -2121,10 +2121,13 @@ class _History:
         self.folder = self.archive_root / '.cache' / HISTORY_FOLDER
         self.places = _Places(archive_root)
         self.marks: dict[int, dict] = {}      # a command cut off in one of its parts -> its last mark
-        self.numbers = [n for n in _history_numbers(self.folder) if self.glance(n)]
-        for n, part in [(n, part) for n in self.numbers if (part := self.glance(n).get('part'))]:
+        # Each log is looked at once: a command at work lets go of one at the
+        # end of every part.
+        entries = {n: entry for n in _history_numbers(self.folder) if (entry := self.glance(n))}
+        self.numbers = list(entries)
+        for n, part in [(n, entry['part']) for n, entry in entries.items() if 'part' in entry]:
             mark = self._last_mark(part['whole'])
-            if mark is None or mark['mark'] != part['after'] or self.glance(n).get('stub'):
+            if mark is None or mark['mark'] != part['after'] or entries[n].get('stub'):
                 self.numbers.remove(n)        # that part was finished, or is not over: all is in the whole
                 continue
             self.marks[part['whole']] = mark

@@ -344,6 +344,27 @@ class TestNotKilled(Letters):
             self.doCleanups()
             self.setUp()
 
+    def test_he_looks_while_it_is_at_work(self):
+        """`fha undo --list` in another window, just when a letter is finished:
+        the log of that part goes while he looks."""
+        ends, seen, said = undo._ends, set(), []
+
+        def once(path: Path) -> tuple:
+            if path.name == '000002.change' and path.name in seen:
+                raise FileNotFoundError(path)
+            seen.add(path.name)
+            return ends(path)
+
+        def file_and_look(root: Path, name: str) -> None:
+            file_one(root, name)
+            with (mock.patch.object(undo, '_ends', once),
+                  mock.patch.object(undo, 'pid_is_running', return_value=True)):
+                said.append(self.undo('--list'))
+        self.file_them(file_and_look)
+        self.assertIn('000002.change', seen)
+        for what in said:
+            self.assertRegex(what, r'^ +1  today .*  fha process inbox  \[still running\]\n\nTo take')
+
     def test_the_log_of_a_part_that_would_not_go(self):
         """A virus scanner had it open just then. It counts for nothing."""
         with mock.patch.object(undo._Log, 'remove', undo._Log.close):
