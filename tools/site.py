@@ -11350,6 +11350,8 @@ class _SiteBuilder:
         self._set_aside_photos: dict[str, list[str]] | None = None
         self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
         self._listed_photos: set[str] | None = None
+        # The records another was merged into (`_merged_pictures`).
+        self._joined_sources: set[str] | None = None
         # The published source ids, lowercased, for `_group_withheld`: built
         # on first use, after `prepare()` has settled `source_pages`.
         self._published_lower: set[str] | None = None
@@ -12758,6 +12760,44 @@ class _SiteBuilder:
         record and keeps its ID in the other's `aliases:`, so a citation or a
         picture written with it is the kept record's. Any other ID is itself."""
         return sid if sid in self.source_meta else self.alias_map.get(sid, sid)
+
+    def _merged_pictures(self, ref: str) -> list[str]:
+        """So a picture placed by the ID of either of two records that were
+        merged (SPEC §9) stays the picture it was: the ones the ID may mean,
+        in the order the kept record lists them. For the ID that went, those
+        its record brought along (`merged_from:`, SPEC §14), found by file
+        name, since a photo may have been moved. For the kept record's ID,
+        all of them: its own come first, since a merge adds at the end. []
+        for an ID no merge touched, and when none is listed any more."""
+        if self._joined_sources is None:
+            self._joined_sources = {kept for alias, kept in self.alias_map.items()
+                                    if alias != kept and id_type_of(alias) == 'S'}
+        sid = normalize_id(ref.strip())
+        row = self.source_meta.get(self._kept_source(sid))
+        if row is None or row['id'] not in self._joined_sources:
+            return []
+
+        def name(path: str) -> str:
+            return Path(path).name.casefold()
+        record = self.archive_root / row['path']
+        self._note_external(record)
+        theirs: set[str] = set()
+        try:
+            for merge in read_record(record)['meta'].get('merged_from') or []:
+                files = [(f['from'], f['to']) for f in merge.get('files') or []]
+                if normalize_id(str(merge['source'])) == sid:
+                    # Less the kept record's own scan, when that moved as well.
+                    theirs = {name(to) for was, to in files if was == to
+                              or (parse_filename(was) or {'id_str': sid})['id_str'] == sid}
+                else:               # a later merge may have moved them on
+                    moved = {name(was): name(to) for was, to in files}
+                    theirs = {moved.get(n, n) for n in theirs}
+        except Exception:  # noqa: BLE001 - unreadable or damaged: the kept record's own picture
+            return []
+        listed = self.conn.execute('SELECT path FROM source_files WHERE source_id = ? '
+                                   'AND path IS NOT NULL ORDER BY rowid', (row['id'],))
+        return [path for (path,) in listed if (name(path) in theirs or sid == row['id'])
+                and Path(path).suffix.lower() in _IMAGE_SUFFIXES]
 
     def _source_quotes(self, value, speakers: list[str]) -> list[dict]:
         """A source's `quotes:` (SPEC A.10) as {'speaker', 'text', 'anchor'},
@@ -28432,8 +28472,7 @@ class _SiteBuilder:
             ).fetchall()
         except sqlite3.DatabaseError:
             return None
-        for r in rows:
-            p = r['path']
+        for p in self._merged_pictures(ref) or [r['path'] for r in rows]:
             if not p:
                 continue
             if Path(p).suffix.lower() not in _IMAGE_SUFFIXES:
@@ -28834,7 +28873,7 @@ class _SiteBuilder:
         (`_lib.catalog_photo_named`): an S-id, the stored path, then the file
         name."""
         if id_type_of(ref) == 'S':
-            ref = self._kept_source(normalize_id(ref))
+            ref = (self._merged_pictures(ref) or [self._kept_source(normalize_id(ref))])[0]
         if self.photos_conn is None:
             # A record's photo by its S-id: the catalog may pick another of
             # its files than the record's own list does. Any other reference
