@@ -167,6 +167,8 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _remove_empty_dirs        - drop folders a refused relocation created (_lib)
 #    _inbox_shown / _dest_example - an inbox path as typed, a --dest example (#275)
 #    _read_sidecar             - its hint frontmatter + prose body
+#    _lines_with_no_field      - what he wrote in it that a record has no field for, for its Notes
+#    _fields_from_notes        - what it gives the new record, the same for every kind of item
 #    _bundle_file_hints        - bundle notes per-file role/copy/primary hints
 #
 #  Variation detection (shared grammar via _lib)
@@ -228,6 +230,7 @@ import functools
 import glob
 import hashlib
 import io
+import itertools
 import json
 import os
 import posixpath
@@ -237,6 +240,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -310,6 +314,7 @@ from _lib import (
     format_source_type_error,
     fha_launcher,
     fmt_id_display,
+    frontmatter_comments,
     frontmatter_fence_span,
     grouping_stem,
     id_type_of,
@@ -1357,7 +1362,7 @@ def _scaffold_text(
     stem: str | None = None,
     source_class: str | None = None,
     people_names: dict[str, str] | None = None,
-    physical_location: str | None = None,
+    physical_location: str | dict | None = None,
     links: LinkWriter | None = None,
     needs_info: str | None = None,
 ) -> str:
@@ -1383,7 +1388,8 @@ def _scaffold_text(
     to the default below), and a proof-argument is always authored.
 
     `physical_location` is who keeps the paper original of a scan (SPEC
-    A.6), written as `{holder, as_of}` with this month as `as_of`.
+    A.6), written as `{holder, as_of}`: a name gets this month as `as_of`,
+    and what he wrote in full is kept.
 
     `needs_info` is why the item still needs its details (`_sidecar_needs_info`):
     the record is marked with it, so `fha lint` and `fha report` keep listing
@@ -1444,7 +1450,7 @@ def _scaffold_text(
         lines += link_list_lines('people', people, people_names, links=links)
     else:
         lines.append('people: []')
-    if restricted:
+    if restricted or source_type == 'dna':      # DNA always is (SPEC §8.5.5, lint E017)
         lines.append('restricted: true')
     if provenance:
         lines.append(f'provenance: {_yaml_inline(provenance)}')
@@ -1459,9 +1465,10 @@ def _scaffold_text(
             if accessed:
                 lines.append(f'    accessed: {_yaml_inline(str(accessed))}')
     if physical_location:
+        kept = physical_location if isinstance(physical_location, dict) else {'holder': physical_location}
         lines.append('physical_location:')
-        lines.append(f'  holder: {_yaml_inline(physical_location)}')
-        lines.append(f'  as_of: {_today()[:7]}')
+        lines += [f'  {key}: {_yaml_inline(value)}'
+                  for key, value in {**kept, 'as_of': kept.get('as_of') or _today()[:7]}.items()]
     if file_entries:
         lines.append('files:')
         for entry in file_entries:
@@ -2144,6 +2151,42 @@ def _dest_example(file_path: Path, inbox_root: Path, fha_config: dict | None = N
     return '1880s'
 
 
+# What fha reads at the top of a notes file (TOOLING_INGESTION §1.2), with what it writes there itself: `noted`
+# is the day the workbench took an upload in.
+_NOTES_KEYS = frozenset({
+    'title', 'source_type', 'source_date', 'source_class', 'citation', 'repository', 'newspaper', 'provenance',
+    'external_links', 'physical_location', 'people', 'external_ids', 'restricted', 'needs_info',
+    'needs_info_reason', 'original_filename', 'asset_elsewhere', 'asset_path', 'asset_path_absolute',
+    'attach_to', 'noted'})
+
+
+def _lines_with_no_field(front: str, meta: dict, *, bundle: bool) -> list[str]:
+    """What he wrote at the top of a notes file that the record has no field for, for its Notes: the notes
+    file is deleted once it is read, so a line left out here is gone.
+
+    That is each name fha does not read with its lines, and each line with a `# comment`, which YAML leaves
+    out (`title: Lot #4` reads as "Lot"). It goes in as he wrote it, but for the `#` of a comment on a
+    line of its own, which would make a heading there."""
+    known = _NOTES_KEYS | ({'files', 'roles'} if bundle else set())
+    if str(meta.get('source_class') or '').strip().lower() not in SOURCE_CLASS_VALUES:
+        known -= {'source_class'}
+    if meta.get('attach_to'):
+        known -= {'provenance', 'physical_location'}        # the source these files join keeps its own
+    top = yaml.compose(front, Loader=yaml.SafeLoader)
+    names = {name.start_mark.line: name.value for name, _value in top.value} if top else {}
+    comments = {line: column for line, column, _words in frontmatter_comments(f'---\n{front}\n---\n')}
+    kept, name = [], None
+    for number, line in enumerate(front.split('\n')):
+        name, at = names.get(number, name), comments.get(number)
+        if at is not None and not line[:at].strip():
+            line = line[:at] + line[at:].lstrip('#').strip()
+        if name not in known or (at is not None and name != 'attach_to'):       # fha's own comment is on that one
+            kept.append(((name, at == 0), line.rstrip()))
+    paragraphs = [textwrap.dedent('\n'.join(line for _key, line in lines)).strip('\n')
+                  for _key, lines in itertools.groupby(kept, key=lambda k: k[0])]
+    return [p for p in paragraphs if p]
+
+
 def _read_sidecar(sidecar: Path, *, bundle: bool = False) -> tuple[dict, str]:
     """Parse a stub sidecar into (hint frontmatter, prose body).
 
@@ -2157,7 +2200,8 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False) -> tuple[dict, str]:
     those notes are the starting point a reviewer reads (never accepted facts).
     A `people:` hint (names the captured page showed, not yet resolved to
     P-ids) has nowhere else to land in a §14 record, so it is folded into that
-    same prose rather than silently dropped when the sidecar is consumed.
+    same prose rather than silently dropped when the sidecar is consumed, and
+    so is every line a record has no field for (`_lines_with_no_field`).
 
     Raises ProcessError on malformed frontmatter rather than silently dropping
     it: the sidecar is consumed (deleted) on a successful run, so any citation/
@@ -2193,7 +2237,9 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False) -> tuple[dict, str]:
             f'<a file of {target}> --more <this file> ROLE`; to file it as a new source, delete '
             'the attach_to line. Nothing was changed.')
     # Strip the frontmatter off the body; keep the prose the human wrote.
-    body = (rec.get('body') or '').strip()
+    body = '\n\n'.join(filter(None, [
+        (rec.get('body') or '').strip(),
+        *_lines_with_no_field(rec['frontmatter'], meta, bundle=bundle)]))
     names = [str(n) for n in (meta.get('people') or []) if str(n).strip()]
     if names:
         hint = 'Captured people mentioned on source page (unreconciled): ' + ', '.join(names)
@@ -2267,6 +2313,26 @@ def _sidecar_external_links(sidecar_meta: dict) -> list[dict]:
         elif isinstance(item, str) and item:
             links.append({'url': item})
     return links
+
+
+def _fields_from_notes(meta: dict, shown: str, source_date: str | None) -> dict:
+    """What a notes file gives the new record, as `_scaffold_text` takes it (TOOLING_INGESTION §1.2), the
+    same for every kind of item. `source_date` is `--date`, which wins; `shown` is the file named when a
+    date in the notes cannot be read."""
+    return {
+        'restricted': _sidecar_flag(meta, 'restricted'),
+        'citation': _sidecar_str(meta, 'citation'),
+        'repository': _sidecar_str(meta, 'repository'),
+        'newspaper': _sidecar_str(meta, 'newspaper'),
+        'source_date': source_date or _sidecar_source_date(meta, shown),
+        'provenance': _sidecar_str(meta, 'provenance'),
+        # The page a capture came from, with the day it was read: the Seen It
+        # add-on knows a filed page by the addresses in its record.
+        'external_links': _sidecar_external_links(meta),
+        'source_class': _sidecar_str(meta, 'source_class'),
+        'physical_location': meta.get('physical_location'),
+        'needs_info': _sidecar_needs_info(meta),
+    }
 
 
 def _hint_is_main(hint: dict) -> bool:
@@ -2852,8 +2918,8 @@ def process_document(
             ),
         )
 
-    holder = str(physical_location or '').strip() or None
-    if (holder is None and ask_physical_location and not dry_run
+    holder = str(physical_location or '').strip() or sidecar_meta.get('physical_location')
+    if (not holder and ask_physical_location and not dry_run
             and _is_scan(file_path, sidecar_meta)):
         holder = _ask_physical_location(file_path)
 
@@ -2932,19 +2998,12 @@ def process_document(
     text = _scaffold_text(
         sid, final_title, source_type, file_entries,
         notes_body=notes_body,
-        restricted=source_type == 'dna' or _sidecar_flag(sidecar_meta, 'restricted'),
-        citation=_sidecar_str(sidecar_meta, 'citation'),
-        repository=_sidecar_str(sidecar_meta, 'repository'),
-        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
-        source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name if sidecar else file_path.name),
-        provenance=_sidecar_str(sidecar_meta, 'provenance'),
-        source_class=_sidecar_str(sidecar_meta, 'source_class'),
-        needs_info=_sidecar_needs_info(sidecar_meta),
         people=people or None,
         people_names=_people_names(archive_root, people),
         links=_links_for(archive_root, fha_config),
         stem=named.stem if _slugify(named.stem) != final_slug else None,
-        physical_location=holder,
+        **{**_fields_from_notes(sidecar_meta, sidecar.name if sidecar else file_path.name, source_date),
+           'physical_location': holder},
     )
 
     # When the destination changed folders (root-top -> documents/{type}/),
@@ -2971,7 +3030,7 @@ def process_document(
         if people:
             print(f'[dry-run] people: {", ".join(people)}')
         if holder:
-            print(f'[dry-run] Would record that {holder} keeps the original')
+            print(f'[dry-run] Would record that {_holder_in(holder)} keeps the original')
         if sidecar is not None:
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
         return EXIT_CLEAN
@@ -3134,10 +3193,6 @@ def process_pointer_only(
             'nor asset_path; add at least one before processing.'
         )
 
-    # DNA sources always carry restricted: true (SPEC §8.5.5, lint E017),
-    # same as process_document - a missing asset doesn't relax that rule.
-    restricted = source_type == 'dna' or _sidecar_flag(sidecar_meta, 'restricted')
-
     sid = _mint_one_source_id(archive_root, source_id=source_id)
     if report is not None:
         report['source_id'] = sid
@@ -3151,18 +3206,11 @@ def process_pointer_only(
     text = _scaffold_text(
         sid, final_title, source_type, [],
         notes_body=notes_body,
-        restricted=restricted,
-        citation=_sidecar_str(sidecar_meta, 'citation'),
-        repository=_sidecar_str(sidecar_meta, 'repository'),
-        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
-        source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name),
-        provenance=_pointer_provenance(sidecar_meta),
-        external_links=external_links,
-        source_class=_sidecar_str(sidecar_meta, 'source_class'),
-        needs_info=_sidecar_needs_info(sidecar_meta),
         people=people or None,
         people_names=_people_names(archive_root, people),
         links=_links_for(archive_root, fha_config),
+        **{**_fields_from_notes(sidecar_meta, sidecar.name, source_date),
+           'provenance': _pointer_provenance(sidecar_meta)},
     )
 
     if dry_run:
@@ -3313,17 +3361,10 @@ def process_photo(
         [{'file': file_alias, 'is_primary': True,
           'original_filename': _hinted_original_name(sidecar_meta) or original_name}],
         notes_body=notes_body,
-        restricted=_sidecar_flag(sidecar_meta, 'restricted'),
-        citation=_sidecar_str(sidecar_meta, 'citation'),
-        repository=_sidecar_str(sidecar_meta, 'repository'),
-        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
-        source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name if sidecar else file_path.name),
-        provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
-        source_class=_sidecar_str(sidecar_meta, 'source_class'),
-        needs_info=_sidecar_needs_info(sidecar_meta),
         people_names=_people_names(archive_root, people),
         links=_links_for(archive_root, fha_config),
+        **_fields_from_notes(sidecar_meta, sidecar.name if sidecar else file_path.name, source_date),
     )
 
     written = None if to_write or new_people else []        # for the word about safety copies
@@ -3572,17 +3613,10 @@ def process_photo_group(
     text = _scaffold_text(
         sid, final_title, resolved_type, file_entries,
         notes_body=notes_body,
-        restricted=_sidecar_flag(sidecar_meta, 'restricted'),
-        citation=_sidecar_str(sidecar_meta, 'citation'),
-        repository=_sidecar_str(sidecar_meta, 'repository'),
-        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
-        source_date=source_date or _sidecar_source_date(sidecar_meta, sidecar.name if sidecar else primary.name),
-        provenance=_sidecar_str(sidecar_meta, 'provenance'),
         people=people or None,
-        source_class=_sidecar_str(sidecar_meta, 'source_class'),
-        needs_info=_sidecar_needs_info(sidecar_meta),
         people_names=_people_names(archive_root, people),
         links=_links_for(archive_root, fha_config),
+        **_fields_from_notes(sidecar_meta, sidecar.name if sidecar else primary.name, source_date),
     )
 
     written = None if any([*to_write.values(), *per_member_new_people.values()]) else []
@@ -4527,22 +4561,10 @@ def process_bundle(
     ) if attach is not None else _scaffold_text(
         sid, final_title, source_type, [item['entry'] for item in plan],
         notes_body=notes_body,
-        restricted=source_type == 'dna' or _sidecar_flag(sidecar_meta, 'restricted'),
-        citation=_sidecar_str(sidecar_meta, 'citation'),
-        repository=_sidecar_str(sidecar_meta, 'repository'),
-        newspaper=_sidecar_str(sidecar_meta, 'newspaper'),
-        source_date=source_date or _sidecar_source_date(sidecar_meta, notes_path.name),
-        provenance=_sidecar_str(sidecar_meta, 'provenance'),
-        # The page a capture came from, with the day it was read. Dropped
-        # here, a filed capture kept its address only if the citation
-        # happened to quote it - and the Seen It add-on, which knows a filed
-        # page by the addresses in its record's frontmatter, could lose it.
-        external_links=_sidecar_external_links(sidecar_meta),
-        source_class=_sidecar_str(sidecar_meta, 'source_class'),
-        needs_info=_sidecar_needs_info(sidecar_meta),
         people=people or None,
         people_names=_people_names(archive_root, people),
         links=_links_for(archive_root, fha_config),
+        **_fields_from_notes(sidecar_meta, notes_path.name, source_date),
     )
     if first_move is not None:
         text, moved_lines = _rewrite_file_line(
@@ -7865,13 +7887,11 @@ def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, ar
 def _replaced(args: argparse.Namespace, item: _BatchItem) -> list[str]:
     """What the item's own notes say that is given another way for all of them."""
     meta = _read_sidecar(item.others[0], bundle=item.kind == 'folder')[0] if item.others else {}
-    holder = meta.get('physical_location')
-    if isinstance(holder, dict):
-        holder = holder.get('holder')
     out = []
     for flag, given, own in (('--date', args.source_date, meta.get('source_date')),
                              ('--type', args.source_type, meta.get('source_type')),
-                             ('--physical-location', args.physical_location, holder)):
+                             ('--physical-location', args.physical_location,
+                              _holder_in(meta.get('physical_location')))):
         same = normalize_date if flag == '--date' else str
         if given and own and same(str(given)) != same(str(own)):
             out.append(f'its notes say {own}, and {flag} makes that {given}')
@@ -8330,6 +8350,11 @@ def _is_scan(file_path: Path, sidecar_meta: dict) -> bool:
         return False
     return not (sidecar_meta.get('external_links') or sidecar_meta.get('url')
                 or sidecar_meta.get('asset_elsewhere'))
+
+
+def _holder_in(physical_location) -> str | None:
+    """The name in a `physical_location:`, which is a name or `{holder, as_of}` (SPEC A.6)."""
+    return physical_location.get('holder') if isinstance(physical_location, dict) else physical_location
 
 
 def _ask_physical_location(file_path: Path) -> str | None:

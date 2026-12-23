@@ -1,5 +1,6 @@
-"""`fha process --more` named by a source's id and out of a capture folder, and
-`--people` on documents and capture folders (TOOLING §6).
+"""`fha process --more` named by a source's id and out of a capture folder,
+`--people` on documents and capture folders, and what becomes of the lines of a
+notes file (TOOLING §6).
 
 No exiftool is run: the keyword seams are the in-memory `FakePhotoStore`.
 """
@@ -195,6 +196,75 @@ class PeopleOnEverything(Base):
         rc, _out, err = self.run_process('photos/1880', '--people', THOMAS)
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertIn('separate photos', err)
+
+
+class NoLineOfHisNotesIsLost(Base):
+    """fha deletes a notes file once the source is written, so what he wrote in it is in the record by then."""
+
+    kinds = {
+        'a photo': ('photos/Trip/farm.jpg',),
+        'a document': ('inbox/farm.txt',),
+        'a set': ('photos/Trip/farm.jpg', 'photos/Trip/farm-back.jpg'),
+        'a folder': ('inbox/farm/page.txt',),
+        'notes alone': (),
+    }
+
+    def filed_with(self, kind, lines):
+        """The record of one item of this kind whose notes say this at the top, and what its Notes say."""
+        self.setUp()
+        files = self.kinds[kind]
+        for name in files:
+            self.file(name, name.encode())
+        name = files[0] if files else 'inbox/farm.notes.md'
+        if kind == 'a folder':
+            name = 'inbox/farm'
+        elif not files:
+            lines += 'asset_elsewhere: true\n'
+        notes = 'inbox/farm/notes.md' if kind == 'a folder' else f'{name.partition(".")[0]}.notes.md'
+        self.file(notes, f'---\n{lines}---\nWords below the line.\n'.encode())
+        rc, _out, err = self.run_process(name, *(('--variants', 'one') if kind == 'a set' else ()))
+        self.assertEqual((rc, (self.archive / notes).exists()), (EXIT_CLEAN, False), err)
+        record = self.record()
+        self.assertEqual(record['parse_errors'], [])
+        return record['meta'], record['body'].split('## Notes\n', 1)[1]
+
+    def test_what_a_record_has_no_field_for_is_in_its_notes_as_he_wrote_it(self):
+        for kind in self.kinds:
+            with self.subTest(kind):
+                meta, notes = self.filed_with(kind, (
+                    '# Ada told me this in 1994\n'
+                    '## and Jan agrees\n'
+                    'title: The farm   # he wrote #4 on the back\n'
+                    'photographer: Uncle Jan\n'
+                    'source_class: a print of a print\n'
+                    'measurements:\n'
+                    '  width: 20 cm\n'
+                    '  # of the frame\n'
+                    '  height: 30 cm\n'
+                    'physical_location: {holder: Sam Rivera, as_of: 2025-05}\n'
+                    'external_links: [{url: https://example.org/farm, accessed: 2026-05-02}]\n'
+                    'story: |\n'
+                    '  He bought it in 1888.\n'
+                    '\n'
+                    '  # 4 was his number.\n'))
+                self.assertEqual(notes, (
+                    'Words below the line.\n\n'
+                    'Ada told me this in 1994\n'
+                    'and Jan agrees\n\n'
+                    'title: The farm   # he wrote #4 on the back\n\n'
+                    'photographer: Uncle Jan\n\n'
+                    'source_class: a print of a print\n\n'
+                    'measurements:\n'
+                    '  width: 20 cm\n'
+                    '  of the frame\n'
+                    '  height: 30 cm\n\n'
+                    'story: |\n'
+                    '  He bought it in 1888.\n'
+                    '\n'
+                    '  # 4 was his number.\n'))
+                self.assertEqual((meta['title'], meta['source_class'], meta['physical_location'], meta['external_links']),
+                                 ('The farm', 'original', {'holder': 'Sam Rivera', 'as_of': '2025-05'},
+                                  [{'url': 'https://example.org/farm', 'accessed': '2026-05-02'}]))
 
 
 if __name__ == '__main__':

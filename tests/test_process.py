@@ -3632,7 +3632,8 @@ class ProcessTestCase(unittest.TestCase):
         # deed is one source, not two.
         record, sid = self._filed_film_source()
         before = record.read_text(encoding='utf-8')
-        bundle = self._film_bundle(12, f'attach_to: {sid}   # add these files to that source\n')
+        bundle = self._film_bundle(12, f'attach_to: {sid}   # add these files to that source\n'
+                                       'photographer: Uncle Jan\nphysical_location: Aunt Rose\n')
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(self._run([str(bundle)]), EXIT_CLEAN)
@@ -3661,6 +3662,8 @@ class ProcessTestCase(unittest.TestCase):
         self.assertIn('Image 11 of the deed', notes)
         self.assertIn('Image 12 of the deed', notes)
         self.assertIn('Deeds, 1785-1851, image 12', notes)
+        self.assertTrue(notes.endswith('\n\nphotographer: Uncle Jan\n\nphysical_location: Aunt Rose\n'), notes)
+        self.assertNotIn('add these files to that source', notes)
 
     def test_a_title_typed_for_a_folder_that_joins_a_source_does_not_rename_the_capture(self) -> None:
         record, sid = self._filed_film_source()
@@ -5108,6 +5111,19 @@ class PhysicalLocationTests(unittest.TestCase):
         meta = self._process('grandpas-letter.jpg', '--physical-location', 'Sam Rivera')
         self.assertEqual(self.asked, [])
         self.assertEqual(meta['physical_location']['holder'], 'Sam Rivera')
+
+    def test_his_notes_answer_it_too_and_the_flag_wins(self) -> None:
+        month = process._today()[:7]
+        for said, flag, kept in (
+                ('Aunt Rose', (), {'holder': 'Aunt Rose', 'as_of': month}),
+                ('{holder: Aunt Rose, as_of: 2019, note: in the tin}', (),
+                 {'holder': 'Aunt Rose', 'as_of': 2019, 'note': 'in the tin'}),
+                ('Aunt Rose', ('--physical-location', 'Sam Rivera'), {'holder': 'Sam Rivera', 'as_of': month})):
+            with self.subTest(said, flag=flag):
+                meta = self._process('grandpas-letter.jpg', *flag, sidecar=f'---\nphysical_location: {said}\n---\nHis.\n')
+                self.assertEqual((self.asked, meta['physical_location']), ([], kept))
+                self.tearDown()
+                self.setUp()
 
     def test_no_one_to_ask_writes_nothing(self) -> None:
         process._stdin_is_interactive = lambda: False

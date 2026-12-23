@@ -2464,8 +2464,8 @@ def _check_frontmatter_text_cut_by_hash(path: Path, block: str, fields: dict,
                     'and the site show' if hit['kept'] else
                     'Nothing is read, so every page, the index and the site show it empty')
         findings.append(Finding('W', 'W157', path,
-            f'{what} stops at the "#". {read}; "{hit["dropped"]}" is read as a '
-            f'hidden comment and dropped. If it is all part of the {key}, {fix}. If the '
+            f'{what} stops at the "#". {read}; "{hit["dropped"]}" is read as a hidden comment'
+            f'{"" if record == "notes" else " and dropped"}. If it is all part of the {key}, {fix}. If the '
             'part after # is a note to yourself, it can simply be deleted, or kept by '
             'leaving two spaces before the # and one after it.'))
 
