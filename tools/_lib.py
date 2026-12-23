@@ -493,20 +493,25 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    claim_backs_relationship_entry / claim_relationship_entry_types: the two
 #                                 directions lint W115 checks, on the same rule
 #    claim_spouse_pids / claim_parentage_pids: the couple / the child and parents
+#    claim_subtype_fits: does a claim's subtype: mean anything on this type of claim
 #    relationship_entry_applies: does an entry already apply one owed entry
 #                                 (cites the claim, or its source)
 #    format_relationship_entry / append_relationship_entry / add_relationship_entry
-#                                 write one entry, folded into one for the same tie
+#                                 write one entry, folded into one for the same tie, at
+#                                 the list's own indent (dashes may stand at the margin)
 #    relationship_entry_support: how far one claim bears out an entry as written
 #    accepted_claims_naming: the accepted claims naming two people, as the files read now
 #    RecordedKin / recorded_kin_between: are two people already parent and child, or
 #                                 brother and sister (asked before a marriage makes
 #                                 them a couple)
-#    remove_claims_from_relationships: take claims out of every entry's `claims:`
+#    remove_claims_from_relationships: take claims out of every entry's `claims:`;
+#                                 an entry it cannot edit comes back 'stuck'
 #    plan_relationship_entries / plan_relationship_removals /
 #      plan_relationship_corrections: the per-record edits for a claim accepted, taken
 #                                 out of accepted, or corrected while it stays accepted,
-#                                 worked out in memory before anything is written
+#                                 worked out in memory before anything is written. Only a
+#                                 correction removes an entry, and only one that says
+#                                 line for line what a tool writes (_tie_entry_lines)
 #    relationship_plan_lines: the plain lines that say which records changed
 #
 #  Ahnentafel derivation + stub promotion (the shared promote engine)
@@ -18005,16 +18010,17 @@ def relationship_claims_value(claim_ids: list[str]) -> str:
 
 
 _REL_KEY_LINE_RE = re.compile(r'^relationships\s*:\s*(#.*)?$')
-_REL_CLAIM_LINE_RE = re.compile(r'^(\s*)(-\s+)?(claims)\s*:\s*(.*)$')
+_REL_CLAIM_LINE_RE = re.compile(r'^(\s*)(-\s+)?(["\']?)claims\3\s*:\s*(.*)$')
 
 
 def _relationship_block_items(
     lines: list[str],
 ) -> tuple[int, int, list[tuple[int, int]]] | None:
     """Locate the frontmatter `relationships:` block list: (key line, block
-    end, [(item start, item end), ...]). None when the record has no
-    frontmatter, no such key, or writes it in a form not edited here (a flow
-    list on the key line, or the key repeated)."""
+    end, [(item start, item end), ...]). Its dashes may be indented under the
+    key or stand at the margin: YAML reads both alike. None when the record
+    has no frontmatter, no such key, or writes it in a form not edited here
+    (a flow list on the key line, or the key repeated)."""
     fm = frontmatter_fence_span(lines)
     if fm is None:
         return None
@@ -18024,20 +18030,7 @@ def _relationship_block_items(
     if len(keys) != 1 or not _REL_KEY_LINE_RE.match(lines[keys[0]].rstrip('\r')):
         return None
     key = keys[0]
-    block_end = key + 1
-    while block_end < end:
-        ln = lines[block_end]
-        if ln.startswith((' ', '\t')) and ln.strip():
-            block_end += 1
-            continue
-        if ln.strip() == '':
-            look = block_end + 1
-            while look < end and lines[look].strip() == '':
-                look += 1
-            if look < end and lines[look].startswith((' ', '\t')):
-                block_end = look
-                continue
-        break
+    block_end = frontmatter_value_end(lines, key, end)
     item_indent = None
     starts: list[int] = []
     for i in range(key + 1, block_end):
@@ -18055,6 +18048,39 @@ def _relationship_block_items(
             e -= 1
         items.append((s, e))
     return key, block_end, items
+
+
+def _item_body_end(item: list[str]) -> int:
+    """How many of the lines up to the next entry are this entry's own. Blank
+    lines after it are not, and a comment at the list's own indent is about
+    the entry below it: nothing is ever added past one or taken out with one."""
+    dash = len(item[0]) - len(item[0].lstrip())
+    end = len(item)
+    while end > 1:
+        ln = item[end - 1]
+        bare = ln.strip()
+        if bare and not (bare.startswith('#') and len(ln) - len(ln.lstrip()) <= dash):
+            break
+        end -= 1
+    return end
+
+
+def _item_key_indent(item: list[str]) -> str:
+    """The indent one entry's own keys stand at, read from the entry: the key
+    on its dash line, else the first line under a dash on its own."""
+    dash = re.match(r'^([ \t]*)-([ \t]+)(?=[^\s#])', item[0].rstrip('\r'))
+    if dash:
+        return f'{dash.group(1)} {dash.group(2)}'
+    for ln in item[1:]:
+        if ln.strip() and not ln.strip().startswith('#'):
+            return ln[:len(ln) - len(ln.lstrip())]
+    return ' ' * (len(item[0]) - len(item[0].lstrip()) + 2)
+
+
+def _at_list_indent(item_lines: list[str], indent: str) -> list[str]:
+    """An entry's lines moved to where a list's dashes stand."""
+    own = len(item_lines[0]) - len(item_lines[0].lstrip())
+    return [indent + ln[own:] for ln in item_lines]
 
 
 def relationship_tie_key(entry: Any, resolve=None) -> tuple[str, str, str] | None:
@@ -18161,14 +18187,7 @@ def drop_relationship_entries(
         if n not in drop:
             out.extend(lines[s:tail_end])
             continue
-        dash = len(lines[s]) - len(lines[s].lstrip())
-        cut = e
-        while cut > s + 1:
-            ln = lines[cut - 1]
-            bare = ln.strip()
-            if bare and not (bare.startswith('#') and len(ln) - len(ln.lstrip()) <= dash):
-                break
-            cut -= 1
+        cut = s + _item_body_end(lines[s:e])
         removed.append([ln.rstrip('\r') for ln in lines[s:cut]])
         # Blank lines alone go with the entry; a kept comment keeps its own.
         if cut < e:
@@ -18259,8 +18278,6 @@ def _entry_within(entry: Any, kept: Any) -> bool:
 # The keys a bare entry is made of. An entry holding anything else (a note, a
 # date, a `claims: []` left with a comment) carries the owner's text.
 _BARE_ENTRY_KEYS = frozenset({'to', 'type', 'subtype'})
-# All a tool writes on an entry it adds (`format_relationship_entry`).
-_TOOL_ENTRY_KEYS = _BARE_ENTRY_KEYS | {'claims'}
 _ITEM_KEY_LINE_RE = re.compile(r'^\s*(?:-\s+)?[^\s:#][^:#]*:(?:\s+(.*))?$')
 
 
@@ -18353,92 +18370,93 @@ def _item_with_hypothesis(item: list[str], link: str | None, cr: str) -> list[st
     line; an entry's own link is never replaced."""
     if not link or any(_REL_HYPOTHESIS_KEY_RE.match(ln) for ln in item):
         return list(item)
-    # Spaces only after the dash: in a CRLF file a dash alone on its line
-    # would otherwise capture the carriage return into the new line's indent.
-    dash = re.match(r'^([ \t]*)-([ \t]+)', item[0].rstrip('\r'))
-    key_indent = (dash.group(1) + ' ' + dash.group(2)) if dash else '    '
+    at = _item_body_end(item)
     # The shared quoting rule: a link written as free text ("see note: 1931")
     # must read back as the same text, not break the header.
-    return list(item) + [f'{key_indent}hypothesis: {yaml_inline(link)}{cr}']
+    return [*item[:at], f'{_item_key_indent(item)}hypothesis: {yaml_inline(link)}{cr}', *item[at:]]
 
 
-def _claims_key_comments(item: list[str]) -> tuple[list[str], str]:
-    """The comments the owner typed on an entry's `claims:` key: the ones on
-    lines of their own inside a block-style list (and any after a list item),
-    and the one at the end of the key line. A writer that rewrites or empties
-    `claims:` keeps them, since they are the owner's text."""
+class _ClaimsKey(NamedTuple):
+    """Where one entry's own `claims:` key stands (`_claims_key`)."""
+    start: int              # the key's line
+    end: int                # the line after its value
+    opens: bool             # it stands on the dash line (`- claims: …`)
+    own: list[str]          # comments he typed inside the value
+    inline: str             # the comment at the end of the key's line
+
+
+def _claims_key(item: list[str]) -> _ClaimsKey | None:
+    """One entry's `claims:` key, with every line its value runs on to, in
+    each way YAML lets a list be written: on the key's line, in brackets over
+    several lines, or as dashes, indented under the key or level with it. The
+    comments he typed on it come back too, since a writer that changes or
+    empties the list keeps them. None when the entry has no such line (no
+    claims, or an entry written `{to: …, claims: …}`)."""
+    column = len(_item_key_indent(item))
+    for start, ln in enumerate(item):
+        m = _REL_CLAIM_LINE_RE.match(ln.rstrip('\r'))
+        if (m and bool(m.group(2)) == (start == 0)
+                and len(m.group(1)) + len(m.group(2) or '') == column):
+            break
+    else:
+        return None
+
+    value, inline = split_yaml_comment(m.group(4))
     own: list[str] = []
-    inline = ''
-    key_col: int | None = None
-    for ln in item:
-        bare = ln.rstrip('\r')
-        if key_col is not None:
-            if bare.strip() and len(bare) - len(bare.lstrip()) > key_col:
-                inner = bare.strip()
-                if inner.startswith('#'):
-                    own.append(inner)
-                else:
-                    value = inner[1:].strip() if inner.startswith('-') else inner
-                    after = split_yaml_comment(value)[1]
-                    if after:
-                        own.append(after)
-                continue
-            key_col = None
-        m = _REL_CLAIM_LINE_RE.match(bare)
-        if not m:
+    end = start + 1
+    if value.startswith('['):
+        flow = [value]
+        while end < len(item):
+            try:
+                safe_load_yaml('\n'.join(flow))
+                break                       # the brackets are closed
+            except Exception:
+                more, comment = split_yaml_comment(item[end].strip())
+                flow.append(more)
+                own += [comment] if comment else []
+                end += 1
+        return _ClaimsKey(start, end, start == 0, own, inline)
+    waiting: list[str] = []     # comments inside the value only if more of it follows
+    for n in range(start + 1, len(item)):
+        bare = item[n].strip()
+        if not bare:
             continue
-        rest = m.group(4).strip()
-        if rest.startswith('#'):
-            inline = rest
-        elif rest:
-            inline = split_yaml_comment(rest)[1]
-        if not rest or rest.startswith('#'):
-            key_col = len(m.group(1)) + len(m.group(2) or '')
-    return own, inline
+        depth = len(item[n]) - len(item[n].lstrip())
+        if bare.startswith('#'):
+            waiting.append(bare)
+            if depth <= column:
+                continue
+        elif depth > column or (not value and depth == column and re.match(r'-(\s|$)', bare)):
+            comment = split_yaml_comment(bare.removeprefix('-').strip())[1]
+            waiting += [comment] if comment else []
+        else:
+            break
+        own += waiting
+        waiting = []
+        end = n + 1
+    return _ClaimsKey(start, end, start == 0, own, inline)
 
 
 def _item_with_claims(item: list[str], claim_ids: list[str], cr: str) -> list[str]:
     """One entry's lines with its `claims:` key replaced by a `claims:`
     line listing `claim_ids` - written where it stood, else at the end of
-    the entry."""
+    the entry. The comments he typed on it stay."""
     if not claim_ids:
         return list(item)
-    dash = re.match(r'^(\s*)-\s+', item[0])
-    key_indent = (dash.group(1) + '  ') if dash else '    '
-    value = relationship_claims_value(claim_ids)
-    own, inline = _claims_key_comments(item)
-    tail = f'  {inline}' if inline else ''
-    out: list[str] = []
-    placed = False
-    skip_deeper: int | None = None
-    for ln in item:
-        bare = ln.rstrip('\r')
-        if skip_deeper is not None:
-            if bare.strip() and len(bare) - len(bare.lstrip()) > skip_deeper:
-                continue   # an item of a block-style `claims:` list
-            skip_deeper = None
-        m = _REL_CLAIM_LINE_RE.match(bare)
-        if not m:
-            out.append(ln)
-            continue
-        rest = m.group(4).strip()
-        if m.group(3) == 'claims' and (not rest or rest.startswith('#')):
-            skip_deeper = len(m.group(1)) + len(m.group(2) or '')
-        if m.group(2):
-            # `- claims: ...` opened the entry: the dash stays on that line,
-            # so comments from inside a block list join the line's own.
-            joined = ' '.join(([inline] if inline else []) + own)
-            out.append(f'{m.group(1)}{m.group(2)}claims: {value}'
-                       f'{"  " + joined if joined else ""}{cr}')
-            placed = True
-        elif not placed:
-            # The owner's comments stay: own-line ones above the key.
-            out.extend(f'{m.group(1)}{c}{cr}' for c in own)
-            out.append(f'{m.group(1)}claims: {value}{tail}{cr}')
-            placed = True
-    if not placed:
-        out.append(f'{key_indent}claims: {value}{cr}')
-    return out
+    indent = _item_key_indent(item)
+    line = f'claims: {relationship_claims_value(claim_ids)}'
+    key = _claims_key(item)
+    if key is None:
+        at = _item_body_end(item)
+        return [*item[:at], f'{indent}{line}{cr}', *item[at:]]
+    if key.opens:
+        # The dash stays on that line, so the comments join it there.
+        said = ' '.join([*([key.inline] if key.inline else []), *key.own])
+        written = [f'{item[0][:len(indent)]}{line}{"  " + said if said else ""}{cr}']
+    else:
+        written = [f'{indent}{c}{cr}' for c in key.own]
+        written.append(f'{indent}{line}{"  " + key.inline if key.inline else ""}{cr}')
+    return [*item[:key.start], *written, *item[key.end:]]
 
 
 def collapse_relationship_entries(text: str, resolve=None) -> tuple[str, int]:
@@ -18685,6 +18703,23 @@ def claim_relationship_nature(claim: dict, entry_type: str | None = None) -> str
     if records_parentage and entry_type in (None, 'parent', 'child'):
         return 'biological'
     return ''
+
+
+def claim_subtype_fits(claim_type: str, subtype: object) -> bool:
+    """Does this `subtype:` still mean something once the claim is `claim_type`?
+
+    On a relationship it is the nature of the tie, and on a birth the nature of
+    the parents' tie, so correcting the type never turns an adoptive parent into
+    a birth parent. On an event or a note it is any word that is not one of
+    those. SPEC §8.2 gives it no meaning on another type, and a word left behind
+    is read as one: `civil`, from the marriage it was first typed as, would be
+    how the parents on a birth are related to the child."""
+    nature = relationship_nature_word(subtype)
+    if claim_type == 'relationship':
+        return nature in RELATIONSHIP_NATURES
+    if claim_type == 'birth':
+        return nature in GENETIC_PARENT_SUBTYPES | SOCIAL_PARENT_SUBTYPES
+    return claim_type in ('event', 'note') and nature not in RELATIONSHIP_NATURES
 
 
 def claim_all_roles_by_person(
@@ -19043,11 +19078,12 @@ def format_relationship_entry(
 def append_relationship_entry(text: str, item_lines: list[str]) -> str | None:
     """Insert a `relationships:` list item into a person record's frontmatter.
 
-    Additive text surgery: appends to an existing block (a `relationships:`
-    key followed by indented items) or creates one just before the closing
-    `---`. Returns None when the frontmatter is missing or `relationships:`
-    is written in a form not edited here (an inline `relationships: [...]`),
-    so the caller can report it rather than corrupt the file."""
+    Additive text surgery: appends to an existing block, its dash where that
+    list has its own (indented or at the margin), or creates one just before
+    the closing `---`. Returns None when the frontmatter is missing or
+    `relationships:` is written in a form not edited here (an inline
+    `relationships: [...]`), so the caller can report it rather than corrupt
+    the file."""
     lines = text.splitlines()
     if not lines or lines[0].lstrip('\ufeff').strip() != '---':
         return None
@@ -19073,10 +19109,10 @@ def append_relationship_entry(text: str, item_lines: list[str]) -> str | None:
     if rel_idx is None:
         lines[close:close] = ['relationships:'] + list(item_lines)
     else:
-        end = rel_idx + 1
-        while end < close and (lines[end].startswith(' ') or lines[end].startswith('\t')):
-            end += 1
-        lines[end:end] = list(item_lines)
+        end = frontmatter_value_end(lines, rel_idx, close)
+        first = next((m for m in (re.match(r'^(\s*)-(\s|$)', ln) for ln in lines[rel_idx + 1:end])
+                      if m), None)
+        lines[end:end] = _at_list_indent(item_lines, first.group(1)) if first else item_lines
 
     result = '\n'.join(lines)
     if text.endswith('\n'):
@@ -19122,36 +19158,33 @@ def add_relationship_entry(
     return new_text, None
 
 
-def _item_without_claims(item: list[str]) -> list[str] | None:
-    """One entry's lines with its `claims:` key (and any block-list items
-    under it) removed. A comment the owner typed on the key or inside its
-    list is never removed: then the key stays as `claims: []` with the key
-    line's comment, and own-line comments above it (`[]` reads as no claims
-    to every reader). None when `claims:` opens the entry (`- claims: …`),
-    where taking the line would take the list dash with it."""
-    own, inline = _claims_key_comments(item)
-    out: list[str] = []
-    skip_deeper: int | None = None
-    for ln in item:
-        bare = ln.rstrip('\r')
-        if skip_deeper is not None:
-            if bare.strip() and len(bare) - len(bare.lstrip()) > skip_deeper:
-                continue
-            skip_deeper = None
-        m = _REL_CLAIM_LINE_RE.match(bare)
-        if not m:
-            out.append(ln)
-            continue
-        if m.group(2):
-            return None
-        rest = m.group(4).strip()
-        if not rest or rest.startswith('#'):
-            skip_deeper = len(m.group(1))
-        if own or inline:
-            cr = '\r' if ln.endswith('\r') else ''
-            out.extend(f'{m.group(1)}{c}{cr}' for c in own)
-            out.append(f'{m.group(1)}claims: []{"  " + inline if inline else ""}{cr}')
-    return out
+def _item_without_claims(item: list[str]) -> list[str]:
+    """One entry's lines with its `claims:` key and the whole list under it
+    removed. A comment the owner typed on the key or inside its list is never
+    removed: then the key stays as `claims: []` with the key line's comment,
+    and own-line comments above it (`[]` reads as no claims to every reader).
+    When `claims:` opens the entry (`- claims: …`) the dash moves on to the
+    entry's next key."""
+    key = _claims_key(item)
+    if key is None:
+        return list(item)
+    cr = '\r' if item[key.start].endswith('\r') else ''
+    indent = _item_key_indent(item)
+    lead = item[0][:len(indent)] if key.opens else indent
+    rest = item[key.end:]
+    if key.own or key.inline:
+        said = [key.inline] if key.inline else []
+        above = [f'{indent}{c}{cr}' for c in key.own]
+        if key.opens:
+            said, above = [*said, *key.own], []
+        tail = '  ' + ' '.join(said) if said else ''
+        return [*item[:key.start], *above, f'{lead}claims: []{tail}{cr}', *rest]
+    if not key.opens:
+        return [*item[:key.start], *rest]
+    for n, ln in enumerate(rest):
+        if ln.startswith(indent) and ln[len(indent):].strip() and ln[len(indent)] not in ' \t#':
+            return [*rest[:n], lead + ln[len(indent):], *rest[n + 1:]]
+    return [f'{lead}claims: []{cr}', *rest]
 
 
 def remove_claims_from_relationships(
@@ -19166,11 +19199,13 @@ def remove_claims_from_relationships(
     else in the block is kept as written.
 
     Returns `(new_text, changes)`, where each change is `(entry, what)` and
-    `what` is 'unlinked' (the claim left the list) or 'bare' (the entry is
-    left citing no evidence: no claims, no `source:`, not a guess). `changes` is empty when no entry cited the claims. None when the
-    record has no block in a form edited here (no frontmatter, an inline
-    `relationships: [...]`, the key written twice), so the caller can say so
-    instead of guessing."""
+    `what` is 'unlinked' (the claim left the list), 'bare' (the entry is left
+    citing no evidence: no claims, no `source:`, not a guess) or 'stuck' (the
+    entry is written in a way not edited here, `- {to: …, claims: …}`, so it
+    still cites the claim). `changes` is empty when no entry cited the
+    claims. None when the record has no block in a form edited here (no
+    frontmatter, an inline `relationships: [...]`, the key written twice), so
+    the caller can say so instead of guessing."""
     drop = {normalize_id(str(c)) for c in claim_ids}
     lines = text.split('\n')
     located = _relationship_block_items(lines)
@@ -19191,28 +19226,28 @@ def remove_claims_from_relationships(
             new_lines.extend(lines[s:tail_end])
             continue
         kept = [c for c in cited if c not in drop]
-        if kept:
-            new_lines.extend(_item_with_claims(lines[s:e], kept, cr))
-            new_lines.extend(lines[e:tail_end])
-            changes.append((entry, 'unlinked'))
-        else:
-            # Never deleted: nothing in a plain `to:`/`type:` entry says
-            # whether the owner typed it. Only the `claims:` key goes, and an
-            # entry left citing no evidence is named for the owner.
-            trimmed = _item_without_claims(lines[s:e])
-            if trimmed is None:
-                return None
-            new_lines.extend(trimmed)
-            new_lines.extend(lines[e:tail_end])
-            bare = not entry.get('source') and not relationship_entry_is_guess(entry)
-            changes.append((entry, 'bare' if bare else 'unlinked'))
+        # An entry is never deleted here: nothing in a plain `to:`/`type:`
+        # entry says whether the owner typed it. Only the claim goes, and an
+        # entry left citing no evidence is named for the owner.
+        item = (_item_with_claims(lines[s:e], kept, cr) if kept
+                else _item_without_claims(lines[s:e]))
+        now = _relationship_item_entry(item) or {}
+        if relationship_entry_claim_ids(now) != kept or any(
+                now.get(k) != entry.get(k) for k in {*now, *entry} - {'claims'}):
+            new_lines.extend(lines[s:tail_end])
+            changes.append((entry, 'stuck'))
+            continue
+        new_lines.extend(item)
+        new_lines.extend(lines[e:tail_end])
+        bare = not kept and not entry.get('source') and not relationship_entry_is_guess(entry)
+        changes.append((entry, 'bare' if bare else 'unlinked'))
     new_lines.extend(lines[block_end:])
     return '\n'.join(new_lines), changes
 
 
 def _relationship_item_entry(item: list[str]) -> dict | None:
     """One `relationships:` item's lines, read as the entry mapping, or None."""
-    indent = re.match(r'^(\s*)', item[0]).group(1) if item else ''
+    indent = next((m.group(1) for m in (re.match(r'^(\s*)-(\s|$)', ln) for ln in item) if m), '')
     chunk = '\n'.join(
         ln.rstrip('\r')[len(indent):] if ln.startswith(indent) else ln.rstrip('\r')
         for ln in item)
@@ -19362,13 +19397,10 @@ def _entry_can_take(
 def _item_with_subtype(item: list[str], subtype: str, cr: str) -> list[str]:
     """One entry's lines with a `subtype:` line added after its `type:` line
     (or at the end). Only called for an entry that has none."""
-    dash = re.match(r'^([ \t]*)-([ \t]+)', item[0].rstrip('\r'))
-    key_indent = (dash.group(1) + ' ' + dash.group(2)) if dash else '    '
-    line = f'{key_indent}subtype: {yaml_inline(subtype)}{cr}'
-    for n, ln in enumerate(item):
-        if re.match(r'^\s*(-\s+)?type\s*:', ln):
-            return item[:n + 1] + [line] + item[n + 1:]
-    return list(item) + [line]
+    line = f'{_item_key_indent(item)}subtype: {yaml_inline(subtype)}{cr}'
+    at = next((n + 1 for n, ln in enumerate(item) if re.match(r'^\s*(-\s+)?type\s*:', ln)),
+              _item_body_end(item))
+    return [*item[:at], line, *item[at:]]
 
 
 def _extend_relationship_entry(
@@ -19395,6 +19427,16 @@ def _extend_relationship_entry(
             item = _item_with_subtype(item, nature, cr)
         return '\n'.join(lines[:s] + item + lines[e:])
     return None
+
+
+def _tie_entry_lines(people: dict[str, tuple[Path, dict]], other: str, entry_type: str,
+                     nature: str, claim_id: str) -> list[str]:
+    """The entry a tool writes for one tie a claim makes. Biological is the
+    default nature of a parent or child entry (SPEC §9), so it is not
+    written out."""
+    default = nature == 'biological' and entry_type in ('parent', 'child')
+    return format_relationship_entry(other, _person_label(people, other), entry_type,
+                                     '' if default else nature, [claim_id])
 
 
 def plan_relationship_entries(
@@ -19472,10 +19514,6 @@ def plan_relationship_entries(
                    for e in (current if isinstance(current, list) else [])):
                 continue
             other_name = _person_label(people, other)
-            # Biological is the default nature of a parent or child entry
-            # (SPEC §9), so it is not written out.
-            written_nature = '' if (nature == 'biological'
-                                    and entry_type in ('parent', 'child')) else nature
             new_text, why = None, None
             # The claim's own nature decides which entry it joins (an unwritten
             # biological still never joins an adoptive entry).
@@ -19487,8 +19525,7 @@ def plan_relationship_entries(
                     changed_keys={'relationships'})
                 new_text = extended if why is None else None
             else:
-                item = format_relationship_entry(other, other_name, entry_type,
-                                                 written_nature, [cid])
+                item = _tie_entry_lines(people, other, entry_type, nature, cid)
                 new_text, why = add_relationship_entry(edit['after'], item, resolve=resolve)
             if new_text is None:
                 problems.append(
@@ -19511,31 +19548,35 @@ def plan_relationship_removals(
     people: dict[str, tuple[Path, dict]],
     alias_map: dict[str, str] | None = None,
     *, only: Callable[[str, dict], bool] | None = None,
-    whole: Callable[[str, dict], bool] | None = None,
+    written: Callable[[str, dict], list[list[str]]] | None = None,
     read_text=None,
 ) -> dict:
     """The `relationships:` edits that take claims out of every person
     record citing them (`remove_claims_from_relationships`), worked out in
     memory before anything is written. `only(owner, entry)` limits which of
-    those entries stop citing them. No entry is removed unless
-    `whole(owner, entry)` says the tool wrote it: then one that cites nothing
-    else, with no key a tool does not write and no comment, goes with it.
+    those entries stop citing them. An entry goes with its claim only when
+    `written(owner, entry)`, the text a tool writes for that tie, is what it
+    says line for line (`_drop_tool_entries`).
 
     Same shape as `plan_relationship_entries`; each line is `(other name,
     phrase, what, cid, other p-id)` with `what` 'unlinked' (the claim left
     the entry), 'bare' (that left it citing no evidence) or 'dropped' (the
-    entry went). The p-id is None when the entry names nobody on record."""
+    entry went). The p-id is None when the entry names nobody on record. An
+    entry written in a form not edited here is in `problems`, by name, with
+    the hand fix."""
     read_text = read_text or read_text_exact
     drop = [normalize_id(str(c)) for c in claim_ids]
     edits: dict[Path, dict] = {}
     problems: list[str] = []
     for pid, (path, meta) in people.items():
+        def chosen(entry: Any, pid: str = pid) -> bool:
+            return (isinstance(entry, dict)
+                    and bool(set(relationship_entry_claim_ids(entry)) & set(drop))
+                    and (only is None or only(pid, entry)))
+
         block = meta.get('relationships')
-        if not isinstance(block, list):
-            continue
-        chosen = (lambda e: only(pid, e)) if only is not None else (lambda e: True)
-        if not any(isinstance(e, dict) and set(relationship_entry_claim_ids(e)) & set(drop)
-                   and chosen(e) for e in block):
+        citing = [e for e in block if chosen(e)] if isinstance(block, list) else []
+        if not citing:
             continue
         try:
             before = read_text(path)
@@ -19546,32 +19587,37 @@ def plan_relationship_removals(
                 "Re-save it as UTF-8, then remove the claim there by hand.")
             continue
         kept, dropped = before, []
-        if whole is not None:
+        if written is not None:
             kept, dropped = _drop_tool_entries(
-                before, drop, lambda e: chosen(e) and whole(pid, e))
+                before, lambda e: written(pid, e) if chosen(e) else [])
         # A list with nothing left in it (`relationships: []`) has no more to take.
         removed = ((kept, []) if dropped and _strict_meta(kept).get('relationships') == []
                    else remove_claims_from_relationships(kept, drop, only=chosen))
-        why = None
-        if removed is None:
-            why = "its relationships: list is not written in a form the tools edit"
-        else:
-            after, changes = removed
-            changes = [(e, 'dropped') for e in dropped] + changes
-            if after != before:
-                why = frontmatter_edit_problem(
-                    after, before_meta=_strict_meta(before), changed_keys={'relationships'})
-        if why is not None:
+        after, changes = removed or (before, [])
+        harm = None if after == before else frontmatter_edit_problem(
+            after, before_meta=_strict_meta(before), changed_keys={'relationships'})
+        if harm is not None:
+            after = before
+        elif removed is not None:
+            citing = [e for e, what in changes if what == 'stuck']
+        if citing:
             shown = ', '.join(fmt_id_display(c) for c in drop)
+            ties = [f'{name} ({phrase})' for _other, name, phrase in (
+                _entry_in_words(e, people, alias_map) for e in citing)]
+            one = len(ties) == 1
             problems.append(
-                f"{_person_label(people, pid)}'s record ({path.name}) still cites {shown} "
-                f"under relationships:, and it was left alone ({why}). Take the claim out "
-                "of that entry's claims: list by hand, then run `fha lint`.")
-            continue
-        if not changes or after == before:
+                f"{_person_label(people, pid)}'s record ({path.name}) still cites {shown} for "
+                f"{' and '.join(ties)}. {'That entry is' if one else 'Those entries are'} "
+                + (f'left alone, because changing {"it" if one else "them"} would go wrong ({harm})'
+                   if harm else 'written in a way the tools do not edit')
+                + f". Take {shown} out of {'its' if one else 'their'} claims: by hand, or the "
+                  "whole entry if it is wrong, then run `fha lint`.")
+        if after == before:
             continue
         lines = []
-        for entry, what in changes:
+        for entry, what in [*((e, 'dropped') for e in dropped), *changes]:
+            if what == 'stuck':
+                continue
             other, other_name, phrase = _entry_in_words(entry, people, alias_map)
             cited = [c for c in relationship_entry_claim_ids(entry) if c in drop]
             lines.append((other_name, phrase, what, cited[0] if cited else drop[0], other))
@@ -19594,11 +19640,14 @@ def _entry_in_words(
 
 
 def _drop_tool_entries(
-    text: str, claim_ids: list[str], ours: Callable[[dict], bool],
+    text: str, written: Callable[[dict], list[list[str]]],
 ) -> tuple[str, list[dict]]:
-    """Take out of a `relationships:` list each entry `ours` picks that cites
-    these claims and nothing else, and holds no word of the owner's: only the
-    keys a tool writes, and no comment. Returns `(new text, entries gone)`."""
+    """Take out of a `relationships:` list each entry that says, line for
+    line, what `written` gives for it: the keys a tool writes in the order it
+    writes them, the same quotes and link, no comment, at this list's own
+    indent. Anything else in an entry means the owner had a hand in it, and
+    then it is his: a bare `to: Margaret` he typed gains only a `claims:` line
+    when the claim is accepted. Returns `(new text, entries gone)`."""
     lines = text.split('\n')
     located = _relationship_block_items(lines)
     if located is None:
@@ -19606,39 +19655,47 @@ def _drop_tool_entries(
     going: dict[int, dict] = {}
     for n, (s, e) in enumerate(located[2]):
         entry = _relationship_item_entry(lines[s:e])
-        cited = relationship_entry_claim_ids(entry)
-        if not cited or not set(cited) <= set(claim_ids) or not set(entry) <= _TOOL_ENTRY_KEYS \
-                or not ours(entry):
+        if entry is None:
             continue
-        alone = drop_relationship_entries(text, [n])
-        if alone is not None and not _item_has_comment(alone[1][0]):
+        item = [ln.rstrip('\r') for ln in lines[s:s + _item_body_end(lines[s:e])]]
+        indent = item[0][:len(item[0]) - len(item[0].lstrip())]
+        if any(item == _at_list_indent(form, indent) for form in written(entry)):
             going[n] = entry
     dropped = drop_relationship_entries(text, going) if going else None
     return (dropped[0], list(going.values())) if dropped is not None else (text, [])
 
 
 def plan_relationship_corrections(
-    corrections: Iterable[tuple[dict, dict, list[dict]]],
+    corrections: Iterable[tuple[dict | None, dict, list[dict]]],
     people: dict[str, tuple[Path, dict]],
     alias_map: dict[str, str] | None,
     *, claim_sources: dict[str, str] | None = None, read_text=None,
+    links: LinkWriter | None = None,
 ) -> dict:
-    """The `relationships:` edits an accepted claim calls for when it is
-    corrected and stays accepted, worked out in memory before anything is
+    """The `relationships:` edits an accepted claim calls for when he says who
+    is on it or what it records, worked out in memory before anything is
     written: the parents leave Ada's record and reach John's.
 
     Each correction is `(the claim as it was, as it now is, every claim of
-    its source as they now are)`. On a record that keeps a list:
-      - an entry citing the claim, which bears it out less than it did
-        (`relationship_entry_support`), stops citing it. An entry a tool wrote
-        whole, for a tie the claim owed, goes when it cites nothing else; one
-        holding anything the owner added stays and is named;
+    its source as they now are)`. What to take away is read off the records
+    themselves, so the same command given again finishes what a record that
+    could not be written left undone. On a record that keeps a list:
+      - an entry citing the claim for a tie the claim does not make, or bears
+        out less than it did (`relationship_entry_support`), stops citing it.
+        The entry goes too when its text is exactly what a tool writes for
+        that tie (`_drop_tool_entries`, in the link form of `links`); any
+        other stays, and one left with no evidence is named. A tie of
+        another kind (brothers, neighbours), which only he writes, keeps a
+        claim that names both people unless the claim used to say more;
       - an entry resting on the source with `source:` is the owner's own, so
         it is only named, in `stranded`, when no claim of that source bears
         it out any more;
       - the entries the claim owes now are added as on an accept
         (`plan_relationship_entries`).
-    An entry the claim never bore out is left to lint W115.
+    The claim as it was is None when the command names a type the claim
+    already has: an earlier run may have changed it, so a `subtype:` on an
+    entry that this type cannot have (`claim_subtype_fits`) may be that run's
+    leaving. A word it could have is the owner's.
 
     Returns the shape of `plan_relationship_entries`, with `stranded` as
     `[(owner, name, phrase, source id, other p-id)]`."""
@@ -19659,27 +19716,54 @@ def plan_relationship_corrections(
         out['no_list'] += plan.get('no_list', [])
 
     for before, after, beside in corrections:
-        cid = normalize_id(str(after.get('id') or before.get('id') or ''))
-        owed = {(pid, role, other)
-                for pid, role, other, _nature in claim_owed_relationship_entries(before, alias_map)}
+        cid = normalize_id(str(after.get('id') or ''))
+        versions = [c for c in (before, after) if c is not None]
+        named = set(claim_person_pids(after, alias_map))
+        # An earlier run may have taken a word off the claim with its old type.
+        wordless = before is None and not after.get('subtype')
 
         def lost(pid: str, entry: dict) -> bool:
-            return (not is_merged_meta(people[pid][1])
+            return (before is not None and not is_merged_meta(people[pid][1])
                     and relationship_entry_support(after, pid, entry, alias_map)
                     < relationship_entry_support(before, pid, entry, alias_map))
 
-        def written(pid: str, entry: dict) -> bool:
-            role = str(entry.get('type') or '').strip().lower()
-            return ((pid, role, relationship_entry_target(entry, alias_map)) in owed
-                    and relationship_entry_support(before, pid, entry, alias_map) == 2)
+        def stale(pid: str, entry: dict) -> bool:
+            if is_merged_meta(people[pid][1]):
+                return False
+            if lost(pid, entry):
+                return True
+            if relationship_entry_support(after, pid, entry, alias_map):
+                return False
+            other = relationship_entry_target(entry, alias_map)
+            return (str(entry.get('type') or '').strip().lower() in _ENTRY_TYPE_PHRASE
+                    or pid not in named or (other is not None and other not in named))
 
-        take(plan_relationship_removals([cid], people, alias_map, only=lost, whole=written,
+        def written(pid: str, entry: dict) -> list[list[str]]:
+            role = str(entry.get('type') or '').strip().lower()
+            other = relationship_entry_target(entry, alias_map)
+            if other is None or role not in _ENTRY_TYPE_PHRASE:
+                return []
+            # The word for the bond is the claim's own, as it read when it made
+            # this tie; for a tie it does not make either way, that or none.
+            makers = [c for c in versions if claim_backs_relationship_entry(
+                {**c, 'status': 'accepted'}, pid, other, role, alias_map)]
+            natures = {claim_relationship_nature(c, role) for c in makers or versions}
+            if not makers:
+                natures.add('')
+            word = relationship_entry_nature(entry)
+            if wordless and not claim_subtype_fits(str(after.get('type') or ''), word):
+                natures.add(word)
+            return [_links_as_written(_tie_entry_lines(people, other, role, nature, cid), links)
+                    for nature in natures]
+
+        take(plan_relationship_removals([cid], people, alias_map, only=stale, written=written,
                                         read_text=text_now))
         take(plan_relationship_entries([after], people, alias_map, claim_sources=sources,
                                        read_text=text_now))
-        for pid, (_path, meta) in people.items():
-            for entry in meta.get('relationships') if isinstance(
-                    meta.get('relationships'), list) else []:
+        for pid, (path, meta) in people.items():
+            block = (_strict_meta(edits[path]['after']) if path in edits else meta
+                     ).get('relationships')
+            for entry in block if isinstance(block, list) else []:
                 if (not isinstance(entry, dict) or relationship_entry_claim_ids(entry)
                         or not entry.get('source') or relationship_entry_is_guess(entry)):
                     continue
@@ -19689,6 +19773,14 @@ def plan_relationship_corrections(
                     other, name, phrase = _entry_in_words(entry, people, alias_map)
                     out['stranded'].append((pid, name, phrase, sid, other))
     return out
+
+
+def _links_as_written(item_lines: list[str], links: LinkWriter | None) -> list[str]:
+    """An entry's lines with its links as this archive writes them
+    (`links: obsidian`, SPEC §18), by the pass that writes every record."""
+    head = ['---', 'relationships:']
+    text = '\n'.join([*head, *item_lines, '---', ''])
+    return convert_written_links('', text, links).split('\n')[len(head):-2]
 
 
 def relationship_plan_lines(
@@ -21260,7 +21352,11 @@ def rename_links_message(edits: Iterable[RenameLinkEdit], *, dry_run: bool,
 def split_yaml_comment(rest: str) -> tuple[str, str]:
     """`value  # note` -> (`value`, `# note`), read the YAML way: the comment
     starts at the first ` #` whose left side still parses to the whole value
-    (so a `#` inside a quoted name is not mistaken for one). No comment: ''."""
+    (so a `#` inside a quoted name is not mistaken for one), or at a `#` with
+    nothing before it, as on `persons:  # the family`. No comment: ''."""
+    if rest.startswith('#'):
+        return '', rest.rstrip()
+
     def load(text):
         try:
             return safe_load_yaml(text)

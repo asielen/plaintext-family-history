@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import claim  # noqa: E402
 import lint  # noqa: E402
-from _lib import EXIT_CLEAN, claim_owed_relationship_entries  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_WARNINGS, claim_owed_relationship_entries  # noqa: E402
 
 THOMAS = 'p-aaaaaaaaaa'     # the child
 MARGARET = 'p-bbbbbbbbbb'   # his mother
@@ -155,7 +155,7 @@ class AcceptWritesEntriesTests(unittest.TestCase):
         path, text = _person('Thomas Hartley', THOMAS, inline)
         (self.root / path).write_bytes((text).encode('utf-8'))
         result = claim.run_claim(self.root, claim_id=REL, status='accepted')
-        self.assertEqual(result.exit_code, EXIT_CLEAN)
+        self.assertEqual((result.ok, result.exit_code), (True, EXIT_WARNINGS))
         self.assertEqual(_read(self.root, path), text)
         warnings = [m.text for m in result.messages if m.level == 'warning']
         self.assertTrue(any("Thomas Hartley's record" in w and 'by hand' in w
@@ -190,12 +190,14 @@ class AcceptWritesEntriesTests(unittest.TestCase):
         self.assertIn(f'claims: ["[[{REL}]]"]', _read(self.root, self.thomas))
         self.assertIn('status: accepted', _read(self.root, self.src))
         self.assertNotIn(str(self.root / self.margaret), result.changed)
+        self.assertEqual((result.ok, result.exit_code), (True, EXIT_WARNINGS))
         warnings = ' '.join(m.text for m in result.messages if m.level == 'warning')
-        self.assertIn('fha lint --fix-applied', warnings)
+        self.assertIn('run the same command again to finish', warnings)
         texts = ' '.join(m.text for m in result.messages)
         self.assertNotIn("Margaret Cole's record now lists", texts)
-        # The fix the warning names finishes the job.
-        lint.run_lint(self.root, {}, fix_applied=True)
+        # The same command finishes the job.
+        result = claim.run_claim(self.root, claim_id=REL, status='accepted')
+        self.assertEqual(result.exit_code, EXIT_CLEAN, result.messages)
         self.assertIn(f'claims: ["[[{REL}]]"]', _read(self.root, self.margaret))
 
     def test_rerunning_the_accept_adds_nothing_twice(self) -> None:

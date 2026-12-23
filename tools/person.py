@@ -3639,10 +3639,11 @@ def _fm_top_level_key_span(
 ) -> tuple[int, int] | None:
     """Locate one top-level frontmatter key; return (key_line, span_end) or None.
 
-    A top-level key sits at column zero; its span extends through every
-    following line that is blank or indented (a block list's `- item` lines,
-    a block scalar's continuation) - a column-zero line (the next key, or a
-    human comment) ends it. This is `fha confirm merge`'s own private
+    A top-level key sits at column zero; its span is the shared reading of
+    where a value ends (`_lib.frontmatter_value_end`: a block list's items,
+    also ones whose dashes stand at the margin, a block scalar's
+    continuation) and the blank lines after it - the next key, or a human
+    comment ahead of it, ends it. This is `fha confirm merge`'s own private
     `_fm_key_span` in every particular; kept as this file's own small copy
     (tools never import tools) rather than promoted to `_lib.py`, matching
     this module's established precedent of deliberately duplicating small
@@ -3653,8 +3654,8 @@ def _fm_top_level_key_span(
     pattern = re.compile(fm_key_pattern(key))
     for i in range(start + 1, end):
         if pattern.match(lines[i]):
-            j = i + 1
-            while j < end and (not lines[j].strip() or lines[j][:1] in (' ', '\t')):
+            j = frontmatter_value_end(lines, i, end)
+            while j < end and not lines[j].strip():
                 j += 1
             return i, j
     return None
@@ -4481,29 +4482,9 @@ def _insert_relationship_entry(text: str, item_lines: list[str]) -> str | None:
                               + (f'  {empty.group(1)}' if empty.group(1) else '') + cr)
         elif rest and not rest.startswith('#'):
             return None   # flow/inline form: refuse rather than risk corrupting it
-        block_end = idx + 1
-        while block_end < end:
-            line = lines[block_end]
-            if line.startswith(' ') or line.startswith('\t'):
-                block_end += 1
-                continue
-            if line.strip() == '':
-                # A blank line is part of the list ONLY if the list continues
-                # after it - a later still-indented entry. A blank run followed
-                # by a non-indented line (or the closing --- fence at `end`) is
-                # the TRUE end of the block. Without this lookahead the scan
-                # stopped at the first in-list blank line and spliced the new
-                # entry mid-list (two entries separated by a blank line got the
-                # third wedged between them). A blank in CRLF frontmatter is a
-                # lone '\r', which `.strip()` also reads as empty.
-                look = block_end + 1
-                while look < end and lines[look].strip() == '':
-                    look += 1
-                if look < end and (lines[look].startswith(' ')
-                                   or lines[look].startswith('\t')):
-                    block_end = look
-                    continue
-            break
+        # The shared reading of where a list ends: past a blank line inside
+        # it, never past the next key, with its dashes indented or at the margin.
+        block_end = frontmatter_value_end(lines, idx, end)
         indent = '  '
         for ln in lines[idx + 1:block_end]:
             m = re.match(r'^(\s*)-', ln)

@@ -29,6 +29,7 @@ one --dry-run previews every edit, and duplicate ids are deduped with a note.
 import contextlib
 import io
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -4023,6 +4024,19 @@ class DeathClaimReviewFixTests(_DeathFixture, unittest.TestCase):
         self.assertEqual(self._living(self.ada), 'false')
         self.assertEqual(self._living(self.john), 'false')
         self.assertEqual(self._living(self.mary), 'unknown')   # newly named: not marked
+
+    def test_a_person_record_that_could_not_be_written_says_what_finishes_it(self) -> None:
+        import person
+        _death_source(self.root, _claim_item('C-aa11bb22cc', 'death', _ADA))
+        with mock.patch.object(_lib_mod, 'write_text_exact_atomic',
+                               side_effect=PermissionError('open in another program')):
+            result = self._accept('C-aa11bb22cc')
+        self.assertEqual(result.exit_code, EXIT_WARNINGS, self._text(result))
+        self.assertEqual(self._living(self.ada), 'unknown')
+        self.assertIn('Ada Hartley could not be marked as no longer living', self._text(result))
+        found = re.search(r'This finishes it: `fha person set-living (\S+) (\S+)`', self._text(result))
+        self.assertEqual(person.run_set_living(self.root, *found.groups()).exit_code, EXIT_CLEAN)
+        self.assertEqual(self._living(self.ada), 'false')
 
     def test_an_edit_that_still_names_the_deceased_says_nothing_extra(self) -> None:
         _death_source(self.root, _claim_item('C-aa11bb22cc', 'death', _ADA))

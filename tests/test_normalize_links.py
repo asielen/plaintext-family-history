@@ -257,6 +257,13 @@ class NamesBesideIdsTests(unittest.TestCase):
         normalize_links.run_normalize_links(self.archive, {}, write=True)
         return self.record.read_text(encoding='utf-8')
 
+    def test_a_comment_on_the_lists_own_line_stays_and_so_do_the_ones_under_it(self) -> None:
+        self.record.write_text(self.record.read_text(encoding='utf-8').replace(
+            '  persons:\n', '  persons:  # both signed\n'), encoding='utf-8')
+        self.assertIn('  persons:  # both signed\n'
+                      '    - "[[p-2222222222|Thomas Hartley]]"  # informant, per the clerk\n',
+                      self._run())
+
     def test_people_and_places_written_with_names(self) -> None:
         text = self._run()
         self.assertIn(
