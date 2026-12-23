@@ -121,6 +121,12 @@ def set_aside(archive: Path) -> str:
     return next(p.name for p in (archive / 'set-aside').iterdir() if p.is_dir())
 
 
+def a_site(archive: Path) -> None:
+    """The site, built when no row before this one has built it."""
+    if not (archive / 'generated' / 'site' / 'index.html').exists():
+        first('site')(archive)
+
+
 def in_this_design(archive: Path):
     """`fha site look` writes beside the tools, so say they are in the archive."""
     own = archive / '.fha' / 'design'
@@ -521,8 +527,8 @@ LEAVES_ALONE = [
     Row('working-copy status'),
     Row('site'),
     Row('site pictures', ready=importlib.util.find_spec('PIL')),
-    Row(f'site trace {THOMAS}'),
-    Row('site snapshot index.html --out generated/home.png', ready=find_browser()),
+    Row(f'site trace {THOMAS}', a_site),
+    Row('site snapshot index.html --out generated/home.png', a_site, ready=find_browser()),
     Row('index.rebuild', args={}),
     Row('site.publish', args={}),
 ]
@@ -674,6 +680,8 @@ class Changes(unittest.TestCase):
         self.skip_if_it_cannot_run(row)
         if row.exiftool and not (self.archive / '.cache' / 'photos.sqlite').exists():
             first('photoindex')(self.archive)
+        if row.setup:
+            row.setup(self.archive)
         before = tree(self.archive)
         code, said = self.do(row, row.words)
         self.assertTrue(code < 3 and 'usage: ' not in said, f'fha {row.words} did not run: {said}')
