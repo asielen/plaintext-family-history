@@ -50,7 +50,7 @@ import serve  # noqa: E402
 import _lib  # noqa: E402
 from _lib import EXIT_CLEAN, EXIT_WARNINGS, read_record  # noqa: E402
 from test_claim_roles import (  # noqa: E402
-    ADA, CID, JOHN, MARGARET, SOURCE, THOMAS, _Archive, _claim, _NAMES)
+    ADA, CID, JOHN, MARGARET, THOMAS, _Archive, _claim, _NAMES)
 
 OTHER_CID = 'c-2222222222'
 EVENT = 'e-3333333333'
