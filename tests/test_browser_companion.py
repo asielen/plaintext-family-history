@@ -23,7 +23,7 @@ honest:
      somewhere in the file text (the drift guard that pins features like the
      provisional-screenshot flag to the code that must emit them).
 
-Run: python -m unittest tests.test_browser_companion -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_browser_companion.py -q
 """
 
 import base64

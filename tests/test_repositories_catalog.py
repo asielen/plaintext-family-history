@@ -6,7 +6,7 @@ when. The list (tools/repositories.json) and the country guides
 (tools/research_guides/) are rebuilt by build_repositories.py from two MIT
 projects. Synthetic names only; nothing here reads a real archive.
 
-    py -3.14 -m unittest tests.test_repositories_catalog
+    py -3.14 -m pytest tests/test_repositories_catalog.py -q
 """
 
 from __future__ import annotations

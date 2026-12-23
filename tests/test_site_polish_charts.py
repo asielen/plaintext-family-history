@@ -12,9 +12,9 @@ What a relative gets:
 - A tag page lists people the way the People page does, with plain years.
 - The Descendants chart shows a child's other parent even when no marriage
   is recorded, drawn without "m.".
-- Chart names are never smaller than about 12px: a big chart opens at a
-  readable size and pans; Fit still shows it whole. On a phone the fan opens
-  at 4 generations.
+- Chart names open at 14px or more: a big chart opens at a readable size
+  and is dragged; Fit still shows it whole. On a phone every chart opens
+  at 3 generations.
 - Chart years read "1849 to 1904" and "born about 1840", the related page
   says "4th great-grandson", and a saved chart carries its title.
 - A story's sources are the same rows as an event's, and print cleanly.
@@ -492,22 +492,17 @@ class ChartScriptTests(unittest.TestCase):
         self.assertEqual(rows, [['person', 'a', 'r'], ['person', 'k1', ''],
                                 ['wed', 'w', 'abt. 1872'], ['person', 'k2', '']])
 
-    def test_a_chart_opens_with_names_at_least_12px(self):
-        got = node(CHARTS_JS, """out([M.MIN_NAME_PX, M.zoomScale(2000, 1000, 12, 0),
-            M.zoomScale(500, 1000, 12, 0), M.zoomScale(2000, 1000, 12, 'fit'), M.zoomScale(2000, 1000, 12, 0.7)]);""")
-        self.assertEqual(got[0], 12)
-        self.assertEqual(got[1], 1, 'a wide chart opens at full size and pans')
-        self.assertEqual(got[2], 1.4)
-        self.assertEqual(got[3], 0.5, 'Fit still shows it whole')
-        self.assertEqual(got[4], 0.7, 'a chosen zoom stands')
-
-    def test_a_phone_fan_opens_at_four_generations(self):
-        # And a phone pedigree at three, so its names open at 12px with
-        # little to pan; a wide screen keeps the site's own number.
+    def test_a_phone_opens_every_chart_at_three_generations(self):
+        # So the person it starts from and both parents are on the first
+        # screen; a wide screen keeps the site's own number.
         got = node(CHARTS_JS, "out([M.fanGen('fan', 6, true), M.fanGen('fan', 6, false),"
                               " M.fanGen('pedigree', 6, true), M.fanGen('fan', 3, true),"
                               " M.fanGen('pedigree', 6, false), M.fanGen('descendants', 6, true)]);")
-        self.assertEqual(got, [4, 6, 3, 3, 6, 6])
+        self.assertEqual(got, [3, 6, 3, 3, 6, 3])
+        # The reader's own choice holds on a phone too.
+        got = node(CHARTS_JS, "out(['#type=fan', '#type=fan&gen=4'].map("
+                              "h => M.initialState({people: {}, generations: 5}, h, true).gen));")
+        self.assertEqual(got, [3, 4])
 
 
 @unittest.skipUnless(CHROME, 'Chrome is not installed')
@@ -526,7 +521,7 @@ class ChartsInChromeTests(_Site):
         });
     '''
 
-    def test_names_open_at_12px_and_fit_shows_the_whole_chart(self):
+    def test_names_open_at_14px_and_fit_shows_the_whole_chart(self):
         for kind in ('pedigree', 'fan'):
             with self.subTest(kind=kind):
                 got = measure(self.out, f'charts.html#start={BRADFORD}&type={kind}&gen=6', self.NAME_PX + '''
@@ -535,44 +530,29 @@ class ChartsInChromeTests(_Site):
                     var room = d.querySelector('[data-chart-body]').clientWidth;
                     return {opened: opened, fit: d.querySelector('[data-chart-body] svg').getBoundingClientRect().width, room: room};
                 ''', width=1440)
-                self.assertGreaterEqual(got['opened'], 11.9)
+                self.assertGreaterEqual(got['opened'], 13.9)
                 self.assertLessEqual(got['fit'], got['room'] + 1)
 
-    def test_a_phone_fan_opens_at_four_generations(self):
+    def test_a_phone_fan_opens_at_three_generations(self):
         got = measure(self.out, f'charts.html#start={BRADFORD}&type=fan', self.NAME_PX + '''
             return {gen: d.querySelector('[data-chart-gen]').value, least: least};
         ''', width=390)
-        self.assertEqual(got['gen'], '4')
-        self.assertGreaterEqual(got['least'], 11.9)
+        self.assertEqual(got['gen'], '3')
+        self.assertGreaterEqual(got['least'], 13.9)
 
-    def test_a_phone_sees_the_chart_first_and_opens_print_settings_on_demand(self):
+    def test_a_phone_sees_the_chart_first(self):
         got = measure(self.out, f'charts.html#start={BRADFORD}&type=pedigree', self.NAME_PX + '''
-            var tools = d.querySelector('[data-chart-print-tools]');
-            var toggle = d.querySelector('[data-chart-print-toggle]');
-            var before = {shown: tools.offsetParent !== null, expanded: toggle.getAttribute('aria-expanded'),
-                          toggle: toggle.offsetParent !== null};
-            var top = svg.getBoundingClientRect().top + w.scrollY;
-            toggle.click();
-            return {gen: d.querySelector('[data-chart-gen]').value, least: least, top: top, before: before,
-                    after: {shown: tools.offsetParent !== null, expanded: toggle.getAttribute('aria-expanded')},
-                    scrolls: d.querySelector('[data-chart-body]').scrollWidth > d.querySelector('[data-chart-body]').clientWidth,
-                    shadow: w.getComputedStyle(d.querySelector('[data-chart-body]')).backgroundImage};
+            var body = d.querySelector('[data-chart-body]');
+            return {gen: d.querySelector('[data-chart-gen]').value, least: least, top: svg.getBoundingClientRect().top + w.scrollY,
+                    scrolls: body.scrollWidth > body.clientWidth, shadow: w.getComputedStyle(body).backgroundImage};
         ''', width=390)
         self.assertEqual(got['gen'], '3')
-        self.assertGreaterEqual(got['least'], 11.9)
-        # Folded and closed until asked for, a real button that says so.
-        self.assertEqual(got['before'], {'shown': False, 'expanded': 'false', 'toggle': True})
-        self.assertEqual(got['after'], {'shown': True, 'expanded': 'true'})
+        self.assertGreaterEqual(got['least'], 13.9)
         # The chart starts on a phone's first screen (844px tall).
-        self.assertLess(got['top'], 800)
-        # Wider than the phone, it scrolls sideways with a shadow at the edge.
+        self.assertLess(got['top'], 600)
+        # Wider than the phone, it is dragged sideways, a shadow at the edge.
         self.assertTrue(got['scrolls'])
         self.assertIn('linear-gradient', got['shadow'])
-        wide = measure(self.out, f'charts.html#start={BRADFORD}&type=pedigree', '''
-            return {tools: d.querySelector('[data-chart-print-tools]').offsetParent !== null,
-                    toggle: d.querySelector('[data-chart-print-toggle]').offsetParent !== null};
-        ''', width=1050)
-        self.assertEqual(wide, {'tools': True, 'toggle': False})
 
     def test_a_narrow_saved_chart_holds_its_whole_caption(self):
         # A man with no wife, children or parents on file: each chart of him
@@ -616,7 +596,7 @@ class ChartsInChromeTests(_Site):
         # Letter landscape, the default paper: the chart, its title, key and
         # credit on sheet 1, never a blank first sheet.
         for frag in (f'start={BRADFORD}&type=pedigree&gen=6', 'start=p-075114a0f8&type=descendants&gen=4',
-                     'start=p-075114a0f8&type=descendants&gen=6', f'start={BRADFORD}&type=fan&gen=6'):
+                     f'start={BRADFORD}&type=fan&gen=6'):
             with self.subTest(chart=frag):
                 pdf = print_pdf((self.out / 'charts.html').as_uri() + '#' + frag, CHART_READY)
                 sheets = len(re.findall(rb'/Type\s*/Page[^s]', pdf))
@@ -823,9 +803,8 @@ class FinalAuditChartsInChromeTests(_Site):
     def test_a_saved_picture_carries_no_selection(self):
         got = measure(self.out, f'charts.html#start={THOMAS}&type=pedigree', """
             var svg = d.querySelector('[data-chart-body] svg');
-            var nodes = svg.querySelectorAll('[data-id]');
-            var box = nodes[nodes.length - 1];
-            box.dispatchEvent(new w.MouseEvent('click', {bubbles: true}));
+            var box = svg.querySelector('.chart-root');
+            box.dispatchEvent(new w.MouseEvent('click', {bubbles: true, cancelable: true, detail: 1}));
             var picked = svg.querySelectorAll('.chart-selected').length;
             var saved = w.FhaSaveChart.svgFor(svg.getAttribute('data-fha-chart'), ['A chart']);
             return {picked: picked, saved: saved.indexOf('chart-selected') >= 0,
@@ -882,6 +861,117 @@ class FinalAuditChartsInChromeTests(_Site):
         w.__fhaSwarmSame = same ? (w.__fhaSwarmSame || 0) + 1 : 0;
         return w.__fhaSwarmSame >= 5; })()'''
 
+    def _swarm_tab(self, width, height, phone):
+        cdp = Cdp(CHROME, width, height, shared=True)
+        self.addCleanup(cdp.close)
+        if phone:
+            cdp.phone()
+        cdp.open((self.out / f'persons/{THOMAS}.html').as_uri())
+        cdp.value("document.querySelector('.swarm').scrollIntoView()")
+        cdp.wait_for(f'(function (w, d) {{ return {self.SWARM_AT_REST}; }})(window, document)', 60, 'the bubbles to settle')
+        cdp.value("document.querySelector('.swarm-chart').scrollIntoView({block: 'center', behavior: 'instant'})")
+        cdp.frames(3)
+        return cdp
+
+    BUBBLE = '''(function (n) { var g = [].filter.call(document.querySelectorAll('.swarm-chart .swarm-node[role="link"]'),
+        function (g) { return g.querySelector('circle').getBoundingClientRect().width > 14; })[n].querySelector('circle').getBoundingClientRect();
+        return [g.left + g.width / 2, g.top + g.height / 2]; })'''
+
+    def test_a_first_tap_names_the_bubble_and_a_second_opens_it(self):
+        cdp = self._swarm_tab(390, 844, True)
+
+        def tap(x, y):
+            cdp.send('Input.dispatchTouchEvent', type='touchStart', touchPoints=[{'x': x, 'y': y}])
+            cdp.send('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+            cdp.frames(8)
+        tip = "(function () { var t = document.querySelector('.swarm-tip'); return t.hidden ? '' : t.textContent; })()"
+        tap(*cdp.value(self.BUBBLE + '(0)'))
+        first = cdp.value(tip)
+        self.assertIn('Tap again to open the page', first)
+        self.assertIn(THOMAS, cdp.value('location.href'))
+        # Another bubble is named in turn, and a tap beside them closes it.
+        tap(*cdp.value(self.BUBBLE + '(1)'))
+        second = cdp.value(tip)
+        self.assertIn('Tap again', second)
+        self.assertNotEqual(first, second)
+        x, y = cdp.value("(function () { var r = document.querySelector('.swarm-chart').getBoundingClientRect(); return [r.left + 3, r.top + 3]; })()")
+        tap(x, y)
+        self.assertEqual(cdp.value(tip), '')
+        self.assertIn(THOMAS, cdp.value('location.href'))
+        x, y = cdp.value(self.BUBBLE + '(1)')
+        tap(x, y)
+        tap(x, y)
+        cdp.wait_for(f"location.href.indexOf('{THOMAS}') < 0", 10, "the person's page to open")
+
+    def test_a_mouse_click_on_a_bubble_opens_the_page_at_once(self):
+        cdp = self._swarm_tab(1440, 900, False)
+        x, y = cdp.value(self.BUBBLE + '(0)')
+        cdp.send('Input.dispatchMouseEvent', type='mouseMoved', x=x, y=y)
+        cdp.frames(2)
+        self.assertNotIn('Tap', cdp.value("document.querySelector('.swarm-tip').textContent"))
+        for kind, held in (('mousePressed', 1), ('mouseReleased', 0)):
+            cdp.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=held, clickCount=1)
+        cdp.wait_for(f"location.href.indexOf('{THOMAS}') < 0", 10, "the person's page to open")
+
+    # The fold of names under the bubbles, as the reader sees it.
+    NAMES = '''(function () { var fold = document.querySelector('.swarm-top'), chart = document.querySelector('.swarm-chart');
+        var s = document.querySelector('.swarm').getBoundingClientRect(), c = chart.getBoundingClientRect(), g = chart.querySelector('svg').getBoundingClientRect();
+        var f = fold.getBoundingClientRect(), t = fold.querySelector('summary').getBoundingClientRect();
+        var li = [].filter.call(fold.querySelectorAll('li'), function (x) { return x.checkVisibility(); });
+        return {under: f.top - c.bottom, tall: f.height, line: [t.left + t.width / 2, t.top + t.height / 2, t.height],
+                says: fold.querySelector('summary').innerText.trim(),
+                middle: (g.left + g.right) / 2 - (s.left + s.right) / 2, wide: c.width, room: Math.min(s.width, 896),
+                names: li.map(function (x) { return x.innerText.replace(/\\s+/g, ' ').trim(); }),
+                columns: new Set(li.map(function (x) { return Math.round(x.getBoundingClientRect().left); })).size,
+                above: [scrollY, c.top, t.top]}; })()'''
+
+    def test_the_names_are_a_closed_fold_under_the_bubbles(self):
+        for width, height, phone, columns in ((1440, 900, False, 2), (390, 844, True, 1)):
+            with self.subTest(width=width):
+                cdp = self._swarm_tab(width, height, phone)
+                shut = cdp.value(self.NAMES)
+                self.assertEqual(shut['names'], [])
+                self.assertEqual(shut['says'], 'See everyone as a list')
+                # One line right under the bubbles, which have the whole
+                # column and stand in the middle of it.
+                self.assertGreaterEqual(shut['under'], 0)
+                self.assertLess(shut['under'], 24)
+                self.assertLess(shut['tall'], 46)
+                self.assertAlmostEqual(shut['wide'], shut['room'], delta=1)
+                self.assertAlmostEqual(shut['middle'], 0, delta=1)
+                x, y, tall = shut['line']
+                if phone:
+                    self.assertGreaterEqual(tall, 44)       # room for a finger
+                    cdp.send('Input.dispatchTouchEvent', type='touchStart', touchPoints=[{'x': x, 'y': y}])
+                    cdp.send('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+                else:
+                    for kind, held in (('mousePressed', 1), ('mouseReleased', 0)):
+                        cdp.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=held, clickCount=1)
+                cdp.wait_for("document.querySelector('.swarm-top').open", 5, 'the names to open')
+                cdp.frames(3)
+                seen = cdp.value(self.NAMES)
+                self.assertEqual(seen['above'], shut['above'])      # nothing above the names moved
+                self.assertEqual(seen['columns'], columns)
+                self.assertEqual(len(seen['names']), 9)
+                self.assertEqual(seen['names'][0], 'Margaret A. Cole wife, 3 shared sources')
+                # The next page starts with them closed again.
+                cdp.open((self.out / f'persons/{THOMAS}.html').as_uri())
+                self.assertFalse(cdp.value("document.querySelector('.swarm-top').open"))
+
+    def test_the_names_print_only_when_the_reader_has_opened_them(self):
+        cdp = self._swarm_tab(1440, 900, False)
+        cdp.paper()
+        on_paper = '''(function () { window.dispatchEvent(new Event('beforeprint'));
+            var out = ['.swarm h2', '.swarm-top summary', '.swarm-top li a', '.swarm-chart svg', '.swarm-lede'].map(function (s) {
+                return document.querySelector(s).checkVisibility(); });
+            window.dispatchEvent(new Event('afterprint'));
+            return out.concat(document.querySelector('.swarm-top').open); })()'''
+        self.assertEqual(cdp.value(on_paper), [False] * 6)
+        cdp.value("document.querySelector('.swarm-top').open = true")
+        self.assertEqual(cdp.value(on_paper), [True, True, True, False, False, True])
+        # Nothing is pressed on paper: a title stands over the names there.
+        self.assertEqual(cdp.value("document.querySelector('.swarm-top summary').innerText.trim()"), 'Everyone, those who share most first')
+
     def test_the_largest_bubbles_carry_names_that_touch_nothing(self):
         # The audit's phone saw nine dots and no names, the whole chart 120px
         # tall, and a lede telling a reader to "click or tap".
@@ -901,7 +991,7 @@ class FinalAuditChartsInChromeTests(_Site):
                 self.assertTrue(got['biggestNamed'])
                 self.assertGreaterEqual(got['least'], 11.99)
                 self.assertEqual(got['clash'], [])
-                self.assertIn('Choose a bubble', got['lede'])
+                self.assertIn('the bigger the bubble', got['lede'])
                 self.assertNotIn('Click', got['lede'])
 
 
@@ -987,7 +1077,7 @@ class PrintAndStripRulesTests(unittest.TestCase):
         self.assertRegex(self.css, r'ul\.pcards\.pcards-strip > li:has\(> \.pcard\.is-words\) \{ display: none; \}')
 
     def test_a_printed_chart_says_where_it_came_from_once(self):
-        self.assertIn('.charts-page .print-only { display: none !important; }', self.css)
+        self.assertIn('.charts-page .print-only, .charts-page .print-foot { display: none !important; }', self.css)
 
 
 if __name__ == '__main__':

@@ -69,11 +69,6 @@ class PrintStylesheetTests(unittest.TestCase):
         self.assertIn('.site-nav', hide.group(1))
         self.assertRegex(block, r'\.print-only\s*\{[^}]*display:\s*block')
 
-    def test_print_hides_the_chart_buttons_and_the_explorer(self):
-        block = _print_block(STYLES.read_text(encoding='utf-8'))
-        self.assertIn('.fha-tree-controls', block)
-        self.assertIn('.fha-tree-explorer', block)
-
     def test_view_css_has_print_rules_and_stays_self_contained(self):
         css = VIEW_CSS.read_text(encoding='utf-8')
         self.assertTrue(_print_block(css), 'design/view.css has no @media print block')
@@ -87,19 +82,14 @@ class PrintStylesheetTests(unittest.TestCase):
 
 
 class PrintHelperScriptTests(unittest.TestCase):
-    def test_tree_records_its_full_view_box(self):
-        js = (VENDOR / 'fha-tree.js').read_text(encoding='utf-8')
-        wrap = js[js.index('function wrapStatic'):]
-        self.assertIn('dataset.fhaViewbox', wrap)
-
-    def test_helper_opens_charts_and_restores_the_view(self):
+    def test_helper_opens_what_is_folded(self):
         js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
-        for needle in ('beforeprint', 'afterprint', 'data-fha-viewbox', 'fha-tree-explorer'):
+        for needle in ('beforeprint', 'afterprint', 'details:not([open])'):
             self.assertIn(needle, js)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_scripts_parse(self):
-        for name in ('fha-site.js', 'fha-tree.js'):
+        for name in ('fha-site.js', 'fha-frame.js', 'fha-charts.js'):
             r = subprocess.run(['node', '--check', str(VENDOR / name)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name + ': ' + r.stderr)
@@ -170,9 +160,9 @@ class PrintSiteTests(unittest.TestCase):
         for page in self._person_pages():
             html = page.read_text(encoding='utf-8')
             self.assertIn('<noscript><style>.print-page { display: none; }</style></noscript>', html)
-            self.assertRegex(html, r'<p class="print-page"><button type="button" class="print-button" '
-                                   r'data-fha-print><span class="print-button-label"><svg class="icon icon-print"[^>]*>.*?</svg>'
-                                   r'Print this page</span></button></p>')
+            self.assertRegex(html, r'<p class="print-page"><button type="button" class="ctl" '
+                                   r'data-fha-print><svg class="icon icon-print"[^>]*>.*?</svg>'
+                                   r'Print this page</button></p>')
         self.assertIn('.print-page', _hidden_selectors(_print_block(STYLES.read_text(encoding='utf-8'))))
         js = (VENDOR / 'fha-site.js').read_text(encoding='utf-8')
         self.assertIn('data-fha-print', js)
@@ -272,7 +262,7 @@ class PrintSiteTests(unittest.TestCase):
         # record's scan is the record.
         block = _print_block(STYLES.read_text(encoding='utf-8'))
         self.assertRegex(block, r'main \.ws-frame img\s*\{[^}]*max-height:\s*8\.5in !important')
-        self.assertGreater(block.index('main .source-record .ws-frame img'),
+        self.assertGreater(block.index('.source-record .ws-item:first-child .ws-frame img'),
                            block.index('main img:not(.person-portrait)'))
 
     def test_a_turned_scan_prints_as_the_file_is(self):
@@ -294,9 +284,10 @@ class PrintSiteTests(unittest.TestCase):
         # the page), so paper needs no reordering: the frame is a plain block.
         self.assertRegex(block, r'\.source-frame\s*\{[^}]*display:\s*block')
         self.assertNotRegex(block, r'article\.source\s*\{[^}]*display:\s*flex')
-        self.assertRegex(block, r'main \.source-record \.ws-frame img\s*\{[^}]*max-height:\s*6in !important')
+        self.assertRegex(block, r'\.source-record \.ws-item:first-child \.ws-frame img\s*\{[^}]*max-height:\s*6\.4in !important')
         src = (ROOT / 'tools' / 'templates' / 'source.html').read_text(encoding='utf-8')
-        self.assertIn('<p class="page-kind">', src)
+        self.assertLess(src.index('class="source-head"'), src.index('class="source-record"'))
+        self.assertIn('<p class="page-kind{% if page_symbol %} has-symbol{% endif %}">', src)
         self.assertRegex(src, r'\n  <h1\b')   # a direct child of the article, so `order` reaches it
 
     def test_the_foot_of_the_sheet_keeps_with_the_page_and_explains_dates(self):

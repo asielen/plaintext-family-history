@@ -31,6 +31,8 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
    ```
    fha process <file|folder> --dry-run     # preview the rename/keyword/scaffold plan
    fha process <file|folder>
+   fha process "inbox/scans/*" --dry-run   # many at once: show him the one preview, and on his yes
+                                           # run the command it ends with, exactly as printed
    ```
    This mints the `s-id`, files the asset (documents root: rename to the `{slug}_{s-id}` grammar; photos root: write the `SOURCE: s-id` keyword and **never rename**), and scaffolds the `sources/…` record.
 
@@ -96,6 +98,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
      - **An index entry points at a record he can order.** An index line, an abstract or a transcription with no image names a record held somewhere else. Note where; it is one of the questions in step 8.
    - **Say whose event it is** (SPEC §8.3). A birth, baptism, death, burial, marriage or divorce claim that names more than one person gets a `roles:` map giving **everyone** a part: the event's own people as `child:` / `deceased:` / `spouse: [p-…, p-…]`, the rest as `parent:`, `spouse:`, `informant:`, `witness:` or a descriptive word. A death record names the widow and the informant; a marriage names both sets of parents; an obituary names every survivor. Left unroled, any of them can become the person who died or married. `fha claim` will not accept the claim until it says, and `fha lint` reports it (W147 suggested, E021 accepted). **Any other claim naming several people** gets `roles:` too: `subject:` for whose fact it is and the others by their part. When the record does not say who is primary, leave the claim for review to ask (lint W149); never mark everyone `subject:` on a guess. A record or a story that says who a child was named for: put that person under `named_for:` on the birth, baptism or `name` claim. It places them on the claim and makes no family tie; on a `name` claim the child is `subject:`. A namesake who may still be living can go on the birth or baptism too: the shared site keeps the child's birth and leaves the living namesake out.
    - **Title the source after the person the record is about.** An obituary can arrive indexed under a survivor's name ([`special-items.md`](special-items.md)). Never draft a death, burial or vital for a person only because the title names them.
+   - **When one of these words says what the record is, use it as the source's `subtype:`** (SPEC §14): `immigration`, `naturalization`, `passport`, `draft card`, `school record`, `yearbook`, `church register`, `family bible`, `gravestone`, `obituary`, `postcard`, `map`, `audio recording`, `home movie`. Any other word is allowed.
    - **A passage that reads out or describes one photo or document** (the words on the back of a print, a letter held up to the recorder) points at the real evidence, which is that object. Look for it before drafting ([`special-items.md`](special-items.md)).
 
 7. **Route narrative and un-mappable prose.**

@@ -5,7 +5,7 @@ build_record_collections.py, which reads Sourcer's file as text. W162 reports
 two filed sources that are one record saved from Ancestry and FamilySearch.
 Fictional Hartley family data only.
 
-    py -3.14 -m unittest tests.test_record_collections
+    py -3.14 -m pytest tests/test_record_collections.py -q
 """
 
 from __future__ import annotations

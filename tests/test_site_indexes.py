@@ -237,7 +237,7 @@ class PeopleIndexTests(_Indexes):
         self.assertNotIn('daughter', edith.get('line', ''))
         self.assertEqual(edith['full'], 'Edith Louise (Hartley) Bradford')
         self.assertEqual(edith['born'], '1872')
-        self.assertNotIn("Hartley's", self.data_text())
+        self.assertNotRegex(self.data_text(), "Hartley['’]s")
 
     def test_a_private_married_name_is_never_written_into_the_full_name(self):
         self.seed_family()
@@ -265,7 +265,7 @@ class SurnamePageTests(_Indexes):
         self.build()
         page = self.text('surnames/hartley.html')
         self.assertIn('Edith Louise (Hartley) Bradford</a>', page)
-        self.assertNotIn('Thomas Edward Hartley&#39;s daughter', page)
+        self.assertNotIn('Thomas Edward Hartley’s daughter', page)
         # Birth order: Thomas (1840) before Edith (1872), each with the years
         # as exact as known.
         self.assertLess(page.index('Thomas Edward Hartley</a>'),

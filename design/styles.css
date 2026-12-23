@@ -131,14 +131,14 @@
 
   /* — Shape — */
   --radius-sm: 2px;    /* inputs, code */
-  --radius-md: 6px;    /* image cards and tree boxes only */
+  --radius-md: 6px;    /* controls, boxes and small thumbnails, never a picture card */
   --border:    1px solid var(--rule);
   --rule-heavy: 3px solid var(--ink);   /* the rule under a small heading */
   --shadow-photo: none;                 /* nothing floats */
 
   /* — Layout — */
-  --measure:       68ch;      /* facts and lists */
-  --measure-prose: 48.75rem;  /* narrative, 780px */
+  --measure-prose: 48.75rem;  /* anything read as sentences, 780px */
+  --measure:       var(--measure-prose);   /* the same line, under its older name */
   --content-max:   73.75rem;  /* the sheet, 1180px */
   --figure-max:    40rem;     /* a centred figure, 640px */
   --sheet-pad-top: var(--space-6);           /* the sheet's padding above its first line */
@@ -237,6 +237,11 @@ h1 { font-family: var(--font-display); font-weight: 900; font-size: var(--text-3
      line-height: 1.1; margin-bottom: var(--space-4); text-wrap: balance; }
 h2 { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-2xl); margin-top: var(--space-7); }
 h3 { font-family: var(--font-serif); font-weight: 700; font-size: var(--text-xl); margin-top: var(--space-6); }
+/* A person's page has a dozen sections, so only the two a relative comes for,
+   Family and Life story, are set large; the rest step down a size. */
+:where(article.person) h2 { font-size: var(--text-xl); }
+:where(article.person) :where(.section-family, .section-life-story) > h2:not(.facts-head) { font-size: var(--text-2xl); }
+:where(article.person) h3 { font-size: var(--text-lg); margin-top: var(--space-5); }
 h4 { font-family: var(--font-sans);  font-weight: 700; font-size: var(--text-base); margin-top: var(--space-5); }
 
 p { margin: 0 0 var(--space-4); max-width: var(--measure); }
@@ -444,7 +449,7 @@ a.pill { text-decoration: none; }
 a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 .home-ancestor:hover a.home-ancestor-name, a.home-ancestor-name:focus-visible { color: var(--link); }
 .home-ancestor-photo { display: block; width: 100%; height: auto; object-fit: cover;
-                       object-position: center 25%; border-radius: var(--radius-md); background: var(--surface-sunken); }
+                       object-position: center 25%; background: var(--surface-sunken); }
 /* On a phone the welcome takes the width, and the ancestor sits under
    it with the picture, narrower, beside the words. */
 @media (max-width: 40rem) {
@@ -478,8 +483,7 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
    the narrative serif, under the thick rule. */
 .featured-article { margin-top: var(--space-7); border-top: var(--rule-heavy); padding-top: var(--space-4);
                     display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
-.featured-pic { display: block; border-radius: var(--radius-md); overflow: hidden; background: var(--surface-sunken);
-                border: 1px solid var(--rule); }
+.featured-pic { display: block; background: var(--surface-sunken); }
 .featured-pic img { display: block; width: 100%; max-height: 20rem; object-fit: cover; object-position: top; }
 .featured-article h2 { margin: var(--space-1) 0 var(--space-2); }
 .featured-article h2 a { color: var(--ink); text-decoration: none; }
@@ -508,8 +512,9 @@ a.home-ancestor-name { color: var(--ink); text-decoration: none; }
 }
 .home-way-map .drawn-map { max-width: none; }
 .home-way-time .period-bar li { min-width: 6rem; }
-/* On a phone four periods share one line, each a quarter at least. */
-@media (max-width: 40rem) { .home-way-time .period-bar li { min-width: calc(25% - 1px); } }
+/* On a phone four periods share one line, each a quarter at least and never
+   narrower than its years. */
+@media (max-width: 40rem) { .home-way-time .period-bar li { min-width: max(25% - 1px, 5.2rem); } }
 .home-way-time .pb-label { white-space: nowrap; }
 .home-way h3 { font-family: var(--font-sans); font-size: var(--text-base); font-weight: 700;
                border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
@@ -542,14 +547,14 @@ ul.pcards.home-story { margin: 0; grid-template-columns: minmax(0, 1fr); }
 .home-news h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: 0 0 var(--space-2); }
 /* The wide picture card (T7, the mock-up's story card): the picture at the
    left, the words beside it; it stacks on a phone. */
-ul.pcards.is-wide { grid-template-columns: minmax(0, 1fr); max-width: 52rem; }
+ul.pcards.is-wide { grid-template-columns: minmax(0, 1fr); max-width: var(--measure-prose); }
 @media (min-width: 36rem) {
   ul.pcards.is-wide .pcard { flex-direction: row; }
   ul.pcards.is-wide .pcard-pic { flex: 0 0 40%; aspect-ratio: 4 / 3; }
   ul.pcards.is-wide .pcard-body { flex: 1 1 auto; align-self: center; }
 }
 /* The foot of the home page: two columns that stack on a phone. */
-.home-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--space-5) var(--space-7);
+.home-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: var(--space-5) var(--space-7);
              margin-top: var(--space-7); }
 .home-foot h2 { font-size: var(--text-xl); border-top: var(--rule-heavy); padding-top: var(--space-2); margin: 0 0 var(--space-3); }
 ul.home-recent { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
@@ -575,7 +580,7 @@ ul.cal-news[hidden] { display: none; }
 .cal-news-unchecked { font-size: var(--text-xs); color: var(--muted); margin: var(--space-1) 0 0; }
 /* A discovery as a card (Z1): the proving record's picture, the day, the
    headline, what was found and the links behind it. */
-ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); max-width: 52rem; }
+ul.disc-cards { list-style: none; padding: 0; margin: 0 0 var(--space-5); display: grid; gap: var(--space-4); }
 .disc-card { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--space-4); align-items: start;
              border-top: 1px solid var(--rule); padding-top: var(--space-3); }
 .disc-card:not(:has(.disc-pic)) { grid-template-columns: minmax(0, 1fr); }
@@ -648,7 +653,7 @@ figure.embed figcaption, figcaption { font-style: italic; font-size: var(--text-
 /* Key facts: a label and its value per row, rows on light rules, the whole
    block under a thick black rule. Record summaries and metadata lists. */
 dl.meta, .summary { display: grid; grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
-                    margin: var(--space-5) 0; border-top: var(--rule-heavy); max-width: 52rem; }
+                    margin: var(--space-5) 0; border-top: var(--rule-heavy); max-width: none; }
 dl.meta dt, dl.meta dd, .summary dt, .summary dd {
   margin: 0; padding: 0.625rem 0; border-bottom: 1px solid var(--rule); }
 dl.meta dt, .summary dt { display: flex; gap: var(--space-2); align-items: baseline;
@@ -769,7 +774,7 @@ ul.search-list li { margin: 0; padding: 0.5em 0; border-bottom: 1px solid var(--
 .index-picker { display: inline-flex; align-items: baseline; gap: var(--space-2); }
 .index-picker input { width: 14rem; max-width: 60vw; font-size: max(1rem, 16px); }
 .index-count { color: var(--muted); font-size: var(--text-sm); margin: var(--space-4) 0 var(--space-2); }
-ul.index-rows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 60rem; }
+ul.index-rows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: none; }
 ul.index-rows li { margin: 0; }
 .index-row { display: flex; gap: var(--space-4); align-items: baseline; padding: 0.55em 0;
              border-bottom: 1px solid var(--rule); }
@@ -871,7 +876,7 @@ button.ctl:hover { border-color: var(--ink); }
    page size. It stays at the top of the screen while the list scrolls. On a
    phone it folds to the search field and a "Filters" button. */
 .fbar { position: sticky; top: 0; z-index: 15; display: flex; flex-direction: column; gap: var(--space-2);
-        max-width: 60rem; margin: var(--space-4) 0 var(--space-3); padding: var(--space-3);
+        margin: var(--space-4) 0 var(--space-3); padding: var(--space-3);
         background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-md); }
 /* A bar drawn before its script (filter_bar reserve=true) keeps its place
    but looks dimmed until the controls work. */
@@ -914,13 +919,13 @@ button.ctl:hover { border-color: var(--ink); }
 }
 /* The pages of a list, under it; "Show 60 more" under a list that grows. */
 .pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3);
-         max-width: 60rem; margin: var(--space-4) 0; font-size: var(--text-sm); }
+         margin: var(--space-4) 0; font-size: var(--text-sm); }
 .pager-at { color: var(--muted); font-variant-numeric: tabular-nums; }
 .list-more { display: flex; margin: var(--space-4) auto; }
 .list-more[hidden] { display: none; }
 /* Nothing matches: the page's charm, one plain sentence, "Clear filters",
    where the list would be, its rule lined up with the filter bar's edges. */
-.list-empty { max-width: 60rem; margin-inline: 0; padding: var(--space-6) var(--space-3); text-align: center; color: var(--ink-soft);
+.list-empty { max-width: none; margin-inline: 0; padding: var(--space-6) var(--space-3); text-align: center; color: var(--ink-soft);
               border-top: var(--rule-heavy); }
 .list-empty[hidden] { display: none; }
 .list-empty-charm { display: block; width: auto; height: 3.25rem; margin: 0 auto var(--space-3); opacity: 0.85; }
@@ -934,7 +939,7 @@ button.ctl:hover { border-color: var(--ink); }
    title with kind, where held and people under it; the facts, a red mark
    when some differ from a person's page. The same row in every list of
    records. On a phone the date sits over the title. */
-ul.rrows, ul.prows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 60rem; }
+ul.rrows, ul.prows { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: none; }
 ul.rrows > li, ul.prows > li { margin: 0; }
 .rrow { display: grid; grid-template-columns: 3rem 8.5rem minmax(0, 1fr) auto; grid-template-areas: "pic date main n";
         column-gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
@@ -967,7 +972,12 @@ ul.rrows > li, ul.prows > li { margin: 0; }
           align-items: start; }
   .rrow.no-pic { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "date n" "main main"; }
   .rrow-date b { display: inline; }
-  .rrow-date small { display: inline; margin-left: var(--space-2); }
+  .rrow-date small { display: inline; margin-left: var(--space-1); }
+  /* "Names Thomas, not reviewed yet" is a sentence, not a count: beside the
+     date it would squeeze it, so it goes under the title. */
+  .rrow:has(> .rrow-named) { grid-template-areas: "pic date date" "pic main main" "pic n n"; }
+  .rrow.no-pic:has(> .rrow-named) { grid-template-areas: "date date" "main main" "n n"; }
+  .rrow-n.rrow-named { text-align: left; }
 }
 
 /* A person row: a small round face (the portrait, else the drawn picture
@@ -1001,14 +1011,16 @@ ul.rrows > li, ul.prows > li { margin: 0; }
 .index-actions .ctl { text-decoration: none; color: var(--ink); }
 .index-actions .ctl:hover { border-color: var(--ink); }
 .index-actions .ctl:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: 60rem; border-top: var(--rule-heavy); }
+ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: none; border-top: var(--rule-heavy); }
 .sgroups > li { margin: 0; border-bottom: 1px solid var(--rule); }
-.sgroup-head { display: flex; align-items: center; gap: var(--space-3); margin: 0; min-height: 2.75rem; max-width: none; }
+/* The count and "About the name" go under a name that leaves no room for
+   them: a long one on a phone, or any with the text made large. */
+.sgroup-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); margin: 0; min-height: 2.75rem; max-width: none; }
 .sgroup-name { font-weight: 700; }
 .sgroup-n { color: var(--muted); font-size: var(--text-sm); font-weight: 400; font-variant-numeric: tabular-nums lining-nums;
             margin-left: auto; white-space: nowrap; }
 .sgroup-head > .sgroup-name:first-child + .sgroup-n { margin-left: auto; }
-.sgroup-toggle { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 auto; min-width: 0; min-height: 2.75rem;
+.sgroup-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); flex: 1 1 auto; min-width: 0; min-height: 2.75rem;
                  padding: var(--space-1) var(--space-1); border: 0; background: none; color: var(--ink);
                  font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-md); }
 .sgroup-toggle:hover { background: var(--surface); }
@@ -1016,7 +1028,7 @@ ul.sgroups { list-style: none; padding: 0; margin: 0; max-width: 60rem; border-t
 .sgroup-chev { flex: none; width: 0.55rem; height: 0.55rem; margin: 0 0.15rem 0 0.25rem; border-right: 2px solid var(--muted);
                border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.15s; }
 .sgroup.is-open > .sgroup-head .sgroup-chev { transform: rotate(45deg); }
-.sgroup-page { flex: none; font-size: var(--text-sm); }
+.sgroup-page { flex: none; margin-left: auto; font-size: var(--text-sm); }
 .sgroup-body { padding: 0 0 var(--space-3) var(--space-5); }
 .sgroup-body[hidden] { display: none; }
 .sgroup-body ul.prows { max-width: none; border-top: 1px solid var(--rule); }
@@ -1030,28 +1042,27 @@ ul.sgroup-paper { list-style: none; margin: 0 0 var(--space-3); padding: 0 0 0 v
 @media (max-width: 40rem) {
   .index-people .fbar:not(:has(.people-sort:not([hidden]))) .fbar-toggle { display: none; }
 }
-/* A search-only bar has nothing to open on a phone. */
-.fbar:not(:has(.fbar-pills, .fbar-ctls)) .fbar-toggle { display: none; }
+/* A bar with nothing to choose has nothing to open on a phone. */
+.fbar:not(:has(.fbar-pills:not([hidden]), .fbar-ctls)) .fbar-toggle { display: none; }
 
 /* The search page: one list of rows, each with its face, charm, record tag
    or scan, a line saying what kind of thing it is, and the words that
    matched in bold. */
-.search-near { margin: var(--space-3) 0; color: var(--ink-soft); }
-.search-near[hidden] { display: none; }
 .search-rows .prow-main a b { font-weight: 900; }
-.kind-line { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); }
-.kind-line .icon { width: 0.95em; height: 0.95em; color: var(--muted); }
+/* The kind stands on the line of the words after it, not on its icon's. */
+.kind-line { display: inline-flex; align-items: baseline; gap: 0.3rem; color: var(--ink-soft); }
+.kind-line .icon { align-self: center; width: 0.95em; height: 0.95em; color: var(--muted); }
 .prow-face.is-thumb { border-radius: var(--radius-md); }
 .prow-face.is-charm img { width: 100%; height: 100%; }
 
 /* A soft box: a quiet block where a list would be when there is nothing to
    list. */
-.soft-box { max-width: 40rem; padding: var(--space-5) var(--space-5); background: var(--surface); border: 1px solid var(--rule);
+.soft-box { max-width: var(--measure-prose); padding: var(--space-5) var(--space-5); background: var(--surface); border: 1px solid var(--rule);
             border-radius: var(--radius-md); color: var(--ink-soft); }
 .soft-box p { margin: 0; }
 
 /* How to read the dates: what you see, what it means, an example. */
-.table-wrap { max-width: 50rem; overflow-x: auto; margin: var(--space-4) 0; }
+.table-wrap { overflow-x: auto; margin: var(--space-4) 0; }
 table.date-marks { width: 100%; border-collapse: collapse; }
 table.date-marks th, table.date-marks td { text-align: left; vertical-align: top; padding: var(--space-3) var(--space-3);
                                            border-bottom: 1px solid var(--rule); font-weight: 400; }
@@ -1067,7 +1078,7 @@ table.date-marks strong { font-variant-numeric: tabular-nums lining-nums; }
 
 /* Where the records differ: a block for each fact, its versions side by
    side with an "or" between. */
-.records-differ-person { margin: var(--space-5) 0; max-width: 60rem; }
+.records-differ-person { margin: var(--space-5) 0; }
 .records-differ-person ul.prows { margin-bottom: var(--space-3); }
 .differ-block { margin: 0 0 var(--space-4) var(--space-5); padding: var(--space-3) var(--space-4); background: var(--surface);
                 border: 1px solid var(--rule); border-radius: var(--radius-md); }
@@ -1111,9 +1122,9 @@ ul.pcards.home-lines { grid-template-columns: repeat(auto-fit, minmax(min(var(--
 /* The one link after a list ("All 20 family names", "Everyone on this site")
    stands clear of its last row, on every page. */
 .home-lines-all, .after-list { margin: var(--space-3) 0 0; }
-.pcard { display: flex; flex-direction: column; height: 100%; overflow: hidden; text-decoration: none; color: var(--ink);
-         background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-md); }
-.pcard:hover { border-color: var(--ink); }
+/* No box round it: the picture, and its caption under it on the page's own
+   paper, the title in the serif, as a picture stands in a book. */
+.pcard { display: flex; flex-direction: column; height: 100%; text-decoration: none; color: var(--ink); }
 .pcard:hover .pcard-title { text-decoration: underline; }
 .pcard-pic { position: relative; display: block; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-sunken); }
 .pcard-pic > img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -1139,16 +1150,16 @@ img[src$="symbols/page-photo.svg"]:not(.page-symbol):not(.pcard-charm) {
                font-size: var(--text-xs); line-height: 1.6; }
 /* A photo tile: the caption and year over the picture's bottom edge, on a
    dark fade, and no box under it. */
-.pcard.is-overlay { position: relative; }
+.pcard.is-overlay { position: relative; overflow: hidden; }
 .pcard.is-overlay .pcard-pic { aspect-ratio: 1 / 1; }
 .pcard.is-overlay .pcard-body { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--space-5) var(--space-2) var(--space-2);
                                 background: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0)); }
-.pcard.is-overlay .pcard-title { color: #fff; font-weight: 600; font-size: var(--text-sm);
+.pcard.is-overlay .pcard-title { color: #fff; font-family: var(--font-sans); font-weight: 600; font-size: var(--text-sm);
                                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcard.is-overlay .pcard-sub { color: rgb(255 255 255 / 0.82); font-size: var(--text-xs); }
 .pcard-badge .icon { width: 0.95rem; height: 0.95rem; }
 .pcard-body { display: block; padding: var(--space-2) var(--space-3) var(--space-3); line-height: 1.35; }
-.pcard-title { display: block; color: var(--link); font-weight: 700; }
+.pcard-title { display: block; color: var(--ink); font-family: var(--font-serif); font-weight: 700; font-size: var(--text-lg); line-height: 1.25; }
 .pcard-sub { display: block; margin-top: 2px; color: var(--muted); font-size: var(--text-sm); }
 /* A person page's photo strip (ul.pcards-strip): one row height (9rem,
    6.5rem on a phone), each picture as wide as its own shape, which the
@@ -1158,9 +1169,9 @@ img[src$="symbols/page-photo.svg"]:not(.page-symbol):not(.pcard-charm) {
    or keyboard focus; the last tile may be words on the soft ground ("+5
    more", "Open gallery"), as tall as the row. */
 ul.pcards.pcards-strip { --strip-h: 9rem; display: flex; flex-wrap: wrap; gap: var(--space-2);
-                         max-width: 60rem; margin-top: var(--space-3); }
+                         margin-top: var(--space-3); }
 @media (max-width: 40rem) { ul.pcards.pcards-strip { --strip-h: 6.5rem; } }
-.pcard.is-strip { border: 0; background: var(--surface-sunken); height: calc(var(--strip-h) + var(--cap-h, 0px)); max-width: 100%; }
+.pcard.is-strip { overflow: hidden; background: var(--surface-sunken); height: calc(var(--strip-h) + var(--cap-h, 0px)); max-width: 100%; }
 .pcard.is-strip .pcard-pic { position: relative; aspect-ratio: auto; height: var(--strip-h); flex: none; }
 /* A place or an event page's strip (.has-caps): one line of caption under
    each picture, no wider than it and cut with an ellipsis, its room kept
@@ -1181,7 +1192,7 @@ ul.pcards.pcards-strip.has-caps { --cap-h: 1.5rem; }
 .pcard.is-strip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .pcard.is-words { width: 7rem; justify-content: center; align-items: center; text-align: center; background: var(--surface); }
 .pcard.is-words .pcard-body { padding: var(--space-2); }
-.pcard.is-words .pcard-title { color: var(--ink); }
+.pcard.is-words .pcard-title { font-family: var(--font-sans); font-size: var(--text-base); }
 .pcard.is-words:hover { outline: 1px solid var(--ink); }
 .pcard.is-words:hover .pcard-sub { text-decoration: underline; }
 @media print { .pcard.is-strip .pcard-pic::after { display: none; } }
@@ -1252,7 +1263,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .photo-strip figcaption { font-size: var(--text-xs); color: var(--muted); font-style: italic; margin-top: var(--space-1); }
 
 /* A photo's own page, a workshop (TOOLING 12, "Photo pages"): one framed
-   block, the picture on a dark table at the left with its tools on it, the
+   block, the picture on a dark table at the left with its tools over it, the
    inspector at the right, the versions in a strip along the bottom. The
    table is dark in both themes, so a photo always sits on the same ground;
    paper prints it white. The viewer (_viewer.html, vendor/fha-viewer.js) is
@@ -1290,8 +1301,9 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
    table's own room). The table never scrolls by itself: a plain wheel or
    swipe scrolls the page; a zoomed picture moves by dragging or the arrow
    keys (vendor/fha-viewer.js). */
-.ws-viewport { position: absolute; inset: 0; display: flex; overflow: hidden; padding: 3.25rem 3rem 2.75rem;
+.ws-viewport { position: absolute; inset: 0; display: flex; overflow: hidden; padding: var(--space-4);
                container-type: size; touch-action: pan-x pan-y; }
+.ws-arrow ~ .ws-viewport { padding-inline: 3rem; }   /* room for the arrows beside the picture */
 .ws-viewport.is-zoomed { touch-action: none; }
 .ws-viewport:focus-visible { outline: 2px solid var(--table-ink); outline-offset: -4px; }
 .ws-item { margin: auto; max-width: 100%; }
@@ -1306,7 +1318,11 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .ws-viewport.is-zoomed .ws-frame { max-width: none; }
 .ws-viewport.is-zoomed .ws-frame img { max-width: none; max-height: none; }
 .ws-viewport.is-dragging { cursor: grabbing; user-select: none; }
-.ws-tools { position: absolute; z-index: 2; top: var(--space-2); right: var(--space-2); display: flex; gap: var(--space-1); }
+/* The tools in a strip of their own over the picture, so none ever covers a
+   word of a zoomed page; at its left, which picture is in view. */
+.ws-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); flex: none;
+          padding: var(--space-1) var(--space-2); background: var(--table-edge); }
+.ws-tools { display: flex; gap: var(--space-1); margin-left: auto; }
 .ws-arrow { position: absolute; z-index: 2; top: 50%; transform: translateY(-50%); display: flex; align-items: center;
             justify-content: center; width: 2.25rem; height: 3rem; padding: 0; border: 1px solid rgb(255 255 255 / 0.3);
             border-radius: var(--radius-md); background: rgb(0 0 0 / 0.55); color: #fff; cursor: pointer; }
@@ -1316,6 +1332,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 .ws-arrow.is-next { right: var(--space-2); }
 .ws-chip { position: absolute; z-index: 2; left: var(--space-2); bottom: var(--space-2); margin: 0; padding: 2px var(--space-2);
            border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.7); color: #fff; font-size: var(--text-xs); }
+.ws-bar .ws-chip { position: static; padding: 0 var(--space-1); background: none; font-size: var(--text-sm); }
 .ws-film { list-style: none; margin: 0; padding: var(--space-2) var(--space-3); display: flex; gap: var(--space-3);
            overflow-x: auto; background: var(--table-edge); max-width: none; }
 .ws-film li { margin: 0; flex: none; }
@@ -1429,7 +1446,8 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
   .ws-body { display: contents; }   /* the strip of versions sits right under the picture */
   .ws .ws-table { order: 1; } .ws .ws-film { order: 2; } .ws .insp { order: 3; }
   .insp { max-height: none; overflow: visible; border-left: 0; border-top: 1px solid var(--rule); }
-  .ws-viewport { padding: 3rem 2.75rem 2.5rem; }
+  .ws-viewport { padding: var(--space-3); }
+  .ws-arrow ~ .ws-viewport { padding-inline: 2.75rem; }
 }
 @media (max-width: 30rem) {
   .ws-top { font-size: var(--text-xs); padding-inline: var(--space-2); }
@@ -1439,6 +1457,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
 @media (pointer: coarse) {
   .ws-tools .ib, .popup .ib { width: 2.75rem; height: 2.75rem; }
   .ws-arrow { width: 2.75rem; }
+  .ws-arrow ~ .ws-viewport { padding-inline: 3.5rem; }
 }
 /* Full width (vendor/fha-viewer.js): the box breaks out of the page's column
    to the window's width, in place, so the page above and below keeps its
@@ -1453,12 +1472,7 @@ blockquote.voice-quote .fn-ref, blockquote.voice-quote .play-from { font-family:
   .ws.is-wide, .source-record .ws.is-wide { width: var(--ws-w, auto); max-width: none;
                 margin-left: calc(-1 * var(--ws-shift, 0px));
                 border-left-width: 0; border-right-width: 0; border-radius: 0; }
-  .ws.is-wide .ws-table .ws-stage { aspect-ratio: auto; height: 90vh; max-height: 90vh; }
-}
-@media screen and (min-width: 48rem) {
-  .source-frame.has-record.has-wide-viewer { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .source-frame.has-record.has-wide-viewer .source-head, .source-frame.has-record.has-wide-viewer .source-record, .source-frame.has-record.has-wide-viewer .source-facts, .source-frame.has-record.has-wide-viewer .source-reads { grid-column: 1; grid-row: auto; }
-  .source-frame.has-record.has-wide-viewer .record-hold { position: static; }
+  .ws.is-wide .ws-table .ws-stage { aspect-ratio: auto; height: calc(94vh - 3.25rem); max-height: none; }
 }
 @media (max-width: 39.99rem) {
   .ws-tools [data-viewer-wide] { display: none !important; }
@@ -1513,7 +1527,7 @@ ul.pcards.is-wall { --cols: 2; --hs: 10; --u: calc(var(--card-min) / 41);
                       --u: calc(100cqi / (41 * var(--cols) - 1)); }
 }
 ul.pcards.is-wall > .ptile { grid-row: span var(--span, 31); min-width: 0; padding-bottom: var(--u); }
-.pcard.is-tile { height: 100%; border: 0; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.pcard.is-tile { height: 100%; background: var(--surface-sunken); }
 .pcard.is-tile .pcard-pic { aspect-ratio: auto; height: 100%; background: transparent; }
 .pcard.is-tile .pcard-pic > img { height: 100%; transition: filter 0.15s; }
 .pcard.is-tile:hover .pcard-pic > img, .pcard.is-tile:focus-visible .pcard-pic > img { filter: brightness(1.08); }
@@ -1604,7 +1618,7 @@ ul.prows.gallery-owner .prow { border-bottom: 0; padding: 0; }
 ul.photo-row { list-style: none; margin: 0; padding: 0; max-width: none; display: flex; gap: var(--space-1); }
 ul.photo-row > li { flex: var(--r) 1 0; min-width: 0; margin: 0; position: relative;
                     max-width: calc(var(--r) * 16rem); }   /* a few photos stay a row, not a wall */
-ul.photo-row a { display: block; position: relative; border-radius: var(--radius-md); overflow: hidden;
+ul.photo-row a { display: block; position: relative; overflow: hidden;
                  background: var(--surface-sunken); }
 ul.photo-row img { display: block; width: 100%; height: auto; aspect-ratio: var(--r); object-fit: cover; }
 ul.photo-row a:hover img, ul.photo-row a:focus-visible img { filter: brightness(1.08); }
@@ -1698,16 +1712,22 @@ body.popup-open { overflow: hidden; }
    column (see "A source page's frame", below), and "What it reads" beside it
    (the right column from 48rem, under the scan on a phone). */
 .source-record .ws { margin: 0; }
+/* The scan is what the reader came for: as tall as the window has room for
+   with its tools and the strip of pages in view. */
+.source-record .ws-table .ws-stage { max-height: max(16rem, calc(100vh - 9rem)); }
 article.source .source-reads h2 { margin-top: 0; }
 .source-reads .reads-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .source-reads .transcript { max-width: none; }
 .source-reads .reads-scroll > .transcript > :first-child { margin-top: 0; }
+/* Words under the scan keep the reading width; a table of columns may use
+   the page's. */
+.scan-wide .source-reads .transcript > :not(pre), .words-under .source-reads .transcript > :not(pre) { max-width: var(--measure-prose); }
 /* With the scan beside it the words scroll inside their own box, as tall as
    the table (about 70% of the screen), so a long text never pushes the page
    far past the scan; the script turns the scan as they are read. A soft
    shadow shows at the edge that has more, as the inspector's does. */
 @media (min-width: 48rem) {
-  .source-frame.has-reads .reads-scroll { max-height: min(62vh, 36rem); overflow-y: auto; padding-right: var(--space-3);
+  .source-frame.has-reads:not(.scan-wide) .reads-scroll { max-height: min(62vh, 36rem); overflow-y: auto; padding-right: var(--space-3);
     background:
       linear-gradient(var(--paper) 30%, transparent) top / 100% 2rem no-repeat local,
       linear-gradient(transparent, var(--paper) 70%) bottom / 100% 2rem no-repeat local,
@@ -1781,29 +1801,35 @@ article.source .source-reads h2 { margin-top: 0; }
 .page-kind + h1 { margin-top: var(--space-1); }
 
 /* Drawn symbols (design/symbols/; docs/DESIGN.md, "Symbols"). Decoration
-   only: each sits beside words that say the same thing, takes no room of its
-   own, and stays off paper.
+   only: each sits beside words that say the same thing, and stays off paper.
 
-   A page's charm (or a source's record tag) is the title's first child. On
-   a screen narrower than 80rem it sits in line, left of the title's first
-   word, a little smaller than the title's capitals (a tag a little taller).
-   Where the sheet's side padding is at its full 4rem (the widest symbol,
-   the 3rem tag, plus its 0.5rem gap, plus 0.5rem of paper to its left; the
-   padding is 5vw up to 4rem, so that starts at 80rem, in rem so larger text
-   counts too) it hangs in the left margin beside the title's first line
-   instead, so the title wraps exactly as it would without it. There a
-   charm is 2.6rem square, a tag 3rem by 3.9rem. The title that holds one is marked has-symbol
-   by its template, so its position does not depend on :has(). */
-.page-symbol { display: inline-block; width: auto; height: 0.85em; margin-right: 0.3em; vertical-align: -0.08em; }
+   A page's charm (or a source's record tag) is the title's first child, and
+   it always stands in line with the page's text, never out in the sheet's
+   margin. On a phone, and on a page whose title stands alone (Search,
+   People), it sits before the title's first word, a little smaller than the
+   title's capitals (a tag a little taller), pulled left by its own blank edge
+   so the drawing starts where the words above and below it do.
+
+   Where the page's kind is named over the title ("Source, Census"), a screen
+   of 40rem or more has room for it beside those two lines together. It is
+   about as tall as they are, its drawn edge stands on the text's own left
+   edge, under the breadcrumb and over the scan (a tag's box has a blank edge
+   of 0.26rem, a charm's about 0.125rem), and the kind and every line of the
+   title start clear of it. The template marks both lines has-symbol, so
+   nothing here depends on :has(). Screen only: on paper the symbol is gone
+   and both lines start at the left again. */
+.page-symbol { display: inline-block; width: auto; height: 0.85em; margin: 0 0.3em 0 -0.06em; vertical-align: -0.08em; }
 .page-symbol.record-tag { height: 1.15em; vertical-align: -0.2em; }
-@media (min-width: 80rem) {
-  h1.has-symbol { position: relative; }
-  .page-symbol { --charm-h: 2.6rem; display: block; position: absolute;
-                 right: calc(100% + var(--space-2)); top: calc((1lh - var(--charm-h)) / 2);
-                 width: 2.6rem; height: var(--charm-h);
-                 object-fit: contain; object-position: right center; }
-  /* The taller tag hangs from the top of the title's first line. */
-  .page-symbol.record-tag { --charm-h: 3.9rem; width: 3rem; height: var(--charm-h); top: 0; object-position: right top; }
+@media screen and (min-width: 40rem) {
+  .page-kind.has-symbol, .page-kind + h1.has-symbol { padding-left: 3.75rem; }
+  .source-head .page-kind.has-symbol, .source-head .page-kind + h1.has-symbol { padding-left: 3.5rem; }
+  .page-kind + h1.has-symbol { position: relative; }
+  .page-kind + h1.has-symbol > .page-symbol {
+    --symbol-h: 3.4rem; position: absolute; left: -0.125rem; margin: 0; height: var(--symbol-h);
+    /* Centred on the kind line, the gap under it and the title's first line
+       (1.1em, h1's line height; the lh unit is too new for some phones). */
+    top: calc((1.1em - var(--text-sm) * var(--leading-body) - var(--space-1) - var(--symbol-h)) / 2 + 0.15rem); }
+  .page-kind + h1.has-symbol > .page-symbol.record-tag { --symbol-h: 3.9rem; left: -0.26rem; }
 }
 /* A timeline line with a mark (born, married) shows it in the bullet's place:
    its left edge where a bullet's is, so a long timeline keeps one clean edge. */
@@ -1867,7 +1893,7 @@ article.source .source-reads h2 { margin-top: 0; }
   ul.pcards.gallery-cards { display: block; columns: 3; column-gap: 14pt; }
   ul.pcards.gallery-cards > li { break-inside: avoid; margin: 0 0 4pt; }
   ul.pcards.gallery-cards > .index-group { column-span: all; margin-top: 10pt; }
-  ul.pcards.gallery-cards .pcard { display: block; height: auto; border: 0; border-radius: 0; background: none; }
+  ul.pcards.gallery-cards .pcard { display: block; height: auto; }
   ul.pcards.gallery-cards .pcard-pic { display: none; }
   ul.pcards.gallery-cards .pcard-body { padding: 0; }
   /* No picture column on paper: the date, title and facts take the line. */
@@ -1878,39 +1904,64 @@ article.source .source-reads h2 { margin-top: 0; }
 .cite-copy { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .cite-copy[hidden] { display: none; }
 .cite-copied { color: var(--muted); font-style: italic; }
-/* A source page's frame: the title, the facts and the citation in the
-   right column, then what the record says and who it names; the scan in the
-   left, one grid; with a typed text, its words ("What it reads") take the
-   right column under the citation and the facts go under the frame, full
-   width. In the
-   page the title comes first, so a screen reader and a phone meet it before
-   the record; the columns put the record at the left from 48rem. The charm or tag beside the title hangs in the gap between
-   the columns, which is wide enough for it from 80rem. */
+/* A source page's frame: the title across the page, then the record. A scan
+   wider than tall (`scan-wide`) takes the whole width, with Key facts and
+   the citation side by side under it, then what the record says and who it
+   names, then its words. An upright scan has the facts beside it from 48rem,
+   about 60 to 40 in its favour once there is room (64rem), and with a typed
+   text its words follow them there while the facts go under both, full
+   width; words with a set-apart line too long for that column (`words-under`)
+   go under the scan, full width, and the facts keep their place beside it.
+   With no scan the words take the scan's place. In the page the order
+   is always title, record, facts, words, so a phone shows the scan first and
+   reaches the facts before a long text. */
 .source-frame { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); margin: 0 0 var(--space-6); }
-.source-head h1 { font-size: var(--text-xl); margin: var(--space-1) 0 var(--space-3); }
-.source-head dl.meta { margin: var(--space-4) 0; max-width: none; }
+.source-head h1 { font-size: clamp(var(--text-xl), 3.4vw, var(--text-2xl)); margin: var(--space-1) 0 0; max-width: none; }
+.source-about > :first-child { margin-top: 0; }
+.source-about > :last-child { margin-bottom: 0; }
+.source-about dl.meta { margin: 0 0 var(--space-4); max-width: none; }
+/* With the frame's own gap, the space every heading on the page has above it. */
+.source-facts, .source-reads { margin-top: calc(var(--space-6) - var(--space-5)); }
+.source-facts > .section > :last-child { margin-bottom: 0; }
 @media (min-width: 48rem) {
-  .source-frame.has-record { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start;
-                             column-gap: var(--space-6); }
-  .source-frame.has-record .source-head { grid-column: 2; grid-row: 1; }
-  .source-frame.has-record .source-record { grid-column: 1; grid-row: 1; }
-  /* The record spans both rows; the room it needs beyond the title and citation goes to the second row. */
-  .source-frame.has-facts, .source-frame.has-reads { grid-template-rows: auto 1fr; }
-  .source-frame.has-facts .source-record, .source-frame.has-reads .source-record { grid-row: 1 / span 2; }
-  .source-frame.has-facts .source-facts, .source-frame.has-reads .source-reads { grid-column: 2; grid-row: 2; }
-  /* With no scan and no player, the words take the left. */
-  .source-frame.reads-left .source-reads { grid-column: 1; grid-row: 1 / span 2; }
-  /* With words in the frame, what the record says and who it names come
-     under both columns, full width (and before the words in the page, so a
-     phone reaches them first). */
-  .source-frame.facts-below { grid-template-rows: auto 1fr auto; }
-  .source-frame.facts-below .source-facts { grid-column: 1 / -1; grid-row: 3; }
-  /* The scan stays beside the words while they scroll: it holds its place
-     in its column, down to the end of the words. */
-  .source-frame.has-reads .source-record { align-self: stretch; }
-  .source-frame.has-reads .record-hold { position: sticky; top: var(--space-4); }
+  .source-frame.has-record:not(.scan-wide) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start;
+                                             column-gap: var(--space-6); }
+  .source-frame.has-record:not(.scan-wide) .source-head { grid-column: 1 / -1; grid-row: 1; }
+  .source-frame.has-record:not(.scan-wide) .source-record { grid-column: 1; grid-row: 2; }
+  .source-frame.has-record:not(.scan-wide) .source-about { grid-column: 2; grid-row: 2; }
+  /* The record spans both rows; the room it needs beyond the facts goes to the second. */
+  .source-frame.has-facts:not(.scan-wide), .source-frame.has-reads:not(.scan-wide) { grid-template-rows: auto auto 1fr; }
+  .source-frame.has-facts:not(.scan-wide) .source-record,
+  .source-frame.has-reads:not(.scan-wide) .source-record { grid-row: 2 / span 2; }
+  .source-frame.has-facts:not(.scan-wide) .source-facts,
+  .source-frame.has-reads:not(.scan-wide) .source-reads { grid-column: 2; grid-row: 3; }
+  .source-frame.has-reads.reads-left:not(.scan-wide) .source-reads { grid-column: 1; grid-row: 2 / span 2; margin-top: 0; }
+  .source-frame.facts-below:not(.scan-wide) { grid-template-rows: auto auto 1fr auto; }
+  .source-frame.facts-below:not(.scan-wide) .source-facts { grid-column: 1 / -1; grid-row: 4; }
+  .source-frame.words-under .source-facts, .source-frame.words-under .source-reads { grid-column: 1 / -1; }
+  /* An upright scan stays beside the words while they scroll: it holds its
+     place in its column, down to the end of the words. */
+  .source-frame.has-reads:not(.scan-wide) .source-record { align-self: stretch; }
+  .source-frame.has-reads:not(.scan-wide) .record-hold { position: sticky; top: var(--space-4); }
   /* A recording's words sit beside its player: no need for the way to them. */
   .source-frame.has-listen .player-words { display: none; }
+  /* Under a wide scan: Key facts and the citation in two halves, and so what
+     the record says and who it names while both lists are short. */
+  .scan-wide .source-about, .scan-wide.facts-short .source-facts {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: var(--space-5) var(--space-6);
+    align-items: start; }
+  .scan-wide .source-about dl.meta, .scan-wide .cite-box { margin: 0; }
+  .scan-wide.facts-short .source-facts h2 { margin-top: 0; }
+}
+@media (min-width: 64rem) {
+  .source-frame.has-record:not(.scan-wide):not(.has-listen) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
+/* The viewer at full width: everything in one column, after the rules above
+   so it wins over the places they give. */
+@media screen and (min-width: 48rem) {
+  .source-frame.has-record.has-wide-viewer:not(.scan-wide) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .source-frame.has-record.has-wide-viewer:not(.scan-wide) > * { grid-column: 1; grid-row: auto; }
+  .source-frame.has-record.has-wide-viewer:not(.scan-wide) .record-hold { position: static; }
 }
 /* A recording's player where a scan would show, and the way to its words. */
 .source-player { margin: 0 0 var(--space-3); padding: var(--space-4); background: var(--surface);
@@ -1918,17 +1969,12 @@ article.source .source-reads h2 { margin-top: 0; }
 .source-player audio { display: block; width: 100%; }
 .source-player figcaption { margin-top: var(--space-2); font-size: var(--text-sm); color: var(--ink-soft); }
 .player-words, .record-photo-link { margin: var(--space-2) 0 0; font-size: var(--text-sm); }
-@media (min-width: 80rem) { .source-frame.has-record { column-gap: var(--space-8); } }
 /* The sections of the page are a step under the frame's title, at every width. */
 article.source h2 { font-size: var(--text-lg); margin-top: var(--space-6); }
 /* A proof argument's own parts (The question, The evidence ...) sit under
    "The argument" as small headings, so the section's title reads first. */
 article.source .proof-argument .prose h3 { font-family: var(--font-sans); font-size: var(--text-base); margin: var(--space-5) 0 var(--space-2); }
 .source-facts > .section:first-child > h2:first-child { margin-top: 0; }
-/* Every list on the page ends where the facts and the citation end. */
-article.source ul.prows, article.source ul.rrows { max-width: none; }
-/* A place's Sources end where its Photographs heading and its facts end. */
-article.place ul.rrows { max-width: none; }
 /* A mark stays with its words; the long "no mark" sentence wraps, so it never
    pushes a phone's page sideways. */
 .mark-legend .legend-item { white-space: nowrap; }
@@ -1940,7 +1986,7 @@ article.place ul.rrows { max-width: none; }
 /* What this record says: a mark, what it says, what it supports and for
    whom, on light rules under the heavy one, as Key facts are. With the
    three parts only, the header row is for a screen reader alone. */
-table.claims.says { border-top: var(--rule-heavy); font-size: var(--text-base); }
+table.claims.says { border-top: var(--rule-heavy); margin-top: 0; font-size: var(--text-base); }
 table.claims.says th, table.claims.says td { padding: var(--space-3) var(--space-3) var(--space-3) 0; vertical-align: top; }
 table.claims.says.says-bare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 table.claims.says td.claim-mark { width: 1.75rem; }
@@ -2108,7 +2154,6 @@ dl.summary dt:target, dl.summary dt:target + dd { background: color-mix(in srgb,
    closed. The control is a <details>, so it works with no script; it and the
    decade jump are the site's own .ctl. A browser without :has() shows the
    whole list. Nothing hides a row on paper: every row prints. */
-.stories-fold { max-width: 60rem; }
 @media screen { .stories-fold:has(.stories-more:not([open])) .np-rest { display: none; } }
 .stories-more { margin-top: var(--space-3); }
 .stories-more > summary { cursor: pointer; list-style: none; width: fit-content; font-weight: 600; }
@@ -2165,6 +2210,10 @@ ul.says-list .says-page { color: var(--ink-soft); }
 .tl-thumb:hover img { filter: brightness(1.1); }
 /* A record that names the person in someone else's fact (an informant). */
 .rrow-n.rrow-named { font-style: italic; white-space: normal; }
+/* The records that only name the person, folded under the list (#838). */
+.records-also { margin-top: var(--space-4); }
+.records-also > summary { cursor: pointer; }
+.records-also > .rrows { margin-top: var(--space-3); }
 .set-aside-rows { display: none; }
 .show-set-aside .set-aside-rows { display: block; }
 .rrow > .set-aside-rows { margin: var(--space-1) 0 0; padding-left: 1.2em; font-size: var(--text-sm); color: var(--ink-soft); }
@@ -2207,7 +2256,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 
 /* Place-page embedded map (OpenStreetMap iframe). A plain frame; degrades to an empty ruled frame when offline (the Map row in Key facts
    beside it always works). */
-.place-map { margin: var(--space-4) 0 var(--space-6); max-width: var(--measure); }
+.place-map { margin: var(--space-4) 0 var(--space-6); max-width: none; }
 .place-map iframe { display: block; width: 100%; height: 20rem; border: 1px solid var(--rule-strong); }
 /* An event page's rail: "Part of a series", the other events in date
    order on light rules, this one in bold with no fill. */
@@ -2219,7 +2268,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
                font-variant-numeric: tabular-nums; }
 /* "What the records say": one plain sentence a record, its date at the
    left as on a person's timeline, on light rules. */
-.event-claims { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: 52rem; }
+.event-claims { list-style: none; padding: 0; margin: 0; border-top: var(--rule-heavy); max-width: none; }
 .event-claims li { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); align-items: baseline;
                    padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
 .event-claims .ec-date { flex: 0 0 13rem; font-variant-numeric: tabular-nums; }
@@ -2247,86 +2296,12 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 .identity-question { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--muted); }
 
 
-/* 7. FAMILY TREE — index-entry nodes; branch color as a name underline */
+/* 7. LOW-CONFIDENCE LINES on the drawn charts */
 
-.fha-tree { overflow: hidden; border: none; background: none; border-radius: 0; padding: 0; }
-/* Pan/zoom viewport (large trees). The renderer draws into a fixed-height window
-   you drag and zoom; controls sit top-right. */
-.fha-tree-viewport { position: relative; overflow: hidden; width: 100%; }
-.fha-tree-controls { position: absolute; top: var(--space-2); right: var(--space-2);
-                     display: flex; gap: var(--space-2); z-index: 2; }
-.fha-tree-btn { min-height: 0; margin: 0; padding: 2px 8px; line-height: 1.4; background: var(--paper);
-                border: 1px solid var(--rule); border-radius: var(--radius-sm); text-decoration: none;
-                color: var(--ink); }
-.fha-tree-svg { display: block; cursor: grab; touch-action: none; user-select: none; }
-.fha-tree-svg:active { cursor: grabbing; }
-/* Edge kinds are told apart by dash pattern (reads in print and for colorblind
-   viewers), not color alone:
-     genetic — solid    · parent–child by blood
-     legal   — long dash · adoptive / step / foster / guardian / in-law  (SPEC 12.2)
-     other   — dotted    · friend / coworker / associate  (from affiliations)      */
-.fha-tree-edge        { fill: none; stroke: var(--rule-strong); stroke-width: 1.5; }
-.fha-tree-edge-legal  { stroke: var(--accent); stroke-dasharray: 6 3; }
-.fha-tree-edge-other  { stroke: var(--muted);  stroke-dasharray: 1 3; stroke-linecap: round; }
-.fha-tree-edge-social { stroke: var(--accent); stroke-dasharray: 6 3; }  /* back-compat alias → legal */
-/* A tie rated low (chart plan 08-7): thin and dash-dot, so it reads without colour or fading. */
-.fha-tree-edge-weak   { stroke-width: .75; stroke-dasharray: 8 3 2 3; opacity: .6; }
-/* A person linked to the subject only through a low tie: faded, with a dotted border. */
-.fha-node.fha-node-weak { opacity: .55; border-bottom: 1px dotted var(--rule-strong); }
 .ped-node.ped-weak { opacity: .55; border-style: dotted; }
 .fan-seg-weak { fill-opacity: .45; stroke: var(--rule-strong); stroke-dasharray: 3 3; }
 .fha-weak-key, .fan-key { color: var(--muted); font-size: var(--text-sm); }
-/* A husband and wife are joined by a short line between their cards; a later
-   marriage by a dotted one (the family chart's ped-link-later). */
-.fha-tree-couple       { fill: none; stroke: var(--rule-strong); stroke-width: 1.5; }
-.fha-tree-couple-later { stroke-dasharray: 2 3; stroke-linecap: round; }
-
-.fha-node { box-sizing: border-box; width: 200px; min-height: 64px;
-            display: flex; align-items: center; gap: var(--space-2);
-            border: none; border-bottom: 1px solid var(--rule); border-radius: 0; background: none;
-            padding: var(--space-1) var(--space-3) var(--space-1) 0;
-            position: relative; font-size: var(--text-xs); line-height: 1.25; }
-.fha-node-text { min-width: 0; }   /* let the name wrap/clamp instead of overflowing */
-
-/* Fixed-size portrait square (or a monogram placeholder). Size is locked so it
-   never disturbs the node's card geometry. */
-.fha-portrait { flex: none; width: 38px; height: 38px; object-fit: cover;
-                border-radius: var(--radius-sm); background: var(--surface-sunken); }
-.fha-portrait-empty { display: inline-flex; align-items: center; justify-content: center;
-                      font-family: var(--font-display); font-size: 1.05rem; color: var(--muted); }
-.fha-node[data-branch="1"] { --node-accent: var(--branch-1); }
-.fha-node[data-branch="2"] { --node-accent: var(--branch-2); }
-.fha-node[data-branch="3"] { --node-accent: var(--branch-3); }
-.fha-node[data-branch="4"] { --node-accent: var(--branch-4); }
-.fha-node[data-branch="5"] { --node-accent: var(--branch-5); }
-.fha-node[data-branch="6"] { --node-accent: var(--branch-6); }
-.fha-node[data-branch="7"] { --node-accent: var(--branch-7); }
-
-.fha-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-clamp: 2;
-            font-family: var(--font-display); font-weight: 700; font-size: var(--text-sm); line-height: 1.15;
-            max-width: 100%; overflow: hidden;
-            border-bottom: 2px solid var(--node-accent, var(--rule-strong)); padding-bottom: 1px; }
-a.fha-name { color: var(--ink); text-decoration: none; }
-a.fha-name:hover { color: var(--accent); }
-.fha-node-nolink .fha-name { border-bottom-style: dotted; color: var(--muted); }
-.fha-dates { display: block; color: var(--muted); font-variant-numeric: oldstyle-nums; }
-
-.fha-toggle { position: absolute; top: 0; right: 0; border: none; background: none; color: var(--muted);
-              cursor: pointer; font-size: var(--text-sm); line-height: 1; padding: 0; }
-.fha-toggle:hover { color: var(--accent); }
 .fha-tree-note { color: var(--muted); font-size: var(--text-sm); }
-/* A living relative on the shared site: the word "Private", nothing else,
-   styled like the family chart's private card. */
-.fha-node-private .fha-name { font-family: var(--font-sans); font-size: var(--text-xs);
-                              text-transform: uppercase; letter-spacing: var(--tracking-caps);
-                              color: var(--muted); border-bottom-color: var(--rule); }
-/* A person met a second time: a smaller card whose button jumps to the first. */
-.fha-node-repeat { width: 150px; border-bottom-style: dashed; }
-.fha-repeat-link, .fha-also-shown { border: none; background: none; padding: 0; margin: 0;
-                                    font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.fha-repeat-link .fha-name { border-bottom-style: dashed; }
-.fha-also-shown { display: block; color: var(--accent); font-size: var(--text-xs); }
-.fha-repeat-link:hover .fha-name, .fha-also-shown:hover { color: var(--accent); }
 
 
 /* 8. REGISTER PATTERNS — the genealogy-native details and charts */
@@ -2343,9 +2318,9 @@ a.fha-name:hover { color: var(--accent); }
 .person-portrait { float: right; width: var(--portrait-width); height: auto; aspect-ratio: 9 / 11; object-fit: cover;
                    border-radius: var(--radius-md); background: var(--surface-sunken);
                    margin: 0 0 var(--space-4) var(--space-5); }
-/* On a phone a short head (a name and no summary) would leave Key facts
-   squeezed into the strip beside the portrait: they start under it. */
-@media (max-width: 32rem) { .person-portrait { width: min(var(--portrait-width), 7rem); } .person-facts { clear: right; } }
+/* Key facts always start under the portrait (`clear`, below), so they reach
+   the page's right edge however short the head beside it is. */
+@media (max-width: 32rem) { .person-portrait { width: min(var(--portrait-width), 7rem); } }
 /* On the narrowest phones the portrait sits above the name, so a long name
    has the whole line and only a word longer than the line ever breaks. */
 @media screen and (max-width: 22.5rem) {
@@ -2372,7 +2347,7 @@ a.fha-name:hover { color: var(--accent); }
 .facts-head + dl.summary { margin-top: 0; }
 /* Key facts and the family sentences side by side on a wide screen; the
    family sits on its own thick rule, one sentence a line. */
-.person-facts { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+.person-facts { display: grid; clear: right; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
                 gap: 0 var(--space-6); align-items: start; }
 .person-facts > :only-child { grid-column: 1 / -1; }
 @media (max-width: 48rem) { .person-facts { grid-template-columns: minmax(0, 1fr); } }
@@ -2406,14 +2381,17 @@ a.fha-name:hover { color: var(--accent); }
 /* The Family section's family tree: drawn by the Charts page's renderer
    (vendor/fha-charts.js) once the page's words are showing. A joined
    switch picks the view and a toggle shows or hides the step-family; the
-   drawing scrolls sideways in its own box when it is wider than the screen,
-   opened on the person. The boxes, lines and colours are the charts'
+   drawing sits in the site's tree frame (.tree-frame), opened on the person. The boxes, lines and colours are the charts'
    (.family-chart below). */
 .ptree { display: flex; flex-direction: column; }
 .ptree-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
                margin: 0 0 var(--space-3); }
-.ptree-body { overflow-x: auto; padding: var(--space-2) 0;
-              min-height: calc(var(--ptree-h-phone, 0px) + 2 * var(--space-2));
+/* A tree's joined switch goes on to a second row when the reader's text is
+   too large for one, a line between the choices and between the rows. */
+.ptree-tools .text-switch, .chart-bar .seg { flex-wrap: wrap; max-width: 100%; }
+.ptree-tools .text-switch button, .chart-bar .seg > button { flex: 1 1 auto; justify-content: center; border-left: 0;
+                                                             box-shadow: -1px 0 var(--rule), 0 -1px var(--rule); }
+.ptree-body { overflow-x: auto; min-height: var(--ptree-h-phone, 0px);
               /* A drawing wider than its room shows a soft shadow at the
                  edge it runs past, so the reader can tell it scrolls even
                  where the scroll bar stays hidden until touched. The paper
@@ -2423,18 +2401,21 @@ a.fha-name:hover { color: var(--accent); }
                 linear-gradient(to right, var(--paper) 40%, transparent) left / 2.5rem 100% no-repeat local,
                 linear-gradient(to left, var(--paper) 40%, transparent) right / 2.5rem 100% no-repeat local,
                 linear-gradient(to right, rgb(0 0 0 / 0.16), transparent) left / 1rem 100% no-repeat scroll,
-                linear-gradient(to left, rgb(0 0 0 / 0.16), transparent) right / 1rem 100% no-repeat scroll;
-              scrollbar-width: thin; }
-/* The tree fits 2, 4, 5 and then 6 children across as the screen widens
-   (the sheet stops growing at 68.125rem), so the room follows. */
-@media (min-width: 48rem) {
-  .ptree-body { min-height: calc(var(--ptree-h-mid, 0px) + 2 * var(--space-2)); }
+                linear-gradient(to left, rgb(0 0 0 / 0.16), transparent) right / 1rem 100% no-repeat scroll; }
+/* The tree fits 2, 3, 4 and then 5 children across as the screen widens
+   (`_PTREE_WIDTHS` in site.py), so the room follows. */
+@media (min-width: 44.25rem) {
+  .ptree-body { min-height: var(--ptree-h-mid, 0px); }
 }
-@media (min-width: 57rem) {
-  .ptree-body { min-height: calc(var(--ptree-h-wide, 0px) + 2 * var(--space-2)); }
+@media (min-width: 57.5rem) {
+  .ptree-body { min-height: var(--ptree-h-wide, 0px); }
 }
-@media (min-width: 68.125rem) {
-  .ptree-body { min-height: calc(var(--ptree-h-widest, 0px) + 2 * var(--space-2)); }
+@media (min-width: 71rem) {
+  .ptree-body { min-height: var(--ptree-h-widest, 0px); }
+}
+/* On a phone the strip of buttons after the tree (.tree-frame) has its room too. */
+@media screen and (max-width: 40rem) {
+  .ptree:not(.ptree-live) .ptree-body { min-height: calc(var(--ptree-h-phone, 0px) + 2.75rem); }
 }
 /* The first drawing keeps the room, so nothing below it moves; once the
    reader picks another view or the screen's width changes, the drawing's
@@ -2448,7 +2429,7 @@ a.fha-name:hover { color: var(--accent); }
 .ptree-plain li + li { margin-top: var(--space-1); }
 .ptree:not(.ptree-live) .ptree-body { order: -1; }
 .ptree:not(.ptree-live) .ptree-tools, .ptree:not(.ptree-live) .ptree-key { visibility: hidden; }
-.ptree-key { font-size: var(--text-xs); }
+.ptree-key { font-size: var(--text-xs); margin-top: var(--space-2); }
 .ptree-key:empty { display: none; }
 .ptree-charts { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
 /* A Private card on the family group sheet. */
@@ -2467,11 +2448,21 @@ a.fha-name:hover { color: var(--accent); }
    tokens, so custom.css can retint them. */
 .swarm { margin-top: var(--space-6); }
 .swarm-lede { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
-.swarm-chart { position: relative; max-width: 56rem; margin: var(--space-4) auto 0; }
-/* The words, key and size note first, then the chart across the whole
+/* The sentence and the key first, then the chart across the whole
    column, so its names are drawn large enough to read (fha-swarm.js drops
    any name that would come out under 12px; the tip and the list carry
    them all). */
+.swarm-chart { position: relative; max-width: 56rem; margin: var(--space-4) auto 0; }
+/* The ten who share most by name, in a fold under the bubbles with the look
+   of the Stories fold (.stories-more). Its line does not change, so an
+   arrow says it opens. */
+.swarm-top > summary > .icon { color: var(--ink); }
+.swarm-top[open] > summary > .icon { transform: rotate(180deg); }
+.swarm-top ol { columns: 2 18rem; column-gap: 3rem; list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+.swarm-top li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-3); align-items: baseline;
+                margin: 0; padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); break-inside: avoid; }
+.swarm-top-line { display: block; color: var(--muted); font-size: var(--text-sm); }
+@media (pointer: coarse), (max-width: 40rem) { .swarm-top > summary { min-height: 2.75rem; } }
 .swarm-lede-plain { max-width: var(--measure); margin-top: 0; color: var(--ink-soft); }
 /* fha-swarm.js cuts the drawing to its rings and caps it at one pixel a
    unit (an inline max-width), so a phone's column holds it whole and a wide
@@ -2507,8 +2498,6 @@ a.fha-name:hover { color: var(--accent); }
    right-hand column's numbers. */
 .swarm-list { columns: 2 18rem; column-gap: 3rem; font-size: var(--text-sm); }
 .swarm-list li { break-inside: avoid; }
-@media print { .swarm-tip { display: none; }
-               .swarm-chart svg, .swarm-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 
 /* A family group page (families/*.html): the couple drawn side by side (the
    .fgs block, below), then the children as a ledger table. It prints as a
@@ -2523,27 +2512,122 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
    a faded box a line resting on weak proof. Controls are plain words. */
 .chart-tools { display: grid; gap: var(--space-2); margin: var(--space-3) 0; }
 .chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--text-sm); }
-.chart-bar .ctl-picker { width: 17rem; }
+.chart-bar .ctl-picker { width: 15rem; }
+.chart-bar .ctl-picker input { text-overflow: ellipsis; }
 .chart-ctl-word { color: var(--muted); }
-.chart-print-tools { padding-top: var(--space-2); border-top: 1px solid var(--rule); }
+/* The zoom buttons over the family map. */
 .chart-zoom { max-width: none; display: flex; gap: var(--space-2); justify-content: flex-end; margin: var(--space-2) 0 0; }
 .chart-zoom[hidden] { display: none; }
-@media (max-width: 40rem) {
-  .chart-bar .seg { width: 100%; }
-  .chart-bar .seg > button { flex: 1 1 0; justify-content: center; padding: 0 var(--space-2); }
-  .chart-bar .ctl-picker { width: 100%; }
-}
 .chart-link { background: none; border: 0; padding: 0; font: inherit; font-size: var(--text-sm); color: var(--link);
   cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule-strong); }
 .chart-link:hover { text-decoration-color: var(--link); }
-.chart-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: baseline; }
-/* Who is chosen stays in sight while a long chart scrolls, so a click low in
-   the chart is seen to do something: at the top of the window, or at the
-   bottom on a phone, where the line comes after the chart. */
-.chart-selection { border-top: var(--rule-heavy); padding-top: var(--space-2); margin: var(--space-4) 0 var(--space-2);
-                   display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline;
-                   position: sticky; top: 0; z-index: 2; background: var(--paper); max-width: none; }
+/* "Options" and "Print or save": the rest of the controls, each in a panel
+   under its word, so the chart itself starts on the first screen. */
+.chart-menu { position: relative; }
+.chart-menu > summary { list-style: none; cursor: pointer; }
+.chart-menu > summary::-webkit-details-marker { display: none; }
+.chart-menu > summary:hover, .chart-menu[open] > summary { border-color: var(--ink); }
+.chart-menu > summary > .icon { color: var(--ink); }
+.chart-panel { position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; width: max-content; max-width: min(24rem, 92vw);
+               display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: var(--space-3);
+               background: var(--paper); border: 1px solid var(--rule-strong); border-radius: var(--radius-md); }
+.chart-panel-do { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); width: 100%;
+                  padding-top: var(--space-2); border-top: 1px solid var(--rule); }
+.chart-panel-do .ctl { text-align: left; }
+.chart-print-why { width: 0; min-width: 100%; margin: 0; }
+.chart-save-msg:empty { display: none; }
+.chart-lede { max-width: none; margin-bottom: var(--space-2); }
+.chart-lede .relate-link { margin: 0; }
+/* One line on a desktop whatever the chart, the name and the number: the
+   person's box gives way first, then the generations. */
+@media (min-width: 60rem) {
+  .chart-bar { flex-wrap: nowrap; }
+  .chart-bar > .seg, .chart-bar > .chart-menu { flex: none; }
+  .chart-bar .ctl-picker { flex: 0 100 15rem; min-width: 8rem; }
+  .chart-bar > .ctl-select { flex: 0 1 auto; min-width: 0; }
+}
+/* On a phone the chart types take the first line, and the person, the
+   generations and the two menus a half each of the two under it. When the
+   reader's text is too large for halves, each has a line of its own. */
+@media (max-width: 40rem) {
+  .chart-bar, .chart-panel-do { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(8.25rem, 50% - var(--space-2))), 1fr)); }
+  .chart-bar { display: grid; gap: var(--space-2); position: relative; }
+  .chart-bar > .seg { grid-column: 1 / -1; }
+  .chart-bar > .seg > button { flex: 1 1 0; padding: 0 var(--space-2); }
+  .chart-bar .ctl-picker { width: auto; }
+  .chart-bar > .ctl-picker[hidden] + .ctl-select { grid-column: 1 / -1; }
+  .chart-bar > .ctl-select select { flex: 1 1 auto; }
+  .chart-menu { position: static; }
+  .chart-menu > summary { justify-content: space-between; width: 100%; }
+  .chart-panel { left: 0; right: 0; width: auto; max-width: none; }
+  .chart-panel .pill { white-space: normal; text-align: left; }
+  .chart-panel .ctl { max-width: 100%; }
+}
+/* A half of the smallest phones has no room for the whole word. */
+@media (max-width: 22rem) {
+  .chart-bar > .ctl-select .chart-ctl-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .chart-bar > .ctl-select::before { content: "Gen."; color: var(--muted); }
+}
+/* The card beside a chosen box: who it is, their page, and "Start here". */
+.chart-card { position: absolute; z-index: 6; width: max-content; min-width: min(13rem, calc(100% - 16px)); max-width: min(20rem, calc(100% - 16px));
+              padding: var(--space-3); background: var(--paper); border: 1px solid var(--ink); border-radius: var(--radius-md);
+              box-shadow: 0 4px 16px rgb(0 0 0 / 0.18); font-size: var(--text-sm); }
+.chart-card[hidden] { display: none; }
+.chart-card p { margin: 0; }
+.chart-card-name { font-weight: 700; font-size: var(--text-base); padding-right: 1.75rem; }
+.chart-card-line { color: var(--muted); }
+.chart-card .chart-card-do { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.chart-card-do a.ctl { color: var(--ink); text-decoration: none; }
+.chart-card-do a.ctl:hover { border-color: var(--ink); }
+.chart-card-close { position: absolute; top: 0; right: 0; width: 2.25rem; height: 2.25rem; padding: 0; font: inherit; font-size: 1.25rem;
+                    line-height: 1; color: var(--muted); background: none; border: 0; cursor: pointer; }
+.chart-card-close:hover { color: var(--ink); }
+/* The one frame every tree sits in (vendor/fha-frame.js): dragged and zoomed
+   like a map, its buttons in the corner. They keep to the foot of the screen
+   while a long chart scrolls past, and a drawing too wide for the room
+   beside them stops short of them, so no box is ever under them. */
+/* While the pointer or a finger is on a chart (vendor/fha-frame.js), a swipe
+   past its end is not the browser's own "Back": the reader would lose the
+   page, the folds and the zoom. Anywhere else on the page it is. */
+.on-tree { overscroll-behavior-x: contain; }
+.tree-frame { position: relative; }
+.tree-frame.is-empty { display: none; }
+.tree-frame-box { overflow: hidden; overflow-x: auto; scrollbar-width: none; cursor: grab; user-select: none; -webkit-user-select: none;
+                  touch-action: pan-x pan-y; border-radius: var(--radius-md); }
+.tree-frame-box::-webkit-scrollbar { display: none; }
+.is-held .tree-frame-box, .is-held .tree-frame-box * { cursor: grabbing !important; }
+.is-zoomed .tree-frame-box { touch-action: none; }
+.tree-frame-area { min-height: 100%; }
+.tree-frame-area > svg { -webkit-touch-callout: none; }
+.tree-frame-tools { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; justify-content: flex-end;
+                    align-items: flex-end; padding: var(--space-2); pointer-events: none;
+                    border: 1px solid var(--rule-strong); border-radius: var(--radius-md); }
+.tree-frame-buttons { position: sticky; bottom: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); pointer-events: auto; }
+@media screen {
+  .is-beside > .tree-frame-box { margin-right: 52px; box-shadow: 1px 0 0 var(--rule); border-radius: var(--radius-md) 0 0 var(--radius-md); }
+}
+/* On a phone they stand side by side in a strip that comes after the
+   drawing's last row. Until the reader is there it keeps to the foot of the
+   screen, and the rows pass behind it as behind a toolbar. */
+@media screen and (max-width: 40rem) {
+  .tree-frame { padding-bottom: 2.75rem; }
+  .tree-frame-box { border-radius: var(--radius-md) var(--radius-md) 0 0; }
+  .tree-frame-tools { padding: 0; }
+  .tree-frame-buttons { bottom: 0; align-self: stretch; flex-direction: row; justify-content: flex-end; align-items: center;
+                        height: 2.75rem; padding: 0 var(--space-1); background: var(--paper); border-top: 1px solid var(--rule-strong);
+                        border-radius: 0 0 5px 5px; }
+  .tree-frame-area a, .tree-frame-area [role="button"], .chart-card { scroll-margin-bottom: 3.25rem; }
+}
 .chart-sheet { margin: var(--space-3) 0; }
+/* On a phone the title, the controls and the chart are as close as the rows
+   of controls are to each other, so the first screen holds more of the
+   chart; the words about it come after it (vendor/fha-charts.js). */
+@media screen and (max-width: 40rem) {
+  .chart-page > h1 { margin-bottom: var(--space-2); }
+  .chart-tools { margin: var(--space-2) 0; }
+  .chart-sheet, .chart-sheet .chart-body { margin-top: 0; }
+  .chart-page > .chart-lede:last-child { margin-top: var(--space-3); }
+}
 /* A chart wider than the screen scrolls sideways with the family tree's
    soft shadow at the edge it runs past, so it never looks cut off. */
 .chart-body { overflow-x: auto;
@@ -2552,26 +2636,10 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
     linear-gradient(to left, var(--paper) 40%, transparent) right / 2.5rem 100% no-repeat local,
     linear-gradient(to right, rgb(0 0 0 / 0.16), transparent) left / 1rem 100% no-repeat scroll,
     linear-gradient(to left, rgb(0 0 0 / 0.16), transparent) right / 1rem 100% no-repeat scroll; }
-/* "Print settings": a phone folds the print controls behind it. */
-.chart-print-toggle { display: none; justify-self: start; }
-@media (max-width: 40rem) {
-  .chart-print-toggle { display: inline-flex; }
-  .chart-print-tools:not(.is-open) { display: none; }
-  /* The chart comes straight after the controls; the line about the
-     chosen person and the zoom buttons follow it. */
-  .chart-page { display: flex; flex-direction: column; }
-  .chart-page > * { min-width: 0; }
-  .chart-page > .chart-selection, .chart-page > .chart-zoom { order: 1; }
-  .chart-page > .chart-sheet ~ * { order: 2; }
-  .chart-selection { top: auto; bottom: 0; padding-bottom: var(--space-2); }
-}
-/* On screen a chart keeps its own size and scrolls sideways when the
-   screen is narrower, so names stay readable on a phone; the preview and
-   the printer fit it to the paper. */
+/* On screen a chart is as large as its frame says, so names stay readable
+   on a phone. */
 .chart-body svg { display: block; max-width: none; height: auto; margin: 0 auto; }
 .chart-body .chart-fallback svg { max-width: 100%; }
-.chart-body svg.chart-fan { width: 100%; min-width: 30rem; max-width: 52rem; }
-.chart-sheet.chart-preview .chart-body svg, .chart-tile svg { width: 100%; height: auto; }
 .family-chart { font-family: var(--font-sans); }
 .family-chart .chart-node { cursor: pointer; }
 .family-chart .chart-node:focus { outline: none; }
@@ -2668,27 +2736,61 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
   .relate-page .index-lede { display: none; } }
 .family-chart .chart-selected rect, .family-chart .chart-selected path,
 .family-chart .chart-node:focus-visible rect, .family-chart .chart-node:focus-visible path { stroke: var(--link); stroke-width: 2.5; }
-.chart-print-head { display: none; border-top: 1px solid var(--ink); padding-top: var(--space-1);
-                    font-size: var(--text-xs); }
+/* The mark that folds a family on Descendants: a minus in a ring, or how
+   many more people there are below. On paper only the count is left. */
+.family-chart .chart-fold { cursor: pointer; }
+.family-chart .chart-fold:focus { outline: none; }
+.family-chart .chart-fold-hit { fill: transparent; stroke: none; }
+.family-chart .chart-fold-mark { fill: var(--paper); stroke: var(--ink); stroke-width: 1.2; }
+.family-chart .chart-fold path { stroke: var(--ink); stroke-width: 1.5; }
+.family-chart .chart-fold text { fill: var(--ink); }
+.family-chart .chart-fold:hover .chart-fold-mark, .family-chart .chart-fold:focus-visible .chart-fold-mark { stroke: var(--link); stroke-width: 2.5; }
+@media print { .family-chart .chart-fold-open { display: none; } }
+.chart-print-head { border-top: 1px solid var(--ink); padding-top: var(--space-1); font-size: var(--text-xs); }
 .chart-print-head p { margin: 0; }
 .chart-print-title { font-weight: 700; }
 .chart-print-legend, .chart-print-from { color: var(--muted); }
 .chart-key { font-size: var(--text-sm); margin: var(--space-2) 0 0; }
 .chart-key[hidden] { display: none; }
 @media print { .chart-key { display: none !important; } }
-/* The print preview: the chart on an outline of the chosen paper. */
-.chart-sheet.chart-preview { border: 1px solid var(--rule-strong); padding: 3%; margin: var(--space-3) auto;
-  display: flex; flex-direction: column; aspect-ratio: 11 / 8.5; max-width: 62rem; background: var(--paper); }
-.chart-sheet.chart-preview .chart-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.chart-sheet.chart-preview .chart-body svg { max-height: 100%; width: auto; max-width: 100%; }
-.chart-sheet.chart-preview .chart-print-head { display: block; }
-[data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 8.5 / 11; max-width: 40rem; }
-[data-paper="a4"] .chart-sheet.chart-preview, [data-paper="a3"] .chart-sheet.chart-preview { aspect-ratio: 297 / 210; }
-[data-paper="a4"][data-orient="portrait"] .chart-sheet.chart-preview,
-[data-paper="a3"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 210 / 297; }
-[data-paper="tabloid"] .chart-sheet.chart-preview { aspect-ratio: 17 / 11; }
-[data-paper="tabloid"][data-orient="portrait"] .chart-sheet.chart-preview { aspect-ratio: 11 / 17; }
+/* The sheets a chart prints on. The print preview shows the same ones, each
+   on an outline of the chosen paper; on a wide screen a fan or a pedigree
+   spread over two or four lies as the sheets go together. A sheet of a fan
+   or a pedigree (.chart-tile) is the drawing over its title and key; one of
+   Descendants (.chart-leaf) has the start person's name at its top, and the
+   key and the page number at its foot. */
 .chart-tiles-print { display: none; }
+.chart-tile svg { display: block; width: 100%; height: auto; }
+.chart-leaf { display: flex; flex-direction: column; }
+.chart-leaf p { margin: 0; }
+.chart-leaf-title { font-weight: 700; font-size: var(--text-base); }
+.chart-leaf-note { color: var(--muted); font-size: var(--text-sm); }
+.chart-leaf-body { margin: var(--space-2) 0; }
+.chart-leaf-body svg { display: block; width: 100%; height: auto; }
+/* Small capitals would take "Private" under the least type a page may have. */
+.chart-leaf .chart-private text { font-variant: normal; letter-spacing: 0; }
+.chart-leaf-foot { margin-top: auto; border-top: 1px solid var(--ink); padding-top: var(--space-1); color: var(--muted); font-size: var(--text-sm); }
+@media screen {
+  .chart-leaves .chart-tiles-print { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+  .chart-tiles-print > div { box-sizing: border-box; width: 100%; min-width: 0; max-width: 62rem; margin: 0 auto; border: 1px solid var(--rule-strong); padding: 4.6%; background: var(--paper); aspect-ratio: 11 / 8.5; }
+  [data-orient="portrait"] .chart-tiles-print > div { max-width: 51rem; aspect-ratio: 8.5 / 11; }
+  [data-paper="a4"] .chart-tiles-print > div, [data-paper="a3"] .chart-tiles-print > div { aspect-ratio: 297 / 210; }
+  [data-paper="a4"][data-orient="portrait"] .chart-tiles-print > div, [data-paper="a3"][data-orient="portrait"] .chart-tiles-print > div { aspect-ratio: 210 / 297; }
+  [data-paper="tabloid"] .chart-tiles-print > div { aspect-ratio: 17 / 11; }
+  [data-paper="tabloid"][data-orient="portrait"] .chart-tiles-print > div { aspect-ratio: 11 / 17; }
+  .chart-tile { display: flex; flex-direction: column; min-height: 0; }
+  .chart-tile svg { min-height: 0; }
+}
+@media screen and (min-width: 60rem) { .chart-tiled .chart-tiles-print { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media screen and (max-width: 40rem) { .chart-leaf-title, .chart-leaf-note, .chart-leaf-foot { font-size: var(--text-xs); } }
+/* On paper the frame is out of the way and the chart is whole, however it
+   was zoomed or dragged. */
+@media print {
+  .tree-frame-tools { display: none; }
+  .tree-frame-box { height: auto !important; min-height: 0; overflow: visible; background: none; }
+  .tree-frame-area { width: auto !important; padding: 0 !important; }
+  .tree-frame-area > svg { width: auto !important; height: auto !important; }
+}
 
 /* Life at a glance (plan A): short dated lines on a thin rail, each with a
    hollow dot or its drawn mark; the towns the person lived in box the lines
@@ -2743,7 +2845,8 @@ ul.tl .tl-label { font-size: var(--text-xs); font-style: normal; font-weight: 70
 @media print { .records-by-date { display: none; } }
 /* Key facts: the wedding's page after the Married line, and the places
    lived joined by arrows. */
-.fact-event::before { content: "\00b7"; color: var(--muted); padding-right: 0.45em; }
+/* The dot stays with the words before it, so it never opens a line. */
+.fact-dot { color: var(--muted); }
 .fact-arrow { color: var(--muted); }
 /* Friends & associates beside the Family section on a wide screen (plan F):
    a ruled list, each name with how they knew the person in small type
@@ -2751,7 +2854,6 @@ ul.tl .tl-label { font-size: var(--text-xs); font-style: normal; font-weight: 70
 .family-pair { display: flex; flex-wrap: wrap; gap: 0 var(--space-6); align-items: flex-start; }
 .family-pair > section:first-child { flex: 999 1 34rem; min-width: 0; }
 .family-pair > .friends { flex: 1 1 18rem; }
-.family-pair > .friends h2 { font-size: var(--text-xl); }
 dl.friends-list { margin: var(--space-3) 0 0; border-top: var(--rule-heavy); }
 dl.friends-list > div { padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
 dl.friends-list dt, dl.friends-list dd { margin: 0; }
@@ -2767,7 +2869,7 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
    the questions in a soft box; one over the other on a phone. */
 .notes-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
               gap: var(--space-5) var(--space-6); align-items: start; margin-top: var(--space-7); }
-.notes-pair h2 { margin-top: 0; font-size: var(--text-xl); }
+.notes-pair h2 { margin-top: 0; }
 /* The same room above both headings, so they sit on one line. */
 .notes-research { padding-top: var(--space-4); }
 .notes-pair ul { margin: var(--space-2) 0 0; padding-left: var(--space-5); }
@@ -2795,7 +2897,7 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
 .record-tie { margin: 0 0 var(--space-3); color: var(--ink-soft); }
 .place-kind { margin: 0 0 var(--space-2); color: var(--ink-soft); }
 .record-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); align-items: start; }
-.record-top-rail { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.record-top-rail { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 48rem) { .record-top-rail { grid-template-columns: minmax(0, 1fr); } }
 .record-rail { margin: var(--space-5) 0 0; max-width: none; }
 .record-rail iframe { height: 16rem; }
@@ -2850,7 +2952,7 @@ dl.friends-list dd { color: var(--muted); font-size: var(--text-sm); }
 @media print { .tl-toggle, .tl-toggle-label { display: none; } }
 
 /* Index with dotted leaders — surname & place indexes, finding-aid style */
-ul.leaders, .index-list.leaders { list-style: none; padding: 0; max-width: var(--measure); }
+ul.leaders, .index-list.leaders { list-style: none; padding: 0; max-width: none; }
 ul.leaders li { display: flex; align-items: baseline; gap: 0.4rem; margin: 0.2em 0; }
 /* A name keeps to one line while it fits; a longer one wraps (min-width: 0
    lets it narrow), so a long surname never pushes a phone sideways. */
@@ -2926,23 +3028,17 @@ a.fan-link, a.fan-link:hover { text-decoration: none; }
    compensate (site.py `_render_pedigree_svg`). */
 .pedigree.pedigree-family { max-width: 760px; }
 /* Home pedigree (#115): deeper by default (site.home_pedigree_generations,
-   5 generations) than a person-page chart, and always wrapped by the
-   pan/zoom viewport below rather than read at full natural size - so it gets
-   a much wider ceiling instead of the compact per-person caps above. */
+   5 generations) than a person-page chart, so it gets a much wider ceiling
+   than the compact per-person caps above and scrolls sideways in its box. */
 .pedigree.pedigree-home { max-width: 100%; }
-/* Holds the static pedigree SVG before/without the pan/zoom enhancement
-   (#115): the outer container fha-tree.js's wrapStatic() finds and builds
-   its own fixed-height .fha-tree-viewport inside. Bounded here on the ONE
-   axis that matters with no script at all - horizontal - so a very wide
-   chart scrolls sideways instead of blowing out the page layout; height is
-   left natural (the whole point of the no-JS path is a plain tall SVG a
-   reader scrolls past, not a cropped window). */
+/* The family chart shown without script: a wide one scrolls sideways in
+   its box instead of widening the page; its height is its own. */
 .pedigree-home-wrap { max-width: 100%; overflow-x: auto; }
 .ped-link { fill: none; stroke: var(--rule-strong); stroke-width: 1.25; }
 /* Paternal (1) / maternal (2) branch tint (#115, home pedigree only) - the
-   same --branch-N tokens the fan chart and interactive tree already use,
-   recovered from Ahnentafel parity alone (site.py `_ancestor_branch`), so
-   two clicks into the archive still reads as one consistent colour system. */
+   same --branch-N tokens as the fan drawn without script, recovered from
+   Ahnentafel parity alone (site.py `_ancestor_branch`), so two clicks into
+   the archive still reads as one consistent colour system. */
 .ped-node.ped-branch-1 { border-left: 3px solid var(--branch-1); }
 .ped-node.ped-branch-2 { border-left: 3px solid var(--branch-2); }
 /* Sibling cards (#115 lost-relatives mitigation) - a lighter fill tells them
@@ -2955,9 +3051,9 @@ a.fan-link, a.fan-link:hover { text-decoration: none; }
                   fill: var(--muted); text-anchor: middle; }
 /* A 2nd/3rd marriage's whole lane - couple bracket, trunk, child ticks -
    renders dotted so each family unit reads as one line style (owner decision,
-   review 2026-07-17). Deliberately distinct from the interactive tree's dash
-   vocabulary (6 3 = legal bond, 1 3 = other): this dash means "a later
-   marriage", not a different kind of bond. */
+   review 2026-07-17). Deliberately not one of the dashes the charts drawn
+   in the browser use for a kind of tie (.chart-line-step, -weak, -guess):
+   this dash means "a later marriage", not a different kind of bond. */
 .ped-link-later { stroke-dasharray: 3 3; }
 /* #115 reopened, then reopened again (P2 post-merge Codex review of #187):
    an ancestor-generation couple, now evidence-gated (site.py
@@ -3126,8 +3222,8 @@ a.ctl:hover { border-color: var(--ink); }
 
 /* The wide drawn map across the top of a list (drawn_map with wide): the
    short wide layout on a box 40rem and up, the ordinary ones below. */
-/* As wide as the list under it (ul.prows), so the page keeps one edge. */
-.drawn-map.dm-wide { max-width: 60rem; }
+/* As wide as the list under it, so the page keeps one edge. */
+.drawn-map.dm-wide { max-width: none; }
 .dm-wide .dm-svg.dm-xl { display: none; }
 @container (min-width: 40rem) { .dm-wide .dm-svg.dm-sm, .dm-wide .dm-svg.dm-lg { display: none; }
                                 .dm-wide .dm-svg.dm-xl { display: block; } }
@@ -3214,7 +3310,7 @@ a.ctl:hover { border-color: var(--ink); }
    "Print this list" prints its own block alone. */
 /* One right edge for the heading, its buttons and the rows, and one heavy
    rule: the list's own, under the place line. */
-.grave-place { margin-top: var(--space-6); max-width: 60rem; }
+.grave-place { margin-top: var(--space-6); }
 .grave-place-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
                     gap: var(--space-2) var(--space-3); }
 .grave-place-head h2 { margin: 0 0 var(--space-1); }
@@ -3251,20 +3347,9 @@ a.ctl:hover { border-color: var(--ink); }
 /* 10. PRINT: paper copies for relatives. The banner, menu, search box and
    every control stay off the paper, the sheet runs the full width, links
    print as plain black text, charts are shown whole, and the colours that
-   carry meaning still print. The descendant explorer draws itself only when
-   opened on screen, so it is left off paper. */
+   carry meaning still print. */
 
 .print-only, .print-only-inline { display: none; }
-/* "Print this page" on a person page: a plain underlined word with a
-   printer before it, like every other control. */
-.print-button { display: inline-block; min-height: 24px; padding: 0; border: 0; background: none;
-                font: inherit; font-size: var(--text-sm); color: var(--ink-soft); cursor: pointer; }
-.print-button-label { display: inline-flex; align-items: center; gap: var(--space-2);
-                      text-decoration: underline; text-decoration-color: var(--rule-strong);
-                      text-underline-offset: 3px; }
-.print-button:hover { color: var(--ink); }
-.print-button:hover .print-button-label { text-decoration-color: var(--ink); }
-.print-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* The wall calendar page (calendar.html): the same grid markup as the private
    printed calendar, in the site's colours. */
 .wall-calendar { max-width: none; }
@@ -3282,7 +3367,7 @@ a.ctl:hover { border-color: var(--ink); }
    read a name in: each month is its dated lines instead. The grid stays for
    a wide screen and for paper. */
 .wall-list { display: none; list-style: none; padding: 0; margin: var(--space-2) 0;
-             border-top: var(--rule-heavy); max-width: var(--measure); }
+             border-top: var(--rule-heavy); max-width: none; }
 .wall-list li { margin: 0; padding: var(--space-2) 0; border-bottom: 1px solid var(--rule); }
 .wall-list .wall-day { font-weight: 700; margin-right: var(--space-2); }
 @media screen and (max-width: 40rem) {
@@ -3315,22 +3400,20 @@ a.ctl:hover { border-color: var(--ink); }
 @page chart-a3-landscape      { size: A3 landscape;     margin: 1cm; }
 @page chart-a3-portrait       { size: A3 portrait;      margin: 1cm; }
 @media print {
-  .charts-page[data-paper="letter"][data-orient="landscape"] main { page: chart-letter-landscape; --chart-h: 6.6in; }
-  .charts-page[data-paper="letter"][data-orient="portrait"] main { page: chart-letter-portrait; --chart-h: 9.1in; }
-  .charts-page[data-paper="a4"][data-orient="landscape"] main { page: chart-a4-landscape; --chart-h: 160mm; }
-  .charts-page[data-paper="a4"][data-orient="portrait"] main { page: chart-a4-portrait; --chart-h: 245mm; }
-  .charts-page[data-paper="tabloid"][data-orient="landscape"] main { page: chart-tabloid-landscape; --chart-h: 9.1in; }
-  .charts-page[data-paper="tabloid"][data-orient="portrait"] main { page: chart-tabloid-portrait; --chart-h: 15.1in; }
-  .charts-page[data-paper="a3"][data-orient="landscape"] main { page: chart-a3-landscape; --chart-h: 245mm; }
-  .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; }
+  .charts-page[data-paper="letter"][data-orient="landscape"] main { page: chart-letter-landscape; --chart-h: 6.6in; --leaf-h: calc(8.5in - 2cm); }
+  .charts-page[data-paper="letter"][data-orient="portrait"] main { page: chart-letter-portrait; --chart-h: 9.1in; --leaf-h: calc(11in - 2cm); }
+  .charts-page[data-paper="a4"][data-orient="landscape"] main { page: chart-a4-landscape; --chart-h: 160mm; --leaf-h: calc(210mm - 2cm); }
+  .charts-page[data-paper="a4"][data-orient="portrait"] main { page: chart-a4-portrait; --chart-h: 245mm; --leaf-h: calc(297mm - 2cm); }
+  .charts-page[data-paper="tabloid"][data-orient="landscape"] main { page: chart-tabloid-landscape; --chart-h: 9.1in; --leaf-h: calc(11in - 2cm); }
+  .charts-page[data-paper="tabloid"][data-orient="portrait"] main { page: chart-tabloid-portrait; --chart-h: 15.1in; --leaf-h: calc(17in - 2cm); }
+  .charts-page[data-paper="a3"][data-orient="landscape"] main { page: chart-a3-landscape; --chart-h: 245mm; --leaf-h: calc(297mm - 2cm); }
+  .charts-page[data-paper="a3"][data-orient="portrait"] main { page: chart-a3-portrait; --chart-h: 368mm; --leaf-h: calc(420mm - 2cm); }
   .charts-page .site-header, .charts-page .site-footer, .charts-page h1, .charts-page .index-lede,
-  .chart-tools, .chart-zoom, .chart-selection, .chart-links, .chart-paper-note { display: none !important; }
-  .chart-sheet, .chart-sheet.chart-preview { border: 0; padding: 0; margin: 0; aspect-ratio: auto; max-width: none; display: block; }
-  .chart-body { overflow: visible; }
+  .chart-tools, .chart-card, .chart-paper-note { display: none !important; }
+  .chart-sheet { margin: 0; }
   /* The screen's zoom (an inline width) never reaches the paper: the
      chart fills the sheet's width or its height, whichever it meets first. */
-  .chart-body svg, .chart-tile svg,
-  .chart-sheet.chart-preview .chart-body svg { max-height: calc(var(--chart-h, 6.6in) - var(--chart-head-h, 0in)); width: 100% !important;
+  .chart-body svg, .chart-tile svg { max-height: calc(var(--chart-h, 6.6in) - var(--chart-head-h, 0in)); width: 100% !important;
     max-width: 100% !important; min-width: 0 !important; height: auto; }
   /* The chart and its key share one sheet: the drawing leaves room for the
      key's three short lines (two for the key itself when it wraps), and
@@ -3340,19 +3423,16 @@ a.ctl:hover { border-color: var(--ink); }
   /* The chart's own lines under it name the archive and the date once; the
      site's general "Printed from" line would say it a second time, alone
      on a sheet of its own. */
-  .charts-page .print-only { display: none !important; }
+  .charts-page .print-only, .charts-page .print-foot { display: none !important; }
   .chart-print-head { break-inside: avoid; break-before: avoid; }
-  .chart-sheet.chart-preview .chart-body { display: block; overflow: visible; }
-  .chart-print-head { display: block; }
   .family-chart { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .family-chart .chart-selected rect, .family-chart .chart-selected path { stroke: var(--rule-strong); stroke-width: 1; }
-  .chart-tiled .chart-sheet { display: none; }
-  .chart-tiled .chart-tiles-print { display: block; }
-  /* A pedigree too tall for one sheet at its least type size: the
-     mother's side on a second sheet, after the title and key. */
-  .chart-halves .chart-tiles-print { display: block; break-before: page; }
-  .chart-tile { break-after: page; }
-  .chart-tile:last-child { break-after: auto; }
+  .chart-leaves .chart-sheet { display: none; }
+  .chart-leaves .chart-tiles-print { display: block; }
+  /* A hair under the sheet's own height, so a page never spills. */
+  .chart-leaf { height: calc(var(--leaf-h, 7.7in) - 2mm); break-inside: avoid; }
+  .chart-tile, .chart-leaf { break-after: page; }
+  .chart-tile:last-child, .chart-leaf:last-child { break-after: auto; }
 }
 
 /* ===== Event, story, family group, charts controls, related (unit EV) =====
@@ -3361,7 +3441,7 @@ a.ctl:hover { border-color: var(--ink); }
 /* Who was there: person rows as cards, two across when there is room. */
 ul.prows-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr)); gap: var(--space-3);
                  border-top: 0; max-width: none; }
-ul.prows-cards > .prow { padding: var(--space-3); border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--paper);
+ul.prows-cards > .prow { padding: var(--space-2) 0; border: 0;
                          grid-template-columns: 2.5rem minmax(0, 1fr); column-gap: var(--space-3); }
 ul.prows-cards > .prow .prow-years { grid-column: 2; text-align: left; }
 ul.prows-cards > .prow .prow-years:empty { display: none; }
@@ -3571,18 +3651,17 @@ table.family-children th:nth-child(2) { width: 38%; }
 .period-bar.is-switch li.pb-all { flex: 0 0 6rem; min-width: 0; }
 .period-bar.is-switch .pb-label { white-space: nowrap; }
 .period-bar.is-switch a { text-align: center; }
-.index-time .period-bar { max-width: 60rem; }
 @media print { .period-bar.is-switch button { background: none; color: var(--ink); } }
 /* ===== end of figures ===== */
 
 @media print {
   @page { margin: 1.5cm; }
-  .site-nav, .site-search, .home-hero, .fha-tree-controls, .fha-tree-explorer, .chart-save, noscript,
+  .site-nav, .site-search, .home-hero, .chart-save, noscript,
   .map-panel, .map-reset, .map-journey-picker, .map-years, .btn, .index-tools, .combo-list,
   .wb-bar, .wb-add, .wb-fix, .wb-record, .wb-pointer, .wb-fill, .wb-fill-note,
   [data-wb-open]:not(.ped-empty), [data-wb-open-file], [data-wb-open] + .wb-later,
   .wb-add-hint, audio, .play-from, .page-menu,
-  .cite-copy, .household-open, .ws-tools, .ws-arrow, .ws-chip, .ws-hint, .ws-film, .ws-top, .popup,
+  .cite-copy, .household-open, .ws-bar, .ws-arrow, .ws-chip, .ws-hint, .ws-film, .ws-top, .popup,
   .text-tools, .follow-along, .tr-page-link,
   .gallery-map, .home-examples, [data-featured-another], .print-page, .date-notation-link,
   .skip-link, .photo-strip-more, .badge-legend-note { display: none !important; }
@@ -3598,6 +3677,13 @@ table.family-children th:nth-child(2) { width: 38%; }
   .tag-pills, .swarm, .ftree-links, .ptree-charts, .portrait-empty, .portrait-placeholder, .cite-page, .graves-map-note,
   .site-footer, .screen-only, .elsewhere,
   .place-map:has(> iframe) { display: none !important; }
+  /* The names under those bubbles, once the reader has opened them, print
+     under the section's heading. */
+  .swarm:has(.swarm-top[open]) { display: block !important; }
+  .swarm-side, .swarm-chart, .swarm-more, .swarm-top .swarm-dot, .swarm-top .icon { display: none !important; }
+  .swarm-top[open] { display: block; margin-top: 0; }
+  .swarm-top > summary { min-height: 0; padding: 0; border: 0; }
+  .swarm-top li { display: block; }
   .print-only-inline { display: inline !important; }
   .source-reads .reads-scroll { max-height: none; overflow: visible; background: none; padding-right: 0; }
   .transcript pre.tr-columns { overflow: visible; font-size: 8.5pt; background: none; }
@@ -3614,7 +3700,7 @@ table.family-children th:nth-child(2) { width: 38%; }
   .ws-body { display: block; }
   .ws-stage, .ws-table .ws-stage { height: auto; min-height: 0; max-height: none; aspect-ratio: auto; background: none; }
   .ws-table, .ws-caption { background: none; color: var(--ink); }
-  .ws-viewport { position: static; display: block; padding: 0; overflow: visible; container-type: normal; }
+  .ws-viewport, .ws-arrow ~ .ws-viewport { position: static; display: block; padding: 0; overflow: visible; container-type: normal; }
   .ws-frame img { max-width: 100%; }
   /* Every page of a record prints, one under another and upright: Rotate is
      for reading on the screen, and a page is not cut across two sheets. */
@@ -3668,9 +3754,10 @@ table.family-children th:nth-child(2) { width: 38%; }
   .source-frame { display: block; }
   .source-frame .record-hold { position: static; }
   .player-words { display: none; }
-  .source-head h1 { margin-bottom: var(--space-4); break-after: avoid; }
+  .source-head { break-after: avoid; }
   .source-step { display: none; }
-  main .source-record .ws-frame img { max-height: 6in !important; }
+  .source-frame > * + * { margin-top: var(--space-4); }
+  .source-record .ws-item:first-child .ws-frame img { max-height: 6.4in !important; }
   /* The family tree stays whole on its sheet, fitted to the paper's width
      (the drawing scales with its own proportions). */
   .ptree-body svg { break-inside: avoid; }
@@ -3702,7 +3789,6 @@ table.family-children th:nth-child(2) { width: 38%; }
   /* Link text prints as plain black text. */
   a { color: inherit; text-decoration: none; }
   details.chart > summary.chart-title::before { content: none; }
-  .fha-tree-viewport, .fha-tree-viewport svg,
   .pedigree-home-wrap { height: auto !important; overflow: visible !important; }
   svg.pedigree, svg.fan-chart { max-width: 100%; height: auto; }
   .fan-mode, .fan-mode + label { display: none; }

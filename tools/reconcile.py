@@ -157,6 +157,9 @@ from _lib import (
     walk_documents,
     read_set_aside,
     set_aside_words,
+    source_id_held,
+    lost_source_words,
+    photo_of_exiftool_tmp,
     DOCUMENTS_SET_ASIDE_DIR,
     write_text_exact_atomic,
     yaml_inline,
@@ -267,9 +270,10 @@ def _disk_index(documents_root: Path, unreadable: list[Path]) -> dict[str, list[
     """
     by_name: dict[str, list[Path]] = {}
     # `_set-aside/` holds the files of sources the owner set aside (SPEC
-    # §12.1): never healed onto, never reported unlisted.
+    # §12.1): never healed onto, never reported unlisted. Nor is the file
+    # exiftool left beside a document, which has its id (`fha lint` names it).
     for p in walk_documents(documents_root, on_error=unreadable_dir_recorder(unreadable)):
-        if p.is_file():
+        if p.is_file() and photo_of_exiftool_tmp(p) is None:
             by_name.setdefault(p.name, []).append(p)
     return by_name
 
@@ -1187,6 +1191,9 @@ def run_reconcile(
                            'in your documents folder.')
             for sid, aliases in sorted(unlisted.items()):
                 shown = ', '.join(sorted(aliases))
+                if not source_id_held(archive_root, sid):       # there is no record to attach it to
+                    result.add('warning', lost_source_words(sid, aliases))
+                    continue
                 result.add('warning',
                            f'{shown} carries {fmt_id_display(sid)} but that record does not list it - '
                            'attach it with `fha process <primary-file> --more FILE role`, '

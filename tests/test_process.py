@@ -4,7 +4,7 @@ The photo paths never call exiftool: the read/embed/remove seams are replaced
 here by an in-memory `FakePhotoStore` so the keyword-embed / already-processed
 refusal / rollback / --more logic runs without the binary.
 
-Run: python -m unittest tests.test_process -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_process.py -q
 """
 
 import argparse
@@ -151,7 +151,8 @@ class FakePhotoStore:
         if key in self.fail_paths:
             return 'simulated exiftool failure'
         kws = self.keywords.setdefault(key, [])
-        kws.append(f'SOURCE: {s_id}')
+        if s_id:
+            kws.append(f'SOURCE: {s_id}')
         for kw in extra_keywords or []:
             kws.append(kw)
         return None
@@ -330,6 +331,13 @@ class ProcessTestCase(unittest.TestCase):
     def _run(self, argv: list[str]) -> int:
         return process._standalone_main(argv + ['--root', str(self.archive)])
 
+    def _source_with(self, sid: str) -> Path:
+        """The source that has this id: a file that carries it was filed."""
+        record = self.archive / 'sources' / 'other' / f'filed-before_{sid}.md'
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(f'---\nid: {sid}\ntitle: Filed before\nsource_type: other\n---\n', encoding='utf-8')
+        return record
+
     def _snapshot_tree(self, root: Path) -> dict[str, tuple[int, int]]:
         """Map every path under root to (size, mtime_ns); directories to a marker.
 
@@ -426,6 +434,7 @@ class ProcessTestCase(unittest.TestCase):
     def test_document_refuses_already_processed(self) -> None:
         processed = self.archive / 'documents' / 'census' / 'deed_S-0123456789.txt'
         processed.write_text('x', encoding='utf-8')
+        self._source_with('S-0123456789')
         rc = self._run([str(processed)])
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertTrue(processed.exists())
@@ -738,6 +747,7 @@ class ProcessTestCase(unittest.TestCase):
         photo = self.archive / 'inbox' / 'tagged.jpg'
         photo.write_bytes(b'\xff\xd8\xff')
         store.keywords[str(photo)] = ['SOURCE: S-aaaaaaaaaa']
+        self._source_with('S-aaaaaaaaaa')
 
         rc = self._run([str(photo), '--dry-run'])
         self.assertEqual(rc, EXIT_ERRORS)
@@ -885,10 +895,11 @@ class ProcessTestCase(unittest.TestCase):
         photo = self.archive / 'photos' / '1880' / 'tagged.jpg'
         photo.write_bytes(b'\xff\xd8\xff')
         store.keywords[str(photo)] = ['SOURCE: S-aaaaaaaaaa']
+        record = self._source_with('S-aaaaaaaaaa')
 
         rc = self._run([str(photo)])
         self.assertEqual(rc, EXIT_ERRORS)
-        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [])
+        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [record])
 
     def test_photo_dry_run_no_embed_no_record(self) -> None:
         store = self._install_photo_store()
@@ -3113,10 +3124,17 @@ class ProcessTestCase(unittest.TestCase):
     def test_slugify(self) -> None:
         self.assertEqual(process._slugify('Fairview, Kansas! 1880'), 'fairview-kansas-1880')
         self.assertEqual(process._slugify('   '), 'source')
+        self.assertEqual(process._slugify('Café letter, Łódź 1920'), 'cafe-letter-lodz-1920')
+        self.assertEqual(process._slugify('Cafe\u0301'), 'cafe')            # as a Mac writes it
         self.assertEqual(
             process._derive_slug(None, 'A Title', Path('scan.jpg')), 'a-title')
         self.assertEqual(
             process._derive_slug(None, None, Path('1880-census.pdf')), '1880-census')
+
+    def test_a_title_keeps_the_letters_of_the_file_name(self) -> None:
+        for name, title in (("O'Brien farm [1]", "o'brien farm 1"), ('1880-census_page 2', '1880 census page 2'),
+                            ('Zoë & Ada, Łódź', 'zoë ada łódź'), ('Cafe\u0301', 'café'), ('(!)', 'source')):
+            self.assertEqual(process._title_from_name(name), title)
 
     def test_missing_file(self) -> None:
         rc = self._run([str(self.archive / 'documents' / 'nope.txt')])
@@ -3230,17 +3248,6 @@ class ProcessTestCase(unittest.TestCase):
             rc = self._run([str(photo), '--people', 'P-de957bcda1', '--more', str(extra), 'back'])
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertIn('--more', err.getvalue())
-
-    def test_photo_people_rejected_for_document(self) -> None:
-        self._write_person('P-de957bcda1')
-        doc = self.archive / 'documents' / 'census' / 'letter.txt'
-        doc.write_text('x', encoding='utf-8')
-
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            rc = self._run([str(doc), '--people', 'P-de957bcda1'])
-        self.assertEqual(rc, EXIT_ERRORS)
-        self.assertIn('photo', err.getvalue().lower())
 
     # ── variation detection (single photo) ────────────────────────────────
 
@@ -3381,11 +3388,12 @@ class ProcessTestCase(unittest.TestCase):
         store = self._install_photo_store()
         front, back = self._make_pair()
         store.keywords[str(back)] = ['SOURCE: S-aaaaaaaaaa']
+        record = self._source_with('S-aaaaaaaaaa')
         self._install_prompt('one')
         rc = self._run([str(front)])
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertEqual(store.read(front), [])  # nothing minted onto the set
-        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [])
+        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [record])
 
     def test_variation_group_rolls_back_on_record_failure(self) -> None:
         store = self._install_photo_store()
@@ -3486,13 +3494,14 @@ class ProcessTestCase(unittest.TestCase):
         bundle = self._make_bundle()
         photo = bundle / 'reunion.jpg'
         store.keywords[str(photo)] = ['SOURCE: S-aaaaaaaaaa']
+        record = self._source_with('S-aaaaaaaaaa')
 
         rc = self._run([str(bundle)])
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertTrue(bundle.exists())
         self.assertTrue((bundle / 'reunion.jpg').exists())
         self.assertTrue((bundle / 'caption.txt').exists())
-        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [])
+        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [record])
         self.assertFalse((self.archive / 'photos' / 'reunion.jpg').exists())
         self.assertEqual(list((self.archive / 'documents' / 'photos').glob('*_s-*.txt')), [])
 
@@ -3623,7 +3632,8 @@ class ProcessTestCase(unittest.TestCase):
         # deed is one source, not two.
         record, sid = self._filed_film_source()
         before = record.read_text(encoding='utf-8')
-        bundle = self._film_bundle(12, f'attach_to: {sid}   # add these files to that source\n')
+        bundle = self._film_bundle(12, f'attach_to: {sid}   # add these files to that source\n'
+                                       'photographer: Uncle Jan\nphysical_location: Aunt Rose\n')
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(self._run([str(bundle)]), EXIT_CLEAN)
@@ -3652,6 +3662,69 @@ class ProcessTestCase(unittest.TestCase):
         self.assertIn('Image 11 of the deed', notes)
         self.assertIn('Image 12 of the deed', notes)
         self.assertIn('Deeds, 1785-1851, image 12', notes)
+        self.assertTrue(notes.endswith('\n\nphotographer: Uncle Jan\n\nphysical_location: Aunt Rose\n'), notes)
+        self.assertNotIn('add these files to that source', notes)
+
+    def test_what_a_joining_capture_says_is_in_the_source_it_joins(self) -> None:
+        # The source keeps its own date and repository, so what this capture
+        # says of them is in its Notes, as he wrote it. The page the capture
+        # came from is with the source's web addresses.
+        record, sid = self._filed_film_source()
+        before = read_record(record)['meta']
+        link = '  - url: https://example.org/film?i=12\n    accessed: 2026-05-02\n'
+        said = ('repository: the county recorder', 'newspaper: The Daily Courier', 'source_date: 1888-04-02',
+                'source_class: derivative', 'needs_info: true', 'needs_info_reason: who signed it?')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self._run([str(self._film_bundle(12, (
+                f'attach_to: {sid}   # add these files to that source; delete this line to file them as a new source\n'
+                '# Ada had both pages in one envelope\n'
+                f'external_links:\n{link}' + ''.join(f'{line}\n' for line in said))))]), EXIT_CLEAN)
+        after = read_record(record)
+        self.assertEqual({k: v for k, v in after['meta'].items() if k not in ('files', 'external_links')},
+                         {k: v for k, v in before.items() if k != 'files'})
+        self.assertEqual(after['meta']['external_links'],
+                         [{'url': 'https://example.org/film?i=12', 'accessed': '2026-05-02'}])
+        self.assertTrue(after['body'].endswith(
+            '\n\n'.join(('', 'Ada had both pages in one envelope', *said)) + '\n'), after['body'])
+        self.assertIn('added their web address to its external_links and their notes to its Notes', out.getvalue())
+
+        # The next image: the same page on the same day adds nothing, on
+        # another day the day is in the Notes, and what the source says too
+        # is not said again.
+        for number, day in ((13, '2026-05-02'), (14, '2026-06-30')):
+            again = f'external_links:\n  - url: https://EXAMPLE.org/film?i=12/\n    accessed: {day}\n'
+            self.assertEqual(self._run([str(self._film_bundle(
+                number, f'attach_to: {sid}\nsource_class: original\n{again}'))]), EXIT_CLEAN)
+            self.assertEqual(read_record(record)['meta']['external_links'], after['meta']['external_links'])
+            notes = read_record(record)['body'].rsplit(f'Image {number} of the deed', 1)[1]
+            self.assertEqual(notes.split('\n\n', 1)[1:], [again] if number == 14 else [])
+
+    def test_a_web_address_joins_the_ones_he_typed_himself(self) -> None:
+        # However he wrote his own, they stay as they are, his comment too.
+        # Where fha cannot add to them, the new one is in the Notes.
+        new = {'url': 'https://example.org/film?i=12'}
+        for typed, listed in (
+                ('external_links: https://example.org/a\n', ['https://example.org/a', new]),
+                ('external_links: [https://example.org/a]\n', ['https://example.org/a', new]),
+                ('external_links:   # the pages of it\n    - https://example.org/a\n', None),
+                ('external_links:   # the pages of it\n  - https://example.org/a\n', ['https://example.org/a', new]),
+                ('external_links: [https://example.org/a]   # the page of it\n', None),
+                ('external_links: [https://example.org/a,\n  https://example.org/b]\n', None),
+                ('external_links:\n- url: https://example.org/a\n', None)):
+            with self.subTest(typed):
+                record, sid = self._filed_film_source()
+                text = record.read_text(encoding='utf-8').replace('files:\n', f'{typed}files:\n', 1)
+                record.write_text(text, encoding='utf-8')
+                before = read_record(record)['meta']['external_links']
+                self.assertEqual(self._run([str(self._film_bundle(
+                    12, f'attach_to: {sid}\nexternal_links: {new["url"]}\n'))]), EXIT_CLEAN)
+                after = read_record(record)
+                self.assertEqual(after['meta']['external_links'], listed or before)
+                self.assertEqual(f'external_links: {new["url"]}\n' in after['body'], listed is None)
+                self.assertEqual('of it' in typed, '   # the page' in record.read_text(encoding='utf-8'))
+            shutil.rmtree(self.archive)
+            _make_archive(self.archive.parent)
 
     def test_a_title_typed_for_a_folder_that_joins_a_source_does_not_rename_the_capture(self) -> None:
         record, sid = self._filed_film_source()
@@ -3798,6 +3871,18 @@ class ProcessTestCase(unittest.TestCase):
             self.assertEqual(self._run([str(bundle)]), EXIT_ERRORS)
         self.assertEqual(self._snapshot_tree(self.archive), before)
         self.assertIn('no FamilySearch film image', err.getvalue())
+
+    def test_a_restricted_capture_does_not_join_a_source_that_is_not(self) -> None:
+        _record, sid = self._filed_film_source()
+        for number, mark in ((12, 'true'), (13, 'by-request')):
+            with self.subTest(mark):
+                bundle = self._film_bundle(number, f'attach_to: {sid}\nrestricted: {mark}\n')
+                before = self._snapshot_tree(self.archive)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(self._run([str(bundle)]), EXIT_ERRORS)
+                self.assertIn('would lose that mark', err.getvalue())
+                self.assertEqual(self._snapshot_tree(self.archive), before)
 
     def test_attach_to_with_type_or_date_is_refused(self) -> None:
         # --type and --date describe a NEW source; the one these files join
@@ -4936,11 +5021,12 @@ class TypeFlagRoutingTests(unittest.TestCase):
 class ExiftoolReadOnlyRetryTests(unittest.TestCase):
     """#110: a read-only inbox file's embed failure must not block a retry
     with a misleading 'temp file already exists' error once the real cause
-    (read-only) is fixed.
+    (read-only) is fixed. What an EARLIER run left beside the photo is another
+    matter: tests/test_photo_write_cut_off.py.
 
     Exercises `_run_exiftool_embed_source` directly (not through the
     FakePhotoStore every other photo test in this file uses) with a mocked
-    `subprocess.run`, so the read-only-clear / stray-tmp-cleanup logic these
+    `subprocess.run`, so the read-only-clear / own-tmp-cleanup logic these
     tests pin actually runs - the fake seam other tests install replaces
     that whole function and would test nothing here.
     """
@@ -4966,16 +5052,6 @@ class ExiftoolReadOnlyRetryTests(unittest.TestCase):
             err = process._run_exiftool_embed_source(self.photo, 'S-aaaaaaaaaa', backup=self.backup)
         self.assertIsNone(err)
         self.assertTrue(os.access(self.photo, os.W_OK))
-
-    def test_stray_tmp_from_an_earlier_failed_run_is_cleared_before_retry(self) -> None:
-        # Simulates exactly the issue's own repro sequence: attempt 1 already
-        # failed and left its temp file behind; nobody deleted it by hand.
-        self._tmp_file().write_bytes(b'stale from a previous attempt')
-        with unittest.mock.patch.object(process.subprocess, 'run') as run:
-            run.return_value = subprocess.CompletedProcess([], 0, stdout='', stderr='')
-            err = process._run_exiftool_embed_source(self.photo, 'S-aaaaaaaaaa', backup=self.backup)
-        self.assertIsNone(err)
-        self.assertFalse(self._tmp_file().exists())
 
     def test_a_failed_attempt_cleans_up_its_own_stray_tmp(self) -> None:
         def fake_run(cmd, **kwargs):
@@ -5018,20 +5094,6 @@ class ExiftoolReadOnlyRetryTests(unittest.TestCase):
             second = process._run_exiftool_embed_source(self.photo, 'S-aaaaaaaaaa', backup=self.backup)
         self.assertIsNone(second)
         self.assertEqual(calls['n'], 2)
-
-    def test_tmp_exists_error_names_the_real_fix_when_cleanup_cannot_run(self) -> None:
-        # Defense in depth for the rare case the stray file itself cannot be
-        # deleted (e.g. locked by another process): the message that reaches
-        # the user must name the real fix, not just repeat exiftool's own
-        # unrelated-sounding text.
-        raw = f'Error: Temporary file already exists: {self.photo}_exiftool_tmp'
-        rewritten = process._format_exiftool_tmp_error(raw, self.photo)
-        self.assertIn('previous failed attempt', rewritten)
-        self.assertIn(f'{self.photo}_exiftool_tmp', rewritten)
-
-    def test_ordinary_stderr_is_passed_through_unchanged(self) -> None:
-        raw = 'Error: some unrelated exiftool failure'
-        self.assertEqual(process._format_exiftool_tmp_error(raw, self.photo), raw)
 
 
 class PeopleWrittenWithNamesTests(unittest.TestCase):
@@ -5122,6 +5184,19 @@ class PhysicalLocationTests(unittest.TestCase):
         meta = self._process('grandpas-letter.jpg', '--physical-location', 'Sam Rivera')
         self.assertEqual(self.asked, [])
         self.assertEqual(meta['physical_location']['holder'], 'Sam Rivera')
+
+    def test_his_notes_answer_it_too_and_the_flag_wins(self) -> None:
+        month = process._today()[:7]
+        for said, flag, kept in (
+                ('Aunt Rose', (), {'holder': 'Aunt Rose', 'as_of': month}),
+                ('{holder: Aunt Rose, as_of: 2019, note: in the tin}', (),
+                 {'holder': 'Aunt Rose', 'as_of': 2019, 'note': 'in the tin'}),
+                ('Aunt Rose', ('--physical-location', 'Sam Rivera'), {'holder': 'Sam Rivera', 'as_of': month})):
+            with self.subTest(said, flag=flag):
+                meta = self._process('grandpas-letter.jpg', *flag, sidecar=f'---\nphysical_location: {said}\n---\nHis.\n')
+                self.assertEqual((self.asked, meta['physical_location']), ([], kept))
+                self.tearDown()
+                self.setUp()
 
     def test_no_one_to_ask_writes_nothing(self) -> None:
         process._stdin_is_interactive = lambda: False

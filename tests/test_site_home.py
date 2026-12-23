@@ -436,7 +436,7 @@ class WaysInTests(_Home):
         self._seed_rel(CALEB, 'child', THOMAS, claim_id='c-f000000001')
         self._run()
         home = self.home()
-        self.assertNotRegex(home, r"(?i)(every|each|most) (person's|people's) pages? says?")
+        self.assertNotRegex(home, r"(?i)(every|each|most) (person['’]s|people['’]s) pages? says?")
         self.assertNotIn('how they are related to Thomas Hartley', home)
 
     def test_page_count_matches_the_pages_written(self):
@@ -874,7 +874,7 @@ class HomeDeltaTests(_Home):
 
     def test_four_periods_share_a_line_on_a_phone(self):
         self.assertRegex(self.CSS, r'@media \(max-width: 40rem\) \{ \.home-way-time \.period-bar li '
-                                   r'\{ min-width: calc\(25% - 1px\); \} \}')
+                                   r'\{ min-width: max\(25% - 1px, 5\.2rem\); \} \}')
 
     def test_the_newspaper_stories_sit_under_the_story_card(self):
         rule = re.search(r'\n\.home-stories \{([^}]*)\}', self.CSS).group(1)

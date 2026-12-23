@@ -35,7 +35,7 @@
 {%- endmacro -%}
 
 {%- macro footer_links(root_prefix, has_whats_new, questions_page_built, has_records_differ) -%}
-{%- if has_whats_new %} <span class="footer-item"><a href="{{ root_prefix }}/whats-new.html">What's new</a></span>{% endif %}
+{%- if has_whats_new %} <span class="footer-item"><a href="{{ root_prefix }}/whats-new.html">What&rsquo;s new</a></span>{% endif %}
     {%- if questions_page_built %} <span class="footer-item"><a href="{{ root_prefix }}/questions.html">Questions</a></span>{% endif %}
     {%- if has_records_differ %} <span class="footer-item"><a href="{{ root_prefix }}/records-differ.html">Where the records differ</a></span>{% endif -%}
 {%- endmacro -%}

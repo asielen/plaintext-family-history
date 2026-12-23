@@ -46,7 +46,7 @@
     here and when, what happened there, its history, photos and sources.
     A section with nothing in it is left out. -#}
 <article class="place">
-  <p class="page-kind">Place</p>
+  <p class="page-kind{% if page_symbol %} has-symbol{% endif %}">Place</p>
   <h1{% if page_symbol %} class="has-symbol"{% endif %}>{% include "_page_symbol.html" %}{{ place.name }}</h1>
   {#- What the place is, from its `kind:`, and where ("Cemetery, Breton
       County, Kansas"). A place with no kind has no line. -#}

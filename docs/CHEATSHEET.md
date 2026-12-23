@@ -11,7 +11,7 @@ Print this and keep it by the keyboard. You talk to the **AI assistant** in plai
 | Step | What you say to the assistant | What it runs for you |
 |---|---|---|
 | **Capture** | "Save this page", "Pull this record into my inbox" (or drop a scan in `inbox/`) | `fha capture` |
-| **File and process** | "File this", "File what's in the inbox" | `fha process` |
+| **File and process** | "File this", or "File all the scans in my inbox" | `fha process` |
 | **Review** | "The name and date are right; leave the place as a suggestion" | `fha claim` (you decide; it records the decision) |
 | **Report** | "What should I look at today?" | `fha report` |
 
@@ -41,6 +41,7 @@ Run these from inside your archive folder. From anywhere else, add `--root` and 
 ```
 fha process "inbox/the-file-you-added.jpg"   # file one new inbox item
 fha process "inbox/Trip/IMG_0001.jpg" --type photo --dest "Trip"   # a photo, into a folder of your photo library (left off: _from-archive)
+fha process "inbox/scans/*"   # many at once: one preview, one question, then every file is filed
 fha report                    # the review queue and research leads
 fha report --section questions-to-ask   # before a call or visit: your open questions, by who to ask (their ask: line), most important first
 fha find --text "Rose Hartley"   # search everything

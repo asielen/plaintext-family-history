@@ -6,7 +6,7 @@ Covers the two pieces of chunk 06 that carry executable contracts:
   * 06b - the family tree's edges carry their *nature* (genetic vs social) so the
     site renderer can draw an adoptive/step edge distinctly from the genetic line
     (SPEC §12.2). Verified on both backends: `views._collect_edges` (the neutral
-    tree JSON contract) and the JSON `fha site` actually writes.
+    tree JSON of `fha views tree`) and the charts' data file `fha site` writes.
   * 06c - the optional `obsidian-templater/` pack emits spec-valid records: a
     note made from a template (ID left blank for `fha` to mint) lints with no
     errors - it is the valid pre-machine state (SPEC §10/§13), not a violation.
@@ -94,24 +94,19 @@ class TreeEdgeNatureTests(unittest.TestCase):
         self.assertFalse(by_to[ADO.lower()]['genetic'])         # adoptive   -> not genetic
         self.assertEqual(by_to[ADO.lower()]['subtype'], 'adoptive')
 
-    def test_site_tree_json_carries_nature(self):
-        # The neutral tree JSON must tag each parent/child edge with its nature
-        # (genetic vs a legal/adoptive bond). The interactive ancestors tree is no
-        # longer emitted per page (person pages show a static pedigree), so exercise
-        # the builder that produces the JSON directly - the biological and adoptive
-        # fathers are co-parents of one child, which no single descendant tree holds.
+    def test_the_site_charts_carry_nature(self):
+        # The charts' data must say how each parent tie came about, or an
+        # adoptive father would be drawn as a father by birth.
         conn = site_mod.open_index_db(self.root, site_mod._REQUIRED_TABLES, strict=False)
         try:
             builder = site_mod._SiteBuilder(
                 conn, self.root, {}, self.root / '.cache' / 'site', linked=True)
             builder.prepare()
-            data = builder._build_tree_data(normalize_id(CHILD), 'ancestors', 2, builder.out_dir)
+            kid = builder._chart_people()['people'][normalize_id(CHILD)]
         finally:
             conn.close()
-        natures = {e['to']: e['genetic'] for e in data['edges']}
-        self.assertIn('genetic', data['edges'][0])              # contract field present
-        self.assertTrue(natures.get('p-bbbbbbbbbb'))           # biological father
-        self.assertFalse(natures.get('P-cccccccccc'))          # adoptive father drawn distinctly
+        self.assertEqual({t[0]: t[1] for t in kid['p']},
+                         {normalize_id(BIO): '', normalize_id(ADO): 'adoptive'})
 
 
 # ── 06c: Templater pack emits spec-valid records ────────────────────────────────

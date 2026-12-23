@@ -5,7 +5,7 @@ No network and no third-party HTML library: capture reads HTML handed to it
 with the stdlib. The CLI's stdin path is exercised by monkeypatching
 `sys.stdin`; everything else calls `capture.run_capture` directly.
 
-Run: python -m unittest tests.test_capture -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_capture.py -q
 """
 
 import contextlib

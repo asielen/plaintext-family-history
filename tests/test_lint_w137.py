@@ -8,7 +8,7 @@ said that was a problem. Now `fha lint` does - and names the fix
 quiet for paths some source already owns, for [[S-…]] links and for web
 addresses.
 
-Run: py -3.14 -m unittest tests.test_lint_w137 -v
+Run: py -3.14 -m pytest tests/test_lint_w137.py -q
 """
 
 from __future__ import annotations

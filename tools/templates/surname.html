@@ -62,7 +62,7 @@
   {% endif %}
   <ul class="rrows" data-index-list>
     {%- for r in records %}
-    {{ parts.record_row(r, {'data-f-type': r.kind, 'data-s-rank': r.rank, 'data-s-year': r.year,
+    {{ parts.record_row(r, {'data-f-type': r.type, 'data-s-rank': r.rank, 'data-s-year': r.year,
                             'data-text': r.title ~ ' ' ~ r.people}) }}
     {%- endfor %}
   </ul>
