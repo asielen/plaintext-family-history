@@ -52,7 +52,7 @@ Match your town to a group **by town, not by string equality**: a group is shown
 - **One hit whose `detail` is the same town** → "'San Diego, California' turns up in 12 facts that aren't linked to the San Diego already on the list. Want me to link them?" Never add a second place for one town (`fha places lint` reports it as PL002).
 - **Several hits, or one in another county or state** → show the candidates and let him pick.
 
-On his yes, run `fha index --changed` so the archive knows the claims you just drafted, then give the command the group's own `claim_ids` list and the claims you drafted for that town, so all of them are linked. Never write `places.yaml` by hand. Show him the `--dry-run` first: this is the one write here that reaches past the item in hand, into other sources' records.
+On his yes, give the command the group's own `claim_ids` list and the claims you drafted for that town, so all of them are linked (`fha index --changed` first if you typed one of those claims into the record yourself). Never write `places.yaml` by hand. Show him the `--dry-run` first: this is the one write here that reaches past the item in hand, into other sources' records.
 
 ```
 fha confirm place <c-id> <c-id> … --into <l-id> --dry-run                # already on the list

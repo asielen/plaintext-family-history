@@ -17,6 +17,7 @@ archive. Run: py -3.14 -m pytest tests/test_record_verbs.py -q -n 1
 import builtins
 import contextlib
 import io
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -967,6 +968,27 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
             text = path.read_text(encoding='utf-8')
             self.assertNotRegex(text, r'(?i)by hand[^.\n]{0,60}`(tags|restricted):`', path.name)
             self.assertNotRegex(text, r'(?i)edit the `(tags|restricted|title|kind):` line', path.name)
+
+    def test_a_drafted_claim_is_written_by_the_command(self) -> None:
+        # It mints the id and says who is who, a parent and child included.
+        for path in self.SKILLS.glob('*/*.md'):
+            text = path.read_text(encoding='utf-8')
+            self.assertNotIn('fha id mint c', text, f'{path.parent.name}/{path.name}')
+        for name in ('process-source', 'mine-transcript', 'weigh-evidence', 'setup-interview'):
+            self.assertIn('fha claim new --source <s-id>', self._skill(name), name)
+        weigh = self._skill('weigh-evidence')
+        self.assertIn('--type relationship --subtype biological --role child:p-…', weigh)
+        self.assertNotIn('refuses `--type relationship`', weigh)
+
+    def test_a_claim_a_playbook_drafts_is_never_accepted_by_the_command(self) -> None:
+        # `fha claim new` accepts unless it is told otherwise, and only he accepts.
+        shown = 0
+        for path in self.SKILLS.glob('*/*.md'):
+            text = re.sub(r'\\\n\s*', ' ', path.read_text(encoding='utf-8'))
+            for command in re.findall(r'fha claim new [^\n`]+', text):
+                shown += 1
+                self.assertIn('--status suggested', command, f'{path.parent.name}/{path.name}')
+        self.assertGreater(shown, 5)
 
 
 if __name__ == '__main__':

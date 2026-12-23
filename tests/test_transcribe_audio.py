@@ -1288,7 +1288,7 @@ class AcceptedClaimSafetyTestCase(unittest.TestCase):
         way `fha claim` writes a fresh review date beside a changed value.
         """
         field_flags = ('--value', '--date', '--type', '--place', '--place-text',
-                       '--persons', '--confidence')
+                       '--persons', '--role', '--confidence')
         for cmd in self.runnable:
             if cmd.startswith('fha claim new'):
                 continue  # a brand-new claim has no prior signature to preserve
