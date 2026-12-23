@@ -337,6 +337,7 @@ from _lib import (
     link_writer,
     format_edtf_error,
     id_type_of,
+    build_alias_map,
     is_merged_meta,
     is_valid_id,
     link_field_refs,
@@ -2686,17 +2687,20 @@ def _held_for_questions(archive_root: Path,
     if not questions:
         return {}
     sids: dict[Path, str] = {}
+    merged: dict[str, str] = {}
     claims = []
     for cid, (path, item) in candidates.items():
         if path not in sids:
             try:
-                sids[path] = normalize_id(str(read_record(path)['meta'].get('id') or ''))
+                meta = read_record(path)['meta']
+                sids[path] = normalize_id(str(meta.get('id') or ''))
+                merged.update(build_alias_map([meta]))
             except Exception:
                 sids[path] = ''
         persons = sorted(question_ref_ids([str(item.get('persons') or '')]))
         claims.append((cid, item.get('type'), sids[path] or None,
                        [p for p in persons if p.startswith('p-')]))
-    found = identity_open_vitals(questions, claims)
+    found = identity_open_vitals(questions, claims, merged)
     out: dict[str, list[dict]] = {}
     for cid, by_person in found.items():
         for infos in by_person.values():

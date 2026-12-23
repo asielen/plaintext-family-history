@@ -538,7 +538,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    extract_token_ids         - the IDs of all citation tokens in a text block
 #    sentence_spans            - where each sentence of a paragraph starts and ends
 #    cited_source_ids          - the source IDs a text cites, a claim link
-#                                 counted as its source (claim_source_lookup)
+#                                 counted as its source, a merged source's ID as
+#                                 the one that was kept (claim_source_lookup)
 #    extract_bare_ids          - all bare IDs from a text block
 #    normalize_place_text      - lowercase/collapse-whitespace key for comparing
 #                                 free-text place names without a shared place_id
@@ -12056,6 +12057,7 @@ def question_ref_ids(refs: Iterable[str]) -> set[str]:
 def identity_open_vitals(
     questions: dict[str, dict],
     claims: Iterable[tuple[str, str, str | None, Iterable[str]]],
+    merged: dict[str, str] | None = None,
 ) -> dict[str, dict[str, list[dict]]]:
     """Which vital claims rest on a question still open about who someone
     was, and for whom: {claim id: {person id: [question info, ...]}}.
@@ -12071,13 +12073,16 @@ def identity_open_vitals(
     nothing at all.
 
     `questions` is `parse_questions`'s answer. `claims` yields
-    (claim id, type, source id, the person ids the claim names). Questions
-    keep the order `questions` gives them."""
+    (claim id, type, source id, the person ids the claim names). `merged`
+    gives the record an old id means now, so a question asked before two
+    records were merged still counts. Questions keep the order `questions`
+    gives them."""
     open_refs = []
     for info in questions.values():
         if question_state(info.get('status') or '') != 'open':
             continue
         ids = question_ref_ids(info.get('refs') or ())
+        ids |= {merged[i] for i in ids if i in (merged or {})}
         if any(i.startswith('p-') for i in ids):
             open_refs.append((info, ids))
     out: dict[str, dict[str, list[dict]]] = {}
@@ -17889,19 +17894,24 @@ def extract_link_tokens(text: str) -> list[tuple[str, str | None, str | None, tu
 
 
 def claim_source_lookup(conn: Any) -> Callable[[str], str | None]:
-    """A cached `c-id → s-id` reader over the index's claims table, for
-    `cited_source_ids` and the renderers. An unknown claim reads as None."""
+    """A cached reader over the index, for `cited_source_ids` and the
+    renderers: the source that holds a claim, and the source a source ID means
+    now, since one merged into another lives on in its `aliases:` (SPEC §9).
+    An ID it does not know, or that two sources answer to, reads as None."""
     cache: dict[str, str | None] = {}
 
-    def lookup(cid: str) -> str | None:
-        cid = normalize_id(cid)
-        if cid not in cache:
+    def lookup(rid: str) -> str | None:
+        rid = normalize_id(rid)
+        if rid not in cache:
             try:
-                row = conn.execute('SELECT source_id FROM claims WHERE id = ?', (cid,)).fetchone()
+                rows = conn.execute(
+                    'SELECT source_id FROM claims WHERE id = ?' if id_type_of(rid) == 'C' else
+                    'SELECT DISTINCT a.canonical_id FROM aliases a '
+                    'JOIN sources s ON s.id = a.canonical_id WHERE a.alias = ?', (rid,)).fetchall()
             except Exception:
-                row = None
-            cache[cid] = normalize_id(str(row[0])) if row and row[0] else None
-        return cache[cid]
+                rows = []
+            cache[rid] = normalize_id(str(rows[0][0])) if len(rows) == 1 and rows[0][0] else None
+        return cache[rid]
     return lookup
 
 
@@ -17909,13 +17919,11 @@ def token_source_id(tid: str, named_source: str | None,
                     claim_source: Callable[[str], str | None]) -> str | None:
     """The source one citation token cites: a source token is itself; a
     claim token is the source that holds the claim (SPEC §8.7), or, when that
-    claim is unknown, the source its link was written against."""
+    claim is unknown, the source its link was written against. The ID of a
+    source that `claim_source` knows was merged into another is that one."""
     kind = id_type_of(tid)
-    if kind == 'S':
-        return tid
-    if kind == 'C':
-        return claim_source(tid) or named_source
-    return None
+    sid = tid if kind == 'S' else (claim_source(tid) or named_source) if kind == 'C' else None
+    return claim_source(sid) or sid if sid else None
 
 
 def cited_source_ids(text: str, claim_source: Callable[[str], str | None],
@@ -17923,8 +17931,9 @@ def cited_source_ids(text: str, claim_source: Callable[[str], str | None],
     """The source IDs this text cites, one per citation, in document order.
     A claim link (`[[c-…]]`, `[[source_stem#Claims|c-…]]`) cites the source
     holding the claim, so a reader asking "is this source cited?" counts it.
-    `claim_source` maps a claim ID to its source ID (`claim_source_lookup`
-    over the index, or a dict's `.get`).
+    `claim_source` maps a claim ID to its source ID, and the ID of a source
+    merged into another to that one (`claim_source_lookup` over the index, or
+    a dict's `.get`).
 
     `for_gate=True` is for privacy checks: a source link shown as another
     source's claim (`[[s-A#Claims|c-of-B]]`) gives BOTH sources, so a
@@ -17934,8 +17943,9 @@ def cited_source_ids(text: str, claim_source: Callable[[str], str | None],
         sid = token_source_id(tid, named, claim_source)
         if sid:
             out.append(sid)
-        if for_gate and named and named != sid:
-            out.append(named)
+        behind = (claim_source(named) or named) if for_gate and named else None
+        if behind and behind != sid:
+            out.append(behind)
     return out
 
 

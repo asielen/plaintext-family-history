@@ -12,7 +12,8 @@ Covered here: the documents-root happy path, where each moved file lands
 (the kept source's folder, its own name, its role: #819), the photos-root
 keyword-only path, a file both records list, each refusal (with nothing written,
 and the same refusal under --dry-run), --dry-run writing nothing, and a failure
-part-way through rolling everything back.
+part-way through rolling everything back; and what his pages and questions
+mean when they still name the record that went.
 
 exiftool is never called: a fake keyword store, keyed by each file's bytes so
 it follows a rename, stands in for `source._merge_read_keywords` and
@@ -33,9 +34,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
+import claim
+import index
+import lint
 import source
+import views
+import wikitree
 from _lib import (EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS,
-                  ExiftoolUnavailableError, apply_private_fence, read_record)
+                  ExiftoolUnavailableError, apply_private_fence, load_fha_yaml, read_record)
 
 KEEP = 's-2b3c4d5e6f'
 RETIRE = 's-7q2x9c4m1k'
@@ -1254,6 +1260,64 @@ class FilePlacementTests(MergeTestCase):
         rc, out, err = self._run(KEEP, RETIRE)
         self.assertEqual(rc, EXIT_CLEAN, out + err)
         self.assertEqual(codes() - before, set())
+
+
+class OldCodeTests(MergeTestCase):
+    """His own pages and questions still name the record that went. Every
+    command takes its code for the record that was kept (SPEC §9)."""
+
+    HOME, DEATH = 'c-1a2b3c4d5e', 'c-6f7g8h9jka'
+
+    def join(self, status: str = 'accepted', marker: str = '') -> None:
+        """The second letter says when Thomas died, and is folded into the
+        first. His page cites it in the summary and in the biography."""
+        keeper, retiree = self._letters()
+        for path in (keeper, retiree):
+            path.write_text(path.read_text(encoding='utf-8').replace(
+                'status: accepted', f'status: {status}').replace(
+                'created: 2026', f'{marker}created: 2026').replace(
+                '  id: c-6f7g8h9jka\n  type: residence\n',
+                '  id: c-6f7g8h9jka\n  type: death\n  date: 1912-04-20\n'), encoding='utf-8')
+        self._write(f'people/hartley__thomas_edward_{THOMAS}.md', (
+            f'---\nid: {THOMAS}\nname: Thomas Edward Hartley\nsex: M\nliving: false\ntier: curated\n---\n\n'
+            f'# Thomas Edward Hartley\n\n**Died:** 20 April 1912 [[{RETIRE}]]\n\n## Biography\n'
+            f'He wrote home from Fairview, and died on 20 April 1912 [[{RETIRE}]].\n'))
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index.build_index(self.archive, load_fha_yaml(self.archive))
+
+    def test_a_fact_his_page_cites_by_it_is_not_offered_again(self) -> None:
+        self.join()
+        with contextlib.redirect_stdout(io.StringIO()):
+            views.run_draft_queue(self.archive, person_id=THOMAS)
+        [queue] = (self.archive / 'people').glob('*_draft-queue_*.md')
+        self.assertIn('All accepted claims are cited in the profile.', queue.read_text(encoding='utf-8'))
+
+    def test_his_summary_line_is_still_backed_by_the_record(self) -> None:
+        self.join()
+        findings, _registry = lint._run_lint_core(self.archive, load_fha_yaml(self.archive))
+        self.assertEqual([f.message for f in findings if f.code == 'W104'], [])
+
+    def test_the_wikitree_text_gives_the_citation_of_the_record_that_was_kept(self) -> None:
+        self.join()
+        text = wikitree.run_wikitree(self.archive, THOMAS)['text']
+        self.assertIn(f'died on 20 April 1912 <ref name="{KEEP}"/>.', text)
+        self.assertIn(f'<ref name="{KEEP}">Letter, family collection.</ref>', text)
+        self.assertNotIn('not found', text)
+
+    def test_the_wikitree_text_stops_at_a_restricted_record_cited_by_it(self) -> None:
+        self.join(marker='restricted: true\n')
+        self.assertEqual(wikitree.run_wikitree(self.archive, THOMAS)['status'], 'restricted-sources')
+
+    def test_a_death_an_open_question_doubts_is_not_accepted_with_the_others(self) -> None:
+        self.join('suggested')
+        (self.archive / 'notes').mkdir()
+        self._write('notes/questions.md', (
+            '# Open Questions\n\n## Q: Is the Thomas who died in 1912 ours?\n- status: open\n'
+            f'- refs: [{THOMAS}, {RETIRE}]\n'))
+        result = claim.run_claim_batch(self.archive, claim_ids=[self.HOME, self.DEATH], status='accepted')
+        self.assertEqual(result.data['held'], [self.DEATH])
 
 
 class MergedPersonTests(MergeTestCase):

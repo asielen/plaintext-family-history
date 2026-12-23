@@ -1055,8 +1055,9 @@ def _render_tokens(
         pos = end
         pid = normalize_id(pid_raw)
         kind = id_type_of(pid)
-        if kind == 'C':
-            # A claim link cites the source that holds the claim (SPEC §8.7).
+        if kind in ('C', 'S'):
+            # A claim link cites the source that holds the claim (SPEC §8.7);
+            # a source merged into another is the one that was kept (SPEC §9).
             sid = token_source_id(pid, named, claim_source)
             if sid:
                 pid, kind = sid, 'S'

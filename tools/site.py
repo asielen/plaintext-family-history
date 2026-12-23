@@ -13163,9 +13163,10 @@ class _SiteBuilder:
         except sqlite3.DatabaseError:
             return
         claims = [(cid, t, sid, people[cid]) for cid, (t, sid) in facts.items()]
-        self._identity_open = identity_open_vitals(questions, claims)
+        merged = {**self.alias_map, **self._index_survivors()}
+        self._identity_open = identity_open_vitals(questions, claims, merged)
         as_if_open = {k: {**v, 'status': 'open'} for k, v in questions.items()}
-        for by_person in identity_open_vitals(as_if_open, claims).values():
+        for by_person in identity_open_vitals(as_if_open, claims, merged).values():
             for pid, infos in by_person.items():
                 for info in infos:
                     self.question_refs.setdefault(info.get('file') or '', set()).add(pid)
@@ -30549,7 +30550,7 @@ class _SiteBuilder:
                 ref_ids.extend(ids)
             if ref_ids is None:
                 continue
-            refs = list(dict.fromkeys(ref_ids))
+            refs = list(dict.fromkeys(map(self._kept_source, ref_ids)))
             people = [r for r in refs if r.startswith('p-')]
             sources = [r for r in refs if r.startswith('s-')]
             why = next((w for w in (self._question_person_withheld(p, home) for p in people)
@@ -30571,7 +30572,8 @@ class _SiteBuilder:
             # Anyone or anything the shared site may not name keeps it home,
             # and so does a rendered "Living Person" or "Restricted" label:
             # even the label tells relatives something private exists.
-            heading_ids = {normalize_id(m) for m in _BARE_ID_RE.findall(info['heading'])}
+            heading_ids = {self._kept_source(normalize_id(m))
+                           for m in _BARE_ID_RE.findall(info['heading'])}
             why = next((w for w in (self._question_person_withheld(h, home)
                                     for h in sorted(heading_ids) if h.startswith('p-')) if w), '')
             if why or any((h.startswith('s-') and h not in self.source_pages)

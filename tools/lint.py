@@ -5181,11 +5181,11 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # E013: summary block drift for curated profiles
     children_of = _build_children_of(registry)   # parent_pid → {child_pids}
-    claim_source = {
+    claim_source = {**registry.alias_map, **{    # a merged source's id: the one that was kept
         normalize_id(str(c['id'])): sid
         for sid, claims in registry.source_claims.items()
         for c in claims if isinstance(c, dict) and c.get('id')
-    }
+    }}
     for pid, paths in registry.person_profile_paths.items():
         profile_path = paths[0]
         meta = registry.person_meta.get(pid, {})
@@ -5640,7 +5640,8 @@ def _check_namesake_deaths(
                 found.append((pid, cid, ctype, date, sid, path))
     # A claim a question already names with this person is left alone.
     asked = identity_open_vitals(
-        questions, ((cid, ctype, sid, [pid]) for pid, cid, ctype, _d, sid, _p in found))
+        questions, ((cid, ctype, sid, [pid]) for pid, cid, ctype, _d, sid, _p in found),
+        {**(alias_map or {}), **_registry_merge_survivors(registry)})
     for pid, cid, ctype, date, _sid, path in found:
         if normalize_id(pid) in asked.get(normalize_id(cid), {}):
             continue
