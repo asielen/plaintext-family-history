@@ -2201,9 +2201,12 @@
       });
     });
 
-    function reroot(key) {
+    var hand = false;    // the next chart takes the keyboard
+
+    function reroot(key, fromCard) {
       if (!data.people[key] || isPrivate(data, key, state)) return;
       state.root = key;
+      hand = !!fromCard;
       global.location.hash = hashFor(state);
       // Low in a long chart, the new one starts above the window.
       if (frame.wrap.getBoundingClientRect().top < 0) frame.wrap.scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -2239,7 +2242,7 @@
       var b = ev.target.closest && ev.target.closest('button');
       if (!b) return;
       if (b.hasAttribute('data-chart-card-close')) closeCard(true);
-      else reroot(b.getAttribute('data-chart-reroot'));
+      else reroot(b.getAttribute('data-chart-reroot'), true);
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-type]'), function (b) {
       b.addEventListener('click', function () {
@@ -2277,6 +2280,9 @@
       state.root = next.root; state.type = next.type; state.gen = next.gen; state.chosen = next.chosen; state.folds = {};
       gen.value = String(state.gen);
       render();
+      // The card with "Start here" is gone: the keyboard goes to the person.
+      if (hand) holder.querySelector('.chart-root, .chart-hub').focus({ preventScroll: true });
+      hand = false;
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-do]'), function (b) {
       b.addEventListener('click', function () {

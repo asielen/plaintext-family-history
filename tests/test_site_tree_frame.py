@@ -76,6 +76,21 @@ class FrameRulesTests(unittest.TestCase):
         self.assertEqual(got[0] in (1, 2), True)
         self.assertEqual(got[1:], [3, 1, -1, 1, 0])
 
+    def test_left_and_right_go_to_the_one_beside_first(self):
+        # Descendants: a husband, his wife and their mark; a row down and a
+        # step in, their son, his wife and theirs.
+        got = node(FRAME_JS, """
+            const b = [[10, 10, 243, 52], [309, 10, 542, 52], [550, 16, 580, 46], [57, 66, 290, 108], [356, 66, 589, 108], [597, 72, 627, 102]];
+            out([[0, 'ArrowRight'], [1, 'ArrowRight'], [2, 'ArrowLeft'], [1, 'ArrowLeft'], [3, 'ArrowRight'], [4, 'ArrowLeft'],
+                 [0, 'ArrowDown'], [4, 'ArrowUp'], [3, 'ArrowLeft']].map(p => M.nearest(b, p[0], p[1])));""")
+        self.assertEqual(got, [1, 2, 1, 0, 4, 3, 3, 1, 0])
+        # A pedigree: the parents, before a distant ancestor in the same row.
+        got = node(FRAME_JS, """
+            const b = [[0, 100, 210, 142], [250, 40, 460, 82], [250, 160, 460, 202], [750, 100, 960, 142]];
+            out([M.nearest(b, 0, 'ArrowRight'), M.nearest(b, 3, 'ArrowLeft')]);""")
+        self.assertIn(got[0], (1, 2))
+        self.assertIn(got[1], (1, 2))
+
     def test_zooming_out_never_zooms_in(self):
         # Fit takes a very wide chart below the least the buttons go to.
         got = node(FRAME_JS, 'out([M.step(0.1, 0.8), M.step(0.3, 0.5), M.step(3.9, 2), M.step(1, 1.25)]);')
@@ -693,6 +708,58 @@ class TreeFrameTests(unittest.TestCase):
                     return r.right > b.left && r.left < b.right && r.bottom > 0 && r.top < innerHeight; }})()"""))
                 self.key(cdp, 'Tab')
                 self.assertFalse(cdp.value(f'{SVG}.contains(document.activeElement)'))
+
+    def test_the_arrows_go_from_husband_to_wife_and_back(self):
+        # The right arrow passed over the wife beside him for a child below.
+        now = "document.activeElement.getAttribute('data-id')"
+        for page, view in ((f'charts.html#start={self.FELIX}&type=descendants', ''), (f'persons/{THOMAS}.html', 'descendants')):
+            for phone in (False, True):
+                with self.subTest(page=page, phone=phone):
+                    cdp = self.tab(page, phone)
+                    if view:
+                        cdp.value(f"document.querySelector('[data-ptree-view={view}]').click()")
+                        cdp.frames(3)
+                    # (On someone's own page their box is not a link, so it is no stop.)
+                    couples = cdp.value(f"""(function () {{ var n = [...{SVG}.querySelectorAll('.chart-node')], out = [];
+                        n.forEach(function (a, i) {{ var b = n[i + 1];
+                          if (b && a.matches('a, [role=button]') && b.matches('a, [role=button]') &&
+                              Math.abs(a.getBoundingClientRect().top - b.getBoundingClientRect().top) < 2) out.push([a.dataset.id, b.dataset.id]); }});
+                        return out; }})()""")
+                    self.assertGreaterEqual(len(couples), 1 if view else 3)
+                    for one, other in couples:
+                        cdp.value(f"{SVG}.querySelector('[data-id=\"{one}\"]').focus()")
+                        for key, want in (('ArrowRight', other), ('ArrowLeft', one)):
+                            self.key(cdp, key)
+                            if not cdp.value(now):    # their mark or their family sheet, on the line between them
+                                self.key(cdp, key)
+                            self.assertEqual(cdp.value(now), want, (one, other, key))
+
+    def test_a_screen_reader_says_that_the_arrow_keys_move(self):
+        for page in self.PAGES:
+            with self.subTest(page=page):
+                cdp = self.tab(page)
+                chart = cdp.send('Runtime.evaluate', expression=SVG)['result']['objectId']
+                said = cdp.send('Accessibility.getPartialAXTree', objectId=chart, fetchRelatives=False)['nodes'][0]
+                self.assertEqual(said['role']['value'], 'group')
+                self.assertRegex(said['name']['value'], r'[Cc]hart|Descendants|Family tree|related')
+                self.assertEqual(said.get('description', {}).get('value'), 'The arrow keys move from person to person.')
+
+    def test_start_here_hands_the_keyboard_to_the_new_start_person(self):
+        # It fell to the top of the page, and the next arrow key did nothing.
+        for kind in ('fan', 'pedigree', 'descendants'):
+            with self.subTest(kind=kind):
+                cdp = self.tab(f"charts.html#start={self.FELIX if kind == 'descendants' else BRADFORD}&type={kind}")
+                want = cdp.value(f"""(function () {{ var n = [...{SVG}.querySelectorAll('.chart-node:not(.chart-root):not(.chart-hub)')]
+                    .find(n => !n.closest('.chart-private')); n.focus(); return n.dataset.id; }})()""")
+                self.key(cdp, 'Enter')
+                for _ in range(3):    # their page, then "Start here"
+                    if cdp.value("document.activeElement.hasAttribute('data-chart-reroot')"):
+                        break
+                    self.key(cdp, 'Tab')
+                self.key(cdp, 'Enter')
+                cdp.wait_for(f"{SVG}.querySelector('.chart-root, .chart-hub').dataset.id === '{want}'", 5, 'the chart to start from them')
+                self.assertTrue(cdp.value(f"document.activeElement === {SVG}.querySelector('.chart-root, .chart-hub')"))
+                self.assertTrue(cdp.value("(function () { var r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"))
 
     def test_enter_opens_the_card_and_escape_goes_back_to_the_box(self):
         cdp = self.tab(self.PAGES[0])

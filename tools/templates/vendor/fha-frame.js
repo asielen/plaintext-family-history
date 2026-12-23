@@ -25,7 +25,7 @@
  * chart whose start person is halfway down it, on a screen with a mouse.
  *
  * By keyboard a chart is one Tab stop: the arrow keys go from box to box,
- * and the next Tab leaves it.
+ * and the next Tab leaves it. A screen reader says so on the way in.
  *
  *   var frame = FhaFrame.make(box, {open: function (width, room) {...}});
  *   frame.show(svgText, {start: '.chart-root', cap: true});   a new drawing
@@ -66,9 +66,11 @@
    * in a frame `full` wide: not while it stands clear of them in the middle. */
   function beside(width, full) { return width > full - 2 * GUTTER; }
 
-  /* The box an arrow key goes to from `from`: the nearest whose middle lies
-   * that way, boxes in the same row or column first. Boxes are [left, top,
-   * right, bottom]; returns the index in `boxes`, or -1. */
+  /* The box an arrow key goes to from `from`: for left and right the one
+   * beside it, in its own row and no further off than a box is wide (a wife,
+   * before a child on the next row); else the nearest whose middle lies that
+   * way. Boxes are [left, top, right, bottom]; returns the index in `boxes`,
+   * or -1. */
   function nearest(boxes, from, key) {
     var across = key === 'ArrowLeft' || key === 'ArrowRight';
     var sign = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1;
@@ -80,6 +82,7 @@
       var along = Math.max(0, sign > 0 ? r[a] - here[a + 2] : here[a] - r[a + 2]);
       var aside = Math.max(0, r[b] - here[b + 2], here[b] - r[b + 2]);
       var cost = along + 3 * aside + 0.2 * Math.abs(mid(r, a) - mid(here, a)) + 0.1 * Math.abs(mid(r, b) - mid(here, b));
+      if (across && !aside && along <= here[2] - here[0]) cost -= 1e6;
       if (cost < least) { least = cost; best = i; }
     });
     return best;
@@ -97,6 +100,8 @@
   };
   var WORDS = { 'in': 'Zoom in', out: 'Zoom out', fit: 'Show the whole chart' };
 
+  var made = 0;
+
   function make(box, opts) {
     opts = opts || {};
     var doc = global.document;
@@ -113,6 +118,11 @@
         ICONS[how] + '</svg></button>';
     }).join('') + '</div>';
     wrap.appendChild(tools);
+    var keys = doc.createElement('p');
+    keys.id = 'tree-frame-keys-' + (++made);
+    keys.hidden = true;
+    keys.textContent = 'The arrow keys move from person to person.';
+    wrap.appendChild(keys);
 
     var svg = null, inner = null, W = 1, H = 1;
     var scale = 1, open = 1, mode = 'open', cap = false, start = null, full = 0;
@@ -384,6 +394,7 @@
       svg = inner.querySelector('svg');
       wrap.classList.toggle('is-empty', !svg);
       if (!svg) { box.style.height = ''; return null; }
+      svg.setAttribute('aria-describedby', keys.id);
       var vb = svg.getAttribute('viewBox').split(/\s+/).map(Number);
       W = vb[2]; H = vb[3];
       cap = !!how.cap && !(global.matchMedia && global.matchMedia('(pointer: coarse)').matches);
