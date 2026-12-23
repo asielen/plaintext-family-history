@@ -211,8 +211,8 @@ class OnePreviewOneYes(BatchBase):
 
 
 class WhatHeSawIsWhatIsFiled(BatchBase):
-    """His inbox gets new files on a schedule, so the yes to a preview is
-    given with the number of files it showed."""
+    """His inbox gets new files on a schedule, so the yes to a preview is for
+    what it showed: so many files, each as it was then."""
 
     def command(self, said):
         """What the command the output ends with gives to `fha process`."""
@@ -233,7 +233,8 @@ class WhatHeSawIsWhatIsFiled(BatchBase):
             _rc, out, _err = self.run_cli(*names, *flags, '--dry-run')
             self.assertRegex(out, r'process ["\']inbox/\S*\*\S*["\'] ')
             typed = self.command(out)
-            self.assertEqual(typed, [*names, *flags, '--root', str(self.archive), '--yes', '--expect', str(count)])
+            self.assertEqual(typed[:-1], [*names, *flags, '--root', str(self.archive), '--yes', '--expect'])
+            self.assertRegex(typed[-1], rf'^{count}-[0-9a-f]{{8}}$')
             before = len(self.records())
             rc, _out, err = self.run_cli(*typed)
             self.assertEqual((rc, self.asked, len(self.records()) - before), (EXIT_CLEAN, [], count), err)
@@ -263,7 +264,76 @@ class WhatHeSawIsWhatIsFiled(BatchBase):
         self.file('inbox/ash.txt')
         _rc, out, _err = self.run_cli('inbox/*', '--dry-run')
         self.assertIn('2 items to file (3 files):', out)
-        self.assertEqual(self.command(out)[-1], '3')
+        self.assertRegex(self.command(out)[-1], '^3-')
+
+    def test_what_is_not_as_he_saw_it_is_not_filed(self):
+        """As many files as before, and yet not the ones he said yes to."""
+        def look():
+            self.file('inbox/scans/one.png', _png(1))
+            self.file('inbox/scans/will.pdf', b'%PDF-1 the front')
+            self.file('inbox/scans/will-back.pdf', b'%PDF-1 the back')
+            self.file('inbox/scans/will.notes.md', b'---\ntitle: The will\n---\nMine.\n')
+            self.file('inbox/scans/deed/notes.md', b'---\ntitle: Farm deed\n---\nMine.\n')
+            self.file('inbox/scans/deed/page.txt', b'one')
+            typed = self.command(self.run_cli('inbox/scans/*', '--dry-run')[1])
+            self.assertEqual(self.command(self.run_cli('inbox/scans/*', '--dry-run')[1]), typed)
+            return typed
+
+        def another_name():
+            (self.archive / 'inbox/scans/one.png').rename(self.archive / 'inbox/scans/two.png')
+
+        def another_folder_for_his_photos():
+            self.file('fha.yaml', b'roots:\n  photos: photos\n  documents: documents\nphotos_filing_folder: New\n')
+        for change in (
+                lambda: self.file('inbox/scans/one.png', _png(2)),
+                lambda: self.file('inbox/scans/will-back.pdf', b'%PDF-1 another back'),
+                lambda: self.file('inbox/scans/will.notes.md', b'---\ntitle: The deed\n---\nMine.\n'),
+                lambda: self.file('inbox/scans/one.notes.md', b'---\nsource_type: letter\n---\nNew.\n'),
+                lambda: self.file('inbox/scans/deed/notes.md', b'---\ntitle: Farm lease\n---\nMine.\n'),
+                another_name, another_folder_for_his_photos):
+            with self.subTest(change.__name__):
+                self.setUp()
+                typed = look()
+                change()
+                rc, listed, err = self.run_cli(*typed)
+                self.assertEqual((rc, self.records()), (EXIT_ERRORS, []))
+                self.assertIn('nothing was filed. Something in it is not as it was in the preview the yes was for', err)
+                self.assertIn('3 items to file (4 files)', listed)
+                rc, _out, err = self.run_cli(*self.command(err))
+                self.assertEqual((rc, len(self.records())), (EXIT_CLEAN, 3), err)
+
+    def test_what_is_said_for_all_of_them_is_held_to_as_well(self):
+        self.person()
+        self.three_letters()
+        typed = self.command(self.run_cli('inbox/scans/*', '--dry-run')[1])
+        for more in (['--date', '1910'], ['--people', THOMAS], ['--physical-location', 'Aunt Ruth'], ['--type', 'letter']):
+            rc, _out, err = self.run_cli(*typed, *more)
+            self.assertEqual((rc, self.records()), (EXIT_ERRORS, []), more)
+            self.assertIn('nothing was filed', err)
+
+    def test_a_number_alone_does_not_say_which_files(self):
+        self.three_letters()
+        for typed in ('3', '3-', 'all'):
+            rc, _out, err = self.run_cli('inbox/scans/*', '--yes', '--expect', typed)
+            self.assertEqual((rc, self.records()), (EXIT_ERRORS, []))
+        self.assertEqual(self.run_cli(*self.command(err))[0], EXIT_CLEAN)
+
+    def test_what_comes_in_while_he_reads_the_preview_waits(self):
+        """Notes, a back and another print were never shown to him."""
+        for name, more, variants, others in (
+                ('letter.pdf', 'letter-back.pdf', 'separate', 1), ('IMG_1.png', 'IMG_1.notes.md', 'separate', 1),
+                ('IMG_1.png', 'IMG_1b.png', 'one', 1), ('IMG_1.png', 'IMG_1b.png', 'separate', 2)):
+            for folder in ('inbox', 'photos/Trip' if name.endswith('png') else 'documents/Ada'):
+                with self.subTest(more, folder=folder, variants=variants):
+                    self.setUp()
+                    self.file(f'{folder}/{name}', _png(1) if name.endswith('png') else b'%PDF-1 one')
+                    self.file(f'{folder}/other.png' if name.endswith('png') else f'{folder}/other.pdf', _png(2))
+                    new = _png(3) if more.endswith('png') else b'---\nsource_type: letter\n---\nNew.\n'
+                    with mock.patch.object(process, '_prompt', lambda _q: self.file(f'{folder}/{more}', new) and 'y'):
+                        rc, out, err = self.run_cli(f'{folder}/*', '--variants', variants)
+                    self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS if others == 1 else EXIT_CLEAN, others), err)
+                    if others == 1:
+                        self.assertIn(f'{more} was added', out)
 
     def test_a_double_that_came_in_since_does_not_hold_it_up(self):
         names = self.three_letters()
@@ -272,12 +342,11 @@ class WhatHeSawIsWhatIsFiled(BatchBase):
         rc, _out, _err = self.run_cli(*self.command(out))
         self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 3))
 
-    def test_a_number_for_one_file_must_be_one(self):
+    def test_one_file_named_by_itself_has_no_preview_to_be_held_to(self):
         self.file('inbox/ash.txt')
-        rc, _out, err = self.run_cli('inbox/ash.txt', '--expect', '2')
+        rc, _out, err = self.run_cli('inbox/ash.txt', '--expect', '1-3f9a2c1b')
         self.assertEqual((rc, self.records()), (EXIT_ERRORS, []))
         self.assertIn('you named one', err)
-        self.assertEqual(self.run_cli('inbox/ash.txt', '--expect', '1')[0], EXIT_CLEAN)
 
 
 class WhatIsOneItem(BatchBase):

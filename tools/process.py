@@ -120,7 +120,8 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _batch_items              - names and patterns -> items (backs, notes, folders folded in)
 #    _preview_and_ask / _read_ahead - the preview, and what it reads first
 #    _look_for_copies / _why_a_double - what he has already, and what to do about it
-#    _command_to_file / _typed_again - the command a preview ends with (`--yes --expect N`)
+#    _command_to_file / _what_he_saw / _typed_again - the command a preview ends with, which
+#                                files what it showed and nothing else (`--yes --expect LIST`)
 #    _run_batch_item           - one item through `_run_process`, its printing held back
 #    _file_batch / _left_half_done / _finish_the_item_first - filing, failure, Ctrl+C
 #    _keeping_a_note / _say_what_was_cut_short - the item in hand, for when the run is cut short
@@ -224,6 +225,7 @@ import datetime
 import errno
 import functools
 import glob
+import hashlib
 import io
 import json
 import os
@@ -7557,7 +7559,7 @@ class _BatchItem:
     members: list[Path] = dataclasses.field(default_factory=list)   # the rest of a variation set
     files: list[Path] = dataclasses.field(default_factory=list)     # every file it takes, to compare
     others: list[Path] = dataclasses.field(default_factory=list)    # notes that leave with them
-    folder: bool = False                                            # a folder with a notes.md
+    kind: str = ''          # 'folder' (with a notes.md), 'document', or 'set': a photo with its variations
     seen: dict = dataclasses.field(default_factory=dict)            # `state` when it was looked at
     copies: dict = dataclasses.field(default_factory=dict)          # its file -> the copy he has of it
     report: dict = dataclasses.field(default_factory=dict)          # filled by the engine that ran
@@ -7567,7 +7569,7 @@ class _BatchItem:
     @property
     def name(self) -> str:
         """What it is called in every list: the file, and what goes with it."""
-        if self.folder or len(self.files) < 2:
+        if self.kind == 'folder' or len(self.files) < 2:
             return self.shown
         return f'{self.shown} with {", ".join(p.name for p in self.files if p != self.path)}'
 
@@ -7590,12 +7592,19 @@ class _BatchItem:
         return out
 
     def state(self) -> dict[Path, tuple[int, int] | None]:
-        """The size and time of each file of it, notes and all; None when one is not there."""
+        """The size and time of each file of it (None when one is not there),
+        notes and all, with whatever has come in since and would go with it."""
         paths = {*self.files, *self.others}
-        if self.folder:
-            with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, ProcessError):
+            if self.kind == 'folder':
                 paths |= set(self.path.iterdir())
-        return {path: size_and_time(path) for path in paths}
+            else:
+                paths |= {_find_sidecar(path) for path in self.files}
+                if self.kind == 'document':
+                    paths.add(_find_back_sibling(self.path))
+                elif self.kind == 'set':
+                    paths |= set(_photo_variation_siblings(self.path))
+        return {path: size_and_time(path) for path in paths if path is not None}
 
     def changed(self) -> str | None:
         """What about it is not as it was in the preview, or None."""
@@ -7692,7 +7701,7 @@ def _batch_items(
     for key, path in paths.items():
         item = items[key] = _BatchItem(path, shown(path))
         if path.is_dir():
-            item.folder = True
+            item.kind = 'folder'
             item.files = sorted(p for p in path.iterdir() if p.is_file() and p.name.lower() != 'notes.md')
             item.others = [path / 'notes.md']
             continue
@@ -7706,9 +7715,12 @@ def _batch_items(
             rule = None if stated else _intake_default(path, fha_config, archive_root)
             kind = classify_asset(path, fha_config, archive_root, source_type=stated or (rule and rule[0]))
             if kind == 'photo':
+                item.kind = 'set' if args.variants == 'one' else ''
                 stem = grouping_stem(parse_media_filename(path.stem))
                 sets.setdefault((os.path.normcase(path.parent), stem), []).append(key)
-            elif (back := _find_back_sibling(path)) is not None:
+                continue
+            item.kind = 'document'
+            if (back := _find_back_sibling(path)) is not None:
                 item.files.append(back)
                 backs.add(os.path.normcase(back))
         except ProcessError:
@@ -7832,7 +7844,7 @@ def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, ar
     if item.others:
         why += f'. It has notes of its own, in {item.others[0].name}, so read those before you delete it'
     for copy in item.copies.values():
-        if item.folder or copy in going:
+        if item.kind == 'folder' or copy in going:
             continue
         with contextlib.suppress(ProcessError, RuntimeError):       # exiftool cannot read it: not known
             if _source_id_of(copy, fha_config, archive_root) is None:
@@ -7843,7 +7855,7 @@ def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, ar
 
 def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
     report = item.report
-    print(f'\n{number:>3}. {item.name}' + (f' ({len(item.files)} files)' if item.folder else ''))
+    print(f'\n{number:>3}. {item.name}' + (f' ({len(item.files)} files)' if item.kind == 'folder' else ''))
     if report.get('joins'):
         print(f'       joins {report["source_id"]}, "{report["title"]}"')
     else:
@@ -7948,15 +7960,29 @@ def process_batch(args: argparse.Namespace) -> int:
 
 
 def _files_in(items: list[_BatchItem]) -> int:
-    """How many files these are: the number `--expect` is held to. Notes with
-    no file of their own count as one."""
+    """How many files these are. Notes with no file of their own count as one."""
     return sum(max(1, len(item.files)) for item in items)
+
+
+def _what_he_saw(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
+    """The list in short, for `--expect`: how many files, and a digest of each
+    of them with its size and time, its notes, what it becomes and where it
+    goes. A new source gets another id at every look, so that is left out."""
+    seen: list = [args.people, args.source_date, args.physical_location]
+    for item in ready:
+        report, sid = item.report, item.report['source_id']
+        goes = [str(dest) for dest in item.moves_to]
+        if not report.get('joins'):
+            goes, sid = [dest.replace(sid, '') for dest in goes], ''
+        seen += [item.shown, sorted(item.seen.items()), report['title'], report['type'], sid, goes,
+                 report.get('first_move')]
+    return f'{_files_in(ready)}-{hashlib.sha256(repr(seen).encode("utf-8", "replace")).hexdigest()[:8]}'
 
 
 def _command_to_file(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
     """The command that files what the preview showed, to paste or to run for
-    him. `--expect` holds it to that: his inbox may have new files by then."""
-    return f'{_typed_again(args)} --yes --expect {_files_in(ready)}'
+    him. `--expect` holds it to that: his inbox may be another by then."""
+    return f'{_typed_again(args)} --yes --expect {_what_he_saw(args, ready)}'
 
 
 def _typed_again(args: argparse.Namespace, names: list[str] | None = None) -> str:
@@ -8046,7 +8072,7 @@ def _preview_and_ask(
         if _RUN.people:
             print('\nPeople named in every one: ' + ', '.join(
                 f'{_RUN.names.get(normalize_id(p), "")} ({p})'.strip() for p in _RUN.people))
-        if any(_is_under(i.path, resolve_path('inbox', fha_config, archive_root)) and not i.folder
+        if any(_is_under(i.path, resolve_path('inbox', fha_config, archive_root)) and i.kind != 'folder'
                and i.files for i in ready):
             print('\nThe files as they came are kept in inbox/processed/.')
     if skipped:
@@ -8066,10 +8092,13 @@ def _preview_and_ask(
         print(f'\nThis was a preview: nothing was written. To file {"it" if len(ready) == 1 else "them"}, run:\n'
               f'  {_command_to_file(args, ready)}')
         stop = EXIT_WARNINGS if skipped else EXIT_CLEAN
-    elif args.expect is not None and args.expect != count:
-        print(f'\nERROR: nothing was filed. The yes was for {args.expect} {"file" if args.expect == 1 else "files"}, '
-              f'and now {count} would be filed: something came in or went away since the preview. Look at the '
-              f'list above, and if it is right, run:\n  {_command_to_file(args, ready)}', file=sys.stderr)
+    elif args.expect is not None and args.expect != _what_he_saw(args, ready):
+        was = args.expect.partition('-')[0]
+        print('\nERROR: nothing was filed. ' + (
+            f'The yes was for {was} {"file" if was == "1" else "files"}, and now {count} would be filed: something '
+            'came in or went away since the preview.' if was.isdigit() and was != str(count) else
+            'Something in it is not as it was in the preview the yes was for: a file, its notes, or where it goes.')
+            + f' Look at the list above, and if it is right, run:\n  {_command_to_file(args, ready)}', file=sys.stderr)
         stop = EXIT_ERRORS
     elif not args.yes:
         answer = None
@@ -8115,8 +8144,9 @@ def _same_name_in_batch(item: _BatchItem, first: _BatchItem, place: Path,
     inbox = resolve_path('inbox', fha_config, archive_root)
     why = f'{first.shown} is in this batch too and would take the same place, {_rel(place, archive_root)}. '
     if _is_under(place, photos) and not _is_under(place, inbox):
-        return why + (f'File {"its photos" if item.folder else "this one"} into another folder of your photo '
-                      f'library: `fha process "{item.shown}" {"" if item.folder else "--type photo "}--dest '
+        folder = item.kind == 'folder'
+        return why + (f'File {"its photos" if folder else "this one"} into another folder of your photo '
+                      f'library: `fha process "{item.shown}" {"" if folder else "--type photo "}--dest '
                       f'{_dest_example(item.path, inbox, fha_config)}`')
     return why + 'Give this one another name in the inbox, then file it'
 
@@ -8596,8 +8626,9 @@ def _cmd_process(args: argparse.Namespace) -> int:
     _say_what_was_cut_short(args)
     if _filing_many(args):
         return process_batch(args)          # it updates the index itself, once
-    if getattr(args, 'expect', None) not in (None, 1):
-        print(f'ERROR: --expect says {args.expect} files, and you named one. Nothing was changed.', file=sys.stderr)
+    if getattr(args, 'expect', None) is not None:
+        print('ERROR: --expect is for the list of a preview of several files, and you named one. Leave it out. '
+              'Nothing was changed.', file=sys.stderr)
         return EXIT_ERRORS
     rc = _run_process(args)
     if getattr(args, 'dry_run', False) or rc not in (EXIT_CLEAN, EXIT_WARNINGS):
@@ -8657,10 +8688,10 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--yes', action='store_true',
                    help='With several files: file them without asking, after the preview. '
                         'One file is never asked about')
-    p.add_argument('--expect', metavar='N', type=int,
-                   help='With several files: file them only if N files are there to file, as in the '
-                        'preview you looked at. If one has come in or gone since, nothing is filed. '
-                        'The preview of --dry-run ends with the command that has the right number in it')
+    p.add_argument('--expect', metavar='LIST',
+                   help='With several files: file them only if everything is as it was in the preview you '
+                        'looked at. If a file, its notes or where it goes is not the same, nothing is filed. '
+                        'The preview of --dry-run ends with the command, with what to give here in it')
     p.add_argument('--dry-run', action='store_true', help='Preview without writing')
 
 

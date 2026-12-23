@@ -301,9 +301,11 @@ fha process <file|folder>   process an original into a Source (documents: rename
                             --variants one|separate answers the front/back question)
 fha process <file> <file> … many at once, or a pattern ("inbox/scans/*"): one preview,
                             one yes (--dry-run to show him, then on his word the command
-                            it ends with, as printed: --expect N files nothing if a scan
-                            he has not seen came in since). Large scans take minutes, so
-                            raise your time limit
+                            it ends with, as printed: its --expect files nothing if a file,
+                            its notes or where it goes is not as he saw it). Large scans
+                            take minutes, so raise your time limit. A run that was cut
+                            short puts nothing back: the next one says where the files of
+                            the item it was at are now
 fha process refile <s-id> --to photos|documents
                             move a misfiled source file ACROSS roots (SPEC 12.1's
                             sanctioned correction; rename at the crossing; --dry-run)
