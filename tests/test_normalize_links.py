@@ -307,11 +307,13 @@ class NamesBesideIdsTests(unittest.TestCase):
 
     # Header shapes the rewrite would spoil: a comment on a line of its own
     # between two people whose dashes stand at another indent than the tool's,
-    # and a letter quoted in the header that has a `people:` line of its own.
+    # and a letter quoted in the header that has a `people:` line of its own
+    # (in single quotes it would still read, with other words in the letter).
     SPOILED = {
         'dashes at the margin': 'people:\n- P-1111111111\n# Thomas signed too\n- P-2222222222\n',
         'dashes further in': 'people:\n    - P-1111111111\n# Thomas signed too\n    - P-2222222222\n',
         'a quoted text': 'people: [P-1111111111]\nprovenance: "Aunt Ruth wrote:\n\npeople: [[Maggie]]\n"\n',
+        'in single quotes': "people: [P-1111111111]\nprovenance: 'Aunt Ruth wrote:\n\npeople: [[Maggie]]\n'\n",
     }
 
     def test_a_header_the_rewrite_would_spoil_is_left_alone_and_named(self) -> None:

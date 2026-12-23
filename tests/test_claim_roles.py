@@ -681,6 +681,10 @@ class WhoIsLeftOutTests(_Archive):
             ('one parent was John', self.BIRTH, [f'parent:{JOHN}'], [
                 ([ADA, MARGARET, JOHN], {'child': [ADA], 'parent': [MARGARET, JOHN]}),
                 ([ADA, THOMAS, JOHN], {'child': [ADA], 'parent': [THOMAS, JOHN]})]),
+            ('a household written with two heads keeps two', ('census', (ADA, THOMAS), {'head': [ADA, THOMAS]}),
+             [f'head:{JOHN}'], [
+                ([ADA, JOHN], {'head': [ADA, JOHN]}),
+                ([THOMAS, JOHN], {'head': [THOMAS, JOHN]})]),
             # Where the record has room for both, whoever had the part keeps it in the second.
             ('the father is added', self.HALF_BIRTH, [f'parent:{THOMAS}'], [
                 ([ADA, THOMAS], {'child': [ADA], 'parent': [THOMAS]}),
@@ -795,9 +799,9 @@ class WhoIsLeftOutTests(_Archive):
               {'child': [ADA], 'parent': [MARGARET], 'spouse': [ADA, THOMAS]}), f'spouse:{JOHN}', [
                 'Puts John Hartley in as spouse in place of Thomas Hartley, who comes off the record:',
                 'Puts John Hartley in as spouse in place of Ada Hartley, who stays the child:']),
-            (self.HALF_BIRTH, f'parent:{THOMAS}', [
-                'Puts Thomas Hartley in as parent in place of Margaret Cole, who comes off the record:',
-                'To add Thomas Hartley as parent, and keep every other part:']),
+            *((self.HALF_BIRTH, f'{word}:{THOMAS}', [
+                f'Puts Thomas Hartley in as {word} in place of Margaret Cole, who comes off the record:',
+                f'To add Thomas Hartley as {word}, and keep every other part:']) for word in ('parent', 'father')),
         ):
             with self.subTest(typed, claimed=claimed[0]):
                 self._written(*claimed)
