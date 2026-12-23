@@ -8088,7 +8088,7 @@ def _in_the_way(steps: list, copies: set[Path], files: list[Path], ended: int) -
             found.append((path, 'is another file now'))
         # What will be deleted or written over.
         mine = (Path(other) if what == 'copy' or what == 'move' and path in copies
-                else path if what == 'write' or what == 'replace' and now and read_text_exact(path) != other
+                else path if what == 'write' or what == 'replace' and now and path.read_bytes() != other.encode()
                 or what == 'keyword' and 'bytes' in other else None)
         now = mine and _size_and_time(mine)
         if now and now[1] > ended + 120 * 10**9 and not is_it(now, was):    # the last step had ended by then

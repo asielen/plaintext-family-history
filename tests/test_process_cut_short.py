@@ -69,6 +69,14 @@ class CutShortBase(BatchBase):
         return {p.relative_to(self.archive).as_posix(): p.read_bytes() if p.is_file() else None
                 for p in self.archive.rglob('*') if '.cache' not in p.parts}
 
+    def next_image(self):
+        """A source with one image of a film, and a captured folder with the next."""
+        name = f'documents/letter/lodge-letter_{SID}.json'
+        self.file(name, b'{"image": {"dgs": "8000011", "imageNumber": 11}}')
+        self.source(f'files:\n  - file: {name}\n    is_primary: true\n')
+        self.file('inbox/next/notes.md', f'---\ntitle: Page two\nattach_to: {SID}\n---\nMine.\n'.encode())
+        self.file('inbox/next/data.json', b'{"image": {"dgs": "8000011", "imageNumber": 12}}')
+
     def logs(self):
         return list((self.archive / '.cache').glob('filing-*'))
 
@@ -150,12 +158,8 @@ class EveryStep(CutShortBase):
         self.every_step('inbox/*')
 
     def test_a_capture_that_joins_a_source_whose_file_moves_with_it(self):
-        self.file(f'documents/letter/lodge-letter_{SID}.json',
-                  b'{"image": {"dgs": "8000011", "imageNumber": 11}}')
-        self.source(f'files:\n  - file: documents/letter/lodge-letter_{SID}.json\n    is_primary: true\n')
-        self.file('inbox/next/notes.md', f'---\ntitle: Page two\nattach_to: {SID}\n---\nMine.\n'.encode())
+        self.next_image()
         self.file('inbox/next/page.pdf', b'%PDF-1 two')
-        self.file('inbox/next/data.json', b'{"image": {"dgs": "8000011", "imageNumber": 12}}')
         self.every_step('inbox/*')
 
     def test_notes_whose_file_is_kept_elsewhere(self):
@@ -270,10 +274,7 @@ class WhatHeIsTold(CutShortBase):
     def test_when_he_put_it_all_back_himself_there_is_nothing_to_do(self):
         """From a backup, say. The files are the same, but not their dates."""
         self.person()
-        self.source(f'files:\n  - file: documents/letter/lodge-letter_{SID}.json\n    is_primary: true\n')
-        self.file(f'documents/letter/lodge-letter_{SID}.json', b'{"image": {"dgs": "8000011", "imageNumber": 11}}')
-        self.file('inbox/next/notes.md', f'---\ntitle: Page two\nattach_to: {SID}\n---\nMine.\n'.encode())
-        self.file('inbox/next/data.json', b'{"image": {"dgs": "8000011", "imageNumber": 12}}')
+        self.next_image()
         self.file('inbox/farm.png', _png(1))
         self.file('inbox/farm.notes.md', b'---\ntitle: The farm\n---\nWho is in it.\n')
         before = self.bytes_of_all()
@@ -303,6 +304,18 @@ class WhatHeIsTold(CutShortBase):
         rc, _out, err = self.run_cli('inbox/*')
         self.assertEqual((rc, self.bytes_of_all(), len(self.logs())), (EXIT_FAILURE, before, 1))
         self.assertIn(f'documents/other/{filed.name} was changed since', err)
+
+    def test_a_record_he_changed_since_is_not_touched(self):
+        """With an old editor, which saved it in letters of its own."""
+        self.next_image()
+        next(n for n in range(5, 20) if self.cut_at(n, False, 'inbox/*') == 'done')
+        record = self.archive / f'sources/letter/lodge-letter_{SID}.md'
+        record.write_bytes(record.read_bytes() + 'From the café.'.encode('cp1252'))
+        os.utime(record, (time.time() + 3600, time.time() + 3600))
+        before = self.bytes_of_all()
+        rc, _out, err = self.run_cli('inbox/*')
+        self.assertEqual((rc, self.bytes_of_all(), len(self.logs())), (EXIT_FAILURE, before, 1))
+        self.assertIn(f'sources/letter/{record.name} was changed since', err)
 
     def test_when_the_last_lines_never_reached_the_disk_it_says_what_is_missing(self):
         self.file('inbox/ash.txt', b'letter')
