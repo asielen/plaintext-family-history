@@ -665,8 +665,11 @@ def main(argv: list[str] | None = None) -> int:
         if refused:
             print(refused, file=sys.stderr, flush=True)
             return undo.EXIT_FAILURE
-        with undo.recording(argv_list):
-            return _dispatch(argv_list)
+        with undo.recording(argv_list) as change:
+            code = _dispatch(argv_list)
+            if change is not None:
+                change.failed = code == undo.EXIT_FAILURE
+            return code
 
 
 def _dispatch(argv_list: list[str]) -> int:

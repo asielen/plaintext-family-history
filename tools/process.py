@@ -7429,8 +7429,7 @@ def process_refile(
             # text failed, so the record on disk is truncated or half-written
             # while the file sits at its original location. Never report this as
             # a clean rollback: name the damaged record and the one recovery that
-            # makes it whole, restoring the pre-refile text from version control
-            # or a backup.
+            # makes it whole, the pre-refile text from `fha undo` or a backup.
             rel_src = _rel(src, archive_root)
             print(f'ERROR: refile failed and the record could not be restored: {e}',
                   file=sys.stderr)
@@ -7439,9 +7438,8 @@ def process_refile(
             print(f'The file is back at its original location ({rel_src}), but '
                   f'{rel_record} is damaged: its original text could not be written '
                   'back and the record may be truncated.', file=sys.stderr)
-            print(f'Next: restore {rel_record} from git or a backup (e.g. '
-                  f'`git checkout -- {rel_record}`), then run `fha lint` to confirm '
-                  'the record is whole again.', file=sys.stderr)
+            print(f'Next: put {rel_record} back with `fha undo`, or from a backup, then '
+                  'run `fha lint` to confirm the record is whole again.', file=sys.stderr)
             return EXIT_FAILURE
 
         # The move-back could not finish. Report the true on-disk state plainly.

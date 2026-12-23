@@ -2922,6 +2922,7 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
                         command=spec.get('line') or spec['echo'](kw)) as refused, state.lock):
         if refused:
             return 200, {**_msg_payload(False, refused), 'cli_echo': spec['echo'](kw)}
+        kept = None
         try:
             if dry_run:
                 # A preview writes nothing, the scan caches in .cache/ included.
@@ -2931,14 +2932,14 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
                 with undo_mod.recording([verb], archive_root=state.archive_root, quiet=True,
                                         line=lambda: spec.get('line') or spec['echo'](kw)) as kept:
                     result = spec['run'](state, kw, dry_run)
+                    kept.failed = result.exit_code == EXIT_FAILURE
                 if kept.notice:
                     result.add('warning', kept.notice)
         except Exception as e:  # noqa: BLE001 - never leak a traceback to the browser
             traceback.print_exc()
+            said = [f'the {verb} engine failed: {e}'] + ([kept.notice] if kept and kept.notice else [])
             return 500, {'ok': False, 'exit_code': EXIT_FAILURE,
-                         'messages': [{'level': 'error',
-                                       'text': f'the {verb} engine failed: {e}',
-                                       'next_step': None}],
+                         'messages': [{'level': 'error', 'text': text, 'next_step': None} for text in said],
                          'changed': [], 'data': {}, 'cli_echo': spec['echo'](kw)}
         if not dry_run and result.ok:
             try:

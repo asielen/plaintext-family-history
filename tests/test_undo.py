@@ -11,6 +11,8 @@ tests/test_undo_recorder.py how a change is kept, and tests/test_undo_random.py
 plays random ones with trouble on the way.
 """
 
+import contextlib
+import io
 import itertools
 import os
 import random
@@ -31,8 +33,10 @@ for folder in (HERE.parent, HERE.parent / 'tools', HERE):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
 
+import fha  # noqa: E402
+import serve  # noqa: E402
 import undo  # noqa: E402
-from _lib import shell_quote  # noqa: E402
+from _lib import Result, result_fail, shell_quote  # noqa: E402
 from index_equivalence import assert_matches_full_rebuild  # noqa: E402
 from test_undo_commands import (  # noqa: E402
     CAESAR, CAESAR_RECORD, CENSUS, CENSUS_RECORD, JAMES_RECORD, SET_ASIDE, SUGGESTED, THOMAS,
@@ -564,6 +568,59 @@ class TestTheCommandItselfWasKilled(Undo):
         self.assertIn('That command was cut off before it finished. This takes back what it did do.',
                       said)
         self.assert_as_it_was()
+
+
+class TestTheCommandItselfFailed(Undo):
+    """Half of its work is on the disk, and it could not put that back."""
+
+    SAID = 'Not all of this was done. To put back what was changed: '
+
+    def change_one(self) -> None:
+        self.write(THOMAS_RECORD, self.text(THOMAS_RECORD) + 'Half done.\n')
+
+    def ended(self, how, half: bool = True) -> str:
+        """What he reads when a command changes a file and then ends so."""
+        def command(_words) -> int:
+            if half:
+                self.change_one()
+            if how == 'ctrl-c':
+                raise KeyboardInterrupt
+            return how
+        said = io.StringIO()
+        with (mock.patch.object(fha, '_dispatch', command), contextlib.redirect_stderr(said),
+              contextlib.suppress(KeyboardInterrupt)):
+            fha.main(['person', '--root', str(self.archive)])
+        return said.getvalue()
+
+    def test_he_is_told_how_to_put_it_back(self):
+        for how in (3, 'ctrl-c'):
+            with self.subTest(how=how):
+                said = self.ended(how)
+                self.assertIn(self.SAID, said)
+                self.fha(f'undo {said.split()[-1]} --yes', gives=0)
+                self.assert_as_it_was()
+
+    def test_only_when_there_is_something(self):
+        for how, half in ((0, True), (1, True), (2, True), (3, False), ('ctrl-c', False)):
+            with self.subTest(how=how, half=half):
+                self.assertEqual(self.ended(how, half), '')
+
+    def test_so_does_the_workbench(self):
+        def fail(*_args) -> Result:
+            self.change_one()
+            return result_fail(Result(), 'failed', 'The drive did not answer.', exit_code=3)
+
+        def break_down(*_args) -> Result:
+            self.change_one()
+            raise RuntimeError('The drive did not answer.')
+        for run in (fail, break_down):
+            with self.subTest(run.__name__), mock.patch.dict(serve.VERBS['claim.review'], run=run):
+                code, said = act(self.archive, 'claim.review', {'claim_id': SUGGESTED, 'status': 'accepted'})
+                self.assertEqual(code, 3)
+                self.assertIn('The drive did not answer.', said)
+                self.assertIn(self.SAID, said)
+                self.fha('undo --yes', gives=0)
+                self.assert_as_it_was()
 
 
 class TestMoreThanOneAtOnce(Undo):

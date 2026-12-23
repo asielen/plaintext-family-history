@@ -4732,8 +4732,8 @@ def run_confirm_merge(
         return _fail(result, 'failed',
                      f'{problem}, and putting things back could not finish. Could not undo: '
                      + '; '.join(stuck) + '. Those files keep the merge\'s change. Close any '
-                     'program holding them, then put them back from git or a backup '
-                     '(`git checkout -- <file>`) and run `fha lint`.')
+                     'program holding them, then put them back with `fha undo`, or from a '
+                     'backup, and run `fha lint`.')
 
     try:
         for path, (before, after) in planned.items():
@@ -4779,8 +4779,8 @@ def run_confirm_merge(
         if stuck:
             print('ERROR: The merge was stopped (Ctrl+C), and putting things back could '
                   'not finish. Could not undo: ' + '; '.join(stuck) + '. Those files keep '
-                  "the merge's change; put them back from git or a backup and run "
-                  '`fha lint`.', file=sys.stderr)
+                  "the merge's change; put them back with `fha undo`, or from a backup, "
+                  'and run `fha lint`.', file=sys.stderr)
         else:
             print('ERROR: The merge was stopped (Ctrl+C); everything it had written was put '
                   'back, so nothing changed.', file=sys.stderr)

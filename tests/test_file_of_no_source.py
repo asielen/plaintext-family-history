@@ -78,7 +78,8 @@ class LintNamesIt(LostBase):
         self.assertEqual((found.severity, Path(found.path)), ('W', self.archive / DEED))
         for needed in (DEED, LOST, 'no source has that id', f'_{LOST}.md', 'backup', 'git'):
             self.assertIn(needed, found.message)
-        self.assertLess(found.message.index('backup'), found.message.index(' process '))
+        said = [found.message.index(words) for words in ('fha undo', 'backup', ' process ')]
+        self.assertEqual(said, sorted(said))        # taken back first, then a lost record, then a new one
 
     def test_a_photo_from_the_catalog(self) -> None:
         self.photo()

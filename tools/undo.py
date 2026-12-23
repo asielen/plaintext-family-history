@@ -666,9 +666,11 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
     he should read it, when the words are not what he typed (the workbench),
     or a function that says it once the first write is announced.
     A recording inside another is part of the outer one. A command that
-    changes nothing leaves nothing behind. `quiet` keeps the one line there
-    may be to say (a change too big to keep) for the caller to show, in
-    `.notice`."""
+    changes nothing leaves nothing behind. The caller sets `.failed` when the
+    command says that it went wrong (an exception says so by itself); if it
+    then left something changed, he is told how to put that back. `quiet` keeps
+    that line, or the one for a change too big to keep, for the caller to show,
+    in `.notice`."""
     global _recorder
     words = [str(w) for w in words]
     verb = turns.verb_in(words)
@@ -686,6 +688,9 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
         try:
             with _listen(recorder):
                 yield recorder
+        except (Exception, KeyboardInterrupt):
+            recorder.failed = True
+            raise
         finally:
             recorder.finish()
             if recorder.notice and not quiet:
@@ -872,6 +877,7 @@ class _Recorder(_Change):
         self.is_undo = undo_of is not None
         self.started = time.time()
         self.notice: str | None = None
+        self.failed = False                   # the command went wrong, or he stopped it
         self.log: _Log | None = None
         self.stub: str | None = None          # why the earlier files are not kept
         self.finishing = False                # an undo past the point of being put back
@@ -1721,6 +1727,9 @@ class _Recorder(_Change):
                     self._note(item.final())
             self._note(end, sync=True)
             self.ended = True
+            if self.failed and not (self._at or self._mark):    # (one in many parts says so itself)
+                self.notice = ('Not all of this was done. To put back what was changed: '
+                               f'{fha_launcher()} undo {self.log.number}')
         if not cut or up_to:
             self.log.ended()
         self._settle_filings()

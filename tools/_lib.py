@@ -28685,16 +28685,16 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
     is not there, in the words of `fha lint` (W218), `fha reconcile` and
     `fha process`.
 
-    A filing that was cut short leaves such files, and so does a record that got
-    lost. Nobody but he can tell which it was, and a new record in place of a
-    lost one would be empty, so getting the record back comes first. The
-    commands can be run as they are printed. They take his words from a notes
-    file only when it lies beside the file under its name. `folder` names the
-    folder the files are in now, when that is what is filed.
+    A filing that was cut short leaves such files, and `fha undo` settles that
+    while it remembers it. So does a record that got lost: a new one in its
+    place would be empty, so getting the record back comes next. The commands
+    can be run as they are printed. They take his words from a notes file only
+    when it lies beside the file under its name. `folder` names the folder the
+    files are in now, when that is what is filed.
     """
     sid, files = fmt_id_display(source_id), sorted(files)
     several = len(files) > 1
-    it, they, name = ('them', 'they', 'names') if several else ('it', 'it', 'name')
+    it, they, their, name = ('them', 'they', 'their', 'names') if several else ('it', 'it', 'its', 'name')
     main, commands = (folder, [shell_quote(folder)]) if folder else _file_again_commands(sid, files)
     first = '' if folder else (
         f' look in your inbox first. If the rest of the folder {they} came from is still there, '
@@ -28708,10 +28708,11 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
     more = len(files) - _LOST_FILES_NAMED
     return (', '.join(named[:_LOST_FILES_NAMED]) + (f' and {more} more' if more > 0 else '')
             + (f' in {at}' if together else '')
-            + f' {"carry" if several else "carries"} {sid}, but no source has that id. If there was a '
-            f'record for {it}, get that back first, from a backup, or from git if you use it: it belongs in '
-            f'sources, and its name ends in _{sid}.md. If there never was one, because the filing was '
-            f'cut short,{first} file {it} under the same id with '
+            + f' {"carry" if several else "carries"} {sid}, but no source has that id. If {their} filing was '
+            f'cut short, `fha doctor` says so and gives the `fha undo` that puts {it} back. If that says '
+            f'nothing, and there was a record for {it}, get that back first, from a backup, or from git if you '
+            f'use it: it belongs in sources, and its name ends in _{sid}.md. If there never was one,{first} '
+            f'file {it} under the same id with '
             + ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED])
             + (', and the others in the same way' if len(commands) > _LOST_FILES_NAMED else '') + '.')
 
