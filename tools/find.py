@@ -84,6 +84,7 @@ import sqlite3
 import sys
 import textwrap
 import unicodedata
+from itertools import islice
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -160,6 +161,8 @@ from _lib import (
     american_soundex,
     claim_is_own_vital,
     fold_accents,
+    fold_typed,
+    TYPED_MARKS,
     given_name_equivalents,
     has_cyrillic,
     humanize_edtf,
@@ -202,8 +205,12 @@ configure_utf8_stdout()
 #    _count_sources_without_text - how many sources hold no text at all (#46)
 #    _searchable_text_note     - the coverage caveat printed with every result
 #    _indexed_transcript_paths - which paths transcripts_fts holds (for the regex pass)
+#    _Typed, _letters          - what was typed, read past marks and accents, so that
+#                                 O'Brien, O’Brien and OBrien find the same names
+#    _full_text_hits           - the passages of a full text table that hold what was typed
+#                                 (_as_written: a word such a table reads as two)
 #    _match_context            - a short line of words around a text match
-#    _find_text                - FTS (when index fresh) + re.search over record bodies
+#    _find_text                - FTS (when index fresh), then the words of the files themselves
 #
 #  --related: neighborhood queries over the relational index
 #    (opened via _lib.open_index_db with the full relational table set - see
@@ -230,7 +237,7 @@ configure_utf8_stdout()
 #  --json (plan 17): the reference-resolver backend - a pure ranked search,
 #    no printing (opened via _lib.open_index_db with _SEARCH_REQUIRED_TABLES)
 #    _like_pattern              - escape a search term for a SQL LIKE substring match
-#    _best_match_tier           - 0 exact / 1 prefix / 2 substring against several fields
+#    _holds_typed               - the SQL test for "this column holds what was typed"
 #    _person_label_detail, _source_label_detail, _place_label_detail
 #                               - (label, detail) formatters per SPEC §9/§14 field shape
 #    _lookup_label_detail       - alias canonical_id → (label, detail) by resolved type
@@ -1191,6 +1198,138 @@ def _searchable_text_note(
     )
 
 
+# ── What was typed, compared with what is written ────────────────────────────
+#
+# A name is O'Brien from the keyboard, O’Brien pasted from a page and OBrien in
+# an old index; Müller is Muller to anyone with no ü to type. Both searches
+# here (the ranked one behind --json and the workbench, and the text search)
+# read the typed words and the written ones with `_lib.fold_typed`, as every
+# box on the site does, so whichever way he types it he gets the same people,
+# places, records and events. A name marked private is found like any other: it
+# is hidden only in what leaves the archive (SPEC §18).
+
+_NO_MARKS = str.maketrans('', '', TYPED_MARKS)
+
+
+def _letters(text: str) -> str:
+    """`text` with its accents but not its marks: tells Müller from Muller,
+    not O'Brien from O’Brien."""
+    return unicodedata.normalize('NFC', text.translate(_NO_MARKS)).lower()
+
+
+class _Typed:
+    """What was typed, as both searches compare it."""
+
+    def __init__(self, query: str) -> None:
+        self.query = query
+        self.letters = _letters(query).strip()
+        self.read = fold_typed
+        self.plain = fold_typed(query).strip()
+        if not self.plain:      # marks alone: look for those very marks
+            self.read, self.plain = str.lower, query.lower()
+
+    def rank(self, *texts: str | None) -> tuple[int, bool] | None:
+        """How well the names of one record hold it, the best of them, or
+        None: 0 the whole name, 1 its start, 2 anywhere in it; then the
+        accents as he typed them (False) before any others (True)."""
+        ranks = []
+        for text in filter(None, texts):
+            read = self.read(text)
+            if self.plain in read:
+                tier = 0 if read == self.plain else 1 if read.startswith(self.plain) else 2
+                ranks.append((tier, self.letters not in (read if text.isascii() else _letters(text))))
+        return min(ranks, default=None)
+
+    def find(self, text: str) -> tuple[int, int] | None:
+        """Where `text` first holds it, as (start, end) in `text` itself: just
+        as he typed it or, failing that, in another spelling. That one must
+        start a word, so that "Ann" does not find Hannah, nor I'll a mill."""
+        read = self.read(text)
+        at = read.find(self.plain)
+        if at < 0:
+            return None
+        if m := re.search(re.escape(self.query), text, re.I):
+            return m.span()
+        while at > 0 and read[at - 1].isalnum():
+            at = read.find(self.plain, at + 1)
+        if at < 0:
+            return None
+        return self._written_at(text, at), self._written_at(text, at + len(self.plain) - 1) + 1
+
+    def _written_at(self, text: str, at: int) -> int:
+        """The character of `text` that character `at` of `read(text)` came
+        from: marks are gone from it and ß is two letters, so the places
+        differ. Skips ahead in long steps, then short ones."""
+        pos = 0
+        for step in (65536, 256, 1):
+            while (n := len(self.read(text[pos:pos + step]))) <= at:
+                pos, at = pos + step, at - n
+        return pos
+
+
+# The full text tables read past accents and case themselves, but a mark parts a
+# word in two there: O’Brien is `o brien`, and Hartley's is `hartley s`, like
+# `Hartley]] [[s-…`. (Not the keyboard's double quotation mark, which starts or
+# ends a phrase in a question to them.)
+_MARK = '[' + TYPED_MARKS.replace('"', '') + ']'
+_WORD = re.compile(rf'{_MARK}*\w(?:\w|{_MARK})*')
+_WORD_WITH_MARK = re.compile(rf'[^\W_]+(?:{_MARK}+[^\W_]+)+')
+# O'Brien, D’Angelo and LHeureux: a name some pages write with a mark and some without.
+_NAME_WITH_MARK = re.compile(rf'([odl]){_MARK}*([^\W\d_]{{3,}})', re.I)
+
+
+def _as_written(word: str) -> re.Pattern | None:
+    """A word that a full text table reads as two (Hartley's, O’Brien, and OBrien
+    since the page may have O’Brien), as a page may write it: its pieces one
+    character apart at most. None for any other word."""
+    name = _NAME_WITH_MARK.fullmatch(word)
+    pieces = [re.escape(fold_typed(p)) for p in (name.groups() if name else re.split(_MARK, word)) if p]
+    if len(pieces) < 2:
+        return None
+    # The letters stand before the test for the start of a word: far faster.
+    pieces[0] += rf'(?<![^\W_]{pieces[0]})'
+    return re.compile(r'\W?'.join(pieces) + r'(?![^\W_])')
+
+
+def _full_text_hits(conn: sqlite3.Connection, table: str, column: int, snippet: str,
+                    query: str) -> sqlite3.Cursor:
+    """The passages of a full text table that hold what was typed, each as
+    (path, the words around it, the whole of `column`).
+
+    Words alone may stand anywhere in a passage. Any other question is asked
+    as it is typed (`Hartley OR Cole`, a phrase in quotation marks). What the
+    table can't read is asked again with the words that hold a mark in
+    quotation marks (`O'Brien AND Müller`), and then as one phrase, so the
+    words of `Hartley, Thomas`, `Thomas E. Hartley` and `p. 12` stand together.
+    A word with a mark counts only where the page has it (`_as_written`)."""
+    query = unicodedata.normalize('NFC', query)
+    words = query.split()
+    if {'AND', 'OR', 'NOT'}.isdisjoint(words) and all(map(_WORD.fullmatch, words)):
+        asks = [' AND '.join(
+            f'("{name[1]}{name[2]}" OR "{name[1]} {name[2]}")'
+            if (name := _NAME_WITH_MARK.fullmatch(word)) else f'"{word}"' for word in words)]
+    else:
+        asks = [query, _WORD_WITH_MARK.sub(r'"\g<0>"', query), '"' + query.replace('"', '""') + '"']
+        # With OR, NOT or a star a passage need not hold every word, or not whole.
+        words = [] if re.search(r'\b(OR|NOT)\b|\*', query) else _WORD_WITH_MARK.findall(query)
+    names = [c[0] for c in conn.execute(f'SELECT * FROM {table} LIMIT 0').description]
+    sql = (f'SELECT path, snippet({table}, {column}, {snippet}), {names[column]} '
+           f'FROM {table} WHERE {table} MATCH ?')
+    if written := list(filter(None, map(_as_written, words))):
+        def holds(*columns: str | None) -> bool:
+            # As it stands or, more slowly, with its accents off.
+            text = '\n'.join(filter(None, columns))
+            return all(word.search(text.lower()) or word.search(fold_typed(text)) for word in written)
+        conn.create_function('as_written', -1, holds)
+        sql += f' AND as_written({", ".join(names)})'
+    for ask in asks:
+        try:
+            return conn.execute(sql, (ask,))
+        except sqlite3.OperationalError:
+            if ask is asks[-1]:
+                raise
+
+
 # ── Marking a hit that came from an unchecked machine reading ────────────────
 # The coverage note above is a caveat on the whole search. This one is a caveat
 # on a single line of it, and it has to be: one search can return a transcript a
@@ -1240,21 +1379,22 @@ def _indexed_transcript_paths(conn: sqlite3.Connection | None) -> set[str]:
 _FIRST_READ_NOTE_AT = 20
 
 
-def _match_context(text: str, m: re.Match) -> str:
-    """The words around a match, as one short line for the result list.
+def _match_context(text: str, start: int, end: int) -> str:
+    """The words around a match at `text[start:end]`, as one short line for
+    the result list.
 
     A record keeps its lines short, so its matching line is the context. A web
     page's visible text or a site's data can be one very long line, where the
     first 120 characters would show the page's menu and not the match, so a
     long line is cut to a window around the match instead.
     """
-    line_start = text.rfind('\n', 0, m.start()) + 1
-    line_end = text.find('\n', m.end())
+    line_start = text.rfind('\n', 0, start) + 1
+    line_end = text.find('\n', end)
     if line_end == -1:
         line_end = len(text)
     if line_end - line_start <= 120:
         return text[line_start:line_end].strip()
-    start = max(line_start, m.start() - 50)
+    start = max(line_start, start - 50)
     return text[start:min(line_end, start + 120)].strip()
 
 
@@ -1268,11 +1408,12 @@ def _find_text(
     Search records and notes for query text, plus photo captions when available.
 
     When the index is fresh: query notes_fts and transcripts_fts (transcript
-    and extracted-text companions) first, then a re.search pass to catch
-    anything the FTS tables may not cover (e.g. a fresh lint-only run without
-    FTS populated).
+    and extracted-text companions) first, then read the files themselves to
+    catch anything the FTS tables may not cover (e.g. a fresh lint-only run
+    without FTS populated). That pass finds the words as typed, or else in
+    another spelling (`_Typed`: O'Brien, O’Brien, OBrien; Muller, Müller).
 
-    When the index is absent: re.search only.
+    When the index is absent: the files only.
 
     Either way the result carries the coverage note (_searchable_text_note):
     the sources whose files this search cannot read inside are counted and
@@ -1299,11 +1440,8 @@ def _find_text(
     if conn is not None:
         try:
             # FTS5 snippet: 32 tokens, mark matches with [...]
-            for row in conn.execute(
-                "SELECT path, snippet(notes_fts, 1, '[', ']', '…', 32) "
-                'FROM notes_fts WHERE notes_fts MATCH ?', (query,)
-            ):
-                rel = row[0]
+            for rel, context, _text in _full_text_hits(
+                    conn, 'notes_fts', 1, "'[', ']', '…', 32", query):
                 # Registry place notes share one physical file: every place's
                 # notes row carries the path places/places.yaml, so a word
                 # matching several places' notes is still ONE file hit here
@@ -1313,24 +1451,20 @@ def _find_text(
                     continue
                 # notes_fts is record prose and note bodies - what a person
                 # wrote down. Never a machine's reading of a picture.
-                hits.append((rel, row[1], False))
+                hits.append((rel, context, False))
                 seen_paths.add(rel)
             # transcripts_fts carries the companion's whole text, so the marker
             # state is decided from the row already in hand - no file is opened
             # to answer it.
-            for row in conn.execute(
-                "SELECT path, snippet(transcripts_fts, 2, '[', ']', '…', 32), "
-                'content FROM transcripts_fts WHERE transcripts_fts MATCH ?',
-                (query,),
-            ):
-                rel = row[0]
+            for rel, context, text in _full_text_hits(
+                    conn, 'transcripts_fts', 2, "'[', ']', '…', 32", query):
                 if rel not in seen_paths:
-                    hits.append((rel, row[1], transcript_text_is_unchecked(row[2])))
+                    hits.append((rel, context, transcript_text_is_unchecked(text)))
                     seen_paths.add(rel)
         except Exception:
             pass   # FTS tables absent (index built without note content) - fall through
 
-    # re.search pass over all record directories.
+    # Then the files of all record directories.
     # The documents root is read for every plain-text kind a source can hold
     # (_lib.TEXT_SEARCH_SUFFIXES): transcripts, a family tree exported as a
     # GEDCOM, a captured page's saved copy and a site's data (#316). Without
@@ -1344,7 +1478,13 @@ def _find_text(
     else:
         docs_root = archive_root / 'documents'
 
-    pattern = re.compile(re.escape(query), re.I)
+    typed = _Typed(query)
+
+    def words_around(text: str) -> str | None:
+        """The words around the first place that holds what was typed, or None."""
+        place = typed.find(text)
+        return _match_context(text, *place) if place else None
+
     scan_dirs = [
         (archive_root / 'sources', ('*.md',)),
         (archive_root / 'people',  ('*.md',)),
@@ -1404,8 +1544,8 @@ def _find_text(
                     text = page_cache.text(p)
                 else:
                     text = read_searchable_text(p)
-                m = pattern.search(text)
-                if m:
+                context = words_around(text)
+                if context is not None:
                     # The index keys a transcript by its alias-form path
                     # ('documents/charts/…', forward slashes) whichever drive
                     # the documents root is on. path_to_alias gives that name,
@@ -1419,7 +1559,6 @@ def _find_text(
                             p, 'documents', fha_config or {}, archive_root)
                         if key in seen_paths:
                             continue
-                    context = _match_context(text, m)
                     # The transcript's own text is already in hand from the read
                     # above, so deciding the marker state costs nothing extra.
                     unchecked = (
@@ -1451,9 +1590,9 @@ def _find_text(
                 text = place_page_search_text(p.read_text(encoding='utf-8', errors='ignore'))
             except OSError:
                 continue
-            m = pattern.search(text)
-            if m:
-                hits.append((rel, _match_context(text, m), False))
+            context = words_around(text)
+            if context is not None:
+                hits.append((rel, context, False))
                 seen_paths.add(rel)
 
     # places/places.yaml is the record store for places (TOOLING) but isn't a
@@ -1464,9 +1603,9 @@ def _find_text(
         if rel not in seen_paths:
             try:
                 text = places_path.read_text(encoding='utf-8', errors='ignore')
-                m = pattern.search(text)
-                if m:
-                    hits.append((rel, _match_context(text, m), False))
+                context = words_around(text)
+                if context is not None:
+                    hits.append((rel, context, False))
                     seen_paths.add(rel)
             except OSError:
                 pass
@@ -1481,31 +1620,28 @@ def _find_text(
             pconn = sqlite3.connect(str(archive_root / '.cache' / 'photos.sqlite'))
             pconn.row_factory = sqlite3.Row
             try:
-                for row in pconn.execute(
-                    "SELECT path, snippet(photo_fts, 2, '[', ']', '…', 32) "
-                    "FROM photo_fts WHERE photo_fts MATCH ?",
-                    (query,),
-                ):
+                for path, context, _text in _full_text_hits(
+                        pconn, 'photo_fts', 2, "'[', ']', '…', 32", query):
                     # A caption is kept searchable after its photo leaves the
                     # disk - that is the whole point of reconcile's MISSING:
                     # row - so the hit is real and belongs in the results.
                     # Show the path the photo had, marked, rather than the
                     # internal key: 'MISSING:photos/…' is not a path anyone
                     # can act on.
-                    if _is_missing_key(row[0]):
-                        rel = f'[photo] {_live_alias(row[0])} (not on disk)'
+                    if _is_missing_key(path):
+                        rel = f'[photo] {_live_alias(path)} (not on disk)'
                     else:
-                        rel = f'[photo] {row[0]}'
+                        rel = f'[photo] {path}'
                     if rel not in seen_paths:
                         # A caption is what a person wrote about a photo, not a
                         # reading of what the photo says.
-                        hits.append((rel, row[1], False))
+                        hits.append((rel, context, False))
                         seen_paths.add(rel)
             finally:
                 pconn.close()
         except sqlite3.OperationalError:
-            # Malformed FTS MATCH query (e.g. unbalanced quotes) - report, don't crash.
-            photo_note = 'Note: photo caption search skipped - query is not valid FTS syntax.'
+            photo_note = ('Note: photo captions not searched, because the photo index could '
+                          'not be read. Rebuild it with fha photoindex.')
     elif photo_status == 'stale':
         photo_note = 'Note: photo captions not searched - photo index is stale; run fha photoindex.'
     elif photo_status == 'unreadable':
@@ -2674,31 +2810,17 @@ def _like_pattern(term: str) -> str:
     return f'%{escaped}%'
 
 
-def _best_match_tier(q_lower: str, texts: tuple[str | None, ...]) -> int | None:
-    """Best (lowest) rank tier a candidate earns against `q_lower` across
-    several of its own fields (e.g. a person's name AND surname, or a
-    source's only field, title) - 0 exact, 1 case-insensitive prefix, 2
-    substring, or None if none of the given fields actually contain the
-    query (the SQL LIKE filter that produced this row already guarantees at
-    least one will, so None here only fires for a defensive belt-and-braces
-    check, never in the normal path).
-    """
-    best: int | None = None
-    for text in texts:
-        if not text:
-            continue
-        text_lower = text.lower()
-        if text_lower == q_lower:
-            tier = 0
-        elif text_lower.startswith(q_lower):
-            tier = 1
-        elif q_lower in text_lower:
-            tier = 2
-        else:
-            continue
-        if best is None or tier < best:
-            best = tier
-    return best
+def _holds_typed(*columns: str) -> str:
+    """The SQL test for "one of these columns holds what was typed" (`_Typed`),
+    asked of every name on every keystroke in the workbench. SQLite compares
+    plain text itself. Only text with an accent or a mark in it can hold
+    another spelling, so only that is read in Python (`holds_typed`, which
+    `_ranked_search` gives it): reading all of it would take twice as long."""
+    return ' OR '.join(
+        f"{c} LIKE :typed ESCAPE '\\' OR "
+        f"(length({c}) <> length(CAST({c} AS BLOB)) OR instr({c}, '''')"
+        f" OR instr({c}, '\"') OR instr({c}, '`')) AND holds_typed({c})"
+        for c in columns)
 
 
 def _person_label_detail(row: sqlite3.Row) -> tuple[str | None, str]:
@@ -2865,9 +2987,13 @@ def _ranked_search(
          - `sources`      - title directly (the alias table can't do this)
          - `places`/`place_names` - name/alt_name directly
          - `notes_fts`    - full-text prose hit, always lowest priority
-       Each candidate keeps only its BEST tier across every field/source
-       that named it (`_best_match_tier`), then results are deduped by id,
-       sorted by (tier, label) for a deterministic order, and cut to `limit`.
+       The typed text and the written one are both read past accents and
+       marks (`_Typed`), so O'Brien, O’Brien and OBrien find the same
+       records, and Muller finds Müller.
+       Each candidate keeps only its BEST rank across every field/source
+       that named it (`_Typed.rank`: the tier, then the accents as typed),
+       then results are deduped by id, sorted by (rank, label) for a
+       deterministic order, and cut to `limit`.
 
     `kinds` (a set of the six type strings, or None for "everything") is
     applied per-candidate before dedup so it also bounds how much work later
@@ -2913,50 +3039,46 @@ def _ranked_search(
                 return []
         return [hit]
 
-    q_lower = q.lower()
-    pattern = _like_pattern(q_lower)
+    typed = _Typed(q)
+    conn.create_function('holds_typed', 1, lambda text: typed.plain in typed.read(text or ''))
+    asked = {'typed': _like_pattern(typed.plain)}
     candidates: dict[str, dict] = {}
 
-    def consider(cid: str, type_: str, label: str | None, detail: str, *texts: str | None) -> None:
-        if label is None or (gen_kinds is not None and type_ not in gen_kinds):
-            return
-        tier = _best_match_tier(q_lower, texts)
-        if tier is None:
-            return
-        existing = candidates.get(cid)
-        if existing is None or tier < existing['tier']:
+    def improves(cid: str, type_: str, rank: tuple[int, bool] | None) -> bool:
+        return (rank is not None and (gen_kinds is None or type_ in gen_kinds)
+                and (cid not in candidates or rank < candidates[cid]['rank']))
+
+    def consider(cid: str, type_: str, rank: tuple[int, bool] | None,
+                 label: str | None, detail: str) -> None:
+        if label is not None and improves(cid, type_, rank):
             candidates[cid] = {
-                'tier': tier,
+                'rank': rank,
                 'hit': {'id': cid, 'type': type_, 'label': label, 'detail': detail},
             }
 
     if gen_kinds is None or gen_kinds & {'person', 'source', 'place'}:
-        for alias, canonical_id, _alias_kind in conn.execute(
-            "SELECT alias, canonical_id, kind FROM aliases WHERE alias LIKE ? ESCAPE '\\'",
-            (pattern,),
-        ):
+        for alias, canonical_id in conn.execute(
+                f"SELECT alias, canonical_id FROM aliases WHERE {_holds_typed('alias')}", asked):
             hit_type = _ID_TYPE_TO_HIT_TYPE.get(id_type_of(canonical_id) or '')
             if hit_type not in ('person', 'source', 'place'):
                 continue   # a 'claim' alias resolves to its owning source, already covered above
-            label, detail = _lookup_label_detail(conn, hit_type, canonical_id)
-            consider(canonical_id, hit_type, label, detail, alias)
+            rank = typed.rank(alias)
+            if improves(canonical_id, hit_type, rank):
+                consider(canonical_id, hit_type, rank,
+                         *_lookup_label_detail(conn, hit_type, canonical_id))
 
     if gen_kinds is None or 'person' in gen_kinds:
         for row in conn.execute(
-            "SELECT id, name, surname, birth, death, tier FROM persons "
-            "WHERE name LIKE ? ESCAPE '\\' OR surname LIKE ? ESCAPE '\\'",
-            (pattern, pattern),
-        ):
-            label, detail = _person_label_detail(row)
-            consider(row['id'], 'person', label, detail, row['name'], row['surname'])
+                'SELECT id, name, surname, birth, death, tier FROM persons '
+                f"WHERE {_holds_typed('name', 'surname')}", asked):
+            consider(row['id'], 'person', typed.rank(row['name'], row['surname']),
+                     *_person_label_detail(row))
 
     if gen_kinds is None or 'source' in gen_kinds:
         for row in conn.execute(
-            "SELECT id, title, source_type, date_edtf FROM sources WHERE title LIKE ? ESCAPE '\\'",
-            (pattern,),
-        ):
-            label, detail = _source_label_detail(row)
-            consider(row['id'], 'source', label, detail, row['title'])
+                'SELECT id, title, source_type, date_edtf FROM sources '
+                f"WHERE {_holds_typed('title')}", asked):
+            consider(row['id'], 'source', typed.rank(row['title']), *_source_label_detail(row))
 
     if kind_set is not None and 'photo-source' in kind_set and 'source' not in kind_set:
         # The photo-ownership filter: keep only source hits typed photo
@@ -2977,11 +3099,8 @@ def _ranked_search(
 
     if gen_kinds is None or 'place' in gen_kinds:
         for row in conn.execute(
-            "SELECT id, name, hierarchy FROM places WHERE name LIKE ? ESCAPE '\\'",
-            (pattern,),
-        ):
-            label, detail = _place_label_detail(row)
-            consider(row['id'], 'place', label, detail, row['name'])
+                f"SELECT id, name, hierarchy FROM places WHERE {_holds_typed('name')}", asked):
+            consider(row['id'], 'place', typed.rank(row['name']), *_place_label_detail(row))
         # A single JOIN, not one `SELECT ... WHERE id = ?` per matching
         # alt_name row (that was an N+1 - one extra query per hit). The
         # INNER JOIN drops any alt_name row whose place_id no longer matches
@@ -2991,25 +3110,23 @@ def _ranked_search(
             "SELECT place_names.place_id AS place_id, place_names.alt_name AS alt_name, "
             "places.name AS name, places.hierarchy AS hierarchy "
             "FROM place_names JOIN places ON place_names.place_id = places.id "
-            "WHERE place_names.alt_name LIKE ? ESCAPE '\\'",
-            (pattern,),
+            f"WHERE {_holds_typed('place_names.alt_name')}", asked,
         ):
-            label, detail = _place_label_detail(row)
-            consider(row['place_id'], 'place', label, detail, row['alt_name'])
+            consider(row['place_id'], 'place', typed.rank(row['alt_name']), *_place_label_detail(row))
 
     if gen_kinds is None or 'event' in gen_kinds:
         # A wedding or reunion record by its title (SPEC §15a), so `--kind
         # event` finds "Hartley-Cole wedding" and a picker can offer events.
         try:
             event_rows = conn.execute(
-                "SELECT id, title, kind, date_edtf FROM events WHERE title LIKE ? ESCAPE '\\'",
-                (pattern,)).fetchall()
+                f"SELECT id, title, kind, date_edtf FROM events WHERE {_holds_typed('title')}",
+                asked).fetchall()
         except sqlite3.OperationalError:
             event_rows = []      # an index built before events existed
         for row in event_rows:
             detail = ' · '.join(p for p in (row['kind'], row['date_edtf']) if p)
-            consider(row['id'], 'event', _truncate_label(row['title'] or 'event'), detail,
-                     row['title'])
+            consider(row['id'], 'event', typed.rank(row['title']),
+                     _truncate_label(row['title'] or 'event'), detail)
 
     if kind_set is None or 'text' in kind_set:
         # Both prose (notes_fts) and extracted PDF text (transcripts_fts) are
@@ -3024,45 +3141,34 @@ def _ranked_search(
         # table/column pairs are code literals, never user input.
         for table, content_col in (('notes_fts', 1), ('transcripts_fts', 2)):
             # THE SURFACE DECIDES, NOT THE MARKER WORD (D15): only a hit read
-            # out of the transcript table can carry `unchecked`, so only that
-            # table pays to read its content column back. A person profile
+            # out of the transcript table can carry `unchecked`. A person profile
             # carrying `<!-- AI-DRAFT … -->` biography prose arrives through
             # notes_fts and is never marked - it is the same marker pair on a
             # file that is nobody's reading of a picture.
             is_transcript_table = table == 'transcripts_fts'
-            body_col = ', content AS body' if is_transcript_table else ''
-            sql = (f"SELECT path, snippet({table}, {content_col}, '', '', ' … ', 10) AS snip"
-                   f'{body_col} FROM {table} WHERE {table} MATCH ? LIMIT ?')
             try:
-                fts_rows = conn.execute(sql, (q, max(limit * 5, 50))).fetchall()
+                fts_rows = list(islice(
+                    _full_text_hits(conn, table, content_col, "'', '', ' … ', 10", q),
+                    max(limit * 5, 50)))
             except sqlite3.OperationalError:
-                # Not valid FTS5 query syntax: a hyphen or apostrophe in a
-                # name ("Hartley-Cole wedding", "Jim's funeral") or an
-                # unbalanced quote. Search the words as one phrase instead;
-                # if that fails too (the table is absent in an older index),
-                # no hits from this table rather than fail the whole search.
-                phrase = '"' + q.replace('"', '""') + '"'
-                try:
-                    fts_rows = conn.execute(sql, (phrase, max(limit * 5, 50))).fetchall()
-                except sqlite3.OperationalError:
-                    fts_rows = []
-            for row in fts_rows:
-                path = row['path']
-                existing = candidates.get(path)
-                if existing is None or _TIER_TEXT < existing['tier']:
+                # The table is absent in an older index: no hits from it
+                # rather than fail the whole search.
+                fts_rows = []
+            for path, snip, body in fts_rows:
+                if improves(path, 'text', (_TIER_TEXT, False)):
                     hit = {
                         'id': path, 'type': 'text',
-                        'label': (row['snip'] or '').strip(), 'detail': path,
+                        'label': (snip or '').strip(), 'detail': path,
                     }
                     # Present-or-absent, never `"unchecked": false`. A consumer
                     # reads "the key is here" as the warning; an explicit false
                     # would read as "checked", which is a claim nobody has made
                     # about an unmarked transcript or a record body.
-                    if is_transcript_table and transcript_text_is_unchecked(row['body'] or ''):
+                    if is_transcript_table and transcript_text_is_unchecked(body or ''):
                         hit['unchecked'] = True
-                    candidates[path] = {'tier': _TIER_TEXT, 'hit': hit}
+                    candidates[path] = {'rank': (_TIER_TEXT, False), 'hit': hit}
 
-    ordered = sorted(candidates.values(), key=lambda c: (c['tier'], c['hit']['label'].lower()))
+    ordered = sorted(candidates.values(), key=lambda c: (c['rank'], c['hit']['label'].lower()))
     return [c['hit'] for c in ordered[:limit]]
 
 

@@ -320,7 +320,9 @@ from _lib import (
     is_valid_id,
     is_working_copy,
     keyword_fields_from_row,
+    exiftool_tmp_of,
     expected_keyword_fields,
+    half_written,
     iptc_charset_plan,
     keyword_tags_for,
     load_fha_yaml,
@@ -1016,6 +1018,8 @@ def run_source_clear_keyword(
             f'so it names {fmt_id_display(sid)}\'s own file instead, then '
             'retry. Nothing was read or changed.')
 
+    if why := half_written(abs_path):
+        return _refuse('refused', why)
     try:
         fields = _run_exiftool_read_keyword_fields(abs_path)
     except RuntimeError as e:
@@ -1131,8 +1135,8 @@ def run_source_clear_keyword(
             'then run clear-keyword again for anything left.')
     if error is not None:
         return _refuse(
-            'refused',
-            f'exiftool could not update {alias}: {error}. Nothing was changed.')
+            'refused', f'exiftool could not update {alias}: {error}'
+            + ('' if exiftool_tmp_of(abs_path).exists() else '. Nothing was changed.'))
 
     # P2 (#147 review): exiftool's exit code says the CALL succeeded, not that
     # the field actually ended up in the state this command asked for - a

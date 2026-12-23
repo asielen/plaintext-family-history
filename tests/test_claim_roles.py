@@ -24,6 +24,8 @@ Covers:
   * the words: SPEC's list, kin synonyms, a near miss refused, a descriptive
     word kept with a note;
   * a refusal prints the whole command, and that command works when run.
+
+Run: py -3.14 -m pytest tests/test_claim_roles.py -q
 """
 
 import io

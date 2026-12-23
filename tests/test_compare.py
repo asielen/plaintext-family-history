@@ -7,7 +7,7 @@ and asks `compare.run_compare` (or the CLI renderer) one question. Expected
 answers come from the rules TOOLING §7d states, never from the code's current
 output. Temp fixtures only; fictional people.
 
-    py -3.14 -m unittest tests.test_compare
+    py -3.14 -m pytest tests/test_compare.py -q
 """
 
 import hashlib
@@ -280,8 +280,9 @@ class SummaryAndExitTests(_Base):
 
     def test_a_name_that_is_one_person_works(self):
         self.a.source([_birth('1840')])
-        r = self.a.run(person='Ann Hartley', fact='birth')
-        self.assertEqual(r.data['person'], ANN)
+        for typed in ('Ann Hartley', 'Ánn Hart’ley'):
+            r = self.a.run(person=typed, fact='birth')
+            self.assertEqual(r.data['person'], ANN)
 
     def test_no_index_is_exit_three(self):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):

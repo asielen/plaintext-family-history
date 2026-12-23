@@ -6500,7 +6500,10 @@ class SetSummaryTests(unittest.TestCase):
             orig_subprocess_run = photoindex.subprocess.run
 
             def fake_run(cmd, **kwargs):
-                commands.append(list(cmd))
+                cmd = list(cmd)
+                if '-@' in cmd:             # a write's arguments travel in a file
+                    cmd += Path(cmd[cmd.index('-@') + 1]).read_text(encoding='utf-8').splitlines()
+                commands.append(cmd)
                 return _FakeProc()
 
             photoindex.subprocess.run = fake_run
@@ -6513,8 +6516,8 @@ class SetSummaryTests(unittest.TestCase):
 
             self.assertEqual(result['written'], ['photos/wedding_1902.jpg'])
             self.assertTrue(commands)
-            write_cmds = [c for c in commands if any(a.startswith('-UserComment=') for a in c)]
-            self.assertTrue(write_cmds, 'no -UserComment= write call was issued')
+            write_cmds = [c for c in commands if any(a.startswith('-UserComment<=') for a in c)]
+            self.assertTrue(write_cmds, 'no -UserComment write call was issued')
             for cmd in commands:
                 joined = ' '.join(cmd)
                 self.assertNotIn('Caption-Abstract', joined)

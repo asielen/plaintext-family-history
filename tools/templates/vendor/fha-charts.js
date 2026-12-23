@@ -2,9 +2,11 @@
  *
  * A relative chooses a chart (Fan, Pedigree or Descendants), the person it
  * starts from and how many generations it shows, and prints it for a
- * reunion or saves it as a picture. Clicking anyone in a chart selects them:
- * a line above the chart gives their name and years, a link to their page,
- * and "Start the chart from here".
+ * reunion or saves it as a picture. The chart sits in the site's one tree
+ * frame (vendor/fha-frame.js), to drag and zoom like a map. Clicking anyone
+ * opens a small card beside their box: their name and years, a button to
+ * their page and "Start here". On Descendants a minus beside a couple folds
+ * their family away, and "+ 14 below" says how many people that hides.
  *
  * Every chart is drawn here from data/chart-data.js (window.FHA_CHART),
  * written by fha site: everyone a chart may draw, with their parents and
@@ -48,7 +50,9 @@
     return out;
   }
 
-  /* The state a page opens in: the address first, then the data's defaults. */
+  /* The state a page opens in: the address first, then the data's defaults.
+   * `chosen`: the reader picked the number of generations; until then each
+   * kind of chart opens at its own. */
   function initialState(data, hash, narrow) {
     var h = parseHash(hash);
     var start = String(h.start || '').toLowerCase();
@@ -58,25 +62,27 @@
     return {
       root: data.people[start] && !data.people[start].pv ? start : data.start,
       type: type,
-      // On a phone the fan opens at 4 generations: past that its outer
-      // names cannot be read without panning the whole half circle.
-      gen: chosen ? gen : fanGen(type, data.generations || 4, narrow),
+      gen: chosen ? gen : fanGen(type, data.generations || 4, narrow), chosen: chosen,
       // "Hide living people" (owner's preview only) starts off.
       dates: true, hide: false, shade: true, walls: true,
-      preview: false, zoom: 0, paper: 'letter', orient: 'landscape', tiles: 1, sel: null
+      // The families the reader folded away (false) or opened (true) on
+      // Descendants; any other follows the generations setting.
+      folds: {}, narrow: !!narrow,
+      preview: false, paper: 'letter', orient: 'landscape', tiles: 1,
+      turned: false    // has the reader chosen the orientation?
     };
   }
 
   /* The generations a chart opens at when the reader has not chosen: the
-   * site's default, but on a phone at most 4 for a fan and 3 for a
-   * pedigree, so the names open at a readable size with little to pan. */
+   * site's own number, but at most 3 on a phone, so the first screen shows
+   * the person it starts from and both parents, with little to pan.
+   * Descendants opens three everywhere, with the rest folded under them. */
   function fanGen(type, gen, narrow) {
-    if (!narrow) return gen;
-    return type === 'fan' ? Math.min(gen, 4) : type === 'pedigree' ? Math.min(gen, 3) : gen;
+    return narrow || type === 'descendants' ? Math.min(gen, 3) : gen;
   }
 
   function hashFor(state) {
-    return 'start=' + encodeURIComponent(state.root) + '&type=' + state.type + '&gen=' + state.gen;
+    return 'start=' + encodeURIComponent(state.root) + '&type=' + state.type + (state.chosen ? '&gen=' + state.gen : '');
   }
 
   /* Is this person drawn as a Private card? Always for a card the shared
@@ -178,7 +184,7 @@
 
   /* What a chart drew, for its legend. */
   function newMarks() {
-    return { sex: false, empty: false, priv: false, weak: false, guess: false, step: false, short: false };
+    return { sex: false, empty: false, priv: false, weak: false, guess: false, step: false, short: false, more: 0 };
   }
 
   /* One person's attributes: the selectable group a click or Enter acts on. */
@@ -193,18 +199,24 @@
     var sex = !priv && state.sexes ? (data.people[key] || {}).s : '';
     if (sex === 'm' || sex === 'f') { cls += ' chart-sex-' + sex; marks.sex = true; }
     var label = priv ? 'Private' : data.people[key].n + (data.people[key].y ? ', ' + wordYears(data.people[key].y) : '');
-    return 'class="' + cls + '" data-id="' + esc(key) + '" tabindex="0" role="button" aria-label="' + esc(label) + '"';
+    return 'class="' + cls + '" data-id="' + esc(key) + '" tabindex="0" role="button" aria-haspopup="dialog" aria-label="' + esc(label) + '"';
   }
 
-  /* A person's box as an opening and closing tag. On the Charts page it is
-   * a group a click or Enter selects; on a person page (state.links, the
-   * path from that page to the site's top) it is a link to the person's
-   * own page, and a box with no page is a plain group no key reaches. */
+  /* A person's box as an opening and closing tag. On the Charts page a click
+   * or Enter opens the person's card; the box is still a link, so a middle
+   * click or Ctrl and a click opens their page in a new tab as any link
+   * does. On a person page (state.links, the path from that page to the
+   * site's top) it is a plain link to the person's own page, and a box with
+   * no page is a plain group no key reaches. */
   function nodeTags(data, key, state, extra, marks, flags) {
     var attrs = nodeAttrs(data, key, state, extra, marks, flags);
-    if (state.links == null) return ['<g ' + attrs + '>', '</g>'];
     var p = data.people[key];
-    attrs = attrs.replace(' tabindex="0" role="button"', '');
+    // On a printed page a box is only a box.
+    if (state.plain) return ['<g ' + attrs.replace(' tabindex="0" role="button" aria-haspopup="dialog"', '') + '>', '</g>'];
+    if (state.links == null) {
+      return p && p.u && !isPrivate(data, key, state) ? ['<a href="' + esc(p.u) + '" ' + attrs + '>', '</a>'] : ['<g ' + attrs + '>', '</g>'];
+    }
+    attrs = attrs.replace(' tabindex="0" role="button" aria-haspopup="dialog"', '');
     // The person whose page it is: their own box, no link to where the
     // reader already is.
     if (key === state.root) return ['<g ' + attrs + ' aria-current="page">', '</g>'];
@@ -226,7 +238,7 @@
   }
 
   /* The double line of a marriage from x1 to x2 at height y, its label
-   * ("m. 1871") above it, and on the person page the small family group
+   * ("m. 1871", or its lines) above it, and on the person page the small family group
    * sheet symbol on it. Returns the lines' markup, the symbol's apart (a
    * link, placed after the couple's boxes so the keyboard reaches it after
    * them), and where the line to the children starts (below the lines, or
@@ -238,11 +250,11 @@
     var mid = (x1 + x2) / 2;
     var out = '<path class="' + cls + '" d="M' + x1 + ' ' + (y - 1.5) + 'H' + x2 + 'M' + x1 + ' ' + (y + 1.5) + 'H' + x2 + '">' +
       (opts.title ? '<title>' + esc(opts.title) + '</title>' : '') + '</path>';
-    if (label) {
-      // Over the lines, and clear of the symbol when there is one.
-      out += '<text class="chart-marriage-label" x="' + mid + '" y="' + (y - (opts.sheet ? 13 : 7)) + '" text-anchor="middle" font-size="10.5">' +
-        esc(label) + '</text>';
-    }
+    // Over the lines, and clear of the symbol when there is one.
+    [].concat(label || []).forEach(function (text, i, all) {
+      out += '<text class="chart-marriage-label" x="' + mid + '" y="' + (y - (opts.sheet || opts.raise ? 13 : 7) - 11 * (all.length - 1 - i)) +
+        '" text-anchor="middle" font-size="10.5">' + esc(text) + '</text>';
+    });
     var below = y + 1.5, sheet = '';
     if (opts.sheet) {
       // A small sheet of paper in a ring, on the line: it opens the
@@ -262,11 +274,6 @@
   function yearsOf(data, key, state) {
     return state.dates && !isPrivate(data, key, state) ? wordYears(data.people[key].y || '') : '';
   }
-
-  /* A chart of plain pictures is one image to a screen reader; a person
-   * page's chart holds links to people's pages, so it is a group whose
-   * links the reader can reach. */
-  function svgRole(state) { return state.links != null ? 'group' : 'img'; }
 
   /* A chart's years in words, as the person page says them, in every box,
    * the line above the chart and the related page: "1876 to 1914", "born
@@ -304,6 +311,50 @@
    * a little more. On the generous side, so a name judged to fit does. */
   function textWidth(text, size, bold) {
     return String(text || '').length * size * (bold ? 0.6 : 0.56);
+  }
+
+  /* How wide each letter of Lato is, in hundredths of the type's size. An
+   * accented letter is as wide as its plain one, a figure is 58, and a
+   * letter from another alphabet counts as a wide one. */
+  var LETTERS = {};
+  ('A68B65C67D76E58F57G73H76I28J42K66L51M93N76O80P60Q80R63S54T59U74V68W104X65Y62Z60' +
+    'a50b56c48d56e53f35g52h56i24j24k51l24m82n56o57p56q56r36s43t36u56v52w79x50y52z45' +
+    " 26'20’22.24,23-37(27)27/45+58").replace(/(\D)(\d+)/g, function (all, letter, wide) { LETTERS[letter] = +wide; });
+
+  /* How wide a line of the chart's text is, letter by letter, for boxes
+   * drawn no wider than their names (Descendants). */
+  function nameWidth(text, size, bold) {
+    var sum = 0;
+    String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split('').forEach(function (c) {
+      sum += /\d/.test(c) ? 58 : LETTERS[c] || (c > '\u2e80' ? 100 : 78);
+    });
+    return sum / 100 * size * (bold ? 1.04 : 1.01);
+  }
+
+  /* `text` on as many lines as keep each within `room`: broken between
+   * words, inside brackets only when they are wider than the room by
+   * themselves ("(shown above)" stays together), and after a hyphen only
+   * when the word is. A line broken between words keeps its space, so the
+   * lines read as one name. */
+  function wrapLines(text, room, size, bold) {
+    var lines = [''];
+    function add(part, space) {
+      var at = lines.length - 1;
+      if (!lines[at]) lines[at] = part;
+      else if (nameWidth(lines[at] + space + part, size, bold) <= room) lines[at] += space + part;
+      else { lines[at] += space; lines.push(part); }
+    }
+    // Each piece whole when it fits a line, else in the next smaller pieces.
+    function lay(pieces, space, rest) {
+      pieces.forEach(function (piece, i) {
+        if (rest && nameWidth(piece, size, bold) > room) rest(piece);
+        else add(piece, i ? space : ' ');
+      });
+    }
+    function byHyphen(word) { lay(word.match(/[^-]+-*|-+/g) || [], ''); }
+    function byWord(part) { lay(part.split(/\s+/), ' ', byHyphen); }
+    lay(String(text || '').trim().split(/\s+(?![^(]*\))/), ' ', byWord);
+    return lines;
   }
 
   /* The ways to set a name on one to `most` lines, in the order tried:
@@ -354,6 +405,28 @@
     return best.map(function (line, k) { return fit(line, Math.floor(rooms2[k] / (size * 0.56))); });
   }
 
+  // The rings of a phone's fan, from the thinnest tried to the usual.
+  var RINGS = { least: 40, usual: 72, step: 4 };
+
+  /* The fan as the frame shows it. In a narrow one, at the three
+   * generations a phone opens at, the rings are only as thick as the names
+   * on them need, at the usual size: the start person, at the foot, is then
+   * on the first screen, with nearly all of the fan across it. No name says
+   * less than on the usual rings. */
+  function fanSvg(data, state, marks) {
+    var tries = [], thick = null;
+    if (isSlim(state) && state.gen === 3) {
+      for (var a = RINGS.least; a <= RINGS.usual; a += RINGS.step) {
+        for (var b = RINGS.least; b <= RINGS.usual; b += RINGS.step) tries.push([a, b]);
+      }
+      // The lowest fan first, and of two as low the one with its rings alike.
+      tries.sort(function (p, q) { return p[0] + p[1] - q[0] - q[1] || Math.abs(p[0] - p[1]) - Math.abs(q[0] - q[1]); });
+      var usual = drawFan(data, state, newMarks()).cut;
+      tries.some(function (t) { thick = t; return drawFan(data, state, newMarks(), t).cut === usual; });
+    }
+    return drawFan(data, state, marks, thick).svg;
+  }
+
   /* The fan: the start person at the hub and the ancestors in rings, over
    * the angle the archive's fan_degrees sets (180, 270 or 360). Inner
    * rings write the name along the ring; a ring whose cells are too short
@@ -363,15 +436,17 @@
    * given names over the family name; only a cell of the outer rings too
    * small for either cuts it. The hub grows to hold the start person's
    * name whole, and the drawing ends at the last ring with anyone in it,
-   * so a fan of three generations fills its frame. */
-  function fanSvg(data, state, marks) {
-    var G = state.gen;
+   * so a fan of three generations fills its frame. `thick` gives the rings
+   * another thickness than the usual. Returns the drawing, and what each
+   * cell too small for its name or its years says instead (`cut`). */
+  function drawFan(data, state, marks, thick) {
+    var G = state.gen, cut = '';
     var span = (data.fan_degrees || 180) * Math.PI / 180;
     var s = slots(data, state.root, G);
     var full = span > Math.PI * 1.01;
     // The hub: the start person's name, on as few lines as keep the hub
     // small, and their years under it.
-    var HUB = 13, HUB_YEARS = 10;
+    var HUB = 13, HUB_YEARS = 10.5;
     var rootName = nameOf(data, state.root, state);
     var rootYears = yearsOf(data, state.root, state);
     function hubLayout(lines) {
@@ -404,7 +479,7 @@
       var arcAtMid = (r + 32) * span / Math.pow(2, g);
       var mode = arcAtMid >= 72 ? 'arc' : 'radial';
       // An arc ring holds a name on two or three lines and its years.
-      var w = mode === 'arc' ? 72 : 120;
+      var w = mode === 'arc' ? (thick ? thick[g - 1] : RINGS.usual) : 120;
       rings.push({ mode: mode, rin: r, rout: r + w });
       r += w;
     }
@@ -416,15 +491,15 @@
         if (s.ids[j] || (state.walls && parentKnown)) { last = g; break; }
       }
     }
-    var R = last ? rings[last - 1].rout : r0, pad = 12;
+    var R = last ? rings[last - 1].rout : r0, pad = thick ? SLIM.edge : 12;
     var cx = R + pad, cy = R + pad;
     var top = Math.PI / 2 + span / 2;
     var bottom = cy + R * Math.max(0, -Math.cos(span / 2));
     var W = 2 * (R + pad), H = Math.max(bottom, cy + (span > Math.PI ? 0 : 4)) + pad;
     function pt(rad, a) { return (cx + rad * Math.cos(a)).toFixed(1) + ' ' + (cy - rad * Math.sin(a)).toFixed(1); }
     var out = [];
-    // Names at 12 or more in the drawing's units, so at its opening zoom
-    // (applyZoom) no name on the screen is under 12px.
+    // Names at 12 or more in the drawing's units, so no name is under 12px
+    // on the screen at the size the fan opens at (the frame's `open`).
     var fs = [14, 13, 12.5, 12, 12, 12];
     var smallest = HUB;
     for (g = 1; g <= last; g++) {
@@ -489,10 +564,11 @@
         }
         // `most` counts the name's lines, the years' line (when shown)
         // already set under them.
-        var lines = cellName(nameOf(data, key, state), size, most, roomFor);
+        var name = nameOf(data, key, state);
+        var lines = cellName(name, size, most, roomFor);
         var yrs = hasYears ? fanYears(data, key, state, Math.floor(yearsRoom(lines.length) / (ysz * 0.56)), marks) : '';
+        if (lines.join(' ') !== nameSplits(name, 1)[0][0] || yrs !== yearsOf(data, key, state)) cut += n + ' ' + lines.join(' ') + ' ' + yrs + '|';
         var st2 = stackLines(sizesFor(lines.length, !!yrs));
-        var cls = '';
         var body = lines.map(function (line, k) {
           return '<tspan x="0" y="' + st2.base[k].toFixed(1) + '">' + esc(line) + '</tspan>';
         }).join('');
@@ -500,9 +576,9 @@
           body += '<tspan class="chart-years" x="0" y="' + st2.base[lines.length].toFixed(1) + '" font-size="' + ysz + '">' +
             esc(yrs) + '</tspan>';
         }
-        out.push('<g ' + nodeAttrs(data, key, state, cls, marks, { weak: s.weak[n], guess: s.guess[n] }) +
-          '><path d="' + d + '"/><text transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) +
-          ') rotate(' + rot.toFixed(1) + ')" text-anchor="middle" font-size="' + size + '">' + body + '</text></g>');
+        var tags = nodeTags(data, key, state, '', marks, { weak: s.weak[n], guess: s.guess[n] });
+        out.push(tags[0] + '<path d="' + d + '"/><text transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) +
+          ') rotate(' + rot.toFixed(1) + ')" text-anchor="middle" font-size="' + size + '">' + body + '</text>' + tags[1]);
       }
     }
     // The sizes of a cell's lines: k name lines, and the years when shown.
@@ -521,41 +597,74 @@
         '" text-anchor="middle" font-size="' + hubSet.sizes[k] + '"' + (isName ? ' font-weight="700"' : '') + '>' +
         esc(t) + '</text>';
     }).join('');
-    out.push('<g ' + nodeAttrs(data, state.root, state, 'chart-hub', marks) + '>' + hub + hubText + '</g>');
-    return '<svg class="family-chart chart-fan' + (state.sexes ? ' chart-sexes' : '') + '" data-name-size="' +
+    var hubTags = nodeTags(data, state.root, state, 'chart-hub', marks);
+    out.push(hubTags[0] + hub + hubText + hubTags[1]);
+    return { cut: cut, svg: '<svg class="family-chart chart-fan' + (state.sexes ? ' chart-sexes' : '') + '" data-name-size="' +
       smallest + '" viewBox="0 0 ' +
-      W.toFixed(0) + ' ' + H.toFixed(0) + '" role="img" aria-label="Fan chart of the ancestors of ' +
-      esc(nameOf(data, state.root, state)) + '">' + out.join('') + '</svg>';
+      W.toFixed(0) + ' ' + H.toFixed(0) + '" role="group" aria-label="Fan chart of the ancestors of ' +
+      esc(nameOf(data, state.root, state)) + '">' + out.join('') + '</svg>' };
   }
-
-  /* The pedigree's boxes: on the screen, and the tighter set a printed
-   * sheet takes (boxes closer together, narrower columns, the years a size
-   * larger), so five generations print on one sheet with names at 8 points
-   * or more. `pitch` is the room each box of the last column takes. */
-  var PED = { bw: 180, bh: 40, cw: 212, pitch: 48, years: 10, chars: 26 };
-  var PED_PAPER = { bw: 168, bh: 30, cw: 180, pitch: 33, years: 11, chars: 23 };
 
   /* The pedigree: the start person on the left and each generation of
    * ancestors in a column to the right, father above mother. Each person
    * sits midway between their parents, and a person with no parents drawn
    * takes a row of their own, so a tree with few lines known stays short;
-   * the drawing ends at the last generation with anyone in it.
+   * the drawing ends at the last generation with anyone in it. In a narrow
+   * frame (`isSlim`) its boxes are a phone's.
    * `opts.paper` draws the printed sheet's boxes; `opts.half` (1 or 2)
    * only the start person and the father's or the mother's side, for a
    * chart printed on two sheets. `opts.bw` widens the boxes (and their
    * columns) where the sheet has room, so a long name prints whole. */
   function pedigreeSvg(data, state, marks, opts) {
     opts = opts || {};
-    var geo = opts.paper ? PED_PAPER : PED;
-    var G = state.gen, s = slots(data, state.root, G);
-    var bw = Math.max(geo.bw, opts.bw || 0), bh = geo.bh, cw = geo.cw + (bw - geo.bw);
-    var chars = geo.chars + Math.floor((bw - geo.bw) / (12 * 0.56));
+    var s = slots(data, state.root, state.gen);
     function shown(n) {
       if (n === 1) return true;
-      if (n >= Math.pow(2, G) || (opts.half && sideOf(n) !== opts.half)) return false;
+      if (n >= Math.pow(2, state.gen) || (opts.half && sideOf(n) !== opts.half)) return false;
       var known = s.ids[n >> 1] && !isPrivate(data, s.ids[n >> 1], state);
       return !!(s.ids[n] || (state.walls && known));
     }
+    var set = (!opts.paper && isSlim(state) ? slimPedigree : widePedigree)(data, state, s, shown, opts);
+    var out = [], bw = set.bw, gap = set.gap;
+    set.boxes.forEach(function (b, n) {
+      var key = s.ids[n];
+      if (n > 1) {
+        out.push('<path class="chart-line' + (s.weak[n] ? ' chart-line-weak' : '') + (s.guess[n] ? ' chart-line-guess' : '') +
+          '" d="M' + (b.x - gap) + ' ' + set.boxes[n >> 1].y.toFixed(1) + 'H' + (b.x - gap / 2) + 'V' + b.y.toFixed(1) + 'H' + b.x + '"/>');
+      }
+      var rect = '<rect x="' + b.x + '" y="' + (b.y - b.h / 2).toFixed(1) + '" width="' + bw + '" height="' + b.h + '" rx="6"/>';
+      if (!key) {
+        marks.empty = true;
+        // A dashed outline. The Charts page's key says what it is once; a
+        // person page's key names "Not recorded", so its box says so too.
+        var says = opts.words ? '<text class="chart-empty-text" x="' + (b.x + bw / 2) + '" y="' + (b.y + 4).toFixed(1) +
+          '" text-anchor="middle" font-size="12">Not recorded</text>' : '';
+        out.push('<g class="chart-empty">' + rect + says + '<title>Not recorded yet</title></g>');
+        return;
+      }
+      var tags = nodeTags(data, key, state, n === 1 ? 'chart-root' : '', marks, { weak: s.weak[n], guess: s.guess[n] });
+      out.push(tags[0] + rect + b.words + tags[1]);
+    });
+    return '<svg class="family-chart chart-pedigree' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 0 ' +
+      set.W + ' ' + +set.H.toFixed(1) + '" role="group" aria-label="Pedigree chart of ' +
+      esc(nameOf(data, state.root, state)) + (opts.half ? (opts.half === 1 ? ': the father’s side' : ': the mother’s side') : '') + '">' +
+      out.join('') + '</svg>';
+  }
+
+  /* The pedigree's boxes: on a wide screen, and the tighter set a printed
+   * sheet takes (boxes closer together, narrower columns, the years a size
+   * larger), so five generations print on one sheet with names at 8 points
+   * or more. `pitch` is the room each box of the last column takes. */
+  var PED = { bw: 180, bh: 40, cw: 212, pitch: 48, years: 10.5, chars: 26 };
+  var PED_PAPER = { bw: 168, bh: 30, cw: 180, pitch: 33, years: 11, chars: 23 };
+
+  /* Where the boxes of a pedigree go, and their words, on a wide screen and
+   * on paper: {W, H, bw, gap (between two columns), boxes}, `boxes` by the
+   * number of each person (`slots`), each {x, y (its middle), h, words}. */
+  function widePedigree(data, state, s, shown, opts) {
+    var geo = opts.paper ? PED_PAPER : PED;
+    var bw = Math.max(geo.bw, opts.bw || 0), bh = geo.bh, cw = geo.cw + (bw - geo.bw);
+    var chars = geo.chars + Math.floor((bw - geo.bw) / (12 * 0.56));
     var ys = {}, rows = 0, last = 0;
     (function place(n, g) {
       last = Math.max(last, g);
@@ -578,18 +687,13 @@
       }
       return Math.min(y - lo, hi - y) * 2 >= TALL + 6;
     }
-    var out = [];
+    var boxes = [];
     for (var g = 0; g <= last; g++) {
       var cells = Math.pow(2, g);
       for (var i = 0; i < cells; i++) {
         var n = cells + i, key = s.ids[n];
         if (ys[n] == null) continue;
         var x = 10 + g * cw, y = ys[n] + shift;
-        if (g > 0) {
-          var py = ys[n >> 1] + shift;
-          out.push('<path class="chart-line' + (s.weak[n] ? ' chart-line-weak' : '') + (s.guess[n] ? ' chart-line-guess' : '') +
-            '" d="M' + (x - cw + bw) + ' ' + py.toFixed(1) + 'H' + (x - (cw - bw) / 2) + 'V' + y.toFixed(1) + 'H' + x + '"/>');
-        }
         var name = key ? nameOf(data, key, state) : '';
         var lines = [fit(name, chars)];
         if (name.length > chars && roomFor(n, g)) {
@@ -597,35 +701,54 @@
           lines = two.length ? two[0] : [fit(nameSplits(name, 2)[1] ? nameSplits(name, 2)[1][0] : name, chars),
                                          fit(nameSplits(name, 2)[1] ? nameSplits(name, 2)[1][1] : '', chars)];
         }
-        var boxH = lines.length > 1 ? TALL : bh;
-        var rect = '<rect x="' + x + '" y="' + (y - boxH / 2).toFixed(1) + '" width="' + bw + '" height="' + boxH + '" rx="6"/>';
-        if (!key) {
-          marks.empty = true;
-          // A dashed outline. The Charts page's key says what it is once; a
-          // person page's key names "Not recorded", so its box says so too.
-          var says = opts.words ? '<text class="chart-empty-text" x="' + (x + bw / 2) + '" y="' + (y + 4).toFixed(1) +
-            '" text-anchor="middle" font-size="12">Not recorded</text>' : '';
-          out.push('<g class="chart-empty">' + rect + says + '<title>Not recorded yet</title></g>');
-          continue;
-        }
-        var yrs = wordYears(yearsOf(data, key, state));
-        var tags = nodeTags(data, key, state, g === 0 ? 'chart-root' : '',
-          marks, { weak: s.weak[n], guess: s.guess[n] });
+        var yrs = key ? yearsOf(data, key, state) : '';
         var above = opts.paper ? -4 : -2, below = opts.paper ? 10 : 13;
         if (lines.length > 1) { above = yrs ? -10 : -3; below = 16; }
         var named = lines.map(function (line, li) {
           return '<text x="' + (x + 10) + '" y="' + (y + (yrs || lines.length > 1 ? above : 4) + li * 13).toFixed(1) + '" font-size="12"' +
             (g === 0 ? ' font-weight="700"' : '') + '>' + esc(line) + '</text>';
         }).join('');
-        out.push(tags[0] + rect + named +
+        boxes[n] = { x: x, y: y, h: lines.length > 1 ? TALL : bh, words: named +
           (yrs ? '<text class="chart-years" x="' + (x + 10) + '" y="' + (y + below).toFixed(1) + '" font-size="' + geo.years + '">' +
-            esc(yrs) + '</text>' : '') + tags[1]);
+            esc(yrs) + '</text>' : '') };
       }
     }
-    return '<svg class="family-chart chart-pedigree' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 0 ' +
-      W + ' ' + +H.toFixed(1) + '" role="' + svgRole(state) + '" aria-label="Pedigree chart of ' +
-      esc(nameOf(data, state.root, state)) + (opts.half ? (opts.half === 1 ? ': the father’s side' : ': the mother’s side') : '') + '">' +
-      out.join('') + '</svg>';
+    return { W: W, H: H, bw: bw, gap: cw - bw, boxes: boxes };
+  }
+
+  /* The same in a narrow frame, so that a phone's first screen shows a
+   * person and both parents whole: boxes as wide as the names need, up to
+   * what sets two columns side by side, each as tall as its own words, so no
+   * name is cut. */
+  function slimPedigree(data, state, s, shown) {
+    var gap = SLIM.col, edge = SLIM.edge, words = [], ys = [], gens = [], next = 5;
+    for (var n = 1; n < Math.pow(2, state.gen); n++) {
+      if (shown(n) && s.ids[n]) {
+        words[n] = { name: nameOf(data, s.ids[n], state), years: yearsOf(data, s.ids[n], state), bold: n === 1 };
+      }
+    }
+    var bw = setWords(words, SLIM.bw, Math.min(SLIM.most, Math.floor((state.room - 2 * edge - gap) / 2)), SLIM.pad);
+    function tall(n) { return Math.max(ROW.bh, (words[n] ? words[n].tall : 0) + 9); }
+    /* Place a person, after everyone above them, from `next` down; returns
+     * the numbers placed. */
+    function place(n, g) {
+      gens[n] = g;
+      var from = next, up = [2 * n, 2 * n + 1].filter(shown), all = [n];
+      up.forEach(function (k) { all = all.concat(place(k, g + 1)); });
+      ys[n] = up.length ? (ys[up[0]] + ys[up[up.length - 1]]) / 2 : from + tall(n) / 2;
+      // A box taller than those it stands between moves them down.
+      var over = Math.max(0, from - (ys[n] - tall(n) / 2));
+      all.forEach(function (k) { ys[k] += over; });
+      next = Math.max(next + over, ys[n] + tall(n) / 2 + SLIM.row);
+      return all;
+    }
+    place(1, 0);
+    var W = 0, boxes = ys.map(function (y, n) {
+      var x = edge + gens[n] * (bw + gap), h = tall(n);
+      W = Math.max(W, x + bw + edge);
+      return { x: x, y: y, h: h, words: words[n] ? writeWords(words[n], x + SLIM.pad, y - h / 2, h) : '' };
+    });
+    return { W: W, H: next - SLIM.row + 5, bw: bw, gap: gap, boxes: boxes };
   }
 
   /* Descendants, as an indented list of boxes, for `gen` generations. Each
@@ -656,8 +779,51 @@
    * A person met a second time (cousins who married are both on the chart
    * already) is marked `again`, and a couple's children are drawn once: the
    * second box says "shown above", so two boxes never read as two people. */
+  function pair(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
+
+  /* The other parent a child's own record names with the same kind of tie as
+   * this person's (the birth mother beside the birth father, the adoptive
+   * mother beside the adoptive father), never a step-parent: their tie, or
+   * null when the record names no such parent, or more than one. `k` is the
+   * child's entry under `key` in childrenIndex. */
+  function otherParent(data, key, k) {
+    var same = ((data.people[k[0]] || {}).p || []).filter(function (t) {
+      return t[0] !== key && t[1] !== 'step' && (t[1] || '') === (k[1] || '');
+    });
+    return same.length === 1 && data.people[same[0][0]] ? same[0] : null;
+  }
+
+  /* How many people a folded family hides: `list` (its children) and
+   * everyone under them the chart could draw, with their husbands, wives
+   * and other parents, each person once however many lines reach them (two
+   * cousins who married are two, and so is each of their children once).
+   * `known` are the people already beside the fold. Nothing under a
+   * Private card is counted, as nothing under one is ever drawn. */
+  function countBelow(data, state, kids, list, known) {
+    var seen = {}, n = 0, open = [];
+    known.forEach(function (k) { seen[k] = true; });
+    function add(key) {
+      if (seen[key]) return;
+      seen[key] = true; n++;
+    }
+    var walked = {};
+    function go(l) { l.forEach(function (k) { add(k[0]); open.push(k[0]); }); }
+    go(list);
+    while (open.length) {
+      var key = open.pop();
+      if (walked[key] || isPrivate(data, key, state)) continue;
+      walked[key] = true;
+      (data.people[key].sp || []).forEach(function (sp) { add(sp[0]); });
+      var mine = (kids[key] || []).filter(function (k) { return k[1] !== 'step'; });
+      mine.forEach(function (k) { var o = otherParent(data, key, k); if (o) add(o[0]); });
+      go(mine);
+    }
+    return n;
+  }
+
   function descendantRows(data, state) {
     var kids = childrenIndex(data);
+    var folds = state.folds;
     var rows = [];
     var seen = {};
     var boxed = {}, familyDrawn = {};
@@ -668,7 +834,6 @@
       boxed[key] = true;
       return false;
     }
-    function pair(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
     function marriage(owner, sp) {
       var shown = state.dates && !isPrivate(data, sp[0], state) && !isPrivate(data, owner, state);
       // The year to order by, read out of the label whatever its words
@@ -690,7 +855,8 @@
       if (isPrivate(data, key, state) || seen[key]) return row;
       seen[key] = true;
       var spouses = (data.people[key].sp || []).map(function (sp) { return marriage(key, sp); });
-      var mine = depth >= state.gen - 1 ? [] : (kids[key] || []).filter(function (k) { return k[1] !== 'step'; });
+      // With no folds (a person page) the last generation ends there.
+      var mine = !folds && depth >= state.gen - 1 ? [] : (kids[key] || []).filter(function (k) { return k[1] !== 'step'; });
       var groups = spouses.map(function () { return []; });
       var direct = [];
       var others = {};    // other parent never recorded married: key -> union
@@ -700,15 +866,10 @@
         for (var i = 0; i < spouses.length; i++) {
           if (parents.indexOf(spouses[i].key) >= 0) { groups[i].push(k); return; }
         }
-        // The other parent the child's own record names with the same kind
-        // of tie as this person's (the birth mother beside the birth father,
-        // the adoptive mother beside the adoptive father), never a
-        // step-parent. When the record names no such parent, or more than
-        // one, the ties do not say who the couple is, and the child hangs
-        // from this person alone.
-        var same = ties.filter(function (t) { return (t[1] || '') === (k[1] || ''); });
-        var other = same.length === 1 ? same[0] : null;
-        if (!other || !data.people[other[0]]) { direct.push(k); return; }
+        // Where the ties do not say who the couple is, the child hangs from
+        // this person alone.
+        var other = otherParent(data, key, k);
+        if (!other) { direct.push(k); return; }
         var u = others[other[0]];
         if (!u) {
           var born = (data.people[k[0]] || {}).b || 99999;
@@ -738,15 +899,29 @@
       // are above: not drawn a second time.
       groups = groups.map(function (list, i) {
         var both = pair(key, spouses[i].key);
-        if (familyDrawn[both]) return [];
-        if (list.length) familyDrawn[both] = true;
-        return list;
+        if (familyDrawn[both] || !list.length) return [];
+        // Folded or not, the family belongs to the couple's first place:
+        // one mark for it, and one count.
+        familyDrawn[both] = true;
+        spouses[i].fold = fold(both, list, [key, spouses[i].key]);
+        return spouses[i].fold && !spouses[i].fold.open ? [] : list;
       });
+      if (direct.length) {
+        row.fold = fold(key, direct, [key]);
+        if (row.fold && !row.fold.open) direct = [];
+      }
+      // A family's fold: open or not, and how many people it hides.
+      function fold(id, list, known) {
+        if (!folds) return null;
+        var open = folds[id] == null ? depth < state.gen - 1 : folds[id];
+        var count = open ? 0 : countBelow(data, state, kids, list, known);
+        return { id: id, open: open || !count, count: count };
+      }
       function under(list, knot) { list.forEach(function (k) { walk(k[0], depth + 1, k[1], k[2], at, knot); }); }
       under(row.beside ? groups[0] : direct, row.beside ? at : -1);
       for (var i = first; i < spouses.length; i++) {
         rows.push({ kind: 'wed', key: spouses[i].key, depth: depth, owner: key, from: at,
-                    year: spouses[i].year, tie: spouses[i].tie, unwed: !!spouses[i].unwed, again: again(spouses[i].key) });
+                    year: spouses[i].year, tie: spouses[i].tie, unwed: !!spouses[i].unwed, again: again(spouses[i].key), fold: spouses[i].fold });
         under(groups[i], rows.length - 1);
       }
       return row;
@@ -755,62 +930,180 @@
     return rows;
   }
 
-  // The columns of the Descendants chart. `mw` is the least a marriage line
-  // is long; its words (`cw` pixels a letter at 10.5 pixels, and a margin) lengthen every marriage line in the chart to the longest, so
-  // the husbands' and wives' boxes stay in one column and no words run into
-  // a box. `trunk` is the line down the left of a person's children and
-  // `rail` the marriage line that drops from his box to a later wife's row.
-  var DESC = { bw: 200, bh: 36, rh: 48, ind: 40, mw: 56, cw: 6.2, trunk: 24, rail: 11 };
+  // The sizes of the Descendants chart, in its own units: names are 12 and
+  // years 10.5. A box is as wide as the longest name in the chart, from `bw`
+  // up to `most`; a name longer than that goes on to a second line and makes
+  // its row taller, so no name is ever cut. `pad` is the room at a box's
+  // sides, `ind` the step from one generation to the next, `edge` the room at
+  // the drawing's sides. `mw` is the least a marriage line is long; its words
+  // (`cw` a letter, and a margin) lengthen every marriage line in the chart to
+  // the longest, so the husbands' and wives' boxes stay in one column and no
+  // words run into a box. `trunk` is the line down the left of a person's
+  // children and `rail` the marriage line that drops from his box to a later
+  // wife's row.
+  var DESC = { bw: 200, most: 300, pad: 10, ind: 40, edge: 10, mw: 56, cw: 6.2, trunk: 24, rail: 11 };
+  // A frame narrower than `under` (three generations of the usual boxes) is
+  // drawn so that a couple is seen together, names at their usual size:
+  // narrow steps, and boxes as wide as the names need up to what leaves room
+  // for the deepest couple side by side. That room never takes a box under
+  // `keep`. A marriage line's words wider than `label` go on to a second
+  // line. The pedigree has the same boxes there, `col` between its columns
+  // and `row` between two boxes in one.
+  var SLIM = { under: 556, bw: 96, keep: 106, most: 137, pad: 7, ind: 16, edge: 3, mw: 40, label: 45, trunk: 11, rail: 4.5, col: 16, row: 8 };
+  // A row is `bh` tall with one line of name and one of years. `gap` is
+  // between two rows, `name` and `years` from one line of each to the next.
+  var ROW = { bh: 36, gap: 12, name: 14, years: 13 };
 
-  function descendantsSvg(data, state, marks) {
-    var rows = descendantRows(data, state);
-    var bw = DESC.bw, bh = DESC.bh, rh = DESC.rh, ind = DESC.ind, mw = DESC.mw;
-    var lines = [], boxes = [], W = 0;
-    function words(m) { return m.year ? 'm. ' + wordYears(m.year) : ''; }
-    rows.forEach(function (row, i) {
-      row.x = 10 + row.depth * ind; row.y = 10 + i * rh;
-      var m = row.kind === 'wed' ? row : row.beside;
-      if (m) mw = Math.max(mw, Math.ceil(words(m).length * DESC.cw) + 10);
+  /* Does the frame a chart opens in call for a phone's boxes? `state.room`
+   * is its width in the drawing's units (none: a wide one). */
+  function isSlim(state) { return state.room > 0 && state.room < SLIM.under; }
+
+  /* Set the words of a chart's boxes ({name, years, bold} each) in boxes of
+   * one width: as wide as they need, from `least` up to `most`, and a longer
+   * name on more lines. One word too long for a line makes every box wider.
+   * Leaves each with its `lines` of name and of years and how `tall` they
+   * stand, and returns the width. */
+  function setWords(list, least, most, pad) {
+    var wide = least, room = most - 2 * pad;
+    list.forEach(function (w) {
+      w.lines = [wrapLines(w.name, room, 12, w.bold), w.years ? wrapLines(w.years, room, 10.5) : []];
+      w.tall = w.lines[0].length * ROW.name + w.lines[1].length * ROW.years;
+      w.lines[0].forEach(function (t) { wide = Math.max(wide, Math.ceil(nameWidth(t.trim(), 12, w.bold) + 2 * pad)); });
+      w.lines[1].forEach(function (t) { wide = Math.max(wide, Math.ceil(nameWidth(t.trim(), 10.5) + 2 * pad)); });
     });
-    // Boxes wide enough for the longest name whole, up to half as wide again.
-    rows.forEach(function (row) {
-      [row.key, row.beside && row.beside.key].forEach(function (key) {
-        var name = key ? nameOf(data, key, state) : '';
-        if (name.length > 28) bw = Math.min(300, Math.max(bw, Math.ceil(20 + textWidth(name, 12))));
-      });
-    });
-    var chars = 28 + Math.floor((bw - DESC.bw) / (12 * 0.56));
-    function box(key, x, y, extra, flags, note) {
-      var yrs = wordYears(yearsOf(data, key, state));
-      var tags = nodeTags(data, key, state, extra, marks, flags);
-      if (flags.again) {
-        yrs = yrs ? yrs + ' (shown above)' : 'shown above';
-        tags[0] = tags[0].replace(/ aria-label="([^"]*)"/, ' aria-label="$1, shown above"');
-      }
-      note = note || '';
-      // The name is shortened to fit, never the word for the tie.
-      boxes.push(tags[0] + '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + bh + '" rx="6"/>' +
-        '<text x="' + (x + 10) + '" y="' + (y + (yrs ? 15 : 22)) + '" font-size="12"' +
-        (/chart-root/.test(extra) ? ' font-weight="700"' : '') + '>' +
-        esc(fit(nameOf(data, key, state), chars - note.length) + note) + '</text>' +
-        (yrs ? '<text class="chart-years" x="' + (x + 10) + '" y="' + (y + 29) + '" font-size="10">' + esc(yrs) + '</text>' : '') +
-        tags[1]);
+    return wide > most ? setWords(list, least, wide, pad) : wide;
+  }
+
+  /* The words of a box `h` tall with its top at `y`, in the middle of it. */
+  function writeWords(w, x, y, h) {
+    var top = Math.round(y + (h - w.tall) / 2 + 10.5);
+    // One text in several lines, so a name reads as one.
+    function write(texts, from, step, attrs) {
+      return '<text' + attrs + ' x="' + x + '" y="' + from + '">' + (texts.length > 1 ? texts.map(function (t, i) {
+        return '<tspan x="' + x + '" y="' + (from + i * step) + '">' + esc(t) + '</tspan>';
+      }).join('') : esc(texts[0])) + '</text>';
     }
-    function wed(owner, m, x, y) {
+    return write(w.lines[0], top, ROW.name, ' font-size="12"' + (w.bold ? ' font-weight="700"' : '')) +
+      (w.lines[1].length ? write(w.lines[1], top + w.lines[0].length * ROW.name, ROW.years, ' class="chart-years" font-size="10.5"') : '');
+  }
+
+  function descendantsSvg(data, state, marks, opts) {
+    return descendantsDrawing(data, state, marks, opts).svg();
+  }
+
+  /* The chart measured and drawn once: {rows, W, H, cut(i), svg(from, to)},
+   * where svg() is the whole of it, svg(from, to) only those rows, for one
+   * printed page, and cut(i) the height a page is cut at over row i.
+   * `opts` (paper only): {ind, bw}, a narrower step and narrower boxes, when
+   * the paper has no room for the usual ones. */
+  function descendantsDrawing(data, state, marks, opts) {
+    var rows = descendantRows(data, state);
+    var slim = !opts && isSlim(state);
+    var size = slim ? SLIM : DESC, ind = (opts && opts.ind) || size.ind, mw = size.mw;
+    var least = size.bw, most = size.most;
+    // Each piece with the first and last row it touches.
+    var lines = [], boxes = [], W = 0, now = 0;
+    function line(text, a, b) { lines.push([a, b, text]); }
+    function put(text) { boxes.push([now, now, text]); }
+    function wedOf(row) { return row.kind === 'wed' ? row : row.beside; }
+    function foldWords(f) { return f.open ? '' : '+ ' + f.count + (slim ? '' : ' below'); }
+    function foldWide(f) { return f.open ? 22 : Math.ceil(slim ? nameWidth(foldWords(f), 12, true) + 16 : textWidth(foldWords(f), 12, true) + 18); }
+
+    // The marriage lines first: the boxes share what they leave.
+    var deepest = 0;
+    rows.forEach(function (row) {
+      var m = wedOf(row);
+      if (!m) return;
+      deepest = Math.max(deepest, row.depth);
+      var words = m.year ? 'm. ' + wordYears(m.year) : '';
+      m.words = slim ? wrapLines(words, size.label, 10.5).map(function (t) { return t.trim(); }) : [words];
+      m.words.forEach(function (t) { mw = Math.max(mw, Math.ceil(slim ? nameWidth(t, 10.5) + 6 : t.length * size.cw + 10)); });
+      m.sheet = row.depth === 0 && state.sheets ? state.sheets[m.key] : null;
+      if (slim && m.fold) mw = Math.max(mw, foldWide(m.fold) + 4);
+    });
+    if (slim) {
+      var beside = function (depth) { return Math.floor((state.room - 2 * size.edge - depth * ind - mw) / 2); };
+      most = Math.min(most, Math.max(beside(deepest), Math.min(size.keep, beside(0)), least));
+    }
+    if (opts && opts.bw) { least = Math.min(least, opts.bw); most = opts.bw; }
+
+    /* What a box says. */
+    function say(key, note, again, bold) {
+      var yrs = yearsOf(data, key, state);
+      return { name: nameOf(data, key, state) + note, years: again ? (yrs ? yrs + ' (shown above)' : 'shown above') : yrs, bold: bold };
+    }
+    var words = [];
+    rows.forEach(function (row) {
+      var m = wedOf(row);
+      if (row.kind === 'person') {
+        var note = row.nature && !isPrivate(data, row.key, state) ? ' (' + (row.nature === 'adoptive' ? 'adopted' : row.nature) + ')' : '';
+        words.push(row.said = say(row.key, note, row.again, row.depth === 0));
+      }
+      if (m) words.push(m.said = say(m.key, '', m.again));
+    });
+    var bw = setWords(words, least, most, size.pad);
+    // As tall as the taller of its boxes: nine units round its lines.
+    rows.forEach(function (row) {
+      row.h = Math.max(ROW.bh, Math.max(row.said.tall, row.beside ? row.beside.said.tall : 0) + 9);
+    });
+    var y = slim ? 8 : size.edge;
+    rows.forEach(function (row, i) {
+      row.x = size.edge + row.depth * ind;
+      // Words of two lines over a marriage line can need more than the gap.
+      var m = wedOf(row), over = m && slim ? Math.ceil((m.fold || m.sheet ? 17 : 11) + 11 * (m.words.length - 1) - row.h / 2) : 0;
+      y = i ? y + Math.max(0, over) : Math.max(y, over + 9);
+      row.y = y;
+      y += row.h + ROW.gap;
+    });
+    // The marriage lines' columns: where a husband's or wife's box starts.
+    function wedX(x) { return x + bw + mw; }
+
+    /* The mark that folds a family, right of the couple (or of a person
+     * whose children have no other parent here): a minus in a ring while it
+     * is open, "+ 14 below" while it is folded. On a phone a couple fills
+     * the screen's width, so it sits on their marriage line. */
+    function fold(f, row, right, who) {
+      if (!f || (opts && f.open)) return;    // nothing to press on paper
+      if (slim && !f.open) marks.more = marks.more || f.count;
+      var words = foldWords(f), w = foldWide(f), cy = row.y + row.h / 2;
+      var left = slim ? row.x + bw + mw / 2 - w / 2 : right + 10;
+      var label = f.open ? 'Fold away the family of ' + who :
+        'Show the family of ' + who + ', ' + (f.count === 1 ? '1 person' : f.count + ' people') + ' below';
+      put('<g class="chart-fold' + (f.open ? ' chart-fold-open' : '') + '" data-fold="' + esc(f.id) +
+        (opts ? '">' : '" tabindex="0" role="button" aria-expanded="' + f.open + '" aria-label="' + esc(label) + '">') +
+        '<rect class="chart-fold-hit" x="' + (left - 4) + '" y="' + (cy - 18) + '" width="' + (w + 8) + '" height="36"/>' +
+        '<rect class="chart-fold-mark" x="' + left + '" y="' + (cy - 11) + '" width="' + w + '" height="22" rx="11"/>' +
+        (f.open ? '<path d="M' + (left + 7) + ' ' + cy + 'h8"/>' :
+          '<text x="' + (left + w / 2) + '" y="' + (cy + 4.2) + '" text-anchor="middle" font-size="12" font-weight="700">' + words + '</text>') +
+        '</g>');
+      W = Math.max(W, left + w + size.edge);
+    }
+    function couple(a, b) {
+      return [a, b].map(function (k) { return isPrivate(data, k, state) ? 'a living relative' : nameOf(data, k, state); }).join(' and ');
+    }
+    function box(key, x, row, said, extra, flags) {
+      var tags = nodeTags(data, key, state, extra, marks, flags);
+      if (flags.again) tags[0] = tags[0].replace(/ aria-label="([^"]*)"/, ' aria-label="$1, shown above"');
+      put(tags[0] + '<rect x="' + x + '" y="' + row.y + '" width="' + bw + '" height="' + row.h + '" rx="6"/>' +
+        writeWords(said, x + size.pad, row.y, row.h) + tags[1]);
+      W = Math.max(W, x + bw + size.edge);
+    }
+    function wed(owner, m, row) {
       // The double line from the person's box edge to the husband's or
       // wife's box, "m. 1898" over it. The children of the couple hang from
       // its knot: the middle of the line, below it, along the gap under the
       // row and over to the line down the left of the children.
-      var mark = marriageMark(x + bw, x + bw + mw, y + bh / 2, words(m),
-        { weak: m.tie === 'w', guess: m.tie === 'h', sheet: owner === state.root && state.sheets ? state.sheets[m.key] : null });
-      lines.push(mark.svg);
+      var x = row.x;
+      var mark = marriageMark(x + bw, wedX(x), row.y + row.h / 2, m.words.filter(Boolean),
+        { weak: m.tie === 'w', guess: m.tie === 'h', sheet: m.sheet, raise: slim && !!m.fold });
+      line(mark.svg, now, now);
       if (m.hang) {
-        lines.push('<path class="chart-line" d="M' + (x + bw + mw / 2) + ' ' + mark.below +
-          'V' + (y + bh + (rh - bh) / 2) + 'H' + (x + DESC.trunk) + '"/>');
+        line('<path class="chart-line" d="M' + (x + bw + mw / 2) + ' ' + mark.below +
+          'V' + (row.y + row.h + ROW.gap / 2) + 'H' + (x + size.trunk) + '"/>', now, now);
       }
-      box(m.key, x + bw + mw, y, 'chart-spouse', { weak: m.tie === 'w', guess: m.tie === 'h', again: m.again });
-      if (mark.sheet) boxes.push(mark.sheet);
-      W = Math.max(W, x + 2 * bw + mw + 10);
+      box(m.key, wedX(x), row, m.said, 'chart-spouse', { weak: m.tie === 'w', guess: m.tie === 'h', again: m.again });
+      if (mark.sheet) put(mark.sheet);
+      fold(m.fold, row, wedX(x) + bw, couple(owner, m.key));
     }
     // A later husband or wife has a row of her own, joined to the person by
     // the marriage line alone: two lines drop from the left of his box, clear
@@ -819,40 +1112,116 @@
     var later = {};
     rows.forEach(function (row, i) { if (row.kind === 'wed') (later[row.from] = later[row.from] || []).push(i); });
     Object.keys(later).forEach(function (from) {
-      var p = rows[from], r = p.x + DESC.rail, xe = p.x + bw, inner = p.y + bh, outer = p.y + bh, last = later[from].length - 1;
+      var p = rows[from], r = p.x + size.rail, xe = p.x + bw, inner = p.y + p.h, outer = p.y + p.h, last = later[from].length - 1;
       // One path for each wife, drawn as her marriage is (a weak proof is
       // dashed, a guess dotted), so a long line to a guessed wife never
       // reads as a recorded one.
       later[from].forEach(function (j, n) {
-        var w = rows[j], y = w.y + bh / 2;
+        var w = rows[j], y = w.y + w.h / 2;
         var d = 'M' + (r + 1.5) + ' ' + inner + 'V' + (y - 1.5) + 'H' + xe;
         d += 'M' + (r - 1.5) + ' ' + outer + 'V' + (y + 1.5);
         d += n < last ? 'M' + (r + 1.5) + ' ' + (y + 1.5) + 'H' + xe : 'H' + xe;
-        lines.push('<path class="chart-marriage chart-marriage-rail' + (w.tie === 'w' ? ' chart-line-weak' : '') +
-          (w.tie === 'h' ? ' chart-line-guess' : '') + '" d="' + d + '"/>');
+        line('<path class="chart-marriage chart-marriage-rail' + (w.tie === 'w' ? ' chart-line-weak' : '') +
+          (w.tie === 'h' ? ' chart-line-guess' : '') + '" d="' + d + '"/>', n ? later[from][n - 1] : +from, j);
         inner = outer = y + 1.5;
       });
     });
     rows.forEach(function (row, i) {
-      var x = row.x, y = row.y;
-      if (row.kind === 'wed') { wed(row.owner, row, x, y); return; }
+      now = i;
+      if (row.kind === 'wed') { wed(row.owner, row, row); return; }
       if (row.from >= 0) {
         // A child's line runs down the left of the person it hangs from to
         // the child's box. It starts at the knot between the child's parents
         // when both are on the chart (`wed` draws that far), else at the
         // box of the one parent the chart has.
-        var p = rows[row.from], start = row.knot >= 0 ? rows[row.knot].y + bh + (rh - bh) / 2 : p.y + bh;
-        lines.push('<path class="chart-line' + (row.mark === 'w' ? ' chart-line-weak' : '') + (row.mark === 'h' ? ' chart-line-guess' : '') +
-          '" d="M' + (p.x + DESC.trunk) + ' ' + start + 'V' + (y + bh / 2) + 'H' + x + '"/>');
+        var p = rows[row.from], knot = rows[row.knot], start = knot ? knot.y + knot.h + ROW.gap / 2 : p.y + p.h;
+        line('<path class="chart-line' + (row.mark === 'w' ? ' chart-line-weak' : '') + (row.mark === 'h' ? ' chart-line-guess' : '') +
+          '" d="M' + (p.x + size.trunk) + ' ' + start + 'V' + (row.y + row.h / 2) + 'H' + row.x + '"/>',
+          row.knot >= 0 ? row.knot : row.from, i);
       }
-      var note = row.nature && !isPrivate(data, row.key, state) ? ' (' + (row.nature === 'adoptive' ? 'adopted' : row.nature) + ')' : '';
-      box(row.key, x, y, row.depth === 0 ? 'chart-root' : '', { weak: row.mark === 'w', guess: row.mark === 'h', again: row.again }, note);
-      W = Math.max(W, x + bw + 10);
-      if (row.beside) wed(row.key, row.beside, x, y);
+      box(row.key, row.x, row, row.said, row.depth === 0 ? 'chart-root' : '', { weak: row.mark === 'w', guess: row.mark === 'h', again: row.again });
+      fold(row.fold, row, row.x + bw, nameOf(data, row.key, state));
+      if (row.beside) wed(row.key, row.beside, row);
     });
-    var H = 20 + rows.length * rh;
-    return '<svg class="family-chart chart-descendants' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 0 ' + Math.ceil(W) + ' ' + H +
-      '" role="' + svgRole(state) + '" aria-label="Descendants of ' + esc(nameOf(data, state.root, state)) + '">' + lines.join('') + boxes.join('') + '</svg>';
+    var end = rows[rows.length - 1], H = end.y + end.h + ROW.gap + 10;
+    W = Math.ceil(W);
+    // Where a page is cut: over row i's box, under the line that leaves the
+    // knot of the row above it.
+    function cut(i) { return i <= 0 ? 0 : i >= rows.length ? H : rows[i].y - 3; }
+    return { rows: rows, W: W, H: H, cut: cut, svg: function (from, to) {
+      if (from == null) { from = 0; to = rows.length; }
+      function part(list) {
+        return list.filter(function (p) { return p[0] < to && p[1] >= from; }).map(function (p) { return p[2]; }).join('');
+      }
+      return '<svg class="family-chart chart-descendants' + (state.sexes ? ' chart-sexes' : '') + '" viewBox="0 ' + cut(from) + ' ' + W + ' ' +
+        (cut(to) - cut(from)) + '" role="group" aria-label="Descendants of ' + esc(nameOf(data, state.root, state)) + '">' +
+        part(lines) + part(boxes) + '</svg>';
+    } };
+  }
+
+  /* How Descendants goes to paper: {orient, scale, marks, pages: [{svg,
+   * share, title, note}]}. On one sheet when its names hold 8 points
+   * there; else on as many as it needs, cut between two rows, each under
+   * the start person's name and a line that says whose children or
+   * marriages the page goes on with. The reader's orientation stands; when
+   * they chose none (`state.turned` is false) one sheet is turned the way
+   * the chart prints larger, and several are upright, or on their side when
+   * the chart is too wide to stand. `share` is the drawing's width as a
+   * part of the paper's. */
+  var PAGE_WORDS = 150;    // the room for the title and the key, in pixels
+
+  function descendantsPages(data, state) {
+    var marks = newMarks(), own = shaded(state), floor = PRINT_NAME_PT * 4 / 3 / 12, years = PRINT_YEARS_PT * 4 / 3 / 10.5;
+    own.plain = true;
+    floor = Math.max(floor, years);
+    function sheet(orient) {
+      // A sheet stands as high as it is wide when turned.
+      return [paperRoom(state.paper, orient)[0], paperRoom(state.paper, orient === 'portrait' ? 'landscape' : 'portrait')[0] - PAGE_WORDS];
+    }
+    var ways = state.turned ? [state.orient] : ['landscape', 'portrait'];
+    var usual = descendantsDrawing(data, own, marks, {}), best = null;
+    ways.forEach(function (o) {
+      var s = sheet(o), scale = Math.min(s[0] / usual.W, s[1] / usual.H, 1.4);
+      if (scale >= floor && (!best || scale > best.scale)) best = { orient: o, scale: scale, drawn: usual, tall: Infinity };
+    });
+    if (!best) {
+      // Narrower steps, then narrower boxes, before the type gets too small.
+      var tries = [{}, { ind: 30 }], tight = [{ ind: 22 }, { ind: 14 }, { ind: 14, bw: 200 }, { ind: 12, bw: 150 }];
+      if (!state.turned) ways = ['portrait', 'landscape'];
+      ways.forEach(function (o, n) {
+        var s = sheet(o);
+        tries.concat(n === ways.length - 1 ? tight : []).forEach(function (t, k, all) {
+          if (best) return;
+          var d = k ? descendantsDrawing(data, own, newMarks(), t) : usual;
+          var scale = Math.min(1, s[0] / d.W);
+          if (scale < floor && !(n === ways.length - 1 && k === all.length - 1)) return;
+          best = { orient: o, scale: scale, drawn: d, tall: s[1] / scale };
+        });
+      });
+    }
+    var rows = best.drawn.rows, pages = [], wide = sheet(best.orient)[0];
+    function who(key) { return isPrivate(data, key, state) ? 'a living relative' : nameOf(data, key, state); }
+    /* Whose family a page goes on with, from its first row. */
+    function goesOn(i) {
+      var row = rows[i];
+      if (row.kind === 'wed') {
+        var p = data.people[row.owner], yrs = wordYears(yearsOf(data, row.owner, state));
+        return who(row.owner) + (yrs ? ', ' + yrs : '') + ', ' + (p.s === 'm' ? 'his' : p.s === 'f' ? 'her' : 'their') + ' marriages continued';
+      }
+      var union = row.knot >= 0 ? rows[row.knot] : null;
+      var parents = !union ? who(rows[row.from].key) :
+        union.kind === 'wed' ? who(union.owner) + ' and ' + who(union.key) : who(union.key) + ' and ' + who(union.beside.key);
+      var earlier = rows.slice(0, i).some(function (r) { return r.kind === 'person' && r.from === row.from && r.knot === row.knot; });
+      return 'Children of ' + parents + (earlier ? ', continued' : '');
+    }
+    for (var i = 0, next; i < rows.length; i = next) {
+      // As many whole rows as the sheet is tall.
+      for (next = i + 1; next < rows.length && rows[next].y + rows[next].h + 3 - best.drawn.cut(i) <= best.tall;) next++;
+      pages.push({ svg: best.drawn.svg(i, next), share: best.scale * best.drawn.W / wide,
+                   title: i ? TITLES.descendants + ' ' + nameOf(data, state.root, state) + ', continued' : chartTitle(data, state),
+                   note: i ? goesOn(i) : '' });
+    }
+    return { orient: best.orient, scale: best.scale, marks: marks, pages: pages };
   }
 
   /* The hourglass of a person page: the parents above the person, joined
@@ -1381,19 +1750,16 @@
       out.items.map(function (it) { return it.svg; }).join('') + '</g></svg>';
   }
 
-  /* The scale a chart is drawn at on the screen (TOOLING 12, "Charts
-   * page"): `width` the drawing's own width, `room` the column's, `name`
-   * the size its smallest names are drawn at, `zoom` the reader's choice (a
-   * number, 'fit', or 0 for none). With no choice the chart fills the
-   * column (never more than 1.4 times its size), but never so small that a
-   * name is under MIN_NAME_PX: past that it opens at that size and the
-   * reader pans. 'fit' shows the whole chart in the column, however small. */
-  var MIN_NAME_PX = 12;
-  function zoomScale(width, room, name, zoom) {
-    var fitScale = room && width ? room / width : 1;
-    if (zoom === 'fit') return Math.min(fitScale, 1.4);
-    if (typeof zoom === 'number' && zoom > 0) return zoom;
-    return Math.max(MIN_NAME_PX / (name || 12), Math.min(fitScale, 1.4));
+  /* The scale a chart opens at (TOOLING 12, "Charts page"): `width` the
+   * drawing's own width, `room` the frame's less its buttons, `name` the
+   * size its smallest names are drawn at. It fills the room (never more
+   * than 1.4 times its size), but never so small that a name is under
+   * MIN_NAME_PX: past that it opens at that size and the reader drags it. */
+  var MIN_NAME_PX = 14;
+  // A box chart's names are 12 in the drawing's own units.
+  var BOX_SCALE = MIN_NAME_PX / 12;
+  function openScale(width, room, name) {
+    return Math.max(MIN_NAME_PX / (name || 12), Math.min(room && width ? room / width : 1, 1.4));
   }
 
   /* The state a chart is drawn in, on the screen and on paper. */
@@ -1408,11 +1774,13 @@
     return own;
   }
 
-  /* The chart for the state, and what it drew (for the legend). */
-  function draw(data, state) {
+  /* The chart for the state, and what it drew (for the legend). `wide`: as
+   * a wide screen has it, whatever the frame, for paper. */
+  function draw(data, state, wide) {
     var marks = newMarks();
     var fn = state.type === 'pedigree' ? pedigreeSvg : state.type === 'descendants' ? descendantsSvg : fanSvg;
     state = shaded(state);
+    if (wide) state.room = 0;
     return { svg: fn(data, state, marks), marks: marks };
   }
 
@@ -1441,52 +1809,115 @@
     return Math.max(PRINT_NAME_PT * 4 / 3 / 12, PRINT_YEARS_PT * 4 / 3 / PED_PAPER.years);
   }
 
-  /* What a drawing shrinks to on a sheet of this paper. */
-  function paperScale(svg, paper, orient) {
+  /* What a drawing shrinks to on a sheet of this paper, or on `n` sheets
+   * put together (`tiles`). */
+  function paperScale(svg, paper, orient, n) {
     var m = /viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"/.exec(svg || '');
     if (!m) return 1;
-    var room = paperRoom(paper, orient);
-    return Math.min(room[0] / parseFloat(m[3]), room[1] / parseFloat(m[4]));
+    var room = paperRoom(paper, orient), part = tiles([0, 0, parseFloat(m[3]), parseFloat(m[4])], n || 1)[0];
+    return Math.min(room[0] / part[2], room[1] / part[3]);
   }
+
+  /* The two ways a sheet can lie, the reader's first. */
+  function bothWays(state) { return state.orient === 'portrait' ? ['portrait', 'landscape'] : ['landscape', 'portrait']; }
 
   /* How a pedigree goes to paper: on one sheet in the reader's orientation
    * when its names keep to the floor there, else turned the other way,
    * else the father's side and the mother's side on a sheet each (the
    * start person on both), rather than shrink the type below the floor.
    * {orient, halves, bw}; when nothing holds the floor, one sheet in the
-   * orientation that shrinks it least. `bw` is the box width that holds
-   * the longest name whole, or the widest the floor allows on that sheet:
-   * a name is cut only when its box truly cannot hold it. */
+   * orientation that shrinks it least. */
   function pedigreePrintPlan(data, state) {
     var plan = pedigreeSheets(data, state);
-    var s = slots(data, state.root, state.gen), longest = 0;
-    for (var n = 1; n < s.ids.length; n++) {
-      if (s.ids[n]) longest = Math.max(longest, textWidth(nameOf(data, s.ids[n], state), 12, n === 1));
-    }
-    var floor = pedigreeFloor() - 1e-6;
-    function drawn(bw) {
-      return plan.halves ? [1, 2].map(function (h) { return pedigreeSvg(data, state, newMarks(), { paper: true, half: h, bw: bw }); })
-                         : [pedigreeSvg(data, state, newMarks(), { paper: true, bw: bw })];
-    }
-    function holds(svgs) {
-      return svgs.every(function (v) { return paperScale(v, state.paper, plan.orient) >= floor; });
-    }
-    // The narrowest box that prints every name whole (the type stays as
-    // large as it can); failing that, the widest the floor allows.
-    plan.bw = PED_PAPER.bw;
-    for (var bw = PED_PAPER.bw; bw <= Math.max(PED_PAPER.bw, Math.ceil(longest + 22)); bw += 4) {
-      var svgs = drawn(bw);
-      if (!holds(svgs)) break;
-      plan.bw = bw;
-      if (!svgs.some(function (v) { return v.indexOf('…') >= 0; })) break;
-    }
+    plan.bw = printedBox(data, state, plan.orient, 1, plan.halves ? [1, 2] : [0]);
     return plan;
   }
 
+  /* The width of a printed pedigree's boxes: the narrowest that prints
+   * every name whole (the type stays as large as it can); failing that, the
+   * widest the floor allows, for a name is cut only when its box truly
+   * cannot hold it. `halves` are the sides of the family drawn (0: both),
+   * each over `n` sheets. */
+  function printedBox(data, state, orient, n, halves) {
+    var s = slots(data, state.root, state.gen), longest = 0, best = PED_PAPER.bw, floor = pedigreeFloor() - 1e-6;
+    for (var i = 1; i < s.ids.length; i++) {
+      if (s.ids[i]) longest = Math.max(longest, textWidth(nameOf(data, s.ids[i], state), 12, i === 1));
+    }
+    for (var bw = PED_PAPER.bw; bw <= Math.max(PED_PAPER.bw, Math.ceil(longest + 22)); bw += 4) {
+      var svgs = halves.map(function (h) { return pedigreeSvg(data, state, newMarks(), { paper: true, half: h, bw: bw }); });
+      if (!svgs.every(function (v) { return paperScale(v, state.paper, orient, n) >= floor; })) break;
+      best = bw;
+      if (!svgs.some(function (v) { return v.indexOf('…') >= 0; })) break;
+    }
+    return best;
+  }
+
+  /* A chart the reader spreads over two or four sheets (`state.tiles`):
+   * {orient, svg}, the whole drawing, for `tiles` to cut. A fan is as a wide
+   * screen has it, the way the reader chose. So is a pedigree whose names
+   * keep to the floor there; else it takes the paper's tighter boxes, or is
+   * turned. null when none of that is enough (six full generations on two
+   * sheets side by side). */
+  function spread(data, state) {
+    var wide = draw(data, state, true).svg, found = null;
+    if (state.type === 'fan') return { orient: state.orient, svg: wide };
+    bothWays(state).forEach(function (o) {
+      var bw = printedBox(data, state, o, state.tiles, [0]);
+      [wide, pedigreeSvg(data, shaded(state), newMarks(), { paper: true, bw: bw })].forEach(function (svg) {
+        if (!found && paperScale(svg, state.paper, o, state.tiles) >= pedigreeFloor() - 1e-6) found = { orient: o, svg: svg };
+      });
+    });
+    return found;
+  }
+
+  /* How the chart goes to paper: {orient, pages, marks}, a {svg, title} for
+   * each sheet in order, and what they drew, for the key. Descendants has
+   * pages of its own (descendantsPages). A fan or a pedigree takes one
+   * sheet; or it is `tiled` over the two or four the reader chose (spread);
+   * or a pedigree whose names need more room, side by side too, is in
+   * `halves`, a side of the family on each of two (pedigreePrintPlan). */
+  function paperPlan(data, state) {
+    if (state.type === 'descendants') return descendantsPages(data, state);
+    state = shaded(state);
+    state.plain = true;
+    var wide = draw(data, state, true), title = chartTitle(data, state);
+    var plan = state.tiles > 1 && spread(data, state);
+    if (plan) {
+      plan.tiled = true;
+      plan.pages = tiles(/viewBox="([^"]+)"/.exec(plan.svg)[1].split(' ').map(Number), state.tiles).map(function (t, i) {
+        // Each part lies against the edges it was cut at, so no sheet has a
+        // piece of its neighbour's on it.
+        var against = 'x' + (i % 2 ? 'Min' : 'Max') + 'Y' + (state.tiles < 4 ? 'Mid' : i < 2 ? 'Max' : 'Min');
+        return { title: title, svg: plan.svg.replace(/viewBox="[^"]+"/, 'viewBox="' + t.map(function (v) { return v.toFixed(1); }).join(' ') +
+          '" preserveAspectRatio="' + against + '"') };
+      });
+    } else if (state.type === 'fan') {
+      plan = { orient: state.orient, pages: [{ title: title, svg: wide.svg }] };
+    } else {
+      plan = pedigreePrintPlan(data, state);
+      plan.pages = (plan.halves ? [1, 2] : [0]).map(function (h) {
+        return { title: title + ['', '. The father’s side; the mother’s side is on the next sheet.', ', continued: the mother’s side'][h],
+                 svg: pedigreeSvg(data, state, newMarks(), { paper: true, half: h, bw: plan.bw }) };
+      });
+    }
+    plan.marks = wide.marks;
+    return plan;
+  }
+
+  /* Why the paper is not as the reader asked, or ''. */
+  function whyNot(plan, state) {
+    var out = [];
+    if (state.turned && plan.orient !== state.orient) {
+      out.push('In ' + state.orient + ' the names would print too small to read, so the chart prints in ' + plan.orient + '.');
+    }
+    if (state.tiles > 1 && plan.halves) {
+      out.push('Side by side the names would print too small to read, so each side of the family has a page of its own.');
+    }
+    return out.join(' ');
+  }
+
   function pedigreeSheets(data, state) {
-    var floor = pedigreeFloor() - 1e-6;
-    var orients = [state.orient === 'portrait' ? 'portrait' : 'landscape'];
-    orients.push(orients[0] === 'landscape' ? 'portrait' : 'landscape');
+    var floor = pedigreeFloor() - 1e-6, orients = bothWays(state);
     var whole = pedigreeSvg(data, state, newMarks(), { paper: true });
     var i;
     for (i = 0; i < 2; i++) {
@@ -1503,9 +1934,14 @@
     return { orient: best, halves: false };
   }
 
-  /* "Ancestors of Warren Hartley, 4 generations". */
+  /* "Ancestors of Warren Hartley, 4 generations". A Descendants chart with
+   * families folded or opened by hand counts the generations it draws. */
   function chartTitle(data, state) {
-    return TITLES[state.type] + ' ' + nameOf(data, state.root, state) + ', ' + state.gen + ' generations';
+    var gen = state.gen, folded = state.folds && Object.keys(state.folds).length;
+    if (state.type === 'descendants' && folded) {
+      gen = 1 + Math.max.apply(null, descendantRows(data, state).map(function (r) { return r.depth; }));
+    }
+    return TITLES[state.type] + ' ' + nameOf(data, state.root, state) + ', ' + gen + (gen === 1 ? ' generation' : ' generations');
   }
 
   /* The words beside the Shade box: every chart is shaded by man and
@@ -1524,38 +1960,76 @@
     if (marks.weak) out.push('Faded: a tie that rests on weak proof, such as a family story.');
     if (marks.guess) out.push('Dotted: an unsourced guess, not yet backed by a record.');
     if (marks.short) out.push('In the narrow cells: b. = born, d. = died, abt. = about, bef. = before, aft. = after.');
+    // A phone's mark on a marriage line has room for the number alone.
+    if (marks.more) out.push('+ ' + marks.more + ': ' + marks.more + ' more ' + (marks.more === 1 ? 'person' : 'people') + ' below. Press it to see them.');
     return out.join(' ');
   }
 
-  /* The lines printed under the chart: its title, its key, and where and
-   * when it was printed. */
-  function printLines(data, state, marks, archive, when) {
-    return [chartTitle(data, state), legend(marks, state),
-      (archive ? archive + '. ' : '') + 'Printed ' + dateWords(when) + '.'];
+  /* The lines at the foot of printed page i (from 0) of n: the key, and
+   * where and when it was printed. */
+  function footLines(state, marks, archive, when, i, n) {
+    return [legend(marks, state), (archive ? archive + '. ' : '') + 'Printed ' + dateWords(when) + '.' +
+      (n > 1 ? ' Page ' + (i + 1) + ' of ' + n + '.' : '')];
   }
 
-  /* The same lines under page i (from 0) of n print tiles, with the page. */
-  function tileLines(data, state, marks, archive, when, i, n) {
-    var lines = printLines(data, state, marks, archive, when);
-    lines[2] += ' Page ' + (i + 1) + ' of ' + n + '.';
-    return lines;
+  /* "grandmother", "great-grandson", "3rd great-grandfather": the word for
+   * somebody `up` generations above (or, below 0, under) a person. */
+  function lineWord(up, sex) {
+    var n = Math.abs(up), at = sex === 'm' ? 0 : sex === 'f' ? 1 : 2;
+    var word = (up > 0 ? ['father', 'mother', 'parent'] : ['son', 'daughter', 'child'])[at];
+    if (n === 1) return word;
+    var greats = n - 2;
+    var lead = greats > 2 ? greats + (greats === 3 ? 'rd' : 'th') + ' great-' : ['', 'great-', 'great-great-'][greats];
+    return lead + 'grand' + word;
   }
 
-  /* The line above the chart for the selected person. */
-  function selectionHtml(data, key, state) {
+  /* Who a person on the chart is to the one it starts from ("Ira Hartley's
+   * grandmother"), or who they married; '' for the start person, and
+   * wherever the line between them is not all birth ties on good proof: the
+   * card says nothing the chart itself hedges. */
+  function relationWords(data, state, key) {
+    var root = state.root;
+    if (key === root || isPrivate(data, key, state) || isPrivate(data, root, state)) return '';
+    var sex = data.people[key].s;
+    function of(who, word) { return nameOf(data, who, state) + '’s ' + word; }
+    if (state.type !== 'descendants') {
+      var s = slots(data, root, state.gen);
+      for (var n = 2; n < s.ids.length; n++) {
+        if (s.ids[n] === key && !s.weak[n] && !s.guess[n]) return of(root, lineWord(Math.floor(Math.log(n) / Math.LN2 + 1e-9), sex));
+      }
+      return '';
+    }
+    var rows = descendantRows(data, state), i;
+    function sure(row) { return !row.nature && !row.mark && (row.from < 0 || sure(rows[row.from])); }
+    for (i = 0; i < rows.length; i++) {
+      if (rows[i].kind === 'person' && rows[i].key === key && sure(rows[i])) return of(root, lineWord(-rows[i].depth, sex));
+    }
+    for (i = 0; i < rows.length; i++) {
+      var m = rows[i].kind === 'wed' ? rows[i] : rows[i].beside, owner = rows[i].kind === 'wed' ? rows[i].owner : rows[i].key;
+      if (m && m.key === key && !m.unwed && !m.tie && !isPrivate(data, owner, state)) {
+        return of(owner, sex === 'm' ? 'husband' : sex === 'f' ? 'wife' : 'husband or wife');
+      }
+    }
+    return '';
+  }
+
+  /* The card beside a box: who it is, and the two things to do next. */
+  function cardHtml(data, key, state) {
+    var shut = '<button type="button" class="chart-card-close" data-chart-card-close aria-label="Close">×</button>';
     if (isPrivate(data, key, state)) {
-      return '<b>Private</b> <span class="note">A living relative. Nothing more is shown.</span>';
+      return shut + '<p class="chart-card-name">Private</p><p class="chart-card-line">A living relative. Nothing more is shown.</p>';
     }
-    var p = data.people[key];
-    var pron = p.s === 'm' ? 'his' : p.s === 'f' ? 'her' : 'their';
-    var out = '<b>' + esc(p.n) + '</b>' + (p.y ? ' <span class="note">' + esc(wordYears(p.y)) + '</span>' : '');
-    if (key === state.root) out += ' <span class="note">(the chart starts here)</span>';
-    out += p.u ? ' <a href="' + esc(p.u) + '">Open ' + pron + ' page</a>' :
-      ' <span class="note">No page of ' + pron + ' own yet.</span>';
-    if (key !== state.root) {
-      out += ' <button type="button" class="chart-link" data-chart-reroot="' + esc(key) + '">Start the chart from here</button>';
-    }
-    return out;
+    var p = data.people[key], words = relationWords(data, state, key);
+    var about = [p.y ? wordYears(p.y) : '', words].filter(Boolean).map(function (t) {
+      return esc(t.charAt(0).toUpperCase() + t.slice(1)) + '.';
+    }).join(' ');
+    var page = p.s === 'm' ? 'His page' : p.s === 'f' ? 'Her page' : 'Their page';
+    return shut + '<p class="chart-card-name">' + esc(p.n) + '</p>' +
+      (about ? '<p class="chart-card-line">' + about + '</p>' : '') +
+      '<p class="chart-card-do">' +
+      (p.u ? '<a class="ctl" href="' + esc(p.u) + '">' + page + '</a>' : '<span class="note">No page yet.</span>') +
+      (key === state.root ? '<span class="note">The chart starts here.</span>' :
+        '<button type="button" class="ctl" data-chart-reroot="' + esc(key) + '">Start here</button>') + '</p>';
   }
 
   /* Print tiles: the chart's drawing split into `n` pages (2 side by side,
@@ -1575,10 +2049,13 @@
     return slug(chartTitle(data, state) + (state.type === 'fan' ? ' fan' : ''));
   }
 
-  /* A file name from the chart's title, never an id. */
+  /* A file name from the chart's title, never an id. Its Latin letters and
+   * marks are read as every box on the site reads them (vendor/fha-fold.js);
+   * the letters of any other script stay as they are written. */
   function slug(text) {
-    return String(text).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'family-chart';
+    var folding = global.FhaFold || require('./fha-fold.js');
+    return text.replace(/[\p{Script=Latin}\p{Script=Common}]\p{M}*/gu, function (c) { return folding.fold(c); })
+      .toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'family-chart';
   }
 
   function dateWords(d) {
@@ -1606,24 +2083,28 @@
              sexes: true, links: cfg.prefix || '', sheets: cfg.sheets || null };
   }
 
-  /* One view of a person page's family tree, and what it drew. */
-  function personView(cfg, view, width, step, stack, main) {
+  /* One view of a person page's family tree, and what it drew. `width` is
+   * the room the hourglass sets its children across, and `room` the frame's
+   * (none on paper), which tells Descendants how wide its boxes may be. */
+  function personView(cfg, view, width, step, stack, main, room) {
     var marks = newMarks();
     var data = { start: cfg.start, people: cfg.people || {} };
+    var state = personState(cfg);
+    state.room = room;
     var svg = view === 'hourglass' ? hourglassSvg(cfg.hourglass || {}, { width: width, step: step, stack: stack, main: main }, marks)
-      : view === 'ancestors' ? pedigreeSvg(data, personState(cfg), marks, { words: true })
-      : descendantsSvg(data, personState(cfg), marks);
+      : view === 'ancestors' ? pedigreeSvg(data, state, marks, { words: true })
+      : descendantsSvg(data, state, marks);
     return { svg: svg, marks: marks, key: personKey(marks) };
   }
 
   var api = { parseHash: parseHash, initialState: initialState, fanGen: fanGen, hashFor: hashFor, slots: slots,
     birthParents: birthParents, childrenIndex: childrenIndex, sideOf: sideOf, fanSvg: fanSvg,
-    pedigreeSvg: pedigreeSvg, pedigreePrintPlan: pedigreePrintPlan, paperScale: paperScale, pedigreeFloor: pedigreeFloor,
-    descendantRows: descendantRows, descendantsSvg: descendantsSvg,
+    pedigreeSvg: pedigreeSvg, pedigreePrintPlan: pedigreePrintPlan, paperPlan: paperPlan, paperScale: paperScale, pedigreeFloor: pedigreeFloor,
+    descendantRows: descendantRows, countBelow: countBelow, descendantsPages: descendantsPages, descendantsSvg: descendantsSvg,
     hourglassSvg: hourglassSvg, personView: personView, personKey: personKey,
-    printScale: printScale, paperView: paperView, zoomScale: zoomScale, MIN_NAME_PX: MIN_NAME_PX, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE, PRINT_HEIGHT: PRINT_HEIGHT,
-    draw: draw, chartTitle: chartTitle, legend: legend, selectionHtml: selectionHtml, tiles: tiles,
-    printLines: printLines, tileLines: tileLines,
+    printScale: printScale, paperView: paperView, openScale: openScale, MIN_NAME_PX: MIN_NAME_PX, BOX_SCALE: BOX_SCALE, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE, PRINT_HEIGHT: PRINT_HEIGHT,
+    draw: draw, chartTitle: chartTitle, legend: legend, cardHtml: cardHtml, relationWords: relationWords, lineWord: lineWord, tiles: tiles,
+    footLines: footLines,
     slug: slug, chartFileName: chartFileName, isPrivate: isPrivate, dateWords: dateWords,
     // The box parts the relationship page (fha-relate.js) draws with.
     esc: esc, fit: fit, nameOf: nameOf, yearsOf: yearsOf, nameLines: nameLines };
@@ -1639,152 +2120,212 @@
     var body = doc.body;
     var narrow = !!(global.matchMedia && global.matchMedia('(max-width: 40rem)').matches);
     var state = initialState(data, global.location.hash, narrow);
-    var genChosen = /(^|[#&])gen=/.test(global.location.hash || '');
     var q = function (sel) { return root.querySelector(sel); };
     var holder = q('[data-chart-body]'), sheet = q('[data-chart-sheet]');
-    var bar = q('[data-chart-selection]'), msg = q('[data-chart-msg]');
+    var msg = q('[data-chart-msg]');
     var archive = root.getAttribute('data-archive') || '';
+    var frame = global.FhaFrame.make(holder, {
+      open: function (width, room) {
+        // A list of families reads down the page, so it is never blown up
+        // to fill the width; a pedigree or a fan is.
+        if (state.type === 'descendants') return BOX_SCALE;
+        return openScale(width, room, parseFloat(holder.querySelector('svg').getAttribute('data-name-size')) || 12);
+      },
+      onchange: function () { placeCard(); }
+    });
 
-    function render() {
-      var drawn = draw(data, state);
-      holder.innerHTML = drawn.svg;
-      var svg = holder.querySelector('svg');
-      var title = chartTitle(data, state);
-      if (svg) {
-        svg.setAttribute('data-fha-chart', chartFileName(data, state));
-        // The chart's own size on screen (it scrolls on a phone).
-        var vb = (svg.getAttribute('viewBox') || '').split(/\s+/);
-        if (vb.length === 4) { svg.setAttribute('width', vb[2]); svg.setAttribute('height', vb[3]); }
-      }
-      var lines = printLines(data, state, drawn.marks, archive, new Date());
-      q('[data-chart-title]').textContent = lines[0];
-      q('[data-chart-legend]').textContent = lines[1];
-      q('[data-chart-from]').textContent = lines[2];
-      // The same key on screen, under the chart; the preview shows it on
-      // the sheet instead.
+    /* Draw the chart: a new one opens at its opening size on the start
+     * person; with `hold` (a selector) it is the same chart with an option
+     * changed, and the reader keeps their place and zoom. The print preview
+     * puts their drawing aside until it goes. */
+    var fresh = false;    // a new chart chosen while the preview is up
+    function render(hold) {
+      closeCard();
+      if (state.preview) { frame.putAside(); fresh = fresh || !hold; }
+      else if (fresh) { hold = null; fresh = false; }
+      // How it will print is worked out only while something needs it.
+      var paged = state.type === 'descendants';
+      var plan = state.preview || printMenu.open ? paperPlan(data, state) : null;
+      // The preview's sheets take the frame's place, which keeps the drawing
+      // a saved picture is made from. Back again before its width is read.
+      sheet.hidden = state.preview;
+      if (frame.wrap.clientWidth) state.room = frame.room() / BOX_SCALE;
+      var drawn = draw(data, state, state.preview && !paged);
+      var svg = state.preview ? frame.forPaper(drawn.svg) :
+        frame.show(drawn.svg, { start: '.chart-root, .chart-hub', cap: state.type !== 'descendants', hold: hold });
+      if (svg) svg.setAttribute('data-fha-chart', chartFileName(data, state));
+      // The key on screen, under the chart; the preview shows it on the
+      // sheet instead.
       var key = q('[data-chart-key]');
-      if (key) { key.textContent = lines[1]; key.hidden = !lines[1] || state.preview; }
-      sheet.classList.toggle('chart-preview', state.preview);
+      key.textContent = legend(drawn.marks, state);
+      key.hidden = !key.textContent || state.preview;
       body.setAttribute('data-paper', state.paper);
-      body.setAttribute('data-orient', state.orient);
-      body.classList.toggle('chart-tiled', state.tiles > 1);
-      var note = q('[data-chart-paper-note]');
-      note.hidden = !state.preview;
-      note.textContent = 'Shown on ' + ({ letter: 'Letter', a4: 'A4', tabloid: 'Tabloid', a3: 'A3' })[state.paper] +
-        ' paper, ' + state.orient + (state.tiles > 1 ? ', across ' + state.tiles + ' pages' : ', on one page') +
-        '. Your browser’s print window has the last word: choose the same paper and orientation there.';
+      q('[data-chart-across]').hidden = paged;
+      q('[data-chart-paper-note]').hidden = !state.preview;
+      if (plan) tellPaper(plan);
       Array.prototype.forEach.call(root.querySelectorAll('[data-chart-type]'), function (b) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-chart-type') === state.type));
       });
       var shadeLabel = q('[data-chart-shade-label]');
       if (shadeLabel) shadeLabel.textContent = shadeWords(state.type);
-      Array.prototype.forEach.call(root.querySelectorAll('[data-chart-orient]'), function (b) {
-        b.setAttribute('aria-pressed', String(b.getAttribute('data-chart-orient') === state.orient));
-      });
       var picker = q('#chart-start');
       if (picker && doc.activeElement !== picker) picker.value = nameOf(data, state.root, state);
-      applyZoom();
-      buildTiles(svg, drawn.marks);
-      select(state.sel && data.people[state.sel] ? state.sel : state.root);
+      paper(state.preview ? plan : null);
     }
 
-    function currentScale() {
-      var svg = holder.querySelector('svg');
-      var vb = svg ? (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number) : [];
-      return vb.length === 4 && vb[2] ? svg.getBoundingClientRect().width / vb[2] : 1;
+    /* The controls and the preview's note say how the chart will print: the
+     * orientation that looks pressed is the one it has on paper, with the
+     * reason when that is not the one the reader chose. */
+    var printMenu = q('.chart-panel-print').parentNode;
+    function tellPaper(plan) {
+      Array.prototype.forEach.call(root.querySelectorAll('[data-chart-orient]'), function (b) {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-chart-orient') === plan.orient));
+      });
+      var why = q('[data-chart-why]');
+      why.textContent = whyNot(plan, state);
+      why.hidden = !why.textContent;
+      q('[data-chart-paper-note]').textContent = 'Shown on ' + ({ letter: 'Letter', a4: 'A4', tabloid: 'Tabloid', a3: 'A3' })[state.paper] +
+        ' paper, ' + plan.orient + (plan.pages.length === 1 ? ', on one page' : (plan.tiled ? ', across ' : ', on ') + plan.pages.length + ' pages') +
+        (plan.halves ? ', one for each side of the family' : '') +
+        '. Your browser’s print window has the last word: choose the same paper and orientation there.';
     }
+    printMenu.addEventListener('toggle', function () { if (printMenu.open) tellPaper(paperPlan(data, state)); });
 
-    function applyZoom() {
-      var svg = holder.querySelector('svg');
-      if (!svg) return;
-      svg.style.width = ''; svg.style.maxWidth = ''; svg.style.minWidth = '';
-      var vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
-      if (state.preview || vb.length !== 4) return;
-      fitted = holder.clientWidth;
-      var scale = zoomScale(vb[2], holder.clientWidth, parseFloat(svg.getAttribute('data-name-size')) || 12, state.zoom);
-      svg.style.width = Math.round(vb[2] * scale) + 'px';
-      svg.style.maxWidth = 'none';
-      svg.style.minWidth = '0';
-      // Fit drawn so tall that a scroll bar now takes some of the width:
-      // fit again to what is left.
-      if (state.zoom === 'fit' && holder.scrollWidth > holder.clientWidth) {
-        scale = zoomScale(vb[2], holder.clientWidth, 12, 'fit');
-        svg.style.width = Math.floor(vb[2] * scale) + 'px';
-      }
-      // A fan wider than the screen opens on its middle, the start person.
-      if (svg.classList.contains('chart-fan') && holder.scrollWidth > holder.clientWidth) {
-        holder.scrollLeft = (holder.scrollWidth - holder.clientWidth) / 2;
-      }
-    }
-
-    function buildTiles(svg, marks) {
+    /* The sheets of `plan` (paperPlan) up, or with none down again. The
+     * preview and the printer both have them from here, so what the reader
+     * sees is what prints. */
+    function paper(plan) {
       var box = q('[data-chart-tiles-print]');
-      box.innerHTML = '';
-      if (!svg || state.tiles < 2) return;
-      var vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
-      tiles(vb, state.tiles).forEach(function (t, i, all) {
-        var div = doc.createElement('div');
-        div.className = 'chart-tile';
-        var copy = svg.cloneNode(true);
-        copy.removeAttribute('data-fha-chart');
-        copy.setAttribute('viewBox', t.map(function (v) { return v.toFixed(1); }).join(' '));
-        div.appendChild(copy);
-        // Every sheet carries the title, the key and where it came from.
-        var head = doc.createElement('div');
-        head.className = 'chart-print-head';
-        tileLines(data, state, marks, archive, new Date(), i, all.length).forEach(function (text, k) {
-          var line = doc.createElement('p');
-          line.className = ['chart-print-title', 'chart-print-legend', 'chart-print-from'][k];
-          line.textContent = text;
-          head.appendChild(line);
-        });
-        div.appendChild(head);
-        box.appendChild(div);
-      });
+      body.classList.toggle('chart-leaves', !!plan);
+      body.classList.toggle('chart-tiled', !!(plan && plan.tiled));
+      body.setAttribute('data-orient', plan ? plan.orient : state.orient);
+      box.setAttribute('aria-hidden', String(!plan));
+      box.innerHTML = !plan ? '' : plan.pages.map(function (page, i, all) {
+        var foot = footLines(state, plan.marks, archive, new Date(), i, all.length);
+        if (!page.share) {
+          return '<div class="chart-tile">' + page.svg + '<div class="chart-print-head"><p class="chart-print-title">' + esc(page.title) +
+            '</p><p class="chart-print-legend">' + esc(foot[0]) + '</p><p class="chart-print-from">' + esc(foot[1]) + '</p></div></div>';
+        }
+        return '<div class="chart-leaf"><p class="chart-leaf-title">' + esc(page.title) + '</p>' +
+          (page.note ? '<p class="chart-leaf-note">' + esc(page.note) + '</p>' : '') +
+          '<div class="chart-leaf-body" style="width: ' + (100 * page.share).toFixed(2) + '%">' + page.svg + '</div>' +
+          '<div class="chart-leaf-foot"><p>' + esc(foot[0]) + '</p><p>' + esc(foot[1]) + '</p></div></div>';
+      }).join('');
     }
 
-    function select(key) {
-      state.sel = key;
-      bar.innerHTML = selectionHtml(data, key, state);
-      bar.hidden = false;
-      Array.prototype.forEach.call(holder.querySelectorAll('.chart-node'), function (n) {
-        n.classList.toggle('chart-selected', n.getAttribute('data-id') === key);
-      });
+    // ---- the card beside a box ----
+    var card = doc.createElement('div'), cardFor = null;
+    card.className = 'chart-card';
+    card.setAttribute('role', 'dialog');
+    card.hidden = true;
+    frame.wrap.appendChild(card);
+
+    /* Under its box, or over it when the window has no room under it; it
+     * moves with the chart, and goes when its box leaves the frame. */
+    function placeCard() {
+      if (!cardFor || !frame.svg()) return;    // (none while the frame holds the paper's drawing)
+      var b = cardFor.getBoundingClientRect(), f = holder.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
+      if (b.right < f.left || b.left > f.right || b.bottom < f.top || b.top > f.bottom) { closeCard(); return; }
+      var under = b.bottom + 8 + h <= frame.foot() || b.top - 8 - h < 0;
+      card.style.left = Math.max(8, Math.min(b.left - f.left, f.width - w - 8)) + 'px';
+      card.style.top = ((under ? b.bottom + 8 : b.top - 8 - h) - f.top) + 'px';
     }
 
-    function reroot(key) {
+    function closeCard(back) {
+      if (!cardFor) return;
+      var box = cardFor;
+      cardFor = null;
+      card.hidden = true;
+      box.classList.remove('chart-selected');
+      if (back) box.focus({ preventScroll: true });
+    }
+
+    function openCard(box, byKey) {
+      var again = cardFor === box;
+      closeCard();
+      if (again && !byKey) return;    // a second click on the box shuts its card
+      var key = box.getAttribute('data-id');
+      card.innerHTML = cardHtml(data, key, state);
+      card.setAttribute('aria-label', nameOf(data, key, state));
+      card.hidden = false;
+      cardFor = box;
+      box.classList.add('chart-selected');
+      placeCard();
+      if (byKey) {
+        var first = card.querySelector('a, .chart-card-do button') || card.querySelector('button');
+        first.focus({ preventScroll: true });
+        card.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
+    }
+
+    // "Escape" and a click anywhere else shut the card and the two menus.
+    doc.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      if (cardFor) { closeCard(true); return; }
+      Array.prototype.forEach.call(root.querySelectorAll('.chart-menu[open]'), function (m) {
+        m.open = false;
+        m.querySelector('summary').focus();
+      });
+    });
+    doc.addEventListener('click', function (ev) {
+      if (cardFor && !card.contains(ev.target) && !cardFor.contains(ev.target)) closeCard();
+      Array.prototype.forEach.call(root.querySelectorAll('.chart-menu[open]'), function (m) {
+        if (!m.contains(ev.target)) m.open = false;
+      });
+    });
+
+    var hand = false;    // the next chart takes the keyboard
+
+    function reroot(key, fromCard) {
       if (!data.people[key] || isPrivate(data, key, state)) return;
       state.root = key;
-      state.sel = null;
+      hand = !!fromCard;
       global.location.hash = hashFor(state);
+      // Low in a long chart, the new one starts above the window.
+      if (frame.wrap.getBoundingClientRect().top < 0) frame.wrap.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
 
     function remember() {
       try { global.history.replaceState(null, '', '#' + hashFor(state)); } catch (e) { /* file:// may refuse */ }
     }
 
+    /* Fold a family away, or open it again, the mark staying where it is. */
+    function toggle(mark) {
+      var id = mark.getAttribute('data-fold');
+      state.folds[id] = mark.getAttribute('aria-expanded') !== 'true';
+      render('[data-fold="' + id + '"]');
+    }
+    function foldOf(ev) { return ev.target.closest && ev.target.closest('[data-fold]'); }
+    function boxOf(ev) { return ev.target.closest && ev.target.closest('.chart-node'); }
     holder.addEventListener('click', function (ev) {
-      var n = ev.target.closest && ev.target.closest('.chart-node');
-      if (n) select(n.getAttribute('data-id'));
+      if (foldOf(ev)) { toggle(foldOf(ev)); return; }
+      var n = boxOf(ev);
+      if (!n || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;    // a new tab, as for any link
+      ev.preventDefault();
+      openCard(n, ev.detail === 0);    // 0: the Enter key, not a press
     });
     holder.addEventListener('keydown', function (ev) {
-      if (ev.key !== 'Enter' && ev.key !== ' ') return;
-      var n = ev.target.closest && ev.target.closest('.chart-node');
-      if (n) { ev.preventDefault(); select(n.getAttribute('data-id')); }
+      if (foldOf(ev) && (ev.key === ' ' || ev.key === 'Enter')) { ev.preventDefault(); toggle(foldOf(ev)); return; }
+      var n = boxOf(ev);
+      if (!n || (ev.key !== ' ' && (ev.key !== 'Enter' || n.nodeName.toLowerCase() === 'a'))) return;
+      ev.preventDefault();
+      openCard(n, true);
     });
-    bar.addEventListener('click', function (ev) {
-      var b = ev.target.closest && ev.target.closest('[data-chart-reroot]');
-      if (b) reroot(b.getAttribute('data-chart-reroot'));
+    card.addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-chart-card-close')) closeCard(true);
+      else reroot(b.getAttribute('data-chart-reroot'), true);
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-type]'), function (b) {
       b.addEventListener('click', function () {
         state.type = b.getAttribute('data-chart-type');
-        if (!genChosen) { state.gen = fanGen(state.type, data.generations || 4, narrow); gen.value = String(state.gen); }
+        if (!state.chosen) { state.gen = fanGen(state.type, data.generations || 4, narrow); gen.value = String(state.gen); }
         remember(); render();
       });
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-orient]'), function (b) {
-      b.addEventListener('click', function () { state.orient = b.getAttribute('data-chart-orient'); render(); });
+      b.addEventListener('click', function () { state.orient = b.getAttribute('data-chart-orient'); state.turned = true; render('.chart-root, .chart-hub'); });
     });
     // The options are pills that stay pressed; the page knows them by aria-pressed.
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-opt]'), function (box) {
@@ -1793,40 +2334,28 @@
       box.addEventListener('click', function () {
         state[k] = !state[k];
         box.setAttribute('aria-pressed', String(!!state[k]));
-        render();
-      });
-    });
-    // Zoom: the chart fills the width until the reader asks for more.
-    Array.prototype.forEach.call(root.querySelectorAll('[data-chart-zoom]'), function (b) {
-      b.addEventListener('click', function () {
-        var how = b.getAttribute('data-chart-zoom');
-        // The part of the chart in the middle of the box stays there, and
-        // the button stays under the pointer, for the next press.
-        var svg = holder.querySelector('svg'), box = holder.getBoundingClientRect(), at = b.getBoundingClientRect().top;
-        var was = svg && svg.getBoundingClientRect(), mid = box.left + holder.clientWidth / 2;
-        var part = was && was.width ? (mid - was.left) / was.width : 0.5;
-        if (how === 'fit') state.zoom = 'fit';
-        else {
-          var now = typeof state.zoom === 'number' && state.zoom ? state.zoom : currentScale();
-          state.zoom = Math.max(0.25, Math.min(4, now * (how === 'in' ? 1.25 : 0.8)));
+        render('.chart-root, .chart-hub');
+        // The menu would lie over the page it just showed.
+        if (k === 'preview' && state.preview) {
+          var menu = box.closest('.chart-menu');
+          menu.open = false;
+          menu.querySelector('summary').focus({ preventScroll: true });
         }
-        applyZoom();
-        if (!svg) return;
-        var now2 = svg.getBoundingClientRect();
-        holder.scrollLeft += now2.left + part * now2.width - mid;
-        global.scrollBy(0, b.getBoundingClientRect().top - at);
       });
     });
     var gen = q('[data-chart-gen]');
     gen.value = String(state.gen);
-    gen.addEventListener('change', function () { state.gen = parseInt(gen.value, 10) || 4; genChosen = true; remember(); render(); });
-    q('[data-chart-paper]').addEventListener('change', function (ev) { state.paper = ev.target.value; render(); });
-    q('[data-chart-tiles]').addEventListener('change', function (ev) { state.tiles = parseInt(ev.target.value, 10) || 1; render(); });
+    gen.addEventListener('change', function () { state.gen = parseInt(gen.value, 10) || 4; state.folds = {}; state.chosen = true; remember(); render(); });
+    q('[data-chart-paper]').addEventListener('change', function (ev) { state.paper = ev.target.value; render('.chart-root, .chart-hub'); });
+    q('[data-chart-tiles]').addEventListener('change', function (ev) { state.tiles = parseInt(ev.target.value, 10) || 1; render('.chart-root, .chart-hub'); });
     global.addEventListener('hashchange', function () {
       var next = initialState(data, global.location.hash, narrow);
-      state.root = next.root; state.type = next.type; state.gen = next.gen; state.sel = null;
+      state.root = next.root; state.type = next.type; state.gen = next.gen; state.chosen = next.chosen; state.folds = {};
       gen.value = String(state.gen);
       render();
+      // The card with "Start here" is gone: the keyboard goes to the person.
+      if (hand) holder.querySelector('.chart-root, .chart-hub').focus({ preventScroll: true });
+      hand = false;
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-chart-do]'), function (b) {
       b.addEventListener('click', function () {
@@ -1859,60 +2388,26 @@
         }
       });
     }
-    // A narrower window or a turned phone: the chart is fitted to its new
-    // room, keeping the reader's person, generations and zoom, once the
-    // window has settled.
-    var printing = false, fitted = 0, settle = null;
+    // A narrow frame has boxes sized to it: they are drawn again when a phone
+    // is turned, but never while the chart is up as it prints.
+    var settle = null;
     function refit() {
       if (settle) global.clearTimeout(settle);
       settle = global.setTimeout(function () {
-        settle = null;
-        if (printing || Math.abs(holder.clientWidth - fitted) < 2) return;
-        fitted = holder.clientWidth;
-        applyZoom();
+        if (body.classList.contains('chart-leaves')) return;
+        var room = frame.room() / BOX_SCALE;
+        if (Math.min(room, state.room) < SLIM.under && Math.abs(room - state.room) > 20) render('.chart-root, .chart-hub');
       }, 150);
     }
     global.addEventListener('resize', refit);
-    global.addEventListener('orientationchange', refit);
-    // A pedigree is drawn again for the paper: tighter boxes, turned to
-    // the other orientation or split over two sheets when that is what
-    // keeps its names at 8 points (pedigreePrintPlan).
-    global.addEventListener('beforeprint', function () {
-      if (state.type !== 'pedigree' || state.tiles > 1) return;
-      printing = true;
-      var plan = pedigreePrintPlan(data, state);
-      var marks = newMarks(), paperState = shaded(state);
-      holder.innerHTML = pedigreeSvg(data, paperState, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw });
-      body.setAttribute('data-orient', plan.orient);
-      if (plan.halves) {
-        var box = q('[data-chart-tiles-print]');
-        box.innerHTML = '<div class="chart-tile">' + pedigreeSvg(data, paperState, newMarks(), { paper: true, half: 2, bw: plan.bw }) +
-          '<div class="chart-print-head"><p class="chart-print-title">' + esc(chartTitle(data, state)) +
-          ', continued: the mother’s side</p></div></div>';
-        body.classList.add('chart-halves');
-        q('[data-chart-title]').textContent = chartTitle(data, state) + '. The father’s side; the mother’s side is on the next sheet.';
-      }
-    });
-    global.addEventListener('afterprint', function () {
-      if (!printing) return;
-      printing = false;
-      body.classList.remove('chart-halves');
-      render();
-    });
-    // "Print settings" (on a phone only): opens and closes the print
-    // controls; aria-expanded tells a screen reader which.
-    var printToggle = q('[data-chart-print-toggle]');
-    if (printToggle) {
-      printToggle.addEventListener('click', function () {
-        var open = printToggle.getAttribute('aria-expanded') !== 'true';
-        printToggle.setAttribute('aria-expanded', String(open));
-        q('[data-chart-print-tools]').classList.toggle('is-open', open);
-      });
-    }
+    // With no preview up the printer has its sheets now, the chart on the
+    // screen staying as the reader left it.
+    global.addEventListener('beforeprint', function () { if (!state.preview) paper(paperPlan(data, state)); });
+    global.addEventListener('afterprint', function () { if (!state.preview) { paper(null); refit(); } });
     q('[data-chart-tools]').hidden = false;
-    q('[data-chart-links]').hidden = false;
-    var zoombar = q('[data-chart-zoombar]');
-    if (zoombar) zoombar.hidden = false;
+    Array.prototype.forEach.call(root.querySelectorAll('[data-chart-how]'), function (el) { el.hidden = false; });
+    // On a phone the chart comes first and the words about it after it.
+    if (narrow) root.appendChild(q('.chart-lede'));
     render();
   }
 
@@ -1922,7 +2417,7 @@
    * (the room for the drawing is kept from the start, so nothing below
    * moves). The browser keeps the file, so the next person page and the
    * Charts page draw with no wait. For printing the tree is drawn again
-   * for the paper's width. */
+   * for the paper's width, and the reader's own comes back afterwards. */
   function personTree(root) {
     var holder = root.querySelector('script.ptree-data');
     var body = root.querySelector('[data-ptree-body]');
@@ -1937,39 +2432,20 @@
     var step = true;
     var main = null;     // the marriage a "Show" link put beside the person
     var drawnWidth = 0;
+    var key = '';        // the words under the tree on the screen
     var printing = false;
+    // Names open at 14px, as on the Charts page; wider than that the tree
+    // is dragged, and it opens on the person.
+    var frame = global.FhaFrame.make(body, { open: function () { return BOX_SCALE; } });
 
-    function centre() {
-      var me = body.querySelector('.chart-root');
-      if (!me || body.scrollWidth <= body.clientWidth) return;
-      var r = me.getBoundingClientRect(), b = body.getBoundingClientRect();
-      body.scrollLeft += r.left - b.left - (body.clientWidth - r.width) / 2;
-    }
-
-    function show(drawn) {
-      body.style.paddingTop = body.style.paddingBottom = '';
-      body.innerHTML = drawn.svg;
-      var svg = body.querySelector('svg');
-      if (svg && !svg.getAttribute('width')) {
-        var vb = (svg.getAttribute('viewBox') || '').split(/\s+/);
-        if (vb.length === 4) { svg.setAttribute('width', vb[2]); svg.setAttribute('height', vb[3]); }
-      }
-      keyLine.textContent = drawn.key;
-      return svg;
-    }
-
-    function render() {
-      drawnWidth = body.clientWidth || 900;
-      show(personView(cfg, view, drawnWidth, step, false, main));
-      // A desktop's sideways scrollbar under a drawing wider than its box
-      // takes its height out of the box's padding, so the box stays the
-      // height the page kept for it.
-      var bar = body.offsetHeight - body.clientHeight;
-      if (bar > 0) {
-        var pad = parseFloat(global.getComputedStyle(body).paddingTop) || 0;
-        body.style.paddingTop = '0px';
-        body.style.paddingBottom = Math.max(0, 2 * pad - bar) + 'px';
-      }
+    function render(hold) {
+      drawnWidth = frame.wrap.clientWidth || 900;
+      // As many children across as fit at that size with the frame's buttons
+      // beside them, on every screen: fha site keeps the room for that many.
+      var drawn = personView(cfg, view, Math.floor((drawnWidth - global.FhaFrame.GUTTER - 2) / BOX_SCALE), step, false, main,
+                             frame.room() / BOX_SCALE);
+      frame.show(drawn.svg, { start: '.chart-root', hold: hold });
+      keyLine.textContent = key = drawn.key;
       Array.prototype.forEach.call(buttons, function (b) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-ptree-view') === view));
       });
@@ -1977,20 +2453,20 @@
         stepBtn.hidden = view !== 'hourglass';
         stepBtn.setAttribute('aria-pressed', String(step));
       }
-      centre();
     }
 
     function forPaper() {
       printing = true;
       var drawn = paperView(cfg, view, step, main);
       if (drawn) {
-        show(drawn);
+        var svg = frame.forPaper(drawn.svg), vb = svg.getAttribute('viewBox').split(/\s+/);
+        svg.setAttribute('width', vb[2]); svg.setAttribute('height', vb[3]);
         // One small line under the tree when the step-family had no room.
-        if (drawn.note) keyLine.textContent = drawn.note + (drawn.key ? ' ' + drawn.key : '');
+        keyLine.textContent = (drawn.note ? drawn.note + ' ' : '') + drawn.key;
         return;
       }
       // Too wide to read once shrunk to the page: the plain list.
-      body.innerHTML = plain;
+      frame.forPaper(plain);
       keyLine.textContent = '';
     }
 
@@ -2002,7 +2478,8 @@
     Array.prototype.forEach.call(buttons, function (b) {
       b.addEventListener('click', function () { view = b.getAttribute('data-ptree-view'); free(); render(); });
     });
-    if (stepBtn) stepBtn.addEventListener('click', function () { step = !step; free(); render(); });
+    // The same tree with or without the step-family, at the reader's zoom.
+    if (stepBtn) stepBtn.addEventListener('click', function () { step = !step; free(); render('.chart-root'); });
     // "Show 2 children" under a stacked husband or wife (a click, Enter or
     // Space): their marriage swaps in beside the person, and the keyboard
     // lands on the link that swaps the one it replaced back, or on the
@@ -2033,15 +2510,20 @@
     // The hourglass fits its rows of children to the screen: drawn again
     // when the screen's width changes by more than a little.
     var timer = null;
-    global.addEventListener('resize', function () {
-      if (printing) return;
+    function refit() {
       if (timer) global.clearTimeout(timer);
       timer = global.setTimeout(function () {
-        if (Math.abs((body.clientWidth || 0) - drawnWidth) > 40) { free(); render(); }
+        if (!printing && Math.abs(frame.wrap.clientWidth - drawnWidth) > 40) { free(); render('.chart-root'); }
       }, 150);
-    });
+    }
+    global.addEventListener('resize', refit);
     global.addEventListener('beforeprint', forPaper);
-    global.addEventListener('afterprint', function () { printing = false; render(); });
+    global.addEventListener('afterprint', function () {
+      printing = false;
+      frame.fromPaper();
+      keyLine.textContent = key;
+      refit();
+    });
     root.classList.add('ptree-live');
     render();
   }

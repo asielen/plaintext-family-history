@@ -137,7 +137,7 @@ class HouseholdTableTests(_SourcePage):
         self.assertIn(f'persons/{THOMAS}.html">Thomas Edward Hartley</a>', table)
         # How Roland is related to the home person is the relationship
         # page's answer, not the table's.
-        self.assertNotIn("Thomas Edward Hartley&#39;s son", table)
+        self.assertNotIn('Thomas Edward Hartley’s son', table)
         # Roland's last two answers were never typed in: a dot, and a note.
         self.assertEqual(table.count('title="Not transcribed yet"'), 2)
         self.assertIn('has not been typed in from the page yet', page)
@@ -441,7 +441,7 @@ class TranscriptionTests(_SourcePage):
         _s, shared_page, _l, linked_page = self.both_sites()
         self.assertIn('My parents were living in Fairview', shared_page)
         for words in ('c-0000000001', 'siblings for him', "Transcriber's notes",
-                      'Transcriber&#39;s notes', 'corrected 2026-08-16'):
+                      'Transcriber&#39;s notes', 'Transcriber’s notes', 'corrected 2026-08-16'):
             self.assertNotIn(words, shared_page)
         self.assertNotIn('transcript-notes', shared_page)
 
@@ -907,7 +907,7 @@ class ReadAlongsideTests(_SourcePage):
                   text='Dear sister')
         self.build()
         page = self.page('s-eeeeeeeeee')
-        self.assertIn('source-frame has-record has-reads reads-left facts-below"', page)
+        self.assertIn('source-frame has-record has-reads reads-left facts-below', page)
         self.assertNotIn('class="source-record"', page)
         self.assertIn('>What it reads</h2>', page)
         # What the record says comes before its words in the page.
@@ -972,7 +972,7 @@ class ReadAlongsideTests(_SourcePage):
     def test_sections_are_a_step_under_the_title_and_lists_end_with_the_facts(self):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         self.assertRegex(css, r'article\.source h2 \{ font-size: var\(--text-lg\)')
-        self.assertRegex(css, r'article\.source ul\.prows, article\.source ul\.rrows \{ max-width: none; \}')
+        self.assertRegex(css, r'\nul\.rrows, ul\.prows \{[^}]*max-width: none; \}')
         self.assertIn('.mark-legend .legend-item { white-space: nowrap; }', css)
 
     def test_a_heading_finds_its_page_by_the_label_the_record_gives_it(self):
@@ -1139,10 +1139,15 @@ class SourceScriptTests(unittest.TestCase):
         return json.loads(r.stdout)
 
     def test_the_words_and_the_scan_turn_together_only_where_they_sit_side_by_side(self):
-        # A phone (390px) has the scan above the words: turning it would do
-        # nothing the reader can see, so the page links open the page instead.
-        self.assertEqual(self.node('[s.sideBySide(390, 16), s.sideBySide(767, 16), '
-                                   's.sideBySide(768, 16), s.sideBySide(1200, 20)]'),
+        # Words that start right of an upright scan turn with it; words under a
+        # wide one (or under the full-width viewer) do not.
+        self.assertEqual(self.node('[s.sideBySide(700, 732), s.sideBySide(700, 700), '
+                                   's.sideBySide(1140, 80)]'), [True, True, False])
+
+    def test_a_page_link_turns_the_scan_here_except_on_a_phone(self):
+        # A phone (390px) opens the picture of the page instead.
+        self.assertEqual(self.node('[s.roomy(390, 16), s.roomy(767, 16), '
+                                   's.roomy(768, 16), s.roomy(1200, 20)]'),
                          [False, False, True, True])
 
     def test_following_along_stops_once_the_reader_scrolls_away(self):
@@ -1179,12 +1184,12 @@ class RecordViewerStyleTests(unittest.TestCase):
                 self.assertNotIn(old, self.css)
 
     def test_the_words_scroll_inside_a_box_only_beside_the_scan(self):
-        m = re.search(r'@media \(min-width: 48rem\) \{\s*\.source-frame\.has-reads \.reads-scroll \{([^}]*)\}', self.css)
+        m = re.search(r'@media \(min-width: 48rem\) \{\s*\.source-frame\.has-reads:not\(\.scan-wide\) \.reads-scroll \{([^}]*)\}', self.css)
         self.assertTrue(m)
         self.assertIn('overflow-y: auto', m.group(1))
         self.assertIn('max-height', m.group(1))
-        # The words take the right column, under the title and citation.
-        self.assertRegex(self.css, r'\.source-frame\.has-reads \.source-reads \{ grid-column: 2; grid-row: 2; \}')
+        # The words take the right column, under Key facts and the citation.
+        self.assertRegex(self.css, r'\.source-frame\.has-reads:not\(\.scan-wide\) \.source-reads \{ grid-column: 2; grid-row: 3; \}')
 
     def test_paper_prints_every_page_upright_and_the_words_in_full(self):
         block = re.sub(r'/\*.*?\*/', '', _print_css(), flags=re.S)
@@ -1234,7 +1239,7 @@ class HeadTests(_SourcePage):
         self.seed_census()
         self.build()
         page = self.page()
-        self.assertIn('<p class="page-kind">Source, Census</p>', page)
+        self.assertIn('<p class="page-kind has-symbol">Source, Census</p>', page)
         self.assertIn('Held at</dt><dd>National Archives</dd>', page)
         # A relative reads what kind of record it is and who said it, not
         # the genealogist's "secondhand information".
@@ -1369,12 +1374,12 @@ class ClaimMarkTests(_SourcePage):
         self.assertEqual(_marks(self.page('s-aaaaaaaaaa')), {'birth 1840-03-03': 'agrees'})
         census = self.page(CENSUS)
         self.assertEqual(_marks(census), {'birth 1840~': 'less', 'residence 1850': ''})
-        self.assertIn('agrees, but less exact than the person&#39;s page', census)
+        self.assertIn('agrees, but less exact than the person’s page', census)
         self.assertEqual(_marks(self.page('s-eeeeeeeeee')), {'birth 1838': 'conflicts'})
         obituary = self.page('s-eeeeeeeeee')
         # Never colour alone: the words are there for a screen reader, and a
         # legend names only the marks the table uses.
-        self.assertIn('<span class="visually-hidden">differs from the person&#39;s page</span>', obituary)
+        self.assertIn('<span class="visually-hidden">differs from the person’s page</span>', obituary)
         legend = re.search(r'<p class="note mark-legend">(.*?)</p>', obituary, re.S).group(1)
         self.assertIn('differs from', legend)
         self.assertNotIn('agrees', legend)
@@ -1484,7 +1489,7 @@ class ClaimMarkTests(_SourcePage):
         self.build()
         legend = re.search(r'<p class="note mark-legend">(.*?)</p>',
                            self.page(CENSUS), re.S).group(1)
-        self.assertIn("no mark: a fact the person's page does not check", legend)
+        self.assertIn('no mark: a fact the person’s page does not check', legend)
         self.assertIn('a job', legend)
         # A record whose every row is marked does not explain a blank.
         legend = re.search(r'<p class="note mark-legend">(.*?)</p>',
@@ -1691,6 +1696,42 @@ class RedesignedSourcePageTests(_SourcePage):
         self.assertIn('Later record about Thomas Edward Hartley', step)
         # Edith has no other record, so her notice has no neighbours at all.
         self.assertNotIn('class="source-step"', self.page('s-schoolnote'))
+
+    def test_a_step_gives_the_date_only_when_the_title_does_not(self):
+        # "March 1930, Marriage notice, 1930" said the year twice.
+        self.seed_census()
+        for sid, title, date, first in (('s-gggggggggg', 'Marriage notice, 1930', '1930-03', '1930-03-01'),
+                                        ('s-hhhhhhhhhh', 'Obituary', '1950-06', '1950-06-01')):
+            self.source(sid, title, source_type='newspaper', date=date)
+            self.claim('c-' + sid[2:], sid, 'death', date, [THOMAS])
+            self.conn.execute('UPDATE sources SET date_min = ? WHERE id = ?', (first, sid))
+        self.conn.execute("UPDATE sources SET date_min = '1940-04-01' WHERE id = ?", (CENSUS,))
+        self.build()
+        page = self.page()
+        step = page[page.index('<nav class="source-step"'):]
+        step = step[:step.index('</nav>')]
+        self.assertIn('<span>Marriage notice, 1930</span>', step)
+        self.assertNotIn('March', step)
+        self.assertIn('<span>June 1950, Obituary</span>', step)
+
+    def test_what_counts_as_a_title_that_gives_the_year(self):
+        for title, date, given in (
+                ('Marriage notice, 1871', '1871-03', True),
+                ('1880 U.S. Census', '1880-06', True),
+                ('Family notes, typed about 1940', '1940~', True),
+                ('Studio portrait c1895', '1895~', True),
+                ('Letters from camp, 1914-1918', '1914/1918', True),
+                ('Letters of the 1870s', '187X', True),
+                # Another year, no year, half of a span, a year for a
+                # decade: the date still says something the title does not.
+                ('Bible page for a birth in 1840', '1870', False),
+                ('Obituary', '1950', False),
+                ('Letters from camp, 1914', '1914/1918', False),
+                ('Letter of 1870', '187X', False),
+                ('Box 18711', '1871', False),
+                ('Marriage notice, 1871', '', False)):
+            with self.subTest(title=title, date=date):
+                self.assertIs(site._title_gives_year(title, site._humanize_edtf(date)), given)
 
     def test_a_living_person_is_never_the_one_a_shared_page_steps_through(self):
         # Most of the lodge roll is about the living lodger; the shared page

@@ -10,6 +10,8 @@ here: he is shown the claim it rests on. Until he decides, `fha relate` says
 the two are joined by a guess, where it used to say nothing joins them.
 
 Names are from the example archive; the ties are invented for the tests.
+
+Run: py -3.14 -m pytest tests/test_relate_remove.py -q
 """
 
 import contextlib

@@ -5,7 +5,7 @@ the dry-run (writes nothing) and `--apply` (mints sources/claims/person stubs,
 imports stories + questions, writes the mapping), and asserts the converted
 archive lints with no errors.
 
-Run: python -m unittest tests.test_convert_mining -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_convert_mining.py -q
 """
 
 import contextlib

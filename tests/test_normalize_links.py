@@ -6,7 +6,7 @@ operation - so the flag must parse as an explicit no-op instead of dying with
 an argparse usage error, and the contradictory `--dry-run --write` pair must
 be refused with a plain message (exit 2), not silently resolved either way.
 
-Run: python -m unittest tests.test_normalize_links -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_normalize_links.py -q
 """
 
 import argparse

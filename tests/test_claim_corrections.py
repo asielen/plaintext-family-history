@@ -27,6 +27,8 @@ Covers:
     and an entry that cannot be edited is named;
   * a record that could not be written is named, and so is what is left to do;
   * a new `--type` takes the old type's `subtype:` off the claim, and says so.
+
+Run: py -3.14 -m pytest tests/test_claim_corrections.py -q
 """
 
 import re

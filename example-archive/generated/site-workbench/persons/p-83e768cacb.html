@@ -140,19 +140,6 @@
 <g><title>Frances Hartley</title><text class="fan-label-subject" x="196.0" y="173.3">Frances</text></g>
 </svg></div></div>
   </details>
-  <script src="../vendor/fha-tree.js"></script>
-  <script>
-  (function () {
-    var el = document.getElementById('fha-fan');
-    var host = el && el.closest ? el.closest('details') : null;
-    if (!el || !host) return;
-    host.addEventListener('toggle', function onToggle() {
-      if (!host.open || !window.FhaTree || !window.FhaTree.wrapStatic) return;
-      host.removeEventListener('toggle', onToggle);
-      try { window.FhaTree.wrapStatic(el, {}); } catch (e) { /* a bad wrap must never blank the page */ }
-    });
-  })();
-  </script>
   
 
   
@@ -1017,6 +1004,7 @@
 </template>
 <script src="../assets/workbench.js"></script>
 
+<script src="../vendor/fha-fold.js" defer></script>
 <script src="../vendor/fha-site.js" defer></script>
 </body>
 </html>

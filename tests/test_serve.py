@@ -299,6 +299,26 @@ class FindTests(_ServeCase):
         results = json.loads(d)['results']
         self.assertTrue(all(r['type'] == 'person' for r in results))
 
+    def test_a_name_typed_with_another_apostrophe(self):
+        # "Search people" and the place pickers: O'Brien, O’Brien and OBrien
+        # are one name, whichever way the record has it.
+        import sqlite3
+        from urllib.parse import quote
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            conn.execute("INSERT INTO persons(id, name, living, tier, path) VALUES "
+                         "('p-typ0000001', 'Mary O’Brien', 'false', 'stub', 'people/x.md')")
+            conn.execute("INSERT INTO places(id, name) VALUES ('l-typ0000001', 'O''Brien Landing')")
+            conn.commit()
+        finally:
+            conn.close()
+        for typed in ("O'Brien", 'O’Brien', 'OBrien'):
+            for kind, record in (('person', 'p-typ0000001'), ('place', 'l-typ0000001')):
+                with self.subTest(typed=typed, kind=kind):
+                    s, d, _h = self.req('GET', f'/api/find?q={quote(typed)}&limit=8&kind={kind}')
+                    self.assertEqual(s, 200)
+                    self.assertEqual([r['id'] for r in json.loads(d)['results']], [record])
+
 
 class SearchWarningsTests(_ServeCase):
     """The workbench search box carries the two warnings the CLI carries.

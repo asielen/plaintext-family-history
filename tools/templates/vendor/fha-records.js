@@ -145,7 +145,7 @@
         : document.createTextNode(main && main.firstChild ? main.firstChild.textContent : '');
       body.appendChild(para('says-title', title));
       var date = li.querySelector('.rrow-date b');
-      var when = [date ? date.textContent : '', li.getAttribute('data-f-type') || '']
+      var when = [date ? date.textContent : '', li.getAttribute('data-kind') || li.getAttribute('data-f-type') || '']
         .filter(function (s) { return s; }).join(' · ');
       if (when) body.appendChild(para('says-when', document.createTextNode(when)));
       var facts = document.importNode(tpl.content, true);
@@ -166,7 +166,7 @@
       if (link) {
         var open = document.createElement('a');
         open.href = link.getAttribute('href');
-        open.textContent = "Open the record's page →";
+        open.textContent = 'Open the record’s page →';
         body.appendChild(para('says-open', open));
       }
     }

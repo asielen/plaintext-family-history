@@ -16,6 +16,8 @@ Covers:
   * what the undo command cannot bring back (a link's date and note, a comment,
     a name he chose) is named, and a value that starts with a dash comes back;
   * `set-title` says when the citation still quotes the old title.
+
+Run: py -3.14 -m pytest tests/test_source_set.py -q
 """
 
 import io

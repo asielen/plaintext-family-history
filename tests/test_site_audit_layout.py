@@ -203,12 +203,12 @@ class ReadsAsOneSiteTests(unittest.TestCase):
 
     def test_one_grave_is_not_said_to_be_sorted_by_place(self):
         page = (self.out / 'graves.html').read_text(encoding='utf-8')
-        self.assertIn('1 grave in the family\'s records.</p>', page)
+        self.assertIn('1 grave in the family’s records.</p>', page)
 
     def test_every_page_is_cited_in_the_same_form(self):
         page = (self.out / 'families' / 'p-cd795c61e0_p-de957bcda1.html').read_text(encoding='utf-8')
-        self.assertIn('<p class="cite-page family-cite">Cite this page: "Thomas Edward Hartley &amp; Margaret A. Cole, '
-                      'family group." The Hartley Family Archive. Last updated', page)
+        self.assertIn('<p class="cite-page family-cite">Cite this page: “Thomas Edward Hartley &amp; Margaret A. Cole, '
+                      'family group.” The Hartley Family Archive. Last updated', page)
         # The citation line is for the screen; the paper's own line says the same.
         self.assertRegex(page, r'print-only">Printed from The Hartley Family Archive: Thomas Edward Hartley '
                                r'&amp; Margaret A\. Cole, family group\. Last updated')
@@ -293,8 +293,14 @@ class StylesheetTests(unittest.TestCase):
         self.assertRegex(CSS, r'\.map-label\s*\{[^}]*font-size:\s*calc\([^)]*var\(--map-px')
         self.assertIn("'--map-px'", (VENDOR / 'fha-map.js').read_text(encoding='utf-8'))
 
-    def test_the_print_button_reads_as_a_quiet_word(self):
-        self.assertRegex(CSS, r'\.print-button\s*\{[^}]*border:\s*0;\s*background:\s*none')
+    def test_the_print_button_is_the_button_the_family_sheet_has(self):
+        # One control for one job: a person page's "Print this page" and a
+        # family sheet's "Print this sheet" are the same bordered button.
+        templates = ROOT / 'tools' / 'templates'
+        button = '<button type="button" class="ctl" data-fha-print>{{ icon(\'print\') }}Print this '
+        for page in ('person.html', 'family.html'):
+            self.assertIn(button, (templates / page).read_text(encoding='utf-8'), page)
+        self.assertNotIn('.print-button', CSS)
 
     def test_a_key_fact_icon_sits_on_the_first_line(self):
         self.assertRegex(CSS, r'\.summary dt \.icon\s*\{\s*align-self:\s*flex-start')

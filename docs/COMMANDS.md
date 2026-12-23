@@ -1325,6 +1325,8 @@ File a new document or photo into the archive with a permanent ID.
 
   fha process <file>                        File one document or photo
   fha process <photo> --more <file> ROLE    Attach another file to its source
+  fha process s-4f5f215e60 --more <file> back
+                                            The same, naming the source by its id
   fha process refile <s-id> --to photos|documents [--dest SUB]
                                             Move a filed file to the other root
   fha process <photo> --variants one        A photo with its back beside it: file
@@ -1333,6 +1335,9 @@ File a new document or photo into the archive with a permanent ID.
   fha process <photo> --dest "Cemetery Visit 2021"
                                             File an inbox photo into that folder of
                                             your photo library (default: _from-archive)
+  fha process "inbox/scans/*"               File many at once: one preview of them
+  fha process <file> <file> <folder>        all, one question, then each is filed
+                                            (--yes files them without asking)
   fha process <file> --dry-run              Preview, write nothing
 
 Documents are renamed with their new ID (the old name is kept as provenance);
@@ -1342,17 +1347,19 @@ reviewing them come after, through the process-source and review-claims skills.
 
 | Argument | What it does |
 |---|---|
-| `FILE` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or files a notes.md bundle as one source |
+| `FILE [FILE ...]` | Asset file to process (or the processed asset, with --more); a folder triages its photos, or files a notes.md bundle as one source. Name several files and bundle folders, or a pattern such as "inbox/scans/*", to see one preview and file them all with one yes. Put the names before the options |
 | `--root` `PATH` | Archive root |
 | `--type` `TYPE` | What kind of source this is, e.g. census (default: other). Any type but photo files the asset in the documents root whatever its extension, so a scanned record supplied as a .jpg is filed as a record. A file already in the photo library is never moved out of it: the record is typed as asked and `fha process refile` is named as the way to move the file |
 | `--title` `TITLE` | Source title (also seeds the slug) |
 | `--slug` `SLUG` | Explicit filename slug |
 | `--date` `DATE` | Source date, e.g. 1880, 1880-06-15, or 'about 1880' |
-| `--more` `FILE ROLE` | Attach FILE to the existing source as ROLE[:copy] |
+| `--more` `FILE ROLE` | Attach FILE to an existing source as ROLE[:copy], e.g. back or record:b. The source is named first, by its s-id or by one of its files |
 | `--dest` `SUBPATH` | The folder of your photo library to file a photo into, when filing it out of the inbox, e.g. --dest "Cemetery Visit 2021". Without it the photo is filed in the library's _from-archive folder (or the folder fha.yaml's photos_filing_folder: names). Also applies to the photos of a notes.md bundle folder |
-| `--people` `p-ids` | Comma-separated p-ids of people in this photo, e.g. "p-de957bcda1,p-ab3c8f0e12". Writes each as a bare keyword in the photo file and populates the source record's people: list. Photos only; use `fha photoindex tag-person` to tag photos already processed. |
+| `--people` `p-ids` | Comma-separated p-ids of the people in this photo, document or notes.md bundle folder, e.g. "p-de957bcda1,p-ab3c8f0e12". They go into the record's people: list, and into each photo as a keyword. Use `fha photoindex tag-person` to tag photos already processed. |
 | `--physical-location` `HOLDER` | Who keeps the paper original of a scanned document, e.g. "Aunt Ruth". It is recorded on the source with the current month as the date. Without it you are asked when filing a scan (press Enter to skip) |
 | `--variants` `{one,separate}` | When the photo has variations beside it (a back, a second print, a crop), process them as one source or as separate sources without being asked: the answer to the [one / separate / skip] question, for scripts and agents |
+| `--yes` | With several files: file them without asking, after the preview. One file is never asked about |
+| `--expect` `LIST` | With several files: file them only if everything is as it was in the preview you looked at. If a file, its notes or where it goes is not the same, nothing is filed. The preview of --dry-run ends with the command, with what to give here in it |
 | `--dry-run` | Preview without writing |
 
 ### `fha process refile`

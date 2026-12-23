@@ -30,7 +30,7 @@ What these tests hold the faster scan to:
 
 Fictional Hartley family / Fairview, Kansas data only.
 
-Run: python -m unittest test_seen_it_known_cache -v   (from tests/)
+Run: py -3.14 -m pytest tests/test_seen_it_known_cache.py -q
 """
 
 import contextlib

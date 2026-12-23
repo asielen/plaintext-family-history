@@ -736,7 +736,10 @@
     if (!q) { listEl.innerHTML = ''; return; }
     var url = '/api/find?q=' + encodeURIComponent(q) + '&limit=8';
     if (opts && opts.kind) url += '&kind=' + encodeURIComponent(opts.kind);
+    /* A short word can take longer to answer than the name typed after it:
+       an answer for words no longer in the box is let go. */
     fetch(url).then(function (r) { return r.json(); }).then(function (j) {
+      if (input.value.trim() !== q) return;
       var rows = (j.results || []).map(function (hit) {
         /* A full-text hit is a snippet, not a record - it has no page to
            navigate to and no id worth inserting; render it as a plain note
@@ -803,7 +806,9 @@
         listEl.innerHTML += '<li class="wb-search-echo"><code>fha find --text "' + esc(q) + '"</code>' +
           '<button type="button" class="btn btn-sm" data-wb-copy>copy</button></li>';
       }
-    }).catch(function () { listEl.innerHTML = '<li><span class="note">lookup failed</span></li>'; });
+    }).catch(function () {
+      if (input.value.trim() === q) listEl.innerHTML = '<li><span class="note">lookup failed</span></li>';
+    });
   }
   var debouncedLookup = debounce(runLookup, 150);
 

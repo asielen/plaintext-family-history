@@ -1,5 +1,8 @@
 """Shared pytest setup.
 
+All that a run makes in the temp folder is in one folder there, and goes when
+the run ends (tests/_temp_home.py).
+
 No test may read the owner's real Downloads folder (the capture add-on's
 download folder defaults into it): point it at a scratch folder that does
 not exist. Subprocesses inherit the setting.
@@ -12,10 +15,11 @@ follows the recorded times: refreshing ci_durations.json moves a file in or
 out of it.
 """
 import os
-import tempfile
 from pathlib import Path
 
-os.environ['FHA_DOWNLOADS_DIR'] = os.path.join(tempfile.gettempdir(), 'fha-tests-no-downloads')
+import _temp_home
+
+os.environ['FHA_DOWNLOADS_DIR'] = str(_temp_home.move_in() / 'fha-tests-no-downloads')
 
 # Each test process compiles each page template once, not once per site build
 # (tests/_template_cache.py): most of a small test build's time.

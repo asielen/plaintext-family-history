@@ -480,7 +480,7 @@ class PersonPageTests(_Base):
         self.assertNotIn('>Recordings</h2>', html)
         m = re.search(r'<blockquote class="voice-quote">(.*?)</blockquote>', html, re.S)
         self.assertIsNotNone(m, html)
-        self.assertIn(f'"{QUOTE}"', m.group(1))
+        self.assertIn(f'&ldquo;{QUOTE}&rdquo;', m.group(1))
         self.assertIn('class="fn-ref"', m.group(1))     # its footnote
         self.assertNotIn('hear it', m.group(1))          # nothing to play
 
