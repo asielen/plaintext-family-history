@@ -17865,6 +17865,31 @@ def cited_source_ids(text: str, claim_source: Callable[[str], str | None],
     return out
 
 
+_SENTENCE_END_RE = re.compile(r'[.!?]\s+')
+_SENTENCE_ABBREVIATIONS = frozenset({
+    'mr', 'mrs', 'ms', 'dr', 'jr', 'sr', 'st', 'co', 'vs', 'etc', 'no',
+    'rev', 'hon', 'gen', 'col', 'capt', 'sgt', 'lt', 'inc', 'ca', 'fl',
+})
+
+
+def sentence_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each sentence in a paragraph, the space after it
+    included. An initial ("Margaret A. Cole") or a common abbreviation
+    ("Mrs. Smith") ends none: a naive split on full stops would cut a name
+    in two."""
+    spans, start = [], 0
+    for m in _SENTENCE_END_RE.finditer(text):
+        wm = re.search(r'(\S+)$', text[: m.start()])
+        word = wm.group(1) if wm else ''
+        if len(word) == 1 and word.isalpha():        # single-letter initial
+            continue
+        if word.lower().rstrip('.') in _SENTENCE_ABBREVIATIONS:
+            continue
+        spans.append((start, m.end()))
+        start = m.end()
+    return spans + ([(start, len(text))] if text[start:].strip() else [])
+
+
 def extract_token_ids(text: str) -> list[str]:
     """Return the canonical ID of every citation token in text (lowercased).
 

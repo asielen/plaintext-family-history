@@ -3082,9 +3082,9 @@ is written until you run the same command with --apply.
 
 The plan lists every person and record that would go, the records kept with
 them taken off, each claim and event entry that changes, each link that
-becomes a plain name (by file and line), each document file and its new
-place, the photos left where they are, and any record they share with the
-family. A person tied to root_person's family is refused unless you add
+comes out or becomes plain words (by file and line), each document file and
+its new place, the photos left where they are, and any record they share
+with the family. A person tied to root_person's family is refused unless you add
 --despite-tie; the root person, the site's home and featured people and the
 numbered direct line are never set aside.
 

@@ -1324,7 +1324,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "bade2470dbbc2770743fbabe138cb2f951dd7967d81f66848a61ca973fe428f4",
+      "sha256": "f693152e1c3364553ef45b19208a3db50300e6c34f4ce7dfbc65b685177b65b6",
       "spec_version": "2.95",
       "src": "tools/_lib.py"
     },
@@ -1891,7 +1891,7 @@
     {
       "path": ".fha/tools/set_aside.py",
       "category": "operating",
-      "sha256": "b09476739ce4f7a7204cda76ccf08d67d9fa48f273804229f004dc9f4e92c3a2",
+      "sha256": "14c1de4ae5a8c6e11775ebeca256b2d6e24a419749a0f5185de88ede40b87372",
       "spec_version": "2.95",
       "src": "tools/set_aside.py"
     },
@@ -2710,7 +2710,7 @@
     {
       "path": ".fha/tools/wikitree.py",
       "category": "operating",
-      "sha256": "f3ab794c5ec4bb63933b0b0561b15f69851271f0723879bc7afe844c54098460",
+      "sha256": "b87de04cd10f629aa09b7d496d2432e1597cdfa3ffdaf6b7b35d5400acbd4a1e",
       "spec_version": "2.95",
       "src": "tools/wikitree.py"
     },
@@ -2777,7 +2777,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "61a0c7af072b0b803d69ed8786a8e7171ea13f71586413b5940efee7f58a69f7",
+      "sha256": "e9de38dc3fc140e6bae4b5ea3f8f87a60f9faad5e9ffc4f34bd8ef99e1c8daea",
       "spec_version": "2.95"
     },
     {
@@ -2795,7 +2795,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "ec62349e1495ff409aad842825b90036f74c0ab63d0242b6d4328e97c7e75005",
+      "sha256": "438cd98d64940c1ad2cb65a05e2df1def683b53f7891604646b1f0c351d6104a",
       "spec_version": "2.95"
     },
     {
@@ -2837,21 +2837,21 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "dbf3a8d135f338ade08aec83dd1a57cc62f949fc0b191f06e5c6d03c9d37017f",
+      "sha256": "0cfd6a057753cfcf2c1b9999068f48840a356a8c1b8287f89c62684c2fb2f32f",
       "spec_version": "2.95",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "9ccfc2d0a06f2433113d8c89cdcf2f9f1b220df97798d06103e563b9803b64d6",
+      "sha256": "2e0b3bd3f4a14d3646fe2b12babaac3dbc57f18f58f8be75f74222cb94f3786e",
       "spec_version": "2.95",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "b62da8aea5e389104c2a9d425216a6420efc0cb21b92aa5615528b75a0113acc",
+      "sha256": "45cdcced165ef390b7a9ce829fc2fc0e4b0ef2f71ce050cff97fd6cefc02e39d",
       "spec_version": "2.95"
     },
     {

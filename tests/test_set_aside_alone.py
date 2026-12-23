@@ -203,8 +203,8 @@ class RoundTripTests(_Base):
 
     def test_each_mention_became_what_the_plan_said(self) -> None:
         calvin = self.a.read(CALVIN_FILE)
-        self.assertIn('In 1900 the census taker found him in Fairview 1900 census, Fairview, '
-                      f'beside [[{NORA}]].\n1900 census, Fairview\n', calvin)
+        self.assertIn(f'In 1900 the census taker found him in Fairview, beside [[{NORA}]].\n'
+                      '<!-- GENERATED-BEGIN', calvin)
         self.assertNotIn('profile_photo', calvin)
         self.assertIn(f'claims: ["[[{C_CHILD}]]"]\n  - to:', calvin)     # its source: line gone
         self.assertIn('The Hartleys were here in 1900 by the census.', self.a.read(FAIRVIEW))
@@ -448,6 +448,230 @@ class OtherFormsRoundTripTests(_Base):
         self.assertRegex(folder, r'^set-aside/\d{4}-\d{2}-\d{2}_1900-u-s-census-fairview-city-breton$')
 
 
+class CitationTests(_Base):
+    """What the site shows as a small number comes out of the sentence it
+    stands in; a link the reader sees as words leaves its words."""
+
+    GOES, CLAIM = f'[[{CENSUS_SRC}]]', f'[[{C_SHARED}]]'
+    STAYS, ITS_CLAIM, OTHER = f'[[{HARTLEY_SRC}]]', f'[[{C_CHILD}]]', f'[[{NOTES_SRC}]]'
+    RESEARCH = f'people/stubs/hartley__calvin_george_research_{CALVIN}.md'
+
+    def life_story(self, *paragraphs: str, header: str = '') -> None:
+        self.a.write(CALVIN_FILE, self.a.person_text(CALVIN, header, '\n\n'.join(paragraphs) + '\n'))
+
+    def out_and_back(self, *rels: str) -> dict[str, str]:
+        """What the files hold while the record is out; then every byte back."""
+        self.a.reindex()
+        original = self.a.kept()
+        self.ok(self.a.alone('--apply'))
+        between = {rel: self.a.read(rel) for rel in rels}
+        self.a.name = self.a.folder().name
+        self.ok(self.a.undo('--apply'))
+        self.assertEqual(self.a.kept(), original)
+        self.a.reindex()
+        return between
+
+    def mentions(self) -> list[str]:
+        self.a.reindex()
+        return [line.strip() for line in self.ok(self.a.alone()).splitlines()]
+
+    def test_the_sentence_reads_as_it_did_without_the_number(self) -> None:
+        s, c, h, k = self.GOES, self.CLAIM, self.STAYS, self.ITS_CLAIM
+        cases = (
+            (f'He kept books in 1880 {s}.', 'He kept books in 1880.'),
+            (f'Ethel and Frances {s} were at home.', 'Ethel and Frances were at home.'),
+            (f'He moved[[{CENSUS_SRC}#line 9]].', 'He moved.'),
+            (f'He moved [[{C_SHARED}|by the page]], in 1880.', 'He moved, in 1880.'),
+            (f'He moved {s} {c}.', 'He moved.'),
+            (f'He moved {s} {h}.', f'He moved {h}.'),
+            (f'He moved {h} {s}.', f'He moved {h}.'),
+            (f'He moved {s}{h}.', f'He moved {h}.'),
+            (f'He moved {h}{s}.', f'He moved {h}.'),
+            (f'He moved {s}, {h}.', f'He moved {h}.'),
+            (f'He moved {h}; {s}.', f'He moved {h}.'),
+            (f'He moved {h}, {s}, {k}.', f'He moved {h}, {k}.'),
+            (f'He moved {s}, {c}, {h}.', f'He moved {h}.'),
+            (f'He moved {s} and {h}.', f'He moved {h}.'),
+            (f'He moved {h} and {s}.', f'He moved {h}.'),
+            (f'He moved {h}, {k}, and {s}.', f'He moved {h}, {k}.'),
+            (f'He moved {s}, and {h}.', f'He moved {h}.'),
+            (f'He moved {s} and stayed.', 'He moved and stayed.'),
+            (f'He moved, {s}.', 'He moved.'),
+            (f'He moved, {s}, and stayed.', 'He moved, and stayed.'),
+            (f'He moved, {s} and stayed.', 'He moved, and stayed.'),
+            (f'He moved \u2014 {s}.', 'He moved.'),
+            (f'He moved - {s}', 'He moved'),
+            (f'He moved - {s} - and stayed.', 'He moved - and stayed.'),
+            (f'He is in the directory and {s}.', 'He is in the directory.'),
+            (f'He moved ({s}).', 'He moved.'),
+            (f'He moved ({s}; {h}).', f'He moved ({h}).'),
+            (f'He moved (a census, {s}).', 'He moved (a census).'),
+            (f'He moved ({s} {h}).', f'He moved ({h}).'),
+            (f'He moved ({s}, a census).', 'He moved (a census).'),
+            (f'She wrote, "{s} He moved."', 'She wrote, "He moved."'),
+            (f'He moved. {s} He stayed.', 'He moved. He stayed.'),
+            (f'He moved.{s} He stayed.', 'He moved. He stayed.'),
+            (f'He moved {s}(in 1880).', 'He moved (in 1880).'),
+            (f'{s} He stayed.', 'He stayed.'),
+            (f'- {s} He stayed.', '- He stayed.'),
+            (f'- {s} - the page', '- the page'),
+            (f'Source: {s}', 'Source:'),
+            (f'Source: {s}.', 'Source:'),
+            (f'"He moved {s}," she wrote.', '"He moved," she wrote.'),
+            (f'**Home:** Fairview {s} \u00b7 Easton {h} \u00b7 Moline {s}',
+             f'**Home:** Fairview \u00b7 Easton {h} \u00b7 Moline'),
+            (f'**Records:** {s} \u00b7 {h}', f'**Records:** {h}'),
+            (f'**Records:** {h} \u00b7 {s}', f'**Records:** {h}'),
+            (f'| 1880 | {s} |', '| 1880 | |'),
+            (f'He moved [[{CENSUS_SRC}|by the census]].', 'He moved by the census.'),
+            (f'He moved [[{CENSUS_SRC}|by the census]] {s}.', 'He moved by the census.'),
+        )
+        self.life_story(*(before for before, _after in cases))
+        now = self.out_and_back(CALVIN_FILE)[CALVIN_FILE].split('## Biography\n')[1]
+        for (before, after), got in zip(cases, now.split('\n\n'), strict=True):
+            with self.subTest(before=before):
+                self.assertEqual(got.rstrip('\n'), after)
+
+    def test_every_page_that_numbers_its_records(self) -> None:
+        said = f'The town ate in 1900 ({self.GOES}), and well.'
+        self.life_story(said, header=f'summary: "{said}"\n')
+        self.a.write(SUPPER, self.a.read(SUPPER).replace('The town ate together.', said).replace(
+            'kind: gathering\n', f'kind: gathering\nsummary: >-\n  {said}\n'))
+        self.a.write(FAIRVIEW, f'# Fairview\n\n## Description\n{said}\n')
+        self.a.write(STORY, f'---\ntitle: The Fairview picnic\n---\n\n{said}\n')
+        for rel, text in self.out_and_back(CALVIN_FILE, SUPPER, FAIRVIEW, STORY).items():
+            with self.subTest(rel=rel):
+                self.assertEqual(text.count('The town ate in 1900, and well.'),
+                                 2 if rel in (CALVIN_FILE, SUPPER) else 1, text)
+                self.assertNotIn('1900 census, Fairview', text)
+
+    def test_a_summary_in_a_header_comes_back_as_he_wrote_it(self) -> None:
+        # `--undo` must know the comma, the brackets or the "and" that went
+        # with a citation from a change he made to the line since.
+        s, h = self.GOES, self.STAYS
+        for said, left in (
+                (f'Kept books {h} and {s}, then moved.', f'Kept books {h}, then moved.'),
+                (f'Kept books ({s}), then moved.', 'Kept books, then moved.'),
+                (f'Kept books, {s}.', 'Kept books.'),
+                (f'Kept books \u2014 {s}; {h}.', f'Kept books \u2014 {h}.'),
+                (f'Kept books - {s}', 'Kept books'),
+                (f'{s}: kept books.', 'kept books.'),
+                (f'{s}, {h}', h)):
+            with self.subTest(said=said):
+                self.life_story('He moved.', header=f'summary: "{said}"\n')
+                self.assertIn(f'\nsummary: "{left}"\n', self.out_and_back(CALVIN_FILE)[CALVIN_FILE])
+
+    def test_where_the_site_shows_the_title_the_title_stays(self) -> None:
+        # A proof, a note of his own and his research file on a person show
+        # no numbers, so taking the link out would leave a hole. At the end of
+        # a sentence the title stands in brackets, as the site puts it there.
+        s, h, title = self.GOES, self.STAYS, '1900 census, Fairview'
+        said = (f'The page {s} puts him there {self.CLAIM}.\nHe farmed {s}, and Nora did {s} {h}.\n'
+                f'He stayed\n  {s} {s}.\nHe moved ({s}).\nHe moved (a page, {s}).\n- {s}\n- See {s}\n'
+                f'- basis: {s}\nHe read {s} {h} {h} {h} before he moved.\n')
+        self.a.write(PROOF, self.a.read(PROOF).replace(f'The page {self.GOES} puts him there.\n', said))
+        self.a.write(NOTE, f'---\ntitle: The 1900 page\n---\n\n{said}')
+        self.a.write(self.RESEARCH, f'---\nid: {CALVIN}\n---\n\n## Research Notes\n{said}')
+        for rel, text in self.out_and_back(PROOF, NOTE, self.RESEARCH).items():
+            with self.subTest(rel=rel):
+                self.assertIn(
+                    f'The page {title} puts him there.\nHe farmed ({title}), and Nora did ({title}) {h}.\n'
+                    f'He stayed\n  ({title}) ({title}).\nHe moved ({title}).\nHe moved (a page, {title}).\n'
+                    f'- {title}\n- See {title}\n- basis: {title}\n'
+                    f'He read {title} {h} {h} {h} before he moved.\n',
+                    text)
+
+    def test_a_picture_of_it_goes_with_its_caption_and_a_line_left_empty_goes(self) -> None:
+        lines = (f'He moved.\n\n![[{CENSUS_SRC}]]\n\nHe stayed.\n![[{CENSUS_SRC}|The page]]\nHe farmed.\n\n'
+                 f'- {self.STAYS}\n- {self.GOES}\n- {self.GOES}.\n- {self.OTHER}')
+        left = (f'He moved.\n\n\nHe stayed.\nHe farmed.\n\n- {self.STAYS}\n- {self.OTHER}\n')
+        self.life_story(lines)
+        self.a.write(NOTE, f'# Pictures\n\n![[{CENSUS_SRC}|The page]]\nHis farm.\n')
+        now = self.out_and_back(CALVIN_FILE, NOTE)
+        self.assertEqual(now[CALVIN_FILE].split('## Biography\n')[1], left)
+        self.assertEqual(now[NOTE], '# Pictures\n\nHis farm.\n')
+
+    def test_the_plan_shows_the_sentence_and_what_is_left_behind_it(self) -> None:
+        s, h = self.GOES, self.STAYS
+        for text, link, said in (
+                (f'He kept books in 1880 {s}. He moved.', s,
+                 'is taken out of "He kept books in 1880.", which then has no record behind it'),
+                (f'He moved. He kept books {s} {h}.', s,
+                 'is taken out of "He kept books.", which then has 1 record behind it'),
+                (f'He kept books {s} {h} {self.ITS_CLAIM} for [[{NORA}]] {self.OTHER}.', s,
+                 'is taken out of "He kept books for Nora Pryor.", which then has 2 records behind it'),
+                (f'He kept books. {s} He moved {h}.', s,
+                 'is taken out of "He kept books.", which then has no record behind it'),
+                (f'He kept books. {s}, and {h} He moved.', s,
+                 'is taken out of "He kept books.", which then has 1 record behind it'),
+                (f'He kept books\nin 1880 {s} and\nin 1882 {h}.', s,
+                 'is taken out of "He kept books in 1880 and in 1882.", which then has 1 record behind it'),
+                (f'Margaret A. Cole of St. Louis was there {s}.', s,
+                 'is taken out of "Margaret A. Cole of St. Louis was there.", which then has no record '
+                 'behind it'),
+                (f'**Children:** [[{NORA}|Nora]] {h} \u00b7 Ethel {s}', s,
+                 'is taken out of "Children: Ethel", which then has no record behind it'),
+                (f'## Early life {s}\nHe moved.', s,
+                 'is taken out of "Early life", which then has no record behind it'),
+                (f'> He moved {s}\n> and stayed {h}.', s,
+                 'is taken out of "He moved and stayed.", which then has 1 record behind it'),
+                (f'- date: 1900-06-01\n  result: He moved {s}.\n  by: Rose', s,
+                 'is taken out of "result: He moved.", which then has no record behind it'),
+                (f'<!-- AI-DRAFT 2026-11-02 -->\nHe moved {s}.\n<!-- /AI-DRAFT -->', s,
+                 'is taken out of "He moved.", which then has no record behind it'),
+                (f'He moved [[{CENSUS_SRC}|by the *page*]] {h}.', f'[[{CENSUS_SRC}|by the *page*]]',
+                 'becomes plain words in "He moved by the *page*.", which then has 1 record behind it'),
+                (f'- {s}', s, 'is taken out'),
+                (f'![[{CENSUS_SRC}]]', 'the picture ![[' + CENSUS_SRC + ']]', 'is taken out'),
+                (f'![[{CENSUS_SRC}|The page]]', f'the picture ![[{CENSUS_SRC}|The page]]',
+                 'is taken out, with its caption')):
+            with self.subTest(text=text):
+                self.life_story(text)
+                line = 12 + text[:text.index(link.removeprefix('the picture '))].count('\n')
+                self.assertIn(f'{CALVIN_FILE} line {line}: {link} {said}', self.mentions())
+
+    def test_the_plan_shows_a_header_and_a_proof_the_same_way(self) -> None:
+        self.life_story('He moved.', header=f'summary: "Kept books {self.GOES}. Moved."\n')
+        lines = self.mentions()
+        self.assertIn(f'{CALVIN_FILE} line 7: {self.GOES} is taken out of "Kept books.", which then has '
+                      'no record behind it', lines)
+        self.assertIn(f'{PROOF} line 10: {self.GOES} becomes its title in "The page 1900 census, Fairview '
+                      'puts him there.", which then has no record behind it', lines)
+        self.a.write(NOTE, f'He moved. {self.GOES}\n\nHe stayed. {self.GOES} says so.\n\n'
+                           f'He farmed {self.GOES}\nnear Fairview.\n')
+        lines = self.mentions()
+        self.assertIn(f'{NOTE} line 1: {self.GOES} becomes its title in "He moved. (1900 census, '
+                      'Fairview)", which then has no record behind it', lines)
+        self.assertIn(f'{NOTE} line 3: {self.GOES} becomes its title in "1900 census, Fairview says '
+                      'so.", which then has no record behind it', lines)
+        self.assertIn(f'{NOTE} line 5: {self.GOES} becomes its title in "He farmed (1900 census, '
+                      'Fairview) near Fairview.", which then has no record behind it', lines)
+
+    def test_a_long_sentence_is_cut_and_json_carries_it(self) -> None:
+        self.life_story('He kept ' + 'very ' * 60 + f'neat books {self.GOES} {self.STAYS}.')
+        self.a.reindex()
+        link = next(link for link in json.loads(self.ok(self.a.alone('--json')))['data']['links']
+                    if link['path'] == CALVIN_FILE)
+        self.assertEqual((link['link'], link['plain'], link['records_left']), (f' {self.GOES}', '', 1))
+        self.assertLess(len(link['sentence']), 205)
+        self.assertTrue(link['sentence'].startswith('He kept very very '), link['sentence'])
+
+    def test_people_set_aside_leave_sentences_that_read_too(self) -> None:
+        wedding, person = f'[[{MARRIAGE_SRC}]]', f'[[{EDWIN}|Edwin Pryor]]'
+        self.life_story(f'He farmed beside {person} from 1891 {wedding}.')
+        self.a.reindex()
+        original = self.a.read(CALVIN_FILE)
+        out = self.ok(self.a.cli('--group-of', EDWIN, '--reason', REASON))
+        self.assertIn(f'    {CALVIN_FILE} line 12: {person} -> Edwin Pryor\n'
+                      f'    {CALVIN_FILE} line 12: {wedding} is taken out of "He farmed beside Edwin '
+                      'Pryor from 1891.", which then has no record behind it\n', out)
+        self.ok(self.a.apply())
+        self.assertIn('He farmed beside Edwin Pryor from 1891.\n', self.a.read(CALVIN_FILE))
+        self.a.name = self.a.folder().name
+        self.ok(self.a.undo('--apply'))
+        self.assertEqual(self.a.read(CALVIN_FILE), original)
+
+
 class PlanTests(_Base):
     """What he reads before anything moves."""
 
@@ -468,10 +692,13 @@ class PlanTests(_Base):
     def test_each_mention_is_listed_where_it_stands_with_what_becomes_of_it(self) -> None:
         out = self.ok(self.a.alone())
         for heading, line in (
-                ('Life stories', f'{CALVIN_FILE} line 24: [[{CENSUS_SRC}]] -> 1900 census, Fairview'),
-                ('Life stories', f'{CALVIN_FILE} line 24: [[{C_SHARED}]] is taken out (the claim '
-                                 'leaves)'),
-                ('Life stories', f'{CALVIN_FILE} line 25: ![[{CENSUS_SRC}]] -> 1900 census, Fairview'),
+                ('Life stories', f'{CALVIN_FILE} line 24: [[{CENSUS_SRC}]] is taken out of "In 1900 the '
+                                 'census taker found him in Fairview, beside Nora Pryor.", which then '
+                                 'has no record behind it'),
+                ('Life stories', f'{CALVIN_FILE} line 24: [[{C_SHARED}]] is taken out of "In 1900 the '
+                                 'census taker found him in Fairview, beside Nora Pryor.", which then '
+                                 'has no record behind it'),
+                ('Life stories', f'{CALVIN_FILE} line 25: the picture ![[{CENSUS_SRC}]] is taken out'),
                 ('Portraits', f'{CALVIN_FILE} line 7: profile_photo: 1900 census, Fairview '
                               f'({CENSUS_SRC}), taken off'),
                 ('Relationships', f'{CALVIN_FILE} line 9: Calvin George Hartley ({CALVIN}) to Nora '
@@ -488,8 +715,11 @@ class PlanTests(_Base):
                 ('Events', f'{PICNIC} line 15: claims: {C_SHARED}, taken off'),
                 ('Events', f'Harvest supper ({SUPPER_EVENT}) stays, with no record or claim behind '
                            'it'),
-                ('Place pages', f'{FAIRVIEW} line 5: [[{CENSUS_SRC}|by the census]] -> by the census'),
-                ('Proofs', f'{PROOF} line 10: [[{CENSUS_SRC}]] -> 1900 census, Fairview'),
+                ('Place pages', f'{FAIRVIEW} line 5: [[{CENSUS_SRC}|by the census]] becomes plain words '
+                                'in "The Hartleys were here in 1900 by the census.", which then has no '
+                                'record behind it'),
+                ('Proofs', f'{PROOF} line 10: [[{CENSUS_SRC}]] becomes its title in "The page 1900 '
+                           'census, Fairview puts him there.", which then has no record behind it'),
                 ('Other records', f'{COPY} line 9: original: obtained: 1900 census, Fairview '
                                   f'({CENSUS_SRC}), taken off'),
                 ('Other records', f'{COPY} line 10: copy_of: 1900 census, Fairview ({CENSUS_SRC}), '

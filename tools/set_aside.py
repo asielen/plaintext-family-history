@@ -12,15 +12,15 @@ An online tree brought in a family whose tie to the owner's was later
 disproved. Before anything moves he sees, in plain words with each id beside
 its name: every person and record that would go, every record that stays
 with them taken off, each claim that leaves or loses a person, each entry
-removed from an event's lists, each link that becomes a plain name (by file
-and line), each document file and its new place, the photos left where they
-are, and any record the set shares with his family. Nothing is written
-until he runs the same command with `--apply`, which makes the plan again,
-carries it out with a journal on disk (a failure or Ctrl+C puts everything
-back; a run cut off harder is put back by `--resume-undo`) and writes the
-folder's MANIFEST.md. `--list` shows every set-aside folder, and `--undo
-FOLDER` puts one back from its manifest (the plan, then `--apply`), through
-the same journal.
+removed from an event's lists, each link that comes out or becomes plain
+words (by file and line), each document file and its new place, the photos
+left where they are, and any record the set shares with his family. Nothing
+is written until he runs the same command with `--apply`, which makes the
+plan again, carries it out with a journal on disk (a failure or Ctrl+C puts
+everything back; a run cut off harder is put back by `--resume-undo`) and
+writes the folder's MANIFEST.md. `--list` shows every set-aside folder, and
+`--undo FOLDER` puts one back from its manifest (the plan, then `--apply`),
+through the same journal.
 
 One record filed by mistake (the 1900 census page of another Edwin Pryor)
 comes out by itself with `--alone`: the record goes with the claims in it,
@@ -103,6 +103,7 @@ import os
 import re
 import sqlite3
 import sys
+import textwrap
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -176,6 +177,7 @@ from _lib import (  # noqa: E402
     result_fail,
     root_generation_seed_position,
     safe_load_yaml,
+    sentence_spans,
     slugify,
     split_yaml_comment,
     spouse_parties,
@@ -382,7 +384,7 @@ class _Archive:
       companions    p-id -> [paths] of its other people/ files (views, research)
       sources       s-id -> {'path', 'meta', 'title', 'claims', 'lines'}
       events        e-id -> {'path', 'event', 'title', 'lines'}
-      claim_ids     every claim id the sources hold
+      claim_ids     claim id -> the source that holds it
       prose_files   every .md file the link sweep reads
     """
 
@@ -393,7 +395,7 @@ class _Archive:
         self.companions: dict[str, list[Path]] = collections.defaultdict(list)
         self.sources: dict[str, dict] = {}
         self.events: dict[str, dict] = {}
-        self.claim_ids: set[str] = set()
+        self.claim_ids: dict[str, str] = {}
         self.claim_values: dict[str, str] = {}
         self.prose_files: list[Path] = []
         # Record files that will not read: the plan is refused, never drawn
@@ -436,7 +438,7 @@ class _Archive:
                                  'lines': text.split('\n')}
             for c in claims:
                 if c.get('id'):
-                    self.claim_ids.add(normalize_id(str(c['id'])))
+                    self.claim_ids[normalize_id(str(c['id']))] = sid
                     self.claim_values[normalize_id(str(c['id']))] = str(c.get('value') or '')
         for path in event_files(root, on_error=on_error):
             ev = read_event(path)
@@ -453,8 +455,7 @@ class _Archive:
             self.prose_files.extend(files[name])
         self.alias_map = build_alias_map(
             dict(rec['meta'], id=pid) for pid, rec in self.people.items())
-        self.known_ids = (set(self.people) | set(self.sources) | self.claim_ids
-                          | set(self.events))
+        self.known_ids = {*self.people, *self.sources, *self.claim_ids, *self.events}
         # Names and every id a record answers to, its `aliases:` included
         # (SPEC §18): a source merged into another keeps its old id there,
         # and a link written with that id means the record that holds it.
@@ -1345,6 +1346,167 @@ def _frontmatter_scalars(lines: list[str]) -> list[tuple[int, str, str]]:
 # A picture put in his writing, by its file or its record's code (SPEC §21).
 _PICTURE_RE = re.compile(r'!\[\[\s*([^\[\]|]+?)\s*(?:\|[^\[\]]*)?\]\]')
 
+# A line of his writing is read with its links covered, so that a comma or a
+# full stop in one is never taken for his: a citation or a picture, which
+# comes out, by `_CITED`, a record shown by its title by `_TITLED`, and any
+# other link by `x`.
+_CITED, _TITLED = '\x01', '\x02'
+_LIST_MARK = r'(?:[-*+]|\d{1,3}[.)])'
+_ONLY_MARKS_RE = re.compile(rf'\s*(?:>\s*)*(?:{_LIST_MARK}\s*)?')
+# What may stand before the first word of a line or of a header field.
+_LINE_START_RE = re.compile(rf'(?:[A-Za-z_][\w-]*:)?\s*(?:>\s*)*(?:{_LIST_MARK}\s+)?["\'“‘]?')
+_POINTS_AT_RE = re.compile(r'(?:[(\[:]|\b(?:and|as|at|by|from|in|is|of|on|or|per|see|the|to|via|was|with))'
+                           r'\s*$', re.I)
+# What follows a title that ends a clause: more of them, then a stop or the
+# end of the line.
+_CLAUSE_ENDS = rf'[\s,;{_TITLED}]*(?:[.,;:!?"\']|(?m:$))'
+# What parts a citation from the words before it, or from the next citation.
+_PARTED = r'\s*(?:,?\s*\band\b|[,;·&–—]|(?<=\s)-(?=\s))\s*'
+
+
+def _covered(arch: _Archive, line: str, numbered: bool) -> tuple[str, list[tuple]]:
+    """A line with its links covered, and the links in order: (id, the words
+    he gave it, its span, what is done with it). `numbered`: the site shows a
+    record cited here as a small number, so a link with no words of its own
+    is a 'citation', as a link to a claim is everywhere."""
+    links = []
+    for rid, display, (a, b) in arch.line_links(line):
+        embed = line[:a].endswith('!')
+        kind = {'C': 'citation', 'S': 'picture' if embed else 'words' if display else
+                'citation' if numbered else 'title'}.get(id_type_of(rid), 'name')
+        links.append((rid, display, (a - embed, b), kind))
+    for _rid, _display, (a, b), kind in links:
+        mark = {'citation': _CITED, 'picture': _CITED, 'title': _TITLED}.get(kind, 'x')
+        line = line[:a] + mark * (b - a) + line[b:]
+    return line, links
+
+
+def _ends_a_clause(line: str, a: int, b: int, starts: bool) -> bool:
+    """Does the title at `a` to `b` of a covered line stand after his words, at
+    the end of a sentence or a part of one? The site puts it in brackets there
+    in a proof ("born in New York (1880 U.S. Census …)."), or the title would
+    run on from the words before it. Words that point at the record ("see",
+    "from") take the title as it is."""
+    if starts if _LINE_START_RE.fullmatch(line[:a]) else _POINTS_AT_RE.search(line[:a]):
+        return False
+    return bool(re.match(_CLAUSE_ENDS, line[b:]))
+
+
+def _citation_span(line: str, a: int, b: int, starts: bool, ends: bool) -> tuple[int, int]:
+    """What comes out of a covered line with the citation at `a` to `b`: the
+    space before it, brackets that hold nothing else, and the comma, dash or
+    "and" that parts it from another citation or would be left hanging.
+    `starts`, `ends`: the paragraph does, with this line."""
+    while line[:a].rstrip().endswith('(') and line[b:].lstrip().startswith(')'):
+        a, b = line.rindex('(', 0, a), line.index(')', b) + 1
+    opens = _LINE_START_RE.fullmatch(line[:a])
+    first = opens or re.search(r'(?:[(\[“‘]|\s["\'])$', line[:a])
+    before = None if first else re.search(_PARTED + '$', line[:a])
+    after = re.compile(_PARTED).match(line, b)
+    rest = line[b:].lstrip()
+    if before and line[:before.start()].endswith(_CITED):
+        a = before.start()
+    elif after and line[after.end():].startswith(_CITED):
+        return a, after.end()
+    elif before and (ends if rest in ('', '"', "'", '”', '’') else
+                     re.match(r'[.,;:!?)·–—|]|-\s', rest)):
+        a = before.start()
+    if first and rest:
+        stops = '.!?' if opens and starts else ''
+        b = len(line) - len(re.sub(rf'^(?:[{stops},;:·&–—]|-(?=\s))\s*', '', rest))
+    if b == len(line) or not (first or re.match(rf'[\w(\[{_CITED}]', line[b:])):
+        a = len(line[:a].rstrip())
+    return a, b
+
+
+def _link_edits(arch: _Archive, line: str, numbered: bool, going: set[str] | None = None,
+                starts: bool = True, ends: bool = True) -> tuple[str, list[dict]]:
+    """A line as it reads without its links, and the edit for each of them, in
+    order: what comes out of the line (`link`, from column `at`), the words
+    put in its place (`plain`), and its `kind`. Each edit's column holds once
+    those to its right are made. `going` leaves every other link as it is."""
+    covered, links = _covered(arch, line, numbered)
+    edits = []
+    for rid, display, (a, b), kind in reversed(links):
+        if going is not None and rid not in going:
+            continue
+        plain = ''
+        if kind in ('citation', 'picture'):
+            a, b = _citation_span(covered, a, b, starts, ends)
+        else:
+            plain = arch.plain(rid, display, line[a:b].lstrip('!'))
+            if kind == 'title' and _ends_a_clause(covered, a, b, starts):
+                plain = f'({plain})'
+        edits.append({'at': a, 'id': rid, 'link': line[a:b], 'plain': plain, 'kind': kind,
+                      **({'caption': display or ''} if kind == 'picture' else {})})
+        line = line[:a] + plain + line[b:]
+        covered = covered[:a] + (_TITLED if kind == 'title' else 'x') * len(plain) + covered[b:]
+    return line, edits[::-1]
+
+
+def _only_words(line: str) -> str:
+    """A line with spaces for the `>` marks of a quoted letter and for a
+    comment (`<!-- AI-DRAFT … -->`)."""
+    return re.sub(r'^\s*(?:>\s*)+|<!--.*?-->', lambda m: ' ' * len(m.group()), _bare(line))
+
+
+def _paragraph(lines: list[str], i: int, top: int) -> tuple[int, int]:
+    """The first and last line of the paragraph, list entry or header field
+    that line `i` is in (`top`: the first line after the header)."""
+    def apart(n: int) -> bool:
+        return not re.match(r'\s*(?!#{1,6}\s|---\s*$|```)\S', _only_words(lines[n]))
+
+    def begins(n: int) -> bool:
+        return bool(re.match(r'[A-Za-z_][\w-]*:' if n < top else
+                             rf'\s*(?:{_LIST_MARK}\s|[a-z][\w-]*:\s|!\[\[|\||\*\*[^*]+:\*\*)',
+                             _only_words(lines[n])))
+    first = last = i
+    if apart(i):
+        return i, i
+    while first > 0 and not begins(first) and not apart(first - 1):
+        first -= 1
+    while last + 1 < len(lines) and not apart(last + 1) and not begins(last + 1):
+        last += 1
+    return first, last
+
+
+def _sentence_left(arch: _Archive, lines: list[str], i: int, at: int, targets: set[str],
+                   numbered: bool, top: int) -> dict:
+    """The sentence a citation on line `i` stands in, as he will read it once
+    what goes is out (a citation after the full stop is of the sentence
+    before it; on a "**Children:** Ethel · Frances" line, the one entry), and
+    how many other records it still cites."""
+    first, last = _paragraph(lines, i, top)
+    text = ''
+    for n in range(first, last + 1):
+        at += len(text) if n == i else 0
+        text += _only_words(lines[n]) + '\n'
+    # What stands after a full stop and cites belongs to the sentence before.
+    run = rf'{_CITED}[\s{_CITED}]*'
+    covered = re.sub(rf'{run}(?:{_PARTED}{run})*|(?<=[.!?]\s){_TITLED}+(?={_CLAUSE_ENDS})',
+                     lambda m: ' ' * len(m.group()), _covered(arch, text, numbered)[0])
+    start, end = 0, len(text)
+    for m in re.finditer(r'\s·\s', covered):
+        if m.end() > at:
+            end = m.start()
+            break
+        start = m.end()
+    label = re.match(rf'\s*(?:{_LIST_MARK}\s+)?(\*\*[^*]+:\*\*)', covered) if start else None
+    a, b = next(((start + a, start + b) for a, b in sentence_spans(covered[start:end])
+                 if start + b > at), (start, end))
+    words, edits = _link_edits(arch, text[a:b], numbered)
+    if a == 0:
+        words = re.sub(r'^[\w-]+:\s*(?:[>|][-+]?\s)?' if first < top else
+                       rf'^\s*(?:{_LIST_MARK}|#+)\s', '', words)
+    if first < top:
+        words = words.strip().strip('"\'')
+    if label:
+        words = f'{label.group(1)} {words}'
+    cited = {e['id'] if id_type_of(e['id']) == 'S' else arch.claim_ids.get(e['id'])
+             for e in edits if e['kind'] != 'name' and e['id'] not in targets} - {None}
+    return {'sentence': textwrap.shorten(words.replace('**', ''), 200, placeholder=' …'),
+            'records_left': len(cited)}
+
 
 def _plan_links(arch: _Archive, targets: set[str], moving: set[Path], photos: _Photos,
                 ) -> tuple[list[dict], list[dict], list[str], list[str], dict[str, set[str]],
@@ -1358,6 +1520,7 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path], photos: _P
     names any of it, anywhere; and {file: each picture in his writing that is
     a photo of a record that goes, named by its file}."""
     links, list_edits, generated, views, naming, pictures = [], [], [], [], {}, {}
+    pages = {rec['path'] for rec in (*arch.people.values(), *arch.events.values())}
 
     def target(raw: str) -> str | None:
         # Only a link or an id by itself: `title: Edwin Pryor` is his words,
@@ -1429,6 +1592,7 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path], photos: _P
                 j += 1
         block = _find_claims_block(lines)
         in_region = generated_region_line_mask(lines)
+        numbered = path in pages or rel.startswith(('places/', f'{NARRATIVES_REL}/'))
         for i in header + list(range(start, len(lines))):
             line = lines[i]
             if block and block[0] <= i <= block[1]:
@@ -1441,25 +1605,16 @@ def _plan_links(arch: _Archive, targets: set[str], moving: set[Path], photos: _P
                         list_edits.append({'path': rel, 'line': i + 1, 'field': 'refs',
                                            'id': rid, 'kind': 'entry'})
                 continue
-            hits = [h for h in arch.line_links(line) if h[0] in targets]
-            if not hits:
+            if not any(tid in targets for tid, _display, _span in arch.line_links(line)):
                 continue
             if in_region[i]:
                 generated.append(rel)
                 continue
-            for tid, display, (a, b) in hits:
-                plain = arch.plain(tid, display, line[a:b])
-                if a > 0 and line[a - 1] == '!':
-                    a -= 1      # an embed shows the record there: the mark goes with it
-                if id_type_of(tid) == 'C':
-                    # A link to a claim that leaves is taken out, with the
-                    # space before it, never swapped for the claim's words.
-                    start = a - 1 if a > 0 and line[a - 1] == ' ' else a
-                    links.append({'path': rel, 'line': i + 1, 'id': tid,
-                                  'link': line[start:b], 'plain': ''})
-                    continue
-                links.append({'path': rel, 'line': i + 1, 'id': tid,
-                              'link': line[a:b], 'plain': plain})
+            first, last = _paragraph(lines, i, start)
+            for e in _link_edits(arch, _bare(line), numbered, targets, first == i, last == i)[1]:
+                links.append({'path': rel, 'line': i + 1, **e, **(
+                    {} if e['kind'] == 'name' else
+                    _sentence_left(arch, lines, i, e['at'], targets, numbered, start))})
     if unreadable:
         raise _unreadable_files_refusal(unreadable, arch.root)
     links.sort(key=lambda link: (link['path'], link['line']))
@@ -2301,8 +2456,8 @@ def _block_end(lines: list[str], i: int, limit: int) -> int:
 
 def _apply_line_ops(arch: _Archive, lines: list[str], ops: list[dict]) -> list[str]:
     """The record's lines with the plan's line edits made: list entries and
-    header entries taken off, links made plain names. The line numbers are
-    the plan's, read against these same lines."""
+    header entries taken off, links taken out or made plain words. The line
+    numbers are the plan's, read against these same lines."""
     lines = list(lines)
     span = frontmatter_fence_span(lines)
     limit = span[1] if span else len(lines)
@@ -2310,7 +2465,7 @@ def _apply_line_ops(arch: _Archive, lines: list[str], ops: list[dict]) -> list[s
     emptied: set[int] = set()
     rel_items = None
     merged_heads: dict[int, tuple[str, int]] = {}
-    for op in sorted(ops, key=lambda o: o['line']):
+    for op in sorted(ops, key=lambda o: (o['line'], -o.get('at', 0))):
         i = op['line'] - 1
         if not 0 <= i < len(lines) or i in deleted:
             raise _EditProblem(f'line {op["line"]} is not as the plan read it')
@@ -2416,9 +2571,13 @@ def _apply_line_ops(arch: _Archive, lines: list[str], ops: list[dict]) -> list[s
             else:
                 raise _EditProblem(f'line {op["line"]} is not in a merged_from: claims: list')
         elif kind == 'link':
-            if op['link'] not in line:
+            at = op['at']
+            if not line.startswith(op['link'], at):
                 raise _EditProblem(f'line {op["line"]} no longer reads as the plan read it')
-            lines[i] = _same_end(lines[i], line.replace(op['link'], op['plain'], 1))
+            new = line[:at] + op['plain'] + line[at + len(op['link']):]
+            lines[i] = _same_end(lines[i], new)
+            if not op['plain'] and _ONLY_MARKS_RE.fullmatch(new):
+                deleted.add(i)      # a picture's own line, or a list entry that held only it
         else:   # pragma: no cover - the ops are made by _file_ops
             raise _EditProblem(f'an unknown edit ({kind})')
     # A merged_from: claims: list that lost every entry reads `claims: []`.
@@ -2840,8 +2999,8 @@ def _file_ops(data: dict, arch: _Archive) -> dict[str, dict]:
         else:
             add(e['path'], {'kind': 'refs', 'line': e['line'], 'id': e['id']}, '')
     for link in data['links']:
-        add(link['path'], {'kind': 'link', 'line': link['line'], 'link': link['link'],
-                           'plain': link['plain']})
+        add(link['path'], {'kind': 'link', 'line': link['line'], 'at': link['at'],
+                           'link': link['link'], 'plain': link['plain']})
     return files
 
 
@@ -3847,9 +4006,11 @@ def _id_meant(value) -> str | None:
     return rid if is_valid_id(rid) else None
 
 
-# A link in a line of words, with what a set-aside takes out along with it:
-# the space before it, and the `!` of an embed.
-_LINK_IN_WORDS_RE = re.compile(r'\s?!?\[\[[^\[\]]*\]\]')
+# A link in a line of words, with what a set-aside takes out along with it
+# (`_citation_span`): the spaces, brackets and marks beside it, and the `!` of
+# an embed.
+_LINK_IN_WORDS_RE = re.compile(r'(?:[\s(,;·&–—-]|\band\b)*!?\[\[[^\[\]]*\]\]'
+                               r'(?:[\s).,;:!?·&–—-]|\band\b)*')
 
 
 def _names_a_record(value) -> bool:
@@ -3886,11 +4047,13 @@ def _only_adds(cur, new) -> bool:
         return True
     if cur == new or (_id_meant(cur) and _id_meant(cur) == _id_meant(new)):
         return True
-    if not isinstance(cur, str) or _id_meant(cur):
+    if not isinstance(cur, str):
         return False
-    words = _LINK_IN_WORDS_RE.split(_as_ref(new))
-    return bool(_id_meant(new)) or (
-        len(words) > 1 and bool(re.fullmatch('.*?'.join(map(re.escape, words)), cur, re.S)))
+    if _id_meant(cur):      # one of the links `new` holds, or a change of his
+        return _id_meant(cur) in {tid for tid, *_ in extract_tokens(_as_ref(new))}
+    first, *more = map(re.escape, _LINK_IN_WORDS_RE.split(_as_ref(new)))
+    return bool(_id_meant(new)) or (bool(more) and bool(re.fullmatch(
+        '.*?'.join([first, *filter(None, more[:-1]), more[-1]]), cur, re.S)))
 
 
 def _header_of(text: str):
@@ -4690,9 +4853,18 @@ def _change_lines(data: dict, label) -> list[tuple[str, str, int | None, str]]:
         what = 'becomes the plain name' if plain else 'taken off'
         out.append(('list', e['path'], e['line'], f"{e['field']}: {label(e['id'])}, {what}"))
     for link in data['links']:
-        out.append(('link', link['path'], link['line'],
-                    f"{link['link']} -> {link['plain']}" if link['plain'] else
-                    f"{link['link'].strip()} is taken out (the claim leaves)"))
+        written = re.search(r'!?\[\[.*?\]\]|\[[^\[\]]*\]', link['link']).group()
+        n = link.get('records_left')
+        words = {'name': f"{written} -> {link['plain']}",
+                 'picture': f'the picture {written} is taken out'
+                            + (', with its caption' if link.get('caption') else ''),
+                 'citation': f'{written} is taken out',
+                 'words': f'{written} becomes plain words',
+                 'title': f'{written} becomes its title'}[link['kind']]
+        if link.get('sentence') and link['kind'] != 'picture':
+            words += (f" {'in' if link['plain'] else 'of'} \"{link['sentence']}\", which then has "
+                      f"{n or 'no'} record{'' if n == 1 or not n else 's'} behind it")
+        out.append(('link', link['path'], link['line'], words))
     return out
 
 
@@ -4850,8 +5022,8 @@ def _alone_lines(data: dict, label) -> list[str]:
     for eid in data['events_left_bare']:
         places['Events'][f'      {label(eid)} stays, with no record or claim behind it'] = 1
     if changes:
-        out.append(f'  Mentions of {it} in what stays ({len(changes)}). A link becomes plain '
-                   'words, and an entry in a list comes off:')
+        out.append(f'  Mentions of {it} in what stays ({len(changes)}). A citation comes out, any '
+                   'other link becomes plain words, and an entry in a list comes off:')
         for place in _MENTION_PLACES:
             if places[place]:
                 out.append(f'    {place}:')
@@ -5020,7 +5192,7 @@ def _people_lines(data: dict, label) -> list[str]:
             ('claim-link', 'Claims that leave, taken off what stays ({n}):'),
             ('field', 'Records that go, taken off the fields that name them ({n}):'),
             ('list', 'Entries taken off notes and stories ({n}):'),
-            ('link', f"Links turned into plain names ({{n}} in {files} "
+            ('link', f"Links taken out or made plain words ({{n}} in {files} "
                      f"file{'s' if files != 1 else ''}):")):
         if changes[kind]:
             out += [f'  {heading.format(n=len(changes[kind]))}', *changes[kind]]
@@ -5107,9 +5279,9 @@ is written until you run the same command with --apply.
 
 The plan lists every person and record that would go, the records kept with
 them taken off, each claim and event entry that changes, each link that
-becomes a plain name (by file and line), each document file and its new
-place, the photos left where they are, and any record they share with the
-family. A person tied to root_person's family is refused unless you add
+comes out or becomes plain words (by file and line), each document file and
+its new place, the photos left where they are, and any record they share
+with the family. A person tied to root_person's family is refused unless you add
 --despite-tie; the root person, the site's home and featured people and the
 numbered direct line are never set aside.
 
