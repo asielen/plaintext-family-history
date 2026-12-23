@@ -171,6 +171,19 @@ class ReadSetAsideTests(_SetAsideArchive):
                    _person(EDWIN, 'Edwin Pryor'))
         self.assertEqual(_lib.read_set_aside(self.root)[EDWIN].date, '2026-12-20')
 
+    def test_the_photos_held_go_with_the_people(self) -> None:
+        # The shared site keeps these home while the folder is there.
+        photo = 'photos/pryor/nora.jpg'
+        for written, held in (([photo], (photo,)), (photo, ()), (None, ())):
+            with self.subTest(written=written):
+                self.write(f'{FOLDER}/MANIFEST.md', _lib.set_aside_manifest_block(
+                    '2026-12-14', 'No family of ours', f'fha set-aside {NORA}',
+                    [{'id': NORA}, {'id': NOTES_SRC}], [{'id': C_LEFT, 'source': CENSUS_SRC}],
+                    extra={'photos_held': written}))
+                self.assertEqual(
+                    {rid: gone.photos_held for rid, gone in _lib.read_set_aside(self.root).items()},
+                    {EDWIN: held, NORA: held, NOTES_SRC: (), C_LEFT: (), C_NOTES: ()})
+
     def test_no_folder_is_nothing_set_aside(self) -> None:
         shutil.rmtree(self.root / 'set-aside')
         self.assertEqual(_lib.read_set_aside(self.root), {})

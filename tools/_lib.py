@@ -15314,6 +15314,8 @@ def _ids_in_text(text: str) -> str:
 #   claims:                        # the claims that left with them
 #     - id: c-...
 #       source: s-...
+#   photos_held:                   # photos that would come out on the shared
+#     - photos/pryor/nora.jpg      # site without them, so it keeps them home
 
 SET_ASIDE_DIR = 'set-aside'
 DOCUMENTS_SET_ASIDE_DIR = '_set-aside'
@@ -15378,7 +15380,9 @@ class SetAside(NamedTuple):
     `date` is `yyyy-mm-dd`, or '' when neither the manifest nor the folder
     name gives one; `name` and `path` are the manifest's, '' when not given;
     `has_manifest` is False for a folder with no MANIFEST.md; `source` is a
-    claim's source id, '' for a record or when not known."""
+    claim's source id, '' for a record or when not known; `photos_held` are,
+    for a person, the photos the shared site keeps home while the folder is
+    there."""
     id: str
     folder: str
     date: str
@@ -15387,6 +15391,7 @@ class SetAside(NamedTuple):
     path: str = ''
     has_manifest: bool = True
     source: str = ''
+    photos_held: tuple[str, ...] = ()
 
 
 def set_aside_manifest_block(date: str, reason: str, command: str,
@@ -15396,8 +15401,9 @@ def set_aside_manifest_block(date: str, reason: str, command: str,
     shape `read_set_aside` reads: `records` are dicts with `id` and, where
     known, `name` and `path`; `claims` dicts with `id` and `source`.
 
-    `extra` holds the further keys `fha set-aside --apply` writes (its moves
-    and edits), after these; the readers ignore them. A text that runs over
+    `extra` holds the further keys `fha set-aside --apply` writes
+    (`photos_held`, which `read_set_aside` reads too, then its moves and
+    edits, which only the undo reads), after these. A text that runs over
     several lines (a claim as it was written) is written as a `|` block, so
     a person reading the manifest sees it line for line."""
     _require_yaml()
@@ -15554,12 +15560,13 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
         data = _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST) if has_manifest else {}
         m = _SET_ASIDE_DATE_RE.match(folder.name)
         date = _set_aside_day(data.get('date'), m.group(1) if m else '')
+        held = tuple(map(str, held)) if isinstance(held := data.get('photos_held'), list) else ()
         here: dict[str, SetAside] = {}
 
         def add(rid: str, name: str = '', path: str = '', source: str = '') -> None:
             if rid and is_valid_id(rid) and rid not in here:
                 here[rid] = SetAside(rid, rel, date, manifest, name, path, has_manifest,
-                                     source)
+                                     source, held if rid.startswith('p-') else ())
 
         for key in ('records', 'claims'):
             entries = data.get(key)

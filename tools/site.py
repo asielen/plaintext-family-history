@@ -26310,11 +26310,16 @@ class _SiteBuilder:
 
     def _photos_listed_aside(self) -> dict[str, list[str]]:
         """{photo (`_lib.same_photo_key`): the records in `set-aside/` that
-        list it}. Read once per build, with what was set aside."""
+        list it, and the people there it stays home for (`photos_held:` in the
+        manifest, which answers `_set_aside_code` for them)}. Read once per
+        build, with what was set aside."""
         if self._set_aside_photos is None:
             self._set_aside_photos = {}
             self._set_aside_ids = read_set_aside(self.archive_root)
             for sid, entry in self._set_aside_ids.items():
+                for photo in entry.photos_held:
+                    self._set_aside_photos.setdefault(same_photo_key(photo), []).append(sid)
+                    self._set_aside_codes[sid] = False, self.archive_root / entry.manifest
                 if not sid.startswith('s-') or not entry.path:
                     continue
                 try:
@@ -28943,13 +28948,16 @@ class _SiteBuilder:
 
     def _source_reason(self, sids) -> str:
         for sid in sids:
+            if str(sid).startswith('p-'):
+                return self._shows_reason('')
             row = self.source_meta.get(normalize_id(str(sid))) if sid else None
             if row is not None and (row['source_type'] or '') == 'dna':
                 return 'it is DNA evidence'
         return 'its record is kept off the shared site'
 
     def _sources_listing(self, alias_path: str) -> list[str]:
-        """The sources whose `files:` list this path, as the record spells it."""
+        """The sources whose `files:` list this path, as the record spells it,
+        and what was set aside with it (`_photos_listed_aside`)."""
         try:
             if self._sources_by_lower_path is None:
                 by_path: dict[str, list] = {}
@@ -28958,7 +28966,8 @@ class _SiteBuilder:
                 self._sources_by_lower_path = by_path
         except sqlite3.DatabaseError:
             return []
-        return list(self._sources_by_lower_path.get(_sql_lower(alias_path), ())) if alias_path is not None else []
+        aside = self._photos_listed_aside().get(same_photo_key(alias_path or ''), [])
+        return aside + self._sources_by_lower_path.get(_sql_lower(alias_path), []) if alias_path is not None else []
 
     def _group_sources(self, key: str) -> list[str]:
         """Every source any version of this photo belongs to: its SOURCE:
