@@ -1067,8 +1067,9 @@ class TreeFrameTests(unittest.TestCase):
                                  clear: s.right <= t.left + 1 || s.bottom <= t.top + 1, top: s.top, below: innerHeight - s.bottom}}; }})()""")
                     self.assertTrue(got['inside'], got)
                     self.assertTrue(got['clear'], got)
-                    self.assertGreaterEqual(got['top'], 0)
-                    self.assertGreaterEqual(got['below'], 0)
+                    # To the pixel: a browser scrolls a page by whole ones.
+                    self.assertGreater(got['top'], -1)
+                    self.assertGreater(got['below'], -1)
 
     # The people whose shapes lie under any of the three buttons, looked for
     # at 81 points of each.

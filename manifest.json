@@ -2185,7 +2185,7 @@
     {
       "path": ".fha/tools/site_punct.py",
       "category": "operating",
-      "sha256": "bd6503663420c5426f8545182ffe2d635ab55df6419233ecb43ab0572049fc4c",
+      "sha256": "098b72de1a7cb0a94781e9700e05ab26fa6c2305e44f2bd0ae14b18e9e46e14c",
       "spec_version": "2.94",
       "src": "tools/site_punct.py"
     },

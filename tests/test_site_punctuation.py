@@ -227,7 +227,8 @@ class WholeSiteTests(unittest.TestCase):
         (root / 'documents').mkdir(exist_ok=True)
         (root / 'documents' / 'harvest.txt').write_text(cls.PRINTED + '\n', encoding='utf-8')
         config = root / 'fha.yaml'
-        config.write_text(config.read_text(encoding='utf-8') + '  calendar: true\n', encoding='utf-8')
+        config.write_text(config.read_text(encoding='utf-8') + '  calendar: true\n  archive_name: "The O\'Briens\' pages"\n',
+                          encoding='utf-8')
 
     def page(self, rel: str) -> str:
         return html.unescape((self.out / rel).read_text(encoding='utf-8'))
@@ -303,10 +304,12 @@ class WholeSiteTests(unittest.TestCase):
               out.push(e.getAttribute('aria-label') || '', e.getAttribute('title') || ''); });
             return out.join(' ').replace(/\\s+/g, ' '); })"""
         mary, thomas = boxes.MARY, boxes._pid(1)
-        for rel, part, words in (
-                (f'charts.html#start={thomas}&type=fan', '.chart-page', 'Mary O’Brien'),
-                (f'charts.html#start={thomas}&type=pedigree', '.chart-page', 'Mary O’Brien'),
-                (f'charts.html#start={mary}&type=descendants', '.chart-page', 'Thomas O’Brien'),
+        # The site's own name stands at the foot of a printed chart.
+        foot = 'The O’Briens’ pages. Printed'
+        for rel, part, *words in (
+                (f'charts.html#start={thomas}&type=fan', '.chart-page', 'Mary O’Brien', foot),
+                (f'charts.html#start={thomas}&type=pedigree', '.chart-page', 'Mary O’Brien', foot),
+                (f'charts.html#start={mary}&type=descendants', '.chart-page', 'Thomas O’Brien', foot),
                 (f'persons/{mary}.html', '.family-tree', 'Thomas O’Brien'),
                 (f'related.html#a={mary}&b={thomas}', '.relate-page', 'Thomas O’Brien is Mary O’Brien’s child'),
                 (f'related.html#a={mary}&b={boxes._pid(2)}', '.relate-page', 'No family tie is recorded')):
@@ -315,7 +318,8 @@ class WholeSiteTests(unittest.TestCase):
                 tab.wait_for(f"!!document.querySelector('{part} svg.family-chart') || /No family tie/.test(document.body.textContent)",
                              what='the drawing')
                 text = tab.value(f"{said}('{part}')")
-                self.assertIn(words, text)
+                for told in words:
+                    self.assertIn(told, text)
                 self.assertNotRegex(text, '[\'"]')
 
     @unittest.skipUnless(CHROME, 'no Chrome or Edge on this machine')
