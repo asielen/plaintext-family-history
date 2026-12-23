@@ -1510,14 +1510,15 @@ class PortraitTests(_Base):
 
     def test_the_code_of_a_record_joined_to_it_means_that_records_photo(self) -> None:
         # The picnic's record was joined to the notes, and its code is still
-        # Nora's portrait. The notes list her with Edwin first.
+        # Nora's portrait. The join noted the photo each code was showing.
         joined = 's-pc00000001'
         self.a.write(self.PICNIC_PHOTO, 'jpg')
         self.lists(NOTES, self.PICNIC_PHOTO)
         self.a.write(NOTES, self.a.read(NOTES).replace(
             f'id: {NOTES_SRC}\n', f'id: {NOTES_SRC}\naliases: [{NOTES_SRC}, {joined}]\nmerged_from:\n'
             f'  - source: {joined}\n    files:\n      - from: {self.PICNIC_PHOTO}\n'
-            f'        to: {self.PICNIC_PHOTO}\n', 1))
+            f'        to: {self.PICNIC_PHOTO}\n    pictures:\n      {joined}: {self.PICNIC_PHOTO}\n'
+            f'      {NOTES_SRC}: {self.PHOTO}\n', 1))
         self.lists(HARTLEY, self.PICNIC_PHOTO)
         codes = {name: [f'SOURCE: {NOTES_SRC}'] for name in ('edwin-and-nora.jpg', 'picnic.jpg')}
         for catalog in (False, True):

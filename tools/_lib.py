@@ -251,7 +251,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    photoindex_status         - classify .cache/photos.sqlite freshness for find/doctor
 #    photo_reconcile_route     - can `fha reconcile` find a moved photo here, and how
 #    catalog_photo_named       - the cataloged photo a written reference means (s-id, path, file name)
-#    pictures_of_code          - the pictures a joined record's code means, the kept one's or the one that went
+#    open_photo_catalog        - the photo catalog read as it stands, or None
+#    picture_shown             - the picture the site shows for a source's code; noted_picture, after a join
 #    photo_retie_same_named    - which same-named files count as candidates (#297)
 #    photo_retie_target        - the one file a missing photo may be re-tied to (#297)
 #    photo_retie_candidates    - "possible matches" wording for one that was not
@@ -6855,54 +6856,75 @@ def photo_reconcile_route(archive_root: str | Path, fha_config: dict) -> str:
     return 'none'
 
 
-def pictures_of_code(meta: dict, sid: str, pictures: list[str]) -> list[str]:
-    """Those of `pictures`, the pictures a source's record lists, that one of
-    its codes means. He joins two records (SPEC §9 "Merged sources"), and a
-    picture he placed by the code of either must stay the picture it was: the
-    code of the one that went means the pictures that record listed, and the
-    code of the one he kept means those it listed before.
+def open_photo_catalog(archive_root: str | Path) -> sqlite3.Connection | None:
+    """The photo catalog to read as it stands, out of date or not, or None
+    when there is none that this version can read."""
+    db = Path(archive_root) / '.cache' / 'photos.sqlite'
+    if sqlite_cache_schema_status(db, PHOTOINDEX_SCHEMA_VERSION, (
+            'photos', 'photo_keywords', 'photo_face_regions'))[0] != 'fresh':
+        return None
+    return sqlite3.connect(sqlite_readonly_uri(db), uri=True)
 
-    Read from `merged_from:` (SPEC §14), and told by the path, else by the file
-    name, since a photo may have been moved since. A merge done before the note
-    said `both: true` does not say a photo stood in both records; when that
-    leaves a code nothing, it means the first one its record listed, as a merge
-    adds at the end. All of `pictures` when the record lists none of them any
-    more, and for a code no merge gave it."""
+
+def noted_picture(meta: dict, sid: str) -> str | None:
+    """The picture one of a source's codes stood for when two records were
+    joined (`pictures:` in `merged_from:`, SPEC §14), or None when no join
+    noted one.
+
+    He put a photo under its caption by the code of one record, and the record
+    he kept lists the pictures of both now. A file a later join renamed is
+    followed, and one moved since is known by its file name. A join from before
+    the note held this: the code of the record that went stands for the first
+    picture, by name, that came over from it."""
     def key(path: object) -> str:
         return str(path).replace('\\', '/').casefold()
 
-    def name(path: str) -> str:
-        return path.rsplit('/', 1)[-1]
-
-    def of_these(keys) -> list[str]:
-        here = {key(p) for p in pictures}
-        moved = {name(k) for k in keys if k not in here}
-        return [p for p in pictures if key(p) in keys or name(key(p)) in moved]
-    came: set[str] = set()              # what came over to the record in a merge
-    own: list[str] | None = None        # the code's own, once the merge it went in is read
-    merges = meta.get('merged_from')
+    def name(path: object) -> str:
+        return key(path).rsplit('/', 1)[-1]
+    shown = None
+    merges, files = meta.get('merged_from'), meta.get('files')
     for merge in merges if isinstance(merges, list) else []:
         if not isinstance(merge, dict) or not merge.get('source'):
             continue
-        files = [f for f in merge.get('files') or [] if isinstance(f, dict)
-                 and PurePosixPath(key(f.get('from'))).suffix in PICTURE_SUFFIXES]
-        now = {key(f['from']): key(f.get('to')) for f in files}
-        # The kept record's one scan goes into the new folder under the name it had.
-        its_own = {was for was, to in now.items() if was != to and name(was) == name(to)}
-        if normalize_id(str(merge['source'])) == sid:
-            theirs = [was for was in now if was not in its_own]
-            own = [was for was in theirs if was not in came] or theirs[:1]
-        kept = {key(f.get('to')) for f in files if flag_true(f.get('both'))} | {now[was] for was in its_own}
-        came = ({now.get(p, p) for p in came} | set(now.values())) - kept
-        own = own and [now.get(p, p) for p in own]
-    if sid == normalize_id(str(meta.get('id'))):
-        over = of_these(came)
-        return [p for p in pictures if p not in over] or pictures[:1]
-    return of_these(own or ()) or pictures
+        moved = {key(f['from']): str(f['to']) for f in merge.get('files') or []
+                 if isinstance(f, dict) and f.get('from') and f.get('to')}
+        shown = moved.get(key(shown), shown) if shown else None
+        noted = merge.get('pictures')
+        if isinstance(noted, dict):
+            shown = {normalize_id(str(k)): str(v) for k, v in noted.items()}.get(sid, shown)
+        elif normalize_id(str(merge['source'])) == sid:
+            # Less the kept record's one scan, which goes into the new folder under its own name.
+            came = [was for was, to in moved.items() if PurePosixPath(was).suffix in PICTURE_SUFFIXES
+                    and (was == key(to) or name(was) != name(to))]
+            shown = moved[min(came)] if came else None
+    if shown is None:
+        return None
+    listed = [str(f.get('file') if isinstance(f, dict) else f)
+              for f in (files if isinstance(files, list) else [])]
+    return next((p for p in listed if key(p) == key(shown)),
+                next((p for p in listed if name(p) == name(shown)), shown))
 
 
-def catalog_photo_named(conn: sqlite3.Connection, ref: str,
-                        among: list[str] | None = None) -> str | None:
+def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str | None:
+    """The picture `fha site` shows for a source's code, given for a portrait
+    or for a picture in a story: the one noted when two records were joined
+    (`noted_picture`), else the one the photo catalog (`conn`) has under the
+    code, else the record's first picture by name, an original before a copy
+    made from it."""
+    noted = noted_picture(meta, sid)
+    if noted:
+        return noted
+    path = catalog_photo_named(conn, normalize_id(str(meta.get('id')))) if conn else None
+    if path:
+        return path.removeprefix('MISSING:')
+    files = [f if isinstance(f, dict) else {'file': f}
+             for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])]
+    pictures = [(flag_true(f.get('derived')), str(f.get('file')).replace('\\', '/')) for f in files]
+    return min((p for p in pictures if PurePosixPath(p[1]).suffix.lower() in PICTURE_SUFFIXES),
+               default=(False, None))[1]
+
+
+def catalog_photo_named(conn: sqlite3.Connection, ref: str) -> str | None:
     """The photo a written reference means (`profile_photo:`, a picture put
     in a story), by its path in the photo catalog, or None: a record's photo
     by its S-id, the path as stored, else the file name, so a photo that was
@@ -6910,24 +6932,9 @@ def catalog_photo_named(conn: sqlite3.Connection, ref: str,
     the main picture of its group: the answer is going to be opened, and a
     vanished file's row keeps its `is_primary` flag.
 
-    `among`: for the S-id of a record another was merged into, the pictures
-    that code means (`pictures_of_code`). The catalog has one main picture for
-    all the record's files, so the main one of these is told by its rule.
-
     Shared by `fha site`, which shows the photo, and `fha set-aside`, which
     takes off the one the page shows."""
     ref = ref.strip().replace('\\', '/')
-    if among is not None:
-        paths = {p.casefold() for p in among}
-        try:
-            found = [path for (path,) in conn.execute(
-                'SELECT path FROM photos WHERE lower(source_id) = lower(?) ORDER BY path', (ref,))
-                if path.removeprefix('MISSING:').casefold() in paths]
-        except sqlite3.DatabaseError:
-            return None
-        found = [p for p in found if not p.startswith('MISSING:')] or found
-        return select_variation_primary(found, lambda p: parse_media_filename(
-            PurePosixPath(p.removeprefix('MISSING:')).stem)) if found else None
     tail = '/' + ref.rsplit('/', 1)[-1]     # literal: a `_` in the name is not a wildcard
     lookups = [('path = ?', (ref,)),
                ('path = ? OR lower(substr(path, -?)) = lower(?)', (tail[1:], len(tail), tail))]
@@ -21175,7 +21182,7 @@ class LinkWriter:
           [[e-…]]                          → [[event_stem|e-…]]
           [[old_stem_p-…|Tom]]             → [[person_stem|Tom]] (renamed since)
           ![[p-…]] / ![[old_letter_s-…|the letter]] → ![[person_stem]] / ![[source_stem|the letter]]
-          ![[s-…|On the porch]]            → unchanged (a photo for the site; a merge moves it to the keeper's ID)
+          ![[s-…|On the porch]]            → unchanged (a photo for the site)
           [[old_name_research_p-…]]        → [[person_stem's research file]], not the profile
 
         The display a person wrote is kept, and so is a `#heading`. An
@@ -21280,14 +21287,10 @@ class LinkWriter:
         if embed and kind == 'S' and id_type_of(written) == 'S' and not _STEM_TARGET_RE.match(written):
             # `![[s-…|caption]]` is how he puts a photo in his writing
             # (docs/CUSTOMIZING_SITE.md): the site shows the source's picture
-            # from it, so it stays in the ID form in both modes and only
-            # follows a source merge to the record that kept the picture.
-            target = self.survivor_of(tid)
-            if target == tid:
-                return None
-            sep = '\\|' if escaped else '|'
-            shown = f'{sep}{raw_display}' if raw_display is not None else ''
-            return f'[[{fmt_id_display(target)}{fragment}{shown}]]'
+            # from it, so it stays in the ID form in both modes. It stays
+            # through a source merge too: the kept record lists the pictures
+            # of both, and the old ID still means this one (`noted_picture`).
+            return None
         if kind == 'C':
             if display is not None:
                 unfixable.append(m.group(0))

@@ -102,10 +102,9 @@ import io
 import json
 import os
 import re
-import sqlite3
 import sys
 import textwrap
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -114,7 +113,6 @@ from _lib import (  # noqa: E402
     EXIT_FAILURE,
     FhaConfigError,
     CLAIM_KIND_WORDS,
-    PICTURE_SUFFIXES,
     PLACES_AGREE,
     PlaceReader,
     Result,
@@ -161,6 +159,7 @@ from _lib import (  # noqa: E402
     load_fha_yaml,
     normalize_id,
     open_index_db,
+    open_photo_catalog,
     parentage_parties,
     person_is_living,
     public_source_sql,
@@ -170,7 +169,7 @@ from _lib import (  # noqa: E402
     extract_bare_ids,
     parse_filename,
     path_to_alias,
-    pictures_of_code,
+    picture_shown,
     read_event,
     read_record,
     read_text_exact,
@@ -188,8 +187,6 @@ from _lib import (  # noqa: E402
     slugify,
     split_yaml_comment,
     spouse_parties,
-    sqlite_cache_schema_status,
-    sqlite_readonly_uri,
     strip_link_wrapper,
     stub_slug_name,
     unfinished_set_aside_text,
@@ -202,7 +199,6 @@ from _lib import (  # noqa: E402
     DOCUMENTS_SET_ASIDE_DIR,
     FRONT_RE,
     PENDING_REBUILD_PREFIX,
-    PHOTOINDEX_SCHEMA_VERSION,
     SUMMARY_LABEL_RE,
     SET_ASIDE_DIR,
     SET_ASIDE_JOURNAL,
@@ -1038,12 +1034,9 @@ class _Photos:
             for path in _source_files(arch, sid):
                 self.staying.setdefault(same_photo_key(path), []).append(sid)
         self.cataloged: list[str] = []
-        db = arch.root / '.cache' / 'photos.sqlite'
-        if not sources or sqlite_cache_schema_status(
-                db, PHOTOINDEX_SCHEMA_VERSION,
-                ('photos', 'photo_keywords', 'photo_face_regions'))[0] != 'fresh':
+        self.conn = open_photo_catalog(arch.root) if sources else None
+        if self.conn is None:
             return
-        self.conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
         rows = [(path, normalize_id(source or ''), group or path) for path, source, group in
                 self.conn.execute("SELECT path, source_id, group_id FROM photos "
                                   "WHERE path NOT LIKE 'MISSING:%' ORDER BY path")]
@@ -1103,22 +1096,12 @@ class _Photos:
         return hit if hit and not self.kept_by(hit[0]) else None
 
     def shown_by(self, sid: str, written: object) -> tuple[str, str] | None:
-        """(the photo, a record that stays and lists it) for a portrait given
-        as the code of a record that goes, or None when no record that stays
-        lists it. The photo is the one `fha site` shows for the code: the one
-        the catalog has under it, else the record's first picture by name. The
-        code can be that of a record joined to it, which means that record's
-        pictures (`pictures_of_code`)."""
-        meta, among = self.arch.sources[sid]['meta'], None
-        pictures = [p for p in _source_files(self.arch, sid)
-                    if PurePosixPath(p).suffix.lower() in PICTURE_SUFFIXES]
-        if meta.get('merged_from'):
-            code = next((i for i in extract_bare_ids(_as_ref(written)) if self.arch.canon(i) == sid), sid)
-            among = pictures = pictures_of_code(meta, code, pictures)
-        path = catalog_photo_named(self.conn, sid, among) if self.conn else None
-        if path is None:
-            path = min(pictures, default='')
-        path = path.removeprefix('MISSING:')
+        """(the photo, a record that stays and lists it) for a portrait
+        `written` as the code of the record `sid` that goes, or as the code of
+        one that was joined to it, or None when no record that stays lists it.
+        The photo is the one `fha site` shows for the code."""
+        code = next((i for i in extract_bare_ids(_as_ref(written)) if self.arch.canon(i) == sid), sid)
+        path = picture_shown(self.arch.sources[sid]['meta'], code, self.conn) or ''
         kept = self.kept_by(path)
         return (path, kept[0]) if kept else None
 

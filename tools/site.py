@@ -601,6 +601,7 @@ from _lib import (
     merge_pointer,
     merge_survivor,
     normalize_id,
+    noted_picture,
     person_other_name_entries,
     open_index_db,
     parse_filename,
@@ -614,7 +615,6 @@ from _lib import (
     CAMERA_RAW_SUFFIXES,
     PHOTO_EXTENSIONS,
     PICTURE_SUFFIXES,
-    pictures_of_code,
     photos_ignore_matcher,
     photos_ignore_patterns,
     pip_command,
@@ -11318,7 +11318,7 @@ class _SiteBuilder:
         self._set_aside_photos: dict[str, list[str]] | None = None
         self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
         self._listed_photos: set[str] | None = None
-        # The records another was merged into (`_merged_pictures`).
+        # The records another was merged into (`_noted_picture`).
         self._joined_sources: set[str] | None = None
         # The published source ids, lowercased, for `_group_withheld`: built
         # on first use, after `prepare()` has settled `source_pages`.
@@ -12726,10 +12726,11 @@ class _SiteBuilder:
         picture written with it is the kept record's. Any other ID is itself."""
         return sid if sid in self.source_meta else self.alias_map.get(sid, sid)
 
-    def _merged_pictures(self, ref: str) -> list[str] | None:
+    def _noted_picture(self, ref: str) -> str | None:
         """So a picture placed by the ID of either of two records that were
-        merged (SPEC §9) stays the picture it was: the pictures that ID means
-        (`_lib.pictures_of_code`), or None for an ID no merge touched."""
+        merged (SPEC §9) stays the picture it was, or shows nothing: never
+        another one under his caption (`_lib.noted_picture`). None for an ID
+        no merge touched."""
         if self._joined_sources is None:
             self._joined_sources = {kept for alias, kept in self.alias_map.items()
                                     if alias != kept and id_type_of(alias) == 'S'}
@@ -12740,14 +12741,9 @@ class _SiteBuilder:
         record = self.archive_root / row['path']
         self._note_external(record)
         try:
-            meta = read_record(record)['meta']
-        except Exception:  # noqa: BLE001 - unreadable: as before the merge was known
+            return noted_picture(read_record(record)['meta'], sid)
+        except Exception:  # noqa: BLE001 - a record that will not read noted nothing
             return None
-        return pictures_of_code(meta, sid, [
-            path for (path,) in self.conn.execute(
-                'SELECT path FROM source_files WHERE source_id = ? AND path IS NOT NULL '
-                'ORDER BY rowid', (row['id'],))
-            if Path(path).suffix.lower() in _IMAGE_SUFFIXES])
 
     def _source_quotes(self, value, speakers: list[str]) -> list[dict]:
         """A source's `quotes:` (SPEC A.10) as {'speaker', 'text', 'anchor'},
@@ -28447,10 +28443,9 @@ class _SiteBuilder:
             ).fetchall()
         except sqlite3.DatabaseError:
             return None
-        among = self._merged_pictures(ref)
-        for r in rows:
-            p = r['path']
-            if not p or (among is not None and p not in among):
+        noted = self._noted_picture(ref)
+        for p in [noted] if noted else [r['path'] for r in rows]:
+            if not p:
                 continue
             if Path(p).suffix.lower() not in _IMAGE_SUFFIXES:
                 continue
@@ -28849,9 +28844,10 @@ class _SiteBuilder:
         """Map a `profile_photo:` value to a stored photo path via the catalog
         (`_lib.catalog_photo_named`): an S-id, the stored path, then the file
         name."""
-        among = None
         if id_type_of(ref) == 'S':
-            among, ref = self._merged_pictures(ref), self._kept_source(normalize_id(ref))
+            ref = self._noted_picture(ref) or self._kept_source(normalize_id(ref))
+            if ref.startswith('documents/'):    # a scan, never the photo that shares its name
+                return None
         if self.photos_conn is None:
             # A record's photo by its S-id: the catalog may pick another of
             # its files than the record's own list does. Any other reference
@@ -28861,7 +28857,7 @@ class _SiteBuilder:
             elif ref.strip():
                 self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
-        return catalog_photo_named(self.photos_conn, ref, among)
+        return catalog_photo_named(self.photos_conn, ref)
 
     def _photo_is_public(self, path: str) -> bool:
         """Standalone gate for a single photo: its source (if any) must be
