@@ -1039,8 +1039,8 @@ ul.sgroup-paper { list-style: none; margin: 0 0 var(--space-3); padding: 0 0 0 v
 @media (max-width: 40rem) {
   .index-people .fbar:not(:has(.people-sort:not([hidden]))) .fbar-toggle { display: none; }
 }
-/* A search-only bar has nothing to open on a phone. */
-.fbar:not(:has(.fbar-pills, .fbar-ctls)) .fbar-toggle { display: none; }
+/* A bar with nothing to choose has nothing to open on a phone. */
+.fbar:not(:has(.fbar-pills:not([hidden]), .fbar-ctls)) .fbar-toggle { display: none; }
 
 /* The search page: one list of rows, each with its face, charm, record tag
    or scan, a line saying what kind of thing it is, and the words that

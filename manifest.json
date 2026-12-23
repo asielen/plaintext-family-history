@@ -1002,7 +1002,7 @@
     {
       "path": ".fha/design/styles.css",
       "category": "operating",
-      "sha256": "e383cb0de27314e613f82017aca8c0dbe187b549af1f930456a60ac2bd10c33b",
+      "sha256": "65bdeec6bd9d41a13c088b20d78a00842328190290b2f98ddc158cbfef383c6d",
       "spec_version": "2.94",
       "src": "design/styles.css"
     },
@@ -1485,7 +1485,7 @@
     {
       "path": ".fha/docs/DESIGN.md",
       "category": "operating",
-      "sha256": "5d6230db60c04cf6c45b1b77116c4f98b02cd93fddd20ac8ab3d144aa96fedeb",
+      "sha256": "79f9045f68eef0184d3be940d59f8ef4b4bbae6c28c091f8b5460e9b290200b2",
       "spec_version": "2.94",
       "src": "docs/DESIGN.md"
     },
@@ -2696,7 +2696,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-index.js",
       "category": "operating",
-      "sha256": "a2973e0ee48595af13c2fc9a0404f90c9c498d9a19c86295a1e358d52974d327",
+      "sha256": "d300b08dde1242f1e9c5266aca965b5f859f2814bdf1213c3d6cb741b2008329",
       "spec_version": "2.94",
       "src": "tools/templates/vendor/fha-index.js"
     },
@@ -2738,7 +2738,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-results.js",
       "category": "operating",
-      "sha256": "fe675dc76e5ab846866a787c2b2a51d905a522bbbcc22290f2480e927e38aa63",
+      "sha256": "75838344eb8bcf58a360bc549866c6beb740c291358c38f8a8ad39a37faba909",
       "spec_version": "2.94",
       "src": "tools/templates/vendor/fha-results.js"
     },
@@ -2752,7 +2752,7 @@
     {
       "path": ".fha/tools/templates/vendor/fha-search.js",
       "category": "operating",
-      "sha256": "f7f87bc476848f8a0fc2acee7e1aa56b6486d42f2455c57471efd918fd63c351",
+      "sha256": "8cddb8b88ccafe9ed2e9e93ebad17a9208a89c88b198ee368e914cbd4dd3e78e",
       "spec_version": "2.94",
       "src": "tools/templates/vendor/fha-search.js"
     },
@@ -3033,7 +3033,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "39192682f6dc84ad4557a5cb6309e1639a11e0b9f27f47ae939fba36b3b47362",
+      "sha256": "a776b5d0c1993b3b4678975df9d8f4ba3463488bd4b1d6e59414c29ff57f96f8",
       "spec_version": "2.94",
       "src": "TOOLING.md"
     },

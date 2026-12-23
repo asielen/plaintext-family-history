@@ -3,12 +3,13 @@
  * A cousin types a name, a place or a record title in the box at the top of
  * any page and sees suggestions as she types, grouped as People, Places,
  * Records and Events; Enter on the words alone opens the search page with
- * every match (that page's list is vendor/fha-results.js). It works from a USB stick with no internet: the words to
- * search are in data/search-data.js (window.FHA_SEARCH: people, places,
- * events) and data/sources-data.js (window.FHA_SOURCES: records), written by
- * fha site from the pages this site already shows. The header box loads
- * them with a <script> tag the first time it is used, so a page that is only
- * read never downloads them, and nothing is fetched or stored.
+ * every match (that page's list is vendor/fha-results.js). It works from a
+ * USB stick with no internet: the words to search are in data/search-data.js
+ * (window.FHA_SEARCH: people, places, events) and data/sources-data.js
+ * (window.FHA_SOURCES: records), written by fha site from the pages this
+ * site already shows. The header box loads them with a <script> tag the
+ * first time it is used, so a page that is only read never downloads them,
+ * and nothing is fetched or stored.
  *
  * The suggestion list (combobox()) is shared with the person, place and
  * record boxes on the index pages (vendor/fha-index.js).
@@ -16,13 +17,14 @@
  * Spelling: the query is folded by the same rule the build used for the
  * names (fold(): marks, accents and case as every box on the site reads them,
  * vendor/fha-fold.js, then the spellings in the data file's table), so
- * "Kowalsky" finds Kowalski. Every word typed must start some word of an entry; a person can
- * also be found by a married partner's surname or by an occupation their
- * page gives, ranked below a match on their own names. closeMatches() adds
- * the people and places a nickname, an old short form or a slip of the keys
- * away ("Tom Hartley" for Thomas, "Wm" for William, "marget", "Hartly"),
- * always in a group of their own, "Close matches", below everything spelled
- * as it was typed. Results are built with text nodes only, never as HTML.
+ * "Kowalsky" finds Kowalski. Every word typed must start some word of an
+ * entry; a person can also be found by a married partner's surname or by an
+ * occupation their page gives, ranked below a match on their own names.
+ * closeMatches() adds the people a nickname or an old short form away ("Tom
+ * Hartley" for Thomas, "Wm" for William) and the people and places a slip of
+ * the keys away ("marget", "Hartly"), always in a group of their own, "Close
+ * matches", below everything spelled as it was typed. Results are built with
+ * text nodes only, never as HTML.
  *
  * Also loadable from node (module.exports), so the build's tests can check
  * that fold() and search() agree with the Python side. */
@@ -316,8 +318,8 @@
 
   /* The people and places whose names are close to what was typed and that
    * `found` (search()'s answer to the same query) does not already hold:
-   * every word typed starts a word of the name, is a nickname for one or is
-   * a slip away from one ("Hartly"). A married surname or an occupation counts
+   * every word typed starts a word of the name, is a nickname for one (people
+   * only) or is a slip away from one ("Hartly"). A married surname or an occupation counts
    * too, so "Peggy Hartley" finds Margaret Cole who married a Hartley and "Tom
    * bookkeeper" finds Thomas who kept the books. Nearest first, then
    * in the list's own order. Each result carries `near`, the words of the
@@ -329,10 +331,12 @@
     var table = data && data.fold;
     if (!data || !longEnough(query)) return none;
     var words = queryWords(query, table).map(function (forms) {
-      return { text: forms[0], forms: forms, nicks: nicknamesOf(forms[0], table), seen: new Map() };
+      return { text: forms[0], forms: forms, nicks: nicknamesOf(forms[0], table) };
     });
     if (!words.length || words.some(function (w) { return !w.text; })) return none;
-    function near(list, had) {
+    // Only people have nicknames: Molly is Mary, and never St. Mary's.
+    function near(list, had, nicknamed) {
+      var seen = words.map(function () { return new Map(); });
       var skip = new Set((had || []).map(function (e) { return e.href; }));
       var hits = [];
       (list || []).forEach(function (entry, order) {
@@ -346,8 +350,11 @@
           var best = Infinity;
           var at = null;
           for (var j = 0; j < own.length && best > 0; j++) {
-            var d = w.seen.get(own[j]);
-            if (d === undefined) { d = distance(w.text, own[j], w.nicks); w.seen.set(own[j], d); }
+            var d = seen[i].get(own[j]);
+            if (d === undefined) {
+              d = distance(w.text, own[j], nicknamed ? w.nicks : null);
+              seen[i].set(own[j], d);
+            }
             if (d < best) { best = d; at = own[j]; }
           }
           if (best === Infinity) {
@@ -367,7 +374,7 @@
       hits.sort(function (a, b) { return (a.total - b.total) || (a.order - b.order); });
       return hits.map(function (h) { return h.entry; });
     }
-    return { people: near(data.people, found && found.people), places: near(data.places, found && found.places) };
+    return { people: near(data.people, found && found.people, true), places: near(data.places, found && found.places) };
   }
 
   /* The site's lists as one object for search(): the names, places and
@@ -452,9 +459,10 @@
   }
 
   /* `text` cut into [{text, hit}] so the words the query found can be set
-   * in bold (for a close match, `near`: the folded words it was found by): a word of the text is a hit when it starts with one of the
+   * in bold: a word of the text is a hit when it starts with one of the
    * query's words, spelled as the box folds them ("Kowalsky" lights
-   * "Kowalski"). Spaces and punctuation stay between the words, unmarked. */
+   * "Kowalski"), or for a close match with one of `near`, the folded words
+   * it was found by. Spaces and punctuation stay between the words, unmarked. */
   function matchSegments(text, query, table, near) {
     var words = near ? near.map(function (w) { return [w]; }) : queryWords(query, table);
     var out = [];

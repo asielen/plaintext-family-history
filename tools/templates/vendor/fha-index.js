@@ -490,7 +490,7 @@
    * more", and the list's display keys (a Grid / Map switch, the tile
    * size). They are kept by "Clear filters" and never counted as a filter. */
   function chosenKeys(state, display) {
-    var KEPT = { sort: true, size: true, page: true, show: true };
+    var KEPT = { sort: true, size: true, page: true, show: true, close: true };
     return Object.keys(state).filter(function (k) {
       return !KEPT[k] && !(display && display.indexOf(k) >= 0) && state[k];
     });
@@ -525,8 +525,10 @@
     var list = null;
     Object.keys(cfg.facet || {}).forEach(function (key) {
       var base = select(rows, without(state, key), cfg);
-      var tally = { '': base.length };
+      var tally = { '': 0 };
       base.forEach(function (row) {
+        if (cfg.close && cfg.close.is(row)) return;   // counted apart
+        tally[''] += 1;
         // A row may have several values (a photo in two albums): it counts
         // once under each.
         var v = cfg.facet[key](row);
@@ -574,11 +576,16 @@
    *                         none), or null; left out while words are typed
    *                         unless groupWords is true
    *   anchor(row, id)      does the row hold the element #id
+   *   close                {is(row), first, noun}: the rows that only come
+   *                        close to the words typed. The query puts them
+   *                        last; no count holds them, and under other rows
+   *                        only the first few show, with a line to show
+   *                        the rest (on paper, a line that counts them)
    *   display              keys that change how the list looks, not
    *                        which rows (kept by Clear, never counted)
    *   idle(state, act)     true when the list should not show (People
    *                        before a name is typed); with act, show the rest
-   *   after(state, list)   runs after each redraw
+   *   after(state, list, counts) runs after each redraw
    *   noun                 ['record', 'records']
    *   emptyText            the sentence when nothing matches
    * The root may set data-ns (its address keys' prefix), data-page-size
@@ -605,12 +612,17 @@
     if (!cfg.noun) cfg.noun = [attr('data-noun-one') || 'entry', attr('data-noun') || 'entries'];
     var timer = null;
     var printing = false;   // paper holds the whole list, not the page the screen shows
-    var at = { page: 1, pages: 1, first: 0, list: [] };
+    var at = { page: 1, pages: 1, first: 0, list: [], closeLeft: 0 };
     var emptyEl = root.querySelector('[data-index-empty]');
+    var leftOutEl = null;   // paper's line on the close matches it leaves out
 
     function sizeOf(state) {
       var s = parseInt(state.size, 10);
       return s > 0 ? Math.min(s, 500) : size0;
+    }
+
+    function nothingText() {
+      return cfg.emptyText || attr('data-empty-text') || 'Nothing here matches these choices.';
     }
 
     /* The block in the list's place when nothing matches: the page's
@@ -627,8 +639,7 @@
         img.setAttribute('aria-hidden', 'true');
         emptyEl.appendChild(img);
       }
-      emptyEl.appendChild(el('p', null, cfg.emptyText || attr('data-empty-text') ||
-        'Nothing here matches these choices.'));
+      emptyEl.appendChild(el('p', null, nothingText()));
       var again = el('button', 'ctl', 'Clear filters');
       again.type = 'button';
       again.addEventListener('click', clear);
@@ -651,16 +662,22 @@
       var size = sizeOf(state);
       var first = 0;
       var last;
+      // The rows found, then the close matches: under others only the first
+      // few of those, until she asks for the rest (`state.close`).
+      var own = cfg.close ? list.filter(function (row) { return !cfg.close.is(row); }).length : list.length;
+      var whole = own && !state.close && cfg.close ? Math.min(list.length, own + cfg.close.first) : list.length;
       if (printing) {
-        last = cfg.printLimit ? Math.min(list.length, cfg.printLimit) : list.length;
+        last = cfg.printLimit ? Math.min(list.length, cfg.printLimit) : whole;
       } else if (pagerEl) {
         at.pages = Math.max(1, Math.ceil(list.length / size));
         at.page = Math.min(Math.max(1, parseInt(state.page, 10) || 1), at.pages);
         first = (at.page - 1) * size;
         last = Math.min(list.length, first + size);
       } else {
-        last = Math.min(list.length, Math.max(size, parseInt(state.show, 10) || size));
+        last = Math.min(own || whole, Math.max(size, parseInt(state.show, 10) || size));
+        if (last === own) last = whole;
       }
+      at.closeLeft = own && last >= own ? list.length - last : 0;
       at.first = first;
       at.list = list;
       var group = (!state.q || cfg.groupWords) && cfg.group && cfg.group(state.sort || cfg.sortDefault, state, list);
@@ -670,7 +687,7 @@
       // they are, so a keyboard reader keeps their place and nothing on
       // the screen moves.
       var same = {};
-      Object.keys(state).forEach(function (k) { if (k !== 'show') same[k] = state[k]; });
+      Object.keys(state).forEach(function (k) { if (k !== 'show' && k !== 'close') same[k] = state[k]; });
       var sig = hashOf(same) + '|' + list.length;
       var from = first;
       var previous = null;
@@ -694,6 +711,13 @@
         listEl.appendChild(cfg.render(row));
       });
       at.drawn = { sig: sig, last: last, previous: previous };
+      if (leftOutEl) leftOutEl.parentNode.removeChild(leftOutEl);
+      leftOutEl = null;
+      if (printing && at.closeLeft) {
+        leftOutEl = el('p', 'note', number(at.closeLeft) + ' more ' + (at.closeLeft === 1
+          ? cfg.close.noun[0] + ' is' : cfg.close.noun[1] + ' are') + ' on the site.');
+        listEl.parentNode.insertBefore(leftOutEl, listEl.nextSibling);
+      }
       var nothing = !list.length && rows.length > 0;
       if (nothing) empty();
       if (emptyEl) emptyEl.hidden = !nothing;
@@ -705,12 +729,15 @@
         // "Clear filters"; the bar's count line says nothing then.
         countEl.textContent = nothing ? ''
           : pagerEl ? rangeText(first + 1, last, list.length, rows.length, cfg.noun)
-                    : countText(last, list.length, cfg.noun, !qEl);
+          : own || !list.length ? countText(Math.min(last, own), own, cfg.noun, !qEl) : nothingText();
       }
       if (moreEl) {
         moreEl.hidden = !!pagerEl || list.length <= last;
-        if (moreEl.hasAttribute('data-step')) {
-          moreEl.textContent = 'Show ' + number(Math.min(step, list.length - last)) + ' more';
+        if (at.closeLeft) {
+          moreEl.textContent = 'Show the other ' + (at.closeLeft === 1 ? cfg.close.noun[0]
+            : number(at.closeLeft) + ' ' + cfg.close.noun[1]);
+        } else if (moreEl.hasAttribute('data-step')) {
+          moreEl.textContent = 'Show ' + number(Math.min(step, (own || list.length) - last)) + ' more';
         }
       }
       if (pagerEl) {
@@ -776,10 +803,18 @@
         n.textContent = set ? ' (' + set + ')' : '';
       });
       if (doneEl) {
-        doneEl.textContent = 'Show ' + number(list.length) + ' ' +
-          (list.length === 1 ? cfg.noun[0] : cfg.noun[1]);
+        var showing = own || list.length;
+        var named = own || !showing ? cfg.noun : cfg.close.noun;
+        doneEl.textContent = 'Show ' + number(showing) + ' ' + named[showing === 1 ? 0 : 1];
       }
-      if (cfg.after) cfg.after(state, list);
+      if (cfg.after) cfg.after(state, list, done.counts);
+    }
+
+    // Back to the first rows of the list.
+    function fromTheTop(next) {
+      delete next.page;
+      delete next.show;
+      delete next.close;
     }
 
     /* A new choice: a new history entry (so Back undoes it), back to the
@@ -787,8 +822,7 @@
     function choose(change) {
       var next = view.get();
       change(next);
-      delete next.page;
-      delete next.show;
+      fromTheTop(next);
       view.set(next);
     }
 
@@ -899,8 +933,7 @@
             if (page > 1) next.page = String(page); else delete next.page;
             delete next.show;
           } else if (display.indexOf(key) < 0) {
-            delete next.page;
-            delete next.show;
+            fromTheTop(next);
           }
           view.set(next);
         });
@@ -977,8 +1010,7 @@
         timer = setTimeout(function () {
           var next = view.get();
           next.q = qEl.value.trim();
-          delete next.show;
-          delete next.page;
+          fromTheTop(next);
           view.set(next, true);
           apply();
         }, 120);
@@ -989,7 +1021,8 @@
       var grow = function () {
         var next = view.get();
         var size = sizeOf(next);
-        next.show = String(Math.max(size, parseInt(next.show, 10) || size) + step);
+        if (at.closeLeft) next.close = 'all';
+        else next.show = String(Math.max(size, parseInt(next.show, 10) || size) + step);
         view.set(next, true);
         apply();
       };
