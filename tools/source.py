@@ -3008,7 +3008,8 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
             # listed too: an undo by hand reads every move here (SPEC §14).
             'files': ([{'from': first_move['old_alias'], 'to': first_move['new_alias']}]
                       if first_move is not None else [])
-                     + [{'from': p['alias'], 'to': p['new_alias']} for p in plans],
+                     + [{'from': p['alias'], 'to': p['new_alias'],
+                         **({} if p['entry'] else {'both': True})} for p in plans],
             'claims': [fmt_id_display(c) for c in retiree_cids],
         }],
     }

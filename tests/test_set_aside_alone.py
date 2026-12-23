@@ -764,7 +764,8 @@ class PlanTests(_Base):
                               f'({CENSUS_SRC}), taken off'),
                 ('Relationships', f'{CALVIN_FILE} line 9: Calvin George Hartley ({CALVIN}) to Nora '
                                   f'Pryor ({NORA}), loses the claim {C_SHARED}, which leaves no '
-                                  'record behind it'),
+                                  f'record behind it (`{_lib.fha_launcher()} person relate {CALVIN} '
+                                  f'--remove {NORA}` takes the tie away too)'),
                 ('Relationships', f'{CALVIN_FILE} line 12: Calvin George Hartley ({CALVIN}) to '
                                   f'Thomas Edward Hartley ({THOMAS}), loses its source 1900 census, '
                                   f'Fairview ({CENSUS_SRC})'),
@@ -1506,6 +1507,27 @@ class PortraitTests(_Base):
         scan_photos(self.a.root, {'picnic.jpg': [f'SOURCE: {NOTES_SRC}']})
         self.assertIn(f'profile_photo: Pryor family notes ({NOTES_SRC}) becomes {self.PICNIC_PHOTO}, which',
                       self.notes())
+
+    def test_the_code_of_a_record_joined_to_it_means_that_records_photo(self) -> None:
+        # The picnic's record was joined to the notes, and its code is still
+        # Nora's portrait. The notes list her with Edwin first.
+        joined = 's-pc00000001'
+        self.a.write(self.PICNIC_PHOTO, 'jpg')
+        self.lists(NOTES, self.PICNIC_PHOTO)
+        self.a.write(NOTES, self.a.read(NOTES).replace(
+            f'id: {NOTES_SRC}\n', f'id: {NOTES_SRC}\naliases: [{NOTES_SRC}, {joined}]\nmerged_from:\n'
+            f'  - source: {joined}\n    files:\n      - from: {self.PICNIC_PHOTO}\n'
+            f'        to: {self.PICNIC_PHOTO}\n', 1))
+        self.lists(HARTLEY, self.PICNIC_PHOTO)
+        codes = {name: [f'SOURCE: {NOTES_SRC}'] for name in ('edwin-and-nora.jpg', 'picnic.jpg')}
+        for catalog in (False, True):
+            for code, then in ((joined, f'becomes {self.PICNIC_PHOTO}, which'), (NOTES_SRC, 'taken off\n')):
+                with self.subTest(catalog=catalog, code=code):
+                    self.portrait(code)
+                    if catalog:
+                        scan_photos(self.a.root, codes)
+                    self.assertIn(f'profile_photo: Pryor family notes ({NOTES_SRC})'
+                                  f'{"," if then.startswith("taken") else ""} {then}', self.notes())
 
     def test_the_photos_on_a_drive_that_is_not_connected(self) -> None:
         away = Path(self.a.tmp.name) / 'drive'

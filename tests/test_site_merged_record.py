@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import source  # noqa: E402
-from _lib import EXIT_CLEAN, load_fha_yaml  # noqa: E402
+from _lib import EXIT_CLEAN, load_fha_yaml, pictures_of_code  # noqa: E402
 from test_site_changed import (  # noqa: E402
     _ArchiveCase, _quiet, index_mod, site, write_photo_catalog,
 )
@@ -153,6 +153,31 @@ class KeptRecordOfSeveralPhotosTests(MergedRecordTests):
             one_group(conn, self.KEPT, self.HOUSE, self.PICTURE)
 
 
+class AlbumPagesOwnPictureTests(MergedRecordTests):
+    """The album page lists Thomas's portrait before the Bradfords' house, and
+    his page shows the house by the album page's own code. Joined with the
+    studio's record of the portrait, that caption keeps the house."""
+
+    HOUSE = 'photos/bradford-home-1954.jpg'
+
+    def prepare_archive(self) -> None:
+        super().prepare_archive()
+        self.edit(f'sources/photos/thomas-hartley-cabinet-card_{self.KEPT}.md',
+                  f'  - file: {self.PICTURE}\n', f'  - file: {self.PICTURE}\n  - file: {self.HOUSE}\n')
+        self.edit(THOMAS_FILE, '\n## Stories\n', f'\n![[{self.KEPT}|The Bradford home]]\n\n## Stories\n')
+
+    def scan(self) -> None:
+        super().scan()
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'photos.sqlite')) as conn, conn:
+            one_group(conn, self.KEPT, self.HOUSE, self.PICTURE)
+
+    def reads(self) -> dict[str, str]:
+        [house] = [m for m in re.finditer(r'<figure class="embed">.*?src="\.\./([^"]+)".*?</figure>',
+                                          self.page(f'persons/{THOMAS}.html'), re.S)
+                   if 'The Bradford home' in m.group()]
+        return super().reads() | {'house': self.copy_of(house.group(1))}
+
+
 class AnotherPhotoComesOverTests(MergedRecordTests):
     """The other way round: the studio's record is kept, and a photo of the
     Bradfords' house, which sorts first, comes over from the album card's."""
@@ -183,6 +208,66 @@ class AnotherPhotoComesOverTests(MergedRecordTests):
             one_group(conn, self.KEPT, self.HOUSE, self.PICTURE)
         self.quick()
         self.assertEqual(self.shown(), before)
+
+
+class PicturesOfACodeTests(unittest.TestCase):
+    """`_lib.pictures_of_code`: which of the kept record's pictures each code
+    means. The card's record `s-gone` was joined to the album page's
+    `s-kept`; `after` is what the page lists now."""
+
+    KEPT, GONE, FIRST = 's-7b3k9m2q4t', 's-a4pr5tpsmt', 's-4f5f215e60'
+
+    def meant(self, listed: list[str], *merges: dict) -> dict[str, list[str]]:
+        meta = {'id': self.KEPT, 'files': [{'file': f} for f in listed], 'merged_from': list(merges)}
+        return {code: pictures_of_code(meta, code, listed)
+                for code in (self.KEPT, *(m['source'] for m in merges if 'source' in m))}
+
+    @staticmethod
+    def joined(source: str, *files: str | tuple[str, str], both: tuple[str, ...] = ()) -> dict:
+        pairs = [f if isinstance(f, tuple) else (f, f) for f in files]
+        return {'source': source, 'files': [
+            {'from': was, 'to': to, **({'both': True} if to in both else {})} for was, to in pairs]}
+
+    def test_each_code_means_the_pictures_its_record_listed(self) -> None:
+        house, card, back = 'photos/house.jpg', 'photos/card.jpg', 'photos/back.jpg'
+        for case, listed, merge, kept, gone in (
+                ('the card came over', [house, card], self.joined(self.GONE, card), [house], [card]),
+                ('both listed the card, last on the page', [house, card],
+                 self.joined(self.GONE, card, both=(card,)), [house, card], [card]),
+                ('both listed it, and one more came', [card, back],
+                 self.joined(self.GONE, card, back, both=(card,)), [card], [card, back]),
+                ('one was added to the page since', [card, back, house],
+                 self.joined(self.GONE, card, back, both=(card,)), [card, house], [card, back]),
+                ('joined before the note said which both listed', [card, back],
+                 self.joined(self.GONE, card, back), [card], [card, back]),
+                ('the card is no longer listed', [house], self.joined(self.GONE, card), [house], [house]),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(self.meant(listed, merge), {self.KEPT: kept, self.GONE: gone})
+
+    def test_two_photos_of_one_name_are_told_apart_by_their_folder(self) -> None:
+        mine, theirs = 'photos/1950/scan0001.jpg', 'photos/1880/scan0001.jpg'
+        self.assertEqual(self.meant([mine, theirs], self.joined(self.GONE, theirs)),
+                         {self.KEPT: [mine], self.GONE: [theirs]})
+
+    def test_a_photo_moved_since_is_known_by_its_name(self) -> None:
+        self.assertEqual(self.meant(['photos/house.jpg', 'photos/hartley/Card.JPG'],
+                                    self.joined(self.GONE, 'photos/card.jpg')),
+                         {self.KEPT: ['photos/house.jpg'], self.GONE: ['photos/hartley/Card.JPG']})
+
+    def test_through_a_second_merge_and_a_note_that_is_not_one(self) -> None:
+        # The clipping's record was joined to the letter's, and that to the register's,
+        # whose own scan went into the new folder with the other two.
+        was, now = 'documents/letter', 'documents/other/register'
+        letter, clipping = f'{was}/z-letter_{self.GONE}.jpg', f'{was}/a-clipping_{self.GONE}.jpg'
+        first = self.joined(self.FIRST, (f'{was}/a-clipping_{self.FIRST}.jpg', clipping))
+        register = f'{now}/register_{self.KEPT}.jpg'
+        then = [f'{now}/z-letter_{self.KEPT}.jpg', f'{now}/a-clipping_{self.KEPT}.jpg']
+        second = self.joined(self.GONE, (f'documents/other/register_{self.KEPT}.jpg', register),
+                             (letter, then[0]), (clipping, then[1]))
+        pass_note = {'date': '2026-11-20', 'by': 'an assistant', 'task': 'claims'}
+        self.assertEqual(self.meant([register, *then], first, pass_note, second),
+                         {self.KEPT: [register], self.FIRST: [then[1]], self.GONE: [then[0]]})
 
 
 class PlacedPictureTests(unittest.TestCase):

@@ -420,7 +420,7 @@ class FileOnBothRecordsTests(MergeTestCase):
         self.assertEqual(self.kw.of(photo), [THOMAS, f'SOURCE: {KEEP}'])
         self.assertEqual(self._files(keeper), [self.MINE])
         self.assertEqual(read_record(keeper)['meta']['merged_from'][0]['files'],
-                         [{'from': self.PHOTO, 'to': self.PHOTO}])
+                         [{'from': self.PHOTO, 'to': self.PHOTO, 'both': 'true'}])
         # What an undo by hand needs to know: the file was on this record too.
         self.assertIn(f'Both records listed {self.PHOTO}.', keeper.read_text(encoding='utf-8'))
 

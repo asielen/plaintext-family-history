@@ -251,6 +251,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    photoindex_status         - classify .cache/photos.sqlite freshness for find/doctor
 #    photo_reconcile_route     - can `fha reconcile` find a moved photo here, and how
 #    catalog_photo_named       - the cataloged photo a written reference means (s-id, path, file name)
+#    pictures_of_code          - the pictures a joined record's code means, the kept one's or the one that went
 #    photo_retie_same_named    - which same-named files count as candidates (#297)
 #    photo_retie_target        - the one file a missing photo may be re-tied to (#297)
 #    photo_retie_candidates    - "possible matches" wording for one that was not
@@ -6854,7 +6855,54 @@ def photo_reconcile_route(archive_root: str | Path, fha_config: dict) -> str:
     return 'none'
 
 
-def catalog_photo_named(conn: sqlite3.Connection, ref: str) -> str | None:
+def pictures_of_code(meta: dict, sid: str, pictures: list[str]) -> list[str]:
+    """Those of `pictures`, the pictures a source's record lists, that one of
+    its codes means. He joins two records (SPEC §9 "Merged sources"), and a
+    picture he placed by the code of either must stay the picture it was: the
+    code of the one that went means the pictures that record listed, and the
+    code of the one he kept means those it listed before.
+
+    Read from `merged_from:` (SPEC §14), and told by the path, else by the file
+    name, since a photo may have been moved since. A merge done before the note
+    said `both: true` does not say a photo stood in both records; when that
+    leaves a code nothing, it means the first one its record listed, as a merge
+    adds at the end. All of `pictures` when the record lists none of them any
+    more, and for a code no merge gave it."""
+    def key(path: object) -> str:
+        return str(path).replace('\\', '/').casefold()
+
+    def name(path: str) -> str:
+        return path.rsplit('/', 1)[-1]
+
+    def of_these(keys) -> list[str]:
+        here = {key(p) for p in pictures}
+        moved = {name(k) for k in keys if k not in here}
+        return [p for p in pictures if key(p) in keys or name(key(p)) in moved]
+    came: set[str] = set()              # what came over to the record in a merge
+    own: list[str] | None = None        # the code's own, once the merge it went in is read
+    merges = meta.get('merged_from')
+    for merge in merges if isinstance(merges, list) else []:
+        if not isinstance(merge, dict) or not merge.get('source'):
+            continue
+        files = [f for f in merge.get('files') or [] if isinstance(f, dict)
+                 and PurePosixPath(key(f.get('from'))).suffix in PICTURE_SUFFIXES]
+        now = {key(f['from']): key(f.get('to')) for f in files}
+        # The kept record's one scan goes into the new folder under the name it had.
+        its_own = {was for was, to in now.items() if was != to and name(was) == name(to)}
+        if normalize_id(str(merge['source'])) == sid:
+            theirs = [was for was in now if was not in its_own]
+            own = [was for was in theirs if was not in came] or theirs[:1]
+        kept = {key(f.get('to')) for f in files if flag_true(f.get('both'))} | {now[was] for was in its_own}
+        came = ({now.get(p, p) for p in came} | set(now.values())) - kept
+        own = own and [now.get(p, p) for p in own]
+    if sid == normalize_id(str(meta.get('id'))):
+        over = of_these(came)
+        return [p for p in pictures if p not in over] or pictures[:1]
+    return of_these(own or ()) or pictures
+
+
+def catalog_photo_named(conn: sqlite3.Connection, ref: str,
+                        among: list[str] | None = None) -> str | None:
     """The photo a written reference means (`profile_photo:`, a picture put
     in a story), by its path in the photo catalog, or None: a record's photo
     by its S-id, the path as stored, else the file name, so a photo that was
@@ -6862,9 +6910,24 @@ def catalog_photo_named(conn: sqlite3.Connection, ref: str) -> str | None:
     the main picture of its group: the answer is going to be opened, and a
     vanished file's row keeps its `is_primary` flag.
 
+    `among`: for the S-id of a record another was merged into, the pictures
+    that code means (`pictures_of_code`). The catalog has one main picture for
+    all the record's files, so the main one of these is told by its rule.
+
     Shared by `fha site`, which shows the photo, and `fha set-aside`, which
     takes off the one the page shows."""
     ref = ref.strip().replace('\\', '/')
+    if among is not None:
+        paths = {p.casefold() for p in among}
+        try:
+            found = [path for (path,) in conn.execute(
+                'SELECT path FROM photos WHERE lower(source_id) = lower(?) ORDER BY path', (ref,))
+                if path.removeprefix('MISSING:').casefold() in paths]
+        except sqlite3.DatabaseError:
+            return None
+        found = [p for p in found if not p.startswith('MISSING:')] or found
+        return select_variation_primary(found, lambda p: parse_media_filename(
+            PurePosixPath(p.removeprefix('MISSING:')).stem)) if found else None
     tail = '/' + ref.rsplit('/', 1)[-1]     # literal: a `_` in the name is not a wildcard
     lookups = [('path = ?', (ref,)),
                ('path = ? OR lower(substr(path, -?)) = lower(?)', (tail[1:], len(tail), tail))]
