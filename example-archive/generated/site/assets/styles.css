@@ -1218,6 +1218,7 @@ article.source .source-reads h2 { margin-top: 0; }
 .scan-wide .source-reads .transcript > :not(pre), .words-under .source-reads .transcript > :not(pre) { max-width: var(--measure-prose); }
 @media (min-width: 48rem) {
   .source-frame.has-reads:not(.scan-wide) .reads-scroll { max-height: min(62vh, 36rem); overflow-y: auto; padding-right: var(--space-3);
+    margin-left: calc(-0.5rem - 3px); padding-left: calc(0.5rem + 3px);
     background:
       linear-gradient(var(--paper) 30%, transparent) top / 100% 2rem no-repeat local,
       linear-gradient(transparent, var(--paper) 70%) bottom / 100% 2rem no-repeat local,
@@ -1241,13 +1242,16 @@ article.source .source-reads h2 { margin-top: 0; }
 .transcript pre.tr-columns { font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.6;
                              white-space: pre; tab-size: 8; overflow-x: auto; max-width: 100%;
                              margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); }
+.transcript pre.tr-columns :is(.tr-mark, .tr-blank, .tr-time) { font: inherit; }
+.transcript pre.tr-columns strong { margin-inline-end: 4ch; }
+.transcript pre.tr-columns em { margin-inline-end: 2ch; }
 .transcript[dir="rtl"] { text-align: right; }
 .transcript[dir="rtl"] p, .transcript[dir="rtl"] li, .transcript[dir="rtl"] td,
 .transcript[dir="rtl"] th, .transcript[dir="rtl"] h3, .transcript[dir="rtl"] h4 { unicode-bidi: plaintext; }
 .transcript .is-spoken, .transcript .tr-page.is-reading, .photo-written li.is-lit {
   background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .transcript .is-spoken, .transcript .tr-page.is-reading {
-  box-shadow: -0.5rem 0 0 0 color-mix(in srgb, var(--accent) 12%, transparent),
+  box-shadow: -0.5rem 0 0 0 color-mix(in srgb, var(--accent) 12%, var(--paper)),
               calc(-0.5rem - 3px) 0 0 0 var(--accent); }
 .photo-written li.is-lit { box-shadow: inset 3px 0 0 var(--accent); }
 .transcript .tr-page.is-reading { color: var(--ink); }
@@ -2564,6 +2568,7 @@ table.family-children th:nth-child(2) { width: 38%; }
   .print-only-inline { display: inline !important; }
   .source-reads .reads-scroll { max-height: none; overflow: visible; background: none; padding-right: 0; }
   .transcript pre.tr-columns { overflow: visible; font-size: 8.5pt; background: none; }
+  .transcript pre.tr-columns .tr-time { display: inline !important; }
   .insp { max-height: none; overflow: visible; }
   .table-scroll { overflow: visible; background: none; }
   .household-table { width: 100%; }
