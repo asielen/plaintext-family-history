@@ -559,6 +559,7 @@ from _lib import (
     research_search_links,
     research_search_terms,
     vital_pick_order,
+    record_says_more,          # does a record's sentence say more than its line?
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_FAILURE,
@@ -8066,43 +8067,6 @@ _AT_PLACE_NAME_RE = re.compile(
     r"^\s*\d|\b(?:cemetery|graveyard|churchyard|church|chapel|cathedral|farm|homestead|"
     r"street|st|lane|ln|road|rd|avenue|ave|hospital|house|home|hall|school|mill|ranch|"
     r"plantation|asylum)(?:'s)?\.?\s*$", re.IGNORECASE)
-
-
-# Words a record's sentence may hold that the short line already says (its
-# date, its place, the people), so a sentence of only these, and the words
-# for its own kind of happening, says nothing more.
-_SAID_ANYWAY = frozenset((
-    'was', 'were', 'is', 'and', 'in', 'at', 'on', 'to', 'of', 'the', 'a', 'an', 'he', 'she',
-    'his', 'her', 'with', 'about', 'abt', 'circa', 'ca', 'around', 'before', 'after',
-    'between', 'or', 'by', 'est', 'estimated', 'from', 'since',
-    'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
-    'october', 'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug',
-    'sep', 'sept', 'oct', 'nov', 'dec', 'co', 'county', 'township', 'twp', 'state', 'usa',
-))
-_KIND_WORDS = {
-    'birth': ('born', 'birth'), 'baptism': ('baptized', 'baptised', 'baptism'),
-    'christening': ('christened', 'christening'), 'death': ('died', 'death'),
-    'burial': ('buried', 'burial', 'interred'), 'cremation': ('cremated', 'cremation'),
-    'marriage': ('married', 'marriage', 'wed'),
-    'residence': ('lived', 'living', 'lives', 'resided', 'residing', 'resident', 'residence'),
-    'relationship': ('child', 'son', 'daughter', 'parent', 'parents', 'father', 'mother',
-                     'husband', 'wife', 'spouse', 'brother', 'sister', 'sibling', 'stepson',
-                     'stepdaughter', 'stepchild', 'stepfather', 'stepmother', 'biological',
-                     'relationship', 'relation', 'related'),
-}
-
-
-def record_says_more(value: str | None, kind: str, *, names=(), place: str = '') -> bool:
-    """Does a record's sentence say more than its short line would ("died
-    of pneumonia at his home", "moved to Millbrook")? Then the timeline
-    keeps the sentence, so two records that tell it differently still read
-    differently. `kind` is the claim type, `names` the people the line
-    names and `place` the place it names, as plain text."""
-    known = set(_SAID_ANYWAY) | set(_KIND_WORDS.get(kind, ()))
-    for text in (*names, place):
-        known.update(re.findall(r"[a-z]+", str(text or '').lower()))
-    words = re.findall(r"[a-z]+", str(value or '').lower())
-    return any(len(w) > 1 and w not in known for w in words)
 
 
 # "Thomas Hartley and Charley Layng were fellow lodge members (associates)":

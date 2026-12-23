@@ -3090,9 +3090,10 @@ numbered direct line are never set aside.
 
 --alone takes a wrongly filed record out with the claims in it and leaves
 everyone it names. Its plan says first what that costs: the facts and ties
-no other record gives, under the name of the person whose page loses them,
-and every life story, relationship, event, place page, proof, record and
-note that mentions it, with what becomes of each mention.
+no other record gives as fully, under the name of the person whose page
+loses them, with what the nearest other record says, and every life story,
+relationship, event, place page, proof, record and note that mentions it,
+with what becomes of each mention.
 
 --apply makes the plan again and carries it out: the records move to
 set-aside/{date}_{name}/, their document files to documents/_set-aside/,

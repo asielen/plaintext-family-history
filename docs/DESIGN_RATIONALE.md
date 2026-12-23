@@ -411,7 +411,7 @@ Other limits:
 - **A copy of each file as it was.** The old record would carry whole census pages, and putting a copy back would lose whatever was added to the file since the merge.
 - **A note kept outside the record.** `.cache/` is deleted freely, and the person who opens the old record is the one asking what happened to it.
 
-**One record taken out by itself (`fha set-aside --alone`).** The plan calls a fact lost unless it is sure that another record gives it, and lists what comes close beneath it. Told wrongly that another record gives the fact, he would take the page out and lose the only evidence without hearing of it; told wrongly that it is lost, he reads one line more. The record goes whole and no claim moves to another record, because a claim is what one record says. The people stay even when no other record names them: whether someone is family is a ruling of its own, with its own checks.
+**One record taken out by itself (`fha set-aside --alone`).** The plan calls a fact safe only when another record says at least as much: the same date, as exact, and the same place or one inside it. Agreeing is not enough. A census that says "about 1849" agrees with a register that says 12 March 1849 at Fairview, and with the register gone the page says "about 1849". Everything else counts as lost, with what the nearest other record says beneath it. Told wrongly that a fact is safe, he would take the page out and lose the only evidence without hearing of it; told wrongly that it is lost, he reads one line more. The record goes whole and no claim moves to another record, because a claim is what one record says. The people stay even when no other record names them: whether someone is family is a ruling of its own, with its own checks.
 
 ---
 

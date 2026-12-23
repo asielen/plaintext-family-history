@@ -69,6 +69,9 @@ SUPPER_EVENT = 'e-hs00000001'
 SUPPER = f'events/harvest-supper-1900_{SUPPER_EVENT}.md'
 CALVIN_VIEW = f'people/stubs/hartley__calvin_george_view_timeline_{CALVIN}.md'
 NOTE = 'notes/the-1900-page.md'
+REGISTER_SRC, C_REGISTER = 's-br00000001', 'c-br00000001'
+REGISTER = f'sources/vital-record/fairview-register_{REGISTER_SRC}.md'
+FAIRVIEW_ID, CEMETERY_ID = 'l-7c1a9f4e22', 'l-fc00000001'
 
 
 def _tie(to: str, kind: str, *lines: str) -> str:
@@ -560,6 +563,154 @@ class WhatPagesLoseTests(_Base):
         self.assertTrue(result.ok, [m.text for m in result.messages])
         return result.data
 
+    def register(self) -> None:
+        """The register of places holds Fairview, its cemetery, and Topeka."""
+        self.a.write('places/places.yaml', (
+            f'- id: {FAIRVIEW_ID}\n  name: Fairview\n  hierarchy: Fairview, Breton County, Kansas\n'
+            f'- id: {CEMETERY_ID}\n  name: Fairview Cemetery\n  within: {FAIRVIEW_ID}\n'
+            '- id: l-t0peka0001\n  name: Topeka\n  hierarchy: Topeka, Shawnee County, Kansas\n'))
+
+    def two_records(self, ctype: str, mine: tuple, other: tuple) -> dict:
+        """What the plan says of Edwin's fact when the register, with the
+        date, place and words of `mine`, goes and the notes, with those of
+        `other`, stay. A place that is an `l-` id is written as `place:`."""
+        role = {'birth': 'child', 'death': 'deceased', 'residence': 'household_member'}.get(
+            ctype, 'subject')
+        for rel, sid, title, cid, (date, place, words) in (
+                (REGISTER, REGISTER_SRC, 'Fairview register', C_REGISTER, mine),
+                (NOTES, NOTES_SRC, 'Pryor family notes', C_WALTER, other)):
+            claim = self.claim(cid, ctype, words, [EDWIN], {role: [EDWIN]}, date,
+                               '' if place.startswith('l-') else place)
+            if place.startswith('l-'):
+                claim = claim.replace('  status:', f'  place: {place}\n  status:', 1)
+            self.record(rel, sid, title, [EDWIN], claim)
+        self.record(CENSUS, CENSUS_SRC, '1900 census, Fairview', [CALVIN], self.claim(
+            C_SHARED, 'residence', 'Calvin', [CALVIN], {'household_member': [CALVIN]}))
+        fact, = self.plan(REGISTER_SRC)['facts']
+        return fact
+
+    def test_a_full_date_and_place_is_not_given_by_about_a_year(self) -> None:
+        self.two_records('birth', ('1849-03-12', 'Fairview, Kansas', 'Edwin Pryor was born'),
+                         ('1849~', '', 'Edwin Pryor, 31, born in 1849 or so'))
+        out = self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON))
+        self.assertIn('  Facts no other record gives in full, so these pages lose them or a part of '
+                      f'them (1):\n    Edwin Pryor ({EDWIN})\n      birth: 12 March 1849, Fairview, '
+                      f'Kansas, "Edwin Pryor was born" ({C_REGISTER})\n        Pryor family notes '
+                      f'({NOTES_SRC}) says about 1849, no place\n', out)
+        self.assertNotIn('other records give too', out)
+
+    def test_a_date_is_given_only_by_one_as_exact(self) -> None:
+        for ctype, mine, other, given in (
+                ('birth', '1849-03-12', '1849-03-12', True), ('birth', '1849-03-12', '1849', False),
+                ('birth', '1849', '1849-03-12', True), ('birth', '1849', '1849~', False),
+                ('birth', '1849~', '1849', True), ('birth', '1849~', '1850', False),
+                ('birth', '1849?', '1849~', False), ('birth', '1849', '', False),
+                ('birth', '', '1849', True), ('birth', '1845/1850', '1849', True),
+                ('birth', '184X', '1840~', False), ('birth', 'Spring 1849', '1849-04', False),
+                # A home or a trade goes on: the years are what the record says.
+                ('residence', '1900', '1899/1901', False), ('residence', '1900', '1900-06', True),
+                ('residence', '1899/1901', '1899/1901', True),
+                ('residence', '1899/1901', '1900', False), ('residence', '1899/..', '1900', False)):
+            with self.subTest(kind=ctype, mine=mine, other=other):
+                fact = self.two_records(ctype, (mine, 'Fairview, Kansas', 'Edwin Pryor'),
+                                        (other, 'Fairview, Kansas', 'Edwin Pryor'))
+                self.assertEqual((bool(fact['same']), [o['leaves_out'] for o in fact['near']]),
+                                 (given, [] if given else [['date']]))
+
+    def test_a_place_is_given_only_by_the_same_one_or_one_inside_it(self) -> None:
+        self.register()
+        town = 'Fairview, Breton County, Kansas'
+        farm = f'214 North 5th Street, {town}'
+        for mine, other, given in (
+                (FAIRVIEW_ID, FAIRVIEW_ID, True), (FAIRVIEW_ID, CEMETERY_ID, True),
+                (CEMETERY_ID, FAIRVIEW_ID, False), (FAIRVIEW_ID, town, True), (town, FAIRVIEW_ID, True),
+                (FAIRVIEW_ID, 'Kansas', False), ('Kansas', FAIRVIEW_ID, True),
+                (FAIRVIEW_ID, 'l-t0peka0001', False), (FAIRVIEW_ID, '', False), ('', town, True),
+                (farm, FAIRVIEW_ID, False), (farm, farm, True), (town, farm, True)):
+            with self.subTest(mine=mine, other=other):
+                fact = self.two_records('birth', ('1849', mine, 'Edwin Pryor'),
+                                        ('1849', other, 'Edwin Pryor'))
+                self.assertEqual((bool(fact['same']), [o['leaves_out'] for o in fact['near']]),
+                                 (given, [] if given else [['place']]))
+
+    def test_an_address_beside_the_registered_town_counts(self) -> None:
+        # His page shows the words the record wrote, so the address is lost
+        # when the other record gives only the town.
+        self.register()
+        for other, given in (('Fairview', False), ('214 North 5th Street, Fairview', True)):
+            with self.subTest(other=other):
+                for rel, sid, cid, words in ((REGISTER, REGISTER_SRC, C_REGISTER,
+                                              '214 North 5th Street, Fairview'),
+                                             (NOTES, NOTES_SRC, C_WALTER, other)):
+                    self.record(rel, sid, 'Pryor papers', [EDWIN], self.claim(
+                        cid, 'birth', 'Edwin Pryor', [EDWIN], {'child': [EDWIN]}, '1849', words
+                    ).replace('  status:', f'  place: {FAIRVIEW_ID}\n  status:', 1))
+                fact, = self.plan(REGISTER_SRC)['facts']
+                self.assertEqual(bool(fact['same']), given)
+
+    def test_words_beyond_the_date_and_place_must_be_the_same(self) -> None:
+        for ctype, mine, other, given in (
+                ('death', 'Edwin Pryor died', 'He died on 3 May 1901', True),
+                ('death', 'Edwin Pryor died at Fairview on 3 May 1901', 'died', True),
+                ('death', 'Edwin Pryor died of pneumonia', 'Edwin Pryor died', False),
+                ('death', 'Edwin Pryor died of pneumonia', 'Edwin died of pneumonia', True),
+                ('death', 'Edwin Pryor died aged 51', 'Edwin Pryor died aged 57', False),
+                ('occupation', 'Edwin Pryor, blacksmith', 'Blacksmith', True),
+                ('occupation', 'Blacksmith', 'Retired blacksmith', False),
+                ('occupation', 'Worked for Calvin Hartley', 'Worked for Thomas Hartley', False),
+                ('name', 'Ned Pryor', 'Edwin Pryor', False), ('name', 'Ned Pryor', 'Ned Pryor', True)):
+            with self.subTest(kind=ctype, mine=mine, other=other):
+                fact = self.two_records(ctype, ('1901-05-03', 'Fairview', mine),
+                                        ('1901-05-03', 'Fairview', other))
+                self.assertEqual((bool(fact['same']), [o['leaves_out'] for o in fact['near']]),
+                                 (given, [] if given else [['words']]))
+        # What it says otherwise is shown, or he could not tell why.
+        self.two_records('death', ('1901', '', 'Edwin died of pneumonia'), ('1901', '', 'Edwin died'))
+        self.assertIn(f'        Pryor family notes ({NOTES_SRC}) says 1901, "Edwin died"\n',
+                      self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
+
+    def test_the_nearest_record_is_shown_first_and_the_rest_are_counted(self) -> None:
+        self.two_records('birth', ('1849-03-12', '', 'Edwin was born'), ('1861', '', 'Edwin was born'))
+        for sid, cid, date in (('s-zz00000001', 'c-zz00000001', '1849'),
+                               ('s-zz00000002', 'c-zz00000002', '')):
+            self.record(f'sources/other/pryor-paper_{sid}.md', sid, f'Pryor paper {sid[-1]}', [EDWIN],
+                        self.claim(cid, 'birth', 'Edwin was born', [EDWIN], {'child': [EDWIN]}, date))
+        fact, = self.plan(REGISTER_SRC)['facts']
+        self.assertEqual([o['date'] for o in fact['near']], ['1849', '1861', ''])
+        self.assertIn('        Pryor paper 1 (s-zz00000001) says 1849. 2 more records say something '
+                      'else\n', self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
+
+    def test_a_home_or_a_trade_at_another_time_is_shown_as_the_nearest(self) -> None:
+        for ctype, words, place, date, shown in (
+                ('residence', 'Edwin Pryor', 'Fairview, Kansas', '1910', True),
+                ('residence', 'Edwin Pryor', 'Mill Road, Fairview, Kansas', '1910', True),
+                ('residence', 'Edwin Pryor', 'Kansas', '1910', True),
+                ('residence', 'Edwin Pryor', 'Topeka, Kansas', '1900', False),
+                ('residence', 'Edwin Pryor', '', '1910', False),
+                ('occupation', 'Blacksmith', '', '1910', True),
+                ('occupation', 'Farmer', '', '1910', False)):
+            with self.subTest(kind=ctype, place=place, date=date, words=words):
+                fact = self.two_records(ctype, ('1900', 'Fairview, Kansas', 'Edwin Pryor' if ctype ==
+                                                'residence' else 'Blacksmith'), (date, place, words))
+                self.assertEqual((fact['same'], [o['date'] for o in fact['near']]),
+                                 ([], [date] if shown else []))
+
+    def test_key_facts_that_other_records_outvote_are_shown(self) -> None:
+        # The notes give the same day, but two papers say 1851: with the
+        # register gone, his page leads with 1851.
+        self.two_records('birth', ('1849-03-12', 'Fairview, Kansas', 'Edwin was born'),
+                         ('1849-03-12', 'Fairview, Kansas', 'Edwin was born'))
+        for sid, cid in (('s-zz00000001', 'c-zz00000001'), ('s-zz00000002', 'c-zz00000002')):
+            self.record(f'sources/other/pryor-paper_{sid}.md', sid, f'Pryor paper {sid[-1]}', [EDWIN],
+                        self.claim(cid, 'birth', 'Edwin was born', [EDWIN], {'child': [EDWIN]}, '1851'))
+        change, = self.plan(REGISTER_SRC)['key_facts']
+        self.assertEqual((change['person'], change['type'], change['before']['date'],
+                          change['after']['date']), (EDWIN, 'birth', '1849-03-12', '1851'))
+        self.assertIn('  Key facts that will then read otherwise (1):\n'
+                      f'    Edwin Pryor ({EDWIN}), birth: 12 March 1849, Fairview, Kansas becomes 1851, no '
+                      'place, from Pryor paper 1 (s-zz00000001)\n',
+                      self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
+
     def marriage(self, date: str) -> dict:
         """The marriage record says 4 June 1891; the family notes give
         `date`. What the plan says of the marriage on Edwin's page."""
@@ -570,58 +721,121 @@ class WhatPagesLoseTests(_Base):
             C_WALTER, 'marriage', 'Edwin and Nora were married', [EDWIN, NORA], couple, date))
         data = self.plan(MARRIAGE_SRC)
         self.assertEqual([f['person'] for f in data['facts']], [EDWIN, NORA])
-        self.tie = data['ties']
+        self.ties = data['ties']
         return data['facts'][0]
 
-    def test_a_marriage_another_record_dates_too_stays_on_the_page(self) -> None:
-        fact = self.marriage('1891')
+    def test_a_marriage_another_record_dates_as_exactly_stays_on_the_page(self) -> None:
+        fact = self.marriage('1891-06-04')
         self.assertEqual([o['source'] for o in fact['same']], [NOTES_SRC])
         self.assertEqual(fact['near'], [])
         out = self.ok(self.a.cli(MARRIAGE_SRC, '--alone', '--reason', REASON))
+        says = f'Pryor family notes ({NOTES_SRC}) says 4 June 1891'
         self.assertIn('  Facts other records give too (2):\n'
-                      f'    Edwin Pryor ({EDWIN}), marriage: 4 June 1891, "Edwin married Nora". Also '
-                      f'in Pryor family notes ({NOTES_SRC})\n', out)
+                      f'    Edwin Pryor ({EDWIN})\n      marriage: 4 June 1891, "Edwin married Nora" '
+                      f'({C_MARRIAGE})\n        {says}\n', out)
         self.assertIn(f'  Ties other records give too (1):\n    Edwin Pryor ({EDWIN}) and Nora Pryor '
-                      f'({NORA}), married. Also in Pryor family notes ({NOTES_SRC})\n', out)
+                      f'({NORA}), married\n      {says}, "Edwin and Nora were married"\n', out)
         self.assertNotIn('no other record gives', out)
+
+    def test_a_marriage_another_record_gives_only_the_year_of_leaves_the_page(self) -> None:
+        fact = self.marriage('1891')
+        self.assertEqual(fact['same'], [])
+        self.assertEqual([o['date'] for o in fact['near']], ['1891'])
 
     def test_a_marriage_another_record_dates_otherwise_leaves_the_page(self) -> None:
         fact = self.marriage('1893')
         self.assertEqual(fact['same'], [])
         self.assertEqual([o['date'] for o in fact['near']], ['1893'])
         # The two are married all the same: both records make the tie.
-        self.assertEqual([o['source'] for o in self.tie[0]['same']], [NOTES_SRC])
-        out = self.ok(self.a.cli(MARRIAGE_SRC, '--alone', '--reason', REASON))
-        self.assertIn('  Facts no other record gives, so they leave these pages (2):\n'
-                      f'    Edwin Pryor ({EDWIN})\n      marriage: 4 June 1891, "Edwin married Nora" '
-                      f'({C_MARRIAGE})\n        compare Pryor family notes ({NOTES_SRC}): 1893, '
-                      '"Edwin and Nora were married"\n', out)
+        self.assertEqual([o['source'] for o in self.ties[0]['same']], [NOTES_SRC])
 
     def test_a_marriage_another_record_gives_no_date_for_leaves_the_page(self) -> None:
         fact = self.marriage('')
         self.assertEqual(fact['same'], [])
         self.assertEqual([o['source'] for o in fact['near']], [NOTES_SRC])
 
+    def tie(self, mine: tuple, other: tuple, roles=None) -> dict:
+        """What the plan says of the tie when one record of it goes: each is
+        (subtype, date, words)."""
+        roles = roles or {'child': [WALTER], 'parent': [EDWIN]}
+        people = [p for who in roles.values() for p in who]
+        for rel, sid, title, cid, (nature, date, words) in (
+                (REGISTER, REGISTER_SRC, 'Fairview register', C_REGISTER, mine),
+                (NOTES, NOTES_SRC, 'Pryor family notes', C_WALTER, other)):
+            self.record(rel, sid, title, people, self.claim(
+                cid, 'relationship', words, people, roles, date, subtype=nature or None))
+        tie, = self.plan(REGISTER_SRC)['ties']
+        return tie
+
+    def test_a_father_is_not_given_by_a_record_that_calls_him_stepfather(self) -> None:
+        tie = self.tie(('biological', '', "Walter is Edwin's son"),
+                       ('step', '', "Walter is Edwin's stepson"))
+        self.assertEqual((tie['same'], [o['leaves_out'] for o in tie['near']]), ([], [['nature']]))
+        out = self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON))
+        self.assertIn('  Ties no other record gives in full, so the pages and the family tree lose them '
+                      f'or a part of them (1):\n    Edwin Pryor ({EDWIN}) is a parent of Walter Pryor '
+                      f'({WALTER})\n      Pryor family notes ({NOTES_SRC}) says step-parent, "Walter is '
+                      "Edwin's stepson\"\n", out)
+        tie = self.tie(('step', '', "Walter is Edwin's stepson"),
+                       ('', '', "Walter is Edwin's son"))
+        self.assertEqual([o['leaves_out'] for o in tie['near']], [['nature']])
+        out = self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON))
+        self.assertIn(f'    Edwin Pryor ({EDWIN}) is a step-parent of Walter Pryor ({WALTER})\n      '
+                      f'Pryor family notes ({NOTES_SRC}) says parent by birth, "Walter is Edwin\'s '
+                      'son"\n', out)
+
+    def test_a_birth_parent_needs_no_date_and_any_word_for_it_will_do(self) -> None:
+        # The date on such a tie is the record's, not the tie's.
+        tie = self.tie(('biological', '1900', "Walter is Edwin's son"),
+                       ('', '1910', 'Edwin is the father of Walter'))
+        self.assertEqual([o['source'] for o in tie['same']], [NOTES_SRC])
+        # Words of its own are another matter.
+        tie = self.tie(('biological', '', "Walter is Edwin's son by his first wife"),
+                       ('', '', 'Edwin is the father of Walter'))
+        self.assertEqual([o['leaves_out'] for o in tie['near']], [['words']])
+
+    def test_a_friendship_is_given_with_its_years_and_words(self) -> None:
+        friends = {'friend': [EDWIN, CALVIN]}
+        lodge = 'Edwin and Calvin were lodge friends'
+        for mine, other, leaves_out in (
+                (('friend', '1900', lodge), ('friend', '1900', lodge), None),
+                (('friend', '1900', lodge), ('friend', '', lodge), ['date']),
+                (('friend', '1900', lodge), ('friend', '1900', 'Edwin and Calvin were friends'),
+                 ['words'])):
+            with self.subTest(other=other):
+                tie = self.tie(mine, other, friends)
+                self.assertEqual([o['leaves_out'] for o in tie['near']], [leaves_out] if leaves_out else [])
+
+    def test_a_wife_named_later_is_given_by_the_wedding(self) -> None:
+        couple = {'spouse': [EDWIN, NORA]}
+        for mine, other, given in (('1900', '1891', True), ('1891', '1900', False)):
+            with self.subTest(mine=mine, other=other):
+                tie = self.tie(('', mine, "Nora is Edwin's wife"), ('', other, 'Edwin and Nora, married'),
+                               couple)
+                self.assertEqual(bool(tie['same']), given)
+
     def test_a_tie_only_this_record_gives_leaves_the_tree(self) -> None:
         out = self.ok(self.a.cli(NOTES_SRC, '--alone', '--reason', REASON))
-        self.assertIn('  Ties no other record gives, so they leave the pages and the family tree '
-                      f'(2):\n    Edwin Pryor ({EDWIN}) is a parent of Walter Pryor ({WALTER})\n'
-                      f'    Nora Pryor ({NORA}) is a parent of Walter Pryor ({WALTER})\n', out)
+        self.assertIn('  Ties no other record gives in full, so the pages and the family tree lose them '
+                      f'or a part of them (2):\n    Edwin Pryor ({EDWIN}) is a parent of Walter Pryor '
+                      f'({WALTER})\n    Nora Pryor ({NORA}) is a parent of Walter Pryor ({WALTER})\n', out)
         self.assertIn(f'    Named in no other record (1): Walter Pryor ({WALTER}). If only this '
                       'record brought them in, set them aside next.\n', out)
 
+    def page(self, pid: str, summary: str) -> str:
+        """A person's page with these lines at the top; its path."""
+        rel = f'people/stubs/{plan_fixture._NAMES[pid][2]}_{pid}.md'
+        self.a.write(rel, self.a.person_text(pid, 'summary: Of Fairview.\n').replace(
+            'tier: stub', 'tier: curated').replace('## Biography', summary + '\n## Biography'))
+        return rel
+
     def test_the_lines_he_wrote_that_still_list_the_child_are_shown(self) -> None:
-        def page(pid: str, summary: str) -> str:
-            rel = f'people/stubs/{plan_fixture._NAMES[pid][2]}_{pid}.md'
-            self.a.write(rel, self.a.person_text(pid, 'summary: Of Fairview.\n').replace(
-                'tier: stub', 'tier: curated').replace('## Biography', summary + '\n## Biography'))
-            return rel
         cited = f'[[{NOTES_SRC}|Pryor family notes]]'
-        walter = page(WALTER, f'**Parents:** [[{EDWIN}|Edwin]] · [[{NORA}|Nora]] {cited}\n'
-                              f'**Children:** [[{EDWIN}|a grandson]]\n')
-        edwin = page(EDWIN, f'**Born:** 1860 {cited} **Children:** [[{WALTER}]] {cited}\n')
-        page(NORA, '<!-- GENERATED-BEGIN summary by fha views summary on 2026-12-01 -->\n'
-                   f'**Children:** [[{WALTER}]]\n<!-- GENERATED-END summary -->\n')
+        walter = self.page(WALTER, f'**Parents:** [[{EDWIN}|Edwin]] · [[{NORA}|Nora]] {cited}\n'
+                                   f'**Children:** [[{EDWIN}|a grandson]]\n')
+        edwin = self.page(EDWIN, f'**Born:** 1860 {cited} **Children:** [[{WALTER}]] {cited}\n')
+        self.page(NORA, '<!-- GENERATED-BEGIN summary by fha views summary on 2026-12-01 -->\n'
+                        f'**Children:** [[{WALTER}]]\n<!-- GENERATED-END summary -->\n')
         self.a.reindex()
         out = self.ok(self.a.cli(NOTES_SRC, '--alone', '--reason', REASON))
         self.assertIn('  Lines you wrote that still list a parent or child no record gives, for you '
@@ -633,36 +847,78 @@ class WhatPagesLoseTests(_Base):
         new = {f.path for f in self.lint() if f.code == 'E013' and (f.path, f.message) not in before}
         self.assertEqual({Path(p).name for p in new}, {Path(walter).name, Path(edwin).name})
 
+    def test_a_line_he_wrote_stays_right_while_another_record_ties_them(self) -> None:
+        # The notes call Walter his stepson, so Edwin is a parent of his yet.
+        walter = self.page(WALTER, f'**Parents:** [[{EDWIN}|Edwin]]\n')
+        self.tie(('biological', '', "Walter is Edwin's son"), ('step', '', "Walter is Edwin's stepson"))
+        self.assertEqual(self.plan(REGISTER_SRC)['tie_lines'], [])
+        self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON, '--apply'))
+        self.assertEqual([f.message for f in self.lint()
+                          if f.code == 'E013' and f.path.endswith(Path(walter).name)], [])
+
     def lint(self) -> list:
         return lint._run_lint_core(self.a.root, load_fha_yaml(self.a.root))[0]
 
-    def test_a_home_another_record_puts_him_in_at_the_time_is_given_too(self) -> None:
-        home = {'household_member': [EDWIN]}
-        for date, place, expect in (('1899/1901', 'Fairview, Kansas', 'same'),
-                                    ('', 'Fairview, Kansas', 'near'),
-                                    ('1910', 'Fairview, Kansas', None),
-                                    ('1900', 'Topeka, Kansas', None)):
-            with self.subTest(date=date, place=place):
-                self.record(CENSUS, CENSUS_SRC, '1900 census, Fairview', [EDWIN], self.claim(
-                    C_PRYORS, 'residence', 'Edwin Pryor in Fairview', [EDWIN], home, '1900',
-                    'Fairview, Kansas'))
-                self.record(NOTES, NOTES_SRC, 'Pryor family notes', [EDWIN], self.claim(
-                    C_WALTER, 'residence', 'Edwin kept a shop', [EDWIN], home, date, place))
-                fact, = self.plan(CENSUS_SRC)['facts']
-                self.assertEqual([k for k in ('same', 'near') if fact[k]],
-                                 [expect] if expect else [])
+    def children(self, *records: tuple) -> None:
+        """Records that say who is whose child: (file, id, title, then
+        (claim, child, parent, kind of tie), ...) each."""
+        for rel, sid, title, *ties in records:
+            self.record(rel, sid, title, [p for t in ties for p in t[1:3]], *(
+                self.claim(cid, 'relationship', 'As the page says', [child, parent],
+                           {'child': [child], 'parent': [parent]}, subtype=nature)
+                for cid, child, parent, nature in ties))
 
-    def test_a_trade_in_other_words_is_shown_to_compare_and_never_called_safe(self) -> None:
-        worker = {'worker': [EDWIN]}
-        for value, expect in (('Edwin Pryor was a blacksmith in Fairview', 'same'),
-                              ('Edwin Pryor worked at the forge', 'near')):
-            with self.subTest(value=value):
-                self.record(CENSUS, CENSUS_SRC, '1900 census, Fairview', [EDWIN], self.claim(
-                    C_PRYORS, 'occupation', 'Edwin Pryor was a blacksmith', [EDWIN], worker, '1900'))
-                self.record(NOTES, NOTES_SRC, 'Pryor family notes', [EDWIN], self.claim(
-                    C_WALTER, 'occupation', value, [EDWIN], worker, '1899/1901'))
-                fact, = self.plan(CENSUS_SRC)['facts']
-                self.assertEqual([k for k in ('same', 'near') if fact[k]], [expect])
+    def test_brothers_and_sisters_who_lose_each_other_are_shown(self) -> None:
+        # Calvin's tie to Thomas is the 1880 census's and Nora's is the
+        # notes'. The register alone says Walter is a son of his too.
+        self.children((REGISTER, REGISTER_SRC, 'Fairview register',
+                       (C_REGISTER, WALTER, THOMAS, 'biological')),
+                      (NOTES, NOTES_SRC, 'Pryor family notes', (C_WALTER, NORA, THOMAS, 'biological')))
+        self.assertEqual(self.plan(REGISTER_SRC)['relatives'], [
+            {'person': WALTER, 'other': CALVIN, 'before': 'brother', 'after': ''},
+            {'person': WALTER, 'other': NORA, 'before': 'brother', 'after': ''}])
+        self.assertIn('  Relatives whose pages change too (2):\n'
+                      f'    Walter Pryor ({WALTER}) is no longer the brother of Calvin George Hartley '
+                      f'({CALVIN}) and Nora Pryor ({NORA})\n',
+                      self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
+        # A second record of the tie, and nobody loses anybody.
+        self.children((NOTES, NOTES_SRC, 'Pryor family notes', (C_WALTER, NORA, THOMAS, 'biological'),
+                       ('c-pn00000002', WALTER, THOMAS, 'biological')))
+        self.assertEqual(self.plan(REGISTER_SRC)['relatives'], [])
+
+    def test_a_brother_who_becomes_a_stepbrother_is_shown(self) -> None:
+        self.children((REGISTER, REGISTER_SRC, 'Fairview register',
+                       (C_REGISTER, WALTER, THOMAS, 'biological')),
+                      (NOTES, NOTES_SRC, 'Pryor family notes', (C_WALTER, WALTER, THOMAS, 'step')))
+        self.a.reindex()
+        self.assertIn('  Relatives whose pages change too (1):\n'
+                      f'    Walter Pryor ({WALTER}) goes from brother to stepbrother of Calvin George '
+                      f'Hartley ({CALVIN})\n',
+                      self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
+
+    def test_a_step_parent_by_marriage_is_shown_when_he_changes(self) -> None:
+        # Nora's boy was nine when she married Edwin, so his page calls him
+        # the stepfather, until one of the three records behind that goes.
+        self.children((NOTES, NOTES_SRC, 'Pryor family notes', (C_WALTER, WALTER, NORA, 'biological')))
+        wedding = self.claim(C_MARRIAGE, 'marriage', 'Edwin married Nora', [EDWIN, NORA],
+                             {'spouse': [EDWIN, NORA]}, '1891-06-04')
+        self.record(MARRIAGE, MARRIAGE_SRC, 'Pryor marriage, 1891', [EDWIN, NORA], wedding)
+        born = self.claim(C_REGISTER, 'birth', 'Walter was born', [WALTER], {'child': [WALTER]}, '1882')
+        self.record(REGISTER, REGISTER_SRC, 'Fairview register', [WALTER], born)
+        lost = [{'person': EDWIN, 'other': WALTER, 'before': 'stepfather', 'after': ''}]
+        for sid in (NOTES_SRC, MARRIAGE_SRC, REGISTER_SRC):
+            with self.subTest(out=sid):
+                self.assertEqual(self.plan(sid)['relatives'], lost)
+        # The register alone makes him the father. With it out the page
+        # calls him the stepfather, which he should read before he says yes.
+        self.record(REGISTER, REGISTER_SRC, 'Fairview register', [WALTER, EDWIN], self.claim(
+            'c-br00000002', 'relationship', "Walter is Edwin's son", [WALTER, EDWIN],
+            {'child': [WALTER], 'parent': [EDWIN]}))
+        self.record('sources/other/pryor-paper_s-zz00000001.md', 's-zz00000001', 'Pryor paper', [WALTER],
+                    born.replace(C_REGISTER, 'c-zz00000001'))
+        self.a.reindex()
+        self.assertIn(f'    Edwin Pryor ({EDWIN}) goes from father to stepfather of Walter Pryor '
+                      f'({WALTER})\n', self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
 
     def test_a_claim_not_accepted_is_on_no_page_and_counted_apart(self) -> None:
         out = self.ok(self.a.alone())
@@ -670,7 +926,7 @@ class WhatPagesLoseTests(_Base):
         self.assertNotIn(C_NEIGHBOR, out)
 
     def test_two_records_going_together_do_not_vouch_for_each_other(self) -> None:
-        self.marriage('1891')
+        self.marriage('1891-06-04')
         data = self.plan(MARRIAGE_SRC, NOTES_SRC)
         self.assertEqual([f['same'] + f['near'] for f in data['facts']], [[]] * 4)
         self.assertEqual([t['same'] for t in data['ties']], [[]])

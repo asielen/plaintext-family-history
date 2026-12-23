@@ -280,6 +280,7 @@ fha source merge <keeper> <retiree> [--dry-run]    fold a second record of one p
 fha set-aside <s-id> --alone --reason "…" [--apply]   take out a record filed by mistake (another
                             man's census page) with its claims; everyone it names stays, and
                             the plan says first which facts and ties no other record gives
+                            as fully, and what the nearest other record says
 fha set-aside --group-of <p-id> --reason "…" [--apply]   take out a branch that is not family;
                             --undo FOLDER puts either back
 fha places geocode (--place <l-id> | --all) [--dry-run]   coordinates, missing county/

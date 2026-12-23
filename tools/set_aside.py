@@ -25,9 +25,9 @@ the same journal.
 One record filed by mistake (the 1900 census page of another Edwin Pryor)
 comes out by itself with `--alone`: the record goes with the claims in it,
 and everyone it names stays. The plan then says what that costs before
-anything moves: the facts and ties no other record gives, under the name of
-the person whose page loses them, and every place that mentions the record,
-with what happens to each.
+anything moves: the facts and ties no other record gives as fully, under the
+name of the person whose page loses them, with what the nearest other record
+says, and every place that mentions the record, with what happens to each.
 
 Refused before anything, with the reason named: a person joined to
 `root_person`'s family by an accepted relationship (the chain printed in
@@ -54,8 +54,13 @@ CODE MAP
     _selection               - ids, --group-of, --from-file -> people, sources
     _refusals_*              - each refusal, before the plan
     _plan_*                  - each part of the plan
-    _what_leaves_pages       - --alone: the facts and ties no other record
-                               gives, and who is named nowhere else
+    _what_leaves_pages       - --alone: each fact and tie with what the other
+                               records say of it, and who is named nowhere else
+    _left_out / _tie_left_out - what another record does not give of a fact or
+                               a tie: only one that leaves nothing out gives it
+    _relatives_changing / _key_facts_changing
+                             - what the pages then say otherwise that no claim
+                               in the record says itself
     _ready_edits / _still_named / _tie_lines
                              - the records that stay as they will read, for
                                the plan and --apply alike, and the lines that
@@ -89,6 +94,7 @@ import collections
 import contextlib
 import datetime
 import difflib
+import functools
 import io
 import json
 import os
@@ -102,25 +108,29 @@ from _lib import (  # noqa: E402
     EVENT_UNREADABLE,
     EXIT_FAILURE,
     FhaConfigError,
+    CLAIM_KIND_WORDS,
     PLACES_AGREE,
     PlaceReader,
     Result,
+    SAID_ANYWAY_WORDS,
     build_ahnentafel_map,
     build_alias_map,
     claim_all_roles_by_person,
     claim_dates_rule_out,
     claim_has_dates,
-    claim_places_match,
+    claim_is_own_vital,
+    claim_place_shown,
     claim_places_rule_out,
     claim_role_pairs,
     claim_subjects,
     claim_person_pids,
     claim_persons_with_roles,
-    compare_same_fact,
+    close_family,
     configure_utf8_stdout,
     connected_groups,
     connection_graph,
     connection_path,
+    edtf_bounds_or_blank,
     event_files,
     extract_tokens,
     extract_wikilinks,
@@ -136,13 +146,16 @@ from _lib import (  # noqa: E402
     is_valid_id,
     is_working_copy,
     kin_graph,
+    kin_relationship,
     kinship_path,
     load_fha_yaml,
     normalize_id,
     open_index_db,
     parentage_parties,
+    person_life_dates,
     relationship_claim_parties,
     relationship_entry_claim_ids,
+    relationship_nature_word,
     extract_bare_ids,
     parse_filename,
     read_event,
@@ -165,6 +178,7 @@ from _lib import (  # noqa: E402
     unfinished_set_aside_text,
     unfinished_set_asides,
     unreadable_dir_recorder,
+    vital_pick_order,
     walk_files,
     yaml_inline,
     yaml_list_link_text,
@@ -194,6 +208,7 @@ from _lib import (  # noqa: E402
     set_aside_manifest_block,
     shell_quote,
     write_text_exact_atomic,
+    _family_word,
     _find_claims_block,
     _read_set_aside_manifest,
     _relationship_block_items,
@@ -1345,14 +1360,22 @@ def _plan_files(arch: _Archive, going_sources: list[str],
 # ── What the pages lose when a record goes alone (--alone) ───────────────────
 
 # A person is born, dies and is buried once, and marries one person once in
-# most lives, so two records of one of these are about the same event: they
-# agree on it or they do not. Any other fact (a home, a trade) can be true
-# many times over.
+# most lives, so two records of one of these are about the same event. Any
+# other fact (a home, a trade) can be true many times over.
 _HAPPENS_ONCE = frozenset({'birth', 'baptism', 'death', 'burial', 'marriage', 'divorce'})
 
+# Where he lived: the fact is the place and the time, not the words.
+_LIVED_THERE = frozenset({'residence', 'census'})
 
 # A tie's row from its other end, the same tie as the row beside it.
 _TIE_OTHER_END = frozenset({'child', 'employer', 'enslaver'})
+
+# The words that say a parent is not one by birth.
+_NOT_BY_BIRTH_RE = re.compile(r'(step)(?:son|daughter|child|children|father|mother|parent)?s?'
+                              r'|(adopt)\w*|(foster)')
+
+# Ways a date is written that say no more than having none.
+_NO_DATE = frozenset({'', '..', '../..', '[..]'})
 
 
 def _in_batches(conn, sql: str, ids) -> list:
@@ -1365,51 +1388,203 @@ def _in_batches(conn, sql: str, ids) -> list:
     return rows
 
 
-def _with_subjects(conn, rows) -> list[dict]:
-    """Claims from the index, each with the people it is a fact about
-    (`subjects`, `_lib.claim_subjects`; everyone it names when its roles say
-    of nobody that it is theirs) and a marriage's or divorce's `couple`."""
+def _word_set(text) -> set[str]:
+    """The words and numbers of a text, for comparing: accents and case
+    folded, "12th" read as 12, a single letter (an initial) left out."""
+    words = re.findall(r'\w+', fold_accents(str(text or '')).casefold())
+    words = [re.sub(r'^(\d+)(?:st|nd|rd|th)$', r'\1', w) for w in words]
+    return {str(int(w)) if w.isdecimal() else w for w in words if len(w) > 1 or w.isdecimal()}
+
+
+def _facts_from(arch: _Archive, conn, rows) -> list[dict]:
+    """Claims from the index as the plan compares and prints them:
+
+      people    everyone the claim names, and what each is called there or
+                on their record (`names`)
+      subjects  the people it is a fact about (`_lib.claim_subjects`; everyone
+                it names when its roles say of nobody that it is theirs)
+      couple    the two a marriage or divorce is between, else None
+      shown     its place in words, as his page and `fha compare` give it
+      value     its sentence, with each link in it as words
+      words     what that sentence says beyond its date, its place and the
+                word for its kind (`_lib.record_says_more`'s lists)"""
     claims = list({r['id']: dict(r) for r in rows}.values())
     people = collections.defaultdict(list)
     for r in _in_batches(conn, 'SELECT claim_id, person_id, role FROM claim_persons '
                                'WHERE claim_id IN ({}) ORDER BY claim_id, position',
                          [c['id'] for c in claims]):
         people[r['claim_id']].append((r['person_id'], r['role']))
+    names = collections.defaultdict(set)
+    for r in _in_batches(conn, 'SELECT id AS pid, name FROM persons WHERE id IN ({})',
+                         {p for pairs in people.values() for p, _r in pairs}) + _in_batches(
+            conn, 'SELECT person_id AS pid, variant AS name FROM person_variants '
+                  'WHERE person_id IN ({})', {p for pairs in people.values() for p, _r in pairs}):
+        names[r['pid']] |= _word_set(r['name'])
+    places = {r['id']: (r['name'] or '', r['hierarchy'] or '') for r in _in_batches(
+        conn, 'SELECT id, name, hierarchy FROM places WHERE id IN ({})',
+        {c['place_id'] for c in claims if c['place_id']})}
     for c in claims:
         pairs = claim_role_pairs(people[c['id']])
-        c['subjects'] = claim_subjects(c['type'], pairs) or list(dict.fromkeys(p for p, _r in pairs))
+        c['people'] = {p: names[p] for p, _r in pairs}
+        c['subjects'] = claim_subjects(c['type'], pairs) or list(c['people'])
         c['couple'] = (frozenset(spouse_parties(pairs))
                        if c['type'] in ('marriage', 'divorce') else None)
+        place = places.get(c['place_id'] or '', ('', ''))
+        c['shown'] = claim_place_shown(c['place_text'], *place)
+        for tid, display, (a, b) in reversed(arch.line_links(c['value'] or '')):
+            c['value'] = c['value'][:a] + arch.plain(tid, display, c['value'][a:b]) + c['value'][b:]
+        c['words'] = _word_set(c['value'])
+        if c['type'] != 'name':
+            c['words'] -= (SAID_ANYWAY_WORDS | set(CLAIM_KIND_WORDS.get(c['type'], ()))
+                           | _word_set(str(c['date_edtf'] or '').replace('-', ' '))
+                           | _word_set(' '.join((c['shown'], *place))))
     return claims
 
 
-def _other_record_says(conn, places: PlaceReader, mine: dict, other: dict) -> str | None:
-    """What another accepted claim of the same kind, about the same person,
-    says of the fact in `mine`: 'same' when it gives it too, 'near' when it
-    may be about it but says something else, None when it is another fact.
+def _gives_date(mine: dict, other: dict) -> bool:
+    """Does `other` give the date in `mine` as exactly? "About 1849" does not
+    give "1849", nor "1849" the day; the day gives the year it is in. Years
+    a home or a trade went on count only when they are the same years."""
+    a, b = (str(c['date_edtf'] or '').strip() for c in (mine, other))
+    if a in _NO_DATE or a == b:
+        return True
+    if set(re.findall('[~?%]', b)) - set(re.findall('[~?%]', a)):
+        return False        # the other record is less sure of it
+    if mine['type'] not in _HAPPENS_ONCE and ('/' in a or '..' in a):
+        return False
+    (first, last), (lo, hi) = (edtf_bounds_or_blank(re.sub('[~?%]', '', d)) for d in (a, b))
+    return (claim_has_dates(first, last) and claim_has_dates(lo, hi)
+            and first <= lo and hi <= last)
 
-    When it is not certain, the answer is 'near', so a fact is never called
-    safe on a guess: a birth with no date does not stand in for one that
-    gives the day, and a trade in other words is shown for him to judge."""
-    dated = [claim_has_dates(c['date_min'], c['date_max']) for c in (mine, other)]
+
+def _gives_place(places: PlaceReader, mine: dict, other: dict) -> bool:
+    """Does `other` put it in the same place as `mine`, or in one inside it?
+    An address written beside a registered town ("214 North 5th Street,
+    Fairview") is part of the place: his page shows those words."""
+    def gives(a: dict, b: dict) -> bool:
+        return places.compare(a, b) == PLACES_AGREE and not places.says_less(a, b)
+    if not gives(other, mine):
+        return False
+    if not (mine['place_id'] and mine['place_text']):
+        return True
+    words = dict(mine, place_id=None)
+    return (gives({'place_id': mine['place_id'], 'place_text': None}, words)
+            or gives(dict(other, place_id=None), words))
+
+
+def _own_words(claim: dict, pid: str | None) -> set[str]:
+    """What a claim's sentence says beyond its date and place, less the names
+    in it that are compared as people: everyone's on a birth, a wedding or a
+    tie (`pid` None), and only his own on any other fact ("worked for Calvin
+    Hartley" is not "worked for Thomas Hartley")."""
+    if claim['type'] == 'name':
+        return claim['words']       # there the name is the fact
+    names = claim['people'].values() if pid is None else [claim['people'].get(pid, set())]
+    return claim['words'].difference(*names)
+
+
+def _left_out(places: PlaceReader, pid: str | None, mine: dict, other: dict) -> list[str]:
+    """What another accepted claim does not give of the fact in `mine`, about
+    `pid`: 'date', 'place', 'words' or 'people'. Nothing when it gives at
+    least the same, so his page can lose `mine` and say no less.
+
+    When it is not certain it counts as left out, so a fact is never called
+    safe on a guess: he sees both and judges."""
+    tie = mine['type'] == 'relationship'
+    out = [] if _gives_date(mine, other) else ['date']
+    if not _gives_place(places, mine, other):
+        out.append('place')
+    own, theirs = (_own_words(c, None if tie or mine['type'] in _HAPPENS_ONCE else pid)
+                   for c in (mine, other))
+    if own and own != theirs:
+        out.append('words')
+    if set(mine['people']) != set(other['people']) if tie else mine['couple'] != other['couple']:
+        out.append('people')
+    if tie and _tie_nature(mine) != _tie_nature(other):
+        out.append('nature')
+    return out
+
+
+def _worth_showing(conn, places: PlaceReader, mine: dict, other: dict, left_out: list[str]) -> bool:
+    """Is a claim that does not give the fact in `mine` near enough to it to
+    show beside it: another record of the same event, a home or trade that
+    may be the same one, or the same one at another time?"""
     if mine['type'] in _HAPPENS_ONCE:
-        if mine['couple'] != other['couple']:
-            return None
-        placed = [bool(c['place_id'] or c['place_text']) for c in (mine, other)]
-        gives = all(dated) or all(placed) or not (dated[0] or placed[0])
-        return 'same' if gives and compare_same_fact(conn, mine, other, places) == PLACES_AGREE \
-            else 'near'
-    if claim_dates_rule_out(mine['date_min'], mine['date_max'],
-                            other['date_min'], other['date_max']) \
-            or claim_places_rule_out(conn, mine, other, places):
-        return None
-    if mine['type'] == 'residence':
-        same = claim_places_match(mine, other)
-    else:
-        a, b = (f" {' '.join(re.findall(r'\w+', fold_accents(str(c['value'])).casefold()))} "
-                for c in (mine, other))
-        same = a in b or b in a
-    return 'same' if same and dated[0] == dated[1] else 'near'
+        a, b = mine['couple'] or (), other['couple'] or ()
+        return set(a) <= set(b) or set(b) <= set(a)
+    if mine['type'] == 'relationship':
+        return 'people' not in left_out
+    if not (claim_dates_rule_out(mine['date_min'], mine['date_max'],
+                                 other['date_min'], other['date_max'])
+            or claim_places_rule_out(conn, mine, other, places)):
+        return True
+    if mine['type'] in _LIVED_THERE:
+        return bool(mine['shown'] and other['shown']) and places.compare(mine, other) == PLACES_AGREE
+    return 'words' not in left_out
+
+
+def _apart(mine: dict, other: dict) -> tuple:
+    """How far another record is from `mine`, to put the nearest first: in
+    years, an undated one last."""
+    if not all(claim_has_dates(c['date_min'], c['date_max']) for c in (mine, other)):
+        return (1, 0)
+    return (0, sum(abs(int(mine[end][:4]) - int(other[end][:4])) for end in ('date_min', 'date_max')))
+
+
+def _tie_nature(claim: dict) -> str:
+    """What kind of tie a claim makes: '' for a parent by birth or a tie with
+    nothing more said, else the word ('step', 'adoptive'), from its
+    `subtype:` or, where he wrote none, from its own words ("Edwin's
+    stepson"; a Foster in the family is a name)."""
+    word = relationship_nature_word(claim['subtype']) if claim['type'] == 'relationship' else ''
+    if word:
+        return '' if word == 'biological' else word
+    for said in sorted(_word_set(claim['value']).difference(*claim['people'].values())):
+        if hit := _NOT_BY_BIRTH_RE.fullmatch(said):
+            return {'adopt': 'adoptive'}.get(hit[hit.lastindex], hit[hit.lastindex])
+    return ''
+
+
+def _tie_left_out(places: PlaceReader, rel: str, mine: dict, other: dict) -> list[str]:
+    """What another claim that makes the same tie does not give of `mine`:
+    'nature' (a stepfather is no father by birth), and for a tie recorded as
+    one, its 'date', 'place' and 'words'. The date and place of a wedding
+    or a birth are facts of their own, listed with the facts, and a census
+    that names a man's daughter dates the census, not the tie. A wife named
+    in 1900 is given by a wedding in 1891."""
+    natures = [_tie_nature(c) for c in (mine, other)]
+    out = ['nature'] if rel == 'parent' and natures[0] != natures[1] else []
+    if mine['type'] != 'relationship':
+        return out
+    left_out = _left_out(places, None, mine, other)
+    if rel == 'parent' and not natures[0]:
+        left_out = [w for w in left_out if w == 'words']
+    elif rel == 'spouse' and claim_has_dates(mine['date_min'], mine['date_max']) \
+            and claim_has_dates(other['date_min'], other['date_max']) \
+            and other['date_max'] <= mine['date_min']:
+        left_out = [w for w in left_out if w != 'date']
+    return out + [w for w in left_out if w in ('date', 'place', 'words')]
+
+
+def _record_says(claim: dict) -> dict:
+    """One claim beside a fact, as `--json` and the printed plan give it."""
+    return {'source': claim['source_id'], 'claim': claim['id'], 'date': claim['date_edtf'] or '',
+            'place': claim['shown'], 'value': claim['value']}
+
+
+def _set_beside(mine: dict, others: list[tuple[dict, list[str]]]) -> dict:
+    """{'same': the records that give what `mine` gives, 'near': those that
+    do not, each with what it leaves out}, the nearest first."""
+    others = sorted(others, key=lambda o: (_apart(mine, o[0]), len(o[1]), o[0]['source_id'], o[0]['id']))
+    out: dict[str, list] = {'same': [], 'near': []}
+    for c, left_out in others:
+        said = _record_says(c)
+        if left_out:
+            said['leaves_out'] = left_out
+            if 'nature' in left_out:
+                said['nature'] = _tie_nature(c)
+        out['near' if left_out else 'same'].append(said)
+    return out
 
 
 def _what_leaves_pages(arch: _Archive, conn, sources: list[str]) -> dict:
@@ -1421,10 +1596,14 @@ def _what_leaves_pages(arch: _Archive, conn, sources: list[str]) -> dict:
       only_here       those of them no other record names
       facts           each fact an accepted claim gives, once for each person
                       it is about, with what the other records say of it:
-                      `same` for those that give it too, `near` for those
-                      that may be about it but say something else
-      ties            each tie a claim gives the family tree, with the other
-                      records that give it too (`same`)
+                      `same` for those that give at least as much, `near`
+                      for those that say less or something else
+                      (`_left_out`), the nearest first
+      ties            each tie a claim gives the family tree, the same way
+      relatives       everyone a page then calls something else, though the
+                      tie that goes is not between the two (brothers)
+      key_facts       each birth, death and so on whose Key facts line will
+                      then give less, before and after
       not_accepted    {status: how many} for the claims no page shows yet"""
     gone = set(sources)
     staying = list(dict.fromkeys(arch.survivor(p) for sid in sources
@@ -1436,55 +1615,158 @@ def _what_leaves_pages(arch: _Archive, conn, sources: list[str]) -> dict:
         if r['source_id'] not in gone}
     rows = _in_batches(conn, 'SELECT * FROM claims WHERE source_id IN ({}) '
                              'ORDER BY source_id, date_min, id', sources)
-    mine = _with_subjects(conn, [r for r in rows if r['status'] == 'accepted'])
-    leaving = {c['id'] for c in mine}
+    mine = _facts_from(arch, conn, [r for r in rows if r['status'] == 'accepted'])
+    places = PlaceReader(conn)
+    ties = _ties_leaving(arch, conn, places, mine)
 
-    # Each tie once, though the index holds it from both ends: a parent's
-    # `child` row beside the child's `parent` row, a spouse's row each.
-    tie_sql = ('SELECT r.person_id, r.rel, r.other_id, r.claim_id, c.source_id '
-               'FROM relationships r JOIN claims c ON c.id = r.claim_id WHERE r.')
-    tie_rows = _in_batches(conn, tie_sql + 'claim_id IN ({})', leaving)
-    backed = collections.defaultdict(list)
-    for r in _in_batches(conn, tie_sql + 'person_id IN ({})', {r['person_id'] for r in tie_rows}):
-        if r['claim_id'] not in leaving:
-            backed[r['person_id'], r['rel'], r['other_id']].append(
-                {'source': r['source_id'], 'claim': r['claim_id']})
-    ties: dict[tuple, dict] = {}
-    for r in tie_rows:
-        a, rel, b = r['person_id'], r['rel'], r['other_id']
-        if rel not in _TIE_OTHER_END and (b, rel, a) not in ties:
-            ties.setdefault((a, rel, b), {'person': a, 'rel': rel, 'other': b, 'claims': [],
-                                          'same': backed[a, rel, b]})['claims'].append(r['claim_id'])
-
-    # Every other record of the same kind of fact about the same people.
-    in_tree = {r['claim_id'] for r in tie_rows}
-    mine = [c for c in mine if c['type'] != 'relationship' or c['id'] not in in_tree]
+    # Every other record of the same kind of fact about the same people. A
+    # relationship that made a tie is listed with the ties.
+    in_tree = {cid for t in ties for cid in t['claims']}
+    facts_going = [c for c in mine if c['type'] != 'relationship' or c['id'] not in in_tree]
     others = collections.defaultdict(list)
-    for c in _with_subjects(conn, [r for r in _in_batches(
+    for c in _facts_from(arch, conn, [r for r in _in_batches(
             conn, "SELECT c.* FROM claims c JOIN claim_persons p ON p.claim_id = c.id "
                   "WHERE c.status = 'accepted' AND p.person_id IN ({})",
-            {p for c in mine for p in c['subjects']}) if r['source_id'] not in gone]):
+            {p for c in facts_going for p in c['subjects']}) if r['source_id'] not in gone]):
         for pid in c['subjects']:
             others[pid, c['type'], c['negated']].append(c)
 
-    places = PlaceReader(conn)
     facts = []
-    for c in mine:
+    for c in facts_going:
         for pid in c['subjects']:
-            said: dict[str, list[dict]] = {'same': [], 'near': []}
-            for other in others[pid, c['type'], c['negated']]:
-                how = _other_record_says(conn, places, c, other)
-                if how:
-                    said[how].append({'source': other['source_id'], 'claim': other['id'],
-                                      'date': other['date_edtf'] or '', 'value': other['value']})
+            beside = [(o, _left_out(places, pid, c, o)) for o in others[pid, c['type'], c['negated']]]
             facts.append({'person': pid, 'type': c['type'], 'date': c['date_edtf'] or '',
-                          'value': c['value'], 'claim': c['id'], 'source': c['source_id'], **said})
+                          'place': c['shown'], 'value': c['value'], 'claim': c['id'],
+                          'source': c['source_id'],
+                          **_set_beside(c, [(o, left_out) for o, left_out in beside if not left_out
+                                            or _worth_showing(conn, places, c, o, left_out)])})
     order = {pid: n for n, pid in enumerate(staying)}
     facts.sort(key=lambda f: order.get(f['person'], len(order)))
     return {'people_staying': staying, 'only_here': [p for p in staying if p not in elsewhere],
-            'facts': facts, 'ties': list(ties.values()),
+            'facts': facts, 'ties': ties,
+            'relatives': _relatives_changing(conn, {r['id'] for r in rows}, staying),
+            'key_facts': _key_facts_changing(conn, places, facts_going, others),
             'not_accepted': dict(collections.Counter(
                 r['status'] for r in rows if r['status'] != 'accepted'))}
+
+
+def _ties_leaving(arch: _Archive, conn, places: PlaceReader, mine: list[dict]) -> list[dict]:
+    """Each tie the claims that go give the family tree, once, though the
+    index holds it from both ends (a parent's `child` row beside the child's
+    `parent` row, a spouse's row each), with the other records that make it.
+    What the claim itself says is kept when it says more than the tie."""
+    by_id = {c['id']: c for c in mine}
+    sql = 'SELECT person_id, rel, other_id, claim_id FROM relationships WHERE '
+    rows = _in_batches(conn, sql + 'claim_id IN ({})', by_id)
+    backed = collections.defaultdict(list)
+    for r in _in_batches(conn, sql + 'person_id IN ({})', {r['person_id'] for r in rows}):
+        if r['claim_id'] not in by_id:
+            backed[r['person_id'], r['rel'], r['other_id']].append(r['claim_id'])
+    made: dict[tuple, list[str]] = {}
+    for r in rows:
+        a, rel, b = r['person_id'], r['rel'], r['other_id']
+        if rel not in _TIE_OTHER_END and (b, rel, a) not in made:
+            made.setdefault((a, rel, b), []).append(r['claim_id'])
+    others = {c['id']: c for c in _facts_from(arch, conn, _in_batches(
+        conn, 'SELECT * FROM claims WHERE id IN ({})', {cid for tie in made for cid in backed[tie]}))}
+    ties = []
+    for (a, rel, b), cids in made.items():
+        beside = {cid: [(others[o], _tie_left_out(places, rel, by_id[cid], others[o]))
+                        for o in backed[a, rel, b]] for cid in cids}
+        # Two records going may both make it: shown is one no other gives in full.
+        c = by_id[next((cid for cid in cids if all(left_out for _o, left_out in beside[cid])), cids[0])]
+        nature = _tie_nature(c)
+        own = c['type'] == 'relationship'
+        dated = own and not (rel == 'parent' and not nature)
+        says_more = own and bool(c['words'] - set().union(*c['people'].values()))
+        ties.append({'person': a, 'rel': rel, 'other': b, 'nature': nature if rel == 'parent' else '',
+                     'date': (c['date_edtf'] or '') if dated else '', 'place': c['shown'] if dated else '',
+                     'value': c['value'] if says_more else '', 'claims': cids,
+                     **_set_beside(c, beside[c['id']])})
+    return ties
+
+
+def _relatives_changing(conn, going: set[str], people: list[str]) -> list[dict]:
+    """Each brother or sister, and each step-parent a marriage makes, whom
+    the pages will call something else or no longer name once these claims
+    are gone, once for each two people: `person` is the `before` of `other`
+    now ("brother") and the `after` then ("stepbrother", or '').
+
+    No claim says these ties: the pages work them out from the parents, the
+    marriages and the dates, so they are read here the way a page reads them
+    (`_lib.close_family`, `_lib.kin_relationship`), with the claims that go
+    and without. A parent whose own tie goes is in the plan's `ties`, and
+    here only when a marriage then makes him a step-parent."""
+    def reading(gone: set[str]) -> tuple:
+        kin = kin_graph(conn, edge_ok=lambda row: row['claim_id'] not in gone)
+        subjects: dict = {}
+
+        @functools.cache
+        def family(pid: str) -> dict:
+            return close_family(conn, pid, edge_ok=lambda _a, _rel, _b, cid: cid not in gone, kin=kin)
+
+        @functools.cache
+        def life(pid: str) -> dict:
+            return person_life_dates(conn, pid, subjects, lambda cid, _sid, _status: cid not in gone)
+
+        def word(who: str, to: str, kind: str) -> str:
+            tie = family(to).get(who)
+            if tie or kind == 'sibling':
+                return tie['word'] if tie and tie['kind'] == kind else ''
+            step = kin_relationship(kin, to, who, life=life)
+            return step['words'] if step['kind'] == 'step' and not step['note'] else ''
+        return kin, family, word
+    kin, family, now = reading(set())
+    _kin, family_then, then = reading(going)
+
+    def tied(pid: str, word: str) -> set[str]:
+        return {other for other, w, _nature in kin.adjacency.get(pid, ()) if w == word}
+    pairs = {}
+    for pid in people:
+        parents, couple, children = (tied(pid, w) for w in ('parent', 'spouse', 'child'))
+        pairs |= {(pid, other): 'sibling' for other, t in family(pid).items() if t['kind'] == 'sibling'}
+        pairs |= {(step, pid): 'parent' for p in parents for step in tied(p, 'spouse')}
+        pairs |= {(pid, child): 'parent' for spouse in couple for child in tied(spouse, 'child')}
+        pairs |= {(step, child): 'parent' for step in couple for child in children}
+    changes = []
+    for (who, to), kind in pairs.items():
+        before = now(who, to, kind) if who != to else ''
+        after = then(who, to, kind) if before else ''
+        own = kind == 'parent' and who in family(to)
+        if before != after and not (own and (not after or who in family_then(to))):
+            changes.append({'person': who, 'other': to, 'before': before, 'after': after})
+    # Whoever loses the most relatives is named once, with all of them.
+    most = collections.Counter(c['person'] for c in changes)
+    changes.sort(key=lambda c: (-most[c['person']], c['person'], c['after'], c['other']))
+    return list({frozenset((c['person'], c['other'])): c for c in reversed(changes)}.values())[::-1]
+
+
+def _key_facts_changing(conn, places: PlaceReader, going: list[dict], others: dict) -> list[dict]:
+    """Each birth, death, marriage and so on whose line in Key facts will
+    give less once these claims are gone, before and after, by the rule the
+    page picks its record with (`_lib.vital_pick_order`). It can change even
+    when another record gives the same: two that say 1851 then outvote the
+    one left that says 12 March 1849."""
+    def leads(claims: list[dict]) -> dict | None:
+        return min(claims, key=vital_pick_order(conn, claims, places=places)) if claims else None
+    out, seen, subjects = [], set(), {}
+    for c in going:
+        for pid in c['subjects'] if c['type'] in _HAPPENS_ONCE and not c['negated'] else ():
+            key = (pid, c['type'], c['couple'])
+            if key in seen:
+                continue
+            seen.add(key)
+
+            def his(claims, key=key) -> list[dict]:
+                return [x for x in claims if (x['type'], x['couple']) == key[1:]
+                        and claim_is_own_vital(conn, key[0], x['id'], x['type'], subjects)]
+            left = his(others[pid, c['type'], c['negated']])
+            before, after = leads(his(going) + left), leads(left)
+            if before and after and (not _gives_date(before, after)
+                                     or not _gives_place(places, before, after)):
+                out.append({'person': pid, 'type': c['type'], 'before': _record_says(before),
+                            'after': _record_says(after)})
+    return out
 
 
 def run_set_aside(archive_root: Path, fha_config: dict, ids: list[str], *,
@@ -1698,9 +1980,11 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             | {e['id'] for e in list_edits + field_edits}
             | set(bare_events) | set(pages.get('people_staying', ()))
             | {f['person'] for f in pages.get('facts', ())}
-            | {t[k] for t in pages.get('ties', ()) for k in ('person', 'other')}
-            | {o['source'] for f in pages.get('facts', ()) for o in f['same'] + f['near']}
-            | {o['source'] for t in pages.get('ties', ()) for o in t['same']}
+            | {t[k] for part in ('ties', 'relatives') for t in pages.get(part, ())
+               for k in ('person', 'other')}
+            | {o['source'] for f in pages.get('facts', ()) + pages.get('ties', ())
+               for o in f['same'] + f['near']}
+            | {k[at]['source'] for k in pages.get('key_facts', ()) for at in ('before', 'after')}
             | {e['source'] for e in claim_link_edits}
             | {s for d in documents_staying for s in d['used_by']}
             | {p for s in kept for c in s['claims_losing'] for p in c['keeps_tie']}
@@ -2498,7 +2782,8 @@ def _tie_lines(arch: _Archive, ties: list[dict], edited: list[dict]) -> list[dic
     (SPEC §16) that will still list someone no record ties to that person any
     more. They are his words and stay; `fha lint` reports each (E013) until
     he changes it. Shaped as `_still_named` gives its lines."""
-    lost = {(t['person'], t['other']) for t in ties if t['rel'] == 'parent' and not t['same']}
+    lost = {(t['person'], t['other']) for t in ties
+            if t['rel'] == 'parent' and not (t['same'] or t['near'])}
     changed = {e['rel']: e for e in edited}
     out = []
     for pid in dict.fromkeys(p for t in ties for p in (t['person'], t['other'])):
@@ -4264,10 +4549,19 @@ def _mention_place(kind: str, path: str) -> str:
         top, 'Questions, research and notes')
 
 
+def _parent_word(nature: str) -> str:
+    """'parent', 'step-parent', 'adoptive parent': the site's word for it,
+    else the word he wrote before "parent"."""
+    word = _family_word('parent', '', nature)
+    return f'{nature} parent' if nature and word == 'parent' else word
+
+
 def _tie_words(tie: dict, label) -> str:
     """One tie of the family tree, read from the row `fha index` keeps."""
     a, b = label(tie['person']), label(tie['other'])
-    return {'parent': f'{b} is a parent of {a}', 'spouse': f'{a} and {b}, married',
+    parent = _parent_word(tie['nature'])
+    parent = f"{'an' if parent[0] in 'aeiou' else 'a'} {parent}"
+    return {'parent': f'{b} is {parent} of {a}', 'spouse': f'{a} and {b}, married',
             'employee': f'{a} worked for {b}', 'enslaved-by': f'{a} was enslaved by {b}',
             }.get(tie['rel'], f"{a} and {b}, {tie['rel']}s")
 
@@ -4284,13 +4578,51 @@ def _alone_lines(data: dict, label) -> list[str]:
         held = f'the {n} claims in it' if n > 1 else 'the claim in it' if n else 'no claims in it'
         out.append(f"  {label(s['id'])}, with {held}")
 
-    def said(claim: dict) -> str:
-        when = humanize_edtf(claim['date']) if claim['date'] else ''
-        words = f'"{claim["value"]}"' if claim['value'] else ''
-        return ', '.join(w for w in (when, words) if w) or 'no date or words'
+    def said(claim: dict, beside: dict | None = None, words: bool = True) -> str:
+        """A record's date, place and words, and which of them it leaves out
+        that the fact it stands beside gives ("about 1849, no place")."""
+        when = humanize_edtf(claim['date']) if claim['date'] else \
+            'no date' if beside and beside['date'] else ''
+        where = claim['place'] or ('no place' if beside and beside['place'] else '')
+        value = f'"{claim["value"]}"' if words and claim['value'] else ''
+        return ', '.join(w for w in (when, where, value) if w) or 'no date, place or words'
 
-    def among(others: list[dict]) -> str:
-        return _and(list(dict.fromkeys(label(o['source']) for o in others)))
+    def nearest(f: dict, at: str) -> list[str]:
+        """What the nearest other record says of a fact or a tie, under it."""
+        if not (f['same'] or f['near']):
+            return []
+        first, *more = f['same'] or f['near']
+        left_out = first.get('leaves_out', ())
+        once = f.get('type') in _HAPPENS_ONCE
+        text = said(first, f, words=not once or 'words' in left_out
+                    or not (first['date'] or first['place']))
+        if 'nature' in left_out:
+            text = f"{_parent_word(first['nature']) if first['nature'] else 'parent by birth'}, {text}"
+        if f['same']:
+            too = [r for r in dict.fromkeys(o['source'] for o in more) if r != first['source']]
+            text += f". {_and([label(r) for r in too])} give{'s' if len(too) == 1 else ''} it too" \
+                if too else ''
+        elif more and (once or 'rel' in f):
+            text += f". {len(more)} more record{'s say' if len(more) > 1 else ' says'} something else"
+        return [f"{at}{label(first['source'])} says {text}"]
+
+    def on_pages(facts: list[dict]) -> list[str]:
+        """Each fact under the name of the person whose page shows it."""
+        lines = []
+        for pid in dict.fromkeys(f['person'] for f in facts):
+            lines.append(f'    {label(pid)}')
+            for f in (f for f in facts if f['person'] == pid):
+                lines.append(f"      {f['type'].replace('-', ' ')}: {said(f)} "
+                             f"({fmt_id_display(f['claim'])})")
+                lines += nearest(f, ' ' * 8)
+        return lines
+
+    def tie_lines(ties: list[dict]) -> list[str]:
+        lines = []
+        for t in ties:
+            own = f': {said(t)}' if t['date'] or t['place'] or t['value'] else ''
+            lines += [f'    {_tie_words(t, label)}{own}', *nearest(t, ' ' * 6)]
+        return lines
     if data['people_staying']:
         out.append(f"  Everyone {they_name} stays ({len(data['people_staying'])}): "
                    + _join(label(p) for p in data['people_staying']))
@@ -4301,29 +4633,42 @@ def _alone_lines(data: dict, label) -> list[str]:
                      'set them aside next.')
     lost = [f for f in data['facts'] if not f['same']]
     if lost:
-        out.append(f'  Facts no other record gives, so they leave these pages ({len(lost)}):')
-        for pid in dict.fromkeys(f['person'] for f in lost):
-            out.append(f'    {label(pid)}')
-            for f in (f for f in lost if f['person'] == pid):
-                out.append(f"      {f['type'].replace('-', ' ')}: {said(f)} "
-                           f"({fmt_id_display(f['claim'])})")
-                out += [f"        compare {label(o['source'])}: {said(o)}" for o in f['near']]
+        out.append('  Facts no other record gives in full, so these pages lose them or a part of them '
+                   f'({len(lost)}):')
+        out += on_pages(lost)
+    # The nearest record beside a lost fact is often the one the page then
+    # shows; only another answer is worth a line of its own.
+    shown = {(f['person'], f['claim'], f['near'][0]['claim']) for f in lost if f['near']}
+    changing = [k for k in data['key_facts']
+                if (k['person'], k['before']['claim'], k['after']['claim']) not in shown]
+    if changing:
+        out.append(f'  Key facts that will then read otherwise ({len(changing)}):')
+        out += [f"    {label(k['person'])}, {k['type']}: {said(k['before'], words=False)} becomes "
+                f"{said(k['after'], k['before'], words=False)}, from {label(k['after']['source'])}"
+                for k in changing]
     shared = [f for f in data['facts'] if f['same']]
     if shared:
         out.append(f'  Facts other records give too ({len(shared)}):')
-        out += [f"    {label(f['person'])}, {f['type'].replace('-', ' ')}: {said(f)}. Also in "
-                f"{among(f['same'])}" for f in shared]
+        out += on_pages(shared)
     if not data['facts'] and not data['ties']:
         out.append(f'  No accepted claim is in {it}, so no page loses a fact.')
     lost = [t for t in data['ties'] if not t['same']]
     if lost:
-        out.append(f'  Ties no other record gives, so they leave the pages and the family tree '
-                   f'({len(lost)}):')
-        out += [f'    {_tie_words(t, label)}' for t in lost]
+        out.append('  Ties no other record gives in full, so the pages and the family tree lose them '
+                   f'or a part of them ({len(lost)}):')
+        out += tie_lines(lost)
     shared = [t for t in data['ties'] if t['same']]
     if shared:
         out.append(f'  Ties other records give too ({len(shared)}):')
-        out += [f"    {_tie_words(t, label)}. Also in {among(t['same'])}" for t in shared]
+        out += tie_lines(shared)
+    if data['relatives']:
+        out.append(f"  Relatives whose pages change too ({len(data['relatives'])}):")
+        pages: dict[tuple, list[str]] = collections.defaultdict(list)
+        for r in data['relatives']:
+            pages[r['person'], r['before'], r['after']].append(label(r['other']))
+        out += [f'    {label(pid)} ' + (f'goes from {before} to {after}' if after else
+                                        f'is no longer the {before}') + f' of {_and(others)}'
+                for (pid, before, after), others in pages.items()]
     if data['not_accepted']:
         counts = data['not_accepted']
         out.append(f"  Claims in {it} that are not accepted ({sum(counts.values())}): "
@@ -4572,9 +4917,10 @@ numbered direct line are never set aside.
 
 --alone takes a wrongly filed record out with the claims in it and leaves
 everyone it names. Its plan says first what that costs: the facts and ties
-no other record gives, under the name of the person whose page loses them,
-and every life story, relationship, event, place page, proof, record and
-note that mentions it, with what becomes of each mention.
+no other record gives as fully, under the name of the person whose page
+loses them, with what the nearest other record says, and every life story,
+relationship, event, place page, proof, record and note that mentions it,
+with what becomes of each mention.
 
 --apply makes the plan again and carries it out: the records move to
 set-aside/{date}_{name}/, their document files to documents/_set-aside/,

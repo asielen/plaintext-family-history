@@ -68,6 +68,7 @@ from _lib import (
     Result,
     claim_about_fact,
     claim_dates_rule_out,
+    claim_place_shown,
     claim_role_pairs,
     clean_role_word,
     completeness_context,
@@ -704,10 +705,7 @@ class _Pair:
 
     def place_text(self, c: dict) -> str:
         """The place as the record words it, else the registered place in full."""
-        name, path = self.place_names.get(c['place_id'] or '', ('', ''))
-        if c['place_text'] or not name:
-            return c['place_text']
-        return path if path.casefold().startswith(name.casefold()) else ', '.join(filter(None, (name, path)))
+        return claim_place_shown(c['place_text'], *self.place_names.get(c['place_id'] or '', ('', '')))
 
     def when_where(self, c: dict) -> str:
         date = humanize_edtf(c['date']) if c['date'] else ''
