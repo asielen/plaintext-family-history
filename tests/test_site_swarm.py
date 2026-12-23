@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -265,8 +266,21 @@ class SwarmCountTests(_SwarmBase):
         self.assertEqual(len(data['nodes']), 60)
         self.assertEqual([n['s'] for n in data['nodes'][:6]], [2, 2, 2, 2, 2, 1])
         page = self._read(f'persons/{T}.html')
-        self.assertIn('and 5 more', page)
+        self.assertIn('The 60 who share most are shown, and 5 more are not.', page)
         self.assertEqual(self._noscript_list().count('<li>'), 60)
+
+    def test_people_who_share_the_same_go_by_name_as_in_every_other_list(self):
+        # The mark in O'Brien was read as a letter before "a", so Mary
+        # O'Brien came before Mary Oakes here and after her everywhere else.
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        people = {'p-cccccccccc': "Mary O'Brien", 'p-dddddddddd': 'Mary Oakes', 'p-ffffffffff': 'Łucja Wróbel',
+                  'p-gggggggggg': 'Lydia Webb'}
+        for pid, name in people.items():
+            self._seed_person(pid, name, surname=name.split()[1])
+        self._seed_source('s-1111111111', '1880 census', people=(T, *people))
+        self._run(linked=False)
+        self.assertEqual([n['n'] for n in self._swarm()['nodes']],
+                         ['Łucja Wróbel', 'Lydia Webb', 'Mary Oakes', 'Mary O’Brien'])
 
 
 class SwarmWeightTests(_SwarmBase):
@@ -435,10 +449,114 @@ class SwarmPageTests(_SwarmBase):
                       'the bigger the bubble, the more they share.</p>', body)
         self.assertNotIn('swarm-size', page)
         self.assertEqual(body.count('<p '), 2)      # that sentence, and the one for a reader with no script
+        # Then the bubbles, then the names of those who share most.
+        self.assertLess(body.index('class="swarm-chart"'), body.index('class="stories-more swarm-top"'))
         css = (Path(__file__).resolve().parent.parent / 'design' / 'styles.css').read_text(encoding='utf-8')
         # The chart is never squeezed beside the words (audit S6): at 1440
         # it drew 408px wide and its names came out 5 to 7px tall.
         self.assertNotIn('grid-template-areas: "chart side"', css)
+
+    def _top(self):
+        page = self._read(f'persons/{T}.html')
+        part = page[page.index('<details class="stories-more swarm-top"'):]
+        part = part[:part.index('</details>')]
+        rows = re.findall(r'<li>(.*?)</li>', part, re.S)
+        return part, [' '.join(re.sub(r'<[^>]+>', ' ', r).split()) for r in rows]
+
+    # The words on the fold, on the screen and then on paper.
+    LINE = re.compile(r'<summary class="ctl"><span class="screen-only">(.*?)</span><span class="print-only-inline">(.*?)</span><svg')
+
+    def test_the_ten_who_share_most_are_named_with_their_counts(self):
+        # On a phone a bubble has no name on it, and a tap opened the page of
+        # someone the reader could not identify.
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        ids = [f'p-{chr(98 + i) * 10}' for i in range(12)]
+        for i, pid in enumerate(ids):
+            self._seed_person(pid, f'Neighbour {i:02}', surname='Layng')
+        for n in range(12):
+            self._seed_source(f's-{n:010}', f'Record {n}', people=(T, *ids[n:]))
+        self._run(linked=False)
+        part, rows = self._top()
+        # In a fold that starts closed.
+        self.assertTrue(part.startswith('<details class="stories-more swarm-top" data-print-shut>'))
+        self.assertEqual(rows, [f'Neighbour {i:02} {i + 1} shared sources' for i in range(11, 1, -1)])
+        self.assertEqual(part.count('<a href='), 10)
+        # Script off: everyone is in the whole list, so the ten are not repeated.
+        page = self._read(f'persons/{T}.html')
+        self.assertRegex(page, r'<noscript><style>[^<]*\.swarm-top \{ display: none; \}')
+
+    def _crowded(self):
+        """Ada and Bea are in six records that name many; Cal is in four and
+        Dan in three that name only him and Thomas; Fay is in four that name
+        many. With `_SWARM_CROWD` at 2 the bubbles run Cal 4, Dan 3, Ada and
+        Bea 2.4, Fay 1.6; the numbers in words run 6, 6, 4, 4, 3."""
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        ids = {n: f'p-{n[0].lower() * 10}' for n in ('Bea', 'Cal', 'Dan', 'Fay')} | {'Ada': 'p-zzzzzzzzzz'}
+        for name, pid in ids.items():
+            self._seed_person(pid, name, surname='')
+        for n in range(8):
+            self._seed_person(f'p-0000000{n:03}', f'Guest {n}', surname='')
+        def record(n, *who):
+            self._seed_source(f's-{n:010}', f'Record {n}', source_type='directory', people=(T, *who))
+        guest = [f'p-0000000{n:03}' for n in range(8)]
+        for n in range(6):
+            record(n, ids['Ada'], ids['Bea'], guest[n], guest[n + 1])
+        for n in range(4):
+            record(10 + n, ids['Cal'])
+            record(20 + n, ids['Fay'], guest[n], guest[n + 2], guest[n + 4])
+        for n in range(3):
+            record(30 + n, ids['Dan'])
+
+    def test_the_list_goes_by_the_number_it_prints(self):
+        # Crowded records make a small bubble, and people with a higher
+        # number beside their name than the last of the ten were missing.
+        self._crowded()
+        site = test_site.site
+        with unittest.mock.patch.multiple(site, _SWARM_CROWD=2, _SWARM_TOP=4):
+            self._run(linked=False)
+        self.assertEqual([n['n'] for n in self._swarm()['nodes'][:4]], ['Cal', 'Dan', 'Ada', 'Bea'])
+        rows = self._top()[1]
+        # Cal and Fay print the same number: the bigger bubble goes first.
+        self.assertEqual(rows, ['Ada 6 shared sources', 'Bea 6 shared sources', 'Cal 4 shared sources', 'Fay 4 shared sources'])
+        # So does the whole list a reader without script gets.
+        numbers = [int(n) for n in re.findall(r': (\d+) shared', self._noscript_list())]
+        self.assertEqual(len(numbers), 13)
+        self.assertEqual(numbers, sorted(numbers, reverse=True))
+
+    def test_everyone_in_the_list_has_a_bubble(self):
+        self._crowded()
+        site = test_site.site
+        with unittest.mock.patch.multiple(site, _SWARM_CROWD=2, _SWARM_TOP=2, _SWARM_CAP=3):
+            self._run(linked=False)
+        self.assertEqual(self._top()[1], ['Ada 6 shared sources', 'Bea 6 shared sources'])
+        self.assertEqual([n['n'] for n in self._swarm()['nodes']], ['Cal', 'Ada', 'Bea'])
+
+    def test_a_few_people_are_all_in_the_list(self):
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        self._seed_person(W, 'Margaret Cole', surname='Cole', sex='F')
+        self._spouses(T, W)
+        self._seed_source('s-1111111111', '1880 census', people=(T, W))
+        self._run(linked=False)
+        part, rows = self._top()
+        self.assertEqual(self.LINE.search(part).groups(), ('See everyone as a list', 'Everyone, those who share most first'))
+        self.assertEqual(rows, ['Margaret Cole wife, 1 shared source'])
+
+    def test_the_line_says_whether_the_list_holds_everyone(self):
+        # Worded as something to press: the reader took the title that stood
+        # there for a heading with nothing under it.
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        ids = [f'p-{chr(98 + i) * 10}' for i in range(12)]
+        for i, pid in enumerate(ids):
+            self._seed_person(pid, f'Neighbour {i:02}', surname='Layng')
+        self._seed_source('s-1111111111', 'A town directory', source_type='directory', people=(T, *ids))
+        for most, line in ((10, ('See the ten who share most', 'The ten who share most')),
+                           (11, ('See the 11 who share most', 'The 11 who share most')),
+                           (12, ('See everyone as a list', 'Everyone, those who share most first'))):
+            with self.subTest(most=most), unittest.mock.patch.object(test_site.site, '_SWARM_TOP', most):
+                self._run(linked=False)
+                part, rows = self._top()
+                self.assertEqual(len(rows), most)
+                self.assertEqual(self.LINE.search(part).groups(), line)
 
     def test_without_a_family_tree_the_chart_has_a_section_of_its_own(self):
         self._seed_person(T, 'Thomas Hartley', surname='Hartley')

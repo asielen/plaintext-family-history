@@ -5,9 +5,11 @@
  * the two letter for letter would say that nothing matches. So every box
  * reads both sides here first: the search box (vendor/fha-search.js), the
  * lists and their pickers (vendor/fha-index.js) and the map's "Follow one
- * person's moves" (vendor/fha-map.js). Loaded by every page before the
- * scripts that use it; a new box uses it too, never a rule of its own
- * (tests/test_site_every_box.py types a name into every box on the site).
+ * person's moves" (vendor/fha-map.js). The Latin letters in the name of a
+ * saved chart's file are read the same way (vendor/fha-charts.js). Loaded by
+ * every page before the scripts that use it; a new box uses it too, never a
+ * rule of its own (tests/test_site_every_box.py types a name into every box
+ * on the site).
  *
  * MARKS and LETTERS are the build's own (`_FOLD_MARKS` in site.py and
  * `ACCENT_FOLD` in _lib.py), and the build sorts its lists by the same steps
