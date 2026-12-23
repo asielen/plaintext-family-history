@@ -1687,6 +1687,19 @@ class SameFileTests(_Base):
             + self.joins(MARRIAGE_SRC)])
         self.assertEqual(plan(NOTES_SRC, CENSUS_SRC, MARRIAGE_SRC), [])     # none of the three stays
 
+    def test_two_records_of_it_that_go_together_take_each_file_once(self) -> None:
+        self.lists(MARRIAGE, self.PHOTO, self.PDF)
+        original = self.a.kept()
+        both = (NOTES_SRC, MARRIAGE_SRC, '--alone', '--reason', REASON)
+        self.ok(self.a.cli(*both, '--apply'))
+        self.a.name = self.a.folder().name
+        self.assertFalse((self.a.root / self.PDF).exists())
+        self.ok(self.a.undo('--apply'))
+        self.assertEqual(self.a.kept(), original)
+        plan = self.ok(self.a.cli(*both))
+        self.assertEqual(plan.count(f'    {self.PDF} -> '), 1)
+        self.assertIn(f'  Photos left where they are (1): {self.PHOTO} (', plan)
+
     def test_once_it_is_carried_out_there_is_nothing_to_join(self) -> None:
         self.lists(MARRIAGE, self.PHOTO)
         self.assertEqual(json.loads(self.notes('--json'))['data']['listed_too'], [

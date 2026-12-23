@@ -1731,7 +1731,8 @@ def _plan_files(arch: _Archive, going_sources: list[str],
                 folder: str) -> tuple[list, list, list]:
     """Each documents-root file of a source going and its new place; each one
     a record that stays also lists, which stays put so that record keeps
-    it; and the photos (and any other file) left where they are."""
+    it; and the photos (and any other file) left where they are. A file that
+    two of the sources list is there once."""
     going = set(going_sources)
     used: dict[str, list[str]] = collections.defaultdict(list)
     for sid in sorted(arch.sources):
@@ -1739,8 +1740,12 @@ def _plan_files(arch: _Archive, going_sources: list[str],
             for path in _source_files(arch, sid):
                 used[path.casefold()].append(sid)
     documents, staying, photos = [], [], []
+    done: set[str] = set()
     for sid in going_sources:
         for path in _source_files(arch, sid):
+            if path.casefold() in done:
+                continue
+            done.add(path.casefold())
             head, _sep, rest = path.partition('/')
             if not (head == 'documents' and rest):
                 photos.append({'source': sid, 'path': path})
