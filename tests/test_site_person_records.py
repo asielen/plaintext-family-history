@@ -176,7 +176,7 @@ class AlsoLinkedTests(_Records):
         self.assertIn('Also linked (1)', folded)
         self.assertIn('s-iiiiiiiiii', folded)
         self.assertNotIn('s-iiiiiiiiii', main)
-        self.assertIn('<span class="sect-count">4 records</span>', records)
+        self.assertIn('<span class="sect-count">3 records, and 1 more under “Also linked”</span>', records)
 
     def test_no_also_linked_when_every_record_says_something(self):
         self.seed()
