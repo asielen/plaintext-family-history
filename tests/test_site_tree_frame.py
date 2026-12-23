@@ -1525,6 +1525,26 @@ class TreeFrameTests(unittest.TestCase):
                         now = cdp.value(self.PLACE)
                         self.assertEqual({k: v for k, v in now.items() if k != 'keyboard'}, {k: v for k, v in was.items() if k != 'keyboard'})
 
+    PAPER = """(function () { var p = document.querySelector('[data-chart-paper]'), t = document.querySelector('[data-chart-tiles]');
+        p.value = '%s'; p.dispatchEvent(new Event('change')); t.value = '%d'; t.dispatchEvent(new Event('change'));
+        document.querySelector('[data-chart-orient=%s]').click(); })()"""
+
+    def test_a_chart_prints_from_its_preview_as_it_prints_without(self):
+        # From the preview a sheet of A4, A3 or Tabloid on its side was
+        # followed by an empty one, and one that stands had smaller type.
+        def sheets(cdp):
+            return [(round(w, 1), round(h, 1), [(round(size, 1), text) for size, text in texts]) for w, h, texts in self._pdf(cdp)]
+        for kind in ('fan', 'pedigree', 'descendants'):
+            for paper in ('letter', 'a4', 'tabloid', 'a3'):
+                for way in ('landscape', 'portrait'):
+                    with self.subTest(kind=kind, paper=paper, way=way):
+                        cdp = self.tab(f'charts.html#start={EDITH}&type={kind}')
+                        cdp.value(self.PAPER % (paper, 1, way))
+                        want = sheets(cdp)
+                        self.assertTrue(all(texts for _, _, texts in want))
+                        cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
+                        self.assertEqual(sheets(cdp), want)
+
     def test_the_preview_shows_the_sheets_that_print(self):
         for phone in (False, True):
             with self.subTest(phone=phone):
