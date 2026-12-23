@@ -12753,6 +12753,12 @@ class _SiteBuilder:
             seen.add(nxt)
             pid = nxt
 
+    def _kept_source(self, sid: str) -> str:
+        """The record a source ID means now: a merge (SPEC §9) removes one
+        record and keeps its ID in the other's `aliases:`, so a citation or a
+        picture written with it is the kept record's. Any other ID is itself."""
+        return sid if sid in self.source_meta else self.alias_map.get(sid, sid)
+
     def _source_quotes(self, value, speakers: list[str]) -> list[dict]:
         """A source's `quotes:` (SPEC A.10) as {'speaker', 'text', 'anchor'},
         in the order written, keeping only quotes whose speaker is on the
@@ -13917,6 +13923,8 @@ class _SiteBuilder:
                     return f'<span class="redacted">{_LIVING_LABEL}</span>'
                 return _escape(in_display or token)
 
+        if kind == 'S':
+            pid = self._kept_source(pid)
         display = fmt_id_display(pid)
         in_display = (in_display or '').strip() or None
 
@@ -28389,7 +28397,7 @@ class _SiteBuilder:
         can never show a picture the source's own page leaves out (#235)."""
         if not re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
             return None
-        sid = normalize_id(ref.strip())
+        sid = self._kept_source(normalize_id(ref.strip()))
         if (self._withholds(lambda: sid not in self.source_pages
                 and not self._hand_pick_allows(ref.strip(), self._source_reason([sid])))):
             return None
@@ -28803,6 +28811,8 @@ class _SiteBuilder:
         """Map a `profile_photo:` value to a stored photo path via the catalog
         (`_lib.catalog_photo_named`): an S-id, the stored path, then the file
         name."""
+        if id_type_of(ref) == 'S':
+            ref = self._kept_source(normalize_id(ref))
         if self.photos_conn is None:
             # A record's photo by its S-id: the catalog may pick another of
             # its files than the record's own list does. Any other reference
@@ -33881,7 +33891,7 @@ class _SiteBuilder:
         target = strip_link_wrapper(ref)
         rid = normalize_id(target)
         if id_type_of(rid):
-            return rid
+            return self._kept_source(rid) if id_type_of(rid) == 'S' else rid
         return self.alias_map.get(target.strip().lower())
 
     def _story_mentions(self, story: dict, text: str) -> dict[str, list[str]]:
@@ -33974,7 +33984,7 @@ class _SiteBuilder:
             key = self._path_group_key(path)
             if key in self._photo_page_groups():
                 return _rel_href(self.photos_dir / photo_page_name(key), page_dir)
-        sid = normalize_id(ref)
+        sid = self._kept_source(normalize_id(ref))
         if id_type_of(sid) == 'S' and sid in self.source_pages:
             return _rel_href(self.sources_dir / _page_filename(sid), page_dir)
         return None
