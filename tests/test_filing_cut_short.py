@@ -342,7 +342,7 @@ That one was not put back, and it has no record yet. This is where its files are
 Move each file back to where it was, under the name it had, and the copies to a folder outside your archive. \
 Then file it with:
   {fha} inbox/scans/birch.txt --type letter {root}
-For the others, run the whole command again:
+For the others that still wait, run the whole command again:
   {fha} {EVERY} --type letter {root}
 If you have dealt with it another way, delete .cache/{self.note.name}, and this is not said again.
 ''')

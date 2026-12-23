@@ -5252,7 +5252,7 @@ def filings_cut_short(archive_root: str | Path, fha_config: dict, *, typed_root:
                     + ' yet. This is where its files are now:')
             how = half['how']
             if note['done'] + 1 < note['total']:
-                how += ('\nFor the others, run the whole command again:\n  '
+                how += ('\nFor the others that still wait, run the whole command again:\n  '
                         + _with_root(note['command'], typed_root))
             found.append(half | {'said': said, 'item': note['item'], 'note': f'.cache/{path.name}', 'how': how + (
                 f'\nIf you have dealt with it another way, delete .cache/{path.name}, and this is not said again.')})
