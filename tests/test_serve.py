@@ -2308,6 +2308,13 @@ class ReviewPagingTests(_ServeCase):
     previous links. On a large archive the whole queue was one 77 MB page
     that took minutes to draw."""
 
+    def setUp(self) -> None:
+        super().setUp()
+        # Three things wait in the example, too few to page: six of its facts wait again.
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+            conn.execute("UPDATE claims SET status = 'suggested', reviewed = NULL WHERE id IN "
+                         "(SELECT id FROM claims WHERE status = 'accepted' ORDER BY id LIMIT 6)")
+
     def render(self, data: dict) -> str:
         ctx = serve._workbench_context(self.state, review_count=len(data['items']))
         ctx.update(data)

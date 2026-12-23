@@ -13,12 +13,12 @@ ALGORITHM
 ---------
 For every person, group their accepted/parked claims by claim `type`
 (relationship claims are further split by `subtype` - the *nature* of the bond,
-e.g. biological vs. adoptive - this person's `role`, and the other person(s)
-named in the claim, since a person can be e.g. a child in one relationship claim
-and a parent in another, and a biological and an adoptive parent of the same
-child are co-valid edges rather than a contradiction). Within each group,
-every pair of claims from *different* sources that isn't already linked via
-`claim_links` is a candidate:
+e.g. biological vs. adoptive - this person's part, and who is at the other end of
+the tie (`_ties_by_person`), since a person can be e.g. a child in one relationship claim
+and a parent in another, a biological and an adoptive parent of the same child are
+co-valid edges rather than a contradiction, and one couple's two children are two
+ties). Within each group, every pair of claims from *different* sources that isn't
+already linked via `claim_links` is a candidate:
 
   - negation polarity differs (`negated`)          -> contradiction candidate,
                                                         when bounds overlap and
@@ -244,10 +244,13 @@ from _lib import (
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_FAILURE,
+    NON_PARTY_ROLES,
     PLACES_AGREE,
     PLACES_DISAGREE,
+    POWER_TIE_ROLES,
     PlaceReader,
     Result,
+    SOCIAL_TIE_SUBTYPES,
     _MONTH_NAMES,
     _written_country,
     _written_state,
@@ -258,7 +261,9 @@ from _lib import (
     place_text_cluster_key,
     open_index_db,
     resolve_root_arg,
+    claim_relationship_nature,
     claim_role_pairs,
+    relationship_claim_parties,
     role_meaning,
     source_copy_groups,
     spouse_parties,
@@ -277,6 +282,10 @@ _PINNED_TYPES = _VITAL_TYPES | {'divorce', 'relationship'}
 # Incidental types (SPEC §8.2): the type says nothing about what the fact is,
 # so two of them are never proposed as corroborating each other (#245).
 _NO_CORROBORATION_TYPES = {'event', 'note'}
+
+# The parts in a relationship whose tie is plain: the family tree's, and a brother's.
+_TIED_PARTS = {'child', 'parent', 'spouse', 'sibling', *SOCIAL_TIE_SUBTYPES,
+               *(role for sides in POWER_TIE_ROLES for role, _edge in sides)}
 
 # How wide (in calendar years) each claim's date may be for a date match to
 # count as agreement on a recurring type (#245). Three admits `1880~`.
@@ -339,6 +348,52 @@ def _place_from_vital_value(claim_type: str, text: str | None) -> str:
         ends = max((n for n, part in enumerate(parts, 1)
                     if len(part) > 3 and (_written_state(part) or _written_country(part))), default=0)
     return ', '.join(parts[:ends])
+
+
+def _ties_by_person(people: list[tuple[str, str | None]], subtype: str | None) -> dict[str, list[tuple]]:
+    """The ties a relationship claim makes, under each of its people: (the tie's
+    nature, this person's part, who is at the other end). `people` is every
+    (person, role) on the claim.
+
+    A parent, child, spouse, friend or employer is tied to whom the family tree
+    ties them to (`relationship_claim_parties`): a parent to the child, never to
+    the other parent, so a record of one child says nothing about another, and
+    whoever only told it to nobody. The tree draws nothing for a brother, who is
+    tied to the others and to the child the record is about, nor for a grandparent
+    or a stepmother, nor where nobody's part is written: `across` picks who those
+    are tied to."""
+    parts = [(p, role_meaning(r) if r else None) for p, r in people]
+    parts = [(p, part) for p, part in parts if part not in NON_PARTY_ROLES]
+    pairs = [(a, 'sibling', b, 'sibling') for a, part in parts if part == 'sibling'
+             for b, theirs in parts if theirs in ('sibling', 'child')]
+    for kind, parties in relationship_claim_parties(people, subtype):
+        if kind == 'parentage':
+            pairs += [(child, 'child', parent, 'parent') for child in parties[0] for parent in parties[1]]
+        elif kind == 'power':
+            pairs += parties
+        else:
+            pairs += [(a, kind, b, kind) for n, a in enumerate(parties) for b in parties[n + 1:]]
+    ties: dict[str, list[tuple[str | None, str]]] = {}
+    for a, part_a, b, part_b in pairs:
+        if a != b:
+            ties.setdefault(a, []).append((part_a, b))
+            ties.setdefault(b, []).append((part_b, a))
+
+    tied = set(ties)
+    for person, part in parts:
+        if person in tied and (part is None or part in _TIED_PARTS):
+            continue
+        others = [(p, theirs) for p, theirs in parts if p != person]
+        across = next(filter(None, (
+            [p for p, theirs in others if theirs in ('child', 'grandchild') and part not in ('child', 'grandchild', 'spouse')],
+            [p for p, theirs in others if part != theirs == 'subject'],
+            [p for p, theirs in others if part != theirs],
+            [p for p, _theirs in others])), [])
+        ties.setdefault(person, []).extend((part, p) for p in across)
+
+    claim = {'type': 'relationship', 'subtype': subtype, 'roles': {role: p for p, role in people if role}}
+    return {person: list(dict.fromkeys((claim_relationship_nature(claim, part), part, other) for part, other in found))
+            for person, found in ties.items()}
 
 
 def _with_place_from_wording(claim: dict) -> dict:
@@ -784,6 +839,13 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
         if subjects == [] and not any(role for _pid, role in persons_with_roles):
             unscoped_vital_claim_ids.add(cid)
 
+    # Read once per claim: everyone named on it shares the answer.
+    claim_ties = {
+        cid: _ties_by_person(claim_role_pairs(
+            (pid, claim_role.get((cid, pid))) for pid in claim_persons.get(cid, [])), claim['subtype'])
+        for cid, claim in claims_by_id.items() if claim['type'] == 'relationship'
+    }
+
     groups = []
     for person_id, claim_ids in sorted(claims_by_person.items()):
         by_group: dict[tuple, list[str]] = {}
@@ -801,26 +863,16 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
             if claim['type'] == 'relationship':
                 # A person can be e.g. a child in one relationship claim and a
                 # parent in another - only pair claims with the same subtype
-                # (nature) and this person's role, so a biological and an
+                # (nature) and this person's part, so a biological and an
                 # adoptive parent of the same child never read as a contradiction.
-                # A claim can bundle several
-                # counterparts at once (e.g. roles: parent: [P2, P3]), so it's
-                # bucketed once per individual counterpart rather than once
-                # per whole counterpart set - otherwise a claim naming {P2, P3}
-                # would never compare against one naming only {P2}.
-                # Bucketed once per ROLE too (#266 review): the column holds
-                # every role this person carries, so keying on it whole would
-                # never pair the informant-and-parent claim with a plain
-                # parent one, and would split two claims that listed the same
-                # roles in a different order.
-                roles = [role_meaning(r) if r else None
-                         for _p, r in claim_role_pairs(
-                             [(person_id, claim_role.get((cid, person_id)))])]
-                others = [p for p in claim_persons.get(cid, []) if p != person_id]
-                for role in roles:
-                    for other in others:
-                        key = (claim['type'], claim['subtype'], role, other)
-                        by_group.setdefault(key, []).append(cid)
+                # A claim can bundle several ties at once (e.g. roles: child:
+                # [P2, P3]), so it's bucketed once per tie rather than once per
+                # whole set - otherwise a claim naming {P2, P3} would never
+                # compare against one naming only {P2}. `claim_role_pairs`
+                # gives each of a person's roles by itself (#266 review), so an
+                # informant who is also the parent meets a plain parent claim.
+                for tie in claim_ties[cid].get(person_id, ()):
+                    by_group.setdefault((claim['type'], *tie), []).append(cid)
             elif claim['type'] in _COUNTERPART_VITAL_TYPES:
                 parties = claim_parties.get(cid, [])
                 if parties and person_id not in parties:
