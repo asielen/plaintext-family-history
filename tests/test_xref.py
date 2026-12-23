@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import xref
 from index import _DDL
-from _lib import index_manifest_path, record_path_manifest, write_path_manifest
+from _lib import PlaceReader, index_manifest_path, record_path_manifest, write_path_manifest
 
 
 def _make_index(archive_root: Path) -> sqlite3.Connection:
@@ -104,17 +104,188 @@ class XrefTests(unittest.TestCase):
         pairs = result['groups'][0]['pairs']
         self.assertEqual(pairs[0]['kind'], 'contradicts')
 
-    def test_overlapping_vital_value_places_contradict_without_place_text(self) -> None:
+    def _two_vitals(self, ctype: str, first: dict, second: dict) -> str | None:
+        """The verdict on two records of one vital event, each given as its
+        `value` and any of `date_edtf`, `place_text`, `place_id`."""
+        for table in ('claim_persons', 'claims', 'sources', 'persons'):
+            self.conn.execute(f'DELETE FROM {table}')
         self._seed_persons_sources()
-        _insert_claim(self.conn, 'c-aaaaaaaaaa', 's-1111111111', 'birth',
-                       'born in New York', date_edtf='1840~', persons=['p-aaaaaaaaaa'])
-        _insert_claim(self.conn, 'c-bbbbbbbbbb', 's-2222222222', 'birth',
-                       'born in Ohio', date_edtf='1840~', persons=['p-aaaaaaaaaa'])
+        for cid, sid, facts in (('c-aaaaaaaaaa', 's-1111111111', first),
+                                ('c-bbbbbbbbbb', 's-2222222222', second)):
+            facts = {'date_edtf': '1840', **facts}
+            _insert_claim(self.conn, cid, sid, ctype, facts.pop('value'),
+                          persons=['p-aaaaaaaaaa'], **facts)
         self.conn.commit()
+        groups = xref.run_xref(self.archive_root)['groups']
+        return groups[0]['pairs'][0]['kind'] if groups else None
 
-        result = xref.run_xref(self.archive_root)
-        pairs = result['groups'][0]['pairs']
-        self.assertEqual(pairs[0]['kind'], 'contradicts')
+    def _seed_fairview(self) -> None:
+        self.conn.executemany(
+            'INSERT INTO places(id, name, hierarchy, within) VALUES (?,?,?,?)',
+            [('l-1111111111', 'Fairview', 'Fairview, Breton County, Kansas, USA', 'l-2222222222'),
+             ('l-2222222222', 'Breton County', 'Breton County, Kansas, USA', None),
+             ('l-3333333333', 'Easton', 'Easton, New York, USA', None)])
+
+    def test_one_place_written_two_ways_is_not_a_contradiction(self) -> None:
+        # He would have recorded a conflict between two records that agree.
+        for here, there in (('Fairview, Kansas', 'Fairview, Kans.'),
+                            ('Fairview, Breton County, Kansas', 'Fairview, Kansas'),
+                            ('St. Louis, Missouri', 'Saint Louis, Missouri, USA'),
+                            ('Kansas', 'Fairview, Kansas')):
+            with self.subTest(here=here, there=there):
+                self.assertEqual(self._two_vitals(
+                    'birth', {'value': 'born', 'place_text': here},
+                    {'value': 'born', 'place_text': there}), 'corroborates')
+
+    def test_a_town_and_the_county_it_sits_in_are_not_a_contradiction(self) -> None:
+        self._seed_fairview()
+        self.assertEqual(self._two_vitals(
+            'birth', {'value': 'born', 'place_id': 'l-1111111111'},
+            {'value': 'born', 'place_id': 'l-2222222222'}), 'corroborates')
+
+    def test_a_registered_place_is_held_against_a_written_one(self) -> None:
+        self._seed_fairview()
+        for written, verdict in (('Fairview, Kans.', 'corroborates'), ('Easton, New York', 'contradicts')):
+            with self.subTest(written=written):
+                self.assertEqual(self._two_vitals(
+                    'birth', {'value': 'born', 'place_id': 'l-1111111111', 'place_text': 'Fairview'},
+                    {'value': 'born', 'place_text': written}), verdict)
+
+    def test_two_registered_places_still_contradict(self) -> None:
+        self._seed_fairview()
+        self.assertEqual(self._two_vitals(
+            'birth', {'value': 'born', 'place_id': 'l-1111111111'},
+            {'value': 'born', 'place_id': 'l-3333333333'}), 'contradicts')
+
+    def test_a_county_mentioned_in_passing_is_not_a_contradiction(self) -> None:
+        # Issue #955: the dates agree and the first record gives no place.
+        passing = {'value': 'died in Breton County in 1918', 'date_edtf': '1918'}
+        town = {'value': 'died 22 Oct 1918', 'date_edtf': '1918-10-22', 'place_text': 'Fairview, Kansas'}
+        self.assertEqual(self._two_vitals('death', passing, town), 'may disagree')
+        # With the town registered in that county, the two plainly agree.
+        self._seed_fairview()
+        self.assertEqual(self._two_vitals('death', passing, {**town, 'place_id': 'l-1111111111'}),
+                         'corroborates')
+
+    def test_places_the_words_cannot_tell_apart_ask_for_a_look(self) -> None:
+        for here, there in (('Breton County, Kansas', 'Fairview, Kansas'),
+                            ('Springfield', 'Fairview'), ('Mercy Hospital', 'Fairview, Kansas')):
+            with self.subTest(here=here, there=there):
+                self.assertEqual(self._two_vitals(
+                    'burial', {'value': 'buried', 'place_text': here},
+                    {'value': 'buried', 'place_text': there}), 'may disagree')
+
+    def test_a_place_read_from_the_wording_only_asks_for_a_look(self) -> None:
+        # Words like these are often about something else, so on their own
+        # they never make a contradiction. He is still shown the pair.
+        for first, second in (
+                ({'value': 'born in New York'}, {'value': 'born in Ohio'}),
+                ({'value': 'born in New York'}, {'value': 'born', 'place_text': 'Fairview, Ohio'}),
+                ({'value': 'born', 'place_text': 'Fairview, Ohio'}, {'value': 'birthplace: New York'})):
+            with self.subTest(first=first, second=second):
+                self.assertEqual(self._two_vitals('birth', first, second), 'may disagree')
+
+    def test_a_date_or_an_age_in_the_wording_is_not_a_place(self) -> None:
+        self._seed_fairview()
+        there = {'value': 'born', 'place_id': 'l-1111111111'}
+        for wording in ('was born in 1840', 'was born in May 1840', 'born in the spring of 1840',
+                        'born in Spring 1840', 'died in infancy', 'died at age 34', 'died in May'):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals('birth', {'value': wording}, there), 'corroborates')
+        for wording, verdict in (
+                ('born in Fairview, Kansas, 3 May 1840', 'corroborates'),
+                ('born in Fairview in May 1840', 'corroborates'),
+                ('born in Easton, New York, about 1840', 'may disagree'),
+                ('born 3 May 1840 in Easton, New York', 'may disagree'),
+                ('born in Springfield, Ohio', 'may disagree'), ('born in March, Ohio', 'may disagree')):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals('birth', {'value': wording}, there), verdict)
+
+    def test_the_place_in_the_wording_ends_where_the_wording_goes_on(self) -> None:
+        for wording, place in (
+                ('born in St. Louis, Missouri', 'Saint Louis, Missouri'),
+                ('born in Easton, N.Y.', 'Easton, New York'),
+                ('born in Easton, New York on 3 May 1840, daughter of Margaret Cole', 'Easton, New York'),
+                ('born in Easton, New York between 1839 and 1841', 'Easton, New York'),
+                ('born in Easton, New York (birth index)', 'Easton, New York'),
+                ('a daughter (born in Easton, New York)', 'Easton, New York'),
+                ('born in Easton, New York, per her gravestone', 'Easton, New York')):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals(
+                    'birth', {'value': wording}, {'value': 'born', 'place_text': place}), 'corroborates')
+        self.assertEqual(self._two_vitals(
+            'birth', {'value': 'born in Cape May'}, {'value': 'born', 'place_text': 'Cape May, New Jersey'}), 'corroborates')
+
+    def test_a_place_typed_without_capitals_is_read_by_its_state(self) -> None:
+        there = {'value': 'born', 'place_text': 'Fairview, Kansas'}
+        for wording, verdict in (('born in ohio', 'may disagree'), ('born in easton, new york, 1840', 'may disagree'),
+                                 ('born in fairview, kansas', 'corroborates'), ('born in england', 'may disagree'),
+                                 ('born in or before 1840', 'corroborates'), ('born in a county home', 'corroborates')):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals('birth', {'value': wording}, there), verdict)
+
+    def test_the_town_is_found_behind_the_words_before_it(self) -> None:
+        for wording in ('died at her home in %s', 'died at the county hospital in %s', 'died in the town of %s',
+                        'died at 12 Elm Street, %s', 'died in infancy in %s', 'died at age 34 in %s'):
+            for town, verdict in (('Easton', 'may disagree'), ('Fairview, Kansas', 'corroborates')):
+                with self.subTest(wording=wording % town):
+                    self.assertEqual(self._two_vitals(
+                        'death', {'value': wording % town}, {'value': 'died', 'place_text': 'Fairview, Kansas'}), verdict)
+
+    def test_a_place_after_a_label_is_read_for_its_own_event_only(self) -> None:
+        there = {'value': 'as recorded', 'place_text': 'Fairview, Kansas'}
+        for ctype, noun in (('birth', 'birth'), ('death', 'death'), ('marriage', 'marriage'),
+                            ('burial', 'burial'), ('baptism', 'baptism')):
+            other = 'death' if noun == 'birth' else 'birth'
+            for label, verdict in ((f'{noun.title()} place: Ohio', 'may disagree'), (f'{noun}place: Ohio', 'may disagree'),
+                                   (f'Place of {noun}: Ohio', 'may disagree'), ('1840; place: Ohio', 'may disagree'),
+                                   (f'{other.title()} place: Ohio', 'corroborates'), (f'Place of {other}: Ohio', 'corroborates')):
+                with self.subTest(claim=ctype, label=label):
+                    self.assertEqual(self._two_vitals(ctype, {'value': label}, there), verdict)
+
+    def test_only_the_place_of_the_claims_own_event_is_read(self) -> None:
+        # A marriage that also says where he was born was held against the
+        # town of the wedding.
+        there = {'value': 'married', 'place_text': 'Fairview, Kansas'}
+        for wording, verdict in (('Thomas Hartley, born 1812 in Ohio, married Margaret Cole', 'corroborates'),
+                                 ('married in Ohio; he was born in Fairview, Kansas', 'may disagree')):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals('marriage', {'value': wording}, there), verdict)
+        self.assertEqual(self._two_vitals(
+            'death', {'value': 'died 3 May 1840, buried in Easton, New York'},
+            {'value': 'died', 'place_text': 'Fairview, Kansas'}), 'corroborates')
+
+    def test_the_recorded_place_is_read_before_the_wording(self) -> None:
+        self.assertEqual(self._two_vitals(
+            'birth', {'value': 'born in New York, the family always said', 'place_text': 'Fairview, Ohio'},
+            {'value': 'born', 'place_text': 'Fairview, Ohio'}), 'corroborates')
+
+    def test_dates_that_cannot_both_be_right_contradict_whatever_the_wording(self) -> None:
+        self.assertEqual(self._two_vitals(
+            'birth', {'value': 'born in New York', 'date_edtf': '1840'},
+            {'value': 'born in New York', 'date_edtf': '1852'}), 'contradicts')
+
+    def test_a_pair_to_look_at_says_why(self) -> None:
+        self._two_vitals('birth', {'value': 'born in New York'}, {'value': 'born in Ohio'})
+        (self.archive_root / 'fha.yaml').write_text('roots: {}\n', encoding='utf-8')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(xref._standalone_main(['--root', str(self.archive_root)]), 0)
+        self.assertIn('  may disagree (the dates agree, so check the places):', out.getvalue())
+        self.assertNotIn('contradicts', out.getvalue())
+
+    def test_a_registered_place_is_printed_with_its_whole_path(self) -> None:
+        # He is asked to check the places, so each one has to be on the line,
+        # and two towns of one name have to look like two.
+        self._seed_fairview()
+        self._two_vitals('birth', {'value': 'born', 'place_id': 'l-1111111111'},
+                         {'value': 'born', 'place_text': 'Mercy Hospital'})
+        (self.archive_root / 'fha.yaml').write_text('roots: {}\n', encoding='utf-8')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            xref._standalone_main(['--root', str(self.archive_root)])
+        self.assertIn('1840  @ Fairview, Breton County, Kansas, USA - born', out.getvalue())
+        self.assertIn('1840  @ Mercy Hospital - born', out.getvalue())
 
     def test_overlapping_vital_wording_without_place_still_corroborates(self) -> None:
         self._seed_persons_sources()
@@ -553,6 +724,90 @@ class XrefTests(unittest.TestCase):
         result = xref.run_xref(self.archive_root)
         self.assertEqual(result['groups'], [])
 
+    def _two_ties(self, first: dict, second: dict, subtype: str | None = 'biological',
+                  second_subtype: str | None = 'as the first') -> list[tuple[str, str]]:
+        """Two records' relationship claims, each `{name: role}`: whose page
+        lists the pair, and what it is called."""
+        ids = {'Thomas': 'p-aaaaaaaaaa', 'Margaret': 'p-bbbbbbbbbb', 'Calvin': 'p-cccccccccc',
+               'Frances': 'p-dddddddddd', 'Rose': 'p-eeeeeeeeee'}
+        for table in ('claim_persons', 'claims', 'sources', 'persons'):
+            self.conn.execute(f'DELETE FROM {table}')
+        self._seed_persons_sources()
+        self.conn.execute('DELETE FROM persons')
+        self.conn.executemany("INSERT INTO persons(id, name, living, tier, path) VALUES (?,?,'false','curated','x.md')",
+                              [(pid, name) for name, pid in ids.items()])
+        for cid, sid, people, nature in (
+                ('c-aaaaaaaaaa', 's-1111111111', first, subtype),
+                ('c-bbbbbbbbbb', 's-2222222222', second, subtype if second_subtype == 'as the first' else second_subtype)):
+            _insert_claim(self.conn, cid, sid, 'relationship', 'as the record says', subtype=nature,
+                          persons=[ids[name] for name in people], roles={ids[name]: role for name, role in people.items()})
+        self.conn.commit()
+        return [(group['person_name'], pair['kind']) for group in xref.run_xref(self.archive_root)['groups']
+                for pair in group['pairs']]
+
+    def test_two_children_of_one_couple_do_not_back_each_other_up(self) -> None:
+        # Frances's record was offered as proof that Calvin is a child of
+        # Thomas and Margaret, because each parent stood on both.
+        parents = {'Thomas': 'parent', 'Margaret': 'parent'}
+        self.assertEqual(self._two_ties({'Calvin': 'child', **parents}, {'Frances': 'child', **parents}), [])
+        self.assertEqual(self._two_ties({'Calvin': 'child', **parents}, {'Calvin': 'child', **parents}),
+                         [('Calvin', 'corroborates'), ('Margaret', 'corroborates'), ('Thomas', 'corroborates')])
+        self.assertEqual(self._two_ties({'Calvin': 'child', **parents}, {'Calvin': 'child', 'Thomas': 'father'}),
+                         [('Calvin', 'corroborates'), ('Thomas', 'corroborates')])
+
+    def test_a_tie_with_no_nature_written_is_a_biological_one(self) -> None:
+        tie = {'Calvin': 'child', 'Thomas': 'parent'}
+        self.assertEqual(self._two_ties(tie, tie, 'biological', None), [('Calvin', 'corroborates'), ('Thomas', 'corroborates')])
+        self.assertEqual(self._two_ties(tie, tie, 'biological', 'adoptive'), [])
+        # "Rose, stepmother of Calvin" is no proof that she bore him.
+        self.assertEqual(self._two_ties({'Calvin': 'child', 'Rose': 'stepmother'}, {'Calvin': 'child', 'Rose': 'parent'},
+                                        None, 'biological'), [])
+
+    def test_a_wedding_beside_an_adoption_is_not_an_adoptive_one(self) -> None:
+        # "Frances, adopted daughter of Margaret, married Calvin."
+        self.assertEqual(self._two_ties({'Frances': 'child\x1fspouse', 'Margaret': 'parent', 'Calvin': 'spouse'},
+                                        {'Frances': 'spouse', 'Calvin': 'spouse'}, 'adoptive', None),
+                         [('Calvin', 'corroborates'), ('Frances', 'corroborates')])
+
+    def test_a_brother_and_a_grandparent_keep_their_tie_whoever_else_is_named(self) -> None:
+        # The family tree draws neither, so their ties are read by themselves.
+        pair = {'Calvin': 'sibling', 'Frances': 'sibling'}
+        for also in ({'Rose': 'parent'}, {'Rose': None}):
+            with self.subTest(also=also):
+                self.assertEqual(self._two_ties(pair, {**pair, **also}, None),
+                                 [('Calvin', 'corroborates'), ('Frances', 'corroborates')])
+        family = {'Thomas': 'parent', 'Rose': 'grandparent'}
+        self.assertEqual(self._two_ties({'Calvin': 'child', **family}, {'Calvin': 'child', 'Rose': 'grandparent'}, None),
+                         [('Rose', 'corroborates')])
+        self.assertEqual(self._two_ties({'Calvin': 'child', **family}, {'Frances': 'child', **family}, None), [])
+        # The child a record is about is one of the brothers and sisters it names.
+        both = [('Calvin', 'corroborates'), ('Frances', 'corroborates')]
+        for more in ({}, {'Rose': 'sibling'}):
+            with self.subTest(more=more):
+                calvins = {'Calvin': 'child', 'Thomas': 'parent', 'Frances': 'sibling', **more}
+                self.assertEqual(self._two_ties(calvins, pair, None), both)
+                self.assertEqual(self._two_ties(calvins, {'Frances': 'child', 'Margaret': 'parent', 'Calvin': 'sibling'}, None), both)
+        # Whose record it is, and a wife beside the head of a household.
+        for others, found in (({'Thomas': 'subject', 'Margaret': 'parent'}, []),
+                              ({'Thomas': 'head', 'Margaret': 'wife'}, [('Margaret', 'corroborates')])):
+            with self.subTest(others=others):
+                self.assertEqual(self._two_ties({'Calvin': 'child', **others}, {'Frances': 'child', **others}, None), found)
+
+    def test_who_told_it_is_no_tie(self) -> None:
+        told = {'Rose': 'informant'}
+        self.assertEqual(self._two_ties({'Calvin': 'child', 'Thomas': 'parent', **told},
+                                        {'Calvin': 'child', 'Margaret': 'parent', **told}), [])
+        self.assertEqual(self._two_ties({'Calvin': 'sibling', 'Frances': 'sibling', **told},
+                                        {'Calvin': 'sibling', 'Margaret': 'sibling', **told}, None), [])
+
+    def test_every_kind_of_tie_still_pairs_with_its_like(self) -> None:
+        for subtype, a, b in (('employer', 'employee', 'employer'), (None, 'sibling', 'sibling'), ('friend', 'friend', 'friend'),
+                              (None, 'grandparent', 'grandchild'), (None, 'spouse', 'spouse'), ('adoptive', 'child', 'parent')):
+            with self.subTest(subtype=subtype, roles=(a, b)):
+                tie = {'Calvin': a, 'Rose': b}
+                self.assertEqual(self._two_ties(tie, tie, subtype), [('Calvin', 'corroborates'), ('Rose', 'corroborates')])
+                self.assertEqual(self._two_ties(tie, {'Calvin': a, 'Frances': b}, subtype), [])
+
     def test_absent_index_returns_failed_status(self) -> None:
         self.conn.close()
         empty_root = Path(tempfile.mkdtemp())
@@ -576,7 +831,7 @@ class XrefTests(unittest.TestCase):
         pairs = result['groups'][0]['pairs']
         self.assertEqual(pairs[0]['kind'], 'contradicts')
 
-    def test_overlapping_burial_value_places_contradict_without_place_text(self) -> None:
+    def test_overlapping_burial_value_places_may_disagree_without_place_text(self) -> None:
         self._seed_persons_sources()
         _insert_claim(self.conn, 'c-aaaaaaaaaa', 's-1111111111', 'burial',
                        'buried in Springfield', date_edtf='1840~', persons=['p-aaaaaaaaaa'])
@@ -586,7 +841,7 @@ class XrefTests(unittest.TestCase):
 
         result = xref.run_xref(self.archive_root)
         pairs = result['groups'][0]['pairs']
-        self.assertEqual(pairs[0]['kind'], 'contradicts')
+        self.assertEqual(pairs[0]['kind'], 'may disagree')
 
     def test_negated_substantive_claim_not_overlapping_positive_not_paired(self) -> None:
         # A negated 1880 residence and a positive 1900 residence for the same
@@ -980,7 +1235,7 @@ class XrefTests(unittest.TestCase):
         self.assertEqual(no_counterpart, ['c-cert'])
         self.assertIn('c-parents', all_of_type)
 
-        kind = xref._classify_pair(cert, parents_marriage)
+        kind = xref._classify_pair(cert, parents_marriage, PlaceReader(self.conn))
         self.assertEqual(
             kind, 'contradicts',
             'the naive substitution would report the certificate as '
