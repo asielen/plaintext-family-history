@@ -1283,67 +1283,6 @@ class WhatPagesLoseTests(_Base):
     def lint(self) -> list:
         return lint._run_lint_core(self.a.root, load_fha_yaml(self.a.root))[0]
 
-    def children(self, *records: tuple) -> None:
-        """Records that say who is whose child: (file, id, title, then
-        (claim, child, parent, kind of tie), ...) each."""
-        for rel, sid, title, *ties in records:
-            self.record(rel, sid, title, [p for t in ties for p in t[1:3]], *(
-                self.claim(cid, 'relationship', 'As the page says', [child, parent],
-                           {'child': [child], 'parent': [parent]}, subtype=nature)
-                for cid, child, parent, nature in ties))
-
-    def test_brothers_and_sisters_who_lose_each_other_are_shown(self) -> None:
-        # Calvin's tie to Thomas is the 1880 census's and Nora's is the
-        # notes'. The register alone says Walter is a son of his too.
-        self.children((REGISTER, REGISTER_SRC, 'Fairview register',
-                       (C_REGISTER, WALTER, THOMAS, 'biological')),
-                      (NOTES, NOTES_SRC, 'Pryor family notes', (C_WALTER, NORA, THOMAS, 'biological')))
-        self.assertEqual(self.plan(REGISTER_SRC)['relatives'], [
-            {'person': WALTER, 'other': CALVIN, 'before': 'brother', 'after': ''},
-            {'person': WALTER, 'other': NORA, 'before': 'brother', 'after': ''}])
-        self.assertIn('  Relatives whose pages change too (2):\n'
-                      f'    Walter Pryor ({WALTER}) is no longer the brother of Calvin George Hartley '
-                      f'({CALVIN}) and Nora Pryor ({NORA})\n',
-                      self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
-        # A second record of the tie, and nobody loses anybody.
-        self.children((NOTES, NOTES_SRC, 'Pryor family notes', (C_WALTER, NORA, THOMAS, 'biological'),
-                       ('c-pn00000002', WALTER, THOMAS, 'biological')))
-        self.assertEqual(self.plan(REGISTER_SRC)['relatives'], [])
-
-    def test_a_brother_who_becomes_a_stepbrother_is_shown(self) -> None:
-        self.children((REGISTER, REGISTER_SRC, 'Fairview register',
-                       (C_REGISTER, WALTER, THOMAS, 'biological')),
-                      (NOTES, NOTES_SRC, 'Pryor family notes', (C_WALTER, WALTER, THOMAS, 'step')))
-        self.a.reindex()
-        self.assertIn('  Relatives whose pages change too (1):\n'
-                      f'    Walter Pryor ({WALTER}) goes from brother to stepbrother of Calvin George '
-                      f'Hartley ({CALVIN})\n',
-                      self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
-
-    def test_a_step_parent_by_marriage_is_shown_when_he_changes(self) -> None:
-        # Nora's boy was nine when she married Edwin, so his page calls him
-        # the stepfather, until one of the three records behind that goes.
-        self.children((NOTES, NOTES_SRC, 'Pryor family notes', (C_WALTER, WALTER, NORA, 'biological')))
-        wedding = self.claim(C_MARRIAGE, 'marriage', 'Edwin married Nora', [EDWIN, NORA],
-                             {'spouse': [EDWIN, NORA]}, '1891-06-04')
-        self.record(MARRIAGE, MARRIAGE_SRC, 'Pryor marriage, 1891', [EDWIN, NORA], wedding)
-        born = self.claim(C_REGISTER, 'birth', 'Walter was born', [WALTER], {'child': [WALTER]}, '1882')
-        self.record(REGISTER, REGISTER_SRC, 'Fairview register', [WALTER], born)
-        lost = [{'person': EDWIN, 'other': WALTER, 'before': 'stepfather', 'after': ''}]
-        for sid in (NOTES_SRC, MARRIAGE_SRC, REGISTER_SRC):
-            with self.subTest(out=sid):
-                self.assertEqual(self.plan(sid)['relatives'], lost)
-        # The register alone makes him the father. With it out the page
-        # calls him the stepfather, which he should read before he says yes.
-        self.record(REGISTER, REGISTER_SRC, 'Fairview register', [WALTER, EDWIN], self.claim(
-            'c-br00000002', 'relationship', "Walter is Edwin's son", [WALTER, EDWIN],
-            {'child': [WALTER], 'parent': [EDWIN]}))
-        self.record('sources/other/pryor-paper_s-zz00000001.md', 's-zz00000001', 'Pryor paper', [WALTER],
-                    born.replace(C_REGISTER, 'c-zz00000001'))
-        self.a.reindex()
-        self.assertIn(f'    Edwin Pryor ({EDWIN}) goes from father to stepfather of Walter Pryor '
-                      f'({WALTER})\n', self.ok(self.a.cli(REGISTER_SRC, '--alone', '--reason', REASON)))
-
     def test_a_claim_not_accepted_is_on_no_page_and_counted_apart(self) -> None:
         out = self.ok(self.a.alone())
         self.assertIn('  Claims in it that are not accepted (1): 1 suggested\n', out)

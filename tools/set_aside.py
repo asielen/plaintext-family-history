@@ -63,9 +63,8 @@ CODE MAP
                                records say of it, and who is named nowhere else
     _left_out / _tie_left_out - what another record does not give of a fact or
                                a tie: only one that leaves nothing out gives it
-    _relatives_changing / _key_facts_changing
-                             - what the pages then say otherwise that no claim
-                               in the record says itself
+    _key_facts_changing      - the births, deaths and marriages the pages then
+                               read from another record
     _ready_edits / _still_named / _tie_lines
                              - the records that stay as they will read, for
                                the plan and --apply alike, and the lines that
@@ -99,7 +98,6 @@ import collections
 import contextlib
 import datetime
 import difflib
-import functools
 import io
 import json
 import os
@@ -134,7 +132,6 @@ from _lib import (  # noqa: E402
     claim_subjects,
     claim_person_pids,
     claim_persons_with_roles,
-    close_family,
     configure_utf8_stdout,
     connected_groups,
     connection_graph,
@@ -157,14 +154,12 @@ from _lib import (  # noqa: E402
     is_valid_id,
     is_working_copy,
     kin_graph,
-    kin_relationship,
     kinship_path,
     load_fha_yaml,
     normalize_id,
     open_index_db,
     parentage_parties,
     person_is_living,
-    person_life_dates,
     public_source_sql,
     relationship_claim_parties,
     relationship_entry_claim_ids,
@@ -2031,8 +2026,6 @@ def _what_leaves_pages(arch: _Archive, conn, sources: list[str]) -> dict:
                       for those that say less or something else
                       (`_left_out`), the nearest first
       ties            each tie a claim gives the family tree, the same way
-      relatives       everyone a page then calls something else, though the
-                      tie that goes is not between the two (brothers)
       key_facts       each birth, death and so on whose Key facts line will
                       then give less, before and after
       not_accepted    {status: how many} for the claims no page shows yet"""
@@ -2074,7 +2067,6 @@ def _what_leaves_pages(arch: _Archive, conn, sources: list[str]) -> dict:
     facts.sort(key=lambda f: order.get(f['person'], len(order)))
     return {'people_staying': staying, 'only_here': [p for p in staying if p not in elsewhere],
             'facts': facts, 'ties': ties,
-            'relatives': _relatives_changing(conn, {r['id'] for r in rows}, staying),
             'key_facts': _key_facts_changing(conn, places, facts_going, others),
             'not_accepted': dict(collections.Counter(
                 r['status'] for r in rows if r['status'] != 'accepted'))}
@@ -2116,61 +2108,6 @@ def _ties_leaving(arch: _Archive, conn, places: PlaceReader, mine: list[dict],
                      'value': c['value'] if says_more else '', 'claims': cids,
                      **_set_beside(c, beside[c['id']])})
     return ties
-
-
-def _relatives_changing(conn, going: set[str], people: list[str]) -> list[dict]:
-    """Each brother or sister, and each step-parent a marriage makes, whom
-    the pages will call something else or no longer name once these claims
-    are gone, once for each two people: `person` is the `before` of `other`
-    now ("brother") and the `after` then ("stepbrother", or '').
-
-    No claim says these ties: the pages work them out from the parents, the
-    marriages and the dates, so they are read here the way a page reads them
-    (`_lib.close_family`, `_lib.kin_relationship`), with the claims that go
-    and without. A parent whose own tie goes is in the plan's `ties`, and
-    here only when a marriage then makes him a step-parent."""
-    def reading(gone: set[str]) -> tuple:
-        kin = kin_graph(conn, edge_ok=lambda row: row['claim_id'] not in gone)
-        subjects: dict = {}
-
-        @functools.cache
-        def family(pid: str) -> dict:
-            return close_family(conn, pid, edge_ok=lambda _a, _rel, _b, cid: cid not in gone, kin=kin)
-
-        @functools.cache
-        def life(pid: str) -> dict:
-            return person_life_dates(conn, pid, subjects, lambda cid, _sid, _status: cid not in gone)
-
-        def word(who: str, to: str, kind: str) -> str:
-            tie = family(to).get(who)
-            if tie or kind == 'sibling':
-                return tie['word'] if tie and tie['kind'] == kind else ''
-            step = kin_relationship(kin, to, who, life=life)
-            return step['words'] if step['kind'] == 'step' and not step['note'] else ''
-        return kin, family, word
-    kin, family, now = reading(set())
-    _kin, family_then, then = reading(going)
-
-    def tied(pid: str, word: str) -> set[str]:
-        return {other for other, w, _nature in kin.adjacency.get(pid, ()) if w == word}
-    pairs = {}
-    for pid in people:
-        parents, couple, children = (tied(pid, w) for w in ('parent', 'spouse', 'child'))
-        pairs |= {(pid, other): 'sibling' for other, t in family(pid).items() if t['kind'] == 'sibling'}
-        pairs |= {(step, pid): 'parent' for p in parents for step in tied(p, 'spouse')}
-        pairs |= {(pid, child): 'parent' for spouse in couple for child in tied(spouse, 'child')}
-        pairs |= {(step, child): 'parent' for step in couple for child in children}
-    changes = []
-    for (who, to), kind in pairs.items():
-        before = now(who, to, kind) if who != to else ''
-        after = then(who, to, kind) if before else ''
-        own = kind == 'parent' and who in family(to)
-        if before != after and not (own and (not after or who in family_then(to))):
-            changes.append({'person': who, 'other': to, 'before': before, 'after': after})
-    # Whoever loses the most relatives is named once, with all of them.
-    most = collections.Counter(c['person'] for c in changes)
-    changes.sort(key=lambda c: (-most[c['person']], c['person'], c['after'], c['other']))
-    return list({frozenset((c['person'], c['other'])): c for c in reversed(changes)}.values())[::-1]
 
 
 def _key_facts_changing(conn, places: PlaceReader, going: list[dict], others: dict) -> list[dict]:
@@ -2426,8 +2363,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             | {both['source'] for both in pages.get('listed_too', ())}
             | set(bare_events) | set(pages.get('people_staying', ()))
             | {f['person'] for part in ('facts', 'photos_shown') for f in pages.get(part, ())}
-            | {t[k] for part in ('ties', 'relatives') for t in pages.get(part, ())
-               for k in ('person', 'other')}
+            | {t[k] for t in pages.get('ties', ()) for k in ('person', 'other')}
             | {o['source'] for f in pages.get('facts', ()) + pages.get('ties', ())
                for o in f['same'] + f['near']}
             | {k[at]['source'] for k in pages.get('key_facts', ()) for at in ('before', 'after')}
@@ -5168,14 +5104,6 @@ def _alone_lines(data: dict, label) -> list[str]:
     if shared:
         out.append(f'  Ties other records give too ({len(shared)}):')
         out += tie_lines(shared)
-    if data['relatives']:
-        out.append(f"  Relatives whose pages change too ({len(data['relatives'])}):")
-        pages: dict[tuple, list[str]] = collections.defaultdict(list)
-        for r in data['relatives']:
-            pages[r['person'], r['before'], r['after']].append(label(r['other']))
-        out += [f'    {label(pid)} ' + (f'goes from {before} to {after}' if after else
-                                        f'is no longer the {before}') + f' of {_and(others)}'
-                for (pid, before, after), others in pages.items()]
     if data['not_accepted']:
         counts = data['not_accepted']
         out.append(f"  Claims in {it} that are not accepted ({sum(counts.values())}): "
