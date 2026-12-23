@@ -557,9 +557,9 @@ class ServeTests(_ArchiveCase):
         build.assert_not_called()
 
     def test_review_page_is_not_blocked(self) -> None:
-        # `fha index` in a terminal empties and refills the index: /review
-        # answers at once that it is being brought up to date, and never
-        # draws a queue read from those half-filled tables (#692 audit).
+        # While `fha index` runs in a terminal, /review answers at once that
+        # the index is being brought up to date: a decision saved meanwhile
+        # is not in it yet, and would still be waiting in the queue.
         self._old_snapshot()
         port = self._http()
 

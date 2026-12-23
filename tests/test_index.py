@@ -26,6 +26,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
@@ -940,6 +941,20 @@ class FullRebuildIsOneStepTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.rebuild(stop)
         self.assertEqual(self.seen(), ('fresh', ['Thomas Hartley']))
+
+    def test_it_waits_for_another_command_and_says_so(self) -> None:
+        index.build_index(self.root, {})
+        _write(self.thomas, self.thomas.read_text(encoding='utf-8').replace('Thomas', 'Tom'))
+        other = sqlite3.connect(str(self.db), check_same_thread=False)
+        self.addCleanup(other.close)
+        other.execute('BEGIN IMMEDIATE')
+        done = threading.Timer(1.5, other.rollback)
+        done.start()
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            index.build_index(self.root, {})
+        done.join()
+        self.assertEqual(said.getvalue().count('Waiting for it to finish'), 1)
+        self.assertEqual(self.seen(), ('fresh', ['Tom Hartley']))
 
     def test_no_index_yet_or_an_older_one_is_never_taken_for_an_empty_archive(self) -> None:
         self.db.parent.mkdir()

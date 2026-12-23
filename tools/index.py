@@ -767,6 +767,7 @@ _TABLES = (
     'events', 'event_people', 'event_sources', 'event_claims',
     RECORD_PRIVACY_TABLE,
 )
+_REBUILD_WAIT_SECONDS = 600
 
 
 def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
@@ -779,12 +780,24 @@ def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
     archive held nothing."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     db_path = cache_dir / 'index.sqlite'
-    # A rebuild takes minutes anyway, so it waits for another command's update.
-    conn = sqlite3.connect(str(db_path), timeout=600 if start_over else 5)
+    conn = sqlite3.connect(str(db_path))
     if start_over:
-        conn.execute('PRAGMA journal_mode=WAL')     # not possible inside the transaction
-        conn.executescript('BEGIN IMMEDIATE;\n' + ''.join(
-            f'DROP TABLE IF EXISTS {table};\n' for table in _TABLES) + _DDL)
+        # It waits for another command's update, which can take minutes too. It
+        # asks once a second, so Ctrl+C is heard.
+        conn.execute('PRAGMA busy_timeout=1000')
+        begin = 'BEGIN IMMEDIATE;\n' + ''.join(
+            f'DROP TABLE IF EXISTS {table};\n' for table in _TABLES) + _DDL
+        for turn in range(_REBUILD_WAIT_SECONDS, -1, -1):
+            try:
+                conn.execute('PRAGMA journal_mode=WAL')     # not possible inside the transaction
+                conn.executescript(begin)
+                break
+            except sqlite3.OperationalError as e:
+                if 'locked' not in str(e) or not turn:
+                    raise
+                if turn == _REBUILD_WAIT_SECONDS:
+                    print('Another command is updating the index. Waiting for it to finish.',
+                          file=sys.stderr)
     else:
         conn.executescript(_DDL)
     # A place page and a place's gallery ask for the claims at one place; with

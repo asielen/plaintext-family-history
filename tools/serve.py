@@ -292,8 +292,7 @@ class ServeState:
     on a background thread without it (`_build_once`), so a save is never
     kept waiting minutes behind a rebuild on a large archive. A write that
     lands during a build is counted (`write_gen`) and the pages it produced
-    are known not to include it, so the next round builds again; a build
-    that overlapped a full index rebuild is thrown away unseen.
+    are known not to include it, so the next round builds again.
 
     `_memo_lock` is a SEPARATE, smaller lock guarding the short-TTL caches
     read on every page GET: the record-tree staleness probe (`_mtime_memo`)
@@ -363,10 +362,8 @@ class ServeState:
         # or a build can tell whether a save landed since it started.
         self.write_gen = 0
         # The write count the pages on show were built from (None: not
-        # built by this session), and how many full index rebuilds serve has
-        # run (a build that overlaps one read a half-filled index).
+        # built by this session).
         self._snapshot_write_gen: int | None = None
-        self._full_reindexes = 0
         # Background page builds (`ensure_snapshot`): one thread at a time.
         self._build_cond = threading.Condition()
         self._build_running = False
@@ -382,12 +379,11 @@ class ServeState:
         self._build_inputs: tuple[int, dict] | None = None
         # The index check and rebuild a page build starts with (step 1 of
         # `_build_once`). Clear while it runs, so /review and /inbox wait for
-        # it rather than read a half-filled index; `index_lock` is held over
-        # every full index rebuild serve runs, for the same reason.
+        # it rather than show a queue without the latest change; `index_lock`
+        # is held over every index update serve runs, for the same reason.
         self._index_ready = threading.Event()
         self._index_ready.set()
         self.index_lock = threading.RLock()
-        self._reindexing = 0   # full index rebuilds running now
         # The security token and port the pages on show were built with.
         # Pages left by the previous session are shown at once (with this
         # session's token put in) while fresh ones build; see `_adopt_pages`.
@@ -810,7 +806,7 @@ def _build_loop(state: ServeState) -> None:
                     'error', f'the workbench pages could not be rebuilt ({e}) - '
                              'see the terminal fha serve runs in.')
             status = result.data.get('status') if result is not None else None
-            if result is not None and result.ok and status not in ('busy', 'discarded'):
+            if result is not None and result.ok and status != 'busy':
                 state._last_build_seconds = time.monotonic() - started
             if result is not None and not result.ok and status != 'busy':
                 # Said in the terminal too: the browser may show only the
@@ -850,8 +846,7 @@ def _build_once(state: ServeState) -> Result | None:
     the build itself, into the folder NOT on show, so the pages on show stay
     whole and saves are never held up behind a long build. The heavy-run
     lock stays held, so no other fha command rebuilds the index under it.
-    (3) Under `state.lock` again: switch to the new pages, or throw them
-    away if serve rebuilt the whole index while they were being written.
+    (3) Under `state.lock` again: switch to the new pages.
 
     Holding the heavy-run lock across (2) without `state.lock` is safe
     because every other use of it inside serve runs under `state.lock`, and
@@ -904,7 +899,6 @@ def _build_once(state: ServeState) -> Result | None:
             # after it is newer than they are.
             stamp = time.time()
             state._build_inputs = (write_gen, manifest)
-            full_reindexes = state._full_reindexes
             # Build in place only when nothing is on show from this folder;
             # otherwise into the other one, so the pages on show stay whole.
             out_dir = state.spare_snapshot_dir if _pages_on_show(state) else state.snapshot_dir
@@ -915,7 +909,6 @@ def _build_once(state: ServeState) -> Result | None:
             state._index_ready.set()
 
     result: Result | None = None
-    discarded = False
     try:
         review_count, inbox_count = _counts(state)
         ctx = {
@@ -930,17 +923,10 @@ def _build_once(state: ServeState) -> Result | None:
         # however the build ended.
         with state.lock:
             try:
-                discarded = state._full_reindexes != full_reindexes
-                if (not discarded and result is not None and result.ok
-                        and result.data.get('status') != 'working-copy'):
+                if result is not None and result.ok and result.data.get('status') != 'working-copy':
                     _show_new_pages(state, out_dir, write_gen, manifest, stamp)
             finally:
                 held.close()
-    if discarded:
-        # The index was emptied and refilled while these pages were read
-        # from it: some may be missing records. Never shown; the loop
-        # builds again.
-        return Result(ok=True, exit_code=EXIT_CLEAN, data={'status': 'discarded'})
     return result
 
 
@@ -1018,17 +1004,8 @@ def _full_index_rebuild(state: ServeState) -> Result:
     rebuild covers every save `pending_reindex` was holding, so a successful
     one settles them all: otherwise the next page load would run a second
     full rebuild, which takes minutes on a large archive."""
-    # Counted before it starts: a page build running beside it reads a
-    # half-filled index from here on (`_build_once` throws its pages away).
-    state._full_reindexes += 1
-    state._reindexing += 1
-    try:
-        # A page build's index check waits for it (`index_lock`); a review
-        # gather does not wait, it checks afterwards (`_cached_review_data`).
-        with state.index_lock:
-            build = index_mod.build_index(state.archive_root, state.fha_config)
-    finally:
-        state._reindexing -= 1
+    with state.index_lock:
+        build = index_mod.build_index(state.archive_root, state.fha_config)
     if getattr(build, 'ok', False):
         state.pending_reindex = []
     return build
@@ -1118,9 +1095,8 @@ def _snapshot_building(rebuild: Result | None) -> bool:
     """True when `ensure_snapshot` stopped waiting for a rebuild that is still
     running (a large archive). Not a failure: the pages on show are served
     with a note (`_building_page_note`), and /review and /inbox, which read
-    the index directly, are drawn as usual. A build whose pages were thrown
-    away (`_build_once`, 'discarded') counts too: nothing new is on show."""
-    return rebuild is not None and rebuild.data.get('status') in ('building', 'discarded')
+    the index directly, are drawn as usual."""
+    return rebuild is not None and rebuild.data.get('status') == 'building'
 
 
 def _pages_on_show(state: ServeState) -> bool:
@@ -1231,23 +1207,24 @@ def _cached_review_data(state: ServeState, wait: float | None = None) -> dict:
     lands during it leaves the stored key behind and the next caller gathers
     again. A gather that fails is not kept.
 
-    A gather never trusts an index that was being emptied and refilled
-    while it read (the queue would read as clear). It first waits for a
-    page build's index check (`state._index_ready`) and for any full index
-    rebuild to end (`state.index_lock`), then gathers WITHOUT holding
-    anything a save needs, so a save that rebuilds the index never waits
-    behind it. If a full rebuild started or ran while it read
-    (`state._full_reindexes`, `state._reindexing`), the result is thrown
-    away and it gathers again, as a page build throws its pages away.
-
-    The same holds for a rebuild serve did not start (`fha index` in a
-    terminal): `_index_settled` sees it, before and after the gather.
+    So that the queue has the latest change in it, a gather first waits for
+    a page build's index check (`state._index_ready`), for an index update
+    serve is running (`state.index_lock`) and for an `fha index` in a
+    terminal (`_index_settled`). It then gathers WITHOUT holding anything a
+    save needs, so a save never waits behind it.
 
     `wait` bounds the wait for the index, in seconds (None: up to
     `_INDEX_WAIT_LONGEST`). When it runs out, `_IndexBusy` is raised: the page says the
     index is being brought up to date instead of hanging for minutes."""
     deadline = None if wait is None else time.monotonic() + wait
-    while True:
+    if not _wait_for_index(state, deadline):
+        raise _IndexBusy()
+    key = _review_inputs_key(state)
+    with state._memo_lock:
+        memo = state._review_memo
+        if memo is not None and memo[0] == key:
+            return memo[1]
+    with state._review_compute_lock:
         if not _wait_for_index(state, deadline):
             raise _IndexBusy()
         key = _review_inputs_key(state)
@@ -1255,24 +1232,10 @@ def _cached_review_data(state: ServeState, wait: float | None = None) -> dict:
             memo = state._review_memo
             if memo is not None and memo[0] == key:
                 return memo[1]
-        with state._review_compute_lock:
-            if not _wait_for_index(state, deadline):
-                raise _IndexBusy()
-            key = _review_inputs_key(state)
-            with state._memo_lock:
-                memo = state._review_memo
-                if memo is not None and memo[0] == key:
-                    return memo[1]
-            rebuilds = state._full_reindexes
-            if state._reindexing:
-                continue
-            data = gather_review(state)
-            if (state._full_reindexes != rebuilds or state._reindexing
-                    or not state._index_ready.is_set() or not _index_settled(state)):
-                continue   # read while the index was rebuilt: gather again
-            with state._memo_lock:
-                state._review_memo = (key, data)
-            return data
+        data = gather_review(state)
+        with state._memo_lock:
+            state._review_memo = (key, data)
+        return data
 
 
 class _IndexBusy(Exception):
@@ -1291,10 +1254,10 @@ _INDEX_WAIT_LONGEST = 120.0
 
 
 def _wait_for_index(state: ServeState, deadline: float | None) -> bool:
-    """Wait until no page build is checking the index, no full index
-    rebuild is running in serve, and the index is not being emptied and
-    refilled by anything else (`_index_settled`), or until `deadline`
-    (monotonic; None: up to `_INDEX_WAIT_LONGEST`). False when it ran out."""
+    """Wait until no page build is checking the index, serve is not updating
+    it, and nothing else is rebuilding it (`_index_settled`), or until
+    `deadline` (monotonic; None: up to `_INDEX_WAIT_LONGEST`). False when it
+    ran out."""
     if deadline is None:
         deadline = time.monotonic() + _INDEX_WAIT_LONGEST
 
@@ -1313,17 +1276,12 @@ def _wait_for_index(state: ServeState, deadline: float | None) -> bool:
 
 
 def _index_settled(state: ServeState) -> bool:
-    """False while the index may be half-built by something serve does not
-    run itself: `fha index` in a terminal (the review-claims skill runs one
-    after registering a place) empties the tables and refills them, and a
-    queue read then says "nothing waiting".
-
-    Three signs, each checked without waiting or taking anything: another
-    process holds the heavy-run lock for `fha index`; the index file is
-    unreadable or lacks its tables; or it has no sources while the
-    archive's sources/ folder has records (the refill is not committed yet).
-    An index that was never built counts as settled: nothing is mid-refill.
-    """
+    """False while something serve does not run itself brings the index up to
+    date: another process holds the heavy-run lock for `fha index`, and what
+    he saved since it began is not in the queue; or the index cannot be read
+    yet (one from an older version, or the first one being made), and the
+    queue would say "nothing waiting". Checked without waiting or taking
+    anything. An index that was never built counts as settled."""
     root = state.archive_root
     lock = heavy_run_lock_path(root)
     raw, holder = _heavy_run_read(lock)
@@ -1333,28 +1291,18 @@ def _index_settled(state: ServeState) -> bool:
         return False
     db = root / '.cache' / 'index.sqlite'
     if not db.is_file():
-        # Never built: nothing is half-filled, and the gather reads an empty
-        # queue as before (the next page build makes the index).
+        # The gather reads an empty queue; the next page build makes the index.
         return True
     try:
         conn = sqlite3.connect(str(db), timeout=1)
         try:
-            has_sources = conn.execute('SELECT EXISTS(SELECT 1 FROM sources)').fetchone()[0]
-            conn.execute('SELECT 1 FROM claims LIMIT 1').fetchall()
-            conn.execute('SELECT 1 FROM persons LIMIT 1').fetchall()
+            for table in ('sources', 'claims', 'persons'):
+                conn.execute(f'SELECT 1 FROM {table} LIMIT 1').fetchall()
         finally:
             conn.close()
     except sqlite3.Error:
         return False
-    return bool(has_sources) or not _has_a_record(root / 'sources')
-
-
-def _has_a_record(base: Path) -> bool:
-    """Whether any `.md` file sits under `base` (stops at the first)."""
-    for _dirpath, _dirs, files in os.walk(base):
-        if any(f.endswith('.md') for f in files):
-            return True
-    return False
+    return True
 
 
 def _cached_review_count(state: ServeState) -> int:
