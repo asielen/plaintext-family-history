@@ -1351,7 +1351,7 @@ def _scaffold_text(
     file_entries: list[dict],
     *,
     notes_body: str | None,
-    restricted: bool = False,
+    restricted: bool | str | None = None,
     citation: str | None = None,
     repository: str | None = None,
     newspaper: str | None = None,
@@ -1450,8 +1450,9 @@ def _scaffold_text(
         lines += link_list_lines('people', people, people_names, links=links)
     else:
         lines.append('people: []')
-    if restricted or source_type == 'dna':      # DNA always is (SPEC §8.5.5, lint E017)
-        lines.append('restricted: true')
+    mark = _restricted_type_of(restricted) or ('plain' if source_type == 'dna' else None)    # DNA always is (E017)
+    if mark:
+        lines.append(f'restricted: {"true" if mark == "plain" else _yaml_inline(str(restricted).strip())}')
     if provenance:
         lines.append(f'provenance: {_yaml_inline(provenance)}')
     if external_links:
@@ -2240,7 +2241,7 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False) -> tuple[dict, str]:
     body = '\n\n'.join(filter(None, [
         (rec.get('body') or '').strip(),
         *_lines_with_no_field(rec['frontmatter'], meta, bundle=bundle)]))
-    names = [str(n) for n in (meta.get('people') or []) if str(n).strip()]
+    names = [str(n) for n in _one_or_more(meta.get('people')) if str(n).strip()]
     if names:
         hint = 'Captured people mentioned on source page (unreconciled): ' + ', '.join(names)
         body = f'{body}\n\n{hint}' if body else hint
@@ -2257,6 +2258,22 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False) -> tuple[dict, str]:
                     "add it to that person's external_ids when you link them.")
             body = f'{body}\n\n{hint}' if body else hint
     return meta, body
+
+
+def _one_or_more(value) -> list:
+    """The items of a list, or of a single thing typed where a list goes (`people: Thomas Hartley`)."""
+    return value if isinstance(value, list) else [value] if value else []
+
+
+def _type_in_notes(sidecar: Path, meta: dict) -> str | None:
+    """The `source_type:` a notes file gives, refused when it is not one of SPEC §14's."""
+    hinted = str(meta.get('source_type') or '')
+    if hinted and hinted not in SOURCE_TYPES:
+        raise ProcessError(
+            f'{sidecar.name} hints {format_source_type_error(hinted)} '
+            'Fix the sidecar, or pass --type with one of those values.'
+        )
+    return hinted or None
 
 
 def _sidecar_str(sidecar_meta: dict, key: str) -> str | None:
@@ -2303,11 +2320,8 @@ def _sidecar_external_links(sidecar_meta: dict) -> list[dict]:
     Mirrors `capture.py`'s `RecipeResult.external_links` shape so a captured
     stub's links survive unchanged into the §14 record.
     """
-    raw = sidecar_meta.get('external_links')
-    if not isinstance(raw, list):
-        return []
     links = []
-    for item in raw:
+    for item in _one_or_more(sidecar_meta.get('external_links')):
         if isinstance(item, dict) and item.get('url'):
             links.append({'url': str(item['url']), 'accessed': item.get('accessed')})
         elif isinstance(item, str) and item:
@@ -2320,7 +2334,7 @@ def _fields_from_notes(meta: dict, shown: str, source_date: str | None) -> dict:
     same for every kind of item. `source_date` is `--date`, which wins; `shown` is the file named when a
     date in the notes cannot be read."""
     return {
-        'restricted': _sidecar_flag(meta, 'restricted'),
+        'restricted': meta.get('restricted'),
         'citation': _sidecar_str(meta, 'citation'),
         'repository': _sidecar_str(meta, 'repository'),
         'newspaper': _sidecar_str(meta, 'newspaper'),
@@ -2884,14 +2898,8 @@ def process_document(
         # A stub may hint a better title / source_type than the bare filename.
         if title is None and sidecar_meta.get('title'):
             final_title = str(sidecar_meta['title'])
-        if source_type == _DEFAULT_DOCUMENT_TYPE and sidecar_meta.get('source_type'):
-            hinted = str(sidecar_meta['source_type'])
-            if hinted not in SOURCE_TYPES:
-                raise ProcessError(
-                    f'{sidecar.name} hints {format_source_type_error(hinted)} '
-                    'Fix the sidecar, or pass --type with one of those values.'
-                )
-            source_type = hinted
+        if source_type == _DEFAULT_DOCUMENT_TYPE:
+            source_type = _type_in_notes(sidecar, sidecar_meta) or source_type
 
     # An unambiguous `-back`/`_back` sibling beside a plain scan is pulled in
     # automatically rather than left on disk unrecorded (#113) - see
@@ -3338,6 +3346,7 @@ def process_photo(
     sidecar_meta: dict = {}
     if sidecar is not None:
         sidecar_meta, notes_body = _read_sidecar(sidecar)
+        source_type = source_type or _type_in_notes(sidecar, sidecar_meta)
         if title is None and sidecar_meta.get('title'):
             final_title = str(sidecar_meta['title'])
 
@@ -3580,6 +3589,7 @@ def process_photo_group(
     sidecar_meta: dict = {}
     if sidecar is not None:
         sidecar_meta, notes_body = _read_sidecar(sidecar)
+        source_type = source_type or _type_in_notes(sidecar, sidecar_meta)
         if title is None and sidecar_meta.get('title'):
             final_title = str(sidecar_meta['title'])
 
@@ -4073,7 +4083,7 @@ def _bundle_attach_target(
         raise ProcessError(
             f'the details at the top of {_rel(record_path, archive_root)} cannot be read, so '
             f'nothing was added to it. Run `fha lint` to see what is wrong, or {instead}')
-    if _sidecar_flag(sidecar_meta, 'restricted') and meta.get('restricted') in (None, False, '', 'false'):
+    if _restricted_type_of(sidecar_meta.get('restricted')) and not _restricted_type_of(meta.get('restricted')):
         raise ProcessError(
             f'the notes in {folder.name} mark these files restricted, and {sid} is not, so they '
             f'would lose that mark. Mark {sid} restricted first, or {instead}')

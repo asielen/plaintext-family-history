@@ -266,6 +266,22 @@ class NoLineOfHisNotesIsLost(Base):
                                  ('The farm', 'original', {'holder': 'Sam Rivera', 'as_of': '2025-05'},
                                   [{'url': 'https://example.org/farm', 'accessed': '2026-05-02'}]))
 
+    def test_what_a_record_has_a_field_for_is_in_that_field(self):
+        for kind in self.kinds:
+            with self.subTest(kind):
+                meta, notes = self.filed_with(kind, (
+                    'source_type: letter\n'
+                    'restricted: by-request\n'
+                    'people: Thomas Hartley\n'
+                    'physical_location: Aunt Rose\n'
+                    'external_links: https://example.org/farm\n'))
+                self.assertEqual((meta['source_type'], meta['restricted'], meta['external_links'],
+                                  meta['physical_location']),
+                                 ('letter', 'by-request', [{'url': 'https://example.org/farm'}],
+                                  {'holder': 'Aunt Rose', 'as_of': process._today()[:7]}))
+                self.assertIn('Thomas Hartley', notes)
+                self.assertNotIn('T, h, o', notes)
+
 
 if __name__ == '__main__':
     unittest.main()

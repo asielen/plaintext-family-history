@@ -3811,6 +3811,18 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(self._snapshot_tree(self.archive), before)
         self.assertIn('no FamilySearch film image', err.getvalue())
 
+    def test_a_restricted_capture_does_not_join_a_source_that_is_not(self) -> None:
+        _record, sid = self._filed_film_source()
+        for number, mark in ((12, 'true'), (13, 'by-request')):
+            with self.subTest(mark):
+                bundle = self._film_bundle(number, f'attach_to: {sid}\nrestricted: {mark}\n')
+                before = self._snapshot_tree(self.archive)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(self._run([str(bundle)]), EXIT_ERRORS)
+                self.assertIn('would lose that mark', err.getvalue())
+                self.assertEqual(self._snapshot_tree(self.archive), before)
+
     def test_attach_to_with_type_or_date_is_refused(self) -> None:
         # --type and --date describe a NEW source; the one these files join
         # already has its own, so a flag that would be ignored is refused.

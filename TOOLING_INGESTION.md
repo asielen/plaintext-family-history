@@ -56,12 +56,12 @@ A folder that holds no `notes.md` is not a bundle: `fha process` treats it as a 
 | `repository` | where the evidence came from or is held | the record's `repository:` |
 | `newspaper` | the paper a newspaper article was printed in | the record's `newspaper:` (SPEC §14) |
 | `provenance` | where the original came from | the record's `provenance:` |
-| `external_links` | `[{url, accessed}]`, or bare URL strings | the record's `external_links:` |
-| `people` | a list of **names** as the page or the person wrote them | never resolved here: the names are added to `## Notes` as one line ("Captured people mentioned on source page (unreconciled): …") for the drafting pass to resolve against the index |
+| `external_links` | `[{url, accessed}]`, bare URL strings, or one URL | the record's `external_links:` |
+| `people` | a list of **names**, or one name, as the page or the person wrote them | never resolved here: the names are added to `## Notes` as one line ("Captured people mentioned on source page (unreconciled): …") for the drafting pass to resolve against the index |
 | `external_ids` | the site's own id of the person a page is about, as `fha capture` writes it | added to `## Notes` as one line that says to put it on that person (SPEC A.7) |
 | `physical_location` | who keeps the paper original: a name, or `{holder, as_of}` (SPEC A.6) | the record's `physical_location:`, a name with this month as `as_of`; the question who keeps it is then not asked (`--physical-location` wins) |
 | `original_filename` | the `.jfif` name of a photo whose copy is named `.jpg` | the file's `original_filename:` |
-| `restricted` | `true` keeps the source out of exports (SPEC §19) | the record's `restricted: true` (always set for `source_type: dna`) |
+| `restricted` | `true`, or a type such as `by-request`, keeps the source out of exports (SPEC §19) | the record's `restricted:`, as written (always `true` or a type for `source_type: dna`) |
 | `asset_elsewhere` | `true` on a pointer-only stub | lets a notes file with no companion file mint a record with no `files:`; without it a lone notes file is refused as a likely mistake |
 | `asset_path` | where a must-never-move file lives, exactly as the person typed it | folded into `provenance:` as "Original not copied into the archive - last known location: …" |
 | `asset_path_absolute` | the same path, resolved | written by `fha capture --path` for a person reading the stub; not copied into the record, since a machine-specific path does not belong in a file that travels |

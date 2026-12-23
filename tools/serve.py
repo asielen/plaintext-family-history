@@ -3154,9 +3154,6 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
             sidecar = inbox / _sidecar_name(dest.name)
             lines = ['---', f'noted: {time.strftime("%Y-%m-%d")}']
             if who_line:
-                # A list, not a bare scalar: `_read_sidecar` reads `people:`
-                # as `meta.get('people') or []` and iterates it - a plain
-                # string value would iterate its characters, not its name(s).
                 lines.append(f'people: {yaml_inline([who_line])}')
             lines.append('---')
             lines.append('')
