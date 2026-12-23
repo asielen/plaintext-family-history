@@ -477,6 +477,7 @@ class HisEdit:
             raise StopIteration               # not a file anybody would write in
         self.new = b'his own words %d\n' % rng.randrange(10 ** 9) * 37      # no other file is this long
         self.old = self.st = None
+        self.later = later
         if self.kind != 'make':
             self.old, self.st = self.path.read_bytes(), self.path.stat()
             self.path.chmod(0o666)
@@ -496,7 +497,7 @@ class HisEdit:
         edit, but for an undo that is still `half_way`. Returns whether putting
         it back again can still give the same as before: not when he deleted a
         file of the command's own, when a file of his has moved along in a
-        folder, or when the date had to be set here."""
+        folder, or when the date or the mark had to be set here."""
         now, path = photograph(self.root), self.path
         if self.kind == 'delete' and done:
             missing = [name for name in state.keys() - now.keys()
@@ -516,13 +517,19 @@ class HisEdit:
                 path.unlink()                 # (the other: only there because the undo was cut off)
                 return path == came_from
         # As the undo would have had it: of a file that a command has only
-        # touched, that sets the date.
+        # touched, that sets the date. The read-only mark as well, if the power
+        # went just when the command was at that: he has changed the file since,
+        # so nothing tells any more whether it had done it.
+        date, mode = found = self.st.st_mtime_ns, self.st.st_mode
         was = state.get(path.relative_to(self.root).as_posix()) if done else None
-        date = was[2] if was and was[0] == self.old else self.st.st_mtime_ns
+        if was and was[0] == self.old:
+            date = was[2]
+            if self.later and was[1] != bool(mode & stat.S_IWUSR):
+                mode ^= stat.S_IWUSR
         path.write_bytes(self.old)
         os.utime(path, ns=(date, date))
-        path.chmod(self.st.st_mode)
-        return date == self.st.st_mtime_ns
+        path.chmod(mode)
+        return found == (date, mode)
 
 
 class Round:
