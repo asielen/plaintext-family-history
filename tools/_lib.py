@@ -5194,52 +5194,6 @@ def heavy_run_busy_text(holder: str) -> str:
             'try again when it finishes.')
 
 
-# ── A filing cut short (.cache/filing-*.jsonl) ────────────────────────────────
-#
-# The window is closed, the power goes or a time limit ends the run while fifty
-# scans are being filed. One of them is then half done: its original put aside,
-# and a copy in the library that no record knows. So `fha process` writes each
-# step down before it takes it, a line of JSON each, and removes the file when
-# it ends by itself. A file that is still there was cut short: the next `fha
-# process` puts that one item back where it was, and `fha doctor` names it.
-
-def filing_log_path(archive_root: str | Path) -> Path:
-    """Where this run writes down the steps of a filing."""
-    return Path(archive_root) / '.cache' / f'filing-{os.getpid()}.jsonl'
-
-
-def filings_cut_short(archive_root: str | Path) -> list[dict]:
-    """The filings that were cut short and not put right yet: the `log` file, the
-    `command` that was typed, what to say of it (`said`), the `item` it was at
-    (None between two), the `files` that item had, and the `steps` written down
-    for it and not taken back yet, each [what, path, other, size and time]. One
-    that is still running is not among them."""
-    found = []
-    for log in sorted((Path(archive_root) / '.cache').glob('filing-*.jsonl')):
-        rows: list = []
-        with contextlib.suppress(OSError):
-            for line in log.read_text(encoding='utf-8').splitlines():
-                with contextlib.suppress(ValueError):       # it may have been cut short in a line
-                    rows.append(json.loads(line))
-        if not rows or _heavy_run_stale_reason(log, rows[0]) is None:
-            continue
-        head, finished, item, files, steps = rows[0], 0, None, [], []
-        for what, path, *rest in rows[1:]:
-            if what == 'item':
-                item, files, steps = path, rest[0], []
-            elif what == 'done':
-                finished, item = finished + 1, None
-            elif what == 'back':
-                steps.pop()
-            else:
-                steps.append([what, path, *rest])
-        found.append({
-            'log': log, 'command': head['command'], 'item': item, 'files': files, 'steps': steps,
-            'said': f'A filing that started {_heavy_run_started_text(head["started"])} was cut short '
-                    + (f'at {item}, ' if item else '') + f'after {finished} of {head["total"]}.'})
-    return found
-
-
 class FhaConfigError(Exception):
     """Raised by load_fha_yaml(strict=True) when fha.yaml is malformed.
 

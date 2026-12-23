@@ -1324,7 +1324,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "df019ed29e6f197e23eb7d68d97a94a0866a5843205f1a58dbb0e7362819c77c",
+      "sha256": "0a3ac6886ab0f00de02f144c2df25037f386651fff854caa57af5795ca111933",
       "spec_version": "2.94",
       "src": "tools/_lib.py"
     },
@@ -1527,7 +1527,7 @@
     {
       "path": ".fha/tools/doctor.py",
       "category": "operating",
-      "sha256": "71076cd20ec16d51b18211743e98d7ee016ff28c90e46cbd8e97915de44a7c83",
+      "sha256": "7f78502840b8f0e183a21f2221200a762a02b247f664991fd96d0be67532f1a1",
       "spec_version": "2.94",
       "src": "tools/doctor.py"
     },
@@ -1639,7 +1639,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "baf529d0673271c423c2b545103406616632a256c79516c9cf6133d7039cdc82",
+      "sha256": "6cba3d4d0dd37d8f3213df481be45df5a68c60c7f3db88c746720bf176ddb8ab",
       "spec_version": "2.94",
       "src": "tools/process.py"
     },
@@ -2752,7 +2752,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "b0c7795b4368beed95d1a4a46a8d7465a9d720f1c1ab1cb616838509664b6ce5",
+      "sha256": "f71c30dd22fb8229f871d391038dd1f55d7fd17d19dc79ddbe23f638a58f14bc",
       "spec_version": "2.94"
     },
     {
@@ -2844,14 +2844,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "9ce1cb7a8d6f3b6081f40a6ca8addc11be848b4b362b355ae461a2d12ee27b5b",
+      "sha256": "278b1cd1892b15df341fe0f959cf7e007967944a27c0ea7a76c5445449636734",
       "spec_version": "2.94",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "8348c13ee1af834e99ed38de8a75f84b6578ab81600eb9a2313a118bc9e919e7",
+      "sha256": "0714e2295ea9dd74b5fffbfb124444e434e2649849ebd3084f6fc85f9b839bc2",
       "spec_version": "2.94"
     },
     {

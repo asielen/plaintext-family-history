@@ -480,7 +480,6 @@ One read-only command answering "what is wrong with this archive?". Run it first
 | `lint` | E/W summary |
 | `inbox` | items older than 14 days, next step `fha process "<oldest>" --dry-run` |
 | `inbox_triage_dirs`, `intake_defaults` | warn when the `fha.yaml` value is malformed |
-| `filing` | warn: a filing of many files that was cut short (§6): the item it was at, how many were filed before it, and the command that puts it right; only when there is one |
 | `staged-captures` | browser-companion bundles, and loose photos and PDFs, awaiting `fha capture --ingest`; only when the staging folder exists; a broken capture module degrades only this check |
 | `counts` | info: restricted sources, living and unknown-living persons |
 | `e018` | agent-instruction drift findings |
@@ -1192,8 +1191,6 @@ Two or more names, or one name with `*` or `?` in it. One name is filed as above
 `--type`, `--date`, `--people`, `--dest`, `--physical-location` and `--variants` apply to every item; an item one does not fit is left out with the reason (`--variants` is passed over for documents). `--title`, `--slug` and `--more` are refused. No item asks who keeps the original.
 
 **When something goes wrong.** An item that fails is undone and stays where it was, and the rest go on. The run stops early only when an item could not be put back, and names it. Ctrl+C finishes the item in hand, then stops; at the preview or the question it files nothing. A terminal sends Ctrl+C to every program running in it, so exiftool is started apart from it meanwhile (`_lib.exiftool_apart`): a process group of its own, and on Windows, where exiftool turns Ctrl+C on again for itself, a console of its own with no window. What was filed stays filed and is in the index.
-
-**When it is cut short.** A closed window, a power cut or a time limit can end the run inside an item, with its original put aside and a copy in the library that no record knows. So every step is written to `.cache/filing-{process}.jsonl` before it is taken, with the size and time of the file, and the item's name and files are on the disk (`fsync`) before any of them is touched. The log goes when the run ends by itself. One that is still there when its run is not (told as for the run lock, §1) was cut short, and `fha doctor` names it. The next `fha process`, of any file, says where it stopped and takes back the steps of that one item, the last first: a copy is deleted while the file it was made from is there, a moved file goes back, a keyword is taken out (a document gets its own bytes back), the new record is deleted, a changed one gets its old text, the notes file is written again. The index then catches up with what was filed before it, and the command goes on, with a preview of what is left. `--dry-run` only says so and gives the command (exit 1). When one of that item's files was changed since, thrown away, or has another file under its name now, nothing is touched or filed (exit 3): its files are listed for him to see to. A file that is open in another program stops it too, and the next run goes on from there. A run cut short between two items leaves nothing half done. One file filed by itself has no log.
 
 Exit: 0 all filed, or he said no; 1 something was left out, had changed or was not reached; 2 or 3 an item failed, or nothing could be filed.
 
