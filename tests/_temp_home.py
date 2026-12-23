@@ -28,7 +28,8 @@ def move_in() -> Path:
     """Give this process its own temp folder, and return it."""
     # Where pytest puts its own folders. The workers of a parallel run inherit
     # it, so theirs are here too and not inside the folder of the first process.
-    real = Path(os.environ.setdefault('PYTEST_DEBUG_TEMPROOT', tempfile.gettempdir()))
+    real = Path(os.path.abspath(os.environ.get('PYTEST_DEBUG_TEMPROOT') or tempfile.gettempdir()))
+    os.environ['PYTEST_DEBUG_TEMPROOT'] = str(real)
     homes = real / 'fha-tests'
     homes.mkdir(exist_ok=True)
     clear(homes)
