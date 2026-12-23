@@ -1324,7 +1324,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "6a2b99ecfd5dd5b5a355a6830aa40d75d0f451a35ed2b2a2baf93f03a2939ca0",
+      "sha256": "6153c427e57d379d1a03fc7ae0c30f39aa8a77dabdeb13fab25686081f15e0de",
       "spec_version": "2.99",
       "src": "tools/_lib.py"
     },
@@ -2795,7 +2795,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "4a27811297cc92b06c3441dc3ecf795303f3345ac0550cf2fdd7f13027b9963b",
+      "sha256": "0ffd5231b7bde7114e84d9e551217ed0682e199360d2b7e2279c0ff5cb5b0ee0",
       "spec_version": "2.99"
     },
     {
@@ -2844,7 +2844,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "e5ac7a7c79d13b23585aff5172f762526c4ab4ac5f4b0a02e62c402c946dbe4b",
+      "sha256": "bdc01aa3170084dda4ab9f14f82057456ddcf78dc5d9c212a64b6b7eb0976ff4",
       "spec_version": "2.99",
       "src": "TOOLING.md"
     },

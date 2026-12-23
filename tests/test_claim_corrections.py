@@ -19,7 +19,8 @@ Covers:
   * a claim that leaves accepted keeps its entries, as ever, and names them with
     that same command;
   * only an entry that says line for line what a tool writes is ever removed: one
-    he typed keeps every line of his own;
+    he typed keeps every line of his own, and a claim that joins it goes under it
+    as a list, so it never comes to read like the tool's;
   * an entry citing the claim for a tie it never made is his: no change to the
     claim touches it, and it is named once with the command that takes it off;
   * a list whose dashes stand at the margin is read and edited like any other,
@@ -328,6 +329,7 @@ class OnlyWhatAToolWroteGoesTests(_Corrections):
     still his: a correction takes the claim out of it and nothing else."""
 
     HIS = {
+        'the very words a tool writes': _entry(MARGARET, 'parent'),
         'by name': '  - to: "[[Margaret Cole]]"\n    type: parent\n',
         'by id alone': f'  - to: "[[{MARGARET}]]"\n    type: parent\n',
         'his word for her': f'  - to: "[[{MARGARET}|Mother]]"\n    type: parent\n',
@@ -397,6 +399,107 @@ class OnlyWhatAToolWroteGoesTests(_Corrections):
         code, said = self.run_cli(CID, *TheTieMovesTests.TO_JOHN)
         self.assertEqual(code, EXIT_CLEAN, said)
         self.assertEqual(self.listed(ADA), [(MARGARET, 'parent', [OTHER_CID])])
+
+
+class HisTieStaysHisTests(_Corrections):
+    """He listed Margaret as Ada's mother long before the birth was found. The
+    accept writes the claim under his entry as a list, which no tool does in an
+    entry of its own, so no correction takes his tie for one."""
+
+    HERS = _entry(MARGARET, 'parent')
+    ONE = f'      - "[[{CID}]]"\n'
+    REGISTER = f'      - "[[{OTHER_CID}]]"  # the register\n'
+
+    def _block(self, pid: str = ADA) -> str:
+        text = self.record(pid).read_text(encoding='utf-8')
+        return text.split('relationships:\n', 1)[1].removesuffix('---\n')
+
+    def _accept_onto(self, entry: str) -> str:
+        self.holding(_claim(BIRTH))
+        self.give(ADA, entry)
+        code, said = self.run_cli(CID, '--status', 'accepted')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        return self._block()
+
+    def test_the_claim_goes_under_his_entry_as_a_list(self) -> None:
+        hers, one = self.HERS, self.ONE
+        level = self.REGISTER.replace('      -', '    -')
+        ways = {
+            'no claims': (hers, f'{hers}    claims:\n{one}'),
+            'an empty list': (f'{hers}    claims: []  # none yet\n',
+                              f'{hers}    claims:  # none yet\n{one}'),
+            'nothing under the key': (f'{hers}    claims:\n    note: Ask Rose.\n',
+                                      f'{hers}    claims:\n{one}    note: Ask Rose.\n'),
+            'a list of his own': (f'{hers}    claims:\n{self.REGISTER}',
+                                  f'{hers}    claims:\n{self.REGISTER}{one}'),
+            'its dashes level with the key': (f'{hers}    claims:\n{level}',
+                                              f'{hers}    claims:\n{level}{one[2:]}'),
+            'one link and no list': (f'{hers}    claims: "[[{OTHER_CID}]]"\n',
+                                     f'{hers}    claims:\n      - "[[{OTHER_CID}]]"\n{one}'),
+        }
+        for how, (typed, then) in ways.items():
+            with self.subTest(how=how):
+                # The tie to Thomas is the tool's own entry, on one line.
+                self.assertEqual(self._accept_onto(typed), then + _entry(THOMAS, 'parent', CID))
+                code, said = self.run_cli(CID, *TheTieMovesTests.TO_JOHN)
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.assertEqual([t[:2] for t in self.listed(ADA)], [(MARGARET, 'parent')])
+                self.assertIn(f"Ada Hartley's record no longer cites claim {CID} for Margaret Cole", said)
+                self.assertIn("Ada Hartley's record no longer lists Thomas Hartley as a parent", said)
+
+    def test_one_line_comes_out_and_what_he_noted_stays(self) -> None:
+        mine = (f'{self.HERS}    claims:\n      # what says so\n'
+                f'      - "[[{CID}]]"  # seen in Reading\n{self.REGISTER}')
+        self.accepted(_claim(BIRTH))
+        self.give(ADA, mine)
+        code, said = self.run_cli(CID, '--status', 'disputed')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self._block(), mine.replace(f'- "[[{CID}]]"  ', ''))
+
+    def test_the_check_that_adds_missing_claims_does_the_same(self) -> None:
+        self.holding(_claim(BIRTH, status='accepted'))
+        self.give(ADA, self.HERS)
+        lint.run_lint(self.root, {}, fix_applied=True)
+        self.assertEqual(self._block(),
+                         f'{self.HERS}    claims:\n{self.ONE}' + _entry(THOMAS, 'parent', CID))
+
+    def test_his_entry_and_a_tools_folded_into_one_are_his(self) -> None:
+        for first in (self.HERS, _entry(MARGARET, 'parent', OTHER_CID)):
+            with self.subTest(first=first):
+                self.accepted(_claim(BIRTH))
+                self.give(ADA, first + (self.HERS if OTHER_CID in first
+                                        else _entry(MARGARET, 'parent', OTHER_CID)))
+                text, folded = _lib.collapse_relationship_entries(
+                    self.record(ADA).read_text(encoding='utf-8'))
+                self.assertEqual(folded, 1)
+                self.assertIn(f'relationships:\n{self.HERS}    claims:\n      - "[[{OTHER_CID}]]"\n---\n',
+                              text)
+
+    def test_an_editor_that_rewrites_the_header_only_makes_it_his(self) -> None:
+        self.accepted(_claim(BIRTH))
+        self.give(ADA, self._block().replace(f' ["[[{CID}]]"]\n', f'\n{self.ONE}', 1))
+        code, said = self.run_cli(CID, *TheTieMovesTests.TO_JOHN)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self._block(), self.HERS)
+
+    def test_with_windows_line_endings_and_obsidian_links(self) -> None:
+        self.holding('')
+        (self.root / 'fha.yaml').write_text('roots:\n  documents: documents\nlinks: obsidian\n',
+                                            encoding='utf-8')
+        self.source.write_text(self.source.read_text(encoding='utf-8').replace(
+            '```yaml\n', '```yaml\n' + _claim(BIRTH)), encoding='utf-8', newline='\n')
+        hers = self.HERS.replace(MARGARET, f'cole__margaret_{MARGARET}')
+        self.give(ADA, hers)
+        path = self.record(ADA)
+        path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+        code, said = self.run_cli(CID, '--status', 'accepted')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertRegex(self._block(), f'{re.escape(hers)}    claims:\n      - "\\[\\[.*{CID}.*\\]\\]"\n')
+        self.assertIn((MARGARET, 'parent', [CID]), self.listed(ADA))
+        code, said = self.run_cli(CID, *TheTieMovesTests.TO_JOHN)
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self._block(), hers)
+        self.assertEqual(path.read_bytes().count(b'\n'), path.read_bytes().count(b'\r\n'))
 
 
 class WhatTheClaimNeverMadeTests(_Corrections):

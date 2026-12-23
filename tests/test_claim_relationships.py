@@ -113,7 +113,8 @@ class AcceptWritesEntriesTests(unittest.TestCase):
         (self.root / src).write_bytes((s_text).encode('utf-8'))
         result = claim.run_claim(self.root, claim_id=REL, status='accepted')
         self.assertEqual(_read(self.root, self.john), before)
-        self.assertIn(f'claims: ["[[{REL}]]"]', _read(self.root, self.thomas))
+        # He typed that entry, so the claim joins it on a line of its own.
+        self.assertIn(f'    claims:\n      - "[[{REL}]]"\n', _read(self.root, self.thomas))
         texts = ' '.join(m.text for m in result.messages)
         self.assertIn("John Hartley's record has no relationships: list, so it was left alone",
                       texts)
@@ -226,7 +227,7 @@ class BatchAcceptTests(unittest.TestCase):
         m_after = _read(root, margaret)
         self.assertIn(f'  - to: "[[{JOHN}|John Hartley]]"\n    type: spouse\n'
                       f'    claims: ["[[{MARRIAGE}]]"]\n', m_after)
-        self.assertIn(f'    claims: ["[[{REL}]]"]\n', m_after)
+        self.assertIn(f'    type: child\n    claims:\n      - "[[{REL}]]"\n', m_after)
         self.assertIn(f'  - to: "[[{MARGARET}|Margaret Cole]]"\n    type: spouse\n'
                       f'    claims: ["[[{MARRIAGE}]]"]\n', _read(root, john))
         self.assertEqual(result.changed.count(str(root / margaret)), 1)
@@ -283,7 +284,7 @@ class UncitingTests(unittest.TestCase):
         src = next((root / 'sources').rglob('*.md'))
         src.write_bytes(_source(_rel_claim())[1].encode('utf-8'))
         claim.run_claim(root, claim_id=REL, status='accepted')
-        self.assertIn(f'claims: ["[[{REL}]]"]', _read(root, margaret))
+        self.assertIn(f'    claims:\n      - "[[{REL}]]"\n', _read(root, margaret))
         claim.run_claim(root, claim_id=REL, status='rejected')
         self.assertEqual(_read(root, margaret), before)
 
@@ -356,7 +357,8 @@ class UncitingTests(unittest.TestCase):
         self.assertEqual([f for f in _codes(root, 'W115') if 'links claim' in f.message], [])
         # Accepting again writes the claim back and keeps the comment.
         claim.run_claim(root, claim_id=REL, status='accepted')
-        self.assertIn(f'    claims: ["[[{REL}]]"]  # census 1900, p.4\n', _read(root, thomas))
+        self.assertIn(f'    claims:  # census 1900, p.4\n      - "[[{REL}]]"\n',
+                      _read(root, thomas))
 
     def test_a_comment_inside_a_block_claims_list_is_kept(self) -> None:
         block = ('relationships:\n  - to: "[[%s|Margaret Cole]]"\n    type: parent\n'
@@ -453,8 +455,8 @@ class AcceptJudgesEachOwedEntryTests(unittest.TestCase):
         claim.run_claim(root, claim_id=MARRIAGE, status='accepted')
         m_after = _read(root, margaret)
         self.assertEqual(m_after.count('John Hartley'), 1, m_after)
-        self.assertIn(f'    type: spouse\n    subtype: civil\n    claims: ["[[{MARRIAGE}]]"]\n',
-                      m_after)
+        self.assertIn(f'    type: spouse\n    subtype: civil\n    claims:\n'
+                      f'      - "[[{MARRIAGE}]]"\n', m_after)
         self.assertEqual([f for f in _codes(root, 'W115') if MARRIAGE in f.message], [])
 
     def test_a_claim_cited_on_one_entry_still_writes_the_others(self) -> None:

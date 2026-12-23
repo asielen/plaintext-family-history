@@ -485,7 +485,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #
 #  relationships: entries - one per person and role (SPEC §9)
 #    relationship_entry_claim_ids - an entry's claim ids, from its `claims:` list
-#    relationship_claims_value - the `claims: ["[[c-…]]", …]` value tools write
+#    relationship_claims_value - the `claims: ["[[c-…]]", …]` value tools write in an
+#                                 entry of their own; in his the claims go on dash lines
+#                                 (_item_with_claims)
 #    collapse_relationship_entries - fold entries for the same tie into one `claims:` list
 #
 #  Applying relationship claims to person records (SPEC §9; lint W115, fha claim)
@@ -18005,7 +18007,8 @@ def relationship_entry_claim_ids(entry: Any) -> list[str]:
 
 
 def relationship_claims_value(claim_ids: list[str]) -> str:
-    """The `claims:` value tools write: a one-line flow list of quoted links."""
+    """The `claims:` value of an entry a tool writes: a one-line flow list of
+    quoted links."""
     return '[' + ', '.join(f'"[[{fmt_id_display(c)}]]"' for c in claim_ids) + ']'
 
 
@@ -18383,6 +18386,7 @@ class _ClaimsKey(NamedTuple):
     opens: bool             # it stands on the dash line (`- claims: …`)
     own: list[str]          # comments he typed inside the value
     inline: str             # the comment at the end of the key's line
+    value: str              # what is written on that line: '' for a list on dash lines
 
 
 def _claims_key(item: list[str]) -> _ClaimsKey | None:
@@ -18415,7 +18419,7 @@ def _claims_key(item: list[str]) -> _ClaimsKey | None:
                 flow.append(more)
                 own += [comment] if comment else []
                 end += 1
-        return _ClaimsKey(start, end, start == 0, own, inline)
+        return _ClaimsKey(start, end, start == 0, own, inline, value)
     waiting: list[str] = []     # comments inside the value only if more of it follows
     for n in range(start + 1, len(item)):
         bare = item[n].strip()
@@ -18434,29 +18438,71 @@ def _claims_key(item: list[str]) -> _ClaimsKey | None:
         own += waiting
         waiting = []
         end = n + 1
-    return _ClaimsKey(start, end, start == 0, own, inline)
+    return _ClaimsKey(start, end, start == 0, own, inline, value)
 
 
-def _item_with_claims(item: list[str], claim_ids: list[str], cr: str) -> list[str]:
-    """One entry's lines with its `claims:` key replaced by a `claims:`
-    line listing `claim_ids` - written where it stood, else at the end of
-    the entry. The comments he typed on it stay."""
+def _claims_line(item: list[str], key: _ClaimsKey, value: str, cr: str) -> list[str]:
+    """An entry's `claims:` line with another value, after the comments he
+    typed inside the old one. When the key opens the entry its dash has to stay
+    on that line, so they join it there."""
+    indent = _item_key_indent(item)
+    said, above = [key.inline] if key.inline else [], key.own
+    if key.opens:
+        said, above = [*said, *above], []
+    tail = '  ' + ' '.join(said) if said else ''
+    return [*(f'{indent}{c}{cr}' for c in above),
+            f'{item[0][:len(indent)] if key.opens else indent}claims:{value}{tail}{cr}']
+
+
+def _claims_on_one_line(item: list[str]) -> bool:
+    """Whether an entry lists its claims the way a tool writes an entry of its
+    own (`format_relationship_entry`). One that lists them on dash lines, or
+    has none yet, is the owner's."""
+    key = _claims_key(item)
+    return (key is not None and key.value.startswith('[')
+            and bool(relationship_entry_claim_ids(_relationship_item_entry(item))))
+
+
+def _item_with_claims(item: list[str], claim_ids: list[str], cr: str, *,
+                      his: bool = False) -> list[str]:
+    """One entry's lines with its `claims:` listing `claim_ids`, where it stood
+    or at the end of the entry.
+
+    They stay on one line only in an entry a tool wrote (`_claims_on_one_line`).
+    In the owner's (and with `his`) they go on dash lines, one each, so his tie
+    never comes to read like a tool's, which a correction may take away
+    (`_drop_tool_entries`). The lines he has there stay as typed. A claim that
+    leaves takes its own line with it, but not what he noted beside it."""
     if not claim_ids:
         return list(item)
-    indent = _item_key_indent(item)
-    line = f'claims: {relationship_claims_value(claim_ids)}'
     key = _claims_key(item)
-    if key is None:
-        at = _item_body_end(item)
-        return [*item[:at], f'{indent}{line}{cr}', *item[at:]]
-    if key.opens:
-        # The dash stays on that line, so the comments join it there.
-        said = ' '.join([*([key.inline] if key.inline else []), *key.own])
-        written = [f'{item[0][:len(indent)]}{line}{"  " + said if said else ""}{cr}']
+    at = _item_body_end(item)
+    start, end = (key.start, key.end) if key else (at, at)
+    if key and not his and _claims_on_one_line(item):
+        return [*item[:start],
+                *_claims_line(item, key, f' {relationship_claims_value(claim_ids)}', cr),
+                *item[end:]]
+    indent = _item_key_indent(item)
+    dash = f'{indent}  '
+    rows, have = [], []
+    if key and not key.value:
+        rows.append(item[start])
+        for ln in item[start + 1:end]:
+            bare, comment = split_yaml_comment(ln.strip())
+            cited = []
+            if bare.startswith('-'):
+                dash = ln[:len(ln) - len(ln.lstrip())]
+                cited = relationship_entry_claim_ids(
+                    _relationship_item_entry(['- claims:', f'  {bare}']))
+            if set(cited) <= set(claim_ids):
+                rows.append(ln)
+                have += cited
+            elif comment:
+                rows.append(f'{dash}{comment}{cr}')
     else:
-        written = [f'{indent}{c}{cr}' for c in key.own]
-        written.append(f'{indent}{line}{"  " + key.inline if key.inline else ""}{cr}')
-    return [*item[:key.start], *written, *item[key.end:]]
+        rows += _claims_line(item, key or _ClaimsKey(at, at, False, [], '', ''), '', cr)
+    rows += [f'{dash}- "[[{fmt_id_display(c)}]]"{cr}' for c in claim_ids if c not in have]
+    return [*item[:start], *rows, *item[end:]]
 
 
 def collapse_relationship_entries(text: str, resolve=None) -> tuple[str, int]:
@@ -18570,8 +18616,10 @@ def collapse_relationship_entries(text: str, resolve=None) -> tuple[str, int]:
                 if cid not in claim_ids:
                     claim_ids.append(cid)
         link = next((parsed[m][2] for m in group if parsed[m][2]), None)
+        # One he typed among them makes the entry his.
+        his = not all(_claims_on_one_line(lines[slice(*items[m])]) for m in group)
         new_lines.extend(_item_with_hypothesis(
-            _item_with_claims(lines[s:e], claim_ids, cr), link, cr))
+            _item_with_claims(lines[s:e], claim_ids, cr, his=his), link, cr))
         new_lines.extend(lines[e:tail_end])
     new_lines.extend(lines[block_end:])
     return '\n'.join(new_lines), removed
@@ -19170,21 +19218,14 @@ def _item_without_claims(item: list[str]) -> list[str]:
         return list(item)
     cr = '\r' if item[key.start].endswith('\r') else ''
     indent = _item_key_indent(item)
-    lead = item[0][:len(indent)] if key.opens else indent
     rest = item[key.end:]
-    if key.own or key.inline:
-        said = [key.inline] if key.inline else []
-        above = [f'{indent}{c}{cr}' for c in key.own]
-        if key.opens:
-            said, above = [*said, *key.own], []
-        tail = '  ' + ' '.join(said) if said else ''
-        return [*item[:key.start], *above, f'{lead}claims: []{tail}{cr}', *rest]
-    if not key.opens:
+    said = key.own or key.inline
+    if not said and not key.opens:
         return [*item[:key.start], *rest]
-    for n, ln in enumerate(rest):
+    for n, ln in enumerate(() if said else rest):
         if ln.startswith(indent) and ln[len(indent):].strip() and ln[len(indent)] not in ' \t#':
-            return [*rest[:n], lead + ln[len(indent):], *rest[n + 1:]]
-    return [f'{lead}claims: []{cr}', *rest]
+            return [*rest[:n], item[0][:len(indent)] + ln[len(indent):], *rest[n + 1:]]
+    return [*item[:key.start], *_claims_line(item, key, ' []', cr), *rest]
 
 
 def remove_claims_from_relationships(
