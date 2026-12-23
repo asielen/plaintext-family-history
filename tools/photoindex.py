@@ -177,9 +177,10 @@ CODE MAP
     _compose_user_comment     - pure compose rule: AI text replaces AI text; human text
                                  is preserved verbatim (a mixed comment's trailing AI
                                  block is replaced, its human prefix kept)
-    _run_exiftool_read_comments - per-file `exiftool -j -UserComment` read (test seam)
-    _run_exiftool_write_comment - per-file `exiftool -UserComment=` write (test seam;
-                                 the second original-file write path after _run_exiftool_write)
+    _run_exiftool_read_comments - each photo's comment, read by itself (test seam; the read
+                                 is _lib.read_photo_comment)
+    _run_exiftool_write_comment - each photo's comment, written by itself (test seam; the write
+                                 is _lib.write_photo_comment, the second kind of write into an original)
     _resolve_group_id         - forgiving --group lookup (exact, bare-S-id shorthand,
                                  unambiguous case-insensitive fallback)
     run_set_summary_plan      - resolve targets + read current comments (read-only preview)
@@ -247,7 +248,7 @@ from _lib import (
     PHOTOINDEX_CONFIG_KEY,
     PHOTOINDEX_SCAN_DUE_KEY,
     PHOTOINDEX_SCHEMA_VERSION,
-    BackupRefused,
+    ExiftoolUnavailableError,
     OriginalBackup,
     ParsedName,
     Result,
@@ -260,7 +261,6 @@ from _lib import (
     fmt_id_display,
     format_edtf_error,
     format_exiftool_error,
-    format_exiftool_webp_error,
     keyword_values_from_row,
     bundle_role,
     grouping_stem as _grouping_stem,
@@ -269,9 +269,11 @@ from _lib import (
     index_manifest_path,
     is_catalogued_photo_name,
     write_embedded_keywords,
+    write_photo_comment,
     fha_launcher,
     keyword_fields_from_row,
     read_keyword_row,
+    read_photo_comment,
     shell_quote,
     PUBLISH_KEYWORD, RELATED_KEYWORD_PREFIX, ALBUM_KEYWORD_PREFIX,
     is_publish_keyword, related_keyword_target, album_keyword_name, album_name_key,
@@ -4383,10 +4385,10 @@ def _compose_user_comment(existing: str | None, new_text: str, append: bool) -> 
 
 def _run_exiftool_read_comments(paths: list[Path]) -> dict[Path, tuple[str | None, str | None]]:
     """
-    Read each file's current embedded `UserComment` - one `exiftool -j`
-    process per file, mirroring _run_exiftool_write's per-file rationale:
-    a single locked or corrupt file must report as that file's failure, not
-    poison a batched call covering every sibling.
+    Read each file's current embedded `UserComment` - one exiftool process
+    per file, mirroring _run_exiftool_write's per-file rationale: a single
+    locked or corrupt file must report as that file's failure, not poison a
+    batched call covering every sibling.
 
     Returns {path: (comment, error)}: (text_or_None, None) on success -
     None meaning the file has no UserComment - or (None, message) when the
@@ -4395,27 +4397,12 @@ def _run_exiftool_read_comments(paths: list[Path]) -> dict[Path, tuple[str | Non
     """
     results: dict[Path, tuple[str | None, str | None]] = {}
     for p in paths:
-        cmd = ['exiftool', '-j', '-UserComment', str(p)]
         try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8')
-        except FileNotFoundError as e:
-            raise RuntimeError(format_exiftool_error('fha photoindex set-summary')) from e
-        if proc.returncode != 0:
-            results[p] = (None, proc.stderr.strip() or 'exiftool could not read this file')
-            continue
-        try:
-            rows = json.loads(proc.stdout)
-        except ValueError:
-            results[p] = (None, 'exiftool returned unreadable output for this file')
-            continue
-        comment = rows[0].get('UserComment') if rows else None
-        # exiftool -j emits a numeric-looking comment (a caption like '1912')
-        # as a JSON number, not a string. Discarding non-str values would
-        # read that human caption as 'no comment' - the preview would show
-        # 'now: (none)' and the write would destroy it. Coerce any non-null
-        # value to text; only a genuine null/missing UserComment means the
-        # file has no comment.
-        results[p] = (None if comment is None else str(comment), None)
+            results[p] = (read_photo_comment(p, command='fha photoindex set-summary'), None)
+        except ExiftoolUnavailableError:
+            raise
+        except RuntimeError as e:
+            results[p] = (None, str(e))
     return results
 
 
@@ -4432,11 +4419,11 @@ def _run_exiftool_write_comment(
     processes let the caller cache exactly the paths that wrote and report
     the rest (AGENTS_TOOLING: partial success must be reported clearly).
 
-    Only `-UserComment` is ever written. The human-caption fields
-    (`Caption-Abstract`, `XMP-dc:Description`) are never named in the
-    command - preserving them is a hard contract (SPEC §20 rule 5), not a
-    default. This is an original-photo-file mutation (AGENTS.md: photos are
-    never renamed, but spec'd metadata writes through `fha` tools are the
+    The write is `_lib.write_photo_comment`, which names `UserComment` and
+    nothing else: preserving the human-caption fields (`Caption-Abstract`,
+    `XMP-dc:Description`) is a hard contract (SPEC §20 rule 5), not a default.
+    This is an original-photo-file mutation (AGENTS.md: photos are never
+    renamed, but spec'd metadata writes through `fha` tools are the
     sanctioned exception); callers must preview and get human confirmation
     first - see `_cmd_set_summary`.
 
@@ -4444,24 +4431,11 @@ def _run_exiftool_write_comment(
     as in `_run_exiftool_write`: the pristine copy is made before exiftool
     touches the file, and a file whose copy failed is refused, not written.
 
-    Returns `{path: None}` per successful write, `{path: stderr}` per
+    Returns `{path: None}` per successful write, `{path: what went wrong}` per
     failure. Raises RuntimeError only when exiftool itself is missing.
     """
-    results: dict[Path, str | None] = {}
-    for p, comment in items:
-        try:
-            backup.ensure(p)
-        except BackupRefused as e:
-            results[p] = str(e)
-            continue
-        cmd = ['exiftool', f'-UserComment={comment}', '-overwrite_original_in_place', str(p)]
-        try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8')
-        except FileNotFoundError as e:
-            raise RuntimeError(format_exiftool_error('fha photoindex set-summary')) from e
-        results[p] = (None if proc.returncode == 0
-                      else format_exiftool_webp_error(proc.stderr.strip(), p))
-    return results
+    return {p: write_photo_comment(p, comment, backup=backup, command='fha photoindex set-summary')
+            for p, comment in items}
 
 
 def _resolve_group_id(conn: sqlite3.Connection, raw: str) -> str:

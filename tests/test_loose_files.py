@@ -29,6 +29,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
+import _lib
 import capture
 import index
 import lint
@@ -597,7 +598,7 @@ class DuplicateTests(LooseBase):
 
     def test_a_file_a_record_names_is_compared_however_long_the_rest_took(self) -> None:
         self._filed_then_dropped_again(_png(1), 'photos/1880s')
-        with mock.patch.object(capture, '_COMPARE_BUDGET_SECONDS', -1):
+        with mock.patch.object(_lib, '_HELD_COMPARE_SECONDS', -1):
             self.assert_duplicate_of('farm (1).png', 'photos/1880s/farm.png')
 
     def test_no_copy_was_found_is_not_said_when_the_time_ran_out(self) -> None:
@@ -607,7 +608,7 @@ class DuplicateTests(LooseBase):
             item.unlink()
         (self.archive / 'documents' / 'deed.png').write_bytes(_png(9))
         self.drop('farm.png', _png(1))
-        with mock.patch.object(capture, '_COMPARE_BUDGET_SECONDS', -1):
+        with mock.patch.object(_lib, '_HELD_COMPARE_SECONDS', -1):
             _res, out, _err = self.ingest()
         self.assertIn('Some files of about the same size were not compared', out)
         self.assertNotIn('no copy was found', out)
@@ -669,8 +670,8 @@ class DuplicateTests(LooseBase):
         self.catalog(held)
         self.drop('farm.png', _png(1))
         seen = []
-        real = capture.picture_fingerprint
-        with mock.patch.object(capture, 'picture_fingerprint', lambda p: seen.append(Path(p).name) or real(p)):
+        real = _lib.picture_fingerprint
+        with mock.patch.object(_lib, 'picture_fingerprint', lambda p: seen.append(Path(p).name) or real(p)):
             self.ingest()
         self.assertNotIn('hartley.png', seen)
 

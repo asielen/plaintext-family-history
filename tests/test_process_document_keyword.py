@@ -90,6 +90,12 @@ class _Base(unittest.TestCase):
             rc = process._standalone_main(argv + ['--root', str(self.archive)])
         return rc, out.getvalue(), err.getvalue()
 
+    def _source_with(self, sid: str) -> None:
+        """The source that has this id: a file that carries it was filed."""
+        record = self.archive / 'sources' / 'other' / f'filed-before_{sid}.md'
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(f'---\nid: {sid}\ntitle: Filed before\nsource_type: other\n---\n', encoding='utf-8')
+
     def _records(self, kind: str = 'census') -> list[Path]:
         return sorted((self.archive / 'sources' / kind).glob('*_s-*.md'))
 
@@ -187,6 +193,7 @@ class DocumentKeywordTests(_Base):
         scan = self.archive / 'documents' / 'census' / 'renamed-by-dropbox.tif'
         scan.write_bytes(b'x')
         store.keywords[str(scan)] = ['SOURCE: S-a1b2c3d4e5']
+        self._source_with('S-a1b2c3d4e5')
         rc, _out, err = self._run([str(scan), '--type', 'census'])
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertIn('already carries SOURCE: s-a1b2c3d4e5', err)
@@ -239,6 +246,7 @@ class DocumentKeywordTests(_Base):
                                          encoding='utf-8')
         (bundle / 'letter.pdf').write_bytes(b'x')
         store.keywords[str(bundle / 'letter.pdf')] = ['SOURCE: S-a1b2c3d4e5']
+        self._source_with('S-a1b2c3d4e5')
         rc, _out, err = self._run([str(bundle)])
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertIn('already carries SOURCE: s-a1b2c3d4e5', err)

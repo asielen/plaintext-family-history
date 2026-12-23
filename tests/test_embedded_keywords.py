@@ -23,6 +23,9 @@ Run: py -3.14 -m pytest tests/test_embedded_keywords.py -q
 
 from __future__ import annotations
 
+import contextlib
+import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -55,18 +58,17 @@ class _Recorder:
         self.calls: list[list[str]] = []
         self.result = SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
-    def __call__(self, cmd, **_kwargs):
+    def __call__(self, cmd, **kwargs):
         # The writer passes its arguments in a UTF-8 argument file (`-@`, so
         # non-ASCII values survive Windows' command line); unfold it here so a
         # test reads the arguments exiftool would see.
         cmd = list(cmd)
-        if '-@' in cmd:
+        if '-@' in cmd and '-' not in cmd:      # `-` stands for stdin, which has the names of the files
             i = cmd.index('-@')
-            lines = Path(cmd[i + 1]).read_text(encoding='utf-8').splitlines()
-            args = [line.removeprefix('#[CSTR]').replace(chr(92) * 2, chr(92)) for line in lines]
-            cmd = cmd[:i] + args + cmd[i + 2:]
+            cmd = cmd[:i] + Path(cmd[i + 1]).read_text(encoding='utf-8').splitlines() + cmd[i + 2:]
         self.calls.append(cmd)
-        return self.result
+        return self.result if kwargs.get('text') else SimpleNamespace(
+            returncode=self.result.returncode, stdout=self.result.stdout.encode(), stderr=self.result.stderr.encode())
 
 
 def _CLEAN_IPTC(*_a, **_k) -> dict:
@@ -257,10 +259,10 @@ class WriterCommandTests(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(seen['argv'][-1], str(path))
         self.assertFalse(any('Zo' in a for a in seen['argv']))
-        text = seen['file'].decode('utf-8')
-        self.assertIn('#[CSTR]-XMP-dc:Subject+=Zoë Kowalczyk', text)
-        self.assertIn('#[CSTR]-IPTC:CodedCharacterSet=UTF8', text)
-        self.assertIn('#[CSTR]iptc=UTF8', text)
+        lines = seen['file'].decode('utf-8').splitlines()
+        self.assertIn('-XMP-dc:Subject+=Zoë Kowalczyk', lines)
+        self.assertIn('-IPTC:CodedCharacterSet=UTF8', lines)
+        self.assertIn('iptc=UTF8', lines)
 
     def test_an_ascii_write_leaves_the_iptc_character_set_alone(self) -> None:
         _err, rec = self._write('ada.jpg', add=[PID])
@@ -292,6 +294,21 @@ class WriterCommandTests(unittest.TestCase):
             _lib.expected_keyword_fields(before, ['Ada'], ['Wrong'], ('XMP-dc:Subject',)),
             {'IPTC:Keywords': ['Ada'], 'XMP-dc:Subject': ['Ada'],
              'XMP-lr:HierarchicalSubject': ['People|Ada']})
+
+    def test_what_exiftool_says_in_another_alphabet_is_still_read(self) -> None:
+        # exiftool names the file in the computer's own code page. A byte that
+        # is no UTF-8 printed a Python traceback in place of the reason.
+        real_run = subprocess.run
+        says = "import sys; sys.stderr.buffer.write(b'Error: Not a valid PNG - L\\xf3dz.png'); sys.exit(1)"
+        path = self.tmp / 'farm.png'
+        path.write_bytes(b'x')
+        with unittest.mock.patch.object(_lib.subprocess, 'run', lambda _cmd, **kw: real_run(
+                [sys.executable, '-c', says], **kw)), contextlib.redirect_stderr(io.StringIO()) as screen:
+            err = _lib.write_embedded_keywords(path, add=[PID], backup=_no_backup(self.tmp), command='t')
+            with self.assertRaisesRegex(RuntimeError, 'Not a valid PNG'):
+                _lib.read_keyword_row(path, command='t')
+        self.assertIn('Not a valid PNG', err)
+        self.assertEqual(screen.getvalue(), '')
 
     def test_a_keyword_spanning_lines_is_refused_before_exiftool(self) -> None:
         err, rec = self._write('a.jpg', add=['two\nlines'])
@@ -496,6 +513,40 @@ class RealNonAsciiTests(unittest.TestCase):
                 self.assertIsNone(self._write(path, remove=names))
                 self.assertEqual(_lib.read_embedded_keywords(path, command='t'), [])
 
+    def test_a_file_name_no_windows_code_page_holds(self) -> None:
+        # On the command line such a name reached exiftool with letters lost,
+        # so a photo of Łódź could never be filed.
+        for name in ('Łódź farm.jpg', '家.tif', 'farm 🏡.png', 'cafe\u0301.webp', 'Ada’s will.pdf'):
+            with self.subTest(name=name):
+                path = write_fixture(self.tmp / name)
+                self.assertIsNone(self._write(path, add=[f'SOURCE: {SID}', 'Zoë Kowalczyk']))
+                self.assertEqual(_lib.read_embedded_keywords(path, command='t'),
+                                 [f'SOURCE: {SID}', 'Zoë Kowalczyk'])
+                self.assertIsNone(self._write(path, remove=['Zoë Kowalczyk']))
+                self.assertEqual(_lib.read_embedded_keywords(path, command='t'), [f'SOURCE: {SID}'])
+                self.assertEqual([p.name for p in self.tmp.iterdir()], [name])
+                path.unlink()
+
+    def test_lint_reads_the_keywords_of_such_files_too(self) -> None:
+        paths = [write_fixture(self.tmp / name) for name in ('Łódź farm.jpg', '家.tif', 'Müller.png', 'farm.jpg')]
+        for path in paths:
+            self.assertIsNone(self._write(path, add=[f'SOURCE: {SID}']))
+        self.assertEqual(lint._read_exif_keywords(paths, set())[0], {p.resolve(): {SID.lower()} for p in paths})
+
+    def test_a_summary_goes_into_a_photo_whatever_its_name(self) -> None:
+        # The name and the words went on exiftool's command line, which Windows
+        # hands over in the local alphabet: `Łódź farm.jpg` was not found, and
+        # an accent in the words became another letter.
+        text = 'Sold for $5, says ada@home\n\nAI: Zoë and Małgorzata at the farm in Łódź\n  "June 1912" \\n'
+        for name in ('Łódź farm.jpg', 'farm.jpg', '家.tif', 'Ada’s farm.png'):
+            with self.subTest(name=name):
+                path = write_fixture(self.tmp / name)
+                self.assertEqual(photoindex._run_exiftool_write_comment(
+                    [(path, text)], backup=_no_backup(self.tmp)), {path: None})
+                self.assertEqual(photoindex._run_exiftool_read_comments([path]), {path: (text, None)})
+                self.assertEqual([p.name for p in self.tmp.iterdir()], [name])
+                path.unlink()
+
     def test_a_real_utf8_value_another_tool_wrote_can_be_removed(self) -> None:
         import subprocess
         path = write_fixture(self.tmp / 'other-tool.jpg')
@@ -509,11 +560,15 @@ class RealNonAsciiTests(unittest.TestCase):
         self.assertIsNone(self._write(path, remove=['Zoë Kowalczyk']))
         self.assertEqual(_lib.read_embedded_keywords(path, command='t'), [])
 
-    def test_a_value_with_a_leading_space_or_hash_survives(self) -> None:
+    def test_a_value_reaches_the_file_exactly_as_written(self) -> None:
+        # exiftool put a backslash before every `$` and `@`, so a keyword with
+        # one in it was written as another word, and never found to take out.
+        odd = ['#1 Hartley farm', 'C:\\Old\\Name', 'sold for $5', 'ada@home', ' two  spaces', 'a = b', 'x\\']
         path = write_fixture(self.tmp / 'odd.jpg')
-        self.assertIsNone(self._write(path, add=['#1 Hartley farm', 'C:\\Old\\Name']))
-        self.assertEqual(read_fields(path)['XMP-dc:Subject'],
-                         ['#1 Hartley farm', 'C:\\Old\\Name'])
+        self.assertIsNone(self._write(path, add=odd))
+        self.assertEqual(read_fields(path)['XMP-dc:Subject'], odd)
+        self.assertIsNone(self._write(path, remove=odd))
+        self.assertEqual(read_fields(path)['XMP-dc:Subject'], [])
 
 
 @unittest.skipUnless(EXIFTOOL, 'exiftool is not installed - these run on a machine that has it')
