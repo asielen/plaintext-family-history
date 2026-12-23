@@ -268,8 +268,10 @@ class MadeUpCommand:
     def __init__(self, root: Path, rng: random.Random) -> None:
         self.root, self.rng = root, rng
         self.did: list[str] = []
+        self.began = [(p, p.read_bytes()) for p in self.everything()
+                      if p.is_file() and p.name != 'fha.yaml']
         self.kinds = [name for name in sorted(dir(self)) if name.startswith('do_')]
-        self.kinds += ['do_have_exiftool_write'] * 3
+        self.kinds += ['do_have_exiftool_write'] * 3 + ['do_put_back']
 
     def one_thing(self) -> None:
         kind = self.rng.choice(self.kinds)
@@ -372,6 +374,15 @@ class MadeUpCommand:
         path, to = self.a_file(), self.unlocked(self.a_file())
         self.say('rename over', path, to)
         os.replace(path, to)
+
+    def do_put_back(self) -> None:
+        """A file goes back to where it was when the command began. That folder
+        may be another one by now."""
+        home, data = self.rng.choice(self.began or [(self.root, b'')])
+        now = [p for p in self.everything() if p.is_file() and p.read_bytes() == data]
+        if now and home.parent.is_dir() and not home.exists():
+            self.say('put back', now[0], home)
+            now[0].rename(home)
 
     def do_swap(self) -> None:
         self.swap(self.a_file(), self.a_file())
@@ -643,6 +654,8 @@ class Round:
                 raise _NoRedo
             if not plan.ok:
                 self.fail(f'{what} is refused: {plan.messages[0].text}')
+            if not (plan.data['what'] or plan.data['nothing_left'] or plan.data['state'].startswith('partly')):
+                self.fail(f'{what}: he is not shown what will happen')
             trouble, result = contextlib.nullcontext(), None
             if left and self.trouble != 'none':
                 trouble = Trouble(self.trouble, self.rng)

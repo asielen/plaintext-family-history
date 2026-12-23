@@ -2403,7 +2403,7 @@ def _describe(change: _Change, redo: bool = False) -> list[tuple[str, list[str]]
     changed = change.changed()
     carriers = change.carriers()
     moved = {_fold(k.path): _fold(own.path) for k in changed    # folders: new place -> old place
-             if k.now == ('folder',) and (own := change.original(k)) and own is not k}
+             if k.now == ('folder',) and k.was == _NONE and (own := change.original(k))}
     holding = collections.Counter(folder for i in changed if i.now[0] == 'file'
                                   for folder in _above(_fold(i.path)))
     above_a_change = {folder for i in changed for folder in _above(_fold(i.path))}
@@ -2456,7 +2456,9 @@ def _describe(change: _Change, redo: bool = False) -> list[tuple[str, list[str]]
                 say('bring' if item.now == _NONE else 'text' if text else 'file', item.shown)
         elif item.was == _NONE and item.now[0] == 'file' and own is None:
             say('delete', item.shown)
-        elif 'folder' in (item.was[0], item.now[0]) and item.was[0] != item.now[0]:
+        elif item.was == item.now == ('folder',):
+            say('name', f'{item.shown}/')
+        elif 'folder' in (item.was[0], item.now[0]):
             if item.n in carriers or own is not None or _fold(item.path) in above_a_change:
                 continue                      # said already, or plain from the files in it
             say('make' if item.was[0] == 'folder' else 'empty', f'{item.shown}/')
@@ -2606,7 +2608,10 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
     where: dict[int, _Item] = {}              # a file from before -> the path it is at now
     for item in changed:
         n = found[item.n][1] if item.n in found else None
-        if n and (n == item.n or (n not in where and change.items[n - 1].holds != n)):
+        # A folder in the place of another one goes home file by file: one that
+        # belongs there may be in it again.
+        if n and (n == item.n or (item.was != ('folder',) and n not in where
+                                  and change.items[n - 1].holds != n)):
             where[n] = item                   # (else that one is at home, and this a copy of it)
     trouble = {item.n for item, _there in plan.conflicts}
     lost = [i for i in changed if i.was[0] == 'file' and i.n not in where

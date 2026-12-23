@@ -521,10 +521,33 @@ class TestNames(SmallArchive):
                         ('people/a.md people/A.MD', 'people folk'),
                         ('people x', 'sources people', 'x sources', 'people PEOPLE',
                          'sources/a.md sources/A.md'),
-                        ('sources x', 'people SOURCES')):
+                        ('sources x', 'people SOURCES'),
+                        # A file that came back to its folder, or so it looks:
+                        # another folder has that name now, and goes home itself.
+                        ('people x', 'sources people', 'x/a.md people/a.md'),
+                        ('people x', 'sources people', 'people PEOPLE', 'x/a.md PEOPLE/a.md')):
             with self.subTest(renames):
                 self.rename(*renames)
                 self.assert_undone_and_redone(self.numbers()[-1])
+
+    def test_the_preview_names_a_folder_that_is_only_spelled_another_way(self):
+        """(On Linux that is another folder, and it has moved.)"""
+        same = undo._fold('A') == undo._fold('a')
+        for renames, here, there in (
+                (['people PEOPLE'],
+                 {'Put back the earlier name of': ['people/']},
+                 {'Move back': ['PEOPLE/  to  people/  (1 file)']}),
+                (['people x', 'sources people', 'people PEOPLE'],
+                 {'Move back': ['x/  to  people/  (1 file)', 'people/census.md  to  sources/census.md'],
+                  'Put back the earlier name of': ['people/']},
+                 {'Move back': ['x/  to  people/  (1 file)', 'PEOPLE/  to  sources/  (1 file)']})):
+            with self.subTest(renames):
+                self.rename(*renames)
+                what = undo.plan_undo(self.root).data['what']
+                self.assertEqual({head: sorted(lines) for head, lines in what},
+                                 {head: sorted(lines) for head, lines in (here if same else there).items()})
+                self.assertEqual(self.take_back(self.numbers()[-1]), '')
+                self.assertEqual(self.look(), self.before)
 
     def test_long_paths_and_accents(self):
         deep = self.root / 'sources'
