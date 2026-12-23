@@ -69,6 +69,65 @@ def photograph(root: Path) -> dict:
     return out
 
 
+PIECE = 16384
+
+
+def made_up_exiftool(args: list[str], folder: str | Path = '.', moment=None) -> None:
+    """`exiftool -at=500 -drop=3 -words=6162 wedding.jpg`, but made up.
+
+    Like the real one it makes the new version in a file beside the photo,
+    copies that over the photo a piece at a time, and deletes it. `moment`
+    does each of these things, or has the computer go off there."""
+    moment = moment or Trouble.now
+    *said, name = args
+    said = dict(word[1:].split('=') for word in said)
+    photo, beside = Path(folder, name), Path(folder, name + '_exiftool_tmp')
+    if beside.exists():
+        return                                # the real one stops there too
+    old, at = photo.read_bytes(), int(said['at'])
+    new = old[:at] + bytes.fromhex(said['words']) + old[at + int(said['drop']):]
+    made_up_exiftool.last = photo, old, new
+    moment(lambda: beside.write_bytes(new[:len(new) // 2]))
+    moment(lambda: beside.write_bytes(new))
+    with open(photo, 'r+b', buffering=0) as fh:
+        for n in range(0, len(new), PIECE):
+            moment(lambda n=n: fh.write(new[n:n + PIECE]))
+        moment(lambda: fh.truncate(len(new)))
+    moment(beside.unlink)
+
+
+made_up_exiftool.last = None
+
+
+def settle_a_torn_photo(root: Path, rng: random.Random) -> str:
+    """The computer went off. If that was while a photo was being copied over,
+    the undo has to be refused, naming the photo and the file beside it. He
+    looks at both and does one of the things he was told; returns which."""
+    photo, old, new = made_up_exiftool.last or (root / 'none', b'', b'')
+    beside = photo.with_name(photo.name + '_exiftool_tmp')
+    torn = photo.exists() and beside.exists() and photo.read_bytes() not in (old, new)
+    now = photograph(root)
+    plan = undo.plan_undo(root)
+    said = plan.messages[0].text if plan.messages else ''
+    if torn != ('may be the only whole copy' in said) or photograph(root) != now:
+        raise AssertionError(f'{photo.name} is torn: {torn}, and the undo says: {said or "yes"}')
+    if not torn:
+        return ''
+    for path in (photo, beside):              # (perhaps as it was spelled before the command)
+        if f'\n  {undo._fold(path.relative_to(root).as_posix())}\n' not in undo._fold(said):
+            raise AssertionError(f'{path.name} is not named: {said}')
+    earlier = root / said.partition('kept here: ')[2].splitlines()[0]
+    if earlier.read_bytes() != old:
+        raise AssertionError(f'{earlier} is not the photo as it was just before that')
+    way = rng.choice(('keeps the new one', 'puts the earlier one back', 'leaves the photo as it is'))
+    if way == 'keeps the new one':
+        photo.write_bytes(beside.read_bytes())
+    elif way == 'puts the earlier one back':
+        shutil.copy2(earlier, photo)
+    beside.unlink()
+    return way
+
+
 class SwitchedOff(BaseException):
     """The computer went off. Nothing that comes after this happens."""
 
@@ -78,25 +137,31 @@ class Trouble:
 
     A moment is a file operation Python announces, before or after the undo
     history has noted it, or, for `off`, a line of the log that is only half
-    written. `error` fails that operation, once or from then on; `ctrl-c`
+    written, or a piece of a photo exiftool is at. `error` fails that
+    operation, once or from then on; `ctrl-c`
     interrupts there; after `off` nothing else happens at all, and what the
     disk had not been told to hold may be gone from the log."""
+
+    now = staticmethod(lambda do: do())       # `moment` of the one there is now
 
     def __init__(self, kind: str, rng: random.Random, at: int | None = None) -> None:
         self.kind, self.rng = kind, rng
         self.at = at or rng.randrange(1, rng.choice((5, 12, 30, 60)))
         self.early = rng.random() < .5
         self.in_the_log = kind == 'off' and rng.random() < .4
+        self.in_a_photo = kind == 'off' and at is None and rng.random() < .3
+        if self.in_a_photo:
+            self.at = rng.randrange(1, 12)
         self.left = rng.choice((1, 1, 1, 3, 10 ** 6)) if kind == 'error' else 1
         self.came = self.off = False
         self.moments = 0
         self.logs: dict = {}                  # each log written to: how much the disk holds for sure
 
-    def moment(self, do) -> None:
+    def moment(self, do, of_exiftool: bool = False) -> None:
         """One file operation: `do` it, or have the trouble strike."""
         if self.off:
             raise SwitchedOff
-        self.moments += 1
+        self.moments += of_exiftool or not self.in_a_photo
         if self.in_the_log or self.moments < self.at or not self.left:
             return do()
         self.left -= 1
@@ -153,6 +218,7 @@ class Trouble:
             mock.patch.object(undo._Log, 'sync', sync_all),
             mock.patch.object(undo, '_patiently', outside_a_recording),
             mock.patch.object(undo, '_put_right', unless_off(put_right)),
+            mock.patch.object(Trouble, 'now', lambda do: self.moment(do, True)),
         ]
         for patch in self.patches:
             patch.start()
@@ -178,6 +244,7 @@ class MadeUpCommand:
         self.root, self.rng = root, rng
         self.did: list[str] = []
         self.kinds = [name for name in sorted(dir(self)) if name.startswith('do_')]
+        self.kinds += ['do_have_exiftool_write'] * 3
 
     def one_thing(self) -> None:
         kind = self.rng.choice(self.kinds)
@@ -363,21 +430,13 @@ class MadeUpCommand:
 
     def do_have_exiftool_write(self) -> None:
         """What another program writes is not announced; `_lib.outside_write` says it."""
-        path = self.unlocked(self.a_file())
+        path = self.unlocked(max(self.a_file(), self.a_file(), self.a_file(),
+                                 key=lambda p: p.stat().st_size))
         self.say('have exiftool write', path)
-        recorder, me = undo._recorder, threading.get_ident()
-        with _lib.outside_write(path):
-            recorder._inside.add(me)
-            try:
-                old, kind = path.read_bytes(), self.rng.random()
-                at = self.rng.randrange(len(old) + 1)
-                if kind < .6:
-                    path.write_bytes(old[:at] + self.rng.randbytes(self.rng.randrange(400))
-                                     + old[at + self.rng.randrange(50):])
-                elif kind < .8:
-                    path.write_bytes(self.some_bytes())
-            finally:
-                recorder._inside.discard(me)
+        args = [f'-at={self.rng.randrange(path.stat().st_size + 1)}', f'-drop={self.rng.randrange(50)}',
+                f'-words={self.rng.randbytes(self.rng.randrange(400)).hex()}']
+        with _lib.outside_write(path, args), undo._recorder._ours():
+            made_up_exiftool([*args, str(path)])
 
 
 class HisEdit:
@@ -387,8 +446,8 @@ class HisEdit:
         self.root, self.kind = root, rng.choice(kinds)
         hat = MadeUpCommand(root, rng)
         self.path = hat.a_new_file() if self.kind == 'make' else hat.a_file()
-        if undo._SPARE_RE.search(self.path.name):
-            raise StopIteration
+        if undo._SPARE_RE.search(self.path.name) or self.path.name.endswith('_exiftool_tmp'):
+            raise StopIteration               # not a file anybody would write in
         self.new = b'his own words %d\n' % rng.randrange(10 ** 9) * 37      # no other file is this long
         self.old = self.st = None
         if self.kind != 'make':
@@ -456,6 +515,7 @@ class Round:
         # A small limit on what an undo keeps for --redo, now and then.
         limit = self.rng.choice((undo._UNDO_KEEPS_BYTES,) * 4 + (0, 100))
         with (mock.patch.object(undo, '_UNDO_KEEPS_BYTES', limit),
+              mock.patch.object(undo, '_exiftool', made_up_exiftool),
               mock.patch.object(undo, 'pid_is_running', lambda _pid: self.trouble != 'off'),
               mock.patch.object(os, 'fsync', lambda _fd: None)):      # which takes most of the time
             self.run_commands()
@@ -489,6 +549,7 @@ class Round:
                 trouble = Trouble('off', self.rng)
             things, in_parts = self.rng.choice((1, 2, 3, 5, 9)), self.rng.random() < .4
             finished = [self.states[-1]]      # how everything was after each of its parts
+            made_up_exiftool.last = None
             with trouble, undo.recording(['test', str(n)], archive_root=self.root,
                                          quiet=True) as recorder:
                 while things > 0:
@@ -502,6 +563,8 @@ class Round:
             self.story += [f'    {what}' for what in command.did]
             if getattr(trouble, 'came', False):
                 self.story.append('    and there the computer was switched off')
+                if way := settle_a_torn_photo(self.root, self.rng):
+                    self.story.append(f'    in the middle of a photo: he {way}')
             elif recorder.notice:
                 self.fail(recorder.notice)
             now, history = photograph(self.root), undo._History(self.root)

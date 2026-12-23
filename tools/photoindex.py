@@ -4457,7 +4457,7 @@ def _run_exiftool_write_comment(
             continue
         cmd = ['exiftool', f'-UserComment={comment}', '-overwrite_original_in_place', str(p)]
         try:
-            with outside_write(p):
+            with outside_write(p, cmd[1:-1]):
                 proc = subprocess.run(cmd, check=False, capture_output=True, text=True,
                                       encoding='utf-8')
         except FileNotFoundError as e:

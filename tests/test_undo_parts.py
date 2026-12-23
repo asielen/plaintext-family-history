@@ -15,6 +15,7 @@ import io
 import itertools
 import os
 import random
+import shutil
 import subprocess
 import sys
 import unittest
@@ -29,7 +30,7 @@ for folder in (TOOLS, HERE):
 
 import _lib  # noqa: E402
 import undo  # noqa: E402
-from test_undo_random import Trouble  # noqa: E402
+from test_undo_random import Trouble, made_up_exiftool, settle_a_torn_photo  # noqa: E402
 from test_undo_recorder import SmallArchive  # noqa: E402
 
 LETTERS = ('1912.txt', 'wedding.jpg', '1931.txt')
@@ -41,8 +42,9 @@ def file_one(root: Path, name: str, before_the_list=lambda: None, after_it=lambd
     filed.parent.mkdir(exist_ok=True)
     (root / 'inbox' / name).rename(filed)
     if name.endswith('.jpg'):
-        with _lib.outside_write(filed), undo._recorder._ours():
-            filed.write_bytes(filed.read_bytes()[:-9] + b'a new keyword')
+        words = ['-at=500', '-drop=9', f'-words={b"a new keyword".hex()}']
+        with _lib.outside_write(filed, words), undo._recorder._ours():
+            made_up_exiftool([*words, str(filed)])
     spare = record.with_suffix('.tmp')
     spare.write_text(f'files: letters/{name}\n', encoding='utf-8')
     os.replace(spare, record)
@@ -59,18 +61,19 @@ class Letters(SmallArchive):
         (self.root / 'inbox').mkdir()
         for name in LETTERS:
             (self.root / 'inbox' / name).write_bytes(
-                os.urandom(90_000) if name.endswith('.jpg') else f'letter {name}\n'.encode())
+                os.urandom(40_000) if name.endswith('.jpg') else f'letter {name}\n'.encode())
         (self.root / 'sources' / 'list.md').write_text('all letters\n', encoding='utf-8')
         self.before = self.look()
         self.after = [self.before]            # [n]: how everything was when n of them were filed
         # Only the made-up command is ever killed here, and this process is not.
-        running = mock.patch.object(undo, 'pid_is_running', return_value=False)
-        running.start()
-        self.addCleanup(running.stop)
+        for patch in (mock.patch.object(undo, 'pid_is_running', return_value=False),
+                      mock.patch.object(undo, '_exiftool', made_up_exiftool)):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def file_them(self, do=file_one) -> None:
         """The command."""
-        self.after = [self.look()]
+        self.after, made_up_exiftool.last = [self.look()], None
         with self.command('process', 'inbox'):
             for name in LETTERS:
                 with _lib.one_part(name, len(LETTERS)):
@@ -78,16 +81,17 @@ class Letters(SmallArchive):
                 self.after.append(self.look())
 
     @contextlib.contextmanager
-    def the_computer_goes_off(self):
-        """Yields what has it go off at the next file operation."""
-        with Trouble('off', random.Random(1), 10 ** 9) as trouble:
+    def the_computer_goes_off(self, how: str = 'off'):
+        """Yields what has it go off (or another trouble come) at the next
+        file operation."""
+        with Trouble(how, random.Random(1), 10 ** 9) as trouble:
             trouble.early = trouble.in_the_log = False
             yield lambda: setattr(trouble, 'at', trouble.moments + 1)
         self.assertTrue(trouble.came)
 
-    def killed_at(self, name: str, moment: str = 'before_the_list') -> None:
+    def killed_at(self, name: str, moment: str = 'before_the_list', how: str = 'off') -> None:
         """The command, killed when it had got so far with one letter."""
-        with self.the_computer_goes_off() as now:
+        with self.the_computer_goes_off(how) as now:
             self.file_them(lambda root, this: file_one(
                 root, this, **({moment: now} if this == name else {})))
 
@@ -106,6 +110,7 @@ class Letters(SmallArchive):
 
 
 class TestKilled(Letters):
+    @mock.patch.object(os, 'fsync', new=lambda _fd: None)     # which takes most of the time
     def test_at_any_moment(self):
         """The unfinished letter goes back first, then the finished ones, and
         everything is exactly as it was then. Both can be put back again."""
@@ -114,13 +119,13 @@ class TestKilled(Letters):
             for moment in itertools.count(1):
                 trouble = Trouble('off', random.Random(moment), moment)
                 trouble.early, trouble.in_the_log = early, in_the_log
-                with trouble, mock.patch.object(os, 'fsync'):
+                with trouble:
                     self.file_them()
                 with self.subTest(early=early, in_the_log=in_the_log, moment=moment):
+                    settle_a_torn_photo(self.root, random.Random(moment))
                     seen.add(self.take_it_back_step_by_step())
                 self.assertEqual(self.look(), self.before)
-                for path in (self.root / '.cache' / 'undo').glob('*'):
-                    path.unlink()
+                shutil.rmtree(self.root / '.cache', ignore_errors=True)
                 if not trouble.came:
                     break
         self.assertEqual(seen, {(), (0,), (0, 1), (0, 2)})
@@ -323,8 +328,8 @@ class TestNotKilled(Letters):
         self.assert_one_change()
 
     def test_ctrl_c(self):
-        with Trouble('ctrl-c', random.Random(1), 19), self.assertRaises(KeyboardInterrupt):
-            self.file_them()
+        with self.assertRaises(KeyboardInterrupt):
+            self.killed_at('wedding.jpg', how='ctrl-c')
         self.assert_one_change()
 
     def test_it_did_more_when_they_were_over(self):

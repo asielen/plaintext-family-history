@@ -8401,15 +8401,18 @@ def read_embedded_keywords(path: str | Path, *, command: str) -> list[str]:
 
 # Set by undo.py while a command runs. `fha undo` sees every other write because
 # Python announces it; a program outside Python has to be announced.
-outside_write_watcher: Callable[[str | Path], Any] | None = None
+outside_write_watcher: Callable[[str | Path, Iterable[str]], Any] | None = None
 
 
-def outside_write(path: str | Path):
+def outside_write(path: str | Path, args: Iterable[str] = ()):
     """Goes around starting a program that writes into `path` (`with
-    outside_write(photo): subprocess.run(...)`), so that `fha undo` can put
-    the file back. Anything new that has another program write into the
-    archive uses it too."""
-    return contextlib.nullcontext() if outside_write_watcher is None else outside_write_watcher(path)
+    outside_write(photo, args): subprocess.run(['exiftool', *args, photo])`),
+    so that `fha undo` can put the file back. `args` is what exiftool is told:
+    when the command is killed just then, that shows what in the photo is
+    exiftool's work. Anything new that has another program write into the
+    archive uses this too."""
+    return (contextlib.nullcontext() if outside_write_watcher is None
+            else outside_write_watcher(path, args))
 
 
 # Set by undo.py as well, for a command that does many separate things in a row.
@@ -8731,7 +8734,7 @@ def write_embedded_keywords(
             fh.write(''.join(_argfile_line(a) + '\n' for a in args))
         cmd = ['exiftool', '-@', argfile, str(path)]
         try:
-            with outside_write(path):
+            with outside_write(path, ['-@', argfile]):
                 proc = subprocess.run(cmd, check=False, capture_output=True, text=True,
                                       encoding='utf-8')
         except FileNotFoundError as e:

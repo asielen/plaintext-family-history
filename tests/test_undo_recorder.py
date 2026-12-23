@@ -34,7 +34,7 @@ for folder in (TOOLS, HERE):
 
 import _lib  # noqa: E402
 import undo  # noqa: E402
-from test_undo_random import Trouble, photograph  # noqa: E402
+from test_undo_random import Trouble, made_up_exiftool, photograph  # noqa: E402
 
 
 class SmallArchive(unittest.TestCase):
@@ -242,6 +242,7 @@ class TestAnotherProgram(SmallArchive):
         ('site_background.py', 'launch'): 'it builds the site, in generated/',
         ('site_snapshot.py', '__init__'): 'it draws a page of the site',
         ('source.py', '_run'): READS,
+        ('undo.py', '_exiftool'): 'it writes into a copy, in .cache/undo',
     }
 
     @staticmethod
@@ -574,38 +575,43 @@ class TestManyAtOnce(SmallArchive):
 class TestACommandThatWasKilled(SmallArchive):
     SCRIPT = """
 import os, sys
-sys.path.insert(0, sys.argv[1])
+sys.path[:0] = sys.argv[1:3]
 import _lib, undo
-root, photo = sys.argv[2:4]
+from test_undo_random import made_up_exiftool
+root, photo = sys.argv[3:5]
+words = ['-at=500', '-drop=9', '-words=' + b'Thomas Hartley'.hex()]
 with undo.recording(['process', 'inbox/scan.pdf'], archive_root=root):
     os.rename(root + '/people', root + '/folk')
     with open(root + '/folk/b.md', 'w') as fh:
         fh.write('new')
-    with _lib.outside_write(photo):
-        undo._recorder._inside.add(__import__('threading').get_ident())
-        with open(photo, 'r+b') as fh:
-            fh.write(b'half a keyw')
+    with _lib.outside_write(photo, words), undo._recorder._ours():
+        made_up_exiftool([*words, photo])
         os._exit(9)
 """
 
-    def test_what_it_did_can_be_taken_back(self):
-        done = subprocess.run([sys.executable, '-c', self.SCRIPT, str(TOOLS), str(self.root),
-                               str(self.photo)], timeout=60)
+    def run_it(self) -> None:
+        """A process of its own, that ends in the middle of the command."""
+        done = subprocess.run([sys.executable, '-c', self.SCRIPT, str(TOOLS), str(HERE),
+                               str(self.root), str(self.photo)], timeout=60)
         self.assertEqual(done.returncode, 9)
+        again = mock.patch.object(undo, '_exiftool', made_up_exiftool)
+        again.start()
+        self.addCleanup(again.stop)
+
+    def test_what_it_did_can_be_taken_back(self):
+        self.run_it()
         change = undo.run_list(self.root).data['changes'][0]
         self.assertEqual((change['line'], change['state']), ('fha process inbox/scan.pdf', 'cut short'))
         self.assert_undone_and_redone()
 
     def test_a_file_he_writes_afterwards_is_his(self):
-        subprocess.run([sys.executable, '-c', self.SCRIPT, str(TOOLS), str(self.root),
-                        str(self.photo)], timeout=60)
+        self.run_it()
         path = self.root / 'folk' / 'b.md'
         path.write_text('his', encoding='utf-8')
         later = time.time() + 60
         os.utime(path, (later, later))
         self.assertIn('folk/b.md', self.take_back())
         self.assertEqual(path.read_text(encoding='utf-8'), 'his')
-
 
     def test_wherever_its_log_breaks_off(self):
         """In the middle of a line too: the power can go at any moment."""
