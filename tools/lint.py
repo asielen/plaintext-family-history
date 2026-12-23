@@ -202,6 +202,7 @@ from _lib import (
     source_named_as, identified_by_near_miss,   # W216: a source's `named_as:` (SPEC §14)
     read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
     unfinished_set_aside_text, unfinished_set_asides,  # E022: a set-aside cut off part way
+    lost_source_words, source_id_held,  # W218: a file with the id of a source that is not there
     is_generated_text,
     SET_ASIDE_DIR,
     DOCUMENTS_SET_ASIDE_DIR,
@@ -241,6 +242,7 @@ from _lib import (
     yaml_alias_entry,
     reconcile_bracket_entries,
     parentage_parties,
+    photo_alias_is_ignored,
     photos_ignore_matcher,
     photos_ignore_patterns,
     pending_rebuild_logs,
@@ -510,6 +512,8 @@ configure_utf8_stdout()
 #                                   (its journal still there); `--resume-undo` puts it back
 #    _check_set_aside_references - W217: a record that still names someone or something
 #                                   the owner set aside (SPEC §9), never E004/E005
+#    _check_files_of_no_source   - W218: a photo or document that carries the id of a
+#                                   source that is not there (a filing cut short, a lost record)
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
 #    _check_question_priority    - W190: a question's priority: that is not
@@ -8326,28 +8330,34 @@ def _w137_owned_paths(registry: Registry) -> set[str]:
     return owned
 
 
-def _w137_keyworded_photos(registry: Registry) -> set[str]:
-    """Photos the photo index says already carry a `SOURCE:` keyword.
-
-    Only read when lint has found a photos-root path no `files:` entry owns,
-    and only if the index exists - lint never needs `fha photoindex` to have
-    run. A photo carrying the keyword IS processed (its record is a different
-    finding, E011/E012, if missing), so it is not this warning's business.
-    """
+def _photos_with_a_source(registry: Registry) -> dict[str, str]:
+    """{photo: source id} of the photos the photo catalog says carry a
+    `SOURCE:` keyword; empty when there is no catalog, for lint never needs
+    `fha photoindex` to have run."""
     db = registry.archive_root / '.cache' / 'photos.sqlite'
     if not db.is_file():
-        return set()
+        return {}
     try:
         conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
         try:
             rows = conn.execute(
-                "SELECT path FROM photos WHERE source_id IS NOT NULL AND source_id != ''"
+                "SELECT path, source_id FROM photos WHERE source_id IS NOT NULL AND source_id != ''"
             ).fetchall()
         finally:
             conn.close()
     except sqlite3.Error:
-        return set()
-    return {_w137_key(path) for (path,) in rows if path}
+        return {}
+    return {path: normalize_id(sid) for path, sid in rows if path}
+
+
+def _w137_keyworded_photos(registry: Registry) -> set[str]:
+    """Photos the photo index says already carry a `SOURCE:` keyword.
+
+    Only read when lint has found a photos-root path no `files:` entry owns.
+    A photo carrying the keyword IS processed (a record that is missing is a
+    different finding, W218), so it is not this warning's business.
+    """
+    return {_w137_key(path) for path in _photos_with_a_source(registry)}
 
 
 def _check_evidence_paths(registry: Registry, findings: list[Finding]) -> None:
@@ -8555,7 +8565,9 @@ def _check_reverse_inventory(
     findings: list[Finding],
     with_exif: bool,
 ) -> None:
-    """Detect files carrying known S-ids that are absent from source inventories."""
+    """Detect files carrying known S-ids that are absent from source inventories,
+    and those carrying the S-id of a source that is not there (W218)."""
+    of_no_source: dict[str, dict[str, Path]] = {}
     documents_root = _mapped_root('documents', registry)
     if documents_root.exists():
         # A set-aside source's files sit in `_set-aside/` (SPEC §12.1): not
@@ -8566,15 +8578,47 @@ def _check_reverse_inventory(
                 continue
             sid = normalize_id(parsed['id_str'])
             source_path = registry.source_paths.get(sid)
-            if not source_path:
-                continue
             alias_path = _path_to_alias(file_path, 'documents', registry)
+            if not source_path:
+                if alias_path and not is_template_file(file_path):
+                    of_no_source.setdefault(sid, {})[alias_path] = file_path
+                continue
             if alias_path and alias_path not in registry.source_inventory.get(sid, set()):
                 findings.append(Finding('E', 'E011', source_path,
                     f'On-disk document carries {sid} but is absent from files: {alias_path!r}'))
 
+    _check_files_of_no_source(registry, findings, of_no_source)
+
     if with_exif:
         _check_embedded_source_keywords(registry, findings)
+
+
+def _check_files_of_no_source(
+    registry: Registry, findings: list[Finding], carried: dict[str, dict[str, Path]],
+) -> None:
+    """W218: a file that carries the id of a source that is not there.
+
+    A filing that was cut short leaves one, and so does a lost record. It is in
+    no list and on no page, so he thinks it was filed. `carried` holds the
+    documents, by their names; the photos come from the photo catalog, so no
+    photo folder is walked and no photo is read for this. An id that some record
+    holds in any way, or that was set aside, is none of this check's business
+    (`_lib.source_id_held`; what the registry knows of already keeps that quick).
+    """
+    try:
+        is_ignored = photos_ignore_matcher(photos_ignore_patterns(registry.fha_config))
+    except RuntimeError:
+        return      # `fha photoindex` says what is wrong with that setting
+    for alias, sid in _photos_with_a_source(registry).items():
+        if (sid not in registry.source_paths and sid not in registry.set_aside
+                and not photo_alias_is_ignored(alias, is_ignored) and not is_template_file(alias)):
+            carried.setdefault(sid, {})[alias] = Path(_photo_finding_path(registry, alias))
+    for sid, files in sorted(carried.items()):
+        files = {alias: path for alias, path in files.items() if path.is_file()}
+        if (files and sid not in registry.set_aside
+                and not _retired_source_holder(sid, registry.alias_map, registry)
+                and not source_id_held(registry.archive_root, sid)):
+            findings.append(Finding('W', 'W218', files[min(files)], lost_source_words(sid, files)))
 
 
 def _files_to_keyword_scan(alias: str, root: Path, registry: Registry):

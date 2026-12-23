@@ -435,6 +435,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    is_fixture_path           - path under example-archive/ or tests/fixtures/?
 #    find_person_record_path   - scan people/ for one P-id's record file (never the index)
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
+#    source_id_held / lost_source_words - does any source have this id; what to do about
+#                                files that carry one no source has (W218)
 #    ACCENT_FOLD, fold_accents - fold accented letters to base letters for slugs and
 #                                 comparison keys (Wiśniewska -> Wisniewska, issue #279)
 #    dm_soundex:                every Daitch-Mokotoff code of a name (from Mokotoff's chart)
@@ -27783,6 +27785,71 @@ def find_source_record_path(
         if parsed.get('id_type') == 'S':
             return path
     return None
+
+
+def source_id_held(archive_root: str | Path, source_id: str) -> bool:
+    """Whether some source has this id: as its own, from a source merged into
+    it, or set aside. Yes, too, when part of `sources/` could not be read."""
+    unreadable: list = []
+    return (find_source_record_path(archive_root, source_id, unreadable) is not None
+            or bool(unreadable)
+            or normalize_id(source_id) in live_record_ids(archive_root)
+            or normalize_id(source_id) in read_set_aside(archive_root))
+
+
+_LOST_FILES_NAMED = 5
+
+
+def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | None = None) -> str:
+    """What to do about files (as aliases) that carry the id of a source that
+    is not there, in the words of `fha lint` (W218), `fha reconcile` and
+    `fha process`.
+
+    A filing that was cut short leaves such files, and so does a record that got
+    lost. Nobody but he can tell which it was, and a new record in place of a
+    lost one would be empty, so getting the record back comes first. The
+    commands can be run as they are printed. `folder` names the folder the
+    files are in now, when that is what is filed.
+    """
+    sid, files = fmt_id_display(source_id), sorted(files)
+    several = len(files) > 1
+    it, they, name = ('them', 'they', 'names') if several else ('it', 'it', 'name')
+    commands, first = [shell_quote(folder)] if folder else _file_again_commands(sid, files), ''
+    if not folder:
+        first = (f' look in your inbox first. If the rest of the folder {they} came from is still there, '
+                 f'put {it} back in there, under the old {name} if its notes.md gives {it}, and file that '
+                 'folder as you did before. Otherwise')
+    at = PurePosixPath(files[0]).parent
+    together = several and all(PurePosixPath(f).parent == at for f in files)
+    named = [PurePosixPath(f).name for f in files] if together else files
+    more = len(files) - _LOST_FILES_NAMED
+    return (', '.join(named[:_LOST_FILES_NAMED]) + (f' and {more} more' if more > 0 else '')
+            + (f' in {at}' if together else '')
+            + f' {"carry" if several else "carries"} {sid}, but no source has that id. If there was a '
+            f'record for {it}, get that back first, from a backup, or from git if you use it: it belongs in '
+            f'sources, and its name ends in _{sid}.md. If there never was one, because the filing was '
+            f'cut short,{first} file {it} under the same id with '
+            + ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED])
+            + (', and the others in the same way' if len(commands) > _LOST_FILES_NAMED else '') + '.')
+
+
+def _file_again_commands(sid: str, files: list[str]) -> list[str]:
+    """`fha process` for these files (aliases) of one lost source: the main one
+    first, then the others added to it, but for the other scans of one photo."""
+    parsed = {f: parse_media_filename(_DOCUMENTS_NAME_SID_RE.sub('', PurePosixPath(f).stem)) for f in files}
+    documents = [f for f in files if not f.startswith('photos/')]
+    scans = [f for f in documents if PurePosixPath(f).suffix.lower() in EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES]
+    main = select_variation_primary(scans or documents or files, parsed.__getitem__)
+    at = PurePosixPath(main)
+    # The folder a tool filed the document in says its type.
+    stype = next((t for t in sorted(SOURCE_TYPES) if documents and len(at.parts) > 2
+                  and source_documents_type_folder(t) == at.parts[1]), None)
+    of_one_photo = {f for f in files if f != main and not documents and PurePosixPath(f).parent == at.parent
+                    and grouping_stem(parsed[f]) == grouping_stem(parsed[main])}
+    return [shell_quote(main) + (f' --type {stype}' if stype else '')
+            + (' --variants one' if of_one_photo else '')] + [
+        f'{sid} --more {shell_quote(f)} {bundle_role(parsed[f]) or "attachment"}'
+        for f in files if f != main and f not in of_one_photo]
 
 
 # Letters NFKD does not split into a base letter plus an accent, so the

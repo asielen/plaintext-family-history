@@ -390,6 +390,10 @@ class RealExiftoolCutOffTests(unittest.TestCase):
         tmp_of(self.photo).replace(self.photo)
         self.assertIsNone(_lib.write_embedded_keywords(
             self.photo, add=['farm'], backup=OriginalBackup(self.archive, {}), command='t'))
+        # It carries the id of a record that was never written, and is filed under it.
+        rc, said = self.said('process', str(self.photo))
+        self.assertEqual(rc, EXIT_CLEAN, said)
+        self.assertIn('no source had that id', said)
 
     def test_while_it_writes_the_new_photo(self) -> None:
         tmp = tmp_of(self.photo)

@@ -151,7 +151,8 @@ class FakePhotoStore:
         if key in self.fail_paths:
             return 'simulated exiftool failure'
         kws = self.keywords.setdefault(key, [])
-        kws.append(f'SOURCE: {s_id}')
+        if s_id:
+            kws.append(f'SOURCE: {s_id}')
         for kw in extra_keywords or []:
             kws.append(kw)
         return None
@@ -330,6 +331,13 @@ class ProcessTestCase(unittest.TestCase):
     def _run(self, argv: list[str]) -> int:
         return process._standalone_main(argv + ['--root', str(self.archive)])
 
+    def _source_with(self, sid: str) -> Path:
+        """The source that has this id: a file that carries it was filed."""
+        record = self.archive / 'sources' / 'other' / f'filed-before_{sid}.md'
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(f'---\nid: {sid}\ntitle: Filed before\nsource_type: other\n---\n', encoding='utf-8')
+        return record
+
     def _snapshot_tree(self, root: Path) -> dict[str, tuple[int, int]]:
         """Map every path under root to (size, mtime_ns); directories to a marker.
 
@@ -426,6 +434,7 @@ class ProcessTestCase(unittest.TestCase):
     def test_document_refuses_already_processed(self) -> None:
         processed = self.archive / 'documents' / 'census' / 'deed_S-0123456789.txt'
         processed.write_text('x', encoding='utf-8')
+        self._source_with('S-0123456789')
         rc = self._run([str(processed)])
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertTrue(processed.exists())
@@ -738,6 +747,7 @@ class ProcessTestCase(unittest.TestCase):
         photo = self.archive / 'inbox' / 'tagged.jpg'
         photo.write_bytes(b'\xff\xd8\xff')
         store.keywords[str(photo)] = ['SOURCE: S-aaaaaaaaaa']
+        self._source_with('S-aaaaaaaaaa')
 
         rc = self._run([str(photo), '--dry-run'])
         self.assertEqual(rc, EXIT_ERRORS)
@@ -885,10 +895,11 @@ class ProcessTestCase(unittest.TestCase):
         photo = self.archive / 'photos' / '1880' / 'tagged.jpg'
         photo.write_bytes(b'\xff\xd8\xff')
         store.keywords[str(photo)] = ['SOURCE: S-aaaaaaaaaa']
+        record = self._source_with('S-aaaaaaaaaa')
 
         rc = self._run([str(photo)])
         self.assertEqual(rc, EXIT_ERRORS)
-        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [])
+        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [record])
 
     def test_photo_dry_run_no_embed_no_record(self) -> None:
         store = self._install_photo_store()
@@ -3377,11 +3388,12 @@ class ProcessTestCase(unittest.TestCase):
         store = self._install_photo_store()
         front, back = self._make_pair()
         store.keywords[str(back)] = ['SOURCE: S-aaaaaaaaaa']
+        record = self._source_with('S-aaaaaaaaaa')
         self._install_prompt('one')
         rc = self._run([str(front)])
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertEqual(store.read(front), [])  # nothing minted onto the set
-        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [])
+        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [record])
 
     def test_variation_group_rolls_back_on_record_failure(self) -> None:
         store = self._install_photo_store()
@@ -3482,13 +3494,14 @@ class ProcessTestCase(unittest.TestCase):
         bundle = self._make_bundle()
         photo = bundle / 'reunion.jpg'
         store.keywords[str(photo)] = ['SOURCE: S-aaaaaaaaaa']
+        record = self._source_with('S-aaaaaaaaaa')
 
         rc = self._run([str(bundle)])
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertTrue(bundle.exists())
         self.assertTrue((bundle / 'reunion.jpg').exists())
         self.assertTrue((bundle / 'caption.txt').exists())
-        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [])
+        self.assertEqual(list((self.archive / 'sources').rglob('*.md')), [record])
         self.assertFalse((self.archive / 'photos' / 'reunion.jpg').exists())
         self.assertEqual(list((self.archive / 'documents' / 'photos').glob('*_s-*.txt')), [])
 

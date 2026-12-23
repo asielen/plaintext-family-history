@@ -65,6 +65,10 @@ hints, variation grouping) is threaded back to the file's real pre-move
 location via the `real_path`/`real_paths` parameters. Without that, the
 preview would describe a different plan than the live run executes.
 
+A file that already carries the id of a source that is not there (its filing was
+cut short, or its record is lost) is filed under that same id again, when it is
+named by itself: `make_again` below, `_id_to_file_again`.
+
 Passing a *directory* selects one of two folder modes:
 
   * Bundle folder - a folder containing a bare `notes.md`. It is a
@@ -97,6 +101,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _is_under                 - is a path inside a (resolved) root directory?
 #    classify_asset            - 'photo' | 'document' for a file + fha.yaml + --type
 #    _filename_has_source_id   - does a filename already carry _{S-id}? (refuse)
+#    _id_to_file_again / _say_which_id - an id no source has is filed under again (W218)
 #
 #  A source's own documents folder (SPEC §12.1; the name from _lib.source_documents_folder)
 #    (the first four live in _lib, shared with `fha source merge`; aliased here)
@@ -125,6 +130,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _run_exiftool_read_keywords - every keyword embedded in one file (fields unioned)
 #    _run_exiftool_embed_source  - write `SOURCE: {S-id}` into one file
 #    _run_exiftool_remove_source - remove a just-written `SOURCE: {S-id}`
+#    _tag_photo / _untag_photo   - only what the photo lacks, and only that out again
 #    _embed_document_keyword     - the same keyword into a documents-root file (#252)
 #    _document_source_keyword    - the S-id a document already carries inside it
 #    _take_undo_copy / _restore_undo_copy / _discard_undo_copies - byte-exact
@@ -271,6 +277,8 @@ from _lib import (
     EXIFTOOL_TMP_SUFFIX,
     exiftool_apart,
     half_written,
+    lost_source_words,
+    source_id_held,
     FhaConfigError,
     HeldFiles,
     KEYWORD_READ_ARGS,
@@ -912,6 +920,35 @@ def _filename_has_source_id(file_path: Path) -> str | None:
     return m.group(1).lower() if m else None
 
 
+def _id_to_file_again(archive_root: Path, fha_config: dict, path: Path, sid: str | None,
+                      make_again: bool, *, folder: Path | None = None) -> str | None:
+    """`sid`, which `path` carries, when no source has it: the file's record is
+    then made under that id. None when a source has it, so the file is filed.
+
+    Only when he names the file himself (`make_again`). A batch refuses it with
+    what he can do, because there may be a backup of the record it had.
+    """
+    if sid is None or source_id_held(archive_root, sid):
+        return None
+    if not make_again:
+        raise ProcessError(lost_source_words(
+            sid, [_typed_path(path, fha_config, archive_root)],
+            folder=_typed_path(folder, fha_config, archive_root) if folder is not None else None))
+    return sid
+
+
+def _say_which_id(sid: str, again: str | None, *, dry_run: bool, what: str = '') -> None:
+    """The line that names the id a source gets: a new one, or one its files carry."""
+    if again is None:
+        print(f'[dry-run] Would mint {sid}{what}' if dry_run else f'Minted {sid}{what}')
+    elif dry_run:
+        print(f'[dry-run] This carries {sid} already, and no source has that id, so its record would be made '
+              'under it. If it had a record before, get that back from a backup instead.')
+    else:
+        print(f'This carries {sid} already, and no source had that id, so its record was made under it. If it '
+              'had a record before, get that back from a backup and delete the new one.')
+
+
 # ── exiftool seams ────────────────────────────────────────────────────────────
 #
 # process.py keeps its own thin exiftool wrappers rather than importing
@@ -942,7 +979,7 @@ def _run_exiftool_read_keywords(file_path: Path) -> list[str]:
 
 
 def _run_exiftool_embed_source(
-    file_path: Path, s_id: str, extra_keywords: list[str] | None = None,
+    file_path: Path, s_id: str | None, extra_keywords: list[str] | None = None,
     *, backup: OriginalBackup, remove_keywords: list[str] | None = None,
 ) -> str | None:
     """Write `SOURCE: {s_id}` (and any extra keywords) into one file.
@@ -965,8 +1002,9 @@ def _run_exiftool_embed_source(
     Returns None on success, the failure text on a per-file failure (including
     exiftool exiting 0 while reporting that it wrote nothing); raises
     `ExiftoolUnavailableError` (a RuntimeError) only when exiftool is absent.
+    `s_id` None writes the extra keywords alone.
     """
-    keywords = [f'SOURCE: {s_id}'] + (extra_keywords or [])
+    keywords = ([f'SOURCE: {s_id}'] if s_id else []) + (extra_keywords or [])
     # `remove_keywords`: another spelling of this same source's keyword the
     # file already carries (`SOURCE: S-J3Z…` in capitals), replaced in the
     # same call so the file does not end up holding the ID twice.
@@ -990,7 +1028,7 @@ def _carries_own_source_keyword(file_path: Path, s_id: str) -> bool:
 
 
 def _run_exiftool_remove_source(
-    file_path: Path, s_id: str, extra_keywords: list[str] | None = None,
+    file_path: Path, s_id: str | None, extra_keywords: list[str] | None = None,
     *, backup: OriginalBackup,
 ) -> str | None:
     """Remove a just-added SOURCE keyword (and any extra keywords) during rollback.
@@ -1007,9 +1045,26 @@ def _run_exiftool_remove_source(
     act of writing into an original, not on the caller's intention. In
     practice the copy already exists, so this costs one `exists()` check.
     """
-    keywords = [f'SOURCE: {s_id}'] + (extra_keywords or [])
+    keywords = ([f'SOURCE: {s_id}'] if s_id else []) + (extra_keywords or [])
     return write_embedded_keywords(file_path, remove=keywords, backup=backup,
                                    command='fha process')
+
+
+def _tag_photo(path: Path, sid: str | None, people: list[str], *, backup: OriginalBackup) -> str | None:
+    """Write into a photo what it lacks: its source (`sid` None: it has that
+    already) and these people. A photo that lacks nothing is left alone."""
+    if sid is None and not people:
+        return None
+    return _run_exiftool_embed_source(
+        path, sid, backup=backup, **({'extra_keywords': people} if people else {}))
+
+
+def _untag_photo(path: Path, sid: str | None, people: list[str], *, backup: OriginalBackup) -> str | None:
+    """Take out again what `_tag_photo` wrote, and nothing the photo had before."""
+    if sid is None and not people:
+        return None
+    return _run_exiftool_remove_source(
+        path, sid, backup=backup, **({'extra_keywords': people} if people else {}))
 
 
 def _document_takes_keyword(path: Path) -> bool:
@@ -2639,6 +2694,7 @@ def process_document(
     original_name: str | None = None,
     back_original_name: str | None = None,
     people: list[str] | None = None,
+    make_again: bool = False,
 ) -> int:
     """Rename a documents-root original and scaffold its source record.
 
@@ -2686,14 +2742,24 @@ def process_document(
     `original_name` and `back_original_name` are the names the two files had
     in the inbox when the copy filed from it is named otherwise (a `.jfif`
     filed as `.jpg`), for the record's `original_filename:`.
+
+    With `make_again`, a file that carries the id of a source that is not there
+    is filed under that id (`_id_to_file_again`). What it was called before it
+    got that name is not known, so the record does not say.
     """
-    if existing := _filename_has_source_id(file_path):
+    on_disk = real_path if real_path is not None else file_path
+    existing = _filename_has_source_id(file_path)
+    again = _id_to_file_again(archive_root, fha_config, on_disk, existing, make_again)
+    if existing and again is None:
         raise ProcessError(
             f'{file_path.name} already carries an S-id ({fmt_id_display(existing)}); '
             'it looks already processed. Refusing to mint a second ID.'
         )
-    _refuse_half_written(real_path if real_path is not None else file_path)
-    if embedded := _document_source_keyword(real_path if real_path is not None else file_path):
+    _refuse_half_written(on_disk)
+    embedded = _document_source_keyword(on_disk)
+    if existing is None:
+        again = _id_to_file_again(archive_root, fha_config, on_disk, embedded, make_again)
+    if embedded and embedded != again:
         shown = fmt_id_display(embedded)
         message = (
             f'{file_path.name} already carries SOURCE: {shown} inside the file, so it '
@@ -2720,8 +2786,9 @@ def process_document(
             root_label='documents root', doing='processing'),
     )
 
-    final_title = title or _title_from_name(file_path.stem)
-    sidecar = _find_sidecar(real_path if real_path is not None else file_path)
+    named = _without_retired_sid(file_path, frozenset({again}) if again else frozenset())
+    final_title = title or _title_from_name(named.stem)
+    sidecar = _find_sidecar(on_disk)
     notes_body = None
     sidecar_meta: dict = {}
     if sidecar is not None:
@@ -2746,9 +2813,9 @@ def process_document(
     # otherwise fall back to the same-folder check against wherever this
     # file's bytes actually are right now.
     if back_sibling is None:
-        back_sibling = _find_back_sibling(real_path if real_path is not None else file_path)
+        back_sibling = _find_back_sibling(on_disk)
     if back_sibling is not None and back_sibling.exists():
-        _refuse_if_document_belongs_elsewhere(back_sibling, None, role='the back scan beside it')
+        _refuse_if_document_belongs_elsewhere(back_sibling, again, role='the back scan beside it')
 
     # DNA sources always carry restricted: true and must live under
     # documents/dna/ (SPEC §8.5.5, lint E017) - refuse before scaffolding a
@@ -2768,10 +2835,10 @@ def process_document(
             and _is_scan(file_path, sidecar_meta)):
         holder = _ask_physical_location(file_path)
 
-    sid = _mint_one_source_id(archive_root, source_id=source_id)
+    sid = fmt_id_display(again) if again else _mint_one_source_id(archive_root, source_id=source_id)
     if report is not None:
         report['source_id'] = sid
-    final_slug = _derive_slug(slug, final_title if title is None else title, file_path)
+    final_slug = _derive_slug(slug, final_title if title is None else title, named)
     ext = file_path.suffix
     new_name = f'{final_slug}_{sid}{ext}'
     # Destination: a file the human pre-filed into their own subfolder keeps
@@ -2816,7 +2883,8 @@ def process_document(
     record_path = record_dir / f'{final_slug}_{sid}.md'
     file_alias = path_to_alias(new_path, 'documents', fha_config, archive_root)
 
-    if new_path.exists():
+    in_place = os.path.normcase(new_path) == os.path.normcase(file_path)    # it has its name already
+    if new_path.exists() and not in_place:
         raise ProcessError(f'destination file already exists: {new_path.name}')
     if back_new_path is not None and back_new_path.exists():
         raise ProcessError(f'destination file already exists: {back_new_path.name}')
@@ -2825,7 +2893,7 @@ def process_document(
 
     file_entries = [{'file': file_alias, 'is_primary': True,
                      'original_filename': (_hinted_original_name(sidecar_meta) or original_name
-                                           or file_path.name)}]
+                                           or (None if existing else file_path.name))}]
     if back_sibling is not None:
         back_alias = path_to_alias(back_new_path, 'documents', fha_config, archive_root)
         file_entries.append({'file': back_alias, 'role': 'back',
@@ -2854,7 +2922,7 @@ def process_document(
         people=people or None,
         people_names=_people_names(archive_root, people),
         links=_links_for(archive_root, fha_config),
-        stem=file_path.stem if _slugify(file_path.stem) != final_slug else None,
+        stem=named.stem if _slugify(named.stem) != final_slug else None,
         physical_location=holder,
     )
 
@@ -2862,14 +2930,15 @@ def process_document(
     # the preview names the full relative path, not just the new filename.
     dest_display = (new_name if new_path.parent == file_path.parent
                     else _rel(new_path, archive_root))
-    keyword_targets = [p for p in (new_path, back_new_path)
+    keyword_targets = [p for p in (None if embedded else new_path, back_new_path)
                        if p is not None and _document_takes_keyword(p)]
 
     if dry_run:
         if keyword_targets:
             _open_backup(archive_root, fha_config, backup, keyword_targets)
-        print(f'[dry-run] Would mint {sid}')
-        print(f'[dry-run] Would rename {file_path.name} -> {dest_display}')
+        _say_which_id(sid, again, dry_run=True)
+        if not in_place:
+            print(f'[dry-run] Would rename {file_path.name} -> {dest_display}')
         if back_sibling is not None:
             back_display = (back_new_path.name if back_new_path.parent == back_sibling.parent
                             else _rel(back_new_path, archive_root))
@@ -2952,8 +3021,9 @@ def process_document(
     _discard_undo_copies(undo_copies)
     if keyword_targets:
         _flush_backup_messages(backup)
-    print(f'Minted {sid}')
-    print(f'Renamed {file_path.name} -> {dest_display}')
+    _say_which_id(sid, again, dry_run=False)
+    if not in_place:
+        print(f'Renamed {file_path.name} -> {dest_display}')
     if back_sibling is not None:
         back_display = (back_new_path.name if back_new_path.parent == back_sibling.parent
                         else _rel(back_new_path, archive_root))
@@ -3118,6 +3188,7 @@ def process_photo(
     report: dict | None = None,
     backup: OriginalBackup | None = None,
     original_name: str | None = None,
+    make_again: bool = False,
 ) -> int:
     """Embed a SOURCE keyword in a photo and scaffold its source record.
 
@@ -3153,7 +3224,9 @@ def process_photo(
     `file_path` - the live run's post-move reality.
 
     `source_id`/`report` are `process_document`'s same mint-override/
-    report-back pair - see its docstring.
+    report-back pair - see its docstring. So is `make_again`: a photo that
+    carries the id of a source that is not there keeps it, and nothing is
+    written into it for that.
     """
     photos_root = resolve_path(_PHOTO_DIR, fha_config, archive_root)
     _require_contained(
@@ -3183,7 +3256,8 @@ def process_photo(
         (mo.group(1).lower() for kw in raw_kws if (mo := _SOURCE_KEYWORD_RE.match(kw.strip()))),
         None,
     )
-    if existing:
+    again = _id_to_file_again(archive_root, fha_config, on_disk, existing, make_again)
+    if existing and again is None:
         raise ProcessError(
             f'{file_path.name} already carries SOURCE: {fmt_id_display(existing)}; '
             'it looks already processed. Refusing to mint a second ID.'
@@ -3202,7 +3276,8 @@ def process_photo(
         if title is None and sidecar_meta.get('title'):
             final_title = str(sidecar_meta['title'])
 
-    sid = _mint_one_source_id(archive_root, source_id=source_id)
+    sid = fmt_id_display(again) if again else _mint_one_source_id(archive_root, source_id=source_id)
+    to_write = None if again else sid       # the source keyword it still lacks
     if report is not None:
         report['source_id'] = sid
     final_slug = _derive_slug(slug, final_title if title is None else title, file_path)
@@ -3240,9 +3315,11 @@ def process_photo(
         # configured) and writes nothing - a preview must show the guard the
         # live run would apply, or it is not a preview of that run.
         _open_backup(archive_root, fha_config, backup)
-        print(f'[dry-run] Would mint {sid}')
-        kw_desc = f'SOURCE: {sid}' + (f' + {len(new_people)} P-id keyword(s)' if new_people else '')
-        print(f'[dry-run] Would embed {kw_desc} in {file_path.name} (no rename)')
+        _say_which_id(sid, again, dry_run=True)
+        kw_desc = ' + '.join(([f'SOURCE: {sid}'] if to_write else [])
+                             + ([f'{len(new_people)} P-id keyword(s)'] if new_people else []))
+        if kw_desc:
+            print(f'[dry-run] Would embed {kw_desc} in {file_path.name} (no rename)')
         print(f'[dry-run] Would scaffold {_rel(record_path, archive_root)}')
         if note := _photo_root_type_note(sid, resolved_type):
             print(f'[dry-run] {note}')
@@ -3253,8 +3330,7 @@ def process_photo(
         return EXIT_CLEAN
 
     backup = _open_backup(archive_root, fha_config, backup)
-    err = _run_exiftool_embed_source(
-        file_path, sid, extra_keywords=new_people or None, backup=backup)
+    err = _tag_photo(file_path, to_write, new_people, backup=backup)
     if err is not None:
         print(f'ERROR: exiftool could not embed SOURCE keyword in {file_path.name}: {err}',
               file=sys.stderr)
@@ -3272,24 +3348,26 @@ def process_photo(
         except Exception:
             pass
         try:
-            rollback_err = _run_exiftool_remove_source(
-                file_path, sid, extra_keywords=new_people or None, backup=backup)
+            rollback_err = _untag_photo(file_path, to_write, new_people, backup=backup)
         except RuntimeError as rollback_exc:
             rollback_err = str(rollback_exc)
+        what = f'SOURCE: {sid}' if to_write else 'the people'
         print(f'ERROR: SOURCE keyword was embedded in {file_path.name} but the record '
-              f'could not be written: {e}', file=sys.stderr)
-        if rollback_err is None:
-            print(f'Rolled back SOURCE: {sid} from {file_path.name}.', file=sys.stderr)
-        else:
+              f'could not be written: {e}' if to_write else
+              f'ERROR: the record of {file_path.name} could not be written: {e}', file=sys.stderr)
+        if rollback_err is not None:
             if report is not None:
                 report['rollback_incomplete'] = True
-            print(f'WARNING: could not roll back SOURCE: {sid} from {file_path.name}: '
+            print(f'WARNING: could not roll back {what} from {file_path.name}: '
                   f'{rollback_err}', file=sys.stderr)
+        elif to_write or new_people:
+            print(f'Rolled back {what} from {file_path.name}.', file=sys.stderr)
         return EXIT_FAILURE
 
     _flush_backup_messages(backup)
-    print(f'Minted {sid}')
-    print(f'Embedded SOURCE: {sid} in {file_path.name} (not renamed)')
+    _say_which_id(sid, again, dry_run=False)
+    if to_write:
+        print(f'Embedded SOURCE: {sid} in {file_path.name} (not renamed)')
     if new_people:
         print(f'Tagged people: {", ".join(new_people)}')
     print(f'Scaffolded {_rel(record_path, archive_root)}')
@@ -3357,6 +3435,7 @@ def process_photo_group(
     original_names: dict[Path, str] | None = None,
     source_id: str | None = None,
     report: dict | None = None,
+    make_again: bool = False,
 ) -> int:
     """Process a variation set as ONE source sharing a single S-id.
 
@@ -3384,6 +3463,8 @@ def process_photo_group(
     that function's docstring for why the flag cannot move these files.
     `source_id`/`report` are `process_document`'s mint-override/report-back
     pair, for a batch, which files the set under the id its preview showed.
+    With `make_again` a set may hold photos that carry one id no source has
+    (`process_photo`); the others get that id too.
     """
     members = sorted(members)
     real_paths = real_paths or {}
@@ -3402,6 +3483,8 @@ def process_photo_group(
     # ExifTool's -= operator removes every occurrence of a value, so rolling back
     # a P-id keyword that predated this run would delete it permanently.
     per_member_new_people: dict[Path, list[str]] = {}
+    again: str | None = None
+    carries: set[Path] = set()
     _refuse_half_written(*(real_paths.get(m, m) for m in members))
     for m in members:
         m_on_disk = real_paths.get(m, m)
@@ -3419,10 +3502,14 @@ def process_photo_group(
             None,
         )
         if existing_source:
-            raise ProcessError(
-                f'{m.name} already carries SOURCE: {fmt_id_display(existing_source)}; the set looks '
-                'partly processed. Attach the rest with --more instead.'
-            )
+            lost = _id_to_file_again(archive_root, fha_config, m_on_disk, existing_source, make_again)
+            if lost is None or again not in (None, lost):
+                raise ProcessError(
+                    f'{m.name} already carries SOURCE: {fmt_id_display(existing_source)}; the set looks '
+                    'partly processed. Attach the rest with --more instead.'
+                )
+            again = lost
+            carries.add(m)
         existing_pids = {normalize_id(kw) for kw in raw_kws if id_type_of(kw.strip()) == 'P'}
         per_member_new_people[m] = [p for p in (people or [])
                                     if normalize_id(p) not in existing_pids]
@@ -3439,7 +3526,8 @@ def process_photo_group(
         if title is None and sidecar_meta.get('title'):
             final_title = str(sidecar_meta['title'])
 
-    sid = _mint_one_source_id(archive_root, source_id=source_id)
+    sid = fmt_id_display(again) if again else _mint_one_source_id(archive_root, source_id=source_id)
+    to_write = {m: None if m in carries else sid for m in members}      # the source keyword each lacks
     final_slug = _derive_slug(slug, final_title if title is None else title, primary)
     resolved_type = source_type or _PHOTO_SOURCE_TYPE
     record_dir = archive_root / 'sources' / _record_subdir(resolved_type)
@@ -3484,10 +3572,11 @@ def process_photo_group(
 
     if dry_run:
         _open_backup(archive_root, fha_config, backup)
-        print(f'[dry-run] Would mint {sid} for a {len(members)}-file variation set')
+        _say_which_id(sid, again, dry_run=True, what=f' for a {len(members)}-file variation set')
         for m in ordered:
             tag = 'primary' if m == primary else _variation_role_copy(m, False)[0]
-            print(f'[dry-run] Would embed SOURCE: {sid} in {m.name} ({tag}, no rename)')
+            if to_write[m]:
+                print(f'[dry-run] Would embed SOURCE: {sid} in {m.name} ({tag}, no rename)')
         if people:
             print(f'[dry-run] people: {", ".join(people)} (keyword on every member)')
         print(f'[dry-run] Would scaffold {_rel(record_path, archive_root)}')
@@ -3501,8 +3590,7 @@ def process_photo_group(
     embedded: list[Path] = []
     try:
         for m in ordered:
-            err = _run_exiftool_embed_source(
-                m, sid, extra_keywords=per_member_new_people[m] or None, backup=backup)
+            err = _tag_photo(m, to_write[m], per_member_new_people[m], backup=backup)
             if err is not None:
                 raise RuntimeError(f'exiftool could not embed SOURCE keyword in {m.name}: {err}')
             embedded.append(m)
@@ -3521,8 +3609,7 @@ def process_photo_group(
             failed.append(f'delete the half-written record {record_path.name} ({undo_exc})')
         for m in reversed(embedded):
             try:
-                kw_err = _run_exiftool_remove_source(
-                    m, sid, extra_keywords=per_member_new_people[m] or None, backup=backup)
+                kw_err = _untag_photo(m, to_write[m], per_member_new_people[m], backup=backup)
             except RuntimeError as kw_exc:
                 kw_err = str(kw_exc)
             if kw_err is not None:
@@ -3542,10 +3629,11 @@ def process_photo_group(
         return EXIT_FAILURE
 
     _flush_backup_messages(backup)
-    print(f'Minted {sid}')
+    _say_which_id(sid, again, dry_run=False)
     for m in ordered:
         tag = 'primary' if m == primary else _variation_role_copy(m, False)[0]
-        print(f'Embedded SOURCE: {sid} in {m.name} ({tag}, not renamed)')
+        if to_write[m]:
+            print(f'Embedded SOURCE: {sid} in {m.name} ({tag}, not renamed)')
     if people:
         print(f'Tagged people: {", ".join(people)} (on all {len(members)} files)')
     print(f'Scaffolded {_rel(record_path, archive_root)} with {len(members)} files')
@@ -3573,6 +3661,7 @@ def _process_variation_set(
     backup: OriginalBackup | None = None,
     variants: str | None = None,
     original_names: dict[Path, str] | None = None,
+    make_again: bool = False,
 ) -> int:
     """Surface a variation set and process it per the human's one/separate/skip choice.
 
@@ -3609,7 +3698,8 @@ def _process_variation_set(
                              dry_run=dry_run, source_type=source_type, people=people,
                              real_path=real_paths.get(members[0]),
                              source_id=source_id, report=report, backup=backup,
-                             original_name=(original_names or {}).get(members[0]))
+                             original_name=(original_names or {}).get(members[0]),
+                             make_again=make_again)
 
     primary = select_variation_primary(members, lambda p: parse_media_filename(p.stem))
     letter, desc = _batch_type(members)
@@ -3645,7 +3735,7 @@ def _process_variation_set(
                                    people=people,
                                    real_paths=real_paths or None, backup=backup,
                                    original_names=original_names,
-                                   source_id=source_id, report=report)
+                                   source_id=source_id, report=report, make_again=make_again)
     if answer.startswith('sep'):
         rc = EXIT_CLEAN
         for m in members:
@@ -3654,7 +3744,8 @@ def _process_variation_set(
                                        dry_run=dry_run, source_type=source_type,
                                        people=people,
                                        real_path=real_paths.get(m), backup=backup,
-                                       original_name=(original_names or {}).get(m)))
+                                       original_name=(original_names or {}).get(m),
+                                       make_again=make_again))
         return rc
     print('Skipped - deferred to a later session.')
     if report is not None:
@@ -4044,6 +4135,7 @@ def process_bundle(
     people: list[str] | None = None,
     source_id: str | None = None,
     report: dict | None = None,
+    make_again: bool = False,
 ) -> int:
     """Dissolve a `notes.md` bundle folder into one source (SPEC §12.1).
 
@@ -4094,6 +4186,9 @@ def process_bundle(
 
     `source_id`/`report` are `process_document`'s mint-override/report-back
     pair, for a batch, which files the folder under the id its preview showed.
+    With `make_again`, a folder with files that carry the id of a source that
+    is not there (he put back what a cut-short filing had moved out) is filed
+    under that id.
     """
     notes_path = folder / 'notes.md'
     sidecar_meta, notes_body = _read_sidecar(notes_path, bundle=True)
@@ -4120,11 +4215,15 @@ def process_bundle(
     missing_hints = sorted(name for name in file_hints if not (folder / name).is_file())
     if missing_hints:
         names = ', '.join(missing_hints)
+        # He may have put back a page that a cut-short filing had moved out and named.
+        renamed = ', '.join(a.name for a in assets if _filename_has_source_id(a))
         raise ProcessError(
             f"the notes in {folder.name} name a file that is no longer in that folder: {names}. "
-            'If you already filed it (for example with `fha process ... --more`), this folder has '
-            'nothing left to file: delete it. If you renamed it, change the name in the folder\'s '
-            'notes.md to match, then process the folder again. Nothing was changed.')
+            + (f'fha gave {renamed} its name. If that is the same file, give it back the name '
+               f'{missing_hints[0]}, then process the folder again. Nothing was changed.' if renamed else
+               'If you already filed it (for example with `fha process ... --more`), this folder has '
+               'nothing left to file: delete it. If you renamed it, change the name in the folder\'s '
+               'notes.md to match, then process the folder again. Nothing was changed.'))
 
     attach = _bundle_attach_target(archive_root, sidecar_meta, folder,
                                    source_type=source_type, source_date=source_date,
@@ -4232,7 +4331,28 @@ def process_bundle(
     else:
         primary = assets[0]
 
-    sid = attach['sid'] if attach is not None else _mint_one_source_id(archive_root, source_id=source_id)
+    # The id each file carries inside it already, and the people in each photo.
+    # An id that no source has is the one this folder gets.
+    carries: dict[Path, str | None] = {}
+    tagged: dict[Path, set[str]] = {}
+    again: str | None = None
+    for asset in assets:
+        _refuse_half_written(asset)
+        if asset_kinds[asset] == 'photo':
+            carries[asset], tagged[asset] = _read_photo_ids(asset, dry_run)
+        else:
+            carries[asset] = _document_source_keyword(asset)
+        for found in {carries[asset], _filename_has_source_id(asset)} if attach is None else ():
+            lost = _id_to_file_again(archive_root, fha_config, asset, found, make_again, folder=folder)
+            if lost and again not in (None, lost):
+                raise ProcessError(
+                    f'{folder.name} holds files that carry two ids, {fmt_id_display(again)} and '
+                    f'{fmt_id_display(lost)}, and a folder is filed as one source. Take the files of '
+                    'one of them out, file the folder, then file those. Nothing was changed.')
+            again = lost or again
+
+    sid = (attach['sid'] if attach is not None else fmt_id_display(again) if again
+           else _mint_one_source_id(archive_root, source_id=source_id))
     # A bundle's documents stay together in the source's own folder,
     # `documents/{type}/{slug}_{s-id}/`, so the pages of one capture are not
     # scattered among every other source of that type (SPEC §12.1). A bundle
@@ -4276,8 +4396,10 @@ def process_bundle(
         is_primary = asset == primary
         hint = file_hints.get(asset.name, {})
         filing_name = filing_names[asset]
+        # What it was called, unless its name is one a cut-short filing gave it.
+        named = _without_retired_sid(asset, frozenset({again}) if again else frozenset())
         original_name = hint.get('original_filename') or (
-            asset.name if kind == 'document' or filing_name != asset.name else None)
+            asset.name if (kind == 'document' and named == asset) or filing_name != asset.name else None)
         if kind == 'photo':
             role, copy = _variation_role_copy(asset, is_primary, in_bundle=True)
             role = _hint_role(hint) or role
@@ -4297,11 +4419,11 @@ def process_bundle(
             # is only what a stub hint says it is (SPEC §14: `is_primary:
             # true` marks it, never `role: primary`).
             role = _hint_role(hint) or (
-                None if is_primary else (bundle_role(parse_media_filename(asset.stem))
+                None if is_primary else (bundle_role(parse_media_filename(named.stem))
                                          or 'attachment')
             )
             copy = hint.get('copy')
-            base = _bundle_file_slug(asset.stem, role, final_slug)
+            base = _bundle_file_slug(named.stem, role, final_slug)
             suffix = f'-{_slugify(role)}' if role else ''
             if copy:
                 suffix = f'-{_slugify(copy)}{suffix}'
@@ -4330,10 +4452,11 @@ def process_bundle(
             if is_primary:
                 entry['is_primary'] = True
             plan.append({'src': asset, 'kind': 'document', 'dest': dest,
-                         'embed': _document_takes_keyword(dest), 'entry': entry})
+                         'embed': _document_takes_keyword(dest) and carries[asset] is None,
+                         'entry': entry})
 
     for item in plan:
-        _refuse_half_written(item['src'], item['dest'])
+        _refuse_half_written(item['dest'])
         if item['dest'].exists() and item['kind'] == 'photo':
             # A photo of that name is already filed: a second copy of it, or a
             # different photo that shares its name - said plainly, with the
@@ -4345,18 +4468,20 @@ def process_bundle(
                 named_in_notes=item['src'].name in file_hints))
         if item['dest'].exists():
             raise ProcessError(f'destination already exists: {item["dest"].name}')
-        if item['kind'] == 'document' and (
-                doc_sid := _document_source_keyword(item['src'])):
+        existing = carries[item['src']]
+        if item['kind'] == 'document' and existing and existing != again:
             raise ProcessError(
-                f'{item["src"].name} already carries SOURCE: {fmt_id_display(doc_sid)} '
+                f'{item["src"].name} already carries SOURCE: {fmt_id_display(existing)} '
                 'inside the file, so it was processed before - another program has '
                 'probably changed its name. Take it out of the bundle (run `fha find '
-                f'{fmt_id_display(doc_sid)}` to see the record it belongs to), then '
+                f'{fmt_id_display(existing)}` to see the record it belongs to), then '
                 'process the bundle again. Nothing was changed.')
         if item['kind'] == 'photo':
-            existing, tagged = _read_photo_ids(item['src'], dry_run)
-            item['new_people'] = [p for p in people or [] if normalize_id(p) not in tagged]
-            if existing:
+            item['new_people'] = [p for p in people or []
+                                  if normalize_id(p) not in tagged[item['src']]]
+            item['to_write'] = None if existing else sid        # the source keyword it lacks
+            item['embed'] = not existing or bool(item['new_people'])
+            if existing and existing != again:
                 raise ProcessError(
                     f'{item["src"].name} already carries SOURCE: {fmt_id_display(existing)}; '
                     'the bundle looks partly processed. Attach remaining files with --more '
@@ -4426,13 +4551,13 @@ def process_bundle(
             print(f'[dry-run] Would add {len(assets)} files from bundle {folder.name} to {sid}, '
                   'the source you said they belong with')
         else:
-            print(f'[dry-run] Would mint {sid} for bundle {folder.name} ({len(assets)} files)')
+            _say_which_id(sid, again, dry_run=True, what=f' for bundle {folder.name} ({len(assets)} files)')
         if first_move is not None:
             print(f'[dry-run] Would make the folder {_rel(doc_dir, archive_root)} for this '
                   f'source\'s files and move {_rel(first_move["src"], archive_root)} into it')
         for item in plan:
             if item['kind'] == 'photo':
-                verb = 'move + embed SOURCE in'
+                verb = 'move + embed SOURCE in' if item['to_write'] else 'move'
             elif item['embed']:
                 verb = 'rename + file + embed SOURCE in'
             else:
@@ -4462,7 +4587,7 @@ def process_bundle(
     if any(item['embed'] for item in plan):
         backup = _open_backup(archive_root, fha_config, backup, embed_targets)
     undo: list = []
-    embedded: list[tuple[Path, list[str]]] = []
+    embedded: list[tuple[Path, str | None, list[str]]] = []
     keyword_warnings: list[str] = []
     undo_copies: list[Path] = []
     notes_text = notes_path.read_text(encoding='utf-8')
@@ -4501,12 +4626,10 @@ def process_bundle(
                     undo.append((f'remove the SOURCE: {sid} keyword from {dest.name}',
                                  _document_keyword_undo(dest, undo_copy)))
             elif item['embed']:
-                extra = item['new_people']
-                err = _run_exiftool_embed_source(
-                    dest, sid, backup=backup, **({'extra_keywords': extra} if extra else {}))
+                err = _tag_photo(dest, item['to_write'], item['new_people'], backup=backup)
                 if err is not None:
                     raise RuntimeError(f'exiftool could not embed SOURCE keyword in {dest.name}: {err}')
-                embedded.append((dest, extra))
+                embedded.append((dest, item['to_write'], item['new_people']))
         if attach is not None:
             # Atomic: this REPLACES a complete record, so a failed write must
             # never leave a fragment where it was.
@@ -4535,10 +4658,9 @@ def process_bundle(
         # that fail are reported: a file left in its destination or a keyword left
         # on a photo with no record is a real inconsistency, not a clean rollback.
         failed: list[str] = []
-        for dest, extra in reversed(embedded):
+        for dest, written, extra in reversed(embedded):
             try:
-                kw_err = _run_exiftool_remove_source(
-                    dest, sid, backup=backup, **({'extra_keywords': extra} if extra else {}))
+                kw_err = _untag_photo(dest, written, extra, backup=backup)
             except RuntimeError as kw_exc:
                 kw_err = str(kw_exc)
             if kw_err is not None:
@@ -4569,7 +4691,7 @@ def process_bundle(
             print(f'Made the folder {_rel(doc_dir, archive_root)} for this source\'s files '
                   f'and moved {first_move["src"].name} into it')
     else:
-        print(f'Minted {sid} for bundle {folder.name}')
+        _say_which_id(sid, again, dry_run=False, what=f' for bundle {folder.name}')
     for item in plan:
         if item['kind'] == 'photo':
             print(f'Filed {item["src"].name} -> {_rel(item["dest"], archive_root)} '
@@ -5463,9 +5585,20 @@ def _attach_more_engine(
                 more_existing = None
         else:
             more_existing = _read_source_keyword(more_on_disk)
-        if more_existing:
-            raise ProcessError(f'{more_file.name} already carries a SOURCE keyword.')
         new_alias = path_to_alias(more_file, _PHOTO_DIR, fha_config, archive_root)
+        # A photo that carries this source's own id, but is not on its record, is
+        # one a cut-short filing had reached: only the record lacks it.
+        if more_existing and more_existing != sid.lower():
+            shown = fmt_id_display(more_existing)
+            raise ProcessError(
+                f'{more_file.name} already carries SOURCE: {shown}, so it belongs to that source, not '
+                f'{sid}. Run `fha find {shown}` to see the record it belongs to. Nothing was changed.')
+        if more_existing and any(
+                isinstance(e, dict) and str(e.get('file') or '').replace('\\', '/') == new_alias
+                for e in meta_for_check.get('files') or []):
+            raise ProcessError(f'{more_file.name} is attached to {_rel(record_path, archive_root)} '
+                               'already. Nothing was changed.')
+        to_write = None if more_existing else sid       # the source keyword it lacks
         entry = [f'  - file: {_yaml_inline(new_alias)}', *role_lines]
         if copy:
             entry.append(f'    copy: {_yaml_inline(copy)}')
@@ -5473,7 +5606,8 @@ def _attach_more_engine(
             entry.append(f'    original_filename: {_yaml_inline(more_original_name)}')
         if dry_run:
             _open_backup(archive_root, fha_config, backup)
-            print(f'[dry-run] Would embed SOURCE: {sid} in {more_file.name} (no rename)')
+            if to_write:
+                print(f'[dry-run] Would embed SOURCE: {sid} in {more_file.name} (no rename)')
             if needs_dna_upgrade:
                 _, dna_would_change = _force_dna_restriction_text(
                     record_text_for_check, record_label=_rel(record_path, archive_root))
@@ -5521,7 +5655,7 @@ def _attach_more_engine(
                   f'{_rel(record_path, archive_root)}: {e}', file=sys.stderr)
             return EXIT_FAILURE
         backup = _open_backup(archive_root, fha_config, backup)
-        err = _run_exiftool_embed_source(more_file, sid, backup=backup)
+        err = _tag_photo(more_file, to_write, [], backup=backup)
         if err is not None:
             print(f'ERROR: exiftool could not embed SOURCE keyword in {more_file.name}: {err}',
                   file=sys.stderr)
@@ -5536,7 +5670,7 @@ def _attach_more_engine(
             write_text_exact_atomic(record_path, reapply_newline(new_text, old_text))
         except Exception as e:
             try:
-                rollback_err = _run_exiftool_remove_source(more_file, sid, backup=backup)
+                rollback_err = _untag_photo(more_file, to_write, [], backup=backup)
             except RuntimeError as rollback_exc:
                 rollback_err = str(rollback_exc)
             try:
@@ -5545,13 +5679,15 @@ def _attach_more_engine(
                 pass
             print(f'ERROR: attach failed after keyword write: {e}', file=sys.stderr)
             if rollback_err is None:
-                print(f'Rolled back SOURCE: {sid} from {more_file.name}.', file=sys.stderr)
+                if to_write:
+                    print(f'Rolled back SOURCE: {sid} from {more_file.name}.', file=sys.stderr)
             else:
                 print(f'WARNING: could not roll back SOURCE: {sid} from {more_file.name}: '
                       f'{rollback_err}', file=sys.stderr)
             return EXIT_FAILURE
         _flush_backup_messages(backup)
-        print(f'Embedded SOURCE: {sid} in {more_file.name} (not renamed)')
+        if to_write:
+            print(f'Embedded SOURCE: {sid} in {more_file.name} (not renamed)')
         if dna_restriction_set:
             print(f'Set restricted: dna on {_rel(record_path, archive_root)} '
                   '(required for the attached DNA file).')
@@ -8694,7 +8830,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     source_date=source_date, dry_run=dry_run,
                     source_type=source_type, title=args.title, slug=args.slug,
                     photo_dest_dir=photo_dest_dir, offer_dest=offer_dest, people=people,
-                    source_id=source_id_override, report=mint_report,
+                    source_id=source_id_override, report=mint_report, make_again=item is None,
                 )
             if people:
                 raise ProcessError(
@@ -8889,7 +9025,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     real_paths=real_paths or None,
                     source_id=source_id_override, report=mint_report,
                     variants=variants,
-                    original_names=original_names or None,
+                    original_names=original_names or None, make_again=item is None,
                 )
             else:
                 if variants and item is None:
@@ -8927,7 +9063,7 @@ def _run_process(args: argparse.Namespace) -> int:
                         ask_physical_location=(physical_location is None and item is None
                                                and _stdin_is_interactive()),
                         original_name=original_name, back_original_name=back_original_name,
-                        people=people,
+                        people=people, make_again=item is None,
                     )
         if rc != EXIT_CLEAN:
             put_back()

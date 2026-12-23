@@ -157,6 +157,8 @@ from _lib import (
     walk_documents,
     read_set_aside,
     set_aside_words,
+    source_id_held,
+    lost_source_words,
     DOCUMENTS_SET_ASIDE_DIR,
     write_text_exact_atomic,
     yaml_inline,
@@ -1187,6 +1189,9 @@ def run_reconcile(
                            'in your documents folder.')
             for sid, aliases in sorted(unlisted.items()):
                 shown = ', '.join(sorted(aliases))
+                if not source_id_held(archive_root, sid):       # there is no record to attach it to
+                    result.add('warning', lost_source_words(sid, aliases))
+                    continue
                 result.add('warning',
                            f'{shown} carries {fmt_id_display(sid)} but that record does not list it - '
                            'attach it with `fha process <primary-file> --more FILE role`, '
