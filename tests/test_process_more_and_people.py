@@ -266,6 +266,22 @@ class NoLineOfHisNotesIsLost(Base):
                                  ('The farm', 'original', {'holder': 'Sam Rivera', 'as_of': '2025-05'},
                                   [{'url': 'https://example.org/farm', 'accessed': '2026-05-02'}]))
 
+    def test_what_fha_cannot_use_is_in_its_notes_under_a_name_it_reads_too(self):
+        """Something it does not take there, or the same name twice: the last of them is the one it reads."""
+        typed = ('people: Thomas Hartley', 'people: Margaret Cole', 'external_ids: LZ12-345',
+                 'external_links:\n  - url: https://example.org/farm\n    note: Ada sent me this page',
+                 'needs_info: who is the man on the left?', "asset_elsewhere: in Ruth's attic",
+                 'noted: Ada read it to me', 'files:\n  - file: page.txt\n    note: the corner is torn',
+                 'asset_path: E:/old box 3/farm.tif', 'original_filename: scan 12.jfif')
+        used = {'a folder': (), 'notes alone': ('asset_path',)}
+        for kind in self.kinds:
+            with self.subTest(kind):
+                _meta, notes = self.filed_with(kind, '\n'.join(typed) + '\n')
+                has_a_place = ('people: Margaret', *used.get(kind, ('original_filename',)))
+                self.assertEqual(notes.split('\n\n'), [
+                    'Words below the line.', *(lines for lines in typed if not lines.startswith(has_a_place)),
+                    'Captured people mentioned on source page (unreconciled): Margaret Cole\n'])
+
     def test_what_a_record_has_a_field_for_is_in_that_field(self):
         for kind in self.kinds:
             with self.subTest(kind):
@@ -274,11 +290,13 @@ class NoLineOfHisNotesIsLost(Base):
                     'restricted: by-request\n'
                     'people: Thomas Hartley\n'
                     'physical_location: Aunt Rose\n'
-                    'external_links: https://example.org/farm\n'))
+                    'external_links: https://example.org/farm\n'
+                    'needs_info_reason: who is the man on the left?\n'))
                 self.assertEqual((meta['source_type'], meta['restricted'], meta['external_links'],
-                                  meta['physical_location']),
+                                  meta['physical_location'], meta['needs_info'], meta['needs_info_reason']),
                                  ('letter', 'by-request', [{'url': 'https://example.org/farm'}],
-                                  {'holder': 'Aunt Rose', 'as_of': process._today()[:7]}))
+                                  {'holder': 'Aunt Rose', 'as_of': process._today()[:7]},
+                                  'true', 'who is the man on the left?'))
                 self.assertIn('Thomas Hartley', notes)
                 self.assertNotIn('T, h, o', notes)
 

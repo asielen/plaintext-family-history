@@ -2148,29 +2148,42 @@ def _dest_example(file_path: Path, inbox_root: Path, fha_config: dict | None = N
     return '1880s'
 
 
-# What fha reads at the top of a notes file (TOOLING_INGESTION §1.2), with what it writes there itself: `noted`
+# What fha reads at the top of any notes file (TOOLING_INGESTION §1.2), with what it writes there itself: `noted`
 # is the day the workbench took an upload in.
 _NOTES_KEYS = frozenset({
     'title', 'source_type', 'source_date', 'source_class', 'citation', 'repository', 'newspaper', 'provenance',
     'external_links', 'physical_location', 'people', 'external_ids', 'restricted', 'needs_info',
-    'needs_info_reason', 'original_filename', 'asset_elsewhere', 'asset_path', 'asset_path_absolute',
-    'attach_to', 'noted'})
+    'needs_info_reason', 'asset_elsewhere', 'asset_path_absolute', 'attach_to', 'noted'})
+# What it can use there, where that is not everything.
+_NOTES_TAKE = {
+    'source_class': '|'.join(SOURCE_CLASS_VALUES), 'external_ids': r'\{.*\}', 'needs_info': 'true|false',
+    'asset_elsewhere': 'true|false', 'noted': r'\d{4}-\d\d-\d\d', 'original_filename': r'[^/\\]*'}
 
 
-def _lines_with_no_field(front: str, meta: dict, *, bundle: bool) -> list[str]:
+def _lines_with_no_field(front: str, meta: dict, *, bundle: bool, alone: bool) -> list[str]:
     """What he wrote at the top of a notes file that the record has no field for, for its Notes: the notes
     file is deleted once it is read, so a line left out here is gone.
 
-    That is each name fha does not read with its lines, and each line with a `# comment`, which YAML leaves
-    out (`title: Lot #4` reads as "Lot"). It goes in as he wrote it, but for the `#` of a comment on a
-    line of its own, which would make a heading there."""
-    known = _NOTES_KEYS | ({'files', 'roles'} if bundle else set())
-    if str(meta.get('source_class') or '').strip().lower() not in SOURCE_CLASS_VALUES:
-        known -= {'source_class'}
+    That is each name fha does not read with its lines, each it does read with something there it cannot
+    use, the first of two with one name, and each line with a `# comment`, which YAML leaves out
+    (`title: Lot #4` reads as "Lot"). It goes in as he wrote it, but for the `#` of a comment on a line of
+    its own, which would make a heading there."""
+    of_this_kind = ('files', 'roles') if bundle else ('asset_path',) if alone else ('original_filename',)
+    known = {name for name in (*_NOTES_KEYS, *of_this_kind) if re.fullmatch(
+        f'({_NOTES_TAKE.get(name, ".*")})?', str(meta.get(name) or '').strip(), re.I | re.S)}
+    files = meta.get('files')
+    for name, inside, read in (
+            ('external_links', _one_or_more(meta.get('external_links')), {'url', 'accessed'}),
+            ('files', files.values() if isinstance(files, dict) else _one_or_more(files),
+             {'file', 'name', 'path', 'role', 'copy', 'is_primary', 'original_filename'})):
+        if any(isinstance(entry, dict) and entry.keys() - read for entry in inside):
+            known.discard(name)
     if meta.get('attach_to'):
         known -= {'provenance', 'physical_location'}        # the source these files join keeps its own
     top = yaml.compose(front, Loader=yaml.SafeLoader)
     names = {name.start_mark.line: name.value for name, _value in top.value} if top else {}
+    last = {name: line for line, name in names.items()}     # of two with one name, that one is read
+    names = {line: name if last[name] == line else (name,) for line, name in names.items()}
     comments = {line: column for line, column, _words in frontmatter_comments(f'---\n{front}\n---\n')}
     kept, name = [], None
     for number, line in enumerate(front.split('\n')):
@@ -2184,13 +2197,13 @@ def _lines_with_no_field(front: str, meta: dict, *, bundle: bool) -> list[str]:
     return [p for p in paragraphs if p]
 
 
-def _read_sidecar(sidecar: Path, *, bundle: bool = False) -> tuple[dict, str]:
+def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False) -> tuple[dict, str]:
     """Parse a stub sidecar into (hint frontmatter, prose body).
 
     `attach_to:` (add these files to an existing source) is read only from a
     bundle folder's `notes.md` (`bundle=True`, `process_bundle`). In a lone
     sidecar it is refused rather than ignored: he would expect the file in
-    that source and find a new one instead.
+    that source and find a new one instead. `alone` is for notes with no file.
 
     The stub's optional frontmatter seeds record fields (title/source_type/
     repository hints); its prose body flows into the record's `## Notes`, since
@@ -2236,7 +2249,7 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False) -> tuple[dict, str]:
     # Strip the frontmatter off the body; keep the prose the human wrote.
     body = '\n\n'.join(filter(None, [
         (rec.get('body') or '').strip(),
-        *_lines_with_no_field(rec['frontmatter'], meta, bundle=bundle)]))
+        *_lines_with_no_field(rec['frontmatter'], meta, bundle=bundle, alone=alone)]))
     names = [str(n) for n in _one_or_more(meta.get('people')) if str(n).strip()]
     if names:
         hint = 'Captured people mentioned on source page (unreconciled): ' + ', '.join(names)
@@ -2304,10 +2317,11 @@ def _sidecar_flag(sidecar_meta: dict, key: str) -> bool:
 
 def _sidecar_needs_info(sidecar_meta: dict) -> str | None:
     """Why the inbox item still needs its details, when its notes say it does
-    (`needs_info: true`, written by `fha capture --ingest`), else None."""
-    if not _sidecar_flag(sidecar_meta, 'needs_info'):
+    (`needs_info: true`, written by `fha capture --ingest`, or only the reason), else None."""
+    reason = _sidecar_str(sidecar_meta, 'needs_info_reason')
+    if str(sidecar_meta.get('needs_info', bool(reason))).lower() != 'true':
         return None
-    return _sidecar_str(sidecar_meta, 'needs_info_reason') or 'came in without its details'
+    return reason or 'came in without its details'
 
 
 def _sidecar_external_links(sidecar_meta: dict) -> list[dict]:
@@ -3174,7 +3188,7 @@ def process_pointer_only(
     `source_id`/`report` are `process_document`'s same mint-override/
     report-back pair - see its docstring.
     """
-    sidecar_meta, notes_body = _read_sidecar(sidecar)
+    sidecar_meta, notes_body = _read_sidecar(sidecar, alone=True)
     resolved_type = source_type or _DEFAULT_DOCUMENT_TYPE
     if source_type is None and sidecar_meta.get('source_type'):
         resolved_type = str(sidecar_meta['source_type'])
