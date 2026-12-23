@@ -628,13 +628,13 @@ class LargeTextTests(unittest.TestCase):
         c = Cdp(idx.CHROME, shared=True)
         try:
             c.phone(390)
+            c.text_size(32)
             for page, words in (('people.html', '.sgroup-toggle .sgroup-name, .sgroup-n, .sgroup-page'), ('index.html', '.pb-label')):
                 with self.subTest(page=page):
                     c.open((out / page).as_uri())
                     if page == 'people.html':
                         c.wait_for("!!document.querySelector('.sgroup-page')", 20, 'the list to come alive')
                         c.value("document.querySelector('.sgroup-toggle .sgroup-name').textContent = 'Featherstonehaugh'")
-                    c.value("document.documentElement.style.fontSize = '200%'")
                     c.frames(6)
                     self.assertEqual(c.value(covered % words), [])
                     self.assertEqual(c.value('innerWidth'), 390, 'the page is wider than the screen')
@@ -642,32 +642,84 @@ class LargeTextTests(unittest.TestCase):
             c.close()
 
     @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
-    def test_no_page_is_pushed_sideways_and_every_box_can_be_typed_in(self):
-        # A census's typed answers, the key to its marks and the bar over a list
-        # each made the page wider than the phone, so each line had to be read by
-        # pushing the page from side to side.
+    def test_every_page_fits_the_smallest_phone(self):
+        # A census's typed answers, the key to its marks, the bar over a list and
+        # the last link of the footer each made the page wider than the phone, so
+        # each line had to be read by pushing the page from side to side.
         from _cdp import Cdp
         from example_site import example_site
         out, _ = example_site(site)
         def text(page):
             return page.read_text(encoding='utf-8')
-        pages = [p for p in out.glob('*.html') if 'http-equiv="refresh"' not in text(p)]
-        pages += [min(d.glob('*.html')) for d in out.iterdir() if d.name in ('persons', 'places', 'events', 'families', 'stories')]
+        # (404.html finds its styles from the web address it is shown at.)
+        pages = [p for p in out.glob('*.html') if p.name != '404.html' and 'http-equiv="refresh"' not in text(p)]
+        pages += [min(d.glob('*.html')) for d in out.iterdir() if d.name in ('places', 'events', 'families', 'stories')]
+        pages += (out / 'persons').glob('*.html')
         typed = [p for p in (out / 'sources').glob('*.html') if '<dl class="answers"' in text(p) or 'mark-legend' in text(p)]
         self.assertTrue(typed)
-        narrow = """[...document.querySelectorAll('input[type=search], input[type=text]')]
-            .filter(e => e.offsetParent && e.getBoundingClientRect().width < 120)
-            .map(e => e.placeholder + ' ' + e.getBoundingClientRect().width)"""
+        look = """(function () {
+            var shown = q => [...document.querySelectorAll(q)].filter(e => e.offsetParent);
+            var bar = document.querySelector('.fbar');
+            return {
+              'wider than the screen by': Math.max(innerWidth, document.documentElement.scrollWidth) - 320,
+              'boxes too small to type in': shown('input[type=search], input[type=text]')
+                .filter(e => e.getBoundingClientRect().width < 100).map(e => e.placeholder),
+              // More lines than words: beside its count each date stood one letter to a line.
+              'dates broken inside a word': shown('.rrow-date b').filter(function (e) {
+                var r = document.createRange();
+                r.selectNodeContents(e);
+                return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > e.textContent.trim().split(/\\s+/).length;
+              }).map(e => e.textContent),
+              'the bar held over half the list': !!bar && getComputedStyle(bar).position === 'sticky'
+                && bar.offsetHeight > innerHeight / 2};
+        })()"""
         c = Cdp(idx.CHROME, shared=True)
         try:
-            c.phone(390)
+            c.phone(320, 640)
+            c.text_size(32)
             for page in sorted(pages + typed):
                 with self.subTest(page=page.relative_to(out).as_posix()):
                     c.open(page.as_uri())
-                    c.value("document.documentElement.style.fontSize = '200%'")
                     c.frames(3)
-                    self.assertLessEqual(c.value('Math.max(innerWidth, document.documentElement.scrollWidth)'), 391)
-                    self.assertEqual(c.value(narrow), [])
+                    self.assertEqual({k: v for k, v in c.value(look).items() if v}, {})
+        finally:
+            c.close()
+
+
+class SuggestionListTests(unittest.TestCase):
+    """The names a search box offers while someone types in it."""
+
+    @unittest.skipUnless(idx.CHROME, 'Chrome is not installed')
+    def test_suggestions_open_right_under_their_box(self):
+        # On "How are two people related?" they opened at the foot of the first
+        # screen, where a phone never showed them; under the header's box they ran
+        # across the whole page, the names far from the words being typed.
+        from _cdp import Cdp
+        from example_site import example_site
+        out, _ = example_site(site)
+        c = Cdp(idx.CHROME, 1200, 850, shared=True)
+        try:
+            for screen in ('computer', 'phone'):
+                if screen == 'phone':
+                    c.phone(390)
+                for page, box in (('index.html', 'site-q'), ('index.html', 'home-q'), ('related.html', 'relate-a'), ('related.html', 'relate-b')):
+                    with self.subTest(screen=screen, page=page, box=box):
+                        c.open((out / page).as_uri())
+                        c.value("""(function (e) {
+                            e.scrollIntoView({block: 'center'});
+                            e.focus();
+                            e.value = 'har';
+                            e.dispatchEvent(new Event('input', {bubbles: true}));
+                        })(document.getElementById('%s'))""" % box)
+                        below, off, wide = c.wait_for("""(function (e, l) {
+                            l = l.filter(x => x.offsetParent && x.children.length)[0];
+                            if (!l) return null;
+                            var a = e.getBoundingClientRect(), b = l.getBoundingClientRect();
+                            return [b.top - a.bottom, Math.max(b.left - a.left, a.right - b.right), b.width / a.width];
+                        })(document.getElementById('%s'), [...document.querySelectorAll('.combo-list')])""" % box, 10, 'the suggestions')
+                        self.assertTrue(0 <= below < 20, below)
+                        self.assertLess(off, 20, 'the list starts or ends short of its box')
+                        self.assertLess(wide, 2.1, 'the list is far wider than its box')
         finally:
             c.close()
 
