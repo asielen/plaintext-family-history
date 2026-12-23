@@ -200,8 +200,32 @@ class XrefTests(unittest.TestCase):
                 ('born in Springfield, Ohio', 'may disagree'), ('born in March, Ohio', 'may disagree')):
             with self.subTest(wording=wording):
                 self.assertEqual(self._two_vitals('birth', {'value': wording}, there), verdict)
-        self.assertEqual(self._two_vitals('birth', {'value': 'born in St. Louis, Missouri'},
-                                          {'value': 'born', 'place_text': 'Saint Louis, Missouri'}), 'corroborates')
+
+    def test_the_place_in_the_wording_ends_where_the_wording_goes_on(self) -> None:
+        for wording, place in (
+                ('born in St. Louis, Missouri', 'Saint Louis, Missouri'),
+                ('born in Easton, N.Y.', 'Easton, New York'),
+                ('born in Easton, New York on 3 May 1840, daughter of Margaret Cole', 'Easton, New York'),
+                ('born in Easton, New York between 1839 and 1841', 'Easton, New York'),
+                ('born in Easton, New York (birth index)', 'Easton, New York'),
+                ('born in Easton, New York, per her gravestone', 'Easton, New York')):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals(
+                    'birth', {'value': wording}, {'value': 'born', 'place_text': place}), 'corroborates')
+        self.assertEqual(self._two_vitals(
+            'birth', {'value': 'born in Cape May'}, {'value': 'born', 'place_text': 'Cape May, New Jersey'}), 'corroborates')
+
+    def test_only_the_place_of_the_claims_own_event_is_read(self) -> None:
+        # A marriage that also says where he was born was held against the
+        # town of the wedding.
+        there = {'value': 'married', 'place_text': 'Fairview, Kansas'}
+        for wording, verdict in (('Thomas Hartley, born 1812 in Ohio, married Margaret Cole', 'corroborates'),
+                                 ('married in Ohio; he was born in Fairview, Kansas', 'may disagree')):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals('marriage', {'value': wording}, there), verdict)
+        self.assertEqual(self._two_vitals(
+            'death', {'value': 'died 3 May 1840, buried in Easton, New York'},
+            {'value': 'died', 'place_text': 'Fairview, Kansas'}), 'corroborates')
 
     def test_the_recorded_place_is_read_before_the_wording(self) -> None:
         self.assertEqual(self._two_vitals(

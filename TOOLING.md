@@ -2529,7 +2529,7 @@ Run by the `review-claims` skill at the end of each review, and by the workbench
 
 **Contradiction candidates.** Same person and vital type, with bounds that do not overlap or recorded places that rule each other out (`_lib.compare_claim_places`, the comparison `fha compare` and the site use: "Kans." is Kansas, and a town agrees with the county it sits in). A negated claim against a positive one is a candidate too, unless (vital types aside) they name different places by the test above, or by `compare_claim_places` for `relationship` and `divorce`.
 
-**`may disagree`.** Two records of one vital whose dates agree but whose places may be one or two: the words cannot say ("Breton County, Kansas" beside "Fairview, Kansas"), or a claim with no recorded place names another one in its `value` ("born in Ohio"; a date, an age or "in infancy" there is not a place). A place read from the wording never makes a contradiction by itself. The pair is listed for a person to read; `fha confirm xref` takes either answer.
+**`may disagree`.** Two records of one vital whose dates agree but whose places may be one or two: the words cannot say ("Breton County, Kansas" beside "Fairview, Kansas"), or a claim with no recorded place names another one in its `value` ("born in Ohio"). Only the place after the claim's own verb is read: not a date, an age or "in infancy", and not where he was born in a marriage claim. A place read from the wording never makes a contradiction by itself. The pair is listed for a person to read; `fha confirm xref` takes either answer.
 
 `event`/`note` claims never produce any of the three.
 

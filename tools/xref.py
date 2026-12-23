@@ -291,40 +291,53 @@ _REQUIRED_TABLES = ('persons', 'claims', 'sources', 'claim_persons', 'claim_link
 # ── Core query ────────────────────────────────────────────────────────────────
 
 
-_MONTH_OR_SEASON = '|'.join([*_MONTH_NAMES, 'spring', 'summer', 'autumn', 'fall', 'winter'])
+_LEADS_INTO_A_DATE = r'(?:(?:in|on|about|abt\.?|around|circa|ca?\.|before|after|between)\s+)'
+_MONTH_OR_SEASON = (r'(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?)?(?:'
+                    + '|'.join([*_MONTH_NAMES, 'spring', 'summer', 'autumn', 'fall', 'winter']) + r')\b\.?')
 
 # A date in a claim's wording, with the words that lead into it: "in 1840", ", 3 May
-# 1840", "about 1840", "in the spring of 1840", or a month or season with nothing after
-# it. A town whose name starts with one ("March, Ohio", "Spring Hill") is not a date.
+# 1840", "in the spring of 1840", "in May". A town whose name holds a month or a season
+# ("March, Ohio", "Spring Hill", "Cape May") is not a date.
 _DATE_IN_WORDING_RE = re.compile(
-    r',?\s+(?:(?:in|on|about|around|circa|c\.|before|after)\s+)*(?:the\s+)?'
-    r'(?:(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?)?'
-    rf'(?:{_MONTH_OR_SEASON})\b\.?(?:\s+of)?(?:\s+\d{{1,2}})?(?:,?\s+\d{{4}}|(?=\s*(?:[.;\n]|$)))'
-    r'|\d{4}s?\b)', re.I)
+    rf'(?<!\s),?\s+(?:{_LEADS_INTO_A_DATE}{{0,2}}(?:the\s+)?'
+    rf'(?:{_MONTH_OR_SEASON}(?:\s+of)?(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s+)?\d{{4}}s?\b'
+    rf'|{_LEADS_INTO_A_DATE}(?:the\s+)?{_MONTH_OR_SEASON}(?=\s*(?:[.;\n]|$)|\s+(?:in|at)\b))', re.I)
 
-_PLACE_IN_WORDING_RE = re.compile(
-    r'\b(?:(?:born|died|married|buried|baptized|baptised)\s+(?:in|at)\s+'
-    r'|(?:birthplace|deathplace|marriage place|burial place|baptism place|place)\s*:\s*)'
-    r'((?:\b(?:st|mt|ft)\.|[^.;\n])+)', re.I)
+# The place after a claim's own verb. A marriage's "born 1812 in Ohio, married Margaret
+# Cole" says where he was born, so it says nothing about the wedding. `\0` is a date
+# taken out. A dot ends the place, but not in "St.", "Breton Co." or "N.Y.".
+_PLACE_IN_WORDING_RES = {
+    claim_type: re.compile(
+        rf'(?:\b(?:{verb})[\s\0]+(?:in|at)\s+(?:the\s+)?|(?:\b{noun}|(?<!\w\s)\bplace)\s*:\s*)'
+        r'((?:\b(?:st|mt|ft|co|[a-z])\.|[^.;\n(\0])+)', re.I)
+    for claim_type, verb, noun in (
+        ('birth', 'born', 'birthplace'), ('death', 'died', 'deathplace'),
+        ('marriage', 'married', 'marriage place'), ('burial', 'buried', 'burial place'),
+        ('baptism', 'baptized|baptised', 'baptism place'))}
 
 
-def _place_from_vital_value(text: str | None) -> str:
-    """The place a vital claim's free-prose `value` names after common vital
-    wording ("born in ...", "birthplace: ..."), or '' when it names none:
-    "born in 1840", "died in infancy", "died at age 34"."""
-    # The dates come out first: they belong to `date_edtf`, and "in" leads into
-    # a year as often as into a town ("born in 1840 in Easton").
-    match = _PLACE_IN_WORDING_RE.search(_DATE_IN_WORDING_RE.sub('', text or ''))
-    place = match.group(1).strip(' ,') if match else ''
-    # A place's name starts with a capital letter, or in a script that has none.
-    return '' if place[:1].islower() or place[:1].isdigit() else place
+def _place_from_vital_value(claim_type: str, text: str | None) -> str:
+    """The place a vital claim's free-prose `value` names for its own event
+    ("born in ...", "birthplace: ..."), or '' when it names none: "born in
+    1840", "died in infancy", "died at age 34"."""
+    # Dates come out first: "in" leads into a year as often as into a town.
+    match = _PLACE_IN_WORDING_RES[claim_type].search(_DATE_IN_WORDING_RE.sub('\0', text or ''))
+    place = []
+    for part in (match.group(1) if match else '').split(','):
+        part = part.strip()
+        # A place's name starts with a capital, or in a script that has none. The
+        # wording goes on after it: "Easton, New York, daughter of ...", ", aged 9".
+        if not part or part[0].islower() or part[0].isdigit():
+            break
+        place.append(part)
+    return ', '.join(place)
 
 
 def _with_place_from_wording(claim: dict) -> dict:
     """The claim, with the place its wording names when it records none."""
     if claim['place_id'] or claim['place_text']:
         return claim
-    return {**claim, 'place_text': _place_from_vital_value(claim['value'])}
+    return {**claim, 'place_text': _place_from_vital_value(claim['type'], claim['value'])}
 
 
 def _classify_pair(a: dict, b: dict, places: PlaceReader) -> str | None:
