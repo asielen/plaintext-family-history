@@ -17,7 +17,7 @@ private record or a suggested claim; a map pin or name for a private place
 (it reads as the public town above it); a broken Ancestry link.
 
 Built from a synthetic .cache/index.sqlite, as tests/test_site.py does.
-Run: py -3.14 -m unittest tests.test_site_person_extras -v
+Run: py -3.14 -m pytest tests/test_site_person_extras.py -q
 """
 
 from __future__ import annotations

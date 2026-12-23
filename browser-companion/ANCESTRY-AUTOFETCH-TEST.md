@@ -2,7 +2,7 @@
 
 This is the manual test plan for the one-click full-size image fetch on Ancestry image-viewer pages. The design choice behind it: a fetch the user starts, in their own session, one record at a time, equivalent to automating a single click on Ancestry's own Download button. It never scrapes in bulk.
 
-There is no browser harness in this repo, so this path is **hand-tested**. The automated test (`python -m unittest tests.test_browser_companion`) only checks the manifest and the bundle round-trip; it does not exercise a logged-in Ancestry session. Everything below requires you to be **signed in to Ancestry** in the browser you load the extension into.
+There is no browser harness in this repo, so this path is **hand-tested**. The automated test (`py -3.14 -m pytest tests/test_browser_companion.py -q`) only checks the manifest and the bundle round-trip; it does not exercise a logged-in Ancestry session. Everything below requires you to be **signed in to Ancestry** in the browser you load the extension into.
 
 ---
 

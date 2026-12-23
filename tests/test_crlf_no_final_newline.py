@@ -16,7 +16,7 @@ come out exactly as it did before.
 
 Fixtures only (AGENTS_TOOLING §5): temp trees; the real archive is never touched.
 
-Run: python -m unittest tests.test_crlf_no_final_newline -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_crlf_no_final_newline.py -q
 """
 
 import sys

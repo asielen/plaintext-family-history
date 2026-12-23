@@ -8,7 +8,7 @@ transactional rollback. The exiftool seams are replaced by the in-memory
 FakePhotoStore from test_process (the _install_photo_store pattern) so no test
 ever shells out.
 
-Run: py -3.14 -m unittest tests.test_process_refile -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_process_refile.py -q
 """
 
 import contextlib

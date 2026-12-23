@@ -5,9 +5,9 @@ DOM after its own scripts have run. Standard library only: JSON in and out.
 One Chrome serves a whole test process. `Cdp(chrome, shared=True)` borrows a
 tab of it, in a browser context of its own, so nothing one test does (storage,
 emulation, a page's state) is seen by the next; `close` gives the tab back.
-The browser starts on first use and stops when the process ends. Under
-pytest-xdist each worker has its own. Without `shared`, a `Cdp` starts and
-stops a Chrome of its own."""
+The browser starts on first use and stops when the process ends, on Windows
+also when it is killed. Under pytest-xdist each worker has its own. Without
+`shared`, a `Cdp` starts and stops a Chrome of its own."""
 
 import atexit
 import base64
@@ -37,14 +37,40 @@ def _port_of(profile: str, proc) -> int:
     raise RuntimeError('Chrome did not open its debugging port')
 
 
+_job = None
+
+
+def _end_with_us(proc) -> None:
+    """On Windows, have the browser end when this process does, however that is.
+
+    A test run that is stopped runs no exit handler, and it left its browser
+    running unseen. Windows ends the programs in a job when the last handle to
+    that job closes, and this process has the only one."""
+    global _job
+    import ctypes
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    if _job is None:
+        _job = ctypes.c_void_p(kernel32.CreateJobObjectW(None, None))
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION (kind 9): 144 bytes, all zero
+        # but LimitFlags at byte 16, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+        limits = ctypes.create_string_buffer(144)
+        struct.pack_into('<L', limits, 16, 0x2000)
+        kernel32.SetInformationJobObject(_job, 9, limits, len(limits))
+    kernel32.AssignProcessToJobObject(_job, ctypes.c_void_p(int(proc._handle)))
+
+
 def _launch(chrome: str, profile: str, *extra: str):
-    return subprocess.Popen(
+    proc = subprocess.Popen(
         [chrome, '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
          '--remote-debugging-port=0', f'--user-data-dir={profile}',
          # a tab no one looks at must still run its timers and frames on time
          '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
          '--disable-backgrounding-occluded-windows', *extra, 'about:blank'],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=(sys.platform != 'win32'))
+    if sys.platform == 'win32':
+        _end_with_us(proc)
+    return proc
 
 
 def _kill(proc, profile: str) -> None:

@@ -13,7 +13,7 @@ they were BEFORE the write, not after. Copy failures are injected at
 `_lib.shutil.copy2` rather than with `chmod`: CI runs as root, where a
 read-only folder is still writable.
 
-Run: python -m unittest tests.test_originals_backup -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_originals_backup.py -q
 """
 
 import contextlib

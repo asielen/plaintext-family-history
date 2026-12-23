@@ -7,7 +7,7 @@ line". `--variants one|separate` answers the question up front; with no one
 at the keyboard and no flag, the run now stops with a sentence naming the
 flag and writes nothing. Asked interactively, nothing changed.
 
-Run: py -3.14 -m unittest tests.test_process_variants -v
+Run: py -3.14 -m pytest tests/test_process_variants.py -q
 """
 
 from __future__ import annotations
