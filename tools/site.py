@@ -11687,14 +11687,15 @@ class _SiteBuilder:
         # A family recording plays on the shared site only when SPEC §19
         # allows it: sid -> {'speakers': [pid], 'recording_ok': bool,
         # 'public': bool}, for every source holding a recording
-        # (`_load_recordings`). `recording_hrefs` remembers the page-relative
-        # player href made for each (sid, file path), so a later page can
-        # reuse the same copy.
+        # (`_load_recordings`).
         self.recordings: dict[str, dict] = {}
-        self.recording_hrefs: dict[tuple[str, str], str] = {}
         # sid -> that source's recordings in `files:` order, each
         # {'path', 'original_filename', 'entry'} (its Files-list entry), for
-        # matching a claim's anchor to the recording it was said on.
+        # the players on the pages of the people heard on them, and for
+        # matching a claim's anchor to the recording it was said on. Filled
+        # as the source's page is built, or read back from its record when
+        # that page is left as it was (`_players_left`); another page asks
+        # for them through `_players_of`.
         self.recording_files: dict[str, list[dict]] = {}
         # Grandpa's own page lists the recordings he is heard on: person id ->
         # the sources whose `speakers:` name him (merges followed to the
@@ -16619,9 +16620,9 @@ class _SiteBuilder:
             # A recording first, before anything reads its name: on the
             # shared site one SPEC §19 holds back is never named.
             if Path(f['path']).suffix.lower() in _RECORDING_SUFFIXES:
-                # Its player, its "play from" links and the links other
-                # pages keep to it (`recording_hrefs`) are each site's own:
-                # in `fha site --both` the page is "different".
+                # Its player, its "play from" links and the players and links
+                # other pages make from it (`recording_files`) are each
+                # site's own: in `fha site --both` the page is "different".
                 self._held_back('a recording')
                 entry = self._recording_entry(sid, f, page_dir)
                 if self._for_preview():
@@ -16698,7 +16699,6 @@ class _SiteBuilder:
             if rec['entry'].get('audio_href'):
                 n += 1
                 rec['entry']['audio_id'] = f'rec-{n}'
-                self.recording_hrefs[(sid, rec['path'])] = rec['entry']['audio_href']
         self.recording_files[sid] = recordings
         return entries, scans
 
@@ -18006,11 +18006,12 @@ class _SiteBuilder:
         not `speakers:`, and gets none."""
         out: list[dict] = []
         for sid in self.speaker_sources.get(pid, []):
-            if not self._recording_is_public(sid):
+            players = self._players_of(sid)
+            if not players:
                 continue
             row = self.source_meta[sid]
             title = row['title'] or fmt_id_display(sid)
-            for rec in self.recording_files.get(sid, []):
+            for rec in players:
                 entry = rec['entry']
                 if not entry.get('audio_id'):
                     continue
@@ -18022,6 +18023,32 @@ class _SiteBuilder:
                     'date': _humanize_edtf(row['date_edtf']) if row['date_edtf'] else '',
                 })
         return out
+
+    def _players_of(self, sid: str) -> list[dict]:
+        """A source's recordings (`recording_files`) for a page other than
+        its own: a player for someone heard on them, a link to a minute.
+        None when this build holds them back (SPEC §19). Each file counts as
+        one the page used, player or not, so the page is built again with
+        the source's own when a recording changes, goes or is put back."""
+        found = self.recording_files.get(sid)
+        if not found or not self._recording_is_public(sid):
+            return []
+        for rec in found:
+            try:
+                self._note_external(resolve_path(rec['path'], self.fha_config, self.archive_root))
+            except Exception:   # noqa: BLE001 - its own page has already said why
+                pass
+        return found
+
+    def _players_left(self, sid: str) -> list[dict]:
+        """What a source page leaves of its recordings for `_players_of`, as
+        its build record keeps it: every one in `files:` order, one with no
+        player too (its file may be put back, and a time with no label finds
+        its recording only when the source has just one)."""
+        return [{'path': rec['path'], 'original_filename': rec['original_filename'],
+                 'entry': {k: rec['entry'][k] for k in ('audio_href', 'audio_type', 'audio_id')
+                           if k in rec['entry']}}
+                for rec in self.recording_files.get(sid, [])]
 
     @staticmethod
     def _person_audio_id(sid: str, source_audio_id: str) -> str:
@@ -18038,10 +18065,7 @@ class _SiteBuilder:
         if not sid or not anchor:
             return None
         sid = normalize_id(sid)
-        recordings = self.recording_files.get(sid)
-        if not recordings:
-            return None
-        play = self._play_link(anchor, recordings)
+        play = self._play_link(anchor, self._players_of(sid))
         if play is None:
             return None
         audio_id = self._person_audio_id(sid, play['audio_id'])
@@ -38741,10 +38765,11 @@ class _SiteBuilder:
         wrote, its warnings, and what it leaves for the pages built after
         it (the photos it showed, for their photo pages; a place's tally,
         for the Places index; a source's claim count, for the Sources
-        index; a source's facts, for its photo's page; a person's work, for
+        index; a source's facts, for its photo's page; a source's recordings,
+        for the pages of the people heard on them; a person's work, for
         the search file). With a `plan` that does not name the page, the page
         is not built: the last build's record of it is read back instead, so
-        the shared pages see exactly what a full build would have given them.
+        every later page sees exactly what a full build would have given it.
 
         With a journal, the unit's line is written once its files are (a
         source page's once "Related sources" are drawn into it). A unit that
@@ -38842,6 +38867,9 @@ class _SiteBuilder:
                     rec['ctx'] = _encode_page_value(self._source_page_ctx[rid])
                 if self._related_chosen.get(rid):
                     rec['related'] = list(self._related_chosen[rid])
+                players = self._players_left(rid)
+                if players:
+                    rec['players'] = players
             elif kind == 'l' and rid in self._place_tally:
                 pids, sids = self._place_tally[rid]
                 rec['tally'] = [sorted(pids), sorted(sids)]
@@ -39116,6 +39144,8 @@ class _SiteBuilder:
                 self._source_differ_counts[rid] = rec['differ']
             if 'ctx' in rec:
                 self._source_page_ctx[rid] = _decode_page_value(rec['ctx'])
+            if 'players' in rec:
+                self.recording_files[rid] = rec['players']
         elif kind == 'l' and 'tally' in rec:
             pids, sids = rec['tally']
             self._place_tally[rid] = (set(pids), set(sids))

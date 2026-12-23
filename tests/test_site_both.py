@@ -45,7 +45,8 @@ import site_shared  # noqa: E402
 import site_status  # noqa: E402
 from fha import _load_site_module  # noqa: E402
 from site_equivalence import full_build_files, site_differences, site_files  # noqa: E402
-from test_site_changed import THOMAS, write_photo_catalog  # noqa: E402
+from test_site_changed import (  # noqa: E402
+    INTERVIEW, INTERVIEW_AUDIO, THOMAS, _fake_remux, _interview, write_photo_catalog)
 
 site = _load_site_module()
 
@@ -505,6 +506,40 @@ class BothWithPhotoCatalogTests(_BothCase):
         # the whole site and checked against the preview's, so person
         # pages still hand over with a catalog.
         self.assertTrue(any(k.startswith('p:') for k in out['both']['taken_keys']))
+        self.assert_each_site_as_alone()
+
+
+class BothWithARecordingTests(_BothCase):
+    """The page of a man heard on an interview plays it: a copy on the
+    family site, the archive's own file in the preview. The players are made
+    with the interview's page; built again without it, his page keeps each
+    site's own."""
+
+    def prepare_archive(self) -> None:
+        which = shutil.which
+        for patch in (
+                unittest.mock.patch.object(site.shutil, 'which', lambda name, *a, **k: (
+                    '/fake/bin/ffmpeg' if name == 'ffmpeg' else which(name, *a, **k))),
+                unittest.mock.patch.object(site._SiteBuilder, '_remux_audio', _fake_remux)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        for rel, text in ((INTERVIEW_AUDIO, 'not really audio'),
+                          (INTERVIEW, _interview(['p-2b3c4d5e6f'], recording_ok=True))):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text(text, encoding='utf-8', newline='\n')
+
+    def test_a_speakers_page_keeps_each_sites_own_player(self):
+        self.both()
+        self.set_field('notes/research-log.md', '  result: nil\n', '  result: nil, tried twice\n')
+        _quiet(index_mod.update_index, self.root, {}, changed=True)
+        done = self.both(changed=True)
+        for result, out, src in ((done['shared'], self.shared_out, '../media/s-zz33333333/'),
+                                 (done['linked'], self.linked_out, INTERVIEW_AUDIO)):
+            self.assertIn('p:p-2b3c4d5e6f', result['rebuilt'])
+            self.assertNotIn('s:s-zz33333333', result['rebuilt'])
+            page = (out / 'persons' / 'p-2b3c4d5e6f.html').read_text(encoding='utf-8')
+            player = page.partition('<audio id="rec-s-zz33333333-1"')[2].partition('</audio>')[0]
+            self.assertIn(src, player)
         self.assert_each_site_as_alone()
 
 

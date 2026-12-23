@@ -1119,6 +1119,86 @@ class TestChangedBuildRecordings(_InterviewCase):
         self.assert_nowhere('<audio')
         self.assertFalse((self.out / 'media' / 's-zz33333333').exists())
 
+    def test_ffmpeg_installed_after_the_last_build(self) -> None:
+        """A build without ffmpeg leaves the recordings off and says to
+        install it and run `fha site` again. That run is a quick build: it
+        puts them on every page they belong on, and stops asking."""
+        found = site.shutil.which
+        with unittest.mock.patch.object(site.shutil, 'which', lambda name, *a, **k: (
+                None if name == 'ffmpeg' else found(name, *a, **k))):
+            self.assertIn('ffmpeg is not installed', ' '.join(self.full_build()['messages']))
+        self.assert_nowhere('<audio')
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertEqual([m for m in result['messages'] if 'ffmpeg' in m], [])
+        for page in ('sources/s-zz33333333.html', 'persons/p-2b3c4d5e6f.html'):
+            self.assertIn(b'<audio', (self.out / page).read_bytes(), page)
+        self.assert_matches_full()
+
+
+class TestChangedBuildRecordingsStay(_InterviewCase):
+    """James's page plays the interview he is heard on, and Charley's links
+    to the minute his job is spoken of. The players are made with the
+    interview's own page. An edit that builds their pages again and not the
+    interview's must leave the recordings and the links where they were."""
+
+    recording_ok = True
+    photos = True
+
+    def prepare_archive(self) -> None:
+        super().prepare_archive()
+        self.edit(INTERVIEW, '- value: Charley Layng worked at the mill\n',
+                  '- value: mill hand\n  date: "1901"\n  anchor: "00:02:00"\n')
+
+    def recording_shown(self) -> list[bool]:
+        """Does James's page have its Recordings section, a player in it and
+        the link beside his quote; and Charley's the link to the minute?"""
+        james = (self.out / 'persons' / 'p-2b3c4d5e6f.html').read_text(encoding='utf-8')
+        charley = (self.out / 'persons' / 'p-ajnng40q36.html').read_text(encoding='utf-8')
+        return ['>Recordings</h2>' in james, '<audio id="rec-s-zz33333333-1"' in james,
+                's-zz33333333.html#play-rec-1-60"' in james,
+                's-zz33333333.html#play-rec-1-120"' in charley]
+
+    def rebuilt_with_the_recording(self, *pids: str) -> None:
+        result = self.changed_build()
+        self.assert_targeted(result)
+        self.assertEqual([p for p in pids if f'p:{p}' not in result['rebuilt']], [])
+        self.assertNotIn('s:s-zz33333333', result['rebuilt'])
+        self.assertEqual(self.recording_shown(), [True] * 4)
+        self.assert_matches_full()
+
+    def test_a_photo_of_the_speaker_gets_a_new_caption(self) -> None:
+        """Twice: the second quick build reads what the first one kept. A
+        caption is written into the picture's own file."""
+        for caption in ('The house on Elm Street', 'The house on Elm Street in snow'):
+            self.captions = {'bradford-home-1954.jpg': caption}
+            _touch_later(self.root / 'photos' / 'bradford-home-1954.jpg')
+            self.rebuilt_with_the_recording('p-2b3c4d5e6f')
+
+    def test_a_line_in_the_research_log(self) -> None:
+        """Every person's page is built again, and no record's."""
+        self.edit('notes/research-log.md', '  result: nil\n', '  result: nil, tried twice\n')
+        self.rebuilt_with_the_recording('p-2b3c4d5e6f', 'p-ajnng40q36')
+
+    def test_the_recording_is_taken_away_and_put_back(self) -> None:
+        """The pages that play it or link to a minute of it follow at once."""
+        audio = self.root / INTERVIEW_AUDIO
+        for there in (False, True):
+            if there:
+                self.write(INTERVIEW_AUDIO, 'not really audio')
+            else:
+                audio.unlink()
+            result = self.changed_build()
+            self.assert_targeted(result)
+            self.assertEqual(self.recording_shown(), [there] * 4)
+            self.assert_matches_full()
+
+
+class TestChangedBuildRecordingsStayLinked(TestChangedBuildRecordingsStay):
+    """The preview plays the archive's own file the same way."""
+
+    linked = True
+
 
 class TestChangedBuildBigRecord(_ArchiveCase):
     """The lodge roster names 70 members besides Thomas and Charley Layng.
