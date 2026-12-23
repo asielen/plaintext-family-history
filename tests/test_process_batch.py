@@ -162,6 +162,23 @@ class OnePreviewOneYes(BatchBase):
             _rc, out, _err = self.run_cli(*names)
             self.assertEqual((kept in out, moved in out), said)
 
+    def test_it_says_what_is_written_into_his_files_and_which_notes_go(self):
+        for name in ('photos/Trip/farm.png', 'photos/Trip/z.png'):
+            self.file(name, _png(len(name)))
+        for name in ('photos/Trip/farm.notes.md', 'inbox/ash.notes.md', 'inbox/deed/notes.md'):
+            self.file(name, b'Mine.\n')
+        self.file('inbox/ash.txt', b'ash')
+        self.file('inbox/deed/one.txt', b'one')
+        rc, out, err = self.run_cli('photos/Trip/*', 'inbox/ash.txt', 'inbox/deed')
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertIn('\n\nThe source id is written into 2 files: farm.png, z.png.\n'
+                      '2 notes files are read into their records and then deleted: '
+                      'photos/Trip/farm.notes.md, inbox/deed/notes.md.\n'
+                      '1 notes file is read into its record: inbox/ash.notes.md.\n'
+                      'The files as they came are kept in inbox/processed/. Those of a folder are moved instead.\n', out)
+        self.assertEqual([Path(name).name for name in self.store.keywords], ['farm.png', 'z.png'])
+        self.assertEqual([name for name in self.tree() if name.endswith('notes.md')], ['inbox/processed/ash.notes.md'])
+
     def test_what_his_photo_program_keeps_beside_a_photo_is_no_scan(self):
         self.file('photos/Trip/farm.png', _png(1))
         beside = {self.file(f'photos/Trip/{name}', name.encode()): name.encode()

@@ -7927,6 +7927,28 @@ def _show_item(number: int, item: _BatchItem, args: argparse.Namespace, archive_
         print(f'       {said}')
 
 
+def _what_happens_to_his_files(
+    ready: list[_BatchItem], photos: Path, archive_root: Path, fha_config: dict,
+) -> list[str]:
+    """What filing these writes into his files, and what is deleted, moved or kept, a line for each."""
+    inbox = resolve_path('inbox', fha_config, archive_root)
+    kept = [i for i in ready if _is_under(i.path, inbox) and i.kind != 'folder' and i.files]
+    written = [old.name for i in ready for old, dest in i.report['files']
+               if _is_under(dest, photos) or _document_takes_keyword(dest)]
+    lines = []
+    if written and not _RUN.no_exiftool:
+        lines.append(f'The source id is written into {len(written)} {"file" if len(written) == 1 else "files"}: '
+                     f'{", ".join(written)}.')
+    for items, then in (([i for i in ready if i not in kept], ' and then deleted'), (kept, '')):
+        if names := [_typed_path(notes, fha_config, archive_root) for i in items for notes in i.others]:
+            lines.append(f'{len(names)} notes ' + ('file is read into its record' if len(names) == 1 else
+                         'files are read into their records') + f'{then}: {", ".join(names)}.')
+    if kept:
+        lines.append('The files as they came are kept in inbox/processed/.' + (
+            ' Those of a folder are moved instead.' if any(i.kind == 'folder' for i in ready) else ''))
+    return ['', *lines] if lines else []
+
+
 def _to_paste(text: str) -> str:
     """One line, with every command in it as it has to be typed: a reason is
     worded for one file by itself, and PowerShell refuses a bare `fha`."""
@@ -8138,10 +8160,8 @@ def _preview_and_ask(
         if _RUN.people:
             print('\nPeople named in every one: ' + ', '.join(
                 f'{_RUN.names.get(normalize_id(p), "")} ({p})'.strip() for p in _RUN.people))
-        if any(_is_under(i.path, resolve_path('inbox', fha_config, archive_root)) and i.kind != 'folder'
-               and i.files for i in ready):
-            print('\nThe files as they came are kept in inbox/processed/.' + (
-                ' Those of a folder are moved instead.' if any(i.kind == 'folder' for i in ready) else ''))
+        for line in _what_happens_to_his_files(ready, photos, archive_root, fha_config):
+            print(line)
     if skipped:
         print(f'\nLeft where {"it is" if len(skipped) == 1 else "they are"} ({len(skipped)}):')
         _list_with_reasons(skipped)
