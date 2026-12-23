@@ -6,7 +6,7 @@ file name and marks it (TOOLING_INGESTION §6, SPEC §14), `fha process` carries
 the mark to the record, and `fha lint` and `fha report` list the source until it
 is described.
 
-Run: python -m unittest tests.test_loose_files -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_loose_files.py -q
 """
 
 import argparse

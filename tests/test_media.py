@@ -28,7 +28,7 @@ Two things are pinned here, matching the module's own two halves:
      `filename_time + duration == creation_time` cross-check TOOLING §6a relies on
      is asserted directly (`test_the_cross_check_invariant_holds`).
 
-Run: python -m unittest tests.test_media -v   (from the repo root; py -3.14)
+Run: py -3.14 -m pytest tests/test_media.py -q
 """
 
 from __future__ import annotations

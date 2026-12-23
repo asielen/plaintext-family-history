@@ -1492,7 +1492,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "f208de2423469446cabd51704c979cf1c7cf2ab67cf53e4362a98c97916f1ca7",
+      "sha256": "36289460ed49f180bdad1609d08704f7e099993210488913a52ef356b36fbc46",
       "spec_version": "2.94",
       "src": "tools/README.md"
     },

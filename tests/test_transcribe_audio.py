@@ -45,7 +45,7 @@ What can go wrong is everything around it, so that is what these tests pin:
      explicit per-claim yes, and applying it re-stamps `reviewed:` by passing
      `--status` in the same call.
 
-Run: python -m unittest tests.test_transcribe_audio -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_transcribe_audio.py -q
 """
 
 import argparse

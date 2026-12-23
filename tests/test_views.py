@@ -15,7 +15,7 @@ index/views mtime freshness, currently flaky/unrelated to this fix) and
 tests/test_views_stub_guard.py (guards the *missing*-profile / wrong-location
 skip paths this fix sits beside).
 
-Run: py -3.14 -m unittest tests.test_views -v   (from the repo root)
+Run: py -3.14 -m pytest tests/test_views.py -q
 """
 
 import contextlib

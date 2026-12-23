@@ -11,7 +11,7 @@ his yes, writes it from what the records say about the place.
 Expected answers come from the rules (SPEC §15, TOOLING §3 W202, §10, §12),
 not from the code's output. The committed example archive is never written.
 
-Run: py -3.14 -m unittest tests.test_place_kinds -v
+Run: py -3.14 -m pytest tests/test_place_kinds.py -q
 """
 
 from __future__ import annotations

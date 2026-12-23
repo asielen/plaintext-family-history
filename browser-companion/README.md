@@ -267,7 +267,7 @@ npm --prefix browser-companion test
 **The end-to-end contract**, that the extension's output bundle ingests cleanly, is covered by [`../tests/test_browser_companion.py`](../tests/test_browser_companion.py). It validates the MV3 manifest, asserts every file the manifest references exists, pins the snapshot's URL-rewriting invariants, and runs the example `test-bundle/` (which mirrors the exact shape `panel.js`/`bundle.js` write) through `fha capture --ingest` end to end. Run it from the repo root:
 
 ```sh
-python -m unittest tests.test_browser_companion -v
+py -3.14 -m pytest tests/test_browser_companion.py -q
 ```
 
 Hand-testing the live extension: load it unpacked, open a record page, capture in each mode, then `fha capture --ingest --dry-run` against your Downloads folder to confirm each bundle is recognized.

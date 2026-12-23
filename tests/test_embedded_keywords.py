@@ -18,7 +18,7 @@ Two layers of tests:
     mirrored rather than duplicated, and the safety copy holds the pristine
     bytes and is never overwritten by a second write.
 
-Run: py -3.14 -m unittest tests.test_embedded_keywords -v
+Run: py -3.14 -m pytest tests/test_embedded_keywords.py -q
 """
 
 from __future__ import annotations
