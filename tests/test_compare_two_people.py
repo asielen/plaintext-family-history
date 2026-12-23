@@ -312,6 +312,24 @@ class ImpossibleLifeTests(_Base):
         self.assertEqual(row['b'][0]['records'][0]['source_title'], '1910 census')
         self.assertIn('after dying', row['note'])
 
+    def test_one_living_somewhere_before_the_other_was_born(self):
+        """How a father and a son of one name look."""
+        self.a.source([_vital('birth', TOM, '1880-05-03')], title='Birth register')
+        self.a.source([_vital('residence', TWIN, '1850', 'Lakeside, Ohio')], title='1850 census')
+        row = self.one_row(self.pair(), 'clashes', 'joined-life')
+        self.assertEqual(self.cells(row), [['born 3 May 1880'], ['residence 1850, Lakeside, Ohio']])
+        self.assertEqual(row['b'][0]['records'][0]['source_title'], '1850 census')
+        self.assertIn('before being born', row['note'])
+
+    def test_a_record_that_only_names_someone_can_come_before_his_birth(self):
+        self.a.person(HENRY, 'Henry Hartley', sex='M')
+        self.a.person(WIFE, 'Margaret Cole', sex='F')
+        self.a.source([_vital('birth', TOM, '1880~')])
+        self.a.source([{'type': 'marriage', 'persons': [HENRY, WIFE, TWIN], 'date': '1850', 'value': 'married',
+                        'roles': {'spouse': [HENRY, WIFE], 'child': [TWIN]}},
+                       _vital('note', TWIN, '1850'), _vital('event', TWIN, '1850', subtype='probate')])
+        self.assertEqual(self.pair()['clashes'], [])
+
     def test_a_widowers_two_wives_of_one_name(self):
         for pid in (TOM, TWIN):
             self.a.person(pid, 'Margaret Cole', sex='F')

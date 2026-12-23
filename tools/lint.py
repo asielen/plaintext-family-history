@@ -5689,7 +5689,7 @@ _PLAUSIBILITY_CODES = {
     'death-before-birth': 'W163', 'burial-before-death': 'W163',
     'baptism-before-birth': 'W163', 'burial-before-birth': 'W163',
     'long-life': 'W164',
-    'life-after-death': 'W165',
+    'life-after-death': 'W165', 'life-before-birth': 'W165',
     'married-before-born': 'W166', 'married-after-death': 'W166',
     'married-young': 'W166',
     'born-after-mother-died': 'W167', 'born-after-father-died': 'W167',

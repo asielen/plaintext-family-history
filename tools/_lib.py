@@ -604,7 +604,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #
 #  Dates that cannot all be true (fha lint W163+, the GEDCOM import plan): one
 #  engine over plain data, firing only when a conflict holds for every reading
-#    PLAUSIBLE_MAX_LIFESPAN_YEARS, W165_LIFE_TYPES - the thresholds and types
+#    PLAUSIBLE_MAX_LIFESPAN_YEARS, W165_LIFE_TYPES, W165_BEFORE_BIRTH_TYPES
+#                              - the thresholds and types
 #    DatedClaim, FactRange     - one claim's day range; one fact's merged range
 #    PlausibilityInput         - per person: births, deaths, records of their life
 #    PlausibilityProblem       - one conflict: code, kind, people, claims per side
@@ -613,7 +614,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    merge_fact_range          - several readings of one fact -> one range
 #    plausibility_input_from_claims - raw claim dicts -> PlausibilityInput
 #                                 (survivors= also asks "could these be one person?")
-#    one_person_problems       - W163 out of order, W164 over 120 years, W165 life after death
+#    one_person_problems       - W163 out of order, W164 over 120 years, W165 a record of
+#                                 their life after their death or before their birth
 #    plausibility_message      - the plain sentence, with caller-supplied name and claim refs
 #
 #  Family rows and ages (fha site timeline; TOOLING §12): "her father died when
@@ -34922,6 +34924,7 @@ def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
 #                             gap between two births by one mother
 #   W165_LIFE_TYPES        - the claim types that record something a living
 #                             person did, read by W165
+#   W165_BEFORE_BIRTH_TYPES - those and military service, read for a birth
 #   PARENTAGE_CLAIM_TYPES  - the claim types a parent tie comes from
 #   DatedClaim             - one claim reduced to its id, type and day range
 #   FactRange              - every claim of one fact for one person, merged
@@ -34935,7 +34938,8 @@ def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
 #   merge_fact_range       - several readings of one fact -> one range
 #   plausibility_input_from_claims - raw claim dicts -> PlausibilityInput
 #   one_person_problems    - W163 (out of order), W164 (over 120 years),
-#                             W165 (a record of life after death)
+#                             W165 (a record of their life after their death
+#                             or before their birth)
 #   family_problems        - W166 (a marriage a spouse could not have had),
 #                             W167 (born after a parent died), W168 (a
 #                             parent's impossible age), W169 (two births by
@@ -34964,13 +34968,21 @@ PARENTAGE_CLAIM_TYPES = ('relationship', 'birth')
 # vital types have rules of their own.
 W165_LIFE_TYPES = frozenset({'residence', 'census', 'occupation', 'education', 'immigration'})
 
+# The same records dated before someone's birth are about someone else too,
+# often a father of the same name. `military` joins them here: a pension
+# paid to a widow comes after a death, and nothing puts a man's own service
+# before his birth. `event`, `note`, `name` and `relationship` stay out: a
+# story or a will from before a birth can still be filed under the child.
+W165_BEFORE_BIRTH_TYPES = W165_LIFE_TYPES | {'military'}
+
 # The roles that make a person the subject of a life-event claim (SPEC §8.3):
 # being named on a claim is not being located by it. A child named on his
 # father's residence is not the one who lived there.
 _LIFE_SUBJECT_ROLES = frozenset({'subject', 'head', 'household_member'})
 
-# The plain word a W165 message uses for each life-event type.
-_LIFE_TYPE_WORDS = {'education': 'school'}
+# The plain word a W165 message uses for a life-event type, with its article.
+_LIFE_TYPE_WORDS = {'education': 'a school', 'immigration': 'an immigration',
+                    'occupation': 'an occupation'}
 
 _PLAUSIBILITY_VITAL_TYPES = ('birth', 'baptism', 'death', 'burial')
 _PLAUSIBILITY_COUPLE_TYPES = ('marriage', 'divorce')
@@ -35018,7 +35030,7 @@ class PlausibilityInput:
     sex: dict[str, str] = dataclasses.field(default_factory=dict)
     # pid -> 'birth' | 'baptism' | 'death' | 'burial' -> the merged range
     facts: dict[str, dict[str, FactRange]] = dataclasses.field(default_factory=dict)
-    # pid -> the W165_LIFE_TYPES claims they are the subject of
+    # pid -> the W165_BEFORE_BIRTH_TYPES claims they are the subject of
     life_events: dict[str, list[DatedClaim]] = dataclasses.field(default_factory=dict)
     # every dated marriage or divorce claim, with the spouses it names
     marriages: list[tuple[DatedClaim, list[str]]] = dataclasses.field(default_factory=list)
@@ -35245,7 +35257,7 @@ def plausibility_input_from_claims(
 
     Whose birth, baptism, death or burial a claim is comes from
     `vital_subjects`, so a mother's birth is never read off her son's birth
-    record. A life-event claim (`W165_LIFE_TYPES`) belongs to its subject:
+    record. A life-event claim (`W165_BEFORE_BIRTH_TYPES`) belongs to its subject:
     its only person, or the people under `subject`, `head` or
     `household_member` (SPEC §8.3). A marriage or divorce belongs to the
     couple `vital_subjects` reads (parents named on the licence are not
@@ -35287,7 +35299,7 @@ def plausibility_input_from_claims(
                     edge.natures.add(nature)
                     if cid and cid not in edge.claims:
                         edge.claims.append(cid)
-        if (ctype not in _PLAUSIBILITY_VITAL_TYPES and ctype not in W165_LIFE_TYPES
+        if (ctype not in _PLAUSIBILITY_VITAL_TYPES and ctype not in W165_BEFORE_BIRTH_TYPES
                 and ctype not in _PLAUSIBILITY_COUPLE_TYPES):
             continue
         span = claim_date_range(claim)
@@ -35365,7 +35377,10 @@ def one_person_problems(data: PlausibilityInput) -> list[PlausibilityProblem]:
     - W164: a shortest possible lifespan over PLAUSIBLE_MAX_LIFESPAN_YEARS;
     - W165: a residence, census, occupation, school or immigration record
       that began after the person had certainly died (a census whose subtype
-      says `mortality` lists the year's dead and is skipped).
+      says `mortality` lists the year's dead and is skipped), or one of
+      these, or of military service, that ended before they could have been
+      born. Only a birth says how early that is: a baptism can be years
+      later.
 
     People in sorted id order, so the result is the same every run."""
     problems: list[PlausibilityProblem] = []
@@ -35395,13 +35410,22 @@ def one_person_problems(data: PlausibilityInput) -> list[PlausibilityProblem]:
                 (tuple(born_from.claims), tuple(died_from.claims)),
                 {'years': _whole_years_between(born_hi, died_lo)}))
 
+        born_lo, born_lo_from = bounds['born_lo']
+        if born_lo is not None:
+            for event in data.life_events.get(pid, []):
+                if event.hi is not None and event.hi < born_lo:
+                    problems.append(PlausibilityProblem(
+                        'W165', 'life-before-birth', (pid,),
+                        ((event,), tuple(born_lo_from.claims)), {}))
+
         died_hi, died_hi_from = bounds['died_hi']
         if died_hi is not None:
             for event in data.life_events.get(pid, []):
                 # `in`, not a word match: `mortality_schedule` holds no
                 # word boundary before the underscore, and an 1850 mortality
                 # schedule for someone who died in 1849 is not a ghost record.
-                if event.ctype == 'census' and 'mortality' in event.subtype.lower():
+                if event.ctype not in W165_LIFE_TYPES or (
+                        event.ctype == 'census' and 'mortality' in event.subtype.lower()):
                     continue
                 if event.lo is not None and event.lo > died_hi:
                     problems.append(PlausibilityProblem(
@@ -35717,11 +35741,19 @@ def plausibility_message(problem: PlausibilityProblem, who, ref) -> str:
                 f'{PLAUSIBLE_MAX_LIFESPAN_YEARS}, so one of these records is probably about '
                 'a different person of the same name (a grandparent or grandchild, often), '
                 'or a date was misread. Open both and compare.')
+    if kind == 'life-before-birth':
+        event = problem.claims[0][0]
+        word = _LIFE_TYPE_WORDS.get(event.ctype, f'a {event.ctype}')
+        return (f'{name} was born {side[1]}, but {word} record dates '
+                f'{side[0]}. A record of something they did before their birth cannot be '
+                'about them. Often it is about a father, a mother or someone else of the '
+                'same name, or a date was misread. Open both records; if the earlier one is '
+                'about someone else, fix its people.')
     if kind == 'life-after-death':
         died = 'was buried' if problem.claims[0][0].ctype == 'burial' else 'died'
         event = problem.claims[1][0]
-        word = _LIFE_TYPE_WORDS.get(event.ctype, event.ctype)
-        return (f'{name} {died} {side[0]}, but a {word} record dates {side[1]}. A record '
+        word = _LIFE_TYPE_WORDS.get(event.ctype, f'a {event.ctype}')
+        return (f'{name} {died} {side[0]}, but {word} record dates {side[1]}. A record '
                 'of something they did after their death cannot be about them, unless the '
                 "record's date is when it was written down rather than when it happened. "
                 'Open both records; if the later one is about someone else, fix its people, '

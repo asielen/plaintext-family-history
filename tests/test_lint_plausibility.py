@@ -207,12 +207,43 @@ class OnePersonDatesTests(_PlausibilityBase):
         self.assertIn('but a residence record dates 1885', found[0].message)
         self.assertIn('c-2222222222 (sources/notes/rec_s-2222222222.md)', found[0].message)
 
-    def test_an_education_claim_reads_as_a_school_record(self) -> None:
+    def test_residence_before_birth_fires_and_names_both_records(self) -> None:
+        self._person(self.ADA, 'Ada Hartley')
+        self._source(self.S1, self._claim('C-1111111111', 'birth', [self.ADA], date='1880'))
+        self._source(self.S2, self._claim('C-2222222222', 'residence', [self.ADA], date='1850'))
+        (found,) = self._codes('W165')
+        self.assertIn('Ada Hartley (p-aaaaaaaaaa) was born 1880 (c-1111111111 '
+                      '(sources/notes/rec_s-1111111111.md)), but a residence record dates 1850 '
+                      '(c-2222222222 (sources/notes/rec_s-2222222222.md)).', found.message)
+        self.assertIn('of the same name', found.message)
+
+    def test_records_that_can_come_before_a_birth_are_not_checked(self) -> None:
+        # Her parents' wedding, their home, a will and a story that name her:
+        # none of them says she was there.
+        self._person(self.ADA, 'Ada Hartley')
+        self._person(self.BEN, 'Ben Hartley', sex='M')
+        self._person(self.CARA, 'Cara Hartley')
+        self._source(self.S1, self._claim('C-1111111111', 'birth', [self.ADA], date='1880'))
+        self._source(self.S2, ''.join((
+            self._claim('C-2222222222', 'marriage', [self.BEN, self.CARA, self.ADA], date='1850',
+                        roles=f'{{spouse: [{self.BEN}, {self.CARA}], child: [{self.ADA}]}}'),
+            self._claim('C-2222222223', 'residence', [self.BEN, self.ADA], date='1850',
+                        roles=f'{{head: [{self.BEN}], child: [{self.ADA}]}}'),
+            self._claim('C-2222222224', 'event', [self.ADA], date='1850', subtype='probate'),
+            self._claim('C-2222222225', 'note', [self.ADA], date='1850'),
+            self._claim('C-2222222226', 'relationship', [self.BEN, self.ADA], date='1850',
+                        roles=f'{{parent: [{self.BEN}], child: [{self.ADA}]}}'))))
+        self.assertEqual(self._codes('W165') + self._codes('W166'), [])
+
+    def test_each_kind_of_record_is_named_in_plain_words(self) -> None:
         self._person(self.ADA, 'Ada Hartley')
         self._source(self.S1, self._claim('C-1111111111', 'death', [self.ADA], date='1880'))
-        self._source(self.S2, self._claim('C-2222222222', 'education', [self.ADA], date='1885'))
-        (found,) = self._codes('W165')
-        self.assertIn('but a school record dates 1885', found.message)
+        for ctype, words in (('education', 'a school'), ('occupation', 'an occupation'),
+                             ('immigration', 'an immigration'), ('census', 'a census')):
+            with self.subTest(ctype=ctype):
+                self._source(self.S2, self._claim('C-2222222222', ctype, [self.ADA], date='1885'))
+                (found,) = self._codes('W165')
+                self.assertIn(f'but {words} record dates 1885', found.message)
 
     def test_pension_and_probate_style_records_are_not_checked(self) -> None:
         self._person(self.ADA, 'Ada Hartley')

@@ -568,6 +568,7 @@ _JOINED_LIFE = {
     'long-life': ('Lifetime', 'One person would have lived more than '
                               f'{PLAUSIBLE_MAX_LIFESPAN_YEARS} years.'),
     'life-after-death': ('Lifetime', 'One person would be recorded alive after dying.'),
+    'life-before-birth': ('Lifetime', 'One person would be recorded before being born.'),
     'married-before-born': ('Marriage', 'One person would be on a marriage record before being born.'),
     'married-after-death': ('Marriage', 'One person would be on a marriage record after dying.'),
     'married-young': ('Marriage', f'One person would have married before the age of {MARRIAGE_MIN_AGE}.'),

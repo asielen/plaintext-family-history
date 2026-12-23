@@ -184,6 +184,35 @@ class OnePersonEngineTests(unittest.TestCase):
         self.assertEqual([(p.kind, p.claims[1][0].claim_id) for p in found],
                          [('life-after-death', 'c-2'), ('life-after-death', 'c-3')])
 
+    def test_life_before_birth_one_problem_per_claim(self) -> None:
+        # How a father and son of one name look: the father's home, war
+        # service and trade on the page of a son born in 1880.
+        found = self._problems([
+            self._claim('c-1', 'birth', [self.ADA], '1880'),
+            self._claim('c-2', 'residence', [self.ADA], '1850'),
+            self._claim('c-3', 'military', [self.ADA], '1862'),
+            self._claim('c-4', 'occupation', [self.ADA], '1870'),
+            self._claim('c-5', 'residence', [self.ADA], '1880')])
+        self.assertEqual([(p.code, p.kind, p.claims[0][0].claim_id) for p in found],
+                         [('W165', 'life-before-birth', c) for c in ('c-2', 'c-3', 'c-4')])
+
+    def test_life_before_birth_only_when_no_reading_of_the_dates_allows_both(self) -> None:
+        for born, lived, fires in (
+                ('1851~', '1850', False), ('1852~', '1850', True),   # "about" is a year either way
+                ('1851', '1850~', False), ('1851', '1850', True), ('185X', '1850', False),
+                ('1880', '[..1850]', True), ('1880', '1850/1900', False), ('[..1880]', '1850', False)):
+            with self.subTest(born=born, lived=lived):
+                found = self._problems([self._claim('c-1', 'birth', [self.ADA], born),
+                                        self._claim('c-2', 'residence', [self.ADA], lived)])
+                self.assertEqual([p.kind for p in found], ['life-before-birth'] if fires else [])
+        # One of two birth records allows it, and a baptism never says how
+        # early someone was born.
+        self.assertEqual(self._problems([self._claim('c-1', 'birth', [self.ADA], '1880'),
+                                         self._claim('c-2', 'birth', [self.ADA], '1849'),
+                                         self._claim('c-3', 'census', [self.ADA], '1850')]), [])
+        self.assertEqual(self._problems([self._claim('c-1', 'baptism', [self.ADA], '1880'),
+                                         self._claim('c-2', 'census', [self.ADA], '1850')]), [])
+
     def test_a_burial_stands_in_for_a_missing_death(self) -> None:
         found = self._problems([self._claim('c-1', 'burial', [self.ADA], '1880'),
                                 self._claim('c-2', 'census', [self.ADA], '1900')])
