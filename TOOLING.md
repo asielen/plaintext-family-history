@@ -572,7 +572,7 @@ fha claim new --source s-id --type TYPE --value "…" [--date DATE]
 - status only: several distinct ids with a field flag or `--clear` are refused;
 - every id checked before any write; one bad id refuses all, naming it;
 - duplicates applied once, in order, and reported;
-- a batch accept holds back a birth, death, burial or marriage claim that an open question touches (its `refs:` name a person the claim names and either the claim's source or the claim; `_lib.identity_open_vitals`, the rule the site marks such a fact by, §12): each is listed apart, with the question and the one-claim command, and the rest are accepted; the run exits 1. A single-claim accept is unchanged, and so are the other statuses;
+- a batch accept holds back a birth, death, burial or marriage claim that an open question touches (its `refs:` name a person the claim names and either the claim's source or the claim, an old code that a merge left in either counting as the person it was merged into; `_lib.identity_open_vitals`, the rule the site marks such a fact by, §12): each is listed apart, with the question and the one-claim command, and the rest are accepted; the run exits 1. A single-claim accept is unchanged, and so are the other statuses;
 - each claim goes through the single-claim write; the index catches up once, after the last claim (§2), and any `fha index` reminders fold into one line; a mid-batch failure stops, naming what was and was not applied and the command that finishes the rest.
 
 ### Accepting a death marks the person not living
