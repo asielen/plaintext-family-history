@@ -11490,6 +11490,9 @@ class _SiteBuilder:
         self._organizations_cache: list[dict] | None = None
         self._index_entries: dict | None = None   # `_search_entries`, once per build
         self._entry_pids: dict[str, str] = {}     # a search entry's href -> its p-id
+        # p-id -> the occupations that person's page prints, for the search
+        # file (`_printed_work`): claim id -> the words as printed (HTML).
+        self._person_work: dict[str, dict[str, str]] = {}
         self._faces_attached = False              # `_attach_row_faces` has run
         # How many claims each source page shows, for the Sources index's
         # record cards (filled as source pages are built, before the index).
@@ -15309,9 +15312,11 @@ class _SiteBuilder:
             # `unworded`: the sentence was held back, so a reader of this
             # context (a person's Records row, a photo page) leads with the
             # kind ("Funeral") and keeps the date and place, not the words.
-            'claims': [{k: c[k] for k in ('type', 'value', 'date', 'place', 'persons_html',
-                                          'status', 'confidence', 'supports', 'row_id',
-                                          'marks', 'about', 'named', 'unworded')}
+            # `claim_id` is never printed: it says which fact a row gave
+            # (`_printed_work`).
+            'claims': [{k: c[k] for k in ('claim_id', 'type', 'value', 'date', 'place',
+                                          'persons_html', 'status', 'confidence', 'supports',
+                                          'row_id', 'marks', 'about', 'named', 'unworded')}
                        for c in claims]}
         self._source_claim_counts[sid] = len(claims)
         self._source_differ_counts[sid] = sum(1 for c in claims if c['mark'] == 'conflicts')
@@ -17403,6 +17408,9 @@ class _SiteBuilder:
         # The same list as the Records table: a row per record, with its
         # picture, what it says about the person and the filter bar's keys.
         records = self._person_records(pid, sources, page_dir)
+        work = self._printed_work(pid, records, roles, periods)
+        if work:
+            self._person_work[pid] = work
         family = self._person_family(pid, page_dir)
         friends = self._person_friends(pid, page_dir, getattr(self, '_page_friends_text', None))
         vitals = self._vitals_cached(pid)
@@ -17553,6 +17561,33 @@ class _SiteBuilder:
                          {'person': ctx, 'root_prefix': '..'})
         self._footnotes = None        # footnotes are strictly person-page-scoped
         self._fn_on_page = False
+
+    def _printed_work(self, pid: str, records: dict, roles: list[dict],
+                      periods: list[dict]) -> dict[str, str]:
+        """The occupations a person's page prints, as {claim id: the words
+        printed (HTML)}, read from the very rows the page is given: what a
+        record says of them in Records, a row of the Roles panel, a job's
+        line in Life at a glance (`periods`). The search box knows a person's
+        work by these words and no others (`_search_occupations`), so a
+        record with no page here, a claim shown without its wording and a
+        part the owner left off the page put nothing in the file every
+        visitor downloads. A claim the page prints twice keeps its fuller
+        words, the record's own."""
+        hidden = self._hidden_sections('person.html', Path(_page_filename(pid)))
+        out: dict[str, str] = {}
+        if 'records' not in hidden:
+            for said in (x for row in records['rows'] for x in row.get('says') or ()):
+                if said['_fact'][0] == 'occupation' and str(said['value']).strip():
+                    out.setdefault(said['_claim'], str(said['value']))
+        if 'roles' not in hidden:
+            for row in roles:
+                for cid in row['_claims'] if str(row['detail']).strip() else ():
+                    out.setdefault(cid, str(row['detail']))
+        if 'timeline' not in hidden:
+            for work in (e['work'] for p in periods for e in p['entries'] if e.get('work')):
+                for cid in work['claims']:
+                    out.setdefault(normalize_id(str(cid)), str(work['words']))
+        return out
 
     def _person_page_sections(self, pid: str) -> list[str]:
         """The optional sections the owner turned on for this person's page
@@ -17801,7 +17836,7 @@ class _SiteBuilder:
     def _person_roles(self, pid: str, page_dir: Path) -> list[dict]:
         """The roles panel beside Key facts (#606): what the person did, one
         row per kind and line of detail, oldest first, as [{'kind', 'icon',
-        'years', 'detail' (Markup), 'source_html'}].
+        'years', 'detail' (Markup), 'source_html', '_claims' (their ids)}].
 
         The detail is the claim's `value_org` when it names one, else its
         `value` with a leading "Thomas Hartley - occupation:" taken off
@@ -17841,7 +17876,8 @@ class _SiteBuilder:
             years = self._claim_years(r['date_edtf'], r['date_min'])
             group = groups.setdefault((key, same), {
                 'kind': kind, 'icon': icon_name, 'words': words, 'years': [],
-                'dates': [], 'sources': [], 'cites': [], 'first': len(groups)})
+                'dates': [], 'sources': [], 'cites': [], 'claims': [], 'first': len(groups)})
+            group['claims'].append(normalize_id(str(r['id'])))
             if years:
                 group['years'].extend(years)
             if r['date_edtf']:
@@ -17862,6 +17898,7 @@ class _SiteBuilder:
                 # Numbers side by side read "3,6", as in Key facts.
                 'source_html': self._markup('<sup class="fn-sep">,</sup>'.join(
                     c for c in (self._cite_claim(cid, sid, page_dir) for sid, cid in g['cites']) if c)),
+                '_claims': g['claims'],
                 'sort': (lo is None, lo or 0, g['first']),
             })
         out.sort(key=lambda row: row['sort'])
@@ -21430,8 +21467,10 @@ class _SiteBuilder:
                                                 first['place_text'], page_dir)
             words = (f'Worked as {_escape(site_milestones.with_article(job))}'
                      + (f' {prep} {place}' if place else ''))
-            self._milestone_add(ctx, rows, site_milestones.WORK, first, words,
-                                [r for r, _passing in recs])
+            row = self._milestone_add(ctx, rows, site_milestones.WORK, first, words,
+                                      [r for r, _passing in recs])
+            # The job as the line gives it, for the search box (`_printed_work`).
+            row['entry']['work'] = {'words': _escape(job), 'claims': row['claims']}
         for _key, recs in schools.items():
             recs.sort(key=lambda x: self._milestone_when(ctx, x[0]))
             # Graduation is dated by the earliest record that says a degree.
@@ -23532,6 +23571,7 @@ class _SiteBuilder:
                               str(c.get('place') or ''),
                               '' if c.get('type') in _COPY_SAME_EVENT_TYPES
                               else str(c.get('value') or '').strip().casefold()),
+                    '_claim': normalize_id(str(c.get('claim_id') or '')),
                     'mark': mark, 'supports': c.get('supports') or '',
                     'value': '' if c.get('unworded') else c.get('value') or '',
                     'where': self._markup(where),
@@ -35585,9 +35625,9 @@ class _SiteBuilder:
         The search file is downloaded by every visitor, so it holds only
         what the site's own pages already show, and only names, years and
         titles: no claim values, prose or citations that could carry
-        something private with them. The one claim read is an occupation the
-        person's own page already gives (`_search_occupations`), and only
-        of someone who has died and is not restricted, in every build.
+        something private with them. The one exception is an occupation, in
+        the words the person's own page prints (`_attach_work`), added when
+        the file is written.
 
         On a shared build an entry has to pass two gates. The site's: a page
         exists for it (`person_pages`, `source_pages`, decided once in
@@ -35651,15 +35691,6 @@ class _SiteBuilder:
             return [found[k] for k in sorted(found, key=lambda k: (found[k]['label'].lower(), k))]
 
         surname_of = {pid: g['slug'] for g in self._surname_groups() for pid in g['pids']}
-        # Asked once for everybody, so a big family's build does not ask it
-        # of thousands of people with no occupation on file.
-        worked = {r[0] for r in self.conn.execute(
-            "SELECT DISTINCT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id "
-            "WHERE c.type = 'occupation' AND c.status = 'accepted'")}
-        # The people a claim's `roles:` names and its `persons:` leaves out.
-        only_in_roles: dict[str, list[str]] = {}
-        for cid, other, _role in self._claim_role_people():
-            only_in_roles.setdefault(cid, []).append(other)
         people = []
         for pid in sorted(self.person_pages):
             row = self.person_meta[pid]
@@ -35676,9 +35707,6 @@ class _SiteBuilder:
             spouses = married(pid, set(tokens.split()))
             if spouses:
                 entry['m'] = spouses
-            jobs = self._search_occupations(pid, row, only_in_roles) if pid in worked else []
-            if jobs:
-                entry['o'] = jobs
             # What the People index and the pickers show beside the name:
             # the name as the family knew her, the year to sort by, and one
             # line that tells two people of one name apart.
@@ -35776,36 +35804,51 @@ class _SiteBuilder:
         self._index_entries = out
         return out
 
-    def _search_occupations(self, pid: str, row, only_in_roles: dict[str, list[str]]) -> list[dict]:
+    def _attach_work(self, entries: dict) -> dict:
+        """Give each person in the search file the work they can be found by
+        (`o`, `_search_occupations`). Done when the file is written, because
+        it is read from what their page printed and the entries are first
+        asked for before any page is made."""
+        # The people a claim's `roles:` names and its `persons:` leaves out.
+        only_in_roles: dict[str, list[str]] = {}
+        for cid, other, _role in self._claim_role_people():
+            only_in_roles.setdefault(cid, []).append(other)
+        for entry in entries['people']:
+            jobs = self._search_occupations(self._entry_pids[entry['href']], only_in_roles)
+            if jobs:
+                entry['o'] = jobs
+        return entries
+
+    def _search_occupations(self, pid: str, only_in_roles: dict[str, list[str]]) -> list[dict]:
         """The work a person can be found by, so "bookkeeper" finds Thomas
         Hartley: one `{'t': its search words, 'label': the words his page
         gives}` per occupation, in date order.
 
-        Read through the roles panel's own filters (`_person_role_claims`),
-        and only while his page gives it: among a record's facts under
-        Records, in the Roles panel when that is on, or on the timeline,
-        which needs a date. The file must add nothing about anyone it should
-        be careful of, so a living, unknown or restricted person, a
-        restricted claim or source, and a claim that also names someone held
-        back (in its `persons:` or, `only_in_roles`, in its `roles:` alone)
-        give nothing. The preview's own pages hold nothing back, so the
-        shared export reader is asked in every build
-        (`_shared_export_privacy`)."""
+        The words are the ones his page printed (`_printed_work`), never the
+        record's own read again here: an occupation his page leaves out is
+        not in the file. A second gate stands behind that one, since the
+        preview's pages hold nothing back and nobody can take back a file:
+        the Roles panel's filters (`_person_role_claims`), then the shared
+        export reader in every build (`_shared_export_privacy`). A living,
+        unknown or restricted person, a restricted claim or source, and a
+        claim that also names someone held back (in its `persons:` or,
+        `only_in_roles`, in its `roles:` alone) give nothing."""
+        printed = self._person_work.get(pid)
+        if not printed:
+            return []
         privacy = self._shared_export_privacy()
 
         def held_back(person) -> bool:
             return (person is None or self._person_is_redacted(person)
                     or person_withheld(self.conn, person, privacy, self.person_meta.get,
                                        carried=self._living_survivors()))
-        if held_back(row):
+        if held_back(self.person_meta.get(pid)):
             return []
-        hidden = self._hidden_sections('person.html', Path(_page_filename(pid)))
-        listed = 'records' not in hidden or ('roles' not in hidden and 'roles' in self._person_page_sections(pid))
-        timeline = 'timeline' not in hidden
         out: list[dict] = []
         seen: set[str] = set()
         for claim, _key in self._person_role_claims(pid):
-            if (claim['type'] != 'occupation' or not (listed or (timeline and claim['date_min']))
+            said = printed.get(normalize_id(str(claim['id'])))
+            if (claim['type'] != 'occupation' or not said
                     or normalize_id(str(claim['id'])) in privacy.restricted_claims
                     or claim['source_id'] in privacy.restricted_sources
                     or not self.conn.execute(f'SELECT 1 FROM sources s WHERE s.id = ? AND {public_source_sql("s")}',
@@ -35815,8 +35858,9 @@ class _SiteBuilder:
                 'SELECT person_id FROM claim_persons WHERE claim_id = ?', (claim['id'],))]
             if any(held_back(self.person_meta.get(p)) for p in named + only_in_roles.get(claim['id'], [])):
                 continue
-            words = _role_detail_words(str(claim['value'] or ''), claim['type'], self._person_name_forms(pid))
-            label = self._value_words(words).strip()
+            words = re.sub(r'<[^>]+>', '', self._filled(said, 'search-data.js'))
+            label = _role_detail_words(' '.join(html.unescape(words).split()), claim['type'],
+                                       self._person_name_forms(pid))
             tokens = ' '.join(t for t in _search_tokens(label).split() if len(t) > 2)
             if tokens and tokens not in seen:
                 seen.add(tokens)
@@ -35928,7 +35972,7 @@ class _SiteBuilder:
         turning search off, or a person becoming private, never leaves a
         stale copy behind."""
         self._page_label = 'search.html'
-        entries = self._attach_row_faces(self._search_entries())
+        entries = self._attach_work(self._attach_row_faces(self._search_entries()))
         data = {'v': 1, 'fold': _search_fold_table(),
                 **{k: v for k, v in entries.items() if k != 'sources'}}
         self._write_data_js('search-data.js', 'FHA_SEARCH', data, 'the search box finds nothing')
@@ -38676,10 +38720,10 @@ class _SiteBuilder:
         wrote, its warnings, and what it leaves for the pages built after
         it (the photos it showed, for their photo pages; a place's tally,
         for the Places index; a source's claim count, for the Sources
-        index; a source's facts, for its photo's page). With a `plan` that
-        does not name the page, the page is not built: the last build's
-        record of it is read back instead, so the shared pages see exactly
-        what a full build would have given them.
+        index; a source's facts, for its photo's page; a person's work, for
+        the search file). With a `plan` that does not name the page, the page
+        is not built: the last build's record of it is read back instead, so
+        the shared pages see exactly what a full build would have given them.
 
         With a journal, the unit's line is written once its files are (a
         source page's once "Related sources" are drawn into it). A unit that
@@ -38782,6 +38826,8 @@ class _SiteBuilder:
                 rec['tally'] = [sorted(pids), sorted(sids)]
                 if rid in self._place_glance:
                     rec['glance'] = self._place_glance[rid]
+            elif kind == 'p' and rid in self._person_work:
+                rec['work'] = self._person_work[rid]
             raw = rec
             # The record outlives this build and its markers would not.
             rec = self._record_words(rec, key)
@@ -39054,6 +39100,8 @@ class _SiteBuilder:
             self._place_tally[rid] = (set(pids), set(sids))
             if isinstance(rec.get('glance'), dict):
                 self._place_glance[rid] = rec['glance']
+        elif kind == 'p' and 'work' in rec:
+            self._person_work[rid] = rec['work']
 
     def _merge_unit(self, rec: dict, *, replayed: bool, key: str = '') -> None:
         """Add one page's leavings to the build, in the order pages are

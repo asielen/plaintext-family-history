@@ -17,6 +17,7 @@ half is checked with node where node is installed (CI's runner has it; a
 machine without node skips those tests).
 """
 
+import html
 import importlib.util
 import json
 import os
@@ -596,6 +597,61 @@ class OccupationTests(_Base):
         self.assertEqual(self.jobs(), {})
         page = (self.root / 'shared' / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
         self.assertNotIn('ookkeeper', page)
+
+    WALTER = 'p-3333333333'      # living, and in a photograph with Thomas
+
+    def seed_photograph(self):
+        """A photograph that names a living man, so it has no page on the
+        family site and no row on Thomas's: two jobs of his are read off it,
+        one with a date and one without."""
+        self.seed()
+        self.person(self.WALTER, 'Walter Livesey', living='true', sex='M')
+        self.source('s-ffffffffff', 'The shop front', source_type='photo')
+        self.conn.execute('INSERT INTO source_people(source_id, person_id) VALUES (?,?)',
+                          ('s-ffffffffff', self.WALTER))
+        self.job('c-0000000010', THOMAS, 'Kept the ferry with Walter Livesey', date=None, sid='s-ffffffffff')
+        self.job('c-0000000011', THOMAS, 'grocer, Walter Livesey his clerk', date='1885', sid='s-ffffffffff')
+
+    def test_a_record_with_no_page_gives_the_search_file_no_words_of_its_own(self):
+        self.seed_photograph()
+        jobs = self.jobs()
+        page = (self.root / 'shared' / 'persons' / f'{THOMAS}.html').read_text(encoding='utf-8')
+        self.assertFalse((self.root / 'shared' / 'sources' / 's-ffffffffff.html').exists())
+        for words in ('ferry', 'Livesey'):
+            with self.subTest(words):
+                self.assertNotIn(words, page)
+                self.assertNotIn(words.lower(), self.data_text(self.root / 'shared').lower())
+        # The dated one makes a line on his timeline, "Worked as a grocer",
+        # and that is all the search box may know of it.
+        self.assertIn('Worked as a grocer', page)
+        self.assertEqual(jobs, {'Thomas Edward Hartley': [
+            'Bookkeeper, Plains Junction Railroad', 'grocer', 'farmhand']})
+
+    def test_every_word_of_a_job_the_box_can_find_is_on_the_persons_page(self):
+        self.seed_photograph()
+        self.person(STUB, 'Ann Price', tier='stub')
+        self.job('c-0000000012', STUB, 'milliner to the gentry of Elm Creek', date=None)
+        written = {path: path.read_text(encoding='utf-8') for pid in (THOMAS, STUB)
+                   for path in (self.root / 'people').glob(f'*{pid}.md')}
+        found = set()
+        for hide in ('', 'records', 'timeline', 'records, timeline'):
+            for roles in (False, True):
+                extra = ('page_sections: [roles]\n' if roles else '') + (
+                    f'site:\n  hide: [{hide}]\n' if hide else '')
+                for path, text in written.items():
+                    path.write_text(text.replace('living: false\n', f'living: false\n{extra}'), encoding='utf-8')
+                for linked in (False, True):
+                    self.jobs(linked=linked)
+                    out = self.root / ('linked' if linked else 'shared')
+                    for entry in self.data(out)['people']:
+                        page = (out / entry['href']).read_text(encoding='utf-8').split('<main', 1)[1]
+                        shown = set(site._search_tokens(html.unescape(re.sub(r'<[^>]+>', ' ', page))).split())
+                        for job in entry.get('o', ()):
+                            found.add(job['label'])
+                            with self.subTest(job['label'], hide=hide, roles=roles, linked=linked):
+                                self.assertLessEqual(set(job['t'].split()), shown)
+        self.assertLessEqual({'Bookkeeper, Plains Junction Railroad', 'grocer', 'farmhand',
+                              'milliner to the gentry of Elm Creek'}, found)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_typing_the_work_finds_the_person_and_says_why(self):
