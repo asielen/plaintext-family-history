@@ -615,6 +615,7 @@ from _lib import (
     CAMERA_RAW_SUFFIXES,
     PHOTO_EXTENSIONS,
     PICTURE_SUFFIXES,
+    picture_order,
     photos_ignore_matcher,
     photos_ignore_patterns,
     pip_command,
@@ -28435,15 +28436,14 @@ class _SiteBuilder:
             return None
         try:
             rows = self.conn.execute(
-                'SELECT path FROM source_files WHERE source_id = ? '
-                'AND COALESCE(exists_on_disk,1) = 1 '
-                'ORDER BY COALESCE(derived,0), path',
+                'SELECT path, COALESCE(derived,0) FROM source_files WHERE source_id = ? '
+                "AND COALESCE(exists_on_disk,1) = 1 AND path != ''",
                 (sid,),
             ).fetchall()
         except sqlite3.DatabaseError:
             return None
         noted = self._noted_picture(ref)
-        for p in sorted((r['path'] for r in rows if r['path']), key=lambda p: p != noted):
+        for p, _derived in sorted(rows, key=lambda r: (r[0] != noted, picture_order(*r))):
             if Path(p).suffix.lower() not in _IMAGE_SUFFIXES:
                 continue
             try:

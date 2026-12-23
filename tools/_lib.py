@@ -6900,12 +6900,19 @@ def noted_picture(meta: dict, sid: str) -> str | None:
                 next((p for p in listed if name(p) == name(path) and key(p) not in others), None))
 
 
+def picture_order(path: str, derived: bool = False) -> tuple[bool, bool, str]:
+    """Sorts a record's pictures, the one to show first: an original before a
+    copy made from it, a picture before a back, a negative or an envelope
+    (`rose-back.jpg` sorts before `rose.jpg`), then by name."""
+    side = parse_media_filename(PurePosixPath(path).stem).part_kind
+    return derived, side in ('back', 'negative', 'attached'), path
+
+
 def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str | None:
     """The picture `fha site` shows for a source's code, given for a portrait
     or for a picture in a story: the one noted when two records were joined
     (`noted_picture`), else the one the photo catalog (`conn`) has under the
-    code, else the record's first picture by name, an original before a copy
-    made from it."""
+    code, else the record's first picture (`picture_order`)."""
     noted = noted_picture(meta, sid)
     if noted:
         return noted
@@ -6914,15 +6921,9 @@ def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str 
         return path.removeprefix('MISSING:')
     files = [f if isinstance(f, dict) else {'file': f}
              for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])]
-    pictures = sorted(p for p in ((flag_true(f.get('derived')), str(f.get('file')).replace('\\', '/'))
-                                  for f in files)
-                      if PurePosixPath(p[1]).suffix.lower() in PICTURE_SUFFIXES)
-    first = [p for derived, p in pictures if derived == pictures[0][0]]
-    if first and first[0].startswith('photos/'):
-        # The name of a photo's back can sort before that of its front, and
-        # the front is what shows once `fha photoindex` has read them.
-        return select_variation_primary(first, lambda p: parse_media_filename(PurePosixPath(p).stem))
-    return first[0] if first else None
+    return min((picture_order(str(f.get('file')).replace('\\', '/'), flag_true(f.get('derived')))
+                for f in files if PurePosixPath(str(f.get('file'))).suffix.lower() in PICTURE_SUFFIXES),
+               default=(None,))[-1]
 
 
 def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,

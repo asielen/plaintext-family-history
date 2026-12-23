@@ -336,15 +336,18 @@ class PlacedPictureTests(unittest.TestCase):
                 with self.subTest(listed=listed, catalog=catalog):
                     self.assertEqual(self.shown(catalog=catalog), {self.A: self.PORCH, self.B: self.PORCH})
 
-    def test_joined_before_the_photos_were_scanned(self) -> None:
-        """The code keeps the front of the photo, as after `fha photoindex`,
-        though the name of its back sorts first."""
+    def test_the_front_of_a_photo_before_the_photos_were_scanned(self) -> None:
+        """Its back has the name that sorts first. The join keeps the front,
+        which is what shows after `fha photoindex` too."""
         front, back = 'photos/rose.jpg', 'photos/rose-back.jpg'
         self.archive({self.A: [back, front], self.B: [self.HOUSE]},
                      {back: self.A, front: self.A, self.HOUSE: self.B}, scanned=False)
+        then = {self.A: front, self.B: self.HOUSE}
+        self.assertEqual(self.shown(catalog=False), then)
         self.merge(self.A, self.B)
+        self.assertEqual(self.shown(catalog=False), then)
         self.scan()
-        self.assertEqual(self.shown(catalog=True), {self.A: front, self.B: self.HOUSE})
+        self.assertEqual(self.shown(catalog=True), then)
 
 
 if __name__ == '__main__':
