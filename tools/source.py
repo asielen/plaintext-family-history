@@ -199,8 +199,7 @@ CODE MAP
   _plan_people / _people_aliases / _listed_person - who the people list names, by
                                 p-id, by name or by a merged record's id
   _field_comments / _key_line_note - the comments in one header field, to keep or name
-  _pages_with_old_type        - whose own page lists the source under its old type
-  _say_what_is_left           - that, and what the undo command cannot bring back
+  _say_what_is_lost           - what the undo command cannot bring back
   _odd_source_values          - what it warns about and never refuses
   _MergeRefused               - a merge refusal found before any write
   _merge_read_keywords / _merge_write_keywords - exiftool seams (the _lib
@@ -247,7 +246,6 @@ import yaml
 from _lib import (
     FieldEdit,
     edtf_bounds,
-    find_generated_region,
     format_edtf_error,
     format_source_type_error,
     frontmatter_with_field,
@@ -275,7 +273,6 @@ from _lib import (
     frontmatter_key_line_indexes,
     frontmatter_value_end,
     link_field_refs,
-    parse_filename,
     path_to_alias,
     person_alias_map,
     read_embedded_keywords,
@@ -295,7 +292,6 @@ from _lib import (
     SurvivorAliasMap,
     resolve_typed_ref,
     through_survivors,
-    walk_files,
     written_link_display,
     yaml_list_link_text,
     private_fence_spans,
@@ -3775,52 +3771,17 @@ def _plan_people(listed: list, adding: list[str], removing: list[str],
                        staying + [through_survivors(pid, aliases) for pid in add])
 
 
-def _say_what_is_left(result: Result, archive_root: Path, undo: bool, lost: list[str],
-                      pages: list[str], dry_run: bool) -> None:
+def _say_what_is_lost(result: Result, undo: bool, lost: list[str], dry_run: bool) -> None:
     """After a change, or in its preview: what the undo command does not bring
-    back, and whose own page still lists the source under its old type."""
-    lead = '[dry-run] ' if dry_run else ''
-    if lost:
-        if undo:
-            back = ('The command that undoes this would not bring back' if dry_run
-                    else 'That command does not bring back')
-        else:
-            back = 'No command would bring back' if dry_run else 'No command brings back'
-        result.add('warning', f'{lead}{back}: {"; ".join(lost)}.')
-    if pages:
-        names = record_display_names(archive_root, pages)
-        some = [f'{names[p]} ({fmt_id_display(p)})' if p in names else fmt_id_display(p)
-                for p in pages[:5]]
-        result.add('info', (
-            f'{lead}Pages that {"would still" if dry_run else "still"} list it under its old type: '
-            f'{", ".join(some)}{f" and {len(pages) - 5} more" if len(pages) > 5 else ""}. To bring '
-            f'them up to date{" afterwards" if dry_run else ""}:\n  {fha_launcher()} views refresh '
-            f'--around {" ".join(map(fmt_id_display, pages))} --degrees 0'))
-
-
-def _pages_with_old_type(archive_root: Path, sid: str, kind: str, record: str) -> list[str]:
-    """The people whose own page lists this source under another type or in
-    another folder: the `## Sources` lines `fha views` wrote before the change."""
-    people: list[str] = []
-    for path in sorted(walk_files(archive_root / 'people', suffix='.md')):
-        parsed = parse_filename(path)
-        try:
-            text = path.read_text(encoding='utf-8')
-        except (OSError, UnicodeDecodeError):
-            continue
-        if not parsed or parsed['id_type'] != 'P' or sid not in text.lower():
-            continue
-        lines = text.split('\n')
-        region = find_generated_region(lines, 'sources-index')
-        group = ''
-        for line in lines[slice(*region)] if isinstance(region, tuple) else ():
-            heading = re.fullmatch(r'\*\*(.+)\*\*\s*', line)
-            if heading:
-                group = heading.group(1)
-            elif sid in line.lower() and (group != kind or record not in line):
-                people.append(normalize_id(parsed['id_str']))
-                break
-    return people
+    back."""
+    if not lost:
+        return
+    if undo:
+        back = ('The command that undoes this would not bring back' if dry_run
+                else 'That command does not bring back')
+    else:
+        back = 'No command would bring back' if dry_run else 'No command brings back'
+    result.add('warning', f'{"[dry-run] " if dry_run else ""}{back}: {"; ".join(lost)}.')
 
 
 def _plan_retype_moves(
@@ -3947,15 +3908,12 @@ def run_source_set(
 
     What that command cannot bring back (the date and note of a web link, a
     comment that went with a line, a name he chose for someone) is named, in
-    the preview too, and so are the people whose own page still lists the
-    source under its old type.
+    the preview too.
 
     `data`: {'status': 'ok'|'already'|'dry-run'|'not-found'|'refused'|'failed',
-    'source_id', 'path', 'changed_fields', 'moved', 'undo', 'lost',
-    'views_people'}."""
+    'source_id', 'path', 'changed_fields', 'moved', 'undo', 'lost'}."""
     result = Result(data={'status': None, 'source_id': None, 'path': None,
-                          'changed_fields': [], 'moved': [], 'undo': None, 'lost': [],
-                          'views_people': []})
+                          'changed_fields': [], 'moved': [], 'undo': None, 'lost': []})
 
     def refuse(message: str) -> Result:
         return result_fail(result, 'refused', message)
@@ -4197,18 +4155,14 @@ def run_source_set(
     for key in [k for k in meta if k in changed]:
         went = Counter(_field_comments(text, key)) - Counter(_field_comments(new_text, key))
         lost += [f'the comment {comment}' for comment in went.elements()]
-    pages = _pages_with_old_type(
-        archive_root, sid, source_type or '',
-        (new_path or path).relative_to(archive_root).as_posix()) if 'source_type' in changed else []
 
-    for line in _odd_source_values(after, meta, changed, still_named, missing, shown):
+    for line in _odd_source_values(after, meta, changed, still_named, missing):
         result.add('warning', line)
     base = f'{fha_launcher()} source set {shown} '
     result.data['changed_fields'] = sorted(changed)
     result.data['undo'] = base + ' '.join(undo) if undo else None
     result.data['moved'] = [(m['old'], m['new']) for m in moves]
     result.data['lost'] = lost
-    result.data['views_people'] = [fmt_id_display(p) for p in pages]
 
     moving = [f'{m["old"]} -> {m["new"]}' for m in moves]
     if new_path is not None:
@@ -4224,7 +4178,7 @@ def run_source_set(
                                          fromfile=f'{path} (before)', tofile=f'{path} (after)',
                                          lineterm=''):
             result.add('info', line)
-        _say_what_is_left(result, archive_root, bool(undo), lost, pages, dry_run)
+        _say_what_is_lost(result, bool(undo), lost, dry_run)
         result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
         return result
 
@@ -4242,7 +4196,7 @@ def run_source_set(
         result.add('info', f'Moved {line}')
     if undo:
         result.add('info', f'To undo: {result.data["undo"]}')
-    _say_what_is_left(result, archive_root, bool(undo), lost, pages, dry_run)
+    _say_what_is_lost(result, bool(undo), lost, dry_run)
     if '\n' in str(meta.get('citation') or '').strip() and 'citation' in changed:
         result.add('info', 'The old citation ran over several lines; the undo command holds it '
                            'as one.')
@@ -4251,7 +4205,7 @@ def run_source_set(
 
 
 def _odd_source_values(after: dict, before: dict, changed: set[str],
-                       still_named: list[dict], missing: list[str], shown: str) -> list[str]:
+                       still_named: list[dict], missing: list[str]) -> list[str]:
     """Warnings for values that read oddly once written (SPEC §2: check and
     warn, never override). Each names what to look at or the command for it.
     `still_named` holds the claims that name someone just taken off the list."""
@@ -4265,14 +4219,6 @@ def _odd_source_values(after: dict, before: dict, changed: set[str],
         earliest = edtf_bounds(_one_line(after['source_date']))[0]
         if earliest > datetime.date.today().isoformat():
             odd.append(f'The date {_one_line(after["source_date"])} is still to come. Check the year.')
-    if changed & {'source_type', 'people'} and kind == 'ephemera' and after.get('people'):
-        odd.append('Ephemera is for background material that is about nobody in the archive '
-                   '(SPEC §14), and this source lists people. Give it the type that fits, or '
-                   'take them off with --remove-person.')
-    if 'source_type' in changed and kind == 'dna' and str(
-            after.get('restricted') or 'false').strip().lower() == 'false':
-        odd.append('DNA records are always kept private (SPEC §14), and this one is not marked '
-                   f'yet. To mark it: {fha_launcher()} source restrict {shown}')
     if 'source_type' in changed:
         files = [str(f.get('file') or '') for f in after.get('files') or [] if isinstance(f, dict)]
         if kind == 'photo' and files and not any(f.startswith('photos/') for f in files):

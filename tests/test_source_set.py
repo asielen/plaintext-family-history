@@ -15,7 +15,6 @@ Covers:
     id is the person `fha index` reads there;
   * what the undo command cannot bring back (a link's date and note, a comment,
     a name he chose) is named, and a value that starts with a dash comes back;
-  * a new type says whose pages still list the source under the old one;
   * `set-title` says when the citation still quotes the old title.
 """
 
@@ -466,35 +465,8 @@ class TypeTests(_Base):
             reorganize._standalone_main(['--root', str(self.root), *words[1:], '--yes'])
         self.assertTrue((self.root / f'documents/census/census_{SID}.jpg').is_file(), said)
 
-    def test_people_whose_page_lists_it_under_the_old_type_are_named(self) -> None:
-        line = f'- 1880 census, Fairview [[{SID}]] - sources/other/census_{SID}.md'
-        other = f'- Kit [[{OTHER}]] - sources/other/kit_{OTHER}.md'
-        page = ('---\nid: {0}\nname: {1}\n---\n\n## Sources\n'
-                '<!-- GENERATED-BEGIN sources-index on 2026-02-01 - do not hand-edit -->\n'
-                '**other**\n\n{2}\n\n<!-- GENERATED-END sources-index -->\n\n## Notes\n{3}\n')
-        for pid, name, listed, own in (
-                (THOMAS, 'Thomas Edward Hartley', f'{other}\n{line}', ''),
-                (CALEB, 'Caleb Hartley', other, f'I found him in [[{SID}]].'),
-                ('p-a1b2c3d4e5', 'Margaret Cole', line, '')):
-            last, first = name.split()[-1].lower(), name.split()[0].lower()
-            self.write(f'people/stubs/{last}__{first}_{pid}.md', page.format(pid, name, listed, own))
-        code, preview = self.set('--type', 'census', '--dry-run')
-        code, said = self.set('--type', 'census')
-        self.assertEqual(code, EXIT_CLEAN, said)
-        for text in (preview, said):
-            about = next(ln for ln in text.splitlines() if 'old type' in ln)
-            self.assertIn(f'Thomas Edward Hartley ({THOMAS})', about)
-            self.assertIn('Margaret Cole (p-a1b2c3d4e5)', about)
-            self.assertNotIn('Caleb', about)
-            self.assertIn(f'views refresh --around p-a1b2c3d4e5 {THOMAS} --degrees 0', text)
-        # Undone before the pages were made again: they are right as they stand.
-        line = next(ln for ln in said.splitlines() if ln.startswith('To undo: '))
-        _code, again = self.run_cli(*shlex.split(re.sub(r'^To undo: \S*fha source ', '', line)))
-        self.assertNotIn('views refresh', again)
-
     def test_odd_types_are_written_and_warned_about(self) -> None:
-        for kind, words in (('ephemera', 'about nobody in the archive'), ('dna', 'source restrict'),
-                            ('proof-argument', '`authored`'), ('photo', 'documents folders')):
+        for kind, words in (('proof-argument', '`authored`'), ('photo', 'documents folders')):
             with self.subTest(kind=kind):
                 code, said = self.set('--type', kind)
                 self.assertEqual(code, EXIT_CLEAN, said)
