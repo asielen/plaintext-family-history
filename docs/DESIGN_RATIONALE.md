@@ -631,7 +631,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 27. Every tree sits in one frame that never catches the page's scroll
 
-**The rule.** Every family tree on the site sits in the frame of `vendor/fha-frame.js`: drag to move, two fingers or Ctrl and the wheel to zoom at the pointer, three buttons in the corner. The buttons are on the screen whenever the chart is, and never lie over a person: a wide drawing stops beside them, and on a phone they are a strip across the bottom of the screen that comes after the chart's last row. A plain wheel, and one finger until the chart is zoomed in, always scroll the page. A chart on paper is the whole chart, never the part on the screen.
+**The rule.** Every family tree on the site sits in the frame of `vendor/fha-frame.js`: drag to move, two fingers or Ctrl and the wheel to zoom at the pointer, three buttons in the corner. The buttons are on the screen whenever the chart is, and never lie over a person: a wide drawing stops beside them, and on a phone they are a strip across the bottom of the screen that comes after the chart's last row. A plain wheel, and one finger until the chart is zoomed in, always scroll the page, and a finger drawn sideways never leaves it. A chart on paper is the whole chart, never the part on the screen.
 
 **Why.** A relative who learns one tree has learned them all. A chart that takes the wheel traps a reader halfway down the page, and an older reader does not know why the page stopped. The frame moves the browser's own scroll position and the drawing's size, not the drawing's `viewBox`, so a box the keyboard reaches is brought into view by the browser, and saving or printing needs nothing put back.
 

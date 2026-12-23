@@ -9,7 +9,7 @@ What a relative gets:
   over a person. On a phone they are a strip across the foot of the screen
   while the chart is in view, which comes after the chart's last row.
 - The page always scrolls past a chart: a plain wheel and one finger never
-  catch on it.
+  catch on it, and a finger drawn sideways never leaves the page.
 - A drag never counts as a click. On the Charts page a click opens a small
   card beside the box ("Her page", "Start here"); elsewhere a box is a link.
 - Names open at 14px and years at 12, and the Charts page's controls are
@@ -31,6 +31,7 @@ import json
 import re
 import shutil
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -729,6 +730,35 @@ class TreeFrameTests(unittest.TestCase):
                     cdp.send('Input.dispatchTouchEvent', type=kind, touchPoints=[{'x': x, 'y': 300, 'id': 0}])
                 cdp.send('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
                 self.assertAlmostEqual(cdp.value(f'{SVG}.getBoundingClientRect().left') - left, -60, delta=3)
+
+    def finger(self, cdp, x, y, dx, dy, steps=11):
+        """One finger drawn from (x, y) by (dx, dy), as fast as a hand does it."""
+        cdp.send('Input.dispatchTouchEvent', type='touchStart', touchPoints=[{'x': x, 'y': y, 'id': 0}])
+        for i in range(1, steps + 1):
+            time.sleep(0.016)
+            cdp.send('Input.dispatchTouchEvent', type='touchMove', touchPoints=[{'x': x + dx * i / steps, 'y': y + dy * i / steps, 'id': 0}])
+        cdp.send('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+
+    def test_a_finger_drawn_across_a_chart_never_leaves_the_page(self):
+        # A finger with no more chart to move that way was the browser's own
+        # "Back", and the folds and the zoom were lost with the page.
+        turns = 'getComputedStyle(document.documentElement).overscrollBehaviorX'
+        for page in self.PAGES:
+            with self.subTest(page=page):
+                cdp = self.tab(page, phone=True)
+                here = cdp.value('location.href')
+                cdp.open((self.out / 'index.html').as_uri())
+                self.assertEqual(cdp.value(turns), 'auto', 'a page with no tree is left alone')
+                cdp.open(here)
+                cdp.wait_for(f'!!{SVG}', 30, 'the tree to be drawn')
+                self.assertEqual(cdp.value(turns), 'contain')
+                cdp.value(f"{BOX}.scrollIntoView({{block: 'center'}})")
+                cdp.frames(12)
+                x, y = self.where(cdp, '.tree-frame-box')
+                for _ in range(3):
+                    self.finger(cdp, 85, min(y, 700), 220, 0)
+                    cdp.frames(45)     # past the time the browser takes to go back
+                self.assertEqual(cdp.value('location.href'), here)
 
     def test_fit_shows_the_whole_chart(self):
         for page in self.PAGES:
