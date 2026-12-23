@@ -1389,9 +1389,9 @@ class PortraitTests(_Base):
     def notes(self, *argv: str) -> str:
         return self.ok(self.a.cli(NOTES_SRC, '--alone', '--reason', REASON, *argv))
 
-    def off(self) -> list[tuple[str, str]]:
-        return [(e['path'], e['photo']) for e in self.a.plan([NOTES_SRC], alone=True).data['field_edits']
-                if e['field'] == 'profile_photo']
+    def off(self, *with_it: str) -> list[tuple[str, str]]:
+        plan = self.a.plan([NOTES_SRC, *with_it], alone=True)
+        return [(e['path'], e['photo']) for e in plan.data['field_edits'] if e['field'] == 'profile_photo']
 
     def test_it_leaves_her_page_with_the_record_and_comes_back_with_it(self) -> None:
         self.portrait('edwin-and-nora.jpg')
@@ -1455,6 +1455,11 @@ class PortraitTests(_Base):
         before = self.a.read(self.NORA_FILE)
         self.notes('--apply')
         self.assertEqual(self.a.read(self.NORA_FILE), before)
+
+    def test_two_records_of_the_photo_that_go_together_do_not_keep_it(self) -> None:
+        self.lists(HARTLEY, self.PHOTO)
+        self.portrait('edwin-and-nora.jpg')
+        self.assertEqual(self.off(HARTLEY_SRC), [(self.NORA_FILE, self.PHOTO)])
 
     def test_another_photo_of_the_same_record_is_not_the_same_photo(self) -> None:
         # The notes hold two photos, which the catalog keeps together under
