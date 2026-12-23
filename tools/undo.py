@@ -3644,8 +3644,9 @@ def _cut_filing(history: _History, entry: dict, cut: _Kept) -> dict:
     out = {'how': 'to put that one back, then the same command again',
            'why': f'the filing of {name} was cut short, and has to be put back first.', 'files': files}
     if torn or plan.missing or plan.last or any(step[0] != 'make' for step in plan.steps) or (
-            # Another file with the name of one that is to go back: `fha undo` says to move it.
-            plan.conflicts and all(item.now == _NONE for item, _there in plan.conflicts)):
+            # Another file with the name of one that is to go back, or one that it was cut off
+            # in and that is not what it wrote: `fha undo` says to move it.
+            plan.conflicts and all(item.now in (_NONE, _CHANGED_SINCE) for item, _there in plan.conflicts)):
         out['text'] = f'A filing was cut short {when}, at {name}' + (
             f' ({done} of {cut.at["of"]} {"was" if done == 1 else "were"} filed)' if done else '') + '.'
     elif not apart:

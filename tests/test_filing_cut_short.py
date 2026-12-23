@@ -509,6 +509,27 @@ class BothDied(CutShortBase):
                      *(f'\n  {path.relative_to(self.archive).as_posix()}\n' for path in (photo, beside))):
             self.assertIn(word, said)
 
+    def test_the_copy_is_neither_of_the_two(self):
+        """The power cut spoiled it, or he has changed it since. It may be his,
+        so it stays, and he hears what to do with it."""
+        for beside_it in (True, False):
+            with self.subTest(beside_it=beside_it):
+                self.start_again()
+                before, photo, beside = self.half_way('inbox/farm.png')
+                photo.write_bytes(photo.read_bytes()[:-60] + bytes(60))
+                if not beside_it:
+                    beside.unlink()
+                now = self.held()
+                [said] = self.notices('inbox/none.txt', 'x')
+                self.assertRegex(said, r' at inbox/farm\.png\. Run `.*undo 1 .*` to put that one back, ')
+                code, said = self.undo()
+                self.assertEqual((code, self.held()), (EXIT_ERRORS, now))
+                self.assertIn(f'move {photo.relative_to(self.archive).as_posix()} to another folder', said)
+                photo.rename(self.archive.parent / 'farm.png')
+                code, said = self.undo()
+                self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), said)
+                self.assertEqual(self.notices('inbox/none.txt', 'x'), [])
+
 
 class WhatHeIsTold(CutShortBase):
     def setUp(self):
