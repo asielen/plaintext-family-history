@@ -1697,6 +1697,42 @@ class RedesignedSourcePageTests(_SourcePage):
         # Edith has no other record, so her notice has no neighbours at all.
         self.assertNotIn('class="source-step"', self.page('s-schoolnote'))
 
+    def test_a_step_gives_the_date_only_when_the_title_does_not(self):
+        # "March 1930, Marriage notice, 1930" said the year twice.
+        self.seed_census()
+        for sid, title, date, first in (('s-gggggggggg', 'Marriage notice, 1930', '1930-03', '1930-03-01'),
+                                        ('s-hhhhhhhhhh', 'Obituary', '1950-06', '1950-06-01')):
+            self.source(sid, title, source_type='newspaper', date=date)
+            self.claim('c-' + sid[2:], sid, 'death', date, [THOMAS])
+            self.conn.execute('UPDATE sources SET date_min = ? WHERE id = ?', (first, sid))
+        self.conn.execute("UPDATE sources SET date_min = '1940-04-01' WHERE id = ?", (CENSUS,))
+        self.build()
+        page = self.page()
+        step = page[page.index('<nav class="source-step"'):]
+        step = step[:step.index('</nav>')]
+        self.assertIn('<span>Marriage notice, 1930</span>', step)
+        self.assertNotIn('March', step)
+        self.assertIn('<span>June 1950, Obituary</span>', step)
+
+    def test_what_counts_as_a_title_that_gives_the_year(self):
+        for title, date, given in (
+                ('Marriage notice, 1871', '1871-03', True),
+                ('1880 U.S. Census', '1880-06', True),
+                ('Family notes, typed about 1940', '1940~', True),
+                ('Studio portrait c1895', '1895~', True),
+                ('Letters from camp, 1914-1918', '1914/1918', True),
+                ('Letters of the 1870s', '187X', True),
+                # Another year, no year, half of a span, a year for a
+                # decade: the date still says something the title does not.
+                ('Bible page for a birth in 1840', '1870', False),
+                ('Obituary', '1950', False),
+                ('Letters from camp, 1914', '1914/1918', False),
+                ('Letter of 1870', '187X', False),
+                ('Box 18711', '1871', False),
+                ('Marriage notice, 1871', '', False)):
+            with self.subTest(title=title, date=date):
+                self.assertIs(site._title_gives_year(title, site._humanize_edtf(date)), given)
+
     def test_a_living_person_is_never_the_one_a_shared_page_steps_through(self):
         # Most of the lodge roll is about the living lodger; the shared page
         # steps through Thomas's records and never names the lodger.

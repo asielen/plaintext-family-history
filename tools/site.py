@@ -7940,6 +7940,15 @@ def _humanize_edtf(edtf: str | None) -> str:
     return _lib_humanize_edtf(raw)
 
 
+def _title_gives_year(title: str, when: str) -> bool:
+    """Whether a record's title already gives the year of `when`, its date in
+    words, so a line that sets the date in front of the title can leave it
+    out: "Marriage notice, 1871" needs no "March 1871" before it. A date with
+    two years in it ("1914 to 1918") needs both in the title."""
+    years = re.findall(r'(?<!\d)\d{4}s?(?!\w)', when)
+    return bool(years) and all(re.search(rf'(?<!\d){y}(?!\w)', title) for y in years)
+
+
 # Record types whose wording is a sentence that already says what happened
 # ("Thomas Hartley born about 1840", "Ethel Hartley is a child of ..."): a
 # timeline line of one of these needs no "birth:" in front of it. A job, a
@@ -16141,14 +16150,16 @@ class _SiteBuilder:
         leads to the same person's next record, never a stranger's
         (`_record_step_lists`). Only dated records with a page here (the
         same rule as the related records), and none for a record with no
-        date, or with no main person the site shows."""
+        date, or with no main person the site shows. 'date' is '' when the
+        title already gives the year (`_title_gives_year`)."""
         out = {}
         for key, sid_ in zip(('prev', 'next'), self.source_step_ids(sid)):
             if sid_:
                 other = self.source_meta[sid_]
+                date = _humanize_edtf(str(other['date_edtf'] or '').strip())
                 out[key] = {'href': _rel_href(self.sources_dir / _page_filename(other['id']), page_dir),
                             'title': other['title'] or fmt_id_display(other['id']),
-                            'date': _humanize_edtf(str(other['date_edtf'] or '').strip())}
+                            'date': '' if _title_gives_year(other['title'] or '', date) else date}
         if not out:
             return None
         main = self._twin_checked('_source_main_person', sid)
