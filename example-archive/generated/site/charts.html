@@ -36,8 +36,7 @@
 <nav class="crumbs" aria-label="Where this is"><a href="index.html">Home</a></nav>
 <article class="chart-page" data-archive="The Hartley Family Archive">
   <h1 class="has-symbol"><img class="page-symbol" src="assets/symbols/page-trees.svg" width="37" height="42" alt="" aria-hidden="true">Family tree charts</h1>
-  <p class="index-lede">A fan, a pedigree or the descendants of anyone in the family. Click a name in the chart to open their page or start the chart from them.</p>
-  <p class="relate-link"><a href="related.html">How are two people related?</a></p>
+  <p class="index-lede chart-lede"><span data-chart-how hidden>Drag to move about. Choose anyone to open their page or start from them.</span> <a class="relate-link" href="related.html">How are two people related?</a></p>
   <div class="chart-tools" data-chart-tools hidden>
     <div class="chart-bar">
       <span class="seg" role="group" aria-label="Chart type" data-chart-types>
@@ -47,37 +46,42 @@
       </span>
       <span class="ctl ctl-picker chart-start" data-chart-picker hidden><svg class="icon icon-person" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A2.5 2.5 0 1 1 7.5 6.5A2.5 2.5 0 1 1 12.5 6.5ZM4.5 17C4.5 13.6 7 11.5 10 11.5S15.5 13.6 15.5 17"/></svg><label for="chart-start" class="visually-hidden">Start from</label>
         <input id="chart-start" type="search" placeholder="Start from a name" autocomplete="off"></span>
-      <label class="ctl ctl-select"><span class="chart-ctl-word">Generations</span><select id="chart-gen" data-chart-gen><option value="3">3</option><option value="4">4</option><option value="5" selected>5</option><option value="6">6 (for printing)</option>
-      </select><svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></label>
+      <label class="ctl ctl-select"><span class="chart-ctl-word">Generations</span><select id="chart-gen" data-chart-gen><option value="3">3</option><option value="4">4</option><option value="5" selected>5</option><option value="6">6</option>
+      </select><svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></label><details class="chart-menu">
+        <summary class="ctl">Options<svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></summary>
+        <div class="chart-panel" role="group" aria-label="What the chart shows">
+          <button type="button" class="pill" data-chart-opt="dates" aria-pressed="true">Dates</button>
+          <button type="button" class="pill" data-chart-opt="shade" aria-pressed="true"><span data-chart-shade-label>Shade men and women</span></button>
+          <button type="button" class="pill" data-chart-opt="walls" aria-pressed="true">Show unknown ancestors</button>
+        </div>
+      </details>
+      <details class="chart-menu">
+        <summary class="ctl">Print or save<svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></summary>
+        <div class="chart-panel chart-panel-print">
+          <label class="ctl ctl-select"><span class="chart-ctl-word">Paper</span><select id="chart-paper" data-chart-paper>
+            <option value="letter">Letter</option><option value="a4">A4</option>
+            <option value="tabloid">Tabloid</option><option value="a3">A3</option>
+          </select><svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></label>
+          <span class="seg" role="group" aria-label="Orientation">
+            <button type="button" data-chart-orient="landscape" aria-pressed="true"><svg class="icon icon-page-landscape" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5H17.5V14.5H2.5ZM5.5 8.5H14.5M5.5 11.5H11.5"/></svg>Landscape</button>
+            <button type="button" data-chart-orient="portrait" aria-pressed="false"><svg class="icon icon-page-portrait" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2.5H14.5V17.5H5.5ZM8 6.5H12M8 9.5H12M8 12.5H10.5"/></svg>Portrait</button>
+          </span>
+          <label class="ctl ctl-select" data-chart-across><span class="chart-ctl-word">Print on</span><select id="chart-tiles" data-chart-tiles>
+            <option value="1">one page</option><option value="2">two pages side by side</option><option value="4">four pages, two by two</option>
+          </select><svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></label>
+          <p class="note chart-print-why" role="status" data-chart-why hidden></p>
+          <button type="button" class="pill" data-chart-opt="preview" aria-pressed="false">Preview the page</button>
+          <div class="chart-panel-do">
+            <button type="button" class="ctl" data-chart-do="print"><svg class="icon icon-print" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 7.5V3H14.5V7.5M5.5 14H3V7.5H17V14H14.5M5.5 11.5H14.5V17H5.5Z"/></svg>Print the chart</button>
+            <button type="button" class="ctl" data-chart-do="pdf" title="Opens the print window: choose Save as PDF there"><svg class="icon icon-download" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5V12M6.5 8.5L10 12L13.5 8.5M4 13.5V16.5H16V13.5"/></svg>Save PDF</button>
+            <button type="button" class="ctl" data-chart-do="png" title="Pictures of people are left out of the saved chart."><svg class="icon icon-download" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5V12M6.5 8.5L10 12L13.5 8.5M4 13.5V16.5H16V13.5"/></svg>Save picture (PNG)</button>
+            <button type="button" class="ctl" data-chart-do="svg" title="Pictures of people are left out of the saved chart."><svg class="icon icon-download" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5V12M6.5 8.5L10 12L13.5 8.5M4 13.5V16.5H16V13.5"/></svg>Save SVG</button>
+          </div>
+        </div>
+      </details>
     </div>
-    <p class="chart-bar chart-options" role="group" aria-label="What the chart shows">
-      <button type="button" class="pill" data-chart-opt="dates" aria-pressed="true">Dates</button>
-      <button type="button" class="pill" data-chart-opt="shade" aria-pressed="true"><span data-chart-shade-label>Shade men and women</span></button>
-      <button type="button" class="pill" data-chart-opt="walls" aria-pressed="true">Show unknown ancestors</button>
-    </p><button type="button" class="ctl chart-print-toggle" aria-expanded="false" aria-controls="chart-print-tools" data-chart-print-toggle><svg class="icon icon-print" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 7.5V3H14.5V7.5M5.5 14H3V7.5H17V14H14.5M5.5 11.5H14.5V17H5.5Z"/></svg>Print settings</button>
-    <div class="chart-bar chart-print-tools" id="chart-print-tools" data-chart-print-tools>
-      <label class="ctl ctl-select"><span class="chart-ctl-word">Paper</span><select id="chart-paper" data-chart-paper>
-        <option value="letter">Letter</option><option value="a4">A4</option>
-        <option value="tabloid">Tabloid</option><option value="a3">A3</option>
-      </select><svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></label>
-      <span class="seg" role="group" aria-label="Orientation">
-        <button type="button" data-chart-orient="landscape" aria-pressed="true"><svg class="icon icon-page-landscape" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5H17.5V14.5H2.5ZM5.5 8.5H14.5M5.5 11.5H11.5"/></svg>Landscape</button>
-        <button type="button" data-chart-orient="portrait" aria-pressed="false"><svg class="icon icon-page-portrait" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2.5H14.5V17.5H5.5ZM8 6.5H12M8 9.5H12M8 12.5H10.5"/></svg>Portrait</button>
-      </span>
-      <label class="ctl ctl-select"><span class="chart-ctl-word">Print on</span><select id="chart-tiles" data-chart-tiles>
-        <option value="1">one page</option><option value="2">two pages side by side</option><option value="4">four pages, two by two</option>
-      </select><svg class="icon icon-down" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5L10 12.5L15 7.5"/></svg></label>
-      <button type="button" class="pill" data-chart-opt="preview" aria-pressed="false"><svg class="icon icon-print" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 7.5V3H14.5V7.5M5.5 14H3V7.5H17V14H14.5M5.5 11.5H14.5V17H5.5Z"/></svg>Preview the page</button>
-      <button type="button" class="ib" aria-label="Print the chart" title="Print the chart" data-chart-do="print"><svg class="icon icon-print" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 7.5V3H14.5V7.5M5.5 14H3V7.5H17V14H14.5M5.5 11.5H14.5V17H5.5Z"/></svg></button>
-    </div>
+    <p class="chart-save-msg" role="status" data-chart-msg></p>
   </div>
-
-  <p class="chart-selection" data-chart-selection aria-live="polite" hidden></p>
-  <p class="chart-zoom" data-chart-zoombar hidden>
-    <button type="button" class="ib" aria-label="Zoom in" title="Zoom in" data-chart-zoom="in"><svg class="icon icon-zoom" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8.5A4.5 4.5 0 1 1 4 8.5A4.5 4.5 0 1 1 13 8.5ZM11.7 11.7L16.5 16.5M6.5 8.5H10.5M8.5 6.5V10.5"/></svg></button>
-    <button type="button" class="ib" aria-label="Zoom out" title="Zoom out" data-chart-zoom="out"><svg class="icon icon-zoom-out" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8.5A4.5 4.5 0 1 1 4 8.5A4.5 4.5 0 1 1 13 8.5ZM11.7 11.7L16.5 16.5M6.5 8.5H10.5"/></svg></button>
-    <button type="button" class="ib" aria-label="Fit the chart to the page" title="Fit the chart to the page" data-chart-zoom="fit"><svg class="icon icon-fit" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5V3.5H7.5M12.5 3.5H16.5V7.5M16.5 12.5V16.5H12.5M7.5 16.5H3.5V12.5M7 7H13V13H7Z"/></svg></button>
-  </p>
   <div class="chart-sheet" data-chart-sheet>
     <div class="chart-body" data-chart-body>
       <section id="pedigree" class="section section-pedigree chart-fallback" aria-labelledby="pedigree-head">
@@ -88,14 +92,6 @@
 <p class="fha-tree-note">Thomas Edward Hartley’s family, tracing back through the generations →</p>
 <div class="chart-save" data-for="hartley-family-tree"></div>
 
-<script src="./vendor/fha-tree.js"></script>
-<script>
-(function () {
-  var el = document.getElementById('fha-pedigree');
-  if (!el || !window.FhaTree || !window.FhaTree.wrapStatic) return;
-  try { window.FhaTree.wrapStatic(el, {}); } catch (e) { /* a bad wrap must never blank the page */ }
-})();
-</script>
 
       </section>
     </div>
@@ -107,18 +103,12 @@
   </div><p class="note chart-key" data-chart-key hidden></p>
   <p class="note chart-paper-note" data-chart-paper-note hidden></p>
   <div class="chart-tiles-print" data-chart-tiles-print aria-hidden="true"></div>
-
-  <p class="chart-links" data-chart-links hidden>
-    <button type="button" class="chart-link" data-chart-do="pdf" title="Opens the print window: choose Save as PDF there">Save PDF</button>
-    <button type="button" class="chart-link" data-chart-do="png" title="Pictures of people are left out of the saved chart.">Save picture (PNG)</button>
-    <button type="button" class="chart-link" data-chart-do="svg" title="Pictures of people are left out of the saved chart.">Save SVG</button>
-    <span class="chart-save-msg" role="status" data-chart-msg></span>
-  </p>
   <noscript><p class="note">Turn on JavaScript in your browser to choose another person or chart, or to print a chart.</p></noscript>
 </article>
 <script src="data/search-data.js"></script>
 <script src="data/chart-data.js"></script>
 <script src="vendor/fha-index.js"></script>
+<script src="vendor/fha-frame.js"></script>
 <script src="vendor/fha-charts.js"></script>
 
 <div class="print-foot">

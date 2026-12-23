@@ -13499,6 +13499,8 @@ class VendoredLibraryTests(_Base):
 
     VENDOR = ROOT / 'tools' / 'templates' / 'vendor'
     LICENCES = VENDOR / 'licenses'
+    # The two example sites committed to be looked at.
+    SHOWCASES = ('example-archive/generated/site', 'example-archive/generated/site-workbench')
     # The project's own vendored code (MIT, part of Plaintext Family History)
     # needs no third-party licence file.
     OWN_CODE = {'fha-charts.js', 'fha-facts.js', 'fha-fold.js', 'fha-frame.js', 'fha-gallery.js', 'fha-home.js', 'fha-index.js', 'fha-map.js', 'fha-photo.js', 'fha-popup.js',
@@ -13559,17 +13561,34 @@ class VendoredLibraryTests(_Base):
 
     def test_committed_showcase_vendor_folders_match_the_template(self):
         # Every file under the template vendor folder (licences included) must
-        # match both committed showcase copies byte for byte.
-        for path in sorted(p for p in self.VENDOR.rglob('*') if p.is_file()):
-            rel_inside = path.relative_to(self.VENDOR).as_posix()
-            for showcase in ('example-archive/generated/site',
-                             'example-archive/generated/site-workbench'):
-                copy = ROOT / showcase / 'vendor' / rel_inside
+        # match both committed showcase copies byte for byte, and a script the
+        # template no longer has must be gone from them.
+        shipped = {p.relative_to(self.VENDOR).as_posix(): p for p in self.VENDOR.rglob('*') if p.is_file()}
+        for showcase in self.SHOWCASES:
+            folder = ROOT / showcase / 'vendor'
+            for rel_inside, path in sorted(shipped.items()):
+                copy = folder / rel_inside
                 with self.subTest(copy):
                     self.assertTrue(copy.is_file(),
                                     f'{copy} is missing - rebuild or copy the vendor folder.')
                     self.assertEqual(copy.read_bytes(), path.read_bytes(),
                                      f'{copy} is stale - copy {path} over it verbatim.')
+            with self.subTest(folder):
+                held = {p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()}
+                self.assertEqual(sorted(held - set(shipped)), [])
+
+    def test_committed_showcase_pages_load_only_scripts_that_are_there(self):
+        # The workbench pages are a snapshot: scripts are copied over them and
+        # the pages stay, so they go on asking for a script that was retired.
+        for showcase in self.SHOWCASES:
+            top = ROOT / showcase
+            with self.subTest(showcase):
+                # 404.html is shown at any address, so it names its scripts from the top ("/./vendor/").
+                missing = [f'{page.relative_to(top).as_posix()}: {src}'
+                           for page in sorted(top.rglob('*.html'))
+                           for src in re.findall(r'<script\b[^>]*?\s(?:data-)?src="([^"]+)"', page.read_text(encoding='utf-8'))
+                           if not (top / src[1:] if src.startswith('/') else page.parent / src).is_file()]
+                self.assertEqual(missing, [])
 
 
 class FanChartStyleTests(unittest.TestCase):
