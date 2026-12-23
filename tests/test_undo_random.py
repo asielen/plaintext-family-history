@@ -197,7 +197,7 @@ class Trouble:
                 return
             was_off, last, self.last = self.off, self.last, (event, args)
             what = last if event == 'open' and last[0] == 'shutil.copyfile' and (
-                last[1][1] == args[0]) else self.last       # (the copy, opening the file it makes)
+                str(last[1][1]) == args[0]) else self.last  # (the copy, opening the file it makes)
             try:
                 self.moment(lambda: real['see'](recorder, event, args))
             except SwitchedOff:
