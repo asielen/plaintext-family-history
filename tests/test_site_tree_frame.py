@@ -9,7 +9,8 @@ What a relative gets:
   over a person. On a phone they are a strip across the foot of the screen
   while the chart is in view, which comes after the chart's last row.
 - The page always scrolls past a chart: a plain wheel and one finger never
-  catch on it, and a finger drawn sideways never leaves the page.
+  catch on it. A sideways swipe on a chart never leaves the page, and one
+  on the words goes back, as on any page.
 - A drag never counts as a click. On the Charts page a click opens a small
   card beside the box ("Her page", "Start here"); elsewhere a box is a link.
 - Names open at 14px and years at 12, and the Charts page's controls are
@@ -1033,26 +1034,39 @@ class TreeFrameTests(unittest.TestCase):
                 self.finger(cdp, 195, 600, 0, -150, steps=8)
                 cdp.wait_for(f'scrollY > {was} + 250', 5, 'the page to run on')
 
-    def test_a_finger_drawn_across_a_chart_never_leaves_the_page(self):
-        # A finger with no more chart to move that way was the browser's own
-        # "Back", and the folds and the zoom were lost with the page.
-        turns = 'getComputedStyle(document.documentElement).overscrollBehaviorX'
-        for page in self.PAGES:
-            with self.subTest(page=page):
-                cdp = self.tab(page, phone=True)
-                here = cdp.value('location.href')
-                cdp.open((self.out / 'index.html').as_uri())
-                self.assertEqual(cdp.value(turns), 'auto', 'a page with no tree is left alone')
-                cdp.open(here)
-                cdp.wait_for(f'!!{SVG}', 30, 'the tree to be drawn')
-                self.assertEqual(cdp.value(turns), 'contain')
-                cdp.value(f"{BOX}.scrollIntoView({{block: 'center'}})")
-                cdp.frames(12)
-                x, y = self.where(cdp, '.tree-frame-box')
-                for _ in range(3):
-                    self.finger(cdp, 85, min(y, 700), 220, 0)
-                    cdp.frames(45)     # past the time the browser takes to go back
-                self.assertEqual(cdp.value('location.href'), here)
+    def test_a_swipe_on_a_chart_stays_on_the_page_and_one_on_the_words_goes_back(self):
+        # A finger, or two on a trackpad, with no more chart to move that way
+        # was the browser's own "Back", and the folds and the zoom were lost
+        # with the page. Then no swipe went back, wherever on the page it was.
+        home = (self.out / 'index.html').as_uri()
+        for page in (self.PAGES[0], self.PAGES[3], self.PAGES[4]):
+            for phone in (True, False):
+                with self.subTest(page=page, phone=phone):
+                    cdp = self.tab(page, phone)
+                    here = cdp.value('location.href')
+                    cdp.open(home)
+                    cdp.open(here)
+                    cdp.wait_for(f'!!{SVG}', 30, 'the tree to be drawn')
+
+                    def swiped(where):
+                        """The page the reader is on after a swipe there, and
+                        what the page's own rule for one was."""
+                        cdp.value(f"document.querySelector('{where}').scrollIntoView({{block: 'center'}})")
+                        cdp.frames(12)
+                        x, y = self.where(cdp, where)
+                        if phone:
+                            self.finger(cdp, 85, min(y, 700), 220, 0)
+                        else:
+                            self.mouse(cdp, 'mouseMoved', x, min(y, 700))
+                            self.mouse(cdp, 'mouseWheel', x, min(y, 700), deltaX=-900, deltaY=0)
+                        time.sleep(0.75)     # past the time the browser takes to go back
+                        return cdp.value('[location.href, getComputedStyle(document.documentElement).overscrollBehaviorX]')
+                    for _ in range(4):
+                        self.assertEqual(swiped('.tree-frame-box'), [here, 'contain'])
+                    went, rule = swiped('h1')
+                    self.assertEqual(rule, 'auto')
+                    if sys.platform == 'win32':     # Chrome on Linux goes nowhere on a swipe
+                        self.assertTrue(went == home or any(swiped('h1')[0] == home for _ in range(3)))
 
     def test_fit_shows_the_whole_chart(self):
         for page in self.PAGES:

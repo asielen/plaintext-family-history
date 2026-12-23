@@ -2583,9 +2583,10 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
    like a map, its buttons in the corner. They keep to the foot of the screen
    while a long chart scrolls past, and a drawing too wide for the room
    beside them stops short of them, so no box is ever under them. */
-/* A finger drawn sideways past the end of a chart is not the browser's own
-   "Back": the reader would lose the page, the folds and the zoom. */
-html:has(.tree-frame) { overscroll-behavior-x: contain; }
+/* While the pointer or a finger is on a chart (vendor/fha-frame.js), a swipe
+   past its end is not the browser's own "Back": the reader would lose the
+   page, the folds and the zoom. Anywhere else on the page it is. */
+.on-tree { overscroll-behavior-x: contain; }
 .tree-frame { position: relative; }
 .tree-frame.is-empty { display: none; }
 .tree-frame-box { overflow: hidden; overflow-x: auto; scrollbar-width: none; cursor: grab; user-select: none; -webkit-user-select: none;
