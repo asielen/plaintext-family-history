@@ -676,6 +676,10 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
 def _listen(recorder: '_Recorder'):
     """Hand Python's announcements to `recorder` for a `with` block."""
     global _recorder, _listening
+    # Or a command whose first write is a temporary file would hang: Python then
+    # tries out the folder for them and holds a lock meanwhile, and `_Places`
+    # asks for that folder too.
+    tempfile.gettempdir()
     if not _listening:
         sys.addaudithook(_audit)              # for good: Python has no way to take one off
         _listening = True

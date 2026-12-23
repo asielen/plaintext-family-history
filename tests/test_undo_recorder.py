@@ -202,6 +202,17 @@ class TestWhatIsKept(SmallArchive):
         self.assertEqual({e['line'] for e in undo._History(self.root).passed_over(0)},
                          {'fha install', 'fha update-tools --yes', 'fha capture --ing --all'})
 
+    def test_a_temporary_file_comes_first(self):
+        """Python then tries out the folder for them, and whoever asks for that
+        folder meanwhile waits: the command must not wait for itself. Only a
+        new process has not tried it out yet."""
+        script = ('import sys, tempfile; sys.path.insert(0, sys.argv[1]); import undo\n'
+                  'with undo.recording(["test"], archive_root=sys.argv[2]):\n'
+                  '    with tempfile.TemporaryFile(): pass\n'
+                  '    open(sys.argv[2] + "/people/a.md", "w").close()\n')
+        subprocess.run([sys.executable, '-c', script, str(TOOLS), str(self.root)], check=True, timeout=30)
+        self.assert_undone_and_redone()
+
 
 class TestAnotherProgram(SmallArchive):
     """exiftool writes into a photo without Python hearing of it, so the two
