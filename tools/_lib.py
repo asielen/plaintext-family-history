@@ -39587,6 +39587,30 @@ class HeldFiles:
                 self._maybe[path] = (unlike, gone)
         return None
 
+    def filed_by_name(self, path: Path, size: int) -> Path | None:
+        """The filed file whose original is byte for byte `path`, for a kind of
+        file that filing changes and that cannot be compared (a TIFF). `find`
+        has the others.
+
+        The original was kept, so its name is known, and a record gives the
+        name a file came in under. That settles it only when one kept original
+        and one filed file have the name, and the filed file is still there.
+        `fha process` asks this. `fha capture` does not: it has him look.
+        """
+        if path.suffix.lower() == '.pdf' or self._fingerprint(path) is not None:
+            return None
+        self.came_before(path, size)                    # reads which originals were kept
+        same, others = set(), set()
+        for held_size, held in self._earlier:
+            known = _plain_filed_stem(held.name), held.suffix.lower()
+            (same if held_size == size and same_file_bytes(path, held) else others).add(known)
+        if len(same) != 1 or same & others:
+            return None
+        (name, ending), = same
+        filed = [resolve_path(alias, self.fha_config, self.archive_root) for alias, stems in self._filed_entries()
+                 if name in stems and Path(alias).suffix.lower() == ending]
+        return filed[0] if len(filed) == 1 and filed[0].is_file() else None
+
     def _filed_entries(self) -> list[tuple[str, set[str]]]:
         """Every file the source records list, with the plain names it goes by."""
         if self._entries is None:

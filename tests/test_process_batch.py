@@ -428,6 +428,60 @@ class Doubles(BatchBase):
         self.assertIn('It has notes of its own, in again.notes.md, so read those before you delete it.',
                       self.advice('inbox/again.txt'))
 
+    def filed_scans(self, stype, *names):
+        """TIFF scans, filed. Filing changes a TIFF, and its picture cannot be compared."""
+        scans = {name: b'II*\0' + bytes([n]) * 60 for n, name in enumerate(names)}
+        for name, data in scans.items():
+            self.file(f'inbox/{name}', data)
+        self.assertEqual(self.run_cli('inbox/*', '--type', stype)[0], EXIT_CLEAN)
+        for root in ('documents', 'photos'):
+            for filed in (self.archive / root).rglob('*.tif'):
+                filed.write_bytes(filed.read_bytes() + b'keyword')
+        return scans
+
+    def test_filed_scans_brought_in_again_under_other_names_are_known(self):
+        for stype in ('letter', 'photo'):
+            with self.subTest(stype=stype):
+                self.setUp()
+                self.file('inbox/processed/scan-001.txt', b'its words')     # another kind of that name
+                scans = self.filed_scans(stype, *(f'scan-00{n}.tif' for n in range(1, 6)))
+                for n, data in enumerate(scans.values(), 1):
+                    self.file(f'inbox/farm {n}.tif', data)
+                before = self.tree()
+                rc, out, _err = self.run_cli('inbox/*', '--type', stype)
+                self.assertEqual((rc, len(self.records()), self.tree()), (EXIT_ERRORS, 5, before), out)
+                for record in self.records():
+                    filed = _lib.read_record(record)['meta']['files'][0]
+                    n = re.search(r'\d+', filed.get('original_filename') or filed['file']).group().lstrip('0')
+                    self.assertIn(f'inbox/farm {n}.tif\n       it is the original of {filed["file"]}, '
+                                  'which you already have.', out)
+
+    def test_a_scan_whose_filed_file_is_not_certain_only_gets_a_note(self):
+        def gone():
+            next((self.archive / 'documents').rglob('*.tif')).unlink()
+
+        def two_of_that_name():
+            self.source('files:\n  - file: documents/letter/other.tif\n    original_filename: scan-001.tif\n')
+            self.file('documents/letter/other.tif', b'II*\0another scan')
+
+        def another_original_of_that_name():
+            self.file('inbox/processed/visit/scan-001.tif', b'II*\0of another visit')
+
+        def its_record_gone():
+            self.records()[0].unlink()
+
+        for change in (gone, two_of_that_name, another_original_of_that_name, its_record_gone):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                scan, = self.filed_scans('letter', 'scan-001.tif').values()
+                change()
+                before = len(self.records())
+                self.file('inbox/farm.tif', scan)
+                rc, out, _err = self.run_cli('inbox/*', '--type', 'letter')
+                self.assertEqual((rc, len(self.records())), (EXIT_CLEAN, before + 1), out)
+                self.assertIn('inbox/farm.tif: It came in once before (the original is kept at '
+                              'inbox/processed/scan-001.tif)', out)
+
     def test_a_capture_folder_with_one_page_he_has_is_filed_and_said(self):
         self.file('documents/letter/lodge.txt', b'the lodge letter')
         self.file('inbox/deed/notes.md', b'---\ntitle: Farm deed\n---\nMine.\n')

@@ -7811,7 +7811,7 @@ def _look_for_copies(item: _BatchItem, held: HeldFiles) -> list[str]:
             size = path.stat().st_size
         except OSError:
             continue
-        if size and (copy := held.find(path, size)) is not None:
+        if size and (copy := held.find(path, size) or held.filed_by_name(path, size)) is not None:
             item.copies[path] = copy
         elif size and ((earlier := held.came_before(path, size)) is not None or path in held.edited):
             notes.append(f'{item.shown}: {held.before_words(path, earlier)}')
@@ -7819,10 +7819,11 @@ def _look_for_copies(item: _BatchItem, held: HeldFiles) -> list[str]:
 
 
 def _same_as_words(path: Path, copy: Path, going: dict[Path, str], archive_root: Path) -> str:
-    exact = path.suffix.lower() == '.pdf' or same_file_bytes(path, copy)
-    where = (f'{going[copy]}, which is in this batch too' if copy in going
-             else f'{_rel(copy, archive_root)}, which you already have')
-    return f'the same {"file" if exact else "picture"} as {where}'
+    said = ('the same file as' if path.suffix.lower() == '.pdf' or same_file_bytes(path, copy) else
+            'the same picture as' if picture_fingerprint(path) is not None else
+            'the original of')              # known by its name (`HeldFiles.filed_by_name`)
+    return f'{said} ' + (f'{going[copy]}, which is in this batch too' if copy in going
+                         else f'{_rel(copy, archive_root)}, which you already have')
 
 
 def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, archive_root: Path) -> str:
