@@ -26,6 +26,8 @@ import contextlib
 import datetime
 import io
 import os
+import re
+import shlex
 import sys
 import tempfile
 import unittest
@@ -41,7 +43,8 @@ import source
 import views
 import wikitree
 from _lib import (EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS,
-                  ExiftoolUnavailableError, apply_private_fence, load_fha_yaml, read_record)
+                  ExiftoolUnavailableError, apply_private_fence, fha_launcher, load_fha_yaml,
+                  read_record)
 
 KEEP = 's-2b3c4d5e6f'
 RETIRE = 's-7q2x9c4m1k'
@@ -713,6 +716,54 @@ class PrivacyMarkerTests(MergeTestCase):
         self._set(retiree, 'source_type: letter', 'source_type: dna')
         self.assertIn('source_type: dna', self._refused())
 
+    def _named(self, verb: str) -> str:
+        """Run the `fha source` command of this verb the refusal names, then
+        the merge, which goes ahead. Returns the command."""
+        found = re.search(rf'`{re.escape(fha_launcher())} (source {verb} [^`]+)`', self._refused())
+        self.assertIsNotNone(found)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = source._standalone_main([*shlex.split(found.group(1))[1:],
+                                          '--root', str(self.archive)])
+        self.assertEqual(rc, EXIT_CLEAN)
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        return found.group(1)
+
+    def test_a_letter_merges_with_a_dna_record_once_it_is_filed_as_one(self) -> None:
+        # The DNA record is an old one, with no `restricted:` line of its own.
+        keeper, retiree = self._letters()
+        self._set(retiree, 'source_type: letter', 'source_type: dna')
+        self.assertEqual(self._named('set'), f'source set {KEEP} --type dna')
+        meta = read_record(self.archive / 'sources' / 'dna' / keeper.name)['meta']
+        self.assertEqual((meta['source_type'], meta['restricted']), ('dna', 'dna'))
+
+    def test_a_letter_merges_with_a_restricted_one_once_it_is_restricted(self) -> None:
+        keeper, retiree = self._letters()
+        self._set(retiree, 'created:', 'restricted: true\ncreated:')
+        self.assertEqual(self._named('restrict'), f'source restrict {KEEP}')
+        self.assertIn(read_record(keeper)['meta']['restricted'], (True, 'true'))
+
+    def test_a_letter_kept_by_request_stays_so_when_it_is_filed_as_dna(self) -> None:
+        keeper, retiree = self._letters()
+        self._set(keeper, 'created:', 'restricted: by-request\ncreated:')
+        self._set(retiree, 'source_type: letter', 'source_type: dna\nrestricted: by-request')
+        self.assertEqual(self._named('set'), f'source set {KEEP} --type dna')
+        meta = read_record(self.archive / 'sources' / 'dna' / keeper.name)['meta']
+        self.assertEqual((meta['source_type'], meta['restricted']), ('dna', 'by-request'))
+
+    def test_a_command_that_would_not_make_them_agree_is_not_named(self) -> None:
+        # Filing it as DNA leaves `by-request` on the first, and changes
+        # nothing on the second, which is DNA already.
+        keeper, retiree = self._letters()
+        self._set(retiree, 'source_type: letter', 'source_type: dna\nrestricted: dna')
+        plain = keeper.read_text(encoding='utf-8')
+        for mine in ('source_type: letter\nrestricted: by-request', 'source_type: dna\nrestricted: true'):
+            with self.subTest(mine):
+                keeper.write_text(plain.replace('source_type: letter', mine, 1), encoding='utf-8')
+                err = self._refused()
+                self.assertNotIn(' source ', err)
+                self.assertIn(f'write the same lines in {keeper.name} and {retiree.name}', err)
+
     def test_not_for_publication_retiree(self) -> None:
         _keeper, retiree = self._letters()
         self._set(retiree, 'created:', 'rights:\n  publication_ok: false\ncreated:')
@@ -729,6 +780,7 @@ class PrivacyMarkerTests(MergeTestCase):
         self.assertIn('`restricted: dna`', err)
         self.assertIn('`restricted: true`', err)
         self.assertNotIn('Add `', err)
+        self.assertNotIn('source restrict', err)
 
     def test_an_unmarked_retiree_takes_the_keepers_protection(self) -> None:
         keeper, _retiree = self._letters()

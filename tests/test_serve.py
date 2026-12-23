@@ -21,6 +21,8 @@ import http.client
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -296,6 +298,26 @@ class FindTests(_ServeCase):
         self.assertEqual(s, 200)
         results = json.loads(d)['results']
         self.assertTrue(all(r['type'] == 'person' for r in results))
+
+    def test_a_name_typed_with_another_apostrophe(self):
+        # "Search people" and the place pickers: O'Brien, O’Brien and OBrien
+        # are one name, whichever way the record has it.
+        import sqlite3
+        from urllib.parse import quote
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            conn.execute("INSERT INTO persons(id, name, living, tier, path) VALUES "
+                         "('p-typ0000001', 'Mary O’Brien', 'false', 'stub', 'people/x.md')")
+            conn.execute("INSERT INTO places(id, name) VALUES ('l-typ0000001', 'O''Brien Landing')")
+            conn.commit()
+        finally:
+            conn.close()
+        for typed in ("O'Brien", 'O’Brien', 'OBrien'):
+            for kind, record in (('person', 'p-typ0000001'), ('place', 'l-typ0000001')):
+                with self.subTest(typed=typed, kind=kind):
+                    s, d, _h = self.req('GET', f'/api/find?q={quote(typed)}&limit=8&kind={kind}')
+                    self.assertEqual(s, 200)
+                    self.assertEqual([r['id'] for r in json.loads(d)['results']], [record])
 
 
 class SearchWarningsTests(_ServeCase):
@@ -3275,6 +3297,91 @@ class PickFileTests(_ServeCase):
         s, _d, _h = self.req('POST', '/api/pickfile', body='{}',
                              headers={'Content-Type': 'application/json'})
         self.assertEqual(s, 403)
+
+
+class WhoIsWhoOnThePageTests(_ServeCase):
+    """The page has no field for the part somebody had on a record, or for the
+    death of someone marked as living. A claim that needs one is refused with
+    the whole command to run in the archive folder, never with a flag the page
+    does not have."""
+
+    CERTIFICATE = 's-ha06hegpmx'
+    CALVIN, LOUISA, ADA = 'p-fa7541e871', 'p-nf819w33dy', 'p-htyn3mpg9g'    # Ada's parents: accepted
+    WARREN, ALEX = 'p-6f7g8h9jka', 'p-0a1b2c3d4e'
+
+    def _mint(self, ctype: str, status: str = 'suggested', **more) -> str:
+        result = serve.claim.run_claim_new(
+            self.root, source_id=self.CERTIFICATE, claim_type=ctype, value=f'a {ctype} record',
+            status=status, confidence='high', **more)
+        self.assertTrue(result.ok, [m.text for m in result.messages])
+        return result['claim_id']
+
+    def _refused(self, verb: str, args: dict, cannot: str) -> list[list[str]]:
+        """Preview it, then apply it anyway: refused both times with nothing
+        written. The commands the page shows, as they would be typed."""
+        before = _tree_hash(self.root)
+        for dry_run in (True, False):
+            _s, d, _h = self.post_run(verb, args, dry_run)
+            payload = json.loads(d)
+            self.assertFalse(payload['ok'], payload['messages'])
+            text = next(m['text'] for m in payload['messages'] if m['level'] == 'error')
+            shown = re.findall(r'^  (\S*fha claim .*)$', text, re.M)
+            words = re.sub(r'^  \S*fha claim .*$', '', text, flags=re.M)
+            self.assertIn(f'This page cannot {cannot} yet', words)
+            self.assertIn('in the archive folder:', words)
+            self.assertNotIn('--', words)
+            self.assertTrue(shown, text)
+            self.assertNotIn('--dry-run', ' '.join(shown))
+        self.assertEqual(_tree_hash(self.root), before)
+        return [shlex.split(line.partition('fha claim ')[2]) for line in shown]
+
+    def _typed(self, argv: list[str]) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = serve.claim._standalone_main([*argv, '--root', str(self.root)])
+        self.assertEqual(code, 0, out.getvalue())
+
+    def _roles(self, cid: str | None = None) -> dict:
+        path = next((self.root / 'sources').rglob(f'*{self.CERTIFICATE}.md'))
+        claims = read_record(path)['claims']
+        found = [c for c in claims if cid is None or str(c['id']) == cid][-1]
+        return {w: v if isinstance(v, list) else [v] for w, v in found['roles'].items()}
+
+    PARTS = 'change who is who on a claim'
+
+    def test_taking_somebody_off_a_claim(self):
+        cid = self._mint('birth', 'accepted', roles={'child': [self.ADA], 'parent': [self.CALVIN, self.LOUISA]})
+        shown = self._refused('claim.review', {
+            'claim_id': cid, 'persons': [self.ADA, self.LOUISA, self.WARREN]}, self.PARTS)
+        self._typed(shown[0])
+        self.assertEqual(self._roles(cid), {'child': [self.ADA], 'parent': [self.WARREN, self.LOUISA]})
+
+    def test_accepting_a_claim_that_does_not_say(self):
+        people = [self.ADA, self.CALVIN, self.LOUISA]
+        one, two = self._mint('birth', persons=people), self._mint('occupation', persons=[self.CALVIN])
+        for args in ({'claim_id': one}, {'claim_ids': [one, two]}):
+            with self.subTest(args):
+                shown = self._refused('claim.review', {**args, 'status': 'accepted'}, self.PARTS)
+        self._typed(shown[0])
+        self.assertEqual(self._roles(one), {'child': [self.ADA], 'parent': [self.CALVIN, self.LOUISA]})
+
+    def test_a_marriage_of_a_father_and_his_daughter(self):
+        shown = self._refused('claim.new', {
+            'source_id': self.CERTIFICATE, 'claim_type': 'marriage', 'value': 'Ada "Addie" married',
+            'persons': [self.ADA, self.CALVIN]}, self.PARTS)
+        self.assertEqual(len(shown), 2)
+        for argv, roles in zip(shown, ({'spouse': [self.ADA], 'parent': [self.CALVIN]},
+                                       {'spouse': [self.ADA, self.CALVIN]})):
+            self._typed(argv)
+            self.assertEqual(self._roles(), roles)
+
+    def test_the_death_of_someone_marked_as_living(self):
+        serve.person.run_set_living(self.root, self.ALEX, 'true')
+        cid = self._mint('death', persons=[self.ALEX])
+        shown = self._refused('claim.review', {'claim_id': cid, 'status': 'accepted'},
+                              'record the death of someone marked as living')
+        self.assertEqual(shown[0], [cid, '--status', 'accepted', '--confirm-deceased'])
+        self._typed(shown[0])
 
 
 class DeathAcceptMarksNotLivingTests(_ServeCase):

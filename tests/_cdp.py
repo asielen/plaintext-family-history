@@ -388,9 +388,15 @@ class Cdp(_Ws):
         end = time.time() + timeout
         got = None
         while time.time() < end:
-            got = self.value(expression)
-            if got:
-                return got
+            try:
+                got = self.value(expression)
+                if got:
+                    return got
+            except RuntimeError as e:
+                # Chrome has no answer while one page gives way to the next: ask the next.
+                if e.args[0].get('code') != -32000:
+                    raise
+                got = e.args[0]['message']
             time.sleep(0.05)
         raise AssertionError(f'timed out after {timeout}s waiting for {what}: {expression} -> {got!r}')
 

@@ -3065,6 +3065,19 @@ class RenameTests(unittest.TestCase):
         variants = read_record(new_profile)['meta'].get('name_variants')
         self.assertEqual(variants.count('Betty Ashby Vance'), 1)
 
+    def test_keep_variant_joins_a_list_with_its_dashes_at_the_margin(self) -> None:
+        # The old name goes in line with his: two spaces in, the header would
+        # not read and the rename would be refused.
+        self.profile.write_text(re.sub(
+            r'^name_variants: .*$', 'name_variants:\n- Betty T. Vance  # as she signed',
+            self.profile.read_text(encoding='utf-8'), flags=re.M), encoding='utf-8')
+        res = person.run_rename(self.root, RENAME_PID, 'Betty Marsh Vance', keep_variant=True)
+        self.assertEqual(res.exit_code, EXIT_CLEAN, res.messages)
+        new_profile, _ = self._new_paths()
+        self.assertEqual(read_record(new_profile)['meta'].get('name_variants'),
+                         ['Betty T. Vance', 'Betty Ashby Vance'])
+        self.assertIn('# as she signed', new_profile.read_text(encoding='utf-8'))
+
     def test_index_reminder_follows_a_live_rename(self) -> None:
         # name: and the record's path both just changed - both facts
         # .cache/index.sqlite caches - so a live rename must remind the

@@ -229,6 +229,7 @@ from _lib import (
     fmt_id_display,
     frontmatter_edit_problem,
     frontmatter_fence_span,
+    frontmatter_value_end,
     guard_claims_rewrite,
     id_type_of,
     is_generated_file,
@@ -2628,17 +2629,19 @@ def _person_token_re(person_id: str) -> re.Pattern:
 def _fm_key_span(lines: list[str], fm_open: int, fm_close: int, key: str) -> tuple[int, int] | None:
     """Locate one TOP-LEVEL frontmatter key; return (key_line, end) or None.
 
-    A top-level key sits at column zero; its block extends through every
-    following line that is blank or indented (nested list items, mapping
-    children, block-scalar continuations). A column-zero comment ends the
-    block rather than joining it, so a human's comment ahead of the NEXT key
-    is never swept up when a span is removed or replaced.
+    A top-level key sits at column zero; its block is the shared reading of
+    where a value ends (`_lib.frontmatter_value_end`: nested list items, also
+    ones whose dashes stand at the margin, mapping children, block-scalar
+    continuations) and the blank lines after it. A column-zero comment after
+    the last of them ends the block rather than joining it, so a human's
+    comment ahead of the NEXT key is never swept up when a span is removed or
+    replaced.
     """
     key_re = re.compile(fm_key_pattern(key))
     for i in range(fm_open + 1, fm_close):
         if key_re.match(lines[i]):
-            end = i + 1
-            while end < fm_close and (not lines[end].strip() or lines[end][:1] in (' ', '\t')):
+            end = frontmatter_value_end(lines, i, fm_close)
+            while end < fm_close and not lines[end].strip():
                 end += 1
             return i, end
     return None
@@ -3167,7 +3170,7 @@ def _relink_relationship_targets(
     span = _fm_key_span(lines, fm[0], fm[1], 'relationships')
     if span is None:
         return text, 0
-    to_re = re.compile(r'^(\s+(?:-\s+)?to\s*:\s*)(.*)$')
+    to_re = re.compile(r'^(\s*-\s+to\s*:\s*|\s+to\s*:\s*)(.*)$')
     count = 0
     for j in range(span[0] + 1, span[1]):
         m = to_re.match(lines[j])

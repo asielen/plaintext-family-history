@@ -28,7 +28,7 @@ in `.cache/site-builds/` (never in the site folder, which is shared;
 `site_journal`): the mode, the tools, every input file's size and time,
 the outside files read, copied or looked for, the whole-site decisions per
 record (`_SiteBuilder.site_decisions`), for each record page what it
-wrote, used and left for the shared pages (`_SiteBuilder._build_unit`),
+wrote, used and left for the pages after it (`_SiteBuilder._build_unit`),
 and, once the folder is complete and in place, every output file's size
 and time. A build starts the journal afresh before it writes, and only a
 journal with that last line is a record (`load_manifest`), so a quick
@@ -69,8 +69,8 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     number or `notes/research-log.md` changed;
   - source pages: the changed sources and the other copies of their
     records (`copy_of:`, as the index now has it and as the last build
-    had it), every source whose claims or
-    `people:` name one of the people reached, and the records their pages
+    had it), every source whose claims, `people:` or interview `speakers:`
+    name one of the people reached, and the records their pages
     name (the ones before and after in date order, at the same place and
     time, of the same event: `source_page_neighbours`);
   - place pages: the places of those claims, before and after, a changed
@@ -85,7 +85,8 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
   - pages that link a seed in prose (the index's `citations`), and pages
     that used an outside file that changed, came or went (each page records
     the files it used, `_memo` passing them on to the pages that reuse a
-    portrait or transcript);
+    portrait or transcript, and a page that plays a recording counts it), or
+    a recording left off for want of ffmpeg, once ffmpeg is installed;
   - after a build that could not read the photo catalog, once it can: the
     pages built without it that the catalog changes or that held a picture
     back on its old tags (`photos_back`), so a build that left the photos
@@ -143,8 +144,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from _lib import (
-    PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT, db_mtime,
-    normalize_id, pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path,
+    PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT,
+    RECORDING_SUFFIXES, db_mtime, normalize_id, pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path,
     pending_rebuild_read, record_freshness_snapshot, record_manifest_is_stale,
 )
 import site_css
@@ -613,6 +614,12 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                        if _file_sig(path) != sig}
     changed_walks = {ref for ref, found in (manifest.get('photo_names') or {}).items()
                      if builder._photo_name_walk(ref) != found}
+    # Recordings left off for want of ffmpeg count as changed once it is
+    # installed: the build told the owner to install it and run again.
+    left_off = [rec for rec in units.values() if rec.get('recordings')]
+    if left_off and builder._ffmpeg_path():
+        changed_outside.update(path for rec in left_off for path in rec.get('reads') or ()
+                               if Path(path).suffix.lower() in RECORDING_SUFFIXES)
     if changed_outside or changed_walks:
         for key, rec in units.items():
             if (changed_outside.intersection(rec.get('reads') or ())
@@ -1197,6 +1204,8 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
         for (sid,) in conn.execute(
                 f'SELECT DISTINCT source_id FROM source_people WHERE person_id IN ({marks})', args):
             sources.add(normalize_id(str(sid)))
+        # Someone heard on a recording may be on none of its record's claims.
+        sources.update(sid for pid in people for sid in builder.speaker_sources.get(pid, ()))
         for (lid,) in conn.execute(
                 'SELECT DISTINCT c.place_id FROM claims c JOIN claim_persons cp '
                 f'ON cp.claim_id = c.id WHERE cp.person_id IN ({marks}) '

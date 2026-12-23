@@ -17,6 +17,7 @@ person.py - fha person: deterministic person-field write-backs (TOOLING §3c).
   fha person restrict <p-id> [--off] [--dry-run] [--root PATH]
   fha person relate <p-id> (--parent|--child|--sibling|--spouse) <p-id2>
                      [--subtype WORD] [--reciprocal] [--dry-run]
+  fha person relate <p-id> --remove <p-id2> [--dry-run]
   fha person estimate <p-id> [--birth DATE|-] [--death DATE|-] [--dry-run]
   fha person edit <p-id> --section biography|stories|research|questions
                    (--text TEXT | --file PATH) [--append | --first] [--dry-run]
@@ -150,8 +151,11 @@ DESIGN RULES (why the code looks the way it does)
   claim, applied to the person record by hand or by `fha lint --fix-reciprocal`
   for the mirror side. Giving this verb a way to write `status: accepted` (or
   omit `status:`) would let an unsourced guess masquerade as a sourced fact -
-  the one thing this whole archive exists to prevent. (An earlier
-  sketch had an open `--status hypothesis|...` flag; this is a deliberate deviation.)
+  the one thing this whole archive exists to prevent. `--remove`
+  (`run_unrelate`) keeps to the same line from the other side: it takes away
+  only a tie no accepted claim makes, and answers a proven one with its claim. (An
+  earlier sketch had an open `--status hypothesis|...` flag; this is a deliberate
+  deviation.)
 - **`estimate` never contests a sourced claim.** SPEC §9's provisional
   `birth:`/`death:` fields are superseded automatically by a matching claim;
   this verb still writes what is asked (the human is the gate) but warns when
@@ -243,6 +247,8 @@ CODE MAP
   _relationship_item_lines    - the new entry's YAML lines, unindented
   _insert_relationship_entry  - surgical append/create of the relationships: block
   run_relate                  - validate both ends, dedupe, write (+ mirror), Result
+  _tie_undo                   - the commands that write removed guesses back, and what they cannot
+  run_unrelate                - take the ties no accepted claim makes off both records, Result
   -- estimate --
   _edtf_gloss                  - plain-language gloss for a normalized EDTF value
   _accepted_vital_claim_exists - soft index read: does an accepted claim already win?
@@ -297,6 +303,16 @@ from _lib import (
     tag_text,
     index_after_write,
     relationship_nature_word,
+    accepted_claims_naming,         # does an accepted claim make this tie
+    drop_relationship_entries,      # take entries off a record's relationships: list
+    person_alias_map,
+    read_person_records,
+    relationship_entry_claim_ids,
+    relationship_entry_proofs,
+    relationship_entry_is_guess,
+    relationship_entry_support,
+    relationship_entry_target,
+    RELATIONSHIP_ENTRY_ROLES,
     page_notes,
     comments_dropped,
     external_page_comments,
@@ -3624,10 +3640,11 @@ def _fm_top_level_key_span(
 ) -> tuple[int, int] | None:
     """Locate one top-level frontmatter key; return (key_line, span_end) or None.
 
-    A top-level key sits at column zero; its span extends through every
-    following line that is blank or indented (a block list's `- item` lines,
-    a block scalar's continuation) - a column-zero line (the next key, or a
-    human comment) ends it. This is `fha confirm merge`'s own private
+    A top-level key sits at column zero; its span is the shared reading of
+    where a value ends (`_lib.frontmatter_value_end`: a block list's items,
+    also ones whose dashes stand at the margin, a block scalar's
+    continuation) and the blank lines after it - the next key, or a human
+    comment ahead of it, ends it. This is `fha confirm merge`'s own private
     `_fm_key_span` in every particular; kept as this file's own small copy
     (tools never import tools) rather than promoted to `_lib.py`, matching
     this module's established precedent of deliberately duplicating small
@@ -3638,8 +3655,8 @@ def _fm_top_level_key_span(
     pattern = re.compile(fm_key_pattern(key))
     for i in range(start + 1, end):
         if pattern.match(lines[i]):
-            j = i + 1
-            while j < end and (not lines[j].strip() or lines[j][:1] in (' ', '\t')):
+            j = frontmatter_value_end(lines, i, end)
+            while j < end and not lines[j].strip():
                 j += 1
             return i, j
     return None
@@ -4466,29 +4483,9 @@ def _insert_relationship_entry(text: str, item_lines: list[str]) -> str | None:
                               + (f'  {empty.group(1)}' if empty.group(1) else '') + cr)
         elif rest and not rest.startswith('#'):
             return None   # flow/inline form: refuse rather than risk corrupting it
-        block_end = idx + 1
-        while block_end < end:
-            line = lines[block_end]
-            if line.startswith(' ') or line.startswith('\t'):
-                block_end += 1
-                continue
-            if line.strip() == '':
-                # A blank line is part of the list ONLY if the list continues
-                # after it - a later still-indented entry. A blank run followed
-                # by a non-indented line (or the closing --- fence at `end`) is
-                # the TRUE end of the block. Without this lookahead the scan
-                # stopped at the first in-list blank line and spliced the new
-                # entry mid-list (two entries separated by a blank line got the
-                # third wedged between them). A blank in CRLF frontmatter is a
-                # lone '\r', which `.strip()` also reads as empty.
-                look = block_end + 1
-                while look < end and lines[look].strip() == '':
-                    look += 1
-                if look < end and (lines[look].startswith(' ')
-                                   or lines[look].startswith('\t')):
-                    block_end = look
-                    continue
-            break
+        # The shared reading of where a list ends: past a blank line inside
+        # it, never past the next key, with its dashes indented or at the margin.
+        block_end = frontmatter_value_end(lines, idx, end)
         indent = '  '
         for ln in lines[idx + 1:block_end]:
             m = re.match(r'^(\s*)-', ln)
@@ -4745,6 +4742,209 @@ def run_relate(
         result.add('warning', link_hints)
 
     result.data['status'] = 'ok'
+    return result
+
+
+# What `run_relate` writes on a guess; anything else in one is the owner's.
+_GUESS_KEYS = frozenset({'to', 'type', 'subtype', 'status', 'hypothesis'})
+
+
+def _tie_undo(archive_root: Path, sides: list[dict]) -> tuple[list[str], bool]:
+    """The commands that write the removed guesses back, and whether they put
+    back everything. `sides` is one dict per record: its person, the other
+    person, the guesses taken off, their lines and the header left behind.
+
+    A guess on both records alike is one command with `--reciprocal`. A guess
+    `run_relate` could not write again (an entry of the same role is still
+    there, a role it does not record, a question entry that is gone), one
+    holding the owner's own note or comment, or an entry that was never a
+    guess (`run_relate` writes nothing else) is not claimed as undone."""
+    def fact(entry: dict) -> tuple:
+        return (str(entry.get('type') or '').strip().lower(),
+                str(entry.get('subtype') or '').strip(),
+                relationship_entry_hypothesis(entry) or '')
+
+    defined = {normalize_id(str(info['id'])) for info in parse_questions(archive_root).values()
+               if info.get('id')}
+    whole = True
+    todo: list[tuple[dict, tuple]] = []
+    for side in sides:
+        written: set[str] = set()
+        for entry, lines in zip(side['entries'], side['lines']):
+            role, nature, answer = fact(entry)
+            if not relationship_entry_is_guess(entry):
+                whole = False
+                continue
+            if set(entry) - _GUESS_KEYS or any('#' in ln for ln in lines):
+                whole = False
+            if (role not in RELATION_TYPES or role in written
+                    or _relationship_entry_exists(side['after'], side['other'], role)):
+                whole = False
+                continue
+            if answer and answer not in defined:
+                whole, answer = False, ''
+            written.add(role)
+            todo.append((side, (role, nature, answer)))
+    commands: list[str] = []
+    while todo:
+        side, (role, nature, answer) = todo.pop(0)
+        parts = ['person', 'relate', fmt_id_display(side['pid']), f'--{role}',
+                 fmt_id_display(side['other'])]
+        if nature:
+            parts += ['--subtype', nature]
+        if answer:
+            parts += ['--working-answer', fmt_id_display(answer)]
+        mirror = next((t for t in todo if t[0] is not side
+                       and t[1] == (_RECIPROCAL_RELATION[role], nature, answer)), None)
+        if mirror is not None:
+            todo.remove(mirror)
+            parts.append('--reciprocal')
+        commands.append(_launcher_cmd(*parts))
+    return commands, whole
+
+
+def run_unrelate(
+    archive_root: Path, person_id: str, target_id: str, dry_run: bool = False,
+) -> Result:
+    """Take away every tie between two people that no accepted claim makes,
+    off both their records; return a Result (`fha person relate P --remove P2`).
+
+    An entry on the second person's record is the same belief seen from the
+    other side, so it goes too: left behind, it would still draw the tie. A
+    guess (`status: hypothesis`) always goes. Any other entry goes only when
+    no accepted claim makes that tie: its claim was rejected, or corrected to
+    name somebody else, or no reason was ever written down. While one does,
+    the entry stays and the claim is named, because that is where the tie is
+    corrected.
+
+    `data` is {'status': 'ok'|'dry-run'|'none'|'not-found'|'merged'|'refused',
+    'person_id', 'target_id', 'removed': [{'person_id', 'type'}], 'undo'}."""
+    result = Result(data={'status': None, 'person_id': None, 'target_id': None,
+                          'removed': [], 'undo': []})
+    owner = _locate_person(archive_root, person_id, result)
+    if owner is None:
+        return result
+    result.data['person_id'] = fmt_id_display(owner[3])
+    target = _locate_person(archive_root, target_id, result)
+    if target is None:
+        return result
+    pid, tid = owner[3], target[3]
+    result.data['target_id'] = fmt_id_display(tid)
+    if pid == tid:
+        return _refuse_result(result, 'refused', 'Both ids are the same person. Give the other '
+                              'person of the tie to --remove. Nothing was written.')
+    names = {p: str(m.get('name') or '').strip() or fmt_id_display(p)
+             for p, m in ((pid, owner[2]), (tid, target[2]))}
+    alias_map = person_alias_map(read_person_records(archive_root))
+
+    between = [((path, text, meta, me), other,
+                [(n, e) for n, e in enumerate(meta['relationships'])
+                 if relationship_entry_target(e, alias_map) == other]
+                if isinstance(meta.get('relationships'), list) else [])
+               for (path, text, meta, me), other in ((owner, tid), (target, pid))]
+    listed = [e for _record, _other, found in between for _n, e in found]
+    claims = accepted_claims_naming(
+        archive_root, [(pid, tid)], alias_map,
+        [c for e in listed for c in relationship_entry_claim_ids(e)],
+        read_all=not all(map(relationship_entry_is_guess, listed)))
+
+    sides: list[dict] = []
+    for (path, text, meta, me), other, found in between:
+        going = [(n, e) for n, e in found
+                 if relationship_entry_is_guess(e)
+                 or not relationship_entry_proofs(e, me, claims, alias_map)]
+        if not going:
+            continue
+        dropped = drop_relationship_entries(text, [n for n, _e in going])
+        problem = 'its relationships: list is not written as a plain list'
+        if dropped is not None:
+            problem = frontmatter_edit_problem(dropped[0], before_meta=meta,
+                                               changed_keys={'relationships'})
+        if problem is not None:
+            return _refuse_result(
+                result, 'refused',
+                f'{path.name} cannot be changed safely: {problem}. Open {path}, take the entry '
+                'out by hand, then run `fha lint`. Nothing was written.')
+        after = safe_load_yaml(FRONT_RE.match(dropped[0]).group(1))
+        sides.append({'pid': me, 'other': other, 'path': path, 'old': text, 'new': dropped[0],
+                      'lines': dropped[1], 'entries': [e for _n, e in going], 'after': after})
+
+    # The claims that tie the two, whether or not a record lists the tie.
+    ties = [{'to': tid, 'type': role} for role in (*RELATIONSHIP_ENTRY_ROLES, 'sibling')]
+    proof = [fmt_id_display(str(claim.get('id'))) for _sid, claim in claims
+             if any(relationship_entry_support(claim, pid, tie, alias_map) for tie in ties)]
+    proof += [fmt_id_display(c) for (_p, _t, _m, me), _other, found in between for _n, e in found
+              for c in relationship_entry_proofs(e, me, claims, alias_map)
+              if fmt_id_display(c) not in proof]
+    if not sides:
+        pair = f'{names[pid]} and {names[tid]}'
+        if proof:
+            status_cmd = _launcher_cmd('claim', proof[0], '--status', 'disputed')
+            role_cmd = _launcher_cmd('claim', proof[0], '--role')
+            return _refuse_result(
+                result, 'refused',
+                f'The tie between {pair} rests on {", ".join(proof)}, which is accepted, and '
+                '--remove never takes away a tie an accepted claim makes. If that record is '
+                f'wrong or misread, correct the claim: `{role_cmd} PART:p-id` says who is who, '
+                f'and `{status_cmd}` sets it aside. Nothing was written.')
+        result.data['status'] = 'none'
+        result.add('info', f'No tie is written between {pair} on either record. Nothing to '
+                           'remove.')
+        return result
+
+    undo, whole = _tie_undo(archive_root, sides)
+    result.data['undo'] = undo
+    result.data['removed'] = [
+        {'person_id': fmt_id_display(s['pid']), 'type': str(e.get('type') or '')}
+        for s in sides for e in s['entries']]
+
+    if not dry_run:
+        done: list[dict] = []
+        for side in sides:
+            try:
+                write_text_exact_atomic(side['path'], reapply_newline(side['new'], side['old']))
+            except OSError as e:
+                for prior in done:
+                    with contextlib.suppress(OSError):
+                        write_text_exact_atomic(prior['path'], prior['old'])
+                return _refuse_result(
+                    result, 'refused',
+                    f'cannot write {side["path"]}: {e}. Check the file is not open elsewhere and '
+                    'the folder is writable, then try again. Both records are as they were.')
+            done.append(side)
+
+    head = '[dry-run] Would remove' if dry_run else 'Removed'
+    for side in sides:
+        if not dry_run:
+            result.note_changed(side['path'])
+        for entry, lines in zip(side['entries'], side['lines']):
+            role = ' '.join(str(entry.get(k) or '').strip() for k in ('subtype', 'type')).strip()
+            guess = relationship_entry_is_guess(entry)
+            result.add('info', f"{head} the {'guess' if guess else 'entry'} on "
+                               f"{names[side['pid']]}'s record: {names[side['other']]} as "
+                               f"{role or 'a relative'}"
+                               + ('.' if guess else ', which no accepted claim says.'),
+                       path=side['path'])
+            if not whole:
+                for line in lines:
+                    result.add('info', f'  {line}')
+    if proof:
+        result.add('info', f'What {", ".join(proof)} says about the two stays: it is accepted.')
+    if undo:
+        result.add('info', 'To put it back: ' + ' then '.join(f'`{c}`' for c in undo))
+    if not whole:
+        result.add('info', 'That does not bring back everything. The lines above are what was '
+                           'written; copy them if you want to keep them.' if undo else
+                           'No command writes this back. The lines above are what was written; '
+                           'copy them if you want to keep them.')
+    answers = sorted({a for s in sides for e in s['entries']
+                      for a in [relationship_entry_hypothesis(e)] if a})
+    if answers:
+        result.add('info', f'The question entry {", ".join(fmt_id_display(a) for a in answers)} '
+                           'is not changed. If the guess is ruled out, say so there.')
+    if dry_run:
+        result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+    result.data['status'] = 'dry-run' if dry_run else 'ok'
     return result
 
 
@@ -5739,6 +5939,18 @@ def _cmd_relate(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha person relate')
     if archive_root is None:
         return EXIT_FAILURE
+    if getattr(args, 'remove', None):
+        extra = [flag for flag, on in (
+            ('--subtype', args.subtype), ('--reciprocal', args.reciprocal),
+            ('--working-answer', getattr(args, 'working_answer', None))) if on]
+        if extra:
+            print(f'ERROR: {" and ".join(extra)} cannot be used with --remove, which takes away '
+                  'every tie between the two people that no claim proves, on both records.',
+                  file=sys.stderr)
+            return EXIT_FAILURE
+        return _emit_write('fha person relate', args, archive_root, run_unrelate(
+            archive_root, args.person_id, args.remove,
+            dry_run=bool(getattr(args, 'dry_run', False))))
     relation_type = target_id = None
     for rel in RELATION_TYPES:
         value = getattr(args, rel, None)
@@ -5749,7 +5961,7 @@ def _cmd_relate(args: argparse.Namespace) -> int:
         # argparse's required mutually-exclusive group should make this
         # unreachable; kept as a plain refusal rather than a crash in case a
         # headless caller builds a Namespace by hand.
-        print('ERROR: pick exactly one of --parent, --child, --sibling, --spouse.',
+        print('ERROR: pick exactly one of --parent, --child, --sibling, --spouse, --remove.',
               file=sys.stderr)
         return EXIT_FAILURE
     return _emit_write('fha person relate', args, archive_root, run_relate(
@@ -5821,7 +6033,7 @@ Update a person's record directly, one field or section at a time.
   fha person tag <p-id> --add TAG | --remove TAG | --list
   fha person aka <p-id> --add NAME [--private [MARKER]] | --remove NAME | --list [--field FIELD]
   fha person restrict <p-id> [--off]
-  fha person relate <p-id> --parent|--child|--sibling|--spouse <p-id2>
+  fha person relate <p-id> --parent|--child|--sibling|--spouse|--remove <p-id2>
   fha person estimate <p-id> --birth DATE --death DATE
   fha person edit <p-id> --section biography|stories|research|questions --text TEXT [--first]
   fha person note <p-id> --section stories|research|questions --text TEXT [--first]
@@ -5835,7 +6047,8 @@ set-living marks a person as living, passed away, or unknown (drives
 export privacy). set-external-reviewed notes the day you last looked at
 someone on another site. tag adds or removes the labels under a name, aka adds or
 removes a nickname or other name (and keeps aliases: in step), and
-restrict keeps a person out of what you share (a privacy change). relate jots an unsourced family-tie belief. estimate writes
+restrict keeps a person out of what you share (a privacy change). relate jots an unsourced
+family-tie belief, or removes one. estimate writes
 a provisional, unsourced birth/death date. edit and note add or replace
 prose in the curated profile's Biography, Stories, and Research Notes
 sections."""
@@ -6274,6 +6487,7 @@ Jot an unsourced family-tie belief, always recorded as a hypothesis.
   fha person relate p-2b3c4d5e6f --spouse p-cd795c61e0 --reciprocal
   fha person relate p-2b3c4d5e6f --child p-c4b26bb4bc --subtype adoptive
   fha person relate p-2b3c4d5e6f --parent p-de957bcda1 --working-answer h-4f20aa91c3
+  fha person relate p-2b3c4d5e6f --remove p-de957bcda1     Take it away again
 
 Appends one entry to the first person's relationships: list, naming the
 second person and the role (parent/child/sibling/spouse). --subtype names
@@ -6282,15 +6496,20 @@ adoptive, step, foster, guardian, and more). --reciprocal also writes the
 mirrored entry on the second person (parent<->child flips; sibling/spouse
 mirror as themselves). --working-answer names the question entry that says
 why the guess is believed and what would settle it. This is always an
-unsourced belief; a sourced tie comes from an accepted relationship claim,
-written in that source's record and accepted with `fha claim`."""
+unsourced belief; a sourced tie comes from an accepted claim that says who is
+who (`fha claim new ... --role`).
+
+--remove takes every guess between the two people off both their records, and
+any other entry whose tie no accepted claim makes (the claim was rejected, or
+corrected). A tie an accepted claim makes is never removed here: the claim is
+named instead, since that is where it is corrected."""
 
 
 def _add_relate_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the relate verb on a group subparser (shared by both mains)."""
     rl = sub.add_parser(
         'relate',
-        help='Jot an unsourced family-tie belief (parent/child/sibling/spouse).',
+        help='Jot an unsourced family-tie belief (parent/child/sibling/spouse), or remove one.',
         description=_RELATE_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6305,6 +6524,9 @@ def _add_relate_arguments(sub: argparse._SubParsersAction) -> None:
                        help='p-id2 is this person\'s sibling.')
     group.add_argument('--spouse', metavar='p-id2',
                        help='p-id2 is this person\'s spouse.')
+    group.add_argument('--remove', metavar='p-id2',
+                       help='Take the tie to p-id2 off both records: a guess, or one '
+                            'no accepted claim makes (never one a claim proves).')
     rl.add_argument('--subtype', metavar='WORD',
                     help='The nature of the bond (SPEC §8.2), e.g. biological '
                          '(default), adoptive, step, foster, guardian.')

@@ -874,7 +874,7 @@ class HomeDeltaTests(_Home):
 
     def test_four_periods_share_a_line_on_a_phone(self):
         self.assertRegex(self.CSS, r'@media \(max-width: 40rem\) \{ \.home-way-time \.period-bar li '
-                                   r'\{ min-width: calc\(25% - 1px\); \} \}')
+                                   r'\{ min-width: max\(25% - 1px, 5\.2rem\); \} \}')
 
     def test_the_newspaper_stories_sit_under_the_story_card(self):
         rule = re.search(r'\n\.home-stories \{([^}]*)\}', self.CSS).group(1)

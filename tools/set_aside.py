@@ -2258,13 +2258,18 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
 
     guesses = _guesses_across(arch, going) if going else []
     if guesses and not despite_tie:
+        # A guess written on both records is one tie, and one command takes it off both.
+        ties = {frozenset((e['person'], e['to'])): e for e in guesses}.values()
+        commands = _and([f"`{fha_launcher()} person relate {fmt_id_display(e['person'])} --remove "
+                         f"{fmt_id_display(e['to'])}`" for e in ties])
+        wrong, away = ('it is', 'it') if len(ties) == 1 else ('they are', 'them')
         raise _Refused(
             'Not set aside: a guess you entered says they are family.\n'
             + '\n'.join(f"  {arch.label(e['person'])} has a guessed tie (status: hypothesis) "
                         f"to {arch.label(e['to'])}, {e['path']} line {e['line']}"
                         for e in guesses)
-            + '\nDelete the guess first if it is wrong, or run the same command with '
-              '--despite-tie. Nothing was written.', 'guess')
+            + f'\nIf {wrong} wrong, take {away} away first with {commands}, or run the same '
+              'command with --despite-tie. Nothing was written.', 'guess')
 
     for sid in asked_sources if not alone else ():
         staying = [p for p in arch.source_people(sid) if p not in going]

@@ -51,6 +51,7 @@ import bisect
 import calendar
 import codecs
 import contextlib
+import contextvars
 import dataclasses
 import datetime
 import difflib
@@ -111,6 +112,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    is_back_scan_candidate    - could this `-back` file be a scan? (process + doctor)
 #    picture_data_hash         - a JPEG/PNG's picture identity, blind to metadata writes
 #                                (jpeg_picture_hash, png_picture_hash; photoindex + process)
+#    HeldFiles                 - does the archive already hold this file? (capture + process)
 #    TEXT_COMPANION_ROLES      - files: roles that hold a source's words as text
 #    TRANSCRIPT_TEXT_SUFFIXES  - file kinds `fha index` loads as a transcript companion
 #    EVIDENCE_TEXT_SUFFIXES    - file kinds that ARE the evidence's words (+ .ged)
@@ -233,6 +235,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    probe_sqlite              - does this db open and run this one probe query?
 #    open_index_db             - open .cache/index.sqlite with the freshness check +
 #                                 required-table probe every index-reading tool needs
+#    open_index_quietly        - the same for a command that works without an index:
+#                                 (connection or None, is it current), nothing printed
 #    read_cache_meta / write_cache_meta - one meta(key, value) row of a cache
 #    photos_ignore_patterns    - fha.yaml photos_ignore: patterns, normalized
 #    inbox_triage_dirs         - fha.yaml inbox_triage_dirs: names, + a warning if malformed (#290)
@@ -281,13 +285,22 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES - documents-root formats that hold a keyword
 #    keyword_fields_from_row / keyword_values_from_row - one exiftool row -> keywords
 #    read_keyword_row / read_embedded_keywords - the shared keyword read
-#    clear_read_only_bit / cleanup_exiftool_tmp / format_exiftool_tmp_error - #110
+#    read_keyword_rows / read_many_keywords - the same for many files, by one exiftool run
+#    clear_read_only_bit       - an original off read-only media can be written into (#110)
+#    size_and_time             - is a file still the one it was a moment ago?
+#    exiftool_tmp_of / half_written - a photo whose last change was cut off half way is
+#                                 left alone, and so is the whole picture beside it
+#    photo_of_exiftool_tmp / leftover_words - which photo such a file is left from,
+#                                 and what he does with it: it is no page of anything
 #    format_exiftool_webp_error - what to do about an exiftool too old for WebP
 #    exiftool_write_failure    - exit code AND report read (exit 0 can still fail)
-#    _argfile_line             - one UTF-8 exiftool argfile line (#[CSTR], survives any value)
+#    _file_for_exiftool / _argfile_line - what exiftool is told, in a UTF-8 file, word for word
 #    expected_keyword_fields  - the writer's resulting state, for previews and verifiers
 #    iptc_charset_plan         - write a legacy Latin-1 IPTC block in Latin-1, never relabel it
+#    _write_in_place / _after_failed_write - every write into an original: safety copy, argument
+#                                 file, report, and what exiftool left when it failed
 #    write_embedded_keywords   - THE keyword writer: add/remove in every field, one call
+#    read_photo_comment / write_photo_comment - the comment a photo's summary is kept in
 #
 #  Record parsing
 #    read_text_exact            - newline-exact record read (no CRLF/LF translation)
@@ -438,9 +451,16 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    is_working_copy           - WORKING_COPY marker present at archive root?
 #    is_fixture_path           - path under example-archive/ or tests/fixtures/?
 #    find_person_record_path   - scan people/ for one P-id's record file (never the index)
+#    listing_people_once       - for one command: people/ is walked once, whoever is asked about
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
+#    source_id_held / lost_source_words - does any source have this id; what to do about
+#                                files that carry one no source has (W218)
+#    filing_note_path / filings_cut_short / half_filed - the item `fha process` had in hand when
+#                                it was cut short: where its files are now, and how to file it
 #    ACCENT_FOLD, fold_accents - fold accented letters to base letters for slugs and
 #                                 comparison keys (Wiśniewska -> Wisniewska, issue #279)
+#    fold_typed, TYPED_MARKS    - text as every search compares it with what was typed
+#                                 (O’Brien -> obrien), and the marks it reads past
 #    dm_soundex:                every Daitch-Mokotoff code of a name (from Mokotoff's chart)
 #    american_soundex:          the census Soundex code (National Archives' rules)
 #    translit, has_cyrillic:    Cyrillic name in passport/German/Polish Latin letters
@@ -494,7 +514,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #
 #  relationships: entries - one per person and role (SPEC §9)
 #    relationship_entry_claim_ids - an entry's claim ids, from its `claims:` list
-#    relationship_claims_value - the `claims: ["[[c-…]]", …]` value tools write
+#    relationship_claims_value - the one-line `claims:` value of an entry a tool wrote; in
+#                                 the owner's they go on dash lines (_item_with_claims)
 #    collapse_relationship_entries - fold entries for the same tie into one `claims:` list
 #
 #  Applying relationship claims to person records (SPEC §9; lint W115, fha claim)
@@ -502,14 +523,28 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    claim_backs_relationship_entry / claim_relationship_entry_types: the two
 #                                 directions lint W115 checks, on the same rule
 #    claim_spouse_pids / claim_parentage_pids: the couple / the child and parents
+#    claim_subtype_fits: can a claim that becomes this type keep the subtype: it had
 #    relationship_entry_applies: does an entry already apply one owed entry
 #                                 (cites the claim, or its source)
 #    format_relationship_entry / append_relationship_entry / add_relationship_entry
-#                                 write one entry, folded into one for the same tie
-#    remove_claims_from_relationships: take claims out of every entry's `claims:`
-#    plan_relationship_entries / plan_relationship_removals: the per-record edits,
-#                                 worked out in memory before anything is written
-#    relationship_plan_lines: the plain lines that say which records changed
+#                                 write one entry, folded into one for the same tie, at
+#                                 the list's own indent (dashes may stand at the margin)
+#    relationship_entry_support / relationship_entry_proofs: how far one claim bears out
+#                                 an entry as written; the accepted claims that make its tie
+#    accepted_claims_naming: the accepted claims naming two people, as the files read now
+#    RecordedKin / recorded_kin_between: are two people already parent and child, or
+#                                 brother and sister (asked before a marriage makes
+#                                 them a couple)
+#    remove_claims_from_relationships: take claims out of every entry's `claims:`;
+#                                 an entry it cannot edit comes back 'stuck'
+#    plan_relationship_entries / plan_relationship_removals /
+#      plan_relationship_corrections: the per-record edits for a claim accepted, taken
+#                                 out of accepted, or corrected while it stays accepted,
+#                                 worked out in memory before anything is written. Only a
+#                                 correction removes an entry, and only one that says
+#                                 line for line what a tool writes (_tie_entry_lines)
+#    relationship_plan_lines: the plain lines that say which records changed (_ties_taken:
+#                                 what the command it prints takes away)
 #
 #  Ahnentafel derivation + stub promotion (the shared promote engine)
 #    resolve_root_generation   - validate fha.yaml root_generation: 'self'|'children' (#72)
@@ -1695,6 +1730,47 @@ def relationship_claim_records_tie(
         elif parties:
             return True
     return False
+
+
+def relationship_sides_missing(
+    claim: dict, alias_map: dict[str, str] | None = None,
+) -> list[tuple[str, str, list[str]]]:
+    """The half of a tie a `relationship` claim's `roles:` map leaves out.
+
+    A map naming a parent and no child reaches nobody's family tree, though
+    the claim looks complete. `fha claim` refuses to write one and `fha lint`
+    (W159) reports one, so both ask here. Returns `(has, lacks, keys)` per
+    gap: `('parent', 'child', ['mother'])`, or `('spouse', 'spouse', …)` and
+    `('sibling', 'sibling', …)` for a pair naming one person only. `keys` are
+    the words as written.
+
+    A claim that records any tie (`relationship_claim_records_tie`) has no
+    gap: two people named with one marked spouse are a couple (SPEC §8.3 "Who
+    married"), and a couple beside a lone parent is a marriage. Keys are read
+    by meaning, a misspelt one as the role it was meant to be (W126 reports
+    the spelling). Each person counts once however they are written."""
+    roles = claim.get('roles')
+    if not isinstance(roles, dict):
+        return []
+    if relationship_claim_records_tie(claim_persons_with_roles(claim, alias_map or {}),
+                                      optional_scalar(claim.get('subtype'))):
+        return []
+    named: dict[str, set[str]] = {}
+    keys: dict[str, list[str]] = {}
+    for key, value in roles.items():
+        meaning = role_near_miss(key) or role_meaning(key)
+        if meaning not in ('parent', 'child', 'spouse', 'sibling'):
+            continue
+        refs = {strip_link_wrapper(r).strip().lower() for r in link_field_refs(value)}
+        refs.discard('')
+        if refs:
+            named.setdefault(meaning, set()).update(refs)
+            keys.setdefault(meaning, []).append(str(key).strip())
+    gaps = [(have, lack, keys[have]) for have, lack in (('parent', 'child'), ('child', 'parent'))
+            if have in named and lack not in named]
+    gaps += [(role, role, keys[role]) for role in ('spouse', 'sibling')
+             if len(named.get(role, ())) == 1]
+    return gaps
 
 
 # The role a claim's OWN SUBJECT carries, per vital claim type. `birth` and
@@ -5064,16 +5140,22 @@ def _heavy_run_stale_reason(path: Path, holder: dict | None) -> str | None:
     return None
 
 
-def _heavy_run_try_create(path: Path, command: str) -> bool | None:
-    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
+def run_info(command: str) -> dict:
+    """Which run this is, for a file that outlives it: `_heavy_run_stale_reason`
+    tells from it whether that run has ended."""
     import socket
-    info = {
+    return {
         'pid': os.getpid(),
         'command': command,
         'started': datetime.datetime.now().isoformat(timespec='seconds'),
         'started_at': time.time(),
         'host': socket.gethostname(),
     }
+
+
+def _heavy_run_try_create(path: Path, command: str) -> bool | None:
+    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
+    info = run_info(command)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with _HEAVY_RUN_GUARD:
@@ -5310,6 +5392,171 @@ def heavy_run_busy_text(holder: str) -> str:
     """What the workbench shows when a long command holds the archive."""
     return (f'Another fha command is working on this archive ({holder}); '
             'try again when it finishes.')
+
+
+# ── A filing cut short (.cache/filing-*.json) ─────────────────────────────────
+#
+# The window is closed, or the power goes, while fifty scans are being filed.
+# One of them is then half done: its original put aside, and a copy in the
+# library that no record knows. So `fha process` keeps a note of the item it
+# has in hand, and deletes it at the end, unless that item could not be put
+# back. A note that is still there only says where to look: what he is told is
+# what is found there now, and nothing is moved, changed or deleted because of it.
+
+_SOURCE_KEYWORD_RE = re.compile(r'^SOURCE:\s*(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
+
+
+def filing_note_path(archive_root: str | Path) -> Path:
+    """The note this run of `fha process` keeps of the item it has in hand."""
+    return Path(archive_root) / '.cache' / f'filing-{os.getpid()}.json'
+
+
+def filings_cut_short(archive_root: str | Path, fha_config: dict, *, typed_root: str | None = None,
+                      tidy: bool = False) -> list[dict]:
+    """What to say of each filing that was cut short and left an item half
+    done: `said`, `files` (a line for each) and `how` to file it, with the
+    `--root` he gave; and, for who files another thing now, the `item`, its
+    `note` and the `apart` of `half_filed`. With `tidy`, the note of one whose
+    item is settled is deleted.
+
+    A note that is damaged is passed over, and so is one whose run is still
+    going. This only tells him something, so nothing in it may stop a command.
+    """
+    found: list[dict] = []
+    if is_working_copy(archive_root):       # his photos and documents are on another computer
+        return found
+    for path in sorted((Path(archive_root) / '.cache').glob('filing-*.json')):
+        note = _heavy_run_read(path)[1]
+        if note is None or _heavy_run_stale_reason(path, note) is None:
+            continue
+        with contextlib.suppress(Exception):
+            half = half_filed(archive_root, fha_config, note, typed_root)
+            if half is None:
+                if tidy:
+                    path.unlink()
+                continue
+            said = (f'A filing that started {_heavy_run_started_text(note["started"])} was cut short at '
+                    f'{note["item"]}, with {note["done"]} of {note["total"]} filed. That one was not put back, and '
+                    + (f'{note["source_id"]} does not list its files' if note['joins'] else 'it has no record')
+                    + ' yet. This is where its files are now:')
+            how = half['how']
+            if note['done'] + 1 < note['total']:
+                how += ('\nFor the others that still wait, run the whole command again:\n  '
+                        + _with_root(note['command'], typed_root))
+            found.append(half | {'said': said, 'item': note['item'], 'note': f'.cache/{path.name}', 'how': how + (
+                f'\nIf you have dealt with it another way, delete .cache/{path.name}, and this is not said again.')})
+    return found
+
+
+def _with_root(command: str, typed_root: str | None) -> str:
+    return command + (f' --root {shell_quote(str(typed_root))}' if typed_root else '')
+
+
+def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
+               typed_root: str | None = None) -> dict | None:
+    """Where the files of the item in `note` are now, and how to file it. None
+    when it is settled: it is on record, it is back as it was, or he has filed
+    it some other way. While one is not where it was, `apart` has a set for each
+    of them that is not on record: the places it is in.
+
+    `note['files']` has each file of it, with the other places the filing puts
+    it: the original kept in the inbox, the first copy, the name it is filed
+    under. An original that came from the inbox is never written into.
+    """
+    root, sid = Path(archive_root), note['source_id'].lower()
+    listed: set[str] = set()                # what the record of a source he had already lists by now
+    if note['joins']:
+        record = find_source_record_path(root, sid)
+        meta = read_record(record, on_decode_error=lambda _p: None).get('meta') or {} if record else {}
+        listed = {str(entry.get('file')) for entry in meta.get('files') or [] if isinstance(entry, dict)}
+    elif source_id_held(root, sid):
+        return None
+
+    is_notes = re.compile(r'(^|[./])notes\.md$', re.I).search
+    files: dict[str, dict[str, Path]] = {}  # each file of it -> where it is now, and where copies of it are
+    for own, places in note['files'].items():
+        at = files[own] = {alias: path for alias in (own, *places)
+                           if (path := resolve_path(alias, fha_config, root)).is_file()}
+        if own not in at and len(at) == 1 and not is_notes(own):
+            alias, path = next(iter(at.items()))
+            if alias.startswith('inbox/'):  # only the original is left: he may have moved the copy
+                at |= _copy_in_library(root, fha_config, path)
+    # A file that is back where it was joins that source again as it is, with its id in it or not.
+    carries = _source_ids_in(path for own, at in files.items() if not is_notes(own) for alias, path in at.items()
+                             if (not note['joins'] if alias == own else not alias.startswith('inbox/')))
+
+    lines: list[str] = []
+    waiting = dict(files)                   # those not on record
+    damaged: list[Path] = []                # half written, perhaps, with no whole original known
+    back = filed = left = 0                 # its files that are back, that are on record, and the others
+    move_back = move_out = False
+    for own, at in files.items():
+        original = own if own in at else next((alias for alias in at if alias.startswith('inbox/')), None)
+        half = {alias for alias, path in at.items() if half_written(path)}
+        if list(at) == [own] and sid not in carries.get(at[own], ()) and not half:
+            back += 1
+            continue
+        if listed & {*at, *note['files'][own]} or any(
+                source_id_held(root, other) for alias, path in at.items() if alias != own
+                for other in carries.get(path, set()) - {sid}):
+            filed += 1
+            del waiting[own]
+            continue
+        left += not is_notes(own)
+        for alias, path in at.items():
+            copy = original not in (None, alias)
+            tagged = sid in carries.get(path, ())
+            lines.append(f'{alias}: ' + (
+                'where it was' + (f', and it carries {sid}' if tagged else '') if alias == own else
+                f'a copy of {own}' if copy and (tagged or same_file_bytes(path, at[original])) else
+                f'where the copy of {own} was going, but not the same file, so look at it before you move it' if copy else
+                f'the original of {own}' if alias == original else f'this is {own}'))
+            if exiftool_tmp_of(path).exists():
+                lines.append(f'{alias}{EXIFTOOL_TMP_SUFFIX}: ' + (
+                    'left from writing into that copy, so move the two together' if copy else
+                    'it may be the only whole one, so do not delete it' if alias in half else
+                    'the same as the file above it, so delete it'))
+                damaged += [path] if alias in half and not copy else []
+            move_out |= copy
+            move_back |= not copy and alias != own
+        if not at:
+            lines.append(f'{own}: not there, and not where it was going')
+    if not lines or (filed and not left):
+        return None
+    if back:
+        lines.append(f'The other {"file" if back == 1 else f"{back} files"} of it: where '
+                     f'{"it was" if back == 1 else "they were"}')
+    how = [f'First find out whether {path.name} is whole. {_settle_words(path, then="")}' for path in damaged]
+    if move_back:
+        how.append('Move each file back to where it was, under the name it had'
+                   + (', and the copies to a folder outside your archive.' if move_out else '.'))
+    elif move_out:
+        how.append('Move the copies to a folder outside your archive.')
+    how.append(f'{"Then file" if how else "File"} it with:\n  {_with_root(note["alone"], typed_root)}')
+    return {'files': lines, 'how': ' '.join(how), 'apart': [set(at.values()) for at in waiting.values()]
+            if any(own not in at for own, at in waiting.items()) else []}
+
+
+def _source_ids_in(paths: Iterable[Path]) -> dict[Path, set[str]]:
+    """The source ids each file carries, in its name or inside it. What cannot
+    be read shows none."""
+    out = {path: {m.group(1).lower() for m in [_DOCUMENTS_NAME_SID_RE.search(path.stem)] if m} for path in paths}
+    words: dict[Path, list[str]] = {}
+    with contextlib.suppress(RuntimeError):
+        words = read_many_keywords([path for path, named in out.items() if not named], command='fha process')
+    for path, found in words.items():
+        out[path] |= {m.group(1).lower() for word in found if (m := _SOURCE_KEYWORD_RE.match(str(word).strip()))}
+    return out
+
+
+def _copy_in_library(archive_root: Path, fha_config: dict, original: Path) -> dict[str, Path]:
+    """The copy he has of a kept original, wherever it is now, by the name it is shown under."""
+    held = HeldFiles(archive_root, fha_config, resolve_path('inbox', fha_config, archive_root),
+                     inbox=False, every_kind=True)
+    with contextlib.closing(held):
+        size = original.stat().st_size
+        copy = held.find(original, size) or held.filed_by_name(original, size)
+    return {} if copy is None else {_shown_in_archive(copy, archive_root): copy}
 
 
 class FhaConfigError(Exception):
@@ -6192,6 +6439,35 @@ def open_index_db(
     # answer still comes, with one line saying it may be out of date.
     print_index_pending_note(archive_root)
     return conn
+
+
+def open_index_quietly(
+    archive_root: str | Path, required_tables: tuple[str, ...],
+    written: Iterable[str | Path] = (),
+) -> tuple[sqlite3.Connection | None, bool]:
+    """`.cache/index.sqlite` for a command that writes records and works
+    without an index: `(connection, current)`. The connection is None when
+    there is no index this version can read; `current` is False when a record
+    file is newer than it, or gone. `written` are files the command has just
+    changed itself, which do not count: it knows what it wrote. Nothing is
+    printed: what an old answer means is the caller's to say. The caller closes
+    the connection."""
+    archive_root = Path(archive_root)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if sqlite_cache_schema_status(db_path, INDEX_SCHEMA_VERSION, required_tables)[0] != 'fresh':
+        return None, False
+    mtime = db_mtime(db_path)
+    if mtime is None:
+        return None, False
+    snapshot = record_freshness_snapshot(archive_root)
+    ours = {_manifest_relpath(Path(p), archive_root) for p in written}
+    now, then = ({rel: t for rel, t in files.items() if rel not in ours} for files in (
+        snapshot.manifest, read_path_manifest(index_manifest_path(archive_root)) or {}))
+    current = not snapshot.unreadable and now == then and max(now.values(), default=0.0) <= mtime
+    try:
+        return sqlite3.connect(str(db_path)), current
+    except sqlite3.Error:
+        return None, False
 
 
 def photos_ignore_patterns(fha_config: dict) -> list[str]:
@@ -8516,22 +8792,60 @@ def keyword_values_from_row(row: dict) -> list[str]:
     return out
 
 
-def read_keyword_row(path: str | Path, *, command: str) -> dict:
-    """One exiftool read of a file's keyword fields; its JSON row (or {}).
+# How exiftool is started: as any program, except inside `exiftool_apart`.
+_EXIFTOOL_START: dict = {}
+
+
+@contextlib.contextmanager
+def exiftool_apart() -> Iterator[None]:
+    """While this lasts, Ctrl+C reaches fha and not the exiftool it started.
+
+    A terminal sends Ctrl+C to every program running in it, so a run that means
+    to finish the photo in hand and then stop had exiftool stopped in the
+    middle of that photo. Here exiftool is a process group of its own. On
+    Windows that is not enough, because exiftool turns Ctrl+C on again for
+    itself, so there it gets a console of its own, which has no window.
+    """
+    _EXIFTOOL_START.update({'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt'
+                           else {'process_group': 0})
+    try:
+        yield
+    finally:
+        _EXIFTOOL_START.clear()
+
+
+def _run_exiftool(args: list[str], path: str | Path, *, command: str) -> subprocess.CompletedProcess:
+    """Run exiftool on one file; raises `ExiftoolUnavailableError` when it is not installed.
+
+    Windows hands a program its command line in the local code page, so a photo
+    named `Łódź.jpg` was not found. Such a name goes in on stdin, as UTF-8.
+    exiftool may name the file in that code page when it says what went wrong:
+    a byte that is not UTF-8 is replaced, so its words still reach the owner.
+    """
+    cmd, name = ['exiftool', *args, str(path)], None
+    if os.name == 'nt' and not str(path).isascii():
+        cmd = ['exiftool', '-charset', 'filename=utf8', *args, '-@', '-']
+        name = os.path.abspath(path) + '\n'     # a line that began with `#` would be passed over
+    try:
+        return subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', input=name, **_EXIFTOOL_START)
+    except FileNotFoundError as e:
+        raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
+
+
+def _exiftool_row(fields: Iterable[str], path: str | Path, *, command: str) -> dict:
+    """One exiftool read of some fields of one file; its JSON row (or {}).
 
     Raises `ExiftoolUnavailableError` when exiftool is missing and a plain
     RuntimeError when it ran but could not read this file (or printed
-    something that is not JSON). "No keywords" is an empty row, never an
-    exception.
+    something that is not JSON); a photo an earlier change left half written
+    is named as that. A field the file does not have is not in the row; that
+    is never an exception.
     """
     path = Path(path)
-    cmd = ['exiftool', '-j', *KEYWORD_READ_ARGS, str(path)]
-    try:
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8')
-    except FileNotFoundError as e:
-        raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
+    proc = _run_exiftool(['-j', *fields], path, command=command)
     if proc.returncode != 0:
-        raise RuntimeError(f'exiftool failed reading {path.name}: {proc.stderr.strip()}')
+        raise RuntimeError(half_written(path) or f'exiftool failed reading {path.name}: {proc.stderr.strip()}')
     try:
         rows = json.loads(proc.stdout or '[]')
     except json.JSONDecodeError as e:
@@ -8539,14 +8853,72 @@ def read_keyword_row(path: str | Path, *, command: str) -> dict:
     return rows[0] if rows and isinstance(rows[0], dict) else {}
 
 
+def read_keyword_row(path: str | Path, *, command: str) -> dict:
+    """A file's keyword fields, as `_exiftool_row` reads them."""
+    return _exiftool_row(KEYWORD_READ_ARGS, path, command=command)
+
+
 def read_embedded_keywords(path: str | Path, *, command: str) -> list[str]:
     """Every keyword embedded in one file, all three fields unioned."""
     return keyword_values_from_row(read_keyword_row(path, command=command))
 
 
-# exiftool's `-overwrite_original_in_place` writes through `<file>_exiftool_tmp`
-# and renames it over the original only on success (#110).
-_EXIFTOOL_TMP_SUFFIX = '_exiftool_tmp'
+# How many files one exiftool run reads: enough that its start-up no longer
+# matters, few enough that its answer stays small.
+_KEYWORDS_READ_AT_ONCE = 500
+
+
+def read_keyword_rows(paths: Iterable[Path], *, command: str) -> list[dict]:
+    """The keyword fields of many files, by one exiftool run: a JSON row for each.
+
+    Their names go in on stdin, as UTF-8 (see `_run_exiftool`): one name such as
+    `Łódź.jpg` on the command line cost the answer for all of them. Raises
+    `ExiftoolUnavailableError` when exiftool is not installed, and a plain
+    RuntimeError when it gave no answer.
+    """
+    try:
+        proc = subprocess.run(
+            ['exiftool', '-charset', 'filename=utf8', '-@', '-', '-j', '-Error', *KEYWORD_READ_ARGS],
+            check=False, capture_output=True, input=b''.join(os.fsencode(p) + b'\n' for p in paths))
+        if proc.returncode in (0, 1):
+            return json.loads(proc.stdout.decode('utf-8', 'replace') or '[]')
+        why = proc.stderr.decode('utf-8', 'replace').strip()
+    except FileNotFoundError as e:
+        raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
+    except (OSError, ValueError) as e:
+        why = str(e)
+    raise RuntimeError(f'exiftool failed while reading keywords: {why}')
+
+
+def read_many_keywords(paths: list[Path], *, command: str) -> dict[Path, list[str]]:
+    """The keywords in each of `paths`, by one exiftool run for many of them.
+
+    A file exiftool names an error in, or gives no row for, is left out: whoever
+    needs it reads it by itself and is told why. Raises
+    `ExiftoolUnavailableError` when exiftool is not installed.
+    """
+    out: dict[Path, list[str]] = {}
+    for start in range(0, len(paths), _KEYWORDS_READ_AT_ONCE):
+        chunk = paths[start:start + _KEYWORDS_READ_AT_ONCE]
+        try:
+            rows = read_keyword_rows(chunk, command=command)
+        except ExiftoolUnavailableError:
+            raise
+        except RuntimeError:
+            continue
+        wanted = set(chunk)
+        for row in rows:
+            path = Path(str(row.get('SourceFile') or ''))
+            if path in wanted and not any(key.rsplit(':', 1)[-1] == 'Error' for key in row):
+                out[path] = keyword_values_from_row(row)
+    return out
+
+
+# With `-overwrite_original_in_place` exiftool writes the whole new photo as
+# `<file>_exiftool_tmp`, copies that back INTO the photo, and deletes it last.
+# Stopped while it copies, the photo is half new and half old, and that other
+# file is the only whole picture there is (TOOLING §13f).
+EXIFTOOL_TMP_SUFFIX = '_exiftool_tmp'
 _EXIFTOOL_TMP_EXISTS_RE = re.compile(r'temporary file already exists', re.I)
 _EXIFTOOL_NOT_UPDATED_RE = re.compile(r"files weren't updated due to errors", re.I)
 _EXIFTOOL_UPDATED_RE = re.compile(r'(\d+) image files updated', re.I)
@@ -8565,28 +8937,87 @@ def clear_read_only_bit(path: Path) -> None:
         pass
 
 
-def cleanup_exiftool_tmp(path: Path) -> None:
-    """Delete a stray `<file>_exiftool_tmp` left by an earlier failed write (#110).
+def size_and_time(path: Path) -> tuple[int, int] | None:
+    """Tells whether a file is still the one it was; None when none is there."""
+    with contextlib.suppress(OSError):
+        now = path.stat()
+        return now.st_size, now.st_mtime_ns
+    return None
 
-    Left in place, it makes the next attempt fail with exiftool's "temporary
-    file already exists" - a second, differently-worded error that hides
-    whether the first cause was fixed. Best-effort.
+
+def exiftool_tmp_of(path: Path) -> Path:
+    """The file exiftool writes a changed photo to before it copies it back."""
+    return path.with_name(path.name + EXIFTOOL_TMP_SUFFIX)
+
+
+def photo_of_exiftool_tmp(path: Path) -> Path | None:
+    """The photo or document exiftool was changing when it left this file; None
+    for any other file. Such a file carries the photo's id in its name and in
+    its keywords, but it is no page of anything."""
+    name = path.name.removesuffix(EXIFTOOL_TMP_SUFFIX)
+    return path.with_name(name) if name != path.name else None
+
+
+def _settle_words(path: Path, then: str = ' and run this again') -> str:
+    """How he finds out which of the two is the whole picture, and what then.
+
+    Only he can: a JPEG that holds half of itself still opens without an error,
+    so no code may go by whether a file opens.
     """
-    try:
-        path.with_name(path.name + _EXIFTOOL_TMP_SUFFIX).unlink(missing_ok=True)
-    except OSError:
-        pass
+    tmp = exiftool_tmp_of(path)
+    part = 'the last pages' if path.suffix.lower() == '.pdf' else 'the lower part of the picture'
+    return (f'{tmp} may be the only whole copy, so do not delete it. Copy it to another folder, '
+            f'rename that copy to {path.name}, and look at it and at {path} side by side. Both may '
+            f'open, so look at {part}: grey, smeared or missing means that one is damaged. If '
+            f'{path.name} is damaged or gone, put the good copy in its place. Then move '
+            f'{tmp.name} to another folder{then}.')
 
 
-def format_exiftool_tmp_error(stderr_text: str, path: Path) -> str:
-    """Rewrite exiftool's "temporary file already exists" to name the fix (#110)."""
-    if not _EXIFTOOL_TMP_EXISTS_RE.search(stderr_text):
-        return stderr_text
-    tmp_path = path.with_name(path.name + _EXIFTOOL_TMP_SUFFIX)
-    return (
-        f'{stderr_text} - this is a stray file left by a previous failed attempt, '
-        f'not a new problem; delete {tmp_path} and try again'
-    )
+def half_written(path: Path, *, tidy: bool = False, then: str = ' and run this again') -> str | None:
+    """Why this photo or document must be left alone: an earlier change to it
+    was cut off half way (see `EXIFTOOL_TMP_SUFFIX`). None when nothing says so.
+
+    What lies beside it is never deleted, but for one case: byte for byte the
+    same as the photo, it is left from a change that had finished, and with
+    `tidy` it goes.
+    """
+    tmp = exiftool_tmp_of(path)
+    if not tmp.exists():
+        return None
+    if same_file_bytes(path, tmp):
+        if tidy:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+        return None
+    return (f'{path} was left alone, because an earlier change to it was cut off half way and it '
+            f'may be damaged. ' + _settle_words(path, then))
+
+
+def leftover_words(photo: Path, then: str = ' and run this again') -> str:
+    """What the file is that exiftool left beside this photo or document, and
+    what he does with it, `then` last."""
+    left = exiftool_tmp_of(photo).name
+    return half_written(photo, then=then) or (
+        f'{left} is left over from a change to {photo.name} that was finished, and the two are the same. '
+        f'Delete {left}{then}.')
+
+
+def _after_failed_write(path: Path, failure: str, before: tuple[int, int] | None) -> str:
+    """What to say when exiftool could not change `path`, and what becomes of the
+    file it wrote first. That goes only when the photo is still the one it was
+    `before` exiftool started; else it stays, for it may be the only whole picture.
+    """
+    tmp = exiftool_tmp_of(path)
+    if _EXIFTOOL_TMP_EXISTS_RE.search(failure):     # it was not there when we looked, a moment ago
+        return (f'Another program is changing {path} now, or was stopped while it did. Do not '
+                f'delete {tmp}, which may be the only whole copy. Wait a minute, then run this again.')
+    if tmp.exists():
+        if before is None or size_and_time(path) != before:
+            return (f'{failure}. The change to {path} was cut off half way and it may be damaged. '
+                    + _settle_words(path))
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+    return format_exiftool_webp_error(failure, path)
 
 
 _EXIFTOOL_CANNOT_WRITE_RE = re.compile(
@@ -8626,17 +9057,28 @@ def exiftool_write_failure(proc, *, expect_change: bool) -> str | None:
     return None
 
 
-def _argfile_line(arg: str) -> str:
-    """One exiftool argfile line that reaches exiftool exactly as written.
+@contextlib.contextmanager
+def _file_for_exiftool(text: str, suffix: str) -> Iterator[str]:
+    """A private file that holds `text` for as long as exiftool reads it."""
+    fd, name = tempfile.mkstemp(prefix='fha-exiftool-', suffix=suffix)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as fh:
+            fh.write(text)
+        yield name
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(name)
 
-    `#[CSTR]` makes exiftool read the line as a C string, so a value's leading
-    whitespace or a leading `#` survives; a backslash is doubled and any other
-    control character escaped. Everything else - accents, `Ł`, `ő` - is
-    written as UTF-8 text.
+
+def _argfile_line(arg: str) -> str:
+    """One exiftool argument file line that reaches exiftool exactly as written.
+
+    exiftool takes a line as it stands but for one space after the `=`, which
+    it drops: a value that begins with one gets one more here. (A line marked
+    `#[CSTR]` is no use, because it puts a backslash before every `$` and `@`.) A
+    value of several lines cannot go this way; `write_photo_comment` has another.
     """
-    escaped = arg.replace('\\', '\\\\')
-    escaped = ''.join(c if ord(c) >= 0x20 else f'\\x{ord(c):02x}' for c in escaped)
-    return '#[CSTR]' + escaped
+    return re.sub(r'^(-[-:\w]+\+?=)(?=\s)', r'\1 ', arg) + '\n'
 
 
 def expected_keyword_fields(before: dict[str, list[str]], add: list[str],
@@ -8688,11 +9130,7 @@ def iptc_charset_plan(path: str | Path, values: Iterable[str], *, command: str) 
     accented = [v for v in values if not v.isascii()]
     if not accented or 'IPTC:Keywords' not in keyword_tags_for(path):
         return plan
-    cmd = ['exiftool', '-j', '-charset', 'iptc=Latin', '-IPTC:all', str(path)]
-    try:
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding='utf-8')
-    except FileNotFoundError as e:
-        raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
+    proc = _run_exiftool(['-j', '-charset', 'iptc=Latin', '-IPTC:all'], path, command=command)
     try:
         rows = json.loads(proc.stdout or '[]') if proc.returncode == 0 else None
     except json.JSONDecodeError:
@@ -8741,6 +9179,50 @@ def _counts_differ(want: dict[str, list[str]], got: dict[str, list[str]]) -> str
     return None
 
 
+def _write_in_place(path: Path, args: list[str], *, backup: 'OriginalBackup', command: str,
+                    expect_change: bool) -> str | None:
+    """Let exiftool change one file of his; None, or what went wrong in plain words.
+
+    Every write into an original goes through here. A photo an earlier change
+    left half written is refused (`half_written`). The run's `OriginalBackup`
+    takes its pristine copy first, and a refused copy refuses the write
+    (TOOLING §13f). `args` say what to change. They travel in a UTF-8 argument
+    file, because Windows hands a command line over in the local alphabet,
+    where `Łódź` becomes `L?dz`.
+    """
+    if why := half_written(path, tidy=True):
+        return why
+    try:
+        backup.ensure(path)
+    except BackupRefused as e:
+        return str(e)
+    clear_read_only_bit(path)
+    lines = ['-charset', 'UTF8', *args, '-overwrite_original_in_place']
+    with _file_for_exiftool(''.join(map(_argfile_line, lines)), '.args') as argfile:
+        before = size_and_time(path)
+        proc = _run_exiftool(['-@', argfile], path, command=command)
+    failure = exiftool_write_failure(proc, expect_change=expect_change)
+    return None if failure is None else _after_failed_write(path, failure, before)
+
+
+def read_photo_comment(path: str | Path, *, command: str) -> str | None:
+    """The comment (`UserComment`) a photo carries, or None. It is where a
+    summary is kept; raises what `_exiftool_row` raises."""
+    comment = _exiftool_row(('-UserComment',), path, command=command).get('UserComment')
+    # A caption such as '1912' comes back as a number: it is his text all the same.
+    return None if comment is None else str(comment)
+
+
+def write_photo_comment(path: str | Path, text: str, *, backup: 'OriginalBackup',
+                        command: str) -> str | None:
+    """Write a photo's comment, and no other field: the captions a person
+    writes himself are never named here (SPEC §20 rule 5). None, or what went
+    wrong. exiftool reads the words from a file, because they may span lines."""
+    with _file_for_exiftool(text, '.txt') as words:
+        return _write_in_place(Path(path), ['-charset', 'filename=utf8', f'-UserComment<={words}'],
+                               backup=backup, command=command, expect_change=True)
+
+
 def write_embedded_keywords(
     path: str | Path, *, add: Iterable[str] = (), remove: Iterable[str] = (),
     backup: 'OriginalBackup', command: str, add_tags: Iterable[str] | None = None,
@@ -8771,10 +9253,8 @@ def write_embedded_keywords(
     state is reported as a failure (patterns §4: exiftool can say "updated"
     and still not have done what was asked).
 
-    Before writing, the run's `OriginalBackup` takes its pristine copy
-    (TOOLING §13f) - a refused copy refuses the write - and the read-only bit
-    and any stray `_exiftool_tmp` are cleared (#110). After, exiftool's report
-    is read, not only its exit code (`exiftool_write_failure`).
+    The write itself is `_write_in_place`: the pristine copy first (TOOLING
+    §13f), and exiftool's report read, not only its exit code.
 
     The IPTC block's own character set is respected (`iptc_charset_plan`): a
     legacy Latin-1 block is written in Latin-1 and never relabelled, so its
@@ -8800,6 +9280,8 @@ def write_embedded_keywords(
     for value in add + remove:
         if '\n' in value or '\r' in value or not value.strip():
             return f'{value!r} cannot be written as a keyword (it is blank or spans lines).'
+    if why := half_written(path):       # before it is read, which may fail on half a photo
+        return why
     format_tags = keyword_tags_for(path)
     if add_tags is None:
         tags_for_add = format_tags
@@ -8818,19 +9300,13 @@ def write_embedded_keywords(
         except RuntimeError as e:
             return str(e)
     try:
-        backup.ensure(path)
-    except BackupRefused as e:
-        return str(e)
-    try:
         iptc = iptc_charset_plan(path, add + remove, command=command)
     except ExiftoolUnavailableError:
         raise
     except RuntimeError as e:
         return str(e)
     iptc_skip = set(iptc['skip'])
-    clear_read_only_bit(path)
-    cleanup_exiftool_tmp(path)
-    args: list[str] = ['-charset', 'UTF8', '-charset', f'iptc={iptc["charset"]}']
+    args: list[str] = ['-charset', f'iptc={iptc["charset"]}']
     if (iptc['set_ccs'] and 'IPTC:Keywords' in tags_for_add
             and any(not v.isascii() for v in add)):
         args.append('-IPTC:CodedCharacterSet=UTF8')
@@ -8842,26 +9318,10 @@ def write_embedded_keywords(
             if tag == 'IPTC:Keywords' and value in iptc_skip:
                 continue
             args.extend((f'-{tag}-={value}', f'-{tag}+={value}'))
-    args.append('-overwrite_original_in_place')
-    fd, argfile = tempfile.mkstemp(prefix='fha-exiftool-', suffix='.args')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as fh:
-            fh.write(''.join(_argfile_line(a) + '\n' for a in args))
-        cmd = ['exiftool', '-@', argfile, str(path)]
-        try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, text=True,
-                                  encoding='utf-8')
-        except FileNotFoundError as e:
-            raise ExiftoolUnavailableError(format_exiftool_error(command)) from e
-    finally:
-        try:
-            os.unlink(argfile)
-        except OSError:
-            pass
-    failure = exiftool_write_failure(proc, expect_change=bool(add and tags_for_add))
+    failure = _write_in_place(path, args, backup=backup, command=command,
+                              expect_change=bool(add and tags_for_add))
     if failure is not None:
-        cleanup_exiftool_tmp(path)
-        return format_exiftool_webp_error(format_exiftool_tmp_error(failure, path), path)
+        return failure
     if report is not None:
         report['written'] = True
         report['iptc_skipped'] = [v for v in add if v in iptc_skip]
@@ -10385,6 +10845,69 @@ def frontmatter_value_end(lines: list[str], index: int, end: int) -> int:
     return last + 1
 
 
+def frontmatter_with_field(
+    path: Path, text: str, before_meta: dict, key: str, fresh: list[str] | None,
+    order: Iterable[str],
+) -> tuple[str, str | None]:
+    """`text` with one top-level header key set to `fresh` (or dropped, when
+    None), as `(new_text, refusal)`: the line surgery of
+    `edit_frontmatter_field`, on its own for a writer that changes several
+    keys in one write (`fha source set`). Such a writer calls it once per key,
+    each time on the text the last call gave, and checks the final text
+    itself (`frontmatter_edit_problem`).
+
+    A header the editor cannot own with certainty (the key twice, the key
+    inside another field's value, the key written some way other than its own
+    line) comes back as a plain refusal."""
+    lines = text.split('\n')
+    bounds = frontmatter_fence_span(lines)
+    if bounds is None:
+        return text, (f'could not locate the frontmatter fences in {path.name} to edit '
+                      f'safely. Open {path} and make the change by hand, then run '
+                      '`fha lint`. Nothing was written.')
+    start, end = bounds
+    key_lines = frontmatter_key_line_indexes(lines, start + 1, end, key)
+    if len(key_lines) > 1:
+        return text, (f'{path.name} has more than one top-level {key}: line in its header, '
+                      'so the right one to edit cannot be chosen safely. Open '
+                      f'{path} and fix the duplicate by hand, then run `fha lint`. '
+                      'Nothing was written.')
+    if key_lines and key not in before_meta:
+        return text, (f"{path.name} has a {key}: line that belongs to another field's "
+                      f'value, not a real {key} field, so it cannot be edited safely. '
+                      f'Open {path} and make the change by hand, then run `fha lint`. '
+                      'Nothing was written.')
+    if not key_lines and key in before_meta:
+        return text, (f'the {key} field in {path.name} is not written as its own line, so '
+                      f'it cannot be edited safely. Open {path} and make the change by '
+                      'hand, then run `fha lint`. Nothing was written.')
+    cr = '\r' if lines[start].endswith('\r') else ''
+    new_lines = list(lines)
+    if fresh is not None:
+        fresh = [ln + cr for ln in fresh]
+    if key_lines:
+        first = key_lines[0]
+        last = frontmatter_value_end(lines, first, end)
+        if fresh is not None:
+            if last == first + 1 and len(fresh) == 1:
+                comment = scalar_line_comment(lines[first].rstrip('\r'))
+                if comment:
+                    fresh = [fresh[0].rstrip('\r') + comment + cr]
+            new_lines[first:last] = fresh
+        else:
+            new_lines[first:last] = []
+    elif fresh is not None:
+        order = list(order)
+        anchors = []
+        if key in order:
+            for earlier in order[:order.index(key)]:
+                anchors += [frontmatter_value_end(lines, i, end)
+                            for i in frontmatter_key_line_indexes(lines, start + 1, end, earlier)]
+        at = max(anchors) if anchors else end
+        new_lines[at:at] = fresh
+    return '\n'.join(new_lines), None
+
+
 def edit_frontmatter_field(
     path: Path, text: str, before_meta: dict, key: str, edit: FieldEdit, *,
     order: Iterable[str], label: str, noun: str, dry_run: bool, result: Result,
@@ -10415,52 +10938,9 @@ def edit_frontmatter_field(
     def refuse(message: str) -> Result:
         return result_fail(result, 'refused', message)
 
-    lines = text.split('\n')
-    bounds = frontmatter_fence_span(lines)
-    if bounds is None:
-        return refuse(f'could not locate the frontmatter fences in {path.name} to edit '
-                      f'safely. Open {path} and make the change by hand, then run '
-                      '`fha lint`. Nothing was written.')
-    start, end = bounds
-    key_lines = frontmatter_key_line_indexes(lines, start + 1, end, key)
-    if len(key_lines) > 1:
-        return refuse(f'{path.name} has more than one top-level {key}: line in its header, '
-                      'so the right one to edit cannot be chosen safely. Open '
-                      f'{path} and fix the duplicate by hand, then run `fha lint`. '
-                      'Nothing was written.')
-    if key_lines and key not in before_meta:
-        return refuse(f"{path.name} has a {key}: line that belongs to another field's "
-                      f'value, not a real {key} field, so it cannot be edited safely. '
-                      f'Open {path} and make the change by hand, then run `fha lint`. '
-                      'Nothing was written.')
-    if not key_lines and key in before_meta:
-        return refuse(f'the {key} field in {path.name} is not written as its own line, so '
-                      f'it cannot be edited safely. Open {path} and make the change by '
-                      'hand, then run `fha lint`. Nothing was written.')
-    cr = '\r' if lines[start].endswith('\r') else ''
-    new_lines = list(lines)
-    fresh = None if edit.lines is None else [ln + cr for ln in edit.lines]
-    if key_lines:
-        first = key_lines[0]
-        last = frontmatter_value_end(lines, first, end)
-        if fresh is not None:
-            if last == first + 1 and len(fresh) == 1:
-                comment = scalar_line_comment(lines[first].rstrip('\r'))
-                if comment:
-                    fresh = [fresh[0].rstrip('\r') + comment + cr]
-            new_lines[first:last] = fresh
-        else:
-            new_lines[first:last] = []
-    elif fresh is not None:
-        order = list(order)
-        anchors = []
-        if key in order:
-            for earlier in order[:order.index(key)]:
-                anchors += [frontmatter_value_end(lines, i, end)
-                            for i in frontmatter_key_line_indexes(lines, start + 1, end, earlier)]
-        at = max(anchors) if anchors else end
-        new_lines[at:at] = fresh
-    new_text = '\n'.join(new_lines)
+    new_text, refusal = frontmatter_with_field(path, text, before_meta, key, edit.lines, order)
+    if refusal is not None:
+        return refuse(refusal)
     if after_text is not None:
         new_text = after_text(new_text)
     problem = frontmatter_edit_problem(new_text, before_meta=before_meta,
@@ -13685,13 +14165,17 @@ def _mint_candidate(prefix: str) -> str:
     return f'{prefix.lower()}-{body}'
 
 
-def mint_ids(prefix: str, count: int, archive_root: str | Path) -> list[str]:
+def mint_ids(prefix: str, count: int, archive_root: str | Path,
+             existing: set[str] | None = None) -> list[str]:
     """Mint fresh IDs of one type, collision-checked against the archive tree.
 
     ID minting is shared archive infrastructure, so it lives in `_lib.py`
     rather than in the `id` CLI module. That keeps later tools such as
     `fha process` inside the project rule that tools do not import other tools
     while still using the same Crockford alphabet and collision scan everywhere.
+
+    `existing` is the caller's own `scan_ids_in_tree`, for a run that mints
+    many IDs one at a time; each new one is added to it.
     """
     prefix = prefix.upper()
     if prefix not in ID_TYPES:
@@ -13699,7 +14183,8 @@ def mint_ids(prefix: str, count: int, archive_root: str | Path) -> list[str]:
     if count < 1:
         raise ValueError('count must be at least 1')
 
-    existing = scan_ids_in_tree(archive_root)
+    if existing is None:
+        existing = scan_ids_in_tree(archive_root)
     result: list[str] = []
     while len(result) < count:
         candidate = _mint_candidate(prefix)
@@ -16340,8 +16825,10 @@ def render_file_entry(item: dict) -> list[str]:
     Shared by `fha process` (bundle/--more/inline-list normalization) and
     `fha source extract` (appending a derived-artifact entry) - one renderer,
     so every tool that writes a files: item emits the identical two-space
-    block style and quoting.
+    block style and quoting. An item of another list may be a bare word.
     """
+    if not isinstance(item, dict):
+        return [f'  - {yaml_inline(item)}']
     keys = list(item.keys())
     first, *rest = keys
     lines = [f'  - {first}: {yaml_inline(item[first])}']
@@ -16349,8 +16836,9 @@ def render_file_entry(item: dict) -> list[str]:
     return lines
 
 
-def append_file_entry_to_record(record_text: str, entry_lines: list[str]) -> str:
-    """Insert a files: list item into a record's frontmatter (text surgery).
+def append_file_entry_to_record(record_text: str, entry_lines: list[str], key: str = 'files') -> str:
+    """Insert a files: list item into a record's frontmatter (text surgery),
+    or an item of the list `key` names (`external_links`).
 
     The text is edited rather than YAML round-tripped so human comments and
     field order survive untouched (the same discipline as `fha places
@@ -16381,22 +16869,22 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str]) -> str
 
     files_idx = None
     for i in range(start + 1, end):
-        if lines[i].rstrip() == 'files:' or lines[i].rstrip().startswith('files:'):
+        if lines[i].startswith(f'{key}:'):
             files_idx = i
             break
 
     if files_idx is None:
         insert_at = end
-        block = ['files:' + cr] + entry_lines
+        block = [f'{key}:' + cr] + entry_lines
         return '\n'.join(lines[:insert_at] + block + lines[insert_at:])
 
-    if lines[files_idx].rstrip() != 'files:':
-        inline_value = lines[files_idx].split(':', 1)[1].strip()
-        existing_items = safe_load_yaml(inline_value) if inline_value not in ('', '~', 'null') else None
-        lines[files_idx] = 'files:' + cr
+    inline_value = lines[files_idx].split(':', 1)[1].strip()
+    if inline_value and not inline_value.startswith('#'):
+        existing_items = safe_load_yaml(inline_value) if inline_value not in ('~', 'null') else None
+        lines[files_idx] = f'{key}:' + cr
         if existing_items:
             preserved_lines = []
-            for item in existing_items:
+            for item in existing_items if isinstance(existing_items, list) else [existing_items]:
                 preserved_lines.extend(ln + cr for ln in render_file_entry(item))
             lines[files_idx + 1:files_idx + 1] = preserved_lines
             end += len(preserved_lines)
@@ -17343,12 +17831,13 @@ def slugify(text: str) -> str:
     """Collapse arbitrary text to a lowercase-hyphenated slug (SPEC §13).
 
     Slugs are mutable and human-facing; only the trailing `_{S-id}` carries
-    machine meaning. We keep ASCII letters and digits, turn every other run of
-    characters into a single hyphen, and trim hyphens off the ends. An empty
-    result (e.g. a filename of only punctuation) falls back to 'source' so a
-    record is always nameable.
+    machine meaning. An accented letter becomes its base letter ("Łódź" is
+    `lodz`, as in a person's file name). We keep ASCII letters and digits, turn
+    every other run of characters into a single hyphen, and trim hyphens off the
+    ends. An empty result (e.g. a filename of only punctuation) falls back to
+    'source' so a record is always nameable.
     """
-    text = (text or '').strip().lower()
+    text = fold_accents(text).lower()
     slug = re.sub(r'[^a-z0-9]+', '-', text).strip('-')
     return slug or 'source'
 
@@ -18201,21 +18690,23 @@ def relationship_entry_claim_ids(entry: Any) -> list[str]:
 
 
 def relationship_claims_value(claim_ids: list[str]) -> str:
-    """The `claims:` value tools write: a one-line flow list of quoted links."""
+    """The `claims:` value of an entry a tool writes: a one-line flow list of
+    quoted links."""
     return '[' + ', '.join(f'"[[{fmt_id_display(c)}]]"' for c in claim_ids) + ']'
 
 
 _REL_KEY_LINE_RE = re.compile(r'^relationships\s*:\s*(#.*)?$')
-_REL_CLAIM_LINE_RE = re.compile(r'^(\s*)(-\s+)?(claims)\s*:\s*(.*)$')
+_REL_CLAIM_LINE_RE = re.compile(r'^(\s*)(-\s+)?(["\']?)claims\3\s*:\s*(.*)$')
 
 
 def _relationship_block_items(
     lines: list[str],
 ) -> tuple[int, int, list[tuple[int, int]]] | None:
     """Locate the frontmatter `relationships:` block list: (key line, block
-    end, [(item start, item end), ...]). None when the record has no
-    frontmatter, no such key, or writes it in a form not edited here (a flow
-    list on the key line, or the key repeated)."""
+    end, [(item start, item end), ...]). Its dashes may be indented under the
+    key or stand at the margin: YAML reads both alike. None when the record
+    has no frontmatter, no such key, or writes it in a form not edited here
+    (a flow list on the key line, or the key repeated)."""
     fm = frontmatter_fence_span(lines)
     if fm is None:
         return None
@@ -18225,20 +18716,7 @@ def _relationship_block_items(
     if len(keys) != 1 or not _REL_KEY_LINE_RE.match(lines[keys[0]].rstrip('\r')):
         return None
     key = keys[0]
-    block_end = key + 1
-    while block_end < end:
-        ln = lines[block_end]
-        if ln.startswith((' ', '\t')) and ln.strip():
-            block_end += 1
-            continue
-        if ln.strip() == '':
-            look = block_end + 1
-            while look < end and lines[look].strip() == '':
-                look += 1
-            if look < end and lines[look].startswith((' ', '\t')):
-                block_end = look
-                continue
-        break
+    block_end = frontmatter_value_end(lines, key, end)
     item_indent = None
     starts: list[int] = []
     for i in range(key + 1, block_end):
@@ -18256,6 +18734,39 @@ def _relationship_block_items(
             e -= 1
         items.append((s, e))
     return key, block_end, items
+
+
+def _item_body_end(item: list[str]) -> int:
+    """How many of the lines up to the next entry are this entry's own. Blank
+    lines after it are not, and a comment at the list's own indent is about
+    the entry below it: nothing is ever added past one or taken out with one."""
+    dash = len(item[0]) - len(item[0].lstrip())
+    end = len(item)
+    while end > 1:
+        ln = item[end - 1]
+        bare = ln.strip()
+        if bare and not (bare.startswith('#') and len(ln) - len(ln.lstrip()) <= dash):
+            break
+        end -= 1
+    return end
+
+
+def _item_key_indent(item: list[str]) -> str:
+    """The indent one entry's own keys stand at, read from the entry: the key
+    on its dash line, else the first line under a dash on its own."""
+    dash = re.match(r'^([ \t]*)-([ \t]+)(?=[^\s#])', item[0].rstrip('\r'))
+    if dash:
+        return f'{dash.group(1)} {dash.group(2)}'
+    for ln in item[1:]:
+        if ln.strip() and not ln.strip().startswith('#'):
+            return ln[:len(ln) - len(ln.lstrip())]
+    return ' ' * (len(item[0]) - len(item[0].lstrip()) + 2)
+
+
+def _at_list_indent(item_lines: list[str], indent: str) -> list[str]:
+    """An entry's lines moved to where a list's dashes stand."""
+    own = len(item_lines[0]) - len(item_lines[0].lstrip())
+    return [indent + ln[own:] for ln in item_lines]
 
 
 def relationship_tie_key(entry: Any, resolve=None) -> tuple[str, str, str] | None:
@@ -18290,6 +18801,91 @@ def relationship_entry_is_guess(entry: Any) -> bool:
     guess, whatever else it carries."""
     return (isinstance(entry, dict)
             and str(entry.get('status') or '').strip().lower() == 'hypothesis')
+
+
+def relationship_guesses_naming(
+    meta: Any, other: str, alias_map: dict[str, str] | None = None,
+) -> list[tuple[int, dict]]:
+    """The guesses on one person's record that name `other`: `(position in the
+    relationships: list, entry)` for each entry with `status: hypothesis`
+    whose `to:` is that person, by id, by name, or through a merge."""
+    block = meta.get('relationships') if isinstance(meta, dict) else None
+    if not isinstance(block, list):
+        return []
+    return [(n, e) for n, e in enumerate(block)
+            if relationship_entry_is_guess(e)
+            and relationship_entry_target(e, alias_map) == other]
+
+
+_MIRROR_ROLE = {'parent': 'child', 'child': 'parent'}
+
+
+def relationship_guesses_between(
+    meta_a: Any, meta_b: Any, a: str, b: str, alias_map: dict[str, str] | None = None,
+) -> list[dict]:
+    """The guessed ties two people's records hold for each other, each read
+    from A's side and listed once however many records carry it:
+    `{role, subtype, working_answer, on}`, where `role` is what B is to A
+    ("parent") and `on` is the people whose record says so. A guess is never
+    in the index, whose ties come from accepted claims, so `fha relate` asks
+    this before it says that nothing joins the two."""
+    out: dict[tuple, dict] = {}
+    for owner, other, meta in ((a, b, meta_a), (b, a, meta_b)):
+        for _n, entry in relationship_guesses_naming(meta, other, alias_map):
+            role = str(entry.get('type') or '').strip().lower()
+            if owner == b:
+                role = _MIRROR_ROLE.get(role, role)
+            nature = str(entry.get('subtype') or '').strip().lower() or None
+            answer = relationship_entry_hypothesis(entry)
+            key = (role, relationship_nature_word(nature) or 'biological')
+            guess = out.setdefault(key, {'role': role, 'subtype': nature,
+                                         'working_answer': answer, 'on': []})
+            guess['working_answer'] = guess['working_answer'] or answer
+            if owner not in guess['on']:
+                guess['on'].append(owner)
+    return list(out.values())
+
+
+def drop_relationship_entries(
+    text: str, positions: Iterable[int],
+) -> tuple[str, list[list[str]]] | None:
+    """Take the entries at `positions` out of a person record's
+    `relationships:` list. Returns `(new_text, removed)`, each removed item
+    as its own lines, or None when the list is not in a form edited here (an
+    inline list, the key written twice).
+
+    A comment line under a removed entry, at the list's own indent, is about
+    the entry below it, so it stays. A list left with nothing in it becomes
+    `relationships: []`, keeping a comment on that line; the key is the
+    owner's."""
+    drop = set(positions)
+    lines = text.split('\n')
+    located = _relationship_block_items(lines)
+    if located is None:
+        return None
+    key, block_end, items = located
+    if not drop <= set(range(len(items))):
+        return None
+    removed: list[list[str]] = []
+    out = list(lines[:items[0][0]]) if items else list(lines)
+    for n, (s, e) in enumerate(items):
+        tail_end = items[n + 1][0] if n + 1 < len(items) else block_end
+        if n not in drop:
+            out.extend(lines[s:tail_end])
+            continue
+        cut = s + _item_body_end(lines[s:e])
+        removed.append([ln.rstrip('\r') for ln in lines[s:cut]])
+        # Blank lines alone go with the entry; a kept comment keeps its own.
+        if cut < e:
+            out.extend(lines[cut:tail_end])
+    if items:
+        out.extend(lines[block_end:])
+        if len(drop) == len(items):
+            line = out[key].rstrip('\r')
+            cr = '\r' if out[key].endswith('\r') else ''
+            head, _colon, rest = line.partition(':')
+            out[key] = f'{head}: []' + (f'  {rest.strip()}' if rest.strip() else '') + cr
+    return '\n'.join(out), removed
 
 
 def relationship_entry_hypothesis(entry: Any) -> str | None:
@@ -18460,92 +19056,136 @@ def _item_with_hypothesis(item: list[str], link: str | None, cr: str) -> list[st
     line; an entry's own link is never replaced."""
     if not link or any(_REL_HYPOTHESIS_KEY_RE.match(ln) for ln in item):
         return list(item)
-    # Spaces only after the dash: in a CRLF file a dash alone on its line
-    # would otherwise capture the carriage return into the new line's indent.
-    dash = re.match(r'^([ \t]*)-([ \t]+)', item[0].rstrip('\r'))
-    key_indent = (dash.group(1) + ' ' + dash.group(2)) if dash else '    '
+    at = _item_body_end(item)
     # The shared quoting rule: a link written as free text ("see note: 1931")
     # must read back as the same text, not break the header.
-    return list(item) + [f'{key_indent}hypothesis: {yaml_inline(link)}{cr}']
+    return [*item[:at], f'{_item_key_indent(item)}hypothesis: {yaml_inline(link)}{cr}', *item[at:]]
 
 
-def _claims_key_comments(item: list[str]) -> tuple[list[str], str]:
-    """The comments the owner typed on an entry's `claims:` key: the ones on
-    lines of their own inside a block-style list (and any after a list item),
-    and the one at the end of the key line. A writer that rewrites or empties
-    `claims:` keeps them, since they are the owner's text."""
+class _ClaimsKey(NamedTuple):
+    """Where one entry's own `claims:` key stands (`_claims_key`)."""
+    start: int              # the key's line
+    end: int                # the line after its value
+    opens: bool             # it stands on the dash line (`- claims: …`)
+    own: list[str]          # comments he typed inside the value
+    inline: str             # the comment at the end of the key's line
+    value: str              # what is written on that line: '' for a list on dash lines
+
+
+def _claims_key(item: list[str]) -> _ClaimsKey | None:
+    """One entry's `claims:` key, with every line its value runs on to, in
+    each way YAML lets a list be written: on the key's line, in brackets over
+    several lines, or as dashes, indented under the key or level with it. The
+    comments he typed on it come back too, since a writer that changes or
+    empties the list keeps them. None when the entry has no such line (no
+    claims, or an entry written `{to: …, claims: …}`)."""
+    column = len(_item_key_indent(item))
+    for start, ln in enumerate(item):
+        m = _REL_CLAIM_LINE_RE.match(ln.rstrip('\r'))
+        if (m and bool(m.group(2)) == (start == 0)
+                and len(m.group(1)) + len(m.group(2) or '') == column):
+            break
+    else:
+        return None
+
+    value, inline = split_yaml_comment(m.group(4))
     own: list[str] = []
-    inline = ''
-    key_col: int | None = None
-    for ln in item:
-        bare = ln.rstrip('\r')
-        if key_col is not None:
-            if bare.strip() and len(bare) - len(bare.lstrip()) > key_col:
-                inner = bare.strip()
-                if inner.startswith('#'):
-                    own.append(inner)
-                else:
-                    value = inner[1:].strip() if inner.startswith('-') else inner
-                    after = split_yaml_comment(value)[1]
-                    if after:
-                        own.append(after)
-                continue
-            key_col = None
-        m = _REL_CLAIM_LINE_RE.match(bare)
-        if not m:
+    end = start + 1
+    if value.startswith('['):
+        flow = [value]
+        while end < len(item):
+            try:
+                safe_load_yaml('\n'.join(flow))
+                break                       # the brackets are closed
+            except Exception:
+                more, comment = split_yaml_comment(item[end].strip())
+                flow.append(more)
+                own += [comment] if comment else []
+                end += 1
+        return _ClaimsKey(start, end, start == 0, own, inline, value)
+    waiting: list[str] = []     # comments inside the value only if more of it follows
+    for n in range(start + 1, len(item)):
+        bare = item[n].strip()
+        if not bare:
             continue
-        rest = m.group(4).strip()
-        if rest.startswith('#'):
-            inline = rest
-        elif rest:
-            inline = split_yaml_comment(rest)[1]
-        if not rest or rest.startswith('#'):
-            key_col = len(m.group(1)) + len(m.group(2) or '')
-    return own, inline
+        depth = len(item[n]) - len(item[n].lstrip())
+        if bare.startswith('#'):
+            waiting.append(bare)
+            if depth <= column:
+                continue
+        elif depth > column or (not value and depth == column and re.match(r'-(\s|$)', bare)):
+            comment = split_yaml_comment(bare.removeprefix('-').strip())[1]
+            waiting += [comment] if comment else []
+        else:
+            break
+        own += waiting
+        waiting = []
+        end = n + 1
+    return _ClaimsKey(start, end, start == 0, own, inline, value)
 
 
-def _item_with_claims(item: list[str], claim_ids: list[str], cr: str) -> list[str]:
-    """One entry's lines with its `claims:` key replaced by a `claims:`
-    line listing `claim_ids` - written where it stood, else at the end of
-    the entry."""
+def _claims_line(item: list[str], key: _ClaimsKey, value: str, cr: str) -> list[str]:
+    """An entry's `claims:` line with another value, after the comments he
+    typed inside the old one. When the key opens the entry its dash has to stay
+    on that line, so they join it there."""
+    indent = _item_key_indent(item)
+    said, above = [key.inline] if key.inline else [], key.own
+    if key.opens:
+        said, above = [*said, *above], []
+    tail = '  ' + ' '.join(said) if said else ''
+    return [*(f'{indent}{c}{cr}' for c in above),
+            f'{item[0][:len(indent)] if key.opens else indent}claims:{value}{tail}{cr}']
+
+
+def _claims_on_one_line(item: list[str]) -> bool:
+    """Whether an entry lists its claims the way a tool writes an entry of its
+    own (`format_relationship_entry`). One that lists them on dash lines, or
+    has none yet, is the owner's."""
+    key = _claims_key(item)
+    return (key is not None and key.value.startswith('[')
+            and bool(relationship_entry_claim_ids(_relationship_item_entry(item))))
+
+
+def _item_with_claims(item: list[str], claim_ids: list[str], cr: str, *,
+                      his: bool = False) -> list[str]:
+    """One entry's lines with its `claims:` listing `claim_ids`, where it stood
+    or at the end of the entry.
+
+    They stay on one line only in an entry a tool wrote (`_claims_on_one_line`).
+    In the owner's (and with `his`) they go on dash lines, one each, so his tie
+    never comes to read like a tool's, which a correction may take away
+    (`_drop_tool_entries`). The lines he has there stay as typed. A claim that
+    leaves takes its own line with it, but not what he noted beside it."""
     if not claim_ids:
         return list(item)
-    dash = re.match(r'^(\s*)-\s+', item[0])
-    key_indent = (dash.group(1) + '  ') if dash else '    '
-    value = relationship_claims_value(claim_ids)
-    own, inline = _claims_key_comments(item)
-    tail = f'  {inline}' if inline else ''
-    out: list[str] = []
-    placed = False
-    skip_deeper: int | None = None
-    for ln in item:
-        bare = ln.rstrip('\r')
-        if skip_deeper is not None:
-            if bare.strip() and len(bare) - len(bare.lstrip()) > skip_deeper:
-                continue   # an item of a block-style `claims:` list
-            skip_deeper = None
-        m = _REL_CLAIM_LINE_RE.match(bare)
-        if not m:
-            out.append(ln)
-            continue
-        rest = m.group(4).strip()
-        if m.group(3) == 'claims' and (not rest or rest.startswith('#')):
-            skip_deeper = len(m.group(1)) + len(m.group(2) or '')
-        if m.group(2):
-            # `- claims: ...` opened the entry: the dash stays on that line,
-            # so comments from inside a block list join the line's own.
-            joined = ' '.join(([inline] if inline else []) + own)
-            out.append(f'{m.group(1)}{m.group(2)}claims: {value}'
-                       f'{"  " + joined if joined else ""}{cr}')
-            placed = True
-        elif not placed:
-            # The owner's comments stay: own-line ones above the key.
-            out.extend(f'{m.group(1)}{c}{cr}' for c in own)
-            out.append(f'{m.group(1)}claims: {value}{tail}{cr}')
-            placed = True
-    if not placed:
-        out.append(f'{key_indent}claims: {value}{cr}')
-    return out
+    key = _claims_key(item)
+    at = _item_body_end(item)
+    start, end = (key.start, key.end) if key else (at, at)
+    if key and not his and _claims_on_one_line(item):
+        return [*item[:start],
+                *_claims_line(item, key, f' {relationship_claims_value(claim_ids)}', cr),
+                *item[end:]]
+    indent = _item_key_indent(item)
+    dash = f'{indent}  '
+    rows, have = [], []
+    if key and not key.value:
+        rows.append(item[start])
+        for ln in item[start + 1:end]:
+            bare, comment = split_yaml_comment(ln.strip())
+            cited = []
+            if bare.startswith('-'):
+                dash = ln[:len(ln) - len(ln.lstrip())]
+                cited = relationship_entry_claim_ids(
+                    _relationship_item_entry(['- claims:', f'  {bare}']))
+            if set(cited) <= set(claim_ids):
+                rows.append(ln)
+                have += cited
+            elif comment:
+                rows.append(f'{dash}{comment}{cr}')
+    else:
+        rows += _claims_line(item, key or _ClaimsKey(at, at, False, [], '', ''), '', cr)
+    rows += [f'{dash}- "[[{fmt_id_display(c)}]]"{cr}' for c in claim_ids if c not in have]
+    return [*item[:start], *rows, *item[end:]]
 
 
 def collapse_relationship_entries(text: str, resolve=None) -> tuple[str, int]:
@@ -18659,8 +19299,10 @@ def collapse_relationship_entries(text: str, resolve=None) -> tuple[str, int]:
                 if cid not in claim_ids:
                     claim_ids.append(cid)
         link = next((parsed[m][2] for m in group if parsed[m][2]), None)
+        # One he typed among them makes the entry his.
+        his = not all(_claims_on_one_line(lines[slice(*items[m])]) for m in group)
         new_lines.extend(_item_with_hypothesis(
-            _item_with_claims(lines[s:e], claim_ids, cr), link, cr))
+            _item_with_claims(lines[s:e], claim_ids, cr, his=his), link, cr))
         new_lines.extend(lines[e:tail_end])
     new_lines.extend(lines[block_end:])
     return '\n'.join(new_lines), removed
@@ -18792,6 +19434,22 @@ def claim_relationship_nature(claim: dict, entry_type: str | None = None) -> str
     if records_parentage and entry_type in (None, 'parent', 'child'):
         return 'biological'
     return ''
+
+
+def claim_subtype_fits(claim_type: str, subtype: object) -> bool:
+    """Can a claim that becomes `claim_type` keep this `subtype:` (SPEC §8.2)?
+
+    On a relationship it is read as the nature of the tie, and on a birth as
+    that of the parents' tie, so only a nature stays there: `civil`, from the
+    marriage it was first typed as, would be how the parents on a birth are
+    related to the child. Anywhere else a word of his own stays (`deacon` on an
+    occupation), while a nature, or a word SPEC lists for an event, does not."""
+    word = relationship_nature_word(subtype)
+    if claim_type == 'birth':
+        return word in GENETIC_PARENT_SUBTYPES | SOCIAL_PARENT_SUBTYPES
+    if claim_type == 'relationship' or word in RELATIONSHIP_NATURES:
+        return claim_type == 'relationship' and word in RELATIONSHIP_NATURES
+    return claim_type in ('event', 'note') or word not in CLAIM_SUBTYPE_WORDS
 
 
 def claim_all_roles_by_person(
@@ -18982,6 +19640,152 @@ def claim_owed_relationship_entries(
     return owed
 
 
+def accepted_claims_naming(
+    archive_root: str | Path, pairs: Iterable[tuple[str, str]], alias_map: dict[str, str] | None,
+    also: Iterable[str] = (), *, read_all: bool = False, written: Iterable[str | Path] = (),
+) -> list[tuple[str, dict]]:
+    """`(source id, claim)` for each accepted claim naming both people of one
+    of `pairs`, read from the source files as they stand, in claim-id order.
+
+    A tool asking whether a tie is proven must not be answered by an old
+    index, so the index only says where to look, and a claim that has since
+    been corrected or set aside is left out. When the index is missing or has
+    not seen every file, `read_all` reads each source that could name both
+    (every record of a large archive, so only for a question that needs it).
+    Whatever the index says, the claims with an id in `also` are looked at, and
+    those in the files this command has `written`, which do not make the index
+    old (`open_index_quietly`)."""
+    archive_root, pairs = Path(archive_root), {frozenset(pair) for pair in pairs}
+    wanted = {normalize_id(c) for c in also}
+    conn, current = open_index_quietly(archive_root, ('claims', 'claim_persons'), written)
+    if conn is not None:
+        with contextlib.closing(conn), contextlib.suppress(sqlite3.Error):
+            wanted |= {normalize_id(r[0]) for pair in pairs for r in conn.execute(
+                "SELECT DISTINCT c.id FROM claims c "
+                "JOIN claim_persons x ON x.claim_id = c.id AND x.person_id = ? "
+                "JOIN claim_persons y ON y.claim_id = c.id AND y.person_id = ? "
+                "WHERE c.status = 'accepted'", tuple(pair))}
+    found = {cid: (Path(path), claim) for path in written
+             for cid, claim in record_claims_by_id(Path(path)).items()}
+    if read_all and not current:
+        spelled = {pid: [pid] for pair in pairs for pid in pair}
+        for key, value in (alias_map or {}).items():
+            spelled.get(through_survivors(value, alias_map), []).append(key)
+        for path in walk_files(archive_root / 'sources', suffix='.md'):
+            try:
+                text = path.read_bytes().decode('utf-8', 'ignore').lower()
+            except OSError:
+                continue
+            if any(all(any(word in text for word in spelled[pid]) for pid in pair) for pair in pairs):
+                for cid, claim in record_claims_by_id(path).items():
+                    named = set(claim_person_pids(claim, alias_map))
+                    if cid in wanted or any(pair <= named for pair in pairs):
+                        found[cid] = (path, claim)
+    found |= locate_claim_records(archive_root, sorted(wanted - set(found)))
+    out = []
+    for _cid, (path, claim) in sorted(found.items()):
+        if (str(claim.get('status') or '').strip().lower() == 'accepted'
+                and claim.get('negated') not in (True, 'true')):
+            named = parse_filename(path) or {}
+            out.append((normalize_id(str(named.get('id_str') or '')), claim))
+    return out
+
+
+class RecordedKin(NamedTuple):
+    """What the archive already says two people are to each other.
+
+    `child` is the one of the two whose parent the other is, None for brothers
+    and sisters. `parents` is that parent, or the parents a brother and sister
+    share, empty when a claim names the two under `sibling:`. `claims` are the
+    ids of the claims that say so."""
+    child: str | None
+    parents: tuple[str, ...]
+    claims: tuple[str, ...]
+
+
+KIN_INDEX_TABLES = ('claims', 'claim_persons', 'relationships')
+
+
+def recorded_kin_between(
+    archive_root: str | Path, a: str, b: str, also: Iterable[dict] = (), *,
+    index: tuple[sqlite3.Connection | None, bool] | None = None,
+) -> tuple[bool, RecordedKin | None]:
+    """Does the archive already make two people parent and child, or brother
+    and sister? `(known, what it says)`.
+
+    WHY: two people on a marriage record are normally the couple, but a record
+    naming the bride and her father, with the groom not in the archive yet,
+    names two as well, and taking those for the couple marries her to him.
+    `fha claim` asks here before it writes two people as spouses.
+
+    The index answers, so a large archive costs one query. `known` is False
+    when there is none or it is older than the files: then None means "could
+    not be checked", never "no". `also` are claims already in hand (the rest
+    of the same record, or of the same command), read as they stand whether or
+    not they are accepted yet; one that was disputed, rejected or superseded
+    says nothing. A parent of any nature counts. Brothers and sisters are
+    those born to, or adopted by, the same parent: a stepbrother and
+    stepsister marry like anybody else. A caller asking about many couples
+    opens the index once (`open_index_quietly`, `KIN_INDEX_TABLES`), passes
+    it as `index` and closes it."""
+    links: dict[str, dict[str, list[tuple[Any, str]]]] = {a: {}, b: {}}
+    siblings: list[str] = []
+
+    def raised(nature: Any) -> bool:
+        return is_genetic_parent_subtype(nature) or relationship_nature_word(nature) == 'adoptive'
+
+    def answer() -> RecordedKin | None:
+        for child, other in ((a, b), (b, a)):
+            if other in links[child]:
+                return RecordedKin(child, (other,),
+                                   tuple(sorted({cid for _n, cid in links[child][other]})))
+        shared = sorted(p for p in links[a] if p in links[b]
+                        and all(any(raised(n) for n, _cid in links[x][p]) for x in (a, b)))
+        if shared:
+            return RecordedKin(None, tuple(shared), tuple(sorted(
+                {cid for p in shared for x in (a, b) for _n, cid in links[x][p]})))
+        return RecordedKin(None, (), tuple(sorted(set(siblings)))) if siblings else None
+
+    for claim in also:
+        if (not isinstance(claim, dict) or claim.get('negated') in (True, 'true')
+                or str(claim.get('status') or '').strip().lower() not in ('accepted', 'suggested')):
+            continue
+        cid = normalize_id(str(claim.get('id') or ''))
+        for person, entry_type, other, nature in claim_owed_relationship_entries(
+                {**claim, 'status': 'accepted'}):
+            if entry_type == 'parent' and person in links:
+                links[person].setdefault(other, []).append((nature, cid))
+        if (str(claim.get('type') or '') == 'relationship' and raised(claim.get('subtype'))
+                and {a, b} <= claim_pids_in_role(claim, 'sibling')):
+            siblings.append(cid)
+    found = answer()
+    if found is not None:
+        return True, found
+    conn, current = index or open_index_quietly(archive_root, KIN_INDEX_TABLES)
+    if conn is None:
+        return False, None
+    try:
+        with contextlib.nullcontext() if index else contextlib.closing(conn):
+            for child, parent, cid, nature in conn.execute(
+                    "SELECT r.person_id, r.other_id, r.claim_id, c.subtype FROM relationships r "
+                    "LEFT JOIN claims c ON c.id = r.claim_id "
+                    "WHERE r.rel = 'parent' AND r.person_id IN (?, ?)", (a, b)):
+                links[child].setdefault(parent, []).append((nature, cid))
+            for cid, nature, of_a, of_b in conn.execute(
+                    "SELECT c.id, c.subtype, x.role, y.role FROM claims c "
+                    "JOIN claim_persons x ON x.claim_id = c.id AND x.person_id = ? "
+                    "JOIN claim_persons y ON y.claim_id = c.id AND y.person_id = ? "
+                    "WHERE c.type = 'relationship' AND c.status = 'accepted' "
+                    "AND COALESCE(c.negated, 0) = 0", (a, b)):
+                if raised(nature) and all(
+                        'sibling' in roles_by_person(claim_role_pairs([(a, held)]))[a]
+                        for held in (of_a, of_b)):
+                    siblings.append(cid)
+    except sqlite3.Error:
+        return False, None
+    return current, answer()
+
+
 def format_relationship_entry(
     to_pid: str, to_name: str, role: str, subtype: str, claim_ids: list[str],
 ) -> list[str]:
@@ -19009,11 +19813,12 @@ def format_relationship_entry(
 def append_relationship_entry(text: str, item_lines: list[str]) -> str | None:
     """Insert a `relationships:` list item into a person record's frontmatter.
 
-    Additive text surgery: appends to an existing block (a `relationships:`
-    key followed by indented items) or creates one just before the closing
-    `---`. Returns None when the frontmatter is missing or `relationships:`
-    is written in a form not edited here (an inline `relationships: [...]`),
-    so the caller can report it rather than corrupt the file."""
+    Additive text surgery: appends to an existing block, its dash where that
+    list has its own (indented or at the margin), or creates one just before
+    the closing `---`. Returns None when the frontmatter is missing or
+    `relationships:` is written in a form not edited here (an inline
+    `relationships: [...]`), so the caller can report it rather than corrupt
+    the file."""
     lines = text.splitlines()
     if not lines or lines[0].lstrip('\ufeff').strip() != '---':
         return None
@@ -19039,10 +19844,10 @@ def append_relationship_entry(text: str, item_lines: list[str]) -> str | None:
     if rel_idx is None:
         lines[close:close] = ['relationships:'] + list(item_lines)
     else:
-        end = rel_idx + 1
-        while end < close and (lines[end].startswith(' ') or lines[end].startswith('\t')):
-            end += 1
-        lines[end:end] = list(item_lines)
+        end = frontmatter_value_end(lines, rel_idx, close)
+        first = next((m for m in (re.match(r'^(\s*)-(\s|$)', ln) for ln in lines[rel_idx + 1:end])
+                      if m), None)
+        lines[end:end] = _at_list_indent(item_lines, first.group(1)) if first else item_lines
 
     result = '\n'.join(lines)
     if text.endswith('\n'):
@@ -19088,55 +19893,48 @@ def add_relationship_entry(
     return new_text, None
 
 
-def _item_without_claims(item: list[str]) -> list[str] | None:
-    """One entry's lines with its `claims:` key (and any block-list items
-    under it) removed. A comment the owner typed on the key or inside its
-    list is never removed: then the key stays as `claims: []` with the key
-    line's comment, and own-line comments above it (`[]` reads as no claims
-    to every reader). None when `claims:` opens the entry (`- claims: …`),
-    where taking the line would take the list dash with it."""
-    own, inline = _claims_key_comments(item)
-    out: list[str] = []
-    skip_deeper: int | None = None
-    for ln in item:
-        bare = ln.rstrip('\r')
-        if skip_deeper is not None:
-            if bare.strip() and len(bare) - len(bare.lstrip()) > skip_deeper:
-                continue
-            skip_deeper = None
-        m = _REL_CLAIM_LINE_RE.match(bare)
-        if not m:
-            out.append(ln)
-            continue
-        if m.group(2):
-            return None
-        rest = m.group(4).strip()
-        if not rest or rest.startswith('#'):
-            skip_deeper = len(m.group(1))
-        if own or inline:
-            cr = '\r' if ln.endswith('\r') else ''
-            out.extend(f'{m.group(1)}{c}{cr}' for c in own)
-            out.append(f'{m.group(1)}claims: []{"  " + inline if inline else ""}{cr}')
-    return out
+def _item_without_claims(item: list[str]) -> list[str]:
+    """One entry's lines with its `claims:` key and the whole list under it
+    removed. A comment the owner typed on the key or inside its list is never
+    removed: then the key stays as `claims: []` with the key line's comment,
+    and own-line comments above it (`[]` reads as no claims to every reader).
+    When `claims:` opens the entry (`- claims: …`) the dash moves on to the
+    entry's next key."""
+    key = _claims_key(item)
+    if key is None:
+        return list(item)
+    cr = '\r' if item[key.start].endswith('\r') else ''
+    indent = _item_key_indent(item)
+    rest = item[key.end:]
+    said = key.own or key.inline
+    if not said and not key.opens:
+        return [*item[:key.start], *rest]
+    for n, ln in enumerate(() if said else rest):
+        if ln.startswith(indent) and ln[len(indent):].strip() and ln[len(indent)] not in ' \t#':
+            return [*rest[:n], item[0][:len(indent)] + ln[len(indent):], *rest[n + 1:]]
+    return [*item[:key.start], *_claims_line(item, key, ' []', cr), *rest]
 
 
 def remove_claims_from_relationships(
-    text: str, claim_ids: Iterable[str],
+    text: str, claim_ids: Iterable[str], *, only: Callable[[dict], bool] | None = None,
+    instead: Callable[[dict], list[str]] | None = None,
 ) -> tuple[str, list[tuple[dict, str]]] | None:
     """Take `claim_ids` out of every `claims:` list in a person record's
-    `relationships:` block.
+    `relationships:` block, or out of the entries `only` picks.
 
-    No entry is ever removed. An entry whose last claim leaves loses its
-    `claims:` key and keeps every other line, because a plain `to:`/`type:`
-    entry carries nothing that says whether the owner typed it. Everything
-    else in the block is kept as written.
+    No entry is ever removed. An entry whose last claim leaves cites the ones
+    `instead` gives for it, else loses its `claims:` key; it keeps every other
+    line, because a plain `to:`/`type:` entry carries nothing that says whether
+    the owner typed it. Everything else in the block is kept as written.
 
     Returns `(new_text, changes)`, where each change is `(entry, what)` and
-    `what` is 'unlinked' (the claim left the list) or 'bare' (the entry is
-    left citing no evidence: no claims, no `source:`, not a guess). `changes` is empty when no entry cited the claims. None when the
-    record has no block in a form edited here (no frontmatter, an inline
-    `relationships: [...]`, the key written twice), so the caller can say so
-    instead of guessing."""
+    `what` is 'unlinked' (the claim left the list), 'bare' (the entry is left
+    citing no evidence: no claims, no `source:`, not a guess) or 'stuck' (the
+    entry is written in a way not edited here, `- {to: …, claims: …}`, so it
+    still cites the claim). `changes` is empty when no entry cited the
+    claims. None when the record has no block in a form edited here (no
+    frontmatter, an inline `relationships: [...]`, the key written twice), so
+    the caller can say so instead of guessing."""
     drop = {normalize_id(str(c)) for c in claim_ids}
     lines = text.split('\n')
     located = _relationship_block_items(lines)
@@ -19152,32 +19950,33 @@ def remove_claims_from_relationships(
         tail_end = items[n + 1][0] if n + 1 < len(items) else block_end
         entry = _relationship_item_entry(lines[s:e])
         cited = relationship_entry_claim_ids(entry)
-        if not isinstance(entry, dict) or not (set(cited) & drop):
+        if (not isinstance(entry, dict) or not (set(cited) & drop)
+                or (only is not None and not only(entry))):
             new_lines.extend(lines[s:tail_end])
             continue
-        kept = [c for c in cited if c not in drop]
-        if kept:
-            new_lines.extend(_item_with_claims(lines[s:e], kept, cr))
-            new_lines.extend(lines[e:tail_end])
-            changes.append((entry, 'unlinked'))
-        else:
-            # Never deleted: nothing in a plain `to:`/`type:` entry says
-            # whether the owner typed it. Only the `claims:` key goes, and an
-            # entry left citing no evidence is named for the owner.
-            trimmed = _item_without_claims(lines[s:e])
-            if trimmed is None:
-                return None
-            new_lines.extend(trimmed)
-            new_lines.extend(lines[e:tail_end])
-            bare = not entry.get('source') and not relationship_entry_is_guess(entry)
-            changes.append((entry, 'bare' if bare else 'unlinked'))
+        kept = [c for c in cited if c not in drop] or (instead(entry) if instead else [])
+        # An entry is never deleted here: nothing in a plain `to:`/`type:`
+        # entry says whether the owner typed it. Only the claim goes, and an
+        # entry left citing no evidence is named for the owner.
+        item = (_item_with_claims(lines[s:e], kept, cr) if kept
+                else _item_without_claims(lines[s:e]))
+        now = _relationship_item_entry(item) or {}
+        if relationship_entry_claim_ids(now) != kept or any(
+                now.get(k) != entry.get(k) for k in {*now, *entry} - {'claims'}):
+            new_lines.extend(lines[s:tail_end])
+            changes.append((entry, 'stuck'))
+            continue
+        new_lines.extend(item)
+        new_lines.extend(lines[e:tail_end])
+        bare = not kept and not entry.get('source') and not relationship_entry_is_guess(entry)
+        changes.append((entry, 'bare' if bare else 'unlinked'))
     new_lines.extend(lines[block_end:])
     return '\n'.join(new_lines), changes
 
 
 def _relationship_item_entry(item: list[str]) -> dict | None:
     """One `relationships:` item's lines, read as the entry mapping, or None."""
-    indent = re.match(r'^(\s*)', item[0]).group(1) if item else ''
+    indent = next((m.group(1) for m in (re.match(r'^(\s*)-(\s|$)', ln) for ln in item) if m), '')
     chunk = '\n'.join(
         ln.rstrip('\r')[len(indent):] if ln.startswith(indent) else ln.rstrip('\r')
         for ln in item)
@@ -19273,6 +20072,50 @@ def relationship_entry_applies(
     return target is None or target == other
 
 
+def relationship_entry_support(
+    claim: dict, owner: str, entry: Any, alias_map: dict[str, str] | None = None,
+) -> int:
+    """How far one claim bears out an entry on `owner`'s record: 2 when it is
+    accepted and records that tie, 1 when it records the tie with another
+    nature (the entry says step, the claim biological), 0 when it does not.
+
+    What a corrected claim stops backing and what `fha person relate
+    --remove` may take away both turn on this answer. It reads the kin and
+    power ties as lint W115 does (`claim_backs_relationship_entry`). Any other
+    word (`sibling`, `friend`) needs both people under the claim's part of that
+    name. A `to:` name that no record answers to is judged by the owner's side
+    alone."""
+    if (not isinstance(entry, dict) or not isinstance(claim, dict)
+            or str(claim.get('status') or '').strip().lower() != 'accepted'
+            or claim.get('negated') in (True, 'true')):
+        return 0
+    role = str(entry.get('type') or '').strip().lower()
+    other = relationship_entry_target(entry, alias_map)
+    if role in RELATIONSHIP_ENTRY_ROLES:
+        if not claim_backs_relationship_entry(claim, owner, other, role, alias_map):
+            return 0
+        said, shown = claim_relationship_nature(claim, role), relationship_entry_nature(entry)
+        return 1 if said and shown and said != shown else 2
+    named = claim_pids_in_role(claim, role, alias_map)
+    return 2 if owner in named and (other is None or other in named) else 0
+
+
+def relationship_entry_proofs(
+    entry: dict, owner: str, claims: Iterable[tuple[str, dict]], alias_map: dict[str, str] | None,
+) -> list[str]:
+    """The ids of the accepted `claims` (`accepted_claims_naming`) that make the
+    tie one entry on `owner`'s record states. While there is one, `fha person
+    relate --remove` leaves the entry. A claim of another nature (a birth, for an
+    entry saying step parent) makes it only when the entry cites it: lint names
+    that disagreement, he settles it."""
+    cited = relationship_entry_claim_ids(entry)
+    source = normalize_id(strip_link_wrapper(str(entry.get('source') or '')))
+    return [cid for sid, claim in claims
+            for cid in [normalize_id(str(claim.get('id') or ''))]
+            if relationship_entry_support(claim, owner, entry, alias_map)
+            > (0 if cid in cited or (source and source == sid) else 1)]
+
+
 def _entry_can_take(
     entry: Any, other: str, entry_type: str, nature: str,
     alias_map: dict[str, str] | None,
@@ -19297,13 +20140,10 @@ def _entry_can_take(
 def _item_with_subtype(item: list[str], subtype: str, cr: str) -> list[str]:
     """One entry's lines with a `subtype:` line added after its `type:` line
     (or at the end). Only called for an entry that has none."""
-    dash = re.match(r'^([ \t]*)-([ \t]+)', item[0].rstrip('\r'))
-    key_indent = (dash.group(1) + ' ' + dash.group(2)) if dash else '    '
-    line = f'{key_indent}subtype: {yaml_inline(subtype)}{cr}'
-    for n, ln in enumerate(item):
-        if re.match(r'^\s*(-\s+)?type\s*:', ln):
-            return item[:n + 1] + [line] + item[n + 1:]
-    return list(item) + [line]
+    line = f'{_item_key_indent(item)}subtype: {yaml_inline(subtype)}{cr}'
+    at = next((n + 1 for n, ln in enumerate(item) if re.match(r'^\s*(-\s+)?type\s*:', ln)),
+              _item_body_end(item))
+    return [*item[:at], line, *item[at:]]
 
 
 def _extend_relationship_entry(
@@ -19332,13 +20172,25 @@ def _extend_relationship_entry(
     return None
 
 
+def _tie_entry_lines(people: dict[str, tuple[Path, dict]], other: str, entry_type: str,
+                     nature: str, claim_id: str, links: LinkWriter | None) -> list[str]:
+    """The entry a tool writes for one tie a claim makes, with its links as this
+    archive writes them (`links: obsidian`, SPEC §18). Biological is the default
+    nature of a parent or child entry (SPEC §9), so it is not written out."""
+    default = nature == 'biological' and entry_type in ('parent', 'child')
+    head = ['---', 'relationships:']
+    text = '\n'.join([*head, *format_relationship_entry(
+        other, _person_label(people, other), entry_type, '' if default else nature, [claim_id]), '---', ''])
+    return convert_written_links('', text, links).split('\n')[len(head):-2]
+
+
 def plan_relationship_entries(
     claims: Iterable[dict],
     people: dict[str, tuple[Path, dict]],
     alias_map: dict[str, str] | None,
     *, only: set[tuple[str, str]] | None = None,
     claim_sources: dict[str, str] | None = None,
-    read_text=None,
+    read_text=None, links: LinkWriter | None = None,
 ) -> dict:
     """The `relationships:` edits a set of accepted claims calls for, worked
     out in memory before anything is written.
@@ -19355,7 +20207,7 @@ def plan_relationship_entries(
     there, must hold every tie. `only` limits the work to `(person, claim)`
     pairs (lint's W115 set). `claim_sources` maps a claim id to the source
     it sits in. `read_text(path)` reads a record exactly (defaults to
-    `read_text_exact`).
+    `read_text_exact`). `links` is how this archive writes its links.
 
     Returns {'edits': {path: {'pid', 'before', 'after', 'lines'}},
     'problems': [plain text], 'no_list': [(pid, other, type, cid)]}. Every
@@ -19407,10 +20259,6 @@ def plan_relationship_entries(
                    for e in (current if isinstance(current, list) else [])):
                 continue
             other_name = _person_label(people, other)
-            # Biological is the default nature of a parent or child entry
-            # (SPEC §9), so it is not written out.
-            written_nature = '' if (nature == 'biological'
-                                    and entry_type in ('parent', 'child')) else nature
             new_text, why = None, None
             # The claim's own nature decides which entry it joins (an unwritten
             # biological still never joins an adoptive entry).
@@ -19422,8 +20270,7 @@ def plan_relationship_entries(
                     changed_keys={'relationships'})
                 new_text = extended if why is None else None
             else:
-                item = format_relationship_entry(other, other_name, entry_type,
-                                                 written_nature, [cid])
+                item = _tie_entry_lines(people, other, entry_type, nature, cid, links)
                 new_text, why = add_relationship_entry(edit['after'], item, resolve=resolve)
             if new_text is None:
                 problems.append(
@@ -19444,65 +20291,262 @@ def plan_relationship_entries(
 def plan_relationship_removals(
     claim_ids: Iterable[str],
     people: dict[str, tuple[Path, dict]],
-    *, read_text=None,
+    alias_map: dict[str, str] | None = None,
+    *, naming: Callable[..., list[tuple[str, dict]]] | None = None,
+    only: Callable[[str, dict], bool] | None = None,
+    written: Callable[[str, dict], list[str]] | None = None,
 ) -> dict:
     """The `relationships:` edits that take claims out of every person
     record citing them (`remove_claims_from_relationships`), worked out in
-    memory before anything is written. Same shape as
-    `plan_relationship_entries`; each line is `(other name, what, cid)` with
-    `what` 'unlinked' or 'bare'."""
-    read_text = read_text or read_text_exact
+    memory before anything is written. `only(owner, entry)` limits which of
+    those entries stop citing them. An entry goes with its claim only when
+    `written(owner, entry)`, the text a tool writes for that tie, is what it
+    says line for line (`_drop_tool_entries`).
+
+    `naming(pairs, also=claim ids)` finds the accepted claims that name both
+    people of a pair (`accepted_claims_naming`). It is asked once, about
+    everybody the entries tie. A tie about to lose its last claim cites the
+    others that make it instead, and stays.
+
+    Same shape as `plan_relationship_entries`; each line is `(other name,
+    phrase, what, cid, other p-id)` with `what` 'unlinked' (the claim left
+    the entry), 'bare' (that left it citing no evidence) or 'dropped' (the
+    entry went, and no other says the same). The p-id is None when the entry
+    names nobody on record. An entry written in a form not edited here is in
+    `problems`, by name, with the hand fix. `others` are the claims found, and
+    `aliases` the alias map (`_ties_taken`)."""
     drop = [normalize_id(str(c)) for c in claim_ids]
     edits: dict[Path, dict] = {}
     problems: list[str] = []
+    pairs: set[tuple[str, str]] = set()
+    also: set[str] = set()
+    for pid, (_path, meta) in people.items():
+        for entry in block if isinstance(block := meta.get('relationships'), list) else ():
+            cited = relationship_entry_claim_ids(entry)
+            other = relationship_entry_target(entry, alias_map) if set(cited) & set(drop) else None
+            if other not in (None, pid):
+                pairs.add((pid, other))
+                also.update(cited)
+    others = [(sid, c) for sid, c in (naming(pairs, also=also) if naming and pairs else ())
+              if normalize_id(str(c.get('id') or '')) not in drop]
+
+    def instead(pid: str, entry: dict) -> list[str]:
+        if relationship_entry_is_guess(entry) or set(relationship_entry_claim_ids(entry)) - set(drop):
+            return []
+        return relationship_entry_proofs(entry, pid, others, alias_map)
+
     for pid, (path, meta) in people.items():
+        def chosen(entry: Any, pid: str = pid) -> bool:
+            return (isinstance(entry, dict)
+                    and bool(set(relationship_entry_claim_ids(entry)) & set(drop))
+                    and (only is None or only(pid, entry)))
+
         block = meta.get('relationships')
-        if not isinstance(block, list):
-            continue
-        if not any(set(relationship_entry_claim_ids(e)) & set(drop) for e in block):
+        citing = [e for e in block if chosen(e)] if isinstance(block, list) else []
+        if not citing:
             continue
         try:
-            before = read_text(path)
+            before = read_text_exact(path)
         except (OSError, UnicodeDecodeError):
             problems.append(
                 f"{_person_label(people, pid)}'s record ({path.name}) could not be read as "
                 "UTF-8 text, so the claim was not taken out of its relationships: list. "
                 "Re-save it as UTF-8, then remove the claim there by hand.")
             continue
-        removed = remove_claims_from_relationships(before, drop)
-        why = None
-        if removed is None:
-            why = "its relationships: list is not written in a form the tools edit"
-        else:
-            after, changes = removed
-            if after != before:
-                why = frontmatter_edit_problem(
-                    after, before_meta=_strict_meta(before), changed_keys={'relationships'})
-        if why is not None:
+        kept, dropped = before, []
+        if written is not None:
+            kept, dropped = _drop_tool_entries(
+                before, lambda e: written(pid, e) if chosen(e) and not instead(pid, e) else [])
+        # A list with nothing left in it (`relationships: []`) has no more to take.
+        removed = ((kept, []) if dropped and _strict_meta(kept).get('relationships') == []
+                   else remove_claims_from_relationships(
+                       kept, drop, only=chosen, instead=functools.partial(instead, pid)))
+        after, changes = removed or (before, [])
+        harm = None if after == before else frontmatter_edit_problem(
+            after, before_meta=_strict_meta(before), changed_keys={'relationships'})
+        if harm is not None:
+            after = before
+        elif removed is not None:
+            citing = [e for e, what in changes if what == 'stuck']
+        if citing:
             shown = ', '.join(fmt_id_display(c) for c in drop)
+            ties = [f'{name} ({phrase})' for _other, name, phrase in (
+                _entry_in_words(e, people, alias_map) for e in citing)]
+            one = len(ties) == 1
             problems.append(
-                f"{_person_label(people, pid)}'s record ({path.name}) still cites {shown} "
-                f"under relationships:, and it was left alone ({why}). Take the claim out "
-                "of that entry's claims: list by hand, then run `fha lint`.")
+                f"{_person_label(people, pid)}'s record ({path.name}) still cites {shown} for "
+                f"{' and '.join(ties)}. {'That entry is' if one else 'Those entries are'} "
+                + (f'left alone, because changing {"it" if one else "them"} would go wrong ({harm})'
+                   if harm else 'written in a way the tools do not edit')
+                + f". Take {shown} out of {'its' if one else 'their'} claims: by hand, or the "
+                  "whole entry if it is wrong, then run `fha lint`.")
+        if after == before:
             continue
-        if not changes or after == before:
-            continue
+        there = [_entry_in_words(e, people, alias_map) for e in
+                 (_strict_meta(after).get('relationships') or () if dropped else ()) if isinstance(e, dict)]
         lines = []
-        for entry, what in changes:
-            target = entry.get('to')
-            to_refs = link_field_refs(target)
-            to_pid = None
-            if to_refs:
-                ids = extract_bare_ids(to_refs[0])
-                to_pid = normalize_id(ids[0]) if ids else None
-            other_name = (_person_label(people, to_pid) if to_pid
-                          else (to_refs[0] if to_refs else 'someone'))
-            entry_type = str(entry.get('type') or '').strip().lower()
+        for entry, what in [*((e, 'dropped') for e in dropped), *changes]:
+            if what == 'stuck':
+                continue
+            other, other_name, phrase = words = _entry_in_words(entry, people, alias_map)
+            if what == 'dropped' and words in there:
+                what = 'unlinked'
             cited = [c for c in relationship_entry_claim_ids(entry) if c in drop]
-            lines.append((other_name, _ENTRY_TYPE_PHRASE.get(entry_type, entry_type or 'a tie'),
-                          what, cited[0] if cited else drop[0]))
+            lines.append((other_name, phrase, what, cited[0] if cited else drop[0], other))
+            lines += [(other_name, phrase, c) for c in instead(pid, entry)]
         edits[path] = {'pid': pid, 'before': before, 'after': after, 'lines': lines}
-    return {'edits': edits, 'problems': problems}
+    return {'edits': edits, 'problems': problems, 'others': others, 'aliases': alias_map}
+
+
+def _entry_in_words(
+    entry: dict, people: dict[str, tuple[Path, dict]], alias_map: dict[str, str] | None,
+) -> tuple[str | None, str, str]:
+    """(p-id or None, name, "a parent") of the person one entry names. The
+    p-id is None when no person record answers to the link."""
+    refs = link_field_refs(entry.get('to'))
+    ids = [i for i in extract_bare_ids(refs[0]) if i.startswith('p-')] if refs else []
+    other = relationship_entry_target(entry, alias_map) or (normalize_id(ids[0]) if ids else None)
+    name = (_person_label(people, other) if other else refs[0] if refs else 'someone')
+    role = str(entry.get('type') or '').strip().lower()
+    return (other if other in people else None, name,
+            _ENTRY_TYPE_PHRASE.get(role, role or 'a tie'))
+
+
+def _drop_tool_entries(
+    text: str, written: Callable[[dict], list[str]],
+) -> tuple[str, list[dict]]:
+    """Take out of a `relationships:` list each entry that says, line for
+    line, what `written` gives for it: the keys a tool writes in the order it
+    writes them, the same quotes and link, no comment, at this list's own
+    indent. Anything else in an entry means the owner had a hand in it, and
+    then it is his. A tie he typed never comes to read like this: a claim that
+    joins it is listed on a line of its own (`_item_with_claims`). Returns
+    `(new text, entries gone)`."""
+    lines = text.split('\n')
+    located = _relationship_block_items(lines)
+    if located is None:
+        return text, []
+    going: dict[int, dict] = {}
+    for n, (s, e) in enumerate(located[2]):
+        entry = _relationship_item_entry(lines[s:e])
+        if entry is None:
+            continue
+        item = [ln.rstrip('\r') for ln in lines[s:s + _item_body_end(lines[s:e])]]
+        indent = item[0][:len(item[0]) - len(item[0].lstrip())]
+        form = written(entry)
+        if form and item == _at_list_indent(form, indent):
+            going[n] = entry
+    dropped = drop_relationship_entries(text, going) if going else None
+    return (dropped[0], list(going.values())) if dropped is not None else (text, [])
+
+
+def _claim_puts_them_so(
+    claim: dict, owner: str, entry: dict, alias_map: dict[str, str] | None,
+) -> bool:
+    """Whether a claim's own parts say what an entry says of its two people,
+    though the archive makes no such tie from a record of that kind: the death
+    certificate that names the mother, the obituary that names a brother, the
+    census with two children. Nobody is told that such a record does not say so,
+    nor that one naming both does not call them friends."""
+    role = str(entry.get('type') or '').strip().lower()
+    two = {owner, relationship_entry_target(entry, alias_map)}
+    made = {'marriage': ('spouse',), 'birth': ('parent', 'child'),
+            'relationship': RELATIONSHIP_ENTRY_ROLES}.get(str(claim.get('type') or ''), ())
+    if role in made or not two <= set(claim_person_pids(claim, alias_map)):
+        return False
+    mine, theirs, children = (two & claim_pids_in_role(claim, part, alias_map) for part in (
+        *RELATIONSHIP_ENTRY_ROLES.get(role, (role, role)), 'child'))
+    return (owner in mine or bool(theirs - {owner}) or role == 'sibling' and children == two
+            or role not in (*RELATIONSHIP_ENTRY_ROLES, 'sibling'))
+
+
+def plan_relationship_corrections(
+    before: dict, after: dict,
+    people: dict[str, tuple[Path, dict]], alias_map: dict[str, str] | None,
+    *, naming: Callable[..., list[tuple[str, dict]]] | None = None,
+    claim_sources: dict[str, str] | None = None, links: LinkWriter | None = None,
+) -> dict:
+    """The `relationships:` edits an accepted claim calls for when it is
+    corrected and stays accepted, worked out in memory before anything is
+    written: the parents leave Ada's record and reach John's.
+
+    `before` is the claim as it was, `after` as it now is. It undoes only what
+    this claim made: on a record that keeps a list,
+      - an entry the claim bore out as it was, and does not (or does less) as
+        it is (`relationship_entry_support`), stops citing it. Another accepted
+        claim that makes the tie is cited in its place (`naming`, as
+        `plan_relationship_removals` takes it). With none, the entry goes too
+        when its text is exactly what a tool writes for that tie
+        (`_drop_tool_entries`, in the link form of `links`); any other stays,
+        and one left with no evidence is named;
+      - the entries the claim owes now are added as on an accept
+        (`plan_relationship_entries`);
+      - every other entry is left as it is, and one that cites this claim for
+        what it does not say is named in `stranded`.
+
+    Returns the shape of `plan_relationship_entries`, with `stranded` as
+    `[(owner, name, phrase, why, other p-id)]`; the p-id is '' where another
+    accepted claim makes the tie, so removing it is no answer."""
+    cid = normalize_id(str(after.get('id') or ''))
+    sources = {normalize_id(k): normalize_id(v) for k, v in (claim_sources or {}).items()}
+
+    def support(claim: dict, pid: str, entry: dict) -> int:
+        return relationship_entry_support(claim, pid, entry, alias_map)
+
+    def lost(pid: str, entry: dict) -> bool:
+        return support(after, pid, entry) < support(before, pid, entry)
+
+    def written(_pid: str, entry: dict) -> list[str]:
+        role = str(entry.get('type') or '').strip().lower()
+        other = relationship_entry_target(entry, alias_map)
+        if other is None or role not in _ENTRY_TYPE_PHRASE:
+            return []
+        return _tie_entry_lines(people, other, role, claim_relationship_nature(before, role), cid, links)
+
+    plan = plan_relationship_removals([cid], people, alias_map, naming=naming, only=lost,
+                                      written=written)
+    edits = plan['edits']
+    added = plan_relationship_entries(
+        [after], people, alias_map, claim_sources=sources, links=links,
+        read_text=lambda path: edits[path]['after'] if path in edits else read_text_exact(path))
+    for path, edit in added['edits'].items():
+        edits[path] = {**edit, 'before': edits[path]['before'],
+                       'lines': edits[path]['lines'] + edit['lines']} if path in edits else edit
+    others = [*plan['others'], (sources.get(cid, ''), after)]
+    stranded = []
+    for pid, (path, meta) in people.items():
+        block = (_strict_meta(edits[path]['after']) if path in edits else meta).get('relationships')
+        for entry in block if isinstance(block, list) and not is_merged_meta(meta) else []:
+            if (cid not in relationship_entry_claim_ids(entry) or relationship_entry_is_guess(entry)
+                    or lost(pid, entry) or support(after, pid, entry)
+                    or _claim_puts_them_so(after, pid, entry, alias_map)):
+                continue
+            other, name, phrase = _entry_in_words(entry, people, alias_map)
+            if relationship_entry_proofs(entry, pid, others, alias_map):
+                other = ''
+            stranded.append((pid, name, phrase, f'citing {fmt_id_display(cid)}, which does not say so',
+                             other))
+    return {**plan, 'problems': plan['problems'] + added['problems'],
+            'no_list': added['no_list'], 'stranded': stranded, 'others': others}
+
+
+def _ties_taken(plan: dict, people: dict[str, tuple[Path, dict]], pid: str, other: str) -> str:
+    """`the tie`, or `the spouse and cousin ties` when there is more than one:
+    what `fha person relate --remove` takes from between two people once a plan
+    is carried out, as `pid` would say it."""
+    said = []
+    for me, them in ((pid, other), (other, pid)):
+        path, meta = people[me]
+        edit = plan['edits'].get(path)
+        block = (_strict_meta(edit['after']) if edit else meta).get('relationships')
+        for entry in block if isinstance(block, list) else ():
+            if relationship_entry_target(entry, plan['aliases']) == them and (
+                    relationship_entry_is_guess(entry)
+                    or not relationship_entry_proofs(entry, me, plan['others'], plan['aliases'])):
+                role = str(entry.get('type') or '').strip().lower()
+                said.append(role if me == pid else RECIPROCAL_RELATIONSHIP_TYPE.get(role, role))
+    words = [*dict.fromkeys(said)]
+    return f'the {", ".join(words[:-1])} and {words[-1]} ties' if len(words) > 1 else 'the tie'
 
 
 def relationship_plan_lines(
@@ -19512,10 +20556,28 @@ def relationship_plan_lines(
     under `dry_run`, would change), as `(level, text, path)`: one line per
     tie added or claim taken out, a warning per problem, and, for a tie
     written on one side only, one line saying the other record has no
-    `relationships:` list and was left alone. Shared by `fha claim` and
+    `relationships:` list and was left alone. After the entries that went comes
+    one line for a tie of his own that an older version of the tools joined a
+    claim to: nothing in the file tells it from a tool's. An entry left with no
+    evidence is named, and after them all comes the command that takes each such
+    tie off both records, once per pair. Shared by `fha claim` and
     `fha lint --fix-applied`, so both say it the same way."""
     out: list[tuple[str, str, Path | None]] = []
     given_entry: set[str] = set()      # people whose record gains an entry
+    unproven: dict[frozenset, tuple[str, str]] = {}   # pairs left with no evidence
+    went = False
+
+    def still_lists(pid: str, other_name: str, phrase: str, why: str, other: str | None,
+                    path: Path | None) -> None:
+        if other == pid:
+            return      # two records since merged: there is nobody to take off
+        still = 'would still list' if dry_run else 'still lists'
+        by_hand = '; remove that entry by hand if it is wrong' if other is None else ''
+        out.append(('info', f"{_person_label(people, pid)}'s record {still} {other_name} as "
+                            f"{phrase}, {why}{by_hand}.", path))
+        if other:
+            unproven.setdefault(frozenset((pid, other)), (pid, other))
+
     for path, edit in plan.get('edits', {}).items():
         name = _person_label(people, edit['pid'])
         for line in edit['lines']:
@@ -19526,17 +20588,30 @@ def relationship_plan_lines(
                 out.append(('info', f"{name}'s record {verb} {other} as {phrase} "
                                     f"(claim {fmt_id_display(cid)}).", path))
                 continue
-            other, phrase, what, cid = line
-            verb = 'would no longer cite' if dry_run else 'no longer cites'
-            out.append(('info', f"{name}'s record {verb} claim {fmt_id_display(cid)} "
-                                f"for {other} ({phrase}).", path))
+            other, phrase, what, cid, other_pid = line
+            lead, s = ('would no longer', '') if dry_run else ('no longer', 's')
+            said = (f"{name}'s record {lead} list{s} {other} as {phrase} (claim {fmt_id_display(cid)})."
+                    if what == 'dropped' else
+                    f"{name}'s record {lead} cite{s} claim {fmt_id_display(cid)} for {other} ({phrase}).")
+            out.append(('info', said, path))
+            went = went or what == 'dropped'
             if what == 'bare':
-                still = 'would still list' if dry_run else 'still lists'
-                out.append(('info', f"{name}'s record {still} {other} as {phrase}, with no "
-                                    "evidence now; remove that entry by hand if it is wrong.",
-                            path))
+                still_lists(edit['pid'], other, phrase, 'with no evidence now', other_pid, path)
+    if went:
+        out.append(('info', 'If you had typed one of these ties yourself before the claim was accepted, '
+                            f'type it in again{" afterwards" if dry_run else ""}.', None))
+    for pid, other, phrase, why, other_pid in plan.get('stranded', []):
+        still_lists(pid, other, phrase, why, other_pid, people[pid][0])
     for text in plan.get('problems', []):
         out.append(('warning', text, None))
+    lead = ('If that would be wrong, run this afterwards to take' if dry_run
+            else 'If that is wrong, this takes')
+    for pid, other in unproven.values():
+        out.append(('info', f'{lead} {_ties_taken(plan, people, pid, other)} between '
+                            f'{_person_label(people, pid)} and '
+                            f'{_person_label(people, other)} off both records: '
+                            f'`{fha_launcher()} person relate {fmt_id_display(pid)} --remove '
+                            f'{fmt_id_display(other)}`', people[pid][0]))
     said: set[str] = set()
     for pid, other, _entry_type, _cid in plan.get('no_list', []):
         # Said only when the other side gained the entry: that is when lint
@@ -19549,7 +20624,7 @@ def relationship_plan_lines(
                             "entry there (W116); `fha lint --fix-reciprocal` adds it if you "
                             "want that record to list its ties too.",
                     people.get(pid, (None, {}))[0]))
-    return out
+    return list(dict.fromkeys(out))     # each said once: he may list one tie twice
 
 
 # ── Names beside IDs: the written form of people:/places:/persons: ────────────
@@ -21049,7 +22124,11 @@ def rename_links_message(edits: Iterable[RenameLinkEdit], *, dry_run: bool,
 def split_yaml_comment(rest: str) -> tuple[str, str]:
     """`value  # note` -> (`value`, `# note`), read the YAML way: the comment
     starts at the first ` #` whose left side still parses to the whole value
-    (so a `#` inside a quoted name is not mistaken for one). No comment: ''."""
+    (so a `#` inside a quoted name is not mistaken for one), or at a `#` with
+    nothing before it, as on `persons:  # the family`. No comment: ''."""
+    if rest.startswith('#'):
+        return '', rest.rstrip()
+
     def load(text):
         try:
             return safe_load_yaml(text)
@@ -21096,20 +22175,16 @@ def record_display_names(archive_root: str | Path, ids: Iterable[str]) -> dict[s
     names: dict[str, str] = {}
     want_people = {i for i in wanted if i.startswith('p-')}
     want_places = {i for i in wanted if i.startswith('l-')}
-    people_dir = root / 'people'
-    if want_people and people_dir.is_dir():
-        for path in people_dir.rglob('*.md'):
-            parsed = parse_filename(path)
-            if not parsed or parsed.get('id_type') != 'P' or parsed.get('is_companion'):
-                continue
-            pid = normalize_id(parsed['id_str'])
-            if pid not in want_people or pid in names:
-                continue
-            meta = _person_frontmatter_all(path)
-            if meta and normalize_id(str(meta.get('id') or pid)) == pid:
-                name = _usable_link_name(meta.get('name'))
-                if name:
-                    names[pid] = name
+    files = _people_files(root) if want_people else {}
+    for pid, path in ((p, path) for p in want_people for path in files.get(p, ())):
+        parsed = parse_filename(path) if pid not in names else None
+        if not parsed or parsed['is_companion']:
+            continue
+        meta = _person_frontmatter_all(path)
+        if meta and normalize_id(str(meta.get('id') or pid)) == pid:
+            name = _usable_link_name(meta.get('name'))
+            if name:
+                names[pid] = name
     if want_places:
         places, _err = read_places_registry(root)
         for place in places:
@@ -21732,7 +22807,9 @@ def persons_named(conn: sqlite3.Connection, text: str) -> list[dict]:
 
     Reads the index's `aliases` table, the same surface `[[Name]]` links
     resolve through: a person's `name:`, `aliases:` and name variants, matched
-    whole and without regard to case. Returns [{'id', 'name', 'birth',
+    whole and without regard to case. When nobody has the name so, its marks
+    and accents are read past as well (`fold_typed`: O'Brien finds O’Brien,
+    Muller finds Müller). Returns [{'id', 'name', 'birth',
     'death'}] for every active (not merged) person carrying it, sorted by
     name and id. One match is the person meant; two or more is a choice the
     human makes (two John Smiths are normal, SPEC §7), so a caller never
@@ -21746,17 +22823,20 @@ def persons_named(conn: sqlite3.Connection, text: str) -> list[dict]:
     # way round. The LIKE narrows the rows (each space may stand for any
     # run of characters); the exact comparison is the collapsed one below.
     escaped = key.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-    rows = conn.execute(
-        "SELECT a.alias, p.id, p.name, p.birth, p.death FROM aliases a "
-        "JOIN persons p ON p.id = a.canonical_id "
-        "WHERE a.alias LIKE ? ESCAPE '\\' "
-        "AND COALESCE(p.status, 'active') != 'merged'",
-        ('%' + escaped.replace(' ', '%') + '%',)).fetchall()
     found: dict[str, dict] = {}
-    for alias, pid, name, birth, death in rows:
-        if id_type_of(str(pid)) == 'P' and ' '.join(str(alias).lower().split()) == key:
-            found[pid] = {'id': pid, 'name': name or '', 'birth': birth or '',
-                          'death': death or ''}
+    for like, read in ('%' + escaped.replace(' ', '%') + '%', str.lower), ('%', fold_typed):
+        typed = ' '.join(read(key).split())
+        rows = conn.execute(
+            "SELECT a.alias, p.id, p.name, p.birth, p.death FROM aliases a "
+            "JOIN persons p ON p.id = a.canonical_id "
+            "WHERE a.alias LIKE ? ESCAPE '\\' "
+            "AND COALESCE(p.status, 'active') != 'merged'", (like,)).fetchall()
+        for alias, pid, name, birth, death in rows:
+            if typed and id_type_of(str(pid)) == 'P' and ' '.join(read(str(alias)).split()) == typed:
+                found[pid] = {'id': pid, 'name': name or '', 'birth': birth or '',
+                              'death': death or ''}
+        if found:
+            break
     return sorted(found.values(), key=lambda m: (m['name'], m['id']))
 
 
@@ -27376,6 +28456,40 @@ def _person_merge_target(path: Path) -> str | None:
     return merge_pointer(meta.get('status'), meta.get('merged_into')) or ''
 
 
+# {archive: _people_files}, kept only inside `listing_people_once`.
+_PEOPLE_LISTED: contextvars.ContextVar[dict | None] = contextvars.ContextVar('people_listed', default=None)
+
+
+@contextlib.contextmanager
+def listing_people_once() -> Iterator[None]:
+    """For one command that adds, renames and moves no person file: inside
+    this block people/ is walked once, however many people it asks about.
+
+    `fha claim` tries every command it is about to print, and in an archive of
+    thousands of people a walk for each question made him wait. A command
+    within a command shares the list. The next one walks again, and so does
+    another request to the workbench, so nobody added since is missed."""
+    listed = _PEOPLE_LISTED.get()
+    token = _PEOPLE_LISTED.set({} if listed is None else listed)
+    try:
+        yield
+    finally:
+        _PEOPLE_LISTED.reset(token)
+
+
+def _people_files(archive_root: str | Path) -> dict[str, list[Path]]:
+    """{p-id: the .md files under people/ whose names end in it, in order}."""
+    kept, root = _PEOPLE_LISTED.get(), str(archive_root)
+    if kept is not None and root in kept:
+        return kept[root]
+    files: dict[str, list[Path]] = {}
+    for path in walk_files(Path(archive_root) / 'people', suffix='.md'):
+        bisect.insort(files.setdefault(normalize_id(path.stem[-12:]), []), path)
+    if kept is not None:
+        kept[root] = files
+    return files
+
+
 def find_person_record_path(
     archive_root: str | Path, person_id: str, unreadable: list | None = None,
     files: Iterable[Path] | None = None,
@@ -27420,9 +28534,9 @@ def find_person_record_path(
     if not people_dir.is_dir():
         return None
     named_like_a_companion: Path | None = None
-    on_error = unreadable_dir_recorder(unreadable) if unreadable is not None else None
     if files is None:
-        files = walk_files(people_dir, suffix='.md', on_error=on_error)
+        files = _people_files(archive_root).get(target, ()) if unreadable is None else walk_files(
+            people_dir, suffix='.md', on_error=unreadable_dir_recorder(unreadable))
     for path in sorted(files):
         parsed = parse_filename(path)
         if not parsed or parsed.get('id_str') != target:
@@ -28000,6 +29114,75 @@ def find_source_record_path(
     return None
 
 
+def source_id_held(archive_root: str | Path, source_id: str) -> bool:
+    """Whether some source has this id: as its own, from a source merged into
+    it, or set aside. Yes, too, when part of `sources/` could not be read."""
+    unreadable: list = []
+    return (find_source_record_path(archive_root, source_id, unreadable) is not None
+            or bool(unreadable)
+            or normalize_id(source_id) in live_record_ids(archive_root)
+            or normalize_id(source_id) in read_set_aside(archive_root))
+
+
+_LOST_FILES_NAMED = 5
+
+
+def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | None = None) -> str:
+    """What to do about files (as aliases) that carry the id of a source that
+    is not there, in the words of `fha lint` (W218), `fha reconcile` and
+    `fha process`.
+
+    A filing that was cut short leaves such files, and so does a record that got
+    lost. Nobody but he can tell which it was, and a new record in place of a
+    lost one would be empty, so getting the record back comes first. The
+    commands can be run as they are printed. They take his words from a notes
+    file only when it lies beside the file under its name. `folder` names the
+    folder the files are in now, when that is what is filed.
+    """
+    sid, files = fmt_id_display(source_id), sorted(files)
+    several = len(files) > 1
+    it, they, name = ('them', 'they', 'names') if several else ('it', 'it', 'name')
+    main, commands = (folder, [shell_quote(folder)]) if folder else _file_again_commands(sid, files)
+    first = '' if folder else (
+        f' look in your inbox first. If the rest of the folder {they} came from is still there, '
+        f'put {it} back in there, under the old {name} if its notes.md gives {it}, and file that '
+        f'folder as you did before. Otherwise, if you wrote a notes file for {it}, copy that to '
+        f'{PurePosixPath(main).with_suffix(".notes.md")} first (it may be in inbox/processed), or its title, '
+        'date and words stay out of the record. Then')
+    at = PurePosixPath(files[0]).parent
+    together = several and all(PurePosixPath(f).parent == at for f in files)
+    named = [PurePosixPath(f).name for f in files] if together else files
+    more = len(files) - _LOST_FILES_NAMED
+    return (', '.join(named[:_LOST_FILES_NAMED]) + (f' and {more} more' if more > 0 else '')
+            + (f' in {at}' if together else '')
+            + f' {"carry" if several else "carries"} {sid}, but no source has that id. If there was a '
+            f'record for {it}, get that back first, from a backup, or from git if you use it: it belongs in '
+            f'sources, and its name ends in _{sid}.md. If there never was one, because the filing was '
+            f'cut short,{first} file {it} under the same id with '
+            + ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED])
+            + (', and the others in the same way' if len(commands) > _LOST_FILES_NAMED else '') + '.')
+
+
+def _file_again_commands(sid: str, files: list[str]) -> tuple[str, list[str]]:
+    """The main one of these files (aliases) of one lost source, and `fha process`
+    for them: that one first, then the others added to it, but for the other
+    scans of one photo."""
+    parsed = {f: parse_media_filename(_DOCUMENTS_NAME_SID_RE.sub('', PurePosixPath(f).stem)) for f in files}
+    documents = [f for f in files if not f.startswith('photos/')]
+    scans = [f for f in documents if PurePosixPath(f).suffix.lower() in EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES]
+    main = select_variation_primary(scans or documents or files, parsed.__getitem__)
+    at = PurePosixPath(main)
+    # The folder a tool filed the document in says its type.
+    stype = next((t for t in sorted(SOURCE_TYPES) if documents and len(at.parts) > 2
+                  and source_documents_type_folder(t) == at.parts[1]), None)
+    of_one_photo = {f for f in files if f != main and not documents and PurePosixPath(f).parent == at.parent
+                    and grouping_stem(parsed[f]) == grouping_stem(parsed[main])}
+    return main, [shell_quote(main) + (f' --type {stype}' if stype else '')
+                  + (' --variants one' if of_one_photo else '')] + [
+        f'{sid} --more {shell_quote(f)} {bundle_role(parsed[f]) or "attachment"}'
+        for f in files if f != main and f not in of_one_photo]
+
+
 # Letters NFKD does not split into a base letter plus an accent, so the
 # combining-mark strip in `fold_accents` cannot reach them on its own. Lifted
 # out of xref.py (issue #279), where it folded town names first; the person
@@ -28037,6 +29220,43 @@ def fold_accents(text: str) -> str:
     """
     folded = unicodedata.normalize('NFKD', str(text or '').translate(ACCENT_FOLD))
     return ''.join(c for c in folded if not unicodedata.combining(c))
+
+
+# The apostrophes, quotation marks and primes every search reads past, so
+# O'Brien is found with the keyboard's mark, the curly one or none. The same
+# marks as the site's boxes (vendor/fha-fold.js; tests/test_site_every_box.py
+# holds the two together).
+TYPED_MARKS = '\'"`´‘’‚‛“”„‟′″ʹʺʻʼʽ＇＂'
+
+
+class _TypedFold(dict):
+    """What `fold_typed` makes of each character, worked out the first time
+    it is met."""
+
+    def __missing__(self, code: int) -> str | None:
+        ch = chr(code)
+        plain = '' if ch in TYPED_MARKS else ''.join(
+            c for c in fold_accents(ch) if not unicodedata.category(c).startswith('M'))
+        self[code] = plain or None      # None: `str.translate` leaves it out
+        return self[code]
+
+
+_TYPED_FOLD = _TypedFold()
+
+
+def fold_typed(text: Any) -> str:
+    """`text` as a search compares it with what someone typed: lower case,
+    accents off, and no apostrophe or quotation mark, so O'Brien, O’Brien and
+    OBrien are one word and Muller finds Müller. The same steps as `fold()`
+    in vendor/fha-fold.js, so the terminal, the workbench and every box on
+    the site read a name the same way. For comparing only: a record's name is
+    always kept and shown as it is written."""
+    text = str(text or '')
+    if len(text) > 256 and not text.isascii():
+        # A whole file. Plain text folds many times faster, so only the
+        # pieces with an accent or a curly mark in them go the slow way.
+        return ''.join(fold_typed(text[i:i + 256]) for i in range(0, len(text), 256))
+    return text.translate(_TYPED_FOLD).lower()
 
 
 # ── Records to get (SPEC §12, §17d) ───────────────────────────────────────────
@@ -39301,6 +40521,20 @@ def _powershell_quote(word: str) -> str:
     return "'" + ''.join(ch * 2 if ch in _PS_SINGLE_QUOTES else ch for ch in inner) + "'"
 
 
+def shell_flag(flag: str, value: str) -> str:
+    """`--flag "value"` for a printed command. A value that starts with a dash
+    (a title typed `-faded-`) is joined as `--flag=-faded-`: on its own the
+    command would read it as another flag and stop."""
+    return f'{flag}{"=" if value.startswith("-") else " "}{shell_quote(value)}'
+
+
+def shell_last_word(value: str) -> str:
+    """A value with no flag of its own, last in a printed command (`fha source
+    set-title s-… "The title"`). One that starts with a dash follows a `--`,
+    which says that no more flags come."""
+    return ('-- ' if value.startswith('-') else '') + shell_quote(value)
+
+
 def fha_launcher() -> str:
     """The way to start fha that runs when he pastes a printed command (#400).
 
@@ -39566,7 +40800,11 @@ def picture_fingerprint(path: Path) -> str | None:
     """`picture_data_hash` in the form the photo catalog stores it
     (`photos.fingerprint`), or None when the file has none."""
     try:
-        data = Path(path).read_bytes()
+        with open(path, 'rb') as fh:
+            data = fh.read(8)
+            if data[:2] != b'\xff\xd8' and data != PNG_SIGNATURE:
+                return None                 # a TIFF may be 100 MB: no need to read the rest
+            data += fh.read()
     except (OSError, MemoryError):
         return None
     if data[:2] == b'\xff\xd8':
@@ -39584,6 +40822,470 @@ def picture_data_hash(path: Path) -> str | None:
     or one that cannot be read."""
     fingerprint = picture_fingerprint(path)
     return fingerprint.split(':', 1)[1] if fingerprint else None
+
+
+# ── Is this file already in the archive? (capture --ingest, a batch of process) ─
+
+# Filing writes a source keyword into a copy, so a filed copy differs a little
+# in size from the original.
+_HELD_KEYWORD_ROOM = 64 * 1024
+# The files looked at when only photos and PDFs are asked for.
+_HELD_SUFFIXES = (*sorted(PICTURE_SUFFIXES), '.pdf')
+# How long one sweep may spend reading files of a similar size to compare them.
+_HELD_COMPARE_SECONDS = 30.0
+
+
+def _shown_in_archive(path: Path, archive_root: Path) -> str:
+    """A path as he sees it inside his archive, or in full when it lies elsewhere."""
+    try:
+        return path.resolve().relative_to(archive_root.resolve()).as_posix()
+    except (ValueError, OSError):
+        return path.as_posix()
+
+
+def same_place(one: Path, two: Path) -> bool:
+    """Whether two paths are one file or folder, however each is spelled or linked."""
+    if os.path.normcase(one) == os.path.normcase(two):
+        return True
+    try:
+        return os.path.samefile(one, two)
+    except OSError:
+        return False
+
+
+def _file_key(path: Path) -> tuple[int, int] | None:
+    """What stays the same however a file is reached: through a folder link, on
+    a mapped drive, spelled another way (`same_place`, for many files at once)."""
+    try:
+        seen = os.stat(path)
+    except OSError:
+        return None
+    return (seen.st_dev, seen.st_ino) if seen.st_ino else None
+
+
+class HeldFiles:
+    """Whether the archive already holds a file, without reading the archive.
+
+    `find` looks at, in order: files already taken in this sweep; the
+    documents folder, what waits in the inbox, and the photo folder `fha
+    process` files into, where a photo sits before the catalog has seen it;
+    the photo library, through the photo catalog; and, for a file that came in
+    before, the filed files its source record may list. Sizes come from the
+    folder listings, and only a file whose size fits is read. The photo
+    library may be large and slow, so outside the filing folder only a photo
+    the catalog or a record points to is read there. `notes` says what could
+    not be checked.
+
+    `came_before` looks at the originals kept from earlier runs, in
+    `inbox/processed/` and `.ingested/`. They show that a file came in once,
+    never that the archive still holds it. `before_words` says what is known.
+
+    Three ways a file is the same: the same bytes; the same picture data (JPEG
+    and PNG), which a keyword or caption does not change; or a filed PDF that
+    is the very same bytes with only exiftool's own update after them
+    (`_only_retagged`). A filed PDF another program added to is not the same:
+    `before_words` names it.
+
+    What the archive leaves out is not looked at: photos under
+    `photos_ignore:`, the documents of a source he set aside, and the
+    `_TEMPLATE` files. A file a source record names still counts wherever it
+    lies, because he filed it there.
+
+    `fha capture --ingest` asks about photos and PDFs, with what waits in the
+    inbox counted. `fha process` asks about files that lie in the inbox
+    themselves, so it leaves the inbox out (`inbox=False`), and it files
+    letters and recordings too (`every_kind=True`). It also files photos and
+    letters where they lie in his library, so it names all of them first
+    (`wait_for`): none counts as a copy he has until its own turn is over, not
+    even when his library is a link to another folder, or on a mapped drive,
+    and the same file is found by another path.
+    """
+
+    def __init__(self, archive_root: Path, fha_config: dict, staging: Path,
+                 *, inbox: bool = True, every_kind: bool = False):
+        self.archive_root = archive_root
+        self.fha_config = fha_config
+        self.staging = staging
+        self._count_inbox = inbox
+        self._every_kind = every_kind
+        self._inbox = resolve_path('inbox', fha_config, archive_root)
+        self.notes: list[str] = []
+        self.taken: list[tuple[int, Path]] = []
+        self._waiting: set[tuple[int, int] | None] = set()
+        self._listed: list[tuple[int, Path]] | None = None
+        self._earlier: list[tuple[int, Path]] | None = None
+        self.fingerprints: dict[Path, str | None] = {}
+        self._entries: list[tuple[str, set[str]]] | None = None
+        self._maybe: dict[Path, tuple[list[str], list[str]]] = {}
+        self._library_unsure = True         # until the library is known to hold no photo
+        self._documents_unsure = False
+        self._spent = 0.0
+        self.edited: dict[Path, list[Path]] = {}    # filed PDFs that hold a dropped one, and more
+        try:
+            patterns = photos_ignore_patterns(fha_config)
+        except RuntimeError:
+            patterns = []                   # a malformed setting is photoindex's to report
+        self._is_ignored = photos_ignore_matcher(patterns)
+        self._photos = os.path.join(resolve_path('photos', fha_config, archive_root), '')
+        self._set_aside = os.path.normcase(
+            resolve_path('documents', fha_config, archive_root) / DOCUMENTS_SET_ASIDE_DIR)
+        self._catalog = self._open_catalog()
+
+    def close(self) -> None:
+        if self._catalog is not None:
+            self._catalog.close()
+
+    def wait_for(self, paths: Iterable[Path]) -> None:
+        """These files are about to be filed, one after another."""
+        self._waiting = {_file_key(p) for p in paths} - {None}
+
+    def turn_over(self, paths: Iterable[Path]) -> None:
+        """These have had their turn: filed or not, they count as his from here on."""
+        self._waiting.difference_update([_file_key(p) for p in paths])
+
+    def _another(self, path: Path, other: Path) -> bool:
+        """Whether `other` can be a copy he has of `path`, not `path` itself."""
+        return os.path.normcase(other) != os.path.normcase(path) and not (
+            self._waiting and _file_key(other) in self._waiting)
+
+    def find(self, path: Path, size: int) -> Path | None:
+        """The copy already held, or None."""
+        match = self._match(path, size, self.taken)
+        if match is None:
+            if self._listed is None:
+                documents = resolve_path('documents', self.fha_config, self.archive_root)
+                if not documents.is_dir():
+                    self._note(_folder_not_checked('Your documents folder was', documents))
+                    self._documents_unsure = True
+                self._listed = self._list(documents)
+                if self._count_inbox:
+                    self._listed += self._list(self._inbox, skip=self._inbox / INBOX_PROCESSED_DIRNAME)
+                self._listed += self._in_filing_folder()
+            match = self._match(path, size, self._listed)
+        match = match or self._in_catalog(path, size)
+        if match is None and (earlier := self.came_before(path, size)) is not None:
+            match = self._filed_from(earlier, path, size)
+        return match
+
+    def _left_out(self, path: str) -> bool:
+        """Whether a file or folder is one the archive does not count as its own."""
+        if is_template_file(path) or os.path.normcase(path) == self._set_aside:
+            return True
+        return os.path.normcase(path).startswith(os.path.normcase(self._photos)) and photo_alias_is_ignored(
+            'photos/' + path[len(self._photos):].replace('\\', '/'), self._is_ignored)
+
+    def _in_filing_folder(self) -> list[tuple[int, Path]]:
+        """(size, path) of the photos in the folder `fha process` files into."""
+        value, _is_set = photo_filing_folder_setting(self.fha_config)
+        photos = resolve_path('photos', self.fha_config, self.archive_root)
+        if not isinstance(value, str):
+            return []                       # process refuses it and says so
+        folder = photos / value
+        if self._left_out(str(folder)):
+            return []
+        if same_place(folder, photos):
+            return self._list(folder, deep=False)
+        if not folder.resolve().is_relative_to(photos.resolve()):
+            return []
+        return self._list(folder)
+
+    def _filed_from(self, earlier: Path, path: Path, size: int) -> Path | None:
+        """The filed copy of a file that came in before as `earlier`, or None.
+
+        A photo filed with `--dest`, or moved since, may be in a folder the
+        catalog has not read. Its source record names it, by the name the
+        inbox gave it, so the records' own `files:` lines are looked at for
+        that name. The name counts with its number (`scan-003`, not `scan-001`);
+        only when no record has that name does one without the number do.
+        `before_words` names every file that may be the copy: one of a kind
+        whose picture cannot be compared (a TIFF with a keyword added), and one
+        that is not there now, such as on a drive that is not plugged in.
+        """
+        names = {_plain_filed_stem(held.name) for held_size, held in self._earlier or []
+                 if held == earlier or (held_size == size and same_file_bytes(path, held))}
+        loose = names | {_stem_without_number(name) for name in names}
+        exact, near = [], []
+        for alias, stems in self._filed_entries():
+            if names & stems:
+                exact.append(alias)
+            elif loose & (stems | {_stem_without_number(stem) for stem in stems}):
+                near.append(alias)
+        for aliases in (exact, near):
+            there: list[tuple[int, Path, str]] = []
+            gone: list[str] = []
+            for alias in aliases:
+                other = resolve_path(alias, self.fha_config, self.archive_root)
+                try:
+                    there.append((other.stat().st_size, other, alias))
+                except OSError:
+                    if (other.suffix.lower() == '.pdf') == (path.suffix.lower() == '.pdf'):
+                        gone.append(alias)
+            match = self._match(path, size, [(held_size, other) for held_size, other, _alias in there], limited=False)
+            if match is not None:
+                self._maybe.pop(path, None)
+                return match
+            unlike = [] if self._fingerprint(path) is not None or path.suffix.lower() == '.pdf' else [
+                alias for held_size, other, alias in there
+                if abs(held_size - size) <= _HELD_KEYWORD_ROOM and other.suffix.lower() == path.suffix.lower()]
+            if (unlike or gone) and path not in self._maybe:
+                self._maybe[path] = (unlike, gone)
+        return None
+
+    def filed_by_name(self, path: Path, size: int) -> Path | None:
+        """The filed file whose original is byte for byte `path`, for a kind of
+        file that filing changes and that cannot be compared (a TIFF). `find`
+        has the others.
+
+        The original was kept, so its name is known, and a record gives the
+        name a file came in under. That settles it only when one kept original
+        and one filed file have the name, and the filed file is still there.
+        `fha process` asks this. `fha capture` does not: it has him look.
+        """
+        if path.suffix.lower() == '.pdf' or self._fingerprint(path) is not None:
+            return None
+        self.came_before(path, size)                    # reads which originals were kept
+        same, others = set(), set()
+        for held_size, held in self._earlier:
+            known = _plain_filed_stem(held.name), held.suffix.lower()
+            (same if held_size == size and same_file_bytes(path, held) else others).add(known)
+        if len(same) != 1 or same & others:
+            return None
+        (name, ending), = same
+        filed = [resolve_path(alias, self.fha_config, self.archive_root) for alias, stems in self._filed_entries()
+                 if name in stems and Path(alias).suffix.lower() == ending]
+        return filed[0] if len(filed) == 1 and filed[0].is_file() else None
+
+    def _filed_entries(self) -> list[tuple[str, set[str]]]:
+        """Every file the source records list, with the plain names it goes by."""
+        if self._entries is None:
+            self._entries = []
+            for record in sorted((self.archive_root / 'sources').rglob('*.md')):
+                if is_template_file(record):
+                    continue
+                meta = read_record(record, on_decode_error=lambda _p: None).get('meta') or {}
+                files = meta.get('files') if isinstance(meta.get('files'), list) else []
+                for entry in files:
+                    if isinstance(entry, dict) and entry.get('file'):
+                        self._entries.append((str(entry['file']), {
+                            _plain_filed_stem(str(entry[key])) for key in ('file', 'original_filename') if entry.get(key)}))
+        return self._entries
+
+    def before_words(self, path: Path, earlier: Path | None) -> str:
+        """What to say of a file that comes in although it came in before, or
+        although a filed PDF begins with it."""
+        if path in self.edited:
+            others = ', '.join(_shown_in_archive(other, self.archive_root) for other in self.edited[path])
+            return (f'{others} {"holds" if len(self.edited[path]) == 1 else "each hold"} this PDF with something added '
+                    'to it later, such as a changed page, so it is '
+                    'not the same file and this one comes in too. Look at both before you process this one. If you '
+                    'do not need the PDF as it was, delete the new item from the inbox.')
+        said = f'It came in once before (the original is kept at {_shown_in_archive(earlier, self.archive_root)})'
+        if path in self._maybe:
+            unlike, gone = self._maybe[path]
+            told = []
+            if unlike:
+                told.append((f'{unlike[0]} may be its filed copy: the two' if len(unlike) == 1 else
+                             f'one of these may be its filed copy: {", ".join(unlike)}. They')
+                            + ' could not be compared, because filing changes this kind of file')
+            if gone:
+                told.append(f'your source records list {", ".join(gone)}, which may be its filed copy but '
+                            + ('is' if len(gone) == 1 else 'are') + ' not there now. If that is on a drive that is '
+                            'not plugged in, plug it in')
+            return (f'{said}, and {". Also, ".join(told)}. Look there before you process this one, and if it is the '
+                    'same, delete the new item from the inbox.')
+        if path.suffix.lower() != '.pdf' and self._library_unsure:
+            return (f'{said}, and a filed copy may be in your photo library, where not every photo could be checked. '
+                    'Run `fha photoindex`, then look for it with `fha find` before you process this one. If it is '
+                    'there, delete the new item from the inbox.')
+        if self._documents_unsure:
+            return (f'{said}, and a filed copy may be where this run could not look (see below), so look there before '
+                    'you process this one. If it is there, delete the new item from the inbox.')
+        return (f'{said}, but no copy was found in your archive now, so it comes in again. If you did not mean that, '
+                'delete the new item from the inbox.')
+
+    def came_before(self, path: Path, size: int) -> Path | None:
+        """The original of the same file kept by an earlier run, or None."""
+        if self._earlier is None:
+            self._earlier = (self._list(self.staging / '.ingested', deep=False)
+                             + self._list(self._inbox / INBOX_PROCESSED_DIRNAME))
+        return self._match(path, size, self._earlier, note_edited=False)
+
+    def _note(self, text: str) -> None:
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def _list(self, folder: Path, *, deep: bool = True, skip: Path | None = None) -> list[tuple[int, Path]]:
+        """(size, path) of the files under `folder` that are compared, leaving out the folder `skip`."""
+        out: list[tuple[int, Path]] = []
+        pending = [folder] if folder.is_dir() else []
+        while pending:
+            here = pending.pop()
+            try:
+                with os.scandir(here) as entries:
+                    for entry in entries:
+                        if entry.name.startswith('.') or self._left_out(entry.path):
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if deep and Path(entry.path) != skip:
+                                pending.append(Path(entry.path))
+                        elif self._every_kind or os.path.splitext(entry.name)[1].lower() in _HELD_SUFFIXES:
+                            out.append((entry.stat().st_size, Path(entry.path)))
+            except OSError as e:
+                self._note(f'{here.as_posix()} could not be read ({e}), so nothing in it was compared.')
+                self._documents_unsure = True
+        return out
+
+    def _fingerprint(self, path: Path) -> str | None:
+        if path not in self.fingerprints:
+            self.fingerprints[path] = picture_fingerprint(path)
+        return self.fingerprints[path]
+
+    def _match(self, path: Path, size: int, held: list[tuple[int, Path]],
+               *, limited: bool = True, note_edited: bool = True) -> Path | None:
+        """The one of `held` that is the same file, or None. Reading pictures
+        stops after a time, except with `limited` off: the few files a record
+        names are always compared."""
+        for held_size, other in held:
+            if held_size == size and self._another(path, other) and same_file_bytes(path, other):
+                return other
+        if path.suffix.lower() == '.pdf':
+            near = [other for held_size, other in held
+                    if size < held_size <= size + _HELD_KEYWORD_ROOM and other.suffix.lower() == '.pdf']
+            for other in near:
+                if self._another(path, other) and same_file_bytes(path, other, only=size):
+                    if _only_retagged(other, size):
+                        return other
+                    if note_edited and other not in self.edited.setdefault(path, []):
+                        self.edited[path].append(other)
+            return None
+        mine = self._fingerprint(path)
+        if mine is None:
+            return None
+        near = sorted((abs(held_size - size), other) for held_size, other in held
+                      if abs(held_size - size) <= _HELD_KEYWORD_ROOM and other.suffix.lower() in PICTURE_SUFFIXES)
+        for _gap, other in near:
+            if limited and other not in self.fingerprints and self._spent > _HELD_COMPARE_SECONDS:
+                self._note('Some files of about the same size were not compared, because that was taking too '
+                           'long. An exact copy would still have been found.')
+                self._documents_unsure = True
+                return None
+            began = time.monotonic()
+            same = self._fingerprint(other) == mine and self._another(path, other)
+            if limited:
+                self._spent += time.monotonic() - began
+            if same:
+                return other
+        return None
+
+    def _open_catalog(self) -> sqlite3.Connection | None:
+        db = self.archive_root / '.cache' / 'photos.sqlite'
+        photos = resolve_path('photos', self.fha_config, self.archive_root)
+        if not photos.is_dir():
+            self._note(_folder_not_checked('Your photo library was', photos))
+            return None
+        try:
+            if db.is_file():
+                conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
+                try:
+                    conn.execute('SELECT path, size, fingerprint FROM photos LIMIT 1').fetchone()
+                except sqlite3.Error:
+                    conn.close()
+                    raise
+                day = datetime.date.fromtimestamp(db.stat().st_mtime).isoformat()
+                self._note(f'Your photo library was checked through its catalog, last updated {day}. A photo added '
+                           'or changed since then may have been missed.')
+                return conn
+            if all(self._left_out(str(p)) for p in photos.iterdir()):
+                self._library_unsure = False
+                return None
+            why = 'there is no photo catalog yet'
+        except (OSError, sqlite3.Error) as e:
+            why = f'the photo catalog could not be read ({e})'
+        self._note(f'Your photo library was not checked for copies, because {why}. Run `fha photoindex` to make one, '
+                   'and it will be checked from then on.')
+        return None
+
+    def _in_catalog(self, path: Path, size: int) -> Path | None:
+        if self._catalog is None:
+            return None
+        mine = self._fingerprint(path) if path.suffix.lower() != '.pdf' else None
+        try:
+            rows = self._catalog.execute(
+                'SELECT path, fingerprint FROM photos WHERE size = ? OR (fingerprint IS NOT NULL AND fingerprint = ?)',
+                (size, mine)).fetchall()
+        except sqlite3.Error as e:
+            self._note(f'The photo catalog could not be read ({e}), so your photo library was not checked for copies.')
+            return None
+        for alias, fingerprint in rows:
+            # A row may be from before he told the catalog to skip its folder.
+            if photo_alias_is_ignored(alias, self._is_ignored) and not any(
+                    alias == named for named, _stems in self._filed_entries()):
+                continue
+            other = resolve_path(alias, self.fha_config, self.archive_root)
+            # The photo may have been cropped or replaced since the catalog was made, so it is read now.
+            if self._another(path, other) and other.is_file() and (same_file_bytes(path, other) or (
+                    mine is not None and fingerprint == mine and self._fingerprint(other) == mine)):
+                return other
+        return None
+
+
+def _plain_filed_stem(name: str) -> str:
+    """A file name as filing words it, without its ending or a source code:
+    `Thomas_Hartley-farm.png` and `thomas-hartley-farm.tif` are one. Only
+    picks what to compare."""
+    stem = re.sub(r'(?i)_s-[0-9a-z]{10}$', '', Path(name.replace('\\', '/')).stem)
+    return re.sub(r'[^a-z0-9]+', '-', stem.lower()).strip('-')
+
+
+def _stem_without_number(stem: str) -> str:
+    """A plain name without the number a name already taken is given (`farm-2`)."""
+    return re.sub(r'-\d+$', '', stem)
+
+
+def _folder_not_checked(what: str, folder: Path) -> str:
+    return (f'{what} not checked for copies, because {folder.as_posix()} cannot be found. If it is on a drive that '
+            'is not plugged in, plug it in before you process these, and look for a copy there first.')
+
+
+# What exiftool leaves after a PDF it writes a keyword into: one update, marked
+# at both ends, with the size the file had before. Writing again replaces it.
+_EXIFTOOL_PDF_UPDATE_RE = re.compile(
+    rb'%BeginExifToolUpdate[\r\n]+.*[\r\n]%EndExifToolUpdate (\d+)[\r\n]+startxref[\r\n]+\d+[\r\n]+%%EOF[\r\n]*',
+    re.DOTALL)
+
+
+def _only_retagged(pdf: Path, size: int) -> bool:
+    """Whether everything in `pdf` after its first `size` bytes is exiftool's
+    own update. Other programs save changed pages and filled-in forms the same
+    way, at the end, and then the file as it was is not a spare copy."""
+    try:
+        with open(pdf, 'rb') as fh:
+            fh.seek(size)
+            update = _EXIFTOOL_PDF_UPDATE_RE.fullmatch(fh.read(_HELD_KEYWORD_ROOM + 1))
+    except OSError:
+        return False
+    return update is not None and int(update.group(1)) == size
+
+
+def same_file_bytes(path: Path, other: Path, *, only: int | None = None) -> bool:
+    """Whether two files hold the same bytes; with `only`, whether `other`
+    starts with that many of the same bytes. A file that cannot be read is
+    never called the same."""
+    left = only
+    try:
+        with open(path, 'rb') as a, open(other, 'rb') as b:
+            while left is None or left > 0:
+                want = 1 << 20 if left is None else min(1 << 20, left)
+                one, two = a.read(want), b.read(want)
+                if one != two:
+                    return False
+                if not one:
+                    return only is None
+                if left is not None:
+                    left -= len(one)
+    except OSError:
+        return False
+    return True
 
 
 # ── Browser add-ons: install, update-tools, doctor (TOOLING §13c) ──────────────

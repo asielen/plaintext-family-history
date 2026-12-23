@@ -206,6 +206,8 @@ from _lib import (
     read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
     id_mentions, ids_re,
     unfinished_set_aside_text, unfinished_set_asides,  # E022: a set-aside cut off part way
+    lost_source_words, source_id_held,  # W218: a file with the id of a source that is not there
+    leftover_words, photo_of_exiftool_tmp,  # W219: what exiftool left beside a photo or document
     is_generated_text,
     SET_ASIDE_DIR,
     DOCUMENTS_SET_ASIDE_DIR,
@@ -244,6 +246,7 @@ from _lib import (
     yaml_alias_entry,
     reconcile_bracket_entries,
     parentage_parties,
+    photo_alias_is_ignored,
     photos_ignore_matcher,
     photos_ignore_patterns,
     pending_rebuild_logs,
@@ -279,14 +282,13 @@ from _lib import (
     sourced_duplicate_entries,      # W160: a second sourced entry for one tie
     drop_claimless_duplicates,      # --fix-duplicates: drop the ones holding no owner text
     subtype_misuse,                 # W158: a role, record or kinship word as subtype
-    relationship_claim_records_tie,  # W159: does the index derive any edge from it
+    relationship_sides_missing,  # W159: does the index derive any edge from it
     optional_scalar,                # a subtype as the index stores it
     relationship_claims_value,      # the claims: ["[[c-…]]"] value tools write
     collapse_relationship_entries,  # one entry per person and role after a write
     carries_person_record_fields,
     fmt_id_display,
     format_edtf_error,
-    format_exiftool_error,
     format_roots_orphan_warning,
     format_source_type_error,
     format_w120_message,
@@ -302,7 +304,7 @@ from _lib import (
     files_entry_is_main,
     flag_true,
     is_valid_id,
-    KEYWORD_READ_ARGS,
+    read_keyword_rows,
     keyword_values_from_row,
     FhaConfigError,
     load_fha_yaml,
@@ -435,7 +437,7 @@ configure_utf8_stdout()
 #    _check_reverse_inventory    - E011: document files vs source inventory lists
 #    _check_embedded_source_keywords - E012: exiftool SOURCE: keyword vs inventory;
 #                                   also runs W131 off the same exiftool pass
-#    _run_exiftool_keyword_rows  - ONE exiftool keyword read (_lib.KEYWORD_READ_ARGS) over
+#    _run_exiftool_keyword_rows  - ONE exiftool keyword read (_lib.read_keyword_rows) over
 #                                   one batch of files (monkeypatchable seam,
 #                                   mirrors photoindex.py's own _run_exiftool -
 #                                   tools never import tools)
@@ -513,6 +515,10 @@ configure_utf8_stdout()
 #                                   (its journal still there); `--resume-undo` puts it back
 #    _check_set_aside_references - W217: a record that still names someone or something
 #                                   the owner set aside (SPEC §9), never E004/E005
+#    _check_files_of_no_source   - W218: a photo or document that carries the id of a
+#                                   source that is not there (a filing cut short, a lost record)
+#    _left_by_exiftool           - W219: the second file beside a photo or document whose
+#                                   last change was cut off, which is no page of anything
 #    _check_name_marked_private  - W185: a person's name: is the text the record
 #                                   marks private in another name field
 #    _check_question_priority    - W190: a question's priority: that is not
@@ -2463,8 +2469,8 @@ def _check_frontmatter_text_cut_by_hash(path: Path, block: str, fields: dict,
                     'and the site show' if hit['kept'] else
                     'Nothing is read, so every page, the index and the site show it empty')
         findings.append(Finding('W', 'W157', path,
-            f'{what} stops at the "#". {read}; "{hit["dropped"]}" is read as a '
-            f'hidden comment and dropped. If it is all part of the {key}, {fix}. If the '
+            f'{what} stops at the "#". {read}; "{hit["dropped"]}" is read as a hidden comment'
+            f'{"" if record == "notes" else " and dropped"}. If it is all part of the {key}, {fix}. If the '
             'part after # is a note to yourself, it can simply be deleted, or kept by '
             'leaving two spaces before the # and one after it.'))
 
@@ -2493,48 +2499,22 @@ def _one_sided_roles(claim: dict, alias_map: dict[str, str]) -> list[str]:
     """W159: what is missing from a relationship claim's `roles:` map that
     names one side of a tie only, as the end of a sentence about the claim.
 
-    Only a claim the index derives no edge from is asked
-    (`_lib.relationship_claim_records_tie` over the same `(person, role)`
-    pairs `fha index` reads): two people named with one marked spouse are a
-    couple (SPEC §8.3 "Who married"), and a couple beside a lone parent or
-    sibling is a marriage, so none of those is one-sided. On a claim that
-    records nothing, a parent with no child (or a child with no parent) and
-    one person alone under `spouse:` or `sibling:` are named. Keys are read
-    by meaning, so `mother:` is a parent; a misspelt key (`parnet:`) counts as
-    the role it was meant to be, since W126 already reports the spelling and
-    this would only repeat it. Each person is counted once however they are
-    written."""
-    roles = claim.get('roles')
-    if not isinstance(roles, dict):
-        return []
-    if relationship_claim_records_tie(claim_persons_with_roles(claim, alias_map),
-                                      optional_scalar(claim.get('subtype'))):
-        return []
-    named: dict[str, set[str]] = {}
-    keys: dict[str, list[str]] = {}
-    for key, value in roles.items():
-        meaning = role_near_miss(key) or role_meaning(key)
-        if meaning not in ('parent', 'child', 'spouse', 'sibling'):
-            continue
-        refs = {strip_link_wrapper(r).strip().lower() for r in link_field_refs(value)}
-        refs.discard('')
-        if refs:
-            named.setdefault(meaning, set()).update(refs)
-            keys.setdefault(meaning, []).append(str(key).strip())
+    Which half is missing is `_lib.relationship_sides_missing`, which
+    `fha claim` asks before it writes one."""
     problems: list[str] = []
     no_tie = ('so it records no tie and nobody\'s family tree gains a link from it.')
-    for have, lack in (('parent', 'child'), ('child', 'parent')):
-        if have in named and lack not in named:
-            under = ', '.join(f'`{k}:`' for k in keys[have])
+    for have, lack, keys in relationship_sides_missing(claim, alias_map):
+        if have == lack:
+            tie = 'marriage' if have == 'spouse' else 'sibling'
             problems.append(
-                f'names a {have} (under {under}) and no {lack}, {no_tie} '
-                f'Add the {lack} to roles: (an indented `{lack}: [p-…]` line), or change '
-                f'the role if this was not a {have} here.')
-    for role, tie in (('spouse', 'marriage'), ('sibling', 'sibling')):
-        if len(named.get(role, ())) == 1:
-            problems.append(
-                f'names one person under `{role}:`, {no_tie} A {tie} tie needs both '
-                f'people on that line: `{role}: [p-…, p-…]`.')
+                f'names one person under `{have}:`, {no_tie} A {tie} tie needs both '
+                f'people on that line: `{have}: [p-…, p-…]`.')
+            continue
+        under = ', '.join(f'`{k}:`' for k in keys)
+        problems.append(
+            f'names a {have} (under {under}) and no {lack}, {no_tie} '
+            f'Add the {lack} to roles: (an indented `{lack}: [p-…]` line), or change '
+            f'the role if this was not a {have} here.')
     return problems
 
 
@@ -2892,7 +2872,8 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
                 f'Claim {cid} (type: relationship) {problem}, so the tools cannot tell '
                 'who is who. Write roles: on its own line, then one indented line per '
                 'part naming who plays it, e.g. `child: p-…` and `parent: [p-…]` '
-                '(or `spouse: [p-…, p-…]`).'))
+                '(or `spouse: [p-…, p-…]`). '
+                f'`fha claim {cid} --role child:p-… --role parent:p-…` writes it.'))
 
         # W109: accepted claim missing notes when it's substantive OR a low-confidence vital
         sig = SIGNIFICANCE.get(claim_type, 'incidental')
@@ -4755,7 +4736,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
                             f'were the couple, so {cost}{where_they_go}'
                             'Leave everyone in persons: (a certificate names the parents '
                             'too, and that is right) and add a roles: map naming the '
-                            'pair - `roles:` then an indented `spouse: [p-…, p-…]` line.'))
+                            'pair - `roles:` then an indented `spouse: [p-…, p-…]` line, '
+                            f'or `fha claim {claim.get("id","?")} --role spouse:p-…,p-…` with '
+                            'a --role for each of the others.'))
                     else:
                         # Exactly two people, and the claim placed one of them
                         # somewhere other than the couple. It HAS said which two
@@ -4915,7 +4898,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
                             'Leave everyone in persons: (a birth record names the '
                             'parents too, and that is right) and add a roles: map - '
                             '`roles:` then indented `child: [p-…]` and '
-                            '`parent: [p-…, p-…]` lines.'))
+                            '`parent: [p-…, p-…]` lines, or '
+                            f'`fha claim {claim.get("id","?")} --role child:p-… '
+                            '--role parent:p-…,p-…`.'))
 
             # W126, the self-parent variant (#266 review): a claim that lists one
             # person under both `child:` and `parent:` and still derives a
@@ -8229,28 +8214,34 @@ def _w137_owned_paths(registry: Registry) -> set[str]:
     return owned
 
 
-def _w137_keyworded_photos(registry: Registry) -> set[str]:
-    """Photos the photo index says already carry a `SOURCE:` keyword.
-
-    Only read when lint has found a photos-root path no `files:` entry owns,
-    and only if the index exists - lint never needs `fha photoindex` to have
-    run. A photo carrying the keyword IS processed (its record is a different
-    finding, E011/E012, if missing), so it is not this warning's business.
-    """
+def _photos_with_a_source(registry: Registry) -> dict[str, str]:
+    """{photo: source id} of the photos the photo catalog says carry a
+    `SOURCE:` keyword; empty when there is no catalog, for lint never needs
+    `fha photoindex` to have run."""
     db = registry.archive_root / '.cache' / 'photos.sqlite'
     if not db.is_file():
-        return set()
+        return {}
     try:
         conn = sqlite3.connect(sqlite_readonly_uri(db), uri=True)
         try:
             rows = conn.execute(
-                "SELECT path FROM photos WHERE source_id IS NOT NULL AND source_id != ''"
+                "SELECT path, source_id FROM photos WHERE source_id IS NOT NULL AND source_id != ''"
             ).fetchall()
         finally:
             conn.close()
     except sqlite3.Error:
-        return set()
-    return {_w137_key(path) for (path,) in rows if path}
+        return {}
+    return {path: normalize_id(sid) for path, sid in rows if path}
+
+
+def _w137_keyworded_photos(registry: Registry) -> set[str]:
+    """Photos the photo index says already carry a `SOURCE:` keyword.
+
+    Only read when lint has found a photos-root path no `files:` entry owns.
+    A photo carrying the keyword IS processed (a record that is missing is a
+    different finding, W218), so it is not this warning's business.
+    """
+    return {_w137_key(path) for path in _photos_with_a_source(registry)}
 
 
 def _check_evidence_paths(registry: Registry, findings: list[Finding]) -> None:
@@ -8453,31 +8444,75 @@ def _check_undecodable_files(registry: Registry, findings: list[Finding]) -> Non
             'Encoding menu), then run `fha lint` again.'))
 
 
+def _left_by_exiftool(path: Path) -> Finding | None:
+    """W219: what exiftool left beside a photo or document when it was stopped;
+    None for any other file. It carries the same id, and is no page of anything."""
+    photo = photo_of_exiftool_tmp(path)
+    return photo and Finding('W', 'W219', path, leftover_words(photo, ''))
+
+
 def _check_reverse_inventory(
     registry: Registry,
     findings: list[Finding],
     with_exif: bool,
 ) -> None:
-    """Detect files carrying known S-ids that are absent from source inventories."""
+    """Detect files carrying known S-ids that are absent from source inventories,
+    and those carrying the S-id of a source that is not there (W218)."""
+    of_no_source: dict[str, dict[str, Path]] = {}
     documents_root = _mapped_root('documents', registry)
     if documents_root.exists():
         # A set-aside source's files sit in `_set-aside/` (SPEC §12.1): not
         # the archive's documents, never an inventory finding.
         for file_path in sorted(p for p in walk_documents(documents_root) if p.is_file()):
+            if left := _left_by_exiftool(file_path):
+                findings.append(left)
+                continue
             parsed = parse_filename(file_path)
             if not parsed or parsed.get('id_type') != 'S':
                 continue
             sid = normalize_id(parsed['id_str'])
             source_path = registry.source_paths.get(sid)
-            if not source_path:
-                continue
             alias_path = _path_to_alias(file_path, 'documents', registry)
+            if not source_path:
+                if alias_path and not is_template_file(file_path):
+                    of_no_source.setdefault(sid, {})[alias_path] = file_path
+                continue
             if alias_path and alias_path not in registry.source_inventory.get(sid, set()):
                 findings.append(Finding('E', 'E011', source_path,
                     f'On-disk document carries {sid} but is absent from files: {alias_path!r}'))
 
+    _check_files_of_no_source(registry, findings, of_no_source)
+
     if with_exif:
         _check_embedded_source_keywords(registry, findings)
+
+
+def _check_files_of_no_source(
+    registry: Registry, findings: list[Finding], carried: dict[str, dict[str, Path]],
+) -> None:
+    """W218: a file that carries the id of a source that is not there.
+
+    A filing that was cut short leaves one, and so does a lost record. It is in
+    no list and on no page, so he thinks it was filed. `carried` holds the
+    documents, by their names; the photos come from the photo catalog, so no
+    photo folder is walked and no photo is read for this. An id that some record
+    holds in any way, or that was set aside, is none of this check's business
+    (`_lib.source_id_held`; what the registry knows of already keeps that quick).
+    """
+    try:
+        is_ignored = photos_ignore_matcher(photos_ignore_patterns(registry.fha_config))
+    except RuntimeError:
+        return      # `fha photoindex` says what is wrong with that setting
+    for alias, sid in _photos_with_a_source(registry).items():
+        if (sid not in registry.source_paths and sid not in registry.set_aside
+                and not photo_alias_is_ignored(alias, is_ignored) and not is_template_file(alias)):
+            carried.setdefault(sid, {})[alias] = Path(_photo_finding_path(registry, alias))
+    for sid, files in sorted(carried.items()):
+        files = {alias: path for alias, path in files.items() if path.is_file()}
+        if (files and sid not in registry.set_aside
+                and not _retired_source_holder(sid, registry.alias_map, registry)
+                and not source_id_held(registry.archive_root, sid)):
+            findings.append(Finding('W', 'W218', files[min(files)], lost_source_words(sid, files)))
 
 
 def _files_to_keyword_scan(alias: str, root: Path, registry: Registry):
@@ -8533,6 +8568,10 @@ def _check_embedded_source_keywords(registry: Registry, findings: list[Finding])
         root = _mapped_root(alias, registry)
         if root.exists():
             for file_path in _files_to_keyword_scan(alias, root, registry):
+                if left := _left_by_exiftool(file_path):
+                    if alias == 'photos':       # `_check_reverse_inventory` named those of the documents
+                        findings.append(left)
+                    continue
                 resolved = file_path.resolve()
                 scan_paths.add(resolved)
                 alias_path = _path_to_alias(file_path, alias, registry)
@@ -8588,37 +8627,16 @@ _KEYWORD_BATCH_SIZE = 50
 
 
 def _run_exiftool_keyword_rows(paths: list[Path]) -> list[dict]:
-    """One exiftool keyword read (`_lib.KEYWORD_READ_ARGS`: IPTC Keywords, XMP
-    dc:subject, Lightroom's lr:hierarchicalSubject - #252) over this BATCH.
+    """The keywords of this BATCH of files, by one exiftool run (`_lib.read_keyword_rows`).
 
     A monkeypatchable seam (tests substitute canned JSON rows so `--with-exif`
-    is exercised with no real exiftool binary on PATH) - mirrors the same
-    split photoindex.py keeps for its own `_run_exiftool`. Batching across a
-    whole scan is the CALLER's job (`_read_exif_keywords`, immediately below)
-    - this function makes exactly one exiftool call for whatever `paths` it
-    is given (the caller keeps that at or under `_KEYWORD_BATCH_SIZE`) and
-    returns that call's rows, nothing more. Raises RuntimeError when exiftool
-    itself is missing, or when the batch's JSON cannot be parsed - both
-    environment problems the caller (`_check_embedded_source_keywords`) turns
-    into one E012 finding rather than crashing the whole lint run.
+    is exercised with no real exiftool binary on PATH). Batching across a whole
+    scan is the CALLER's job (`_read_exif_keywords`, immediately below), which
+    keeps `paths` at or under `_KEYWORD_BATCH_SIZE`. Raises RuntimeError when
+    exiftool is missing or gave no answer, which `_check_embedded_source_keywords`
+    turns into one E012 finding rather than crashing the whole lint run.
     """
-    cmd = ['exiftool', '-j', *KEYWORD_READ_ARGS] + [str(p) for p in paths]
-    try:
-        proc = subprocess.run(
-            cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-        )
-    except FileNotFoundError as e:
-        raise RuntimeError(format_exiftool_error('fha lint --with-exif')) from e
-    if proc.returncode not in (0, 1):
-        raise RuntimeError(f'exiftool failed while reading embedded metadata: {proc.stderr.strip()}')
-    try:
-        return json.loads(proc.stdout or '[]')
-    except json.JSONDecodeError as e:
-        raise RuntimeError(f'exiftool returned invalid JSON: {e}') from e
+    return read_keyword_rows(paths, command='fha lint --with-exif')
 
 
 def _source_ids_in_keywords(values: list[str]) -> set[str]:
@@ -9762,14 +9780,24 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
             problem = (f'gives no part to {names}' if unroled else
                        f'names no one as the {VITAL_SUBJECT_ROLES[ctype]}')
             accepted = status == 'accepted'
+            if accepted:
+                until = ''
+            elif (ctype in ('marriage', 'divorce') and len(roles_by_person(pairs)) == 2
+                    and all(r in ((), ('spouse',)) for r in roles_by_person(pairs).values())):
+                until = ('. Accepting it with `fha claim` records the two as the couple, unless '
+                         'the archive already has them as parent and child, or brother and '
+                         'sister')
+            else:
+                until = ', and `fha claim` will not accept it until it says'
             findings.append(Finding(
                 'E' if accepted else 'W', 'E021' if accepted else 'W147', src_path,
                 f'Claim {cid} (type: {ctype}) names {len(roles_by_person(pairs))} people '
                 f'but {problem}, so it does not say {_EVENT_SUBJECT_WORDS[ctype]} - '
-                f'this is how a record ends up on the wrong person'
-                + ('' if accepted else ', and `fha claim` will not accept it until it says')
-                + '. Give everyone on it a part: `roles:` then one indented line per part, '
-                f'e.g. {_EVENT_ROLE_EXAMPLE[ctype]}.'))
+                f'this is how a record ends up on the wrong person{until}'
+                '. Give everyone on it a part: `roles:` then one indented line per part, '
+                f'e.g. {_EVENT_ROLE_EXAMPLE[ctype]}. '
+                f'`fha claim {cid} --role {VITAL_SUBJECT_ROLES[ctype]}:p-…`, with a --role for '
+                'each other part, writes it.'))
         # W148: titled after someone the record is not about.
         title = str((registry.source_meta.get(sid) or {}).get('title') or '')
         head = re.match(r'^\s*(.+?)\s+-\s+', title)
@@ -12166,8 +12194,9 @@ def _fix_applied(
         claim = _claim_by_id(registry, cid)
         if claim is not None:
             by_cid[cid] = claim
+    links = _link_writer_for(registry)
     plan = plan_relationship_entries(list(by_cid.values()), people, registry.alias_map,
-                                     only=registry.unapplied_claims)
+                                     only=registry.unapplied_claims, links=links)
     # A claim naming only one side of its tie (a child with no parent named)
     # owes no entry anyone can write; say so rather than skip it quietly.
     for pid, cid in sorted(registry.unapplied_claims):
@@ -12180,7 +12209,6 @@ def _fix_applied(
                 "the tie, so there is no entry to write. Add the other person to the claim's "
                 "roles:, or write the entry by hand.")
     prefix = '--fix-applied dry-run: ' if dry_run else ''
-    links = _link_writer_for(registry)
     for edit in plan['edits'].values():
         edit['after'] = convert_written_links(edit['before'], edit['after'], links)
     for path, edit in plan['edits'].items():

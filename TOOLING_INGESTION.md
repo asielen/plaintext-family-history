@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the *intake* side of the `fha` tool suite: anything that puts material into an archive's inbox for `fha process` to turn into a source. To use the archive, start with [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
 
-**Version 2.95, companion to SPEC.md v2.95 and TOOLING.md v2.95 (versions track the SPEC).**
+**Version 2.97, companion to SPEC.md v2.97 and TOOLING.md v2.97 (versions track the SPEC).**
 
 This document defines one thing first and everything else after it: **what a source waiting in the inbox looks like**, and how `fha process` reads it (§1). That shape is the contract. A person dropping a scan and typing a note, the `fha capture` engine (§2), the browser companion (§5), a script someone writes for their own scanner: each is only a front end, and **any front end that produces the §1 shape is conforming**. SPEC.md §12.1 states what a source stub is; TOOLING.md §13b names the `fha capture` engine; this document specifies the contract and the engine in enough detail to build a new front end in any language.
 
@@ -38,13 +38,19 @@ A source waiting in `inbox/` (the inbox root resolves through `fha.yaml`, SPEC �
 
 A file with no notes file at all is also valid inbox material: processing starts from a blank page. A notes file is never required.
 
-A folder that holds no `notes.md` is not a bundle: `fha process` treats it as a folder of separate items to triage (TOOLING.md §6).
+A folder that holds no `notes.md` is not a bundle: `fha process` treats it as a folder of separate items: photos in the library are triaged, and an inbox folder's files are filed together with a pattern, `"inbox/<folder>/*"` (TOOLING.md §6).
 
 ### 1.2 The notes file
 
 **The body** is freeform prose, written by a person or filled in by a front end: the human's own words about what this is and why it matters. It has no schema. At processing it becomes the record's `## Notes` (SPEC §14), where a reviewer reads it beside the evidence.
 
-**The frontmatter** is optional; a person may skip it entirely. When present, these keys are read (every one is optional, and a key not listed is ignored):
+**The frontmatter** is optional; a person may skip it entirely. When present, the keys in the table below are read, every one of them optional. The notes file is deleted once it is read, so nothing in it is passed over. What the record has no field for goes into its `## Notes` as it was written:
+
+- any other key, with its value
+- a key of the table with something in it that fha cannot use there: a `source_class` that is not one of its three words, a `note:` inside an `external_links:` or `files:` entry, an `asset_path` beside a file that is there
+- the first of two lines with the same key, because the last one is read
+- a value that `--title`, `--type`, `--date` or `--physical-location` replaces. The output says so too: "its notes say 1888, and --date makes that 1900".
+- any line with a `# comment`. Only the `#` of a comment on a line of its own is left off, since it would make a heading there.
 
 | Key | Meaning | What `fha process` does with it |
 |---|---|---|
@@ -56,16 +62,20 @@ A folder that holds no `notes.md` is not a bundle: `fha process` treats it as a 
 | `repository` | where the evidence came from or is held | the record's `repository:` |
 | `newspaper` | the paper a newspaper article was printed in | the record's `newspaper:` (SPEC §14) |
 | `provenance` | where the original came from | the record's `provenance:` |
-| `external_links` | `[{url, accessed}]`, or bare URL strings | the record's `external_links:` |
-| `people` | a list of **names** as the page or the person wrote them | never resolved here: the names are added to `## Notes` as one line ("Captured people mentioned on source page (unreconciled): …") for the drafting pass to resolve against the index |
-| `restricted` | `true` keeps the source out of exports (SPEC §19) | the record's `restricted: true` (always set for `source_type: dna`) |
+| `external_links` | `[{url, accessed}]`, bare URL strings, or one URL | the record's `external_links:` |
+| `people` | a list of **names**, or one name, as the page or the person wrote them | never resolved here: the names are added to `## Notes` as one line ("Captured people mentioned on source page (unreconciled): …") for the drafting pass to resolve against the index |
+| `external_ids` | the site's own id of the person a page is about, as `fha capture` writes it | added to `## Notes` as one line that says to put it on that person (SPEC A.7) |
+| `physical_location` | who keeps the paper original: a name, or `{holder, as_of}` (SPEC A.6) | the record's `physical_location:`, a name with this month as `as_of`; the question who keeps it is then not asked (`--physical-location` wins) |
+| `original_filename` | the `.jfif` name of a photo whose copy is named `.jpg`, beside that photo (in a bundle it goes with its file, §1.3) | the file's `original_filename:` |
+| `restricted` | `true`, or a type such as `by-request`, keeps the source out of exports (SPEC §19) | the record's `restricted:`, as written (always `true` or a type for `source_type: dna`) |
 | `asset_elsewhere` | `true` on a pointer-only stub | lets a notes file with no companion file mint a record with no `files:`; without it a lone notes file is refused as a likely mistake |
 | `asset_path` | where a must-never-move file lives, exactly as the person typed it | folded into `provenance:` as "Original not copied into the archive - last known location: …" |
 | `asset_path_absolute` | the same path, resolved | written by `fha capture --path` for a person reading the stub; not copied into the record, since a machine-specific path does not belong in a file that travels |
 | `needs_info` | `true` when the item came in with only a file name for a title (§6) | the record's `needs_info: true` (SPEC §14) |
-| `needs_info_reason` | why, in one line | the record's `needs_info_reason:` |
+| `needs_info_reason` | why, in one line; by itself it says `needs_info: true` too | the record's `needs_info_reason:` |
+| `noted` | the day the workbench took an upload in | nothing |
 | `files` / `roles` | per-file hints, bundle folders only (§1.3) | each file's entry in the record's `files:` inventory |
-| `attach_to` | an existing source's s-id, bundle folders only | the files join that source instead of a new one being minted: filed and named as for a new source but under that s-id, none of them made its main file, each listed in its `files:`, and the notes added to its `## Notes` with the bundle's title and citation. The source keeps its type and everything else it says, so `--type` and `--date` are refused, as is a bundle marked `restricted` joining a source that is not, and a bundle whose site data does not name a FamilySearch film image within two of one that source holds on the same film (so a mistyped s-id cannot fold a different record in). A value that is not a source id, or names no source, stops processing before anything moves; in a lone notes file the key is refused, naming `--more`. Deleting the line files the bundle as a new source |
+| `attach_to` | an existing source's s-id, bundle folders only | the files join that source instead of a new one being minted: filed and named as for a new source but under that s-id, none of them made its main file, each listed in its `files:`, and the notes added to its `## Notes` with the bundle's title and citation. A web address it has not got goes into its `external_links:`, with the day the page was looked at. The source keeps its type and everything else it says, so what the bundle's notes say and it does not (a repository, a date, who keeps the paper, another day for a page it has) goes into the `## Notes` as it was written. `--type` and `--date` are refused, as is a bundle marked `restricted` joining a source that is not, and a bundle whose site data does not name a FamilySearch film image within two of one that source holds on the same film (so a mistyped s-id cannot fold a different record in). A value that is not a source id, or names no source, stops processing before anything moves; in a lone notes file the key is refused, naming `--more`. Deleting the line files the bundle as a new source |
 
 The fill-in template a person copies by hand is `archive-template/inbox/_TEMPLATE.notes.md`: plain questions, no frontmatter. A notes file must be UTF-8; one saved in another encoding, or with frontmatter that does not parse, is refused with the fix named and nothing changed. A frontmatter value with an unquoted ` #` in it (`title: Deed to Lot #4`) parses but loses everything from the `#` on, so `fha lint` reads the notes files waiting in the inbox and names each one (W157, TOOLING.md §3) while the quotes can still go in.
 
@@ -85,7 +95,7 @@ roles:                       # or a filename -> role mapping
   interview-transcript.md: transcript
 ```
 
-A `files:` entry may also carry `copy:` (which print or copy the file is, SPEC §14). Each hint becomes that file's `files:` entry in the record; a file with no hint is given a role from its name (`…-back` → `back`) or none. A hint naming a file that is not in the folder stops processing before anything moves, so a typo is fixed in the stub rather than lost with it. `is_primary: true` marks the record's main file (SPEC §14); without one, processing picks the plain scan or the first record file.
+A `files:` entry may also carry `original_filename:` (§1.2) and `copy:` (which print or copy the file is, SPEC §14); `role: record:b` says the same as `role: record` with `copy: b`. Each hint becomes that file's `files:` entry in the record; a file with no hint is given a role from its name (`…-back` → `back`) or none. A hint naming a file that is not in the folder stops processing before anything moves, so a typo is fixed in the stub rather than lost with it. (On Windows `PAGE.PDF` is the file `page.pdf`.) `is_primary: true` marks the record's main file (SPEC §14); without one, processing picks the plain scan or the first record file.
 
 ### 1.4 How `fha process` reads it
 
@@ -94,7 +104,7 @@ A `files:` entry may also carry `copy:` (which print or copy the file is, SPEC �
 1. **Pairs it.** An asset finds its `{stem}.notes.md`; a notes file finds its one same-stem companion (several is a refusal: process the intended file directly); a notes file with none needs `asset_elsewhere: true` and at least one of `external_links:` / `asset_path:`.
 2. **Decides the type and root.** `--type` outranks the notes file's `source_type:`, which outranks an `fha.yaml` `intake_defaults:` rule and then the file's extension. The type decides the asset root: a scanned record saved as a `.jpg` with `source_type: census` files into the documents root, not the photo library.
 3. **Mints the s-id and files the evidence** (or, for a bundle whose notes say `attach_to:`, takes that source's s-id). Documents-root files are renamed `{slug}[-{copy}][-{role}]_{s-id}.{ext}` and carry the `SOURCE:` keyword where the format holds one; photos-root files keep their names and get the keyword (SPEC §12.1, §13). A bundle is one source: one s-id for every file, two or more documents filed together in the source's own folder `documents/{type}/{slug}_{s-id}/`, and the emptied inbox folder removed.
-4. **Scaffolds the record** from the frontmatter (§1.2) and the role hints (§1.3), with the notes body as `## Notes`.
+4. **Scaffolds the record** from the frontmatter (§1.2) and the role hints (§1.3), with the notes body, and what the record has no field for, as `## Notes`.
 5. **Consumes the stub.** The notes file is gone once the record holds its content; the original files are copied into their roots and the inbox originals parked in `inbox/processed/` (SPEC §12.1). Nothing is deleted.
 
 Every step before the record write can fail cleanly, and a failure leaves the inbox exactly as it was. Drafting claims from the stub is the `process-source` skill's job, after Stage A (TOOLING_INTERFACE.md §2.1): the notes and the name hints seed `suggested` claims, never accepted facts.

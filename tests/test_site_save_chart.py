@@ -38,7 +38,8 @@ class SaveChartScriptTests(unittest.TestCase):
 
     def test_script_exists_with_both_buttons_and_the_failure_message(self):
         for text in ('Save as a picture (PNG)', 'Save as a drawing (SVG)',
-                     'This browser would not make a picture of this chart.',
+                     'This browser would not make a picture of this chart. ',
+                     'Try “Save as a drawing (SVG)”, or print the page and choose Save as PDF.',
                      'Pictures of people are left out of the saved chart.'):
             self.assertIn(text, self.js)
 
@@ -184,7 +185,7 @@ class SaveChartSiteTests(unittest.TestCase):
             names = re.findall(r'<svg[^>]*\bdata-fha-chart="([^"]+)"', html)
             spots = re.findall(r'<div class="chart-save" data-for="([^"]+)"></div>', html)
             seen += len(names)
-            # The family explorer draws its svg in the browser, so only
+            # A chart drawn by script has its svg only in the browser, so only
             # its save spot is in the file.
             for n in names:
                 self.assertIn(n, spots, page.name)
