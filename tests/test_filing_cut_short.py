@@ -106,10 +106,10 @@ class CutShortBase(BatchBase):
         return said.group() if said else ''
 
     def cut_at(self, number, half, *argv, only=None):
-        """File until the disk is written to for the `number`th time (or the
-        step named `only` comes for the `number`th time), and stop there:
-        before that, or with it `half` done. Returns what it was doing, or
-        None when the run ended first."""
+        """File until the disk is written to for the `number`th time (or that
+        step of process.py, `only`, comes for the `number`th time), and stop
+        there: before that, or with it `half` done. Returns what it was doing,
+        or None when the run ended first."""
         count, cut = itertools.count(1), []
         halves = {'copy2': half_copy, '_run_exiftool_embed_source': self.store.half_embed}
 
@@ -125,9 +125,8 @@ class CutShortBase(BatchBase):
                 return real(*args, **kwargs)
             return step
         with contextlib.ExitStack() as stack:
-            for where, name in ((os, 'rename'), (os, 'replace'), (os, 'unlink'), (os, 'mkdir'), (os, 'rmdir'),
-                                (shutil, 'copy2'), (process, '_run_exiftool_embed_source'),
-                                (process, '_write_new_record')):
+            for where, name in {(os, 'rename'), (os, 'replace'), (os, 'unlink'), (os, 'mkdir'), (os, 'rmdir'),
+                                (shutil, 'copy2'), (process, only or '_run_exiftool_embed_source')}:
                 stack.enter_context(mock.patch.object(where, name, cutting(name, getattr(where, name))))
             try:
                 self.run_cli(*argv, '--yes')
@@ -135,6 +134,25 @@ class CutShortBase(BatchBase):
                 pass
         process._RUN = None
         return cut[0] if cut else None
+
+    def lines(self, said):
+        return re.findall(r'^  (\S.*?): (.*)$', said, re.M)
+
+    def as_told(self, said):
+        """Move things as the lines say."""
+        aside = self.archive.parent / 'aside'
+        aside.mkdir(exist_ok=True)
+        for name, what in self.lines(said):
+            path = self.archive / name
+            if what.startswith('it may be the only whole one'):     # he looks, and it is the good one
+                shutil.copy2(path, path.with_name(path.name.removesuffix('_exiftool_tmp')))
+                path.rename(aside / path.name)
+            elif what.startswith(('a copy of', 'where the copy of', 'left from')):
+                path.rename(aside / path.name)
+        for name, what in self.lines(said):
+            if own := re.match(r'(?:the original of|this is) (.*)', what):
+                (self.archive / own[1]).parent.mkdir(parents=True, exist_ok=True)
+                (self.archive / name).rename(self.archive / own[1])
 
     def next_image(self):
         """A source with one image of a film, and a captured folder with the next."""
@@ -176,6 +194,7 @@ class EveryStep(CutShortBase):
             rc, out, err = self.run_cli(*self.commands(said)[0], '--yes')
             self.assertEqual((rc, self.notice(*argv)), (EXIT_CLEAN, ''), out + err)
             self.assertTrue(self.on_record(), out + err)
+            self.assertEqual([name for name in self.bytes_of_all() if re.match('inbox/(?!processed/)', name)], [])
         else:
             self.assertTrue(after == before or self.on_record(), sorted({*after} ^ {*before}))
         self.assertEqual(self.notes(), [])
@@ -191,9 +210,6 @@ class EveryStep(CutShortBase):
                  if name.startswith(('documents/', 'photos/')) and not name.endswith('.notes.md')}
         return bool(self.records()) and listed == there
 
-    def lines(self, said):
-        return re.findall(r'^  (\S.*?): (.*)$', said, re.M)
-
     def named(self, said, before, after):
         """Every file that is not as it was is named, and every name is right."""
         for name in {*before, *after}:
@@ -202,22 +218,8 @@ class EveryStep(CutShortBase):
         for name, what in self.lines(said):
             if not name.startswith('The other '):
                 self.assertEqual(name in after, 'not there' not in what, name)
-
-    def as_told(self, said):
-        """Move things as the lines say."""
-        aside = self.archive.parent / 'aside'
-        aside.mkdir(exist_ok=True)
-        for name, what in self.lines(said):
-            path = self.archive / name
-            if what.startswith('it may be the only whole one'):     # he looks, and it is the good one
-                shutil.copy2(path, path.with_name(path.name.removesuffix('_exiftool_tmp')))
-                path.rename(aside / path.name)
-            elif what.startswith(('a copy of', 'where the copy of', 'left from')):
-                path.rename(aside / path.name)
-        for name, what in self.lines(said):
-            if own := re.match(r'(?:the original of|this is) (.*)', what):
-                (self.archive / own[1]).parent.mkdir(parents=True, exist_ok=True)
-                (self.archive / name).rename(self.archive / own[1])
+        # Only a photo with no untouched original has to be looked at first.
+        self.assertEqual('First find out whether' in said, 'it may be the only whole one' in said)
 
     def commands(self, said):
         return [shlex.split(line.strip())[2:] for line in said.splitlines() if ' process ' in line and line[:2] == '  ']
@@ -301,10 +303,11 @@ class WhatHeIsTold(CutShortBase):
     def setUp(self):
         super().setUp()
         self.three_letters()
+        self.file('inbox/scans/birch.notes.md', b'---\ntitle: The birch\n---\nMine.\n')
         self.cut_at(2, False, 'inbox/scans/*', '--type', 'letter', only='_write_new_record')
         [self.note] = self.notes()
         self.sid = json.loads(self.note.read_text(encoding='utf-8'))['source_id']
-        self.copy = self.archive / f'documents/letter/birch_{self.sid}.txt'
+        self.copy = self.archive / f'documents/letter/the-birch_{self.sid}.txt'
         self.kept = self.archive / 'inbox/processed/scans/birch.txt'
         self.answer = 'n'
 
@@ -321,7 +324,9 @@ class WhatHeIsTold(CutShortBase):
 WARNING: A filing that started THEN was cut short at inbox/scans/birch.txt, with 1 of 3 filed. \
 Nothing was put back. That one has no record yet, and this is where its files are now:
   inbox/processed/scans/birch.txt: the original of inbox/scans/birch.txt
-  documents/letter/birch_{self.sid}.txt: a copy of inbox/scans/birch.txt
+  documents/letter/the-birch_{self.sid}.txt: a copy of inbox/scans/birch.txt
+  inbox/processed/scans/birch.notes.md: the original of inbox/scans/birch.notes.md
+  documents/birch.notes.md: a copy of inbox/scans/birch.notes.md
 Move each file back to where it was, under the name it had, and the copies to a folder outside your archive. \
 Then file it with:
   {fha} inbox/scans/birch.txt --type letter {root}
@@ -382,8 +387,10 @@ If you have dealt with it another way, delete .cache/{self.note.name}, and this 
             self.file(f'sources/letter/birch_{self.sid}.md', f'---\nid: {self.sid}\ntitle: A letter\n---\n'.encode())
 
         def he_put_it_back():
-            self.kept.rename(self.archive / 'inbox/scans/birch.txt')
+            for kept in (self.kept, self.kept.with_name('birch.notes.md')):
+                kept.rename(self.archive / 'inbox/scans' / kept.name)
             self.copy.unlink()
+            (self.archive / 'documents/birch.notes.md').unlink()
 
         def he_filed_the_copy_under_another_id():
             self.copy.rename(self.archive / 'documents/letter/birch.txt')
@@ -490,6 +497,19 @@ class TheNote(CutShortBase):
         self.answer = 'n'
         self.assertIn('photos/Farm/farm.png: a copy of inbox/farm.png\n', self.notice('inbox/*'))
 
+    def test_a_page_that_is_left_when_he_filed_the_other(self):
+        self.file('inbox/will.pdf', b'%PDF-1 the front')
+        self.file('inbox/will-back.pdf', b'%PDF-1 the back')
+        self.file('inbox/zoo.pdf', b'%PDF-1 another')
+        self.cut_at(1, False, 'inbox/*', only='_write_new_record')
+        [folder] = (self.archive / 'documents/other').iterdir()
+        [front] = (path for path in folder.iterdir() if 'back' not in path.name)
+        self.store.write(front, [])
+        front.rename(self.archive / 'documents/will.pdf')
+        self.assertEqual(self.run_process('documents/will.pdf')[0], EXIT_CLEAN)
+        self.answer = 'n'
+        self.assertIn('inbox/processed/will-back.pdf: the original of inbox/will-back.pdf', self.notice('inbox/*'))
+
     def test_a_record_is_whole_or_not_there(self):
         """Half a record would pass for the record of its files."""
         names = self.three_letters()
@@ -501,6 +521,27 @@ class TheNote(CutShortBase):
 
 
 class AFolderThatJoinsASource(CutShortBase):
+    def test_a_page_he_put_back_or_added_himself_is_settled(self):
+        """With the id of that source in it or not: it is where it was, or on record."""
+        self.next_image()
+        self.file('inbox/next/page.pdf', b'%PDF-1 the next page of it')
+        self.cut_at(2, False, 'inbox/*', only='write_text_exact_atomic')        # the first is the note
+        self.answer = 'n'
+        page = next(name for name, what in self.lines(self.notice('inbox/*')) if what == 'this is inbox/next/page.pdf')
+        [record] = self.records()
+        text = record.read_text(encoding='utf-8')
+        record.write_text(text.replace('files:\n', f'files:\n  - file: {page}\n'), encoding='utf-8')
+        self.assertNotIn('page.pdf', self.notice('inbox/*'))
+        (self.archive / page).rename(self.archive / 'documents/elsewhere.pdf')
+        said = self.notice('inbox/*')
+        self.assertNotIn('page.pdf', said)
+        self.assertIn('this is inbox/next/data.json', said)
+        (self.archive / 'documents/elsewhere.pdf').rename(self.archive / page)
+        record.write_text(text, encoding='utf-8')
+        self.as_told(self.notice('inbox/*'))
+        self.assertEqual(self.store.read(self.archive / 'inbox/next/page.pdf'), [f'SOURCE: {SID}'])
+        self.assertEqual(self.notice('inbox/*'), '')
+
     def test_a_page_that_source_has_already_is_refused(self):
         self.next_image()
         name = f'documents/letter/lodge-letter_{SID}.pdf'

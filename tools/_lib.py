@@ -5271,12 +5271,11 @@ def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
     under. An original that came from the inbox is never written into.
     """
     root, sid = Path(archive_root), note['source_id'].lower()
-    if note['joins']:                       # a source he had already: its record must list them
+    listed: set[str] = set()                # what the record of a source he had already lists by now
+    if note['joins']:
         record = find_source_record_path(root, sid)
         meta = read_record(record, on_decode_error=lambda _p: None).get('meta') or {} if record else {}
         listed = {str(entry.get('file')) for entry in meta.get('files') or [] if isinstance(entry, dict)}
-        if all(places[-1] in listed for places in note['files'].values() if places):
-            return None
     elif source_id_held(root, sid):
         return None
 
@@ -5295,7 +5294,7 @@ def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
 
     lines: list[str] = []
     damaged: list[Path] = []                # half written, perhaps, with no whole original known
-    back = filed = left = 0                 # its files that are back, that he filed another way, and the others
+    back = filed = left = 0                 # its files that are back, that are on record, and the others
     move_back = move_out = False
     for own, at in files.items():
         original = own if own in at else next((alias for alias in at if alias.startswith('inbox/')), None)
@@ -5303,8 +5302,9 @@ def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
         if list(at) == [own] and sid not in carries.get(at[own], ()) and not half:
             back += 1
             continue
-        if any(source_id_held(root, other) for alias, path in at.items() if alias != own
-               for other in carries.get(path, set()) - {sid}):
+        if listed & {*at, *note['files'][own]} or any(
+                source_id_held(root, other) for alias, path in at.items() if alias != own
+                for other in carries.get(path, set()) - {sid}):
             filed += 1
             continue
         left += not is_notes(own)
