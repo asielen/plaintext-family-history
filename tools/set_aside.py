@@ -2484,7 +2484,8 @@ def _drop_from_key(arch: _Archive, item: list[str], j: int, prefix_len: int,
                            'not change')
     if body.startswith('['):
         new, before, after = _flow_without(line, line.index('[', m.start(3)), gone)
-        item[j] = _same_end(item[j], new)
+        if after < before:
+            item[j] = _same_end(item[j], new)
         return set(), after == 0 and before > 0
     if body:
         return ({j}, True) if gone(body) else (set(), False)
@@ -2506,13 +2507,17 @@ def _drop_from_key(arch: _Archive, item: list[str], j: int, prefix_len: int,
     return deleted, kept == 0 and bool(deleted)
 
 
-def _claim_without(arch: _Archive, item: list[str], base: str, drop: set[str],
+def _claim_without(arch: _Archive, item: list[str], claim: dict, base: str, drop: set[str],
                    links: dict[str, set[str]] | None = None) -> list[str]:
     """One claim's lines with the people in `drop` taken off `persons:` and
     each role under `roles:`; a role left naming nobody comes off, and
     `roles:` with it when no role is left (`_expected_claim` says the same).
     `links` ({field: claim ids}) takes ids of claims that leave off its
-    `corroborates:`/`contradicts:`; a field left naming none comes off."""
+    `corroborates:`/`contradicts:`; a field left naming none comes off. A
+    list that loses nobody (`claim` is the claim as YAML reads it) keeps the
+    form he typed it in, one this edit could not change included."""
+    def loses(value) -> bool:
+        return any(arch.person(_as_ref(who)) in drop for who in _entries(value))
     item = list(item)
     key_indent = claim_item_key_indent(item, base)
     first = re.match(r'^(' + re.escape(base) + r'-[ \t]+)', _bare(item[0]))
@@ -2528,7 +2533,7 @@ def _claim_without(arch: _Archive, item: list[str], base: str, drop: set[str],
         return None
 
     j = key_line('persons')
-    if j is not None:
+    if j is not None and loses(claim.get('persons')):
         prefix = len(first.group(1)) if j == 0 else len(key_indent)
         gone, empty = _drop_from_key(arch, item, j, prefix, drop, len(item))
         if j in gone:
@@ -2537,8 +2542,9 @@ def _claim_without(arch: _Archive, item: list[str], base: str, drop: set[str],
         if empty and gone:
             head = _bare(item[j]).split(':', 1)[0]
             item[j] = _same_end(item[j], f'{head}: []')
+    named = claim.get('roles') if isinstance(claim.get('roles'), dict) else {}
     j = key_line('roles')
-    if j is not None:
+    if j is not None and any(map(loses, named.values())):
         if j == 0 or _bare(item[j]).split(':', 1)[1].split(' #', 1)[0].strip():
             raise _EditProblem('a claim writes its roles: on one line, which this edit does '
                                'not change')
@@ -2550,7 +2556,11 @@ def _claim_without(arch: _Archive, item: list[str], base: str, drop: set[str],
             left = 0
             for k in roles:
                 text = _bare(item[k])
-                if len(text) - len(text.lstrip()) != indent:
+                if len(text) - len(text.lstrip()) != indent or _LIST_ITEM_RE.match(text):
+                    continue   # under the role above it, a list written flush included
+                role = _yaml_item(text.strip().split(':', 1)[0])
+                if role in named and not loses(named[role]):
+                    left += 1
                     continue
                 stop = _block_end(item, k, end)
                 gone, empty = _drop_from_key(arch, item, k, indent, drop, stop)
@@ -2610,7 +2620,7 @@ def _expected_claim(arch: _Archive, claim: dict, drop: set[str],
                     kept[role] = left
             elif who is None or not gone(who):
                 kept[role] = who
-        if kept:
+        if kept or not roles:
             out['roles'] = kept
         else:
             out.pop('roles')
@@ -2650,7 +2660,7 @@ def _edit_claims(arch: _Archive, text: str, leaving: set[str],
             continue
         item = lines[s:e]
         if cid in losing or cid in (links or {}):
-            item = _claim_without(arch, item, base, losing.get(cid, set()),
+            item = _claim_without(arch, item, claim, base, losing.get(cid, set()),
                                   (links or {}).get(cid))
         out.extend(item)
     # The last claims gone, the blank line that parted them from the one

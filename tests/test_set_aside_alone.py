@@ -391,6 +391,22 @@ class OtherFormsRoundTripTests(_Base):
                 self.there_and_back(CALVIN_FILE=f'claims: ["[[{C_CHILD}]]"]')
                 self.a.write(CALVIN_FILE, before)
 
+    def test_a_claim_nobody_comes_off_loses_only_the_line_that_changes(self) -> None:
+        """Its people stay on it as he typed them, on one line or on two."""
+        block = re.compile(r'  persons:\n(?:    .*\n)+  roles:\n(?:    .*\n)+')
+        original = self.a.read(HARTLEY)
+        for people in (
+                f'  persons: [ {CALVIN},{THOMAS} , "[[{MARGARET}|Cole, Margaret]]" ]\n'
+                f'  roles: {{ child: [{CALVIN}], parent: [{THOMAS},{MARGARET}] }}\n',
+                f'  persons: [{CALVIN},\n    {THOMAS}, {MARGARET}]\n'
+                f'  roles:\n    child: [ {CALVIN} ]\n    parent: [{THOMAS},\n      {MARGARET}]\n',
+                f'  persons: [{CALVIN}, {THOMAS}, {MARGARET}]\n  roles: {{}}\n'):
+            with self.subTest(people=people):
+                before = block.sub(lambda _m: people, original, count=1)
+                self.assertIn(people, before)
+                self.a.write(HARTLEY, before)
+                self.there_and_back(HARTLEY=before.replace(f'  corroborates: [{C_SHARED}]\n', ''))
+
     def test_links_that_name_the_file(self) -> None:
         stem = Path(CENSUS).stem
         for rel in (CALVIN_FILE, FAIRVIEW, PROOF, STORY, COPY, SUPPER):
@@ -1199,6 +1215,33 @@ class PeopleSetAsideTests(_Base):
         self.a.name = self.a.folder().name
         self.ok(self.a.undo('--apply'))
         self.assertEqual({rel: self.a.read(rel) for rel in original}, original)
+
+    def test_roles_on_one_line_stop_it_only_when_someone_comes_off_them(self) -> None:
+        original = self.a.read(CENSUS)
+        written = f'  roles:\n    household_member: [{CALVIN}, {NORA}]\n'
+        for roles, left in (
+                (f'  roles: {{ head: [{CALVIN}] }}\n', f'  roles: {{ head: [{CALVIN}] }}\n'),
+                (f'  roles:\n    head: [ {CALVIN} ]\n    lodger: [{NORA}]\n',
+                 f'  roles:\n    head: [ {CALVIN} ]\n  status:'),
+                (f'  roles:\n    head:\n    - {CALVIN}\n    lodger:\n    - {NORA}\n',
+                 f'  roles:\n    head:\n    - {CALVIN}\n  status:'),
+                (f'  roles: {{ head: [{CALVIN}], lodger: [{NORA}] }}\n', None)):
+            with self.subTest(roles=roles):
+                self.assertIn(written, original)
+                self.a.write(CENSUS, original.replace(written, roles, 1))
+                self.a.reindex()
+                before = self.a.read(CENSUS)
+                code, _out, err = self.a.apply()
+                if left is None:
+                    self.assertEqual(code, EXIT_FAILURE)
+                    self.assertIn('writes its roles: on one line', err)
+                    self.assertEqual(self.a.read(CENSUS), before)
+                    continue
+                self.assertEqual(code, EXIT_CLEAN, err)
+                self.assertIn(left, self.a.read(CENSUS))
+                self.a.name = self.a.folder().name
+                self.ok(self.a.undo('--apply'))
+                self.assertEqual(self.a.read(CENSUS), before)
 
     def test_a_header_that_names_one_person(self) -> None:
         # He may write the one name any of these ways: his place on a record,
