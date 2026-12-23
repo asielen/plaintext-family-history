@@ -2090,7 +2090,7 @@
       if (!cardFor) return;
       var b = cardFor.getBoundingClientRect(), f = holder.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
       if (b.right < f.left || b.left > f.right || b.bottom < f.top || b.top > f.bottom) { closeCard(); return; }
-      var under = b.bottom + 8 + h <= global.innerHeight || b.top - 8 - h < 0;
+      var under = b.bottom + 8 + h <= frame.foot() || b.top - 8 - h < 0;
       card.style.left = Math.max(8, Math.min(b.left - f.left, f.width - w - 8)) + 'px';
       card.style.top = ((under ? b.bottom + 8 : b.top - 8 - h) - f.top) + 'px';
     }

@@ -2359,7 +2359,7 @@ table.stats-table { width: auto; min-width: min(100%, 22rem); }
 @media (min-width: 71rem) {
   .ptree-body { min-height: var(--ptree-h-widest, 0px); }
 }
-/* On a phone the strip of buttons under the tree (.tree-frame) is kept too. */
+/* On a phone the strip of buttons after the tree (.tree-frame) has its room too. */
 @media screen and (max-width: 40rem) {
   .ptree:not(.ptree-live) .ptree-body { min-height: calc(var(--ptree-h-phone, 0px) + 2.75rem); }
 }
@@ -2526,7 +2526,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
                     line-height: 1; color: var(--muted); background: none; border: 0; cursor: pointer; }
 .chart-card-close:hover { color: var(--ink); }
 /* The one frame every tree sits in (vendor/fha-frame.js): dragged and zoomed
-   like a map, its buttons in the corner. They keep to the window's foot
+   like a map, its buttons in the corner. They keep to the foot of the screen
    while a long chart scrolls past, and a drawing too wide for the room
    beside them stops short of them, so no box is ever under them. */
 .tree-frame { position: relative; }
@@ -2545,13 +2545,17 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 @media screen {
   .is-beside > .tree-frame-box { margin-right: 52px; box-shadow: 1px 0 0 var(--rule); }
 }
-/* On a phone they stand side by side in a strip under the drawing. */
+/* On a phone they stand side by side in a strip that comes after the
+   drawing's last row. Until the reader is there it keeps to the foot of the
+   screen, and the rows pass behind it as behind a toolbar. */
 @media screen and (max-width: 40rem) {
   .tree-frame { padding-bottom: 2.75rem; }
-  .tree-frame-box { box-shadow: 0 1px 0 var(--rule); }
   .chart-preview .tree-frame { padding-bottom: 0; }
-  .tree-frame-tools { padding: 0 var(--space-1); }
-  .tree-frame-buttons { position: static; flex-direction: row; align-items: center; height: 2.75rem; }
+  .tree-frame-tools { padding: 0; }
+  .tree-frame-buttons { bottom: 0; align-self: stretch; flex-direction: row; justify-content: flex-end; align-items: center;
+                        height: 2.75rem; padding: 0 var(--space-1); background: var(--paper); border-top: 1px solid var(--rule-strong);
+                        border-radius: 0 0 5px 5px; }
+  .tree-frame-area a, .tree-frame-area [role="button"] { scroll-margin-bottom: 3.25rem; }
 }
 .chart-sheet { margin: var(--space-3) 0; }
 /* A chart wider than the screen scrolls sideways with the family tree's

@@ -5,8 +5,9 @@ relationship page.
 
 What a relative gets:
 - A chart is held and moved like a map: drag it, zoom with Ctrl and the
-  wheel or two fingers at the pointer, three buttons in the corner, or under
-  the chart on a phone, never over a person.
+  wheel or two fingers at the pointer, three buttons in the corner, never
+  over a person. On a phone they are a strip across the foot of the screen
+  while the chart is in view, which comes after the chart's last row.
 - The page always scrolls past a chart: a plain wheel and one finger never
   catch on it.
 - A drag never counts as a click. On the Charts page a click opens a small
@@ -439,11 +440,14 @@ class TreeFrameTests(unittest.TestCase):
     def setUpClass(cls):
         cls.out, _ = example_site(site)
 
+    PHONES = ((390, 844), (360, 800))
+
     def tab(self, page, phone=False, width=1440, height=900):
+        """`page`, its tree drawn, in a window or on a phone (True, or its size)."""
         cdp = Cdp(CHROME, width, height, shared=True)
         self.addCleanup(cdp.close)
         if phone:
-            cdp.phone()
+            cdp.phone(*(self.PHONES[0] if phone is True else phone))
         path, _, frag = page.partition('#')
         cdp.open((self.out / path).as_uri() + ('#' + frag if frag else ''))
         cdp.wait_for(f'!!{SVG}', 30, 'the tree to be drawn')
@@ -582,6 +586,19 @@ class TreeFrameTests(unittest.TestCase):
                 cdp.wait_for(f"document.querySelector('.chart-root').getAttribute('data-id') === '{want}'", 5,
                              'the chart to start from the chosen person')
 
+    def test_on_a_phone_a_low_box_has_its_card_over_it_clear_of_the_buttons(self):
+        cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants', phone=True)
+        box, card = f"{SVG}.querySelectorAll('.chart-node')[6]", "document.querySelector('.chart-card')"
+        choose = f"{box}.dispatchEvent(new MouseEvent('click', {{bubbles: true, cancelable: true, detail: 1}}))"
+        cdp.value(choose)
+        # So low that the card fits under its box only by lying over the buttons.
+        cdp.value(f'window.scrollBy(0, {box}.getBoundingClientRect().bottom + {card}.offsetHeight + 28 - innerHeight)')
+        cdp.frames(2)
+        cdp.value(choose)
+        cdp.value(choose)
+        self.assertFalse(cdp.value(f'{card}.hidden'))
+        self.assertGreater(cdp.value(f'{box}.getBoundingClientRect().top - {card}.getBoundingClientRect().bottom'), 0)
+
     def test_one_tab_gets_past_the_chart_and_arrows_walk_it(self):
         for page in self.PAGES:
             with self.subTest(page=page):
@@ -650,10 +667,11 @@ class TreeFrameTests(unittest.TestCase):
                     got = cdp.value(f"""(function () {{ var s = {SVG}.getBoundingClientRect(), b = {BOX}.getBoundingClientRect(),
                         t = document.querySelector('.tree-frame-buttons').getBoundingClientRect();
                         return {{inside: s.left >= b.left - 1 && s.right <= b.right + 1 && s.top >= b.top - 1 && s.bottom <= b.bottom + 1,
-                                 clear: s.right <= t.left + 1 || s.bottom <= t.top + 1, high: s.height, window: innerHeight}}; }})()""")
+                                 clear: s.right <= t.left + 1 || s.bottom <= t.top + 1, top: s.top, below: innerHeight - s.bottom}}; }})()""")
                     self.assertTrue(got['inside'], got)
                     self.assertTrue(got['clear'], got)
-                    self.assertLess(got['high'], got['window'])
+                    self.assertGreaterEqual(got['top'], 0)
+                    self.assertGreaterEqual(got['below'], 0)
 
     # The people whose shapes lie under any of the three buttons, looked for
     # at 81 points of each.
@@ -690,14 +708,17 @@ class TreeFrameTests(unittest.TestCase):
                     if not page.startswith('charts'):
                         cdp.value("document.querySelector('.tree-frame').scrollIntoView()")
                         cdp.frames(3)
-                    self.assertEqual(cdp.value(self.UNDER), [], 'on the first view')
-                    for view in ('the first view', 'the end of the chart'):
-                        for along in range(0, 400, 50):
-                            cdp.value(f'{BOX}.scrollLeft = {along}')
-                            self.assertEqual(cdp.value(self.UNDER), [], f'{view}, moved {along} pixels along')
-                        cdp.value("document.querySelector('.tree-frame-buttons').scrollIntoView({block: 'end'})")
-                        cdp.frames(3)
-                    # On a phone the buttons are under the chart, in the frame.
+                    # On a phone the rows pass behind the strip until the end of the chart.
+                    if not phone:
+                        for along in [None, *range(0, 400, 50)]:
+                            if along is not None:
+                                cdp.value(f'{BOX}.scrollLeft = {along}')
+                            self.assertEqual(cdp.value(self.UNDER), [], f'the first view, moved {along} pixels along')
+                    cdp.value("document.querySelector('.tree-frame').scrollIntoView({block: 'end'})")
+                    cdp.frames(3)
+                    for along in range(0, 400, 50):
+                        cdp.value(f'{BOX}.scrollLeft = {along}')
+                        self.assertEqual(cdp.value(self.UNDER), [], f'the end of the chart, moved {along} pixels along')
                     if phone:
                         got = cdp.value(f"""(function () {{ var f = document.querySelector('.tree-frame').getBoundingClientRect(), b = {BOX}.getBoundingClientRect(),
                             t = [...document.querySelectorAll('.tree-frame-buttons button')].map(x => x.getBoundingClientRect());
@@ -706,6 +727,62 @@ class TreeFrameTests(unittest.TestCase):
                         for space in got[1:]:
                             self.assertGreater(space, 0)
                             self.assertLess(space, 12)
+
+    # Where the strip and its frame are, and what is on top along the strip.
+    STRIP = """(function () { var s = document.querySelector('.tree-frame-buttons'), r = s.getBoundingClientRect(),
+        f = document.querySelector('.tree-frame').getBoundingClientRect(), over = [];
+        for (var i = 1; i < 16; i++) for (var j = 1; j < 4; j++) {
+          var e = document.elementFromPoint(r.left + r.width * i / 16, r.top + r.height * j / 4);
+          if (!s.contains(e)) over.push(e ? e.textContent.slice(0, 40) : 'nothing');
+        }
+        return {left: r.left - f.left, right: f.right - r.right, top: r.top, bottom: r.bottom, end: f.bottom, over: over,
+                paint: getComputedStyle(s).backgroundColor}; })()"""
+
+    def test_on_a_phone_the_buttons_stay_on_the_screen_with_the_chart(self):
+        for page in self.PAGES:
+            for size in self.PHONES:
+                with self.subTest(page=page, size=size):
+                    cdp = self.tab(page, phone=size)
+                    top, end = cdp.value("(function () { var f = document.querySelector('.tree-frame').getBoundingClientRect();"
+                                         " return [f.top + scrollY, f.bottom + scrollY]; })()")
+                    if page.startswith('charts'):
+                        self.assertLess(top, size[1] - 200, 'the chart starts on the first screen')
+                    # Down the page, from 60 pixels of the frame in view to the last 60.
+                    for y in range(max(0, int(top) - size[1] + 60), int(end) - 60, 90):
+                        cdp.value(f'window.scrollTo(0, {y})')
+                        cdp.frames(2)
+                        got = cdp.value(self.STRIP)
+                        self.assertGreaterEqual(got['top'], 0, y)
+                        self.assertAlmostEqual(got['bottom'], min(size[1], got['end'] - 1), delta=1.1, msg=y)
+                        self.assertEqual(got['over'], [], 'nothing lies over the strip')
+                        self.assertRegex(got['paint'], r'^rgb\(', 'nothing shows through it')
+                        for side in ('left', 'right'):
+                            self.assertAlmostEqual(got[side], 1, delta=0.6)
+
+    def test_the_keyboard_never_leaves_a_box_behind_the_strip(self):
+        cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants', width=390, height=600)
+        seen = ("(function () { var r = document.activeElement.getBoundingClientRect(); return [document.activeElement.textContent, r.top,"
+                " document.querySelector('.tree-frame-buttons').getBoundingClientRect().top - r.bottom]; })()")
+        cdp.value(f"{SVG}.querySelector('[tabindex=\"0\"]').focus()")
+        names = set()
+        for _ in range(8):
+            self.key(cdp, 'ArrowDown')
+            name, top, clear = cdp.value(seen)
+            names.add(name)
+            self.assertGreaterEqual(top, 0, name)
+            self.assertGreaterEqual(clear, 0, name)
+        self.assertGreater(len(names), 3)
+
+    def test_a_mouse_drags_a_long_chart_up_to_its_last_row(self):
+        cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants', width=390, height=600)
+        clear = (f"(function () {{ var r = [...{SVG}.querySelectorAll('.chart-node')].map(n => n.getBoundingClientRect().bottom);"
+                 " return document.querySelector('.tree-frame-buttons').getBoundingClientRect().top - Math.max(...r); })()")
+        cdp.value(f'window.scrollBy(0, {BOX}.getBoundingClientRect().bottom - innerHeight - 100)')
+        cdp.frames(3)
+        self.assertLess(cdp.value(clear), 0)
+        for _ in range(3):
+            self.drag(cdp, 200, 400, 0, -100)
+        self.assertGreater(cdp.value(clear), 0)
 
     def test_a_drawing_with_room_for_the_buttons_stands_in_the_middle(self):
         got = node(FRAME_JS, 'out([M.beside(896, 1000), M.beside(897, 1000), M.fitScale(2000, 100, 1000, 500, 1.4), M.fitScale(100, 100, 1000, 500, 1.4)]);')

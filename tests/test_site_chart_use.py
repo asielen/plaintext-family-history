@@ -141,30 +141,38 @@ class InTheBrowserTests(unittest.TestCase):
         self.assertGreater(cdp.value("document.querySelectorAll('[data-chart-body] .chart-sex-m').length"), 0)
 
     def test_the_buttons_stay_in_sight_on_a_long_chart(self):
-        # On a phone they stand after the chart's last row, over nobody.
-        cdp = self._open('charts.html#type=descendants', self.CHART)
-        cdp.value("var b = document.querySelector('[data-chart-body]'); b.style.height = '4000px';"
-                  "window.scrollTo(0, b.getBoundingClientRect().top + 1500)")
-        cdp.frames()
-        box = cdp.value("(function () { var r = document.querySelector('.tree-frame-buttons')"
-                        ".getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()")
-        self.assertGreaterEqual(box[0], -1)
-        self.assertLessEqual(box[1], box[2] + 1)
+        for phone in (True, False):
+            with self.subTest(phone=phone):
+                cdp = self._open('charts.html#type=descendants', self.CHART, phone)
+                cdp.value("var b = document.querySelector('[data-chart-body]'); b.style.height = '4000px';"
+                          "window.scrollTo(0, b.getBoundingClientRect().top + 1500)")
+                cdp.frames()
+                box = cdp.value("(function () { var r = document.querySelector('.tree-frame-buttons')"
+                                ".getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()")
+                self.assertGreaterEqual(box[0], -1)
+                self.assertLessEqual(box[1], box[2] + 1)
 
     def test_zooming_keeps_the_middle_of_the_chart_and_the_button_in_place(self):
-        cdp = self._open('charts.html#type=pedigree&gen=5', self.CHART, True)
+        # The middle of what can be seen: on a phone the buttons' strip hides
+        # the rest. The pedigree is wider than the phone, and the descendants
+        # run on below its first screen.
         seen = ("(function () { var b = document.querySelector('[data-chart-body]'), r = b.getBoundingClientRect(),"
-                " s = b.querySelector('svg').getBoundingClientRect(), z = document.querySelector('[data-chart-zoom=in]');"
-                " return [(r.left + b.clientWidth / 2 - s.left) / s.width, z.getBoundingClientRect().top]; })()")
-        cdp.value("document.querySelector('[data-chart-zoom=in]').scrollIntoView({block: 'center'});"
-                  "document.querySelector('[data-chart-body]').scrollLeft = 120")
-        cdp.frames()
-        before = cdp.value(seen)
-        cdp.value("document.querySelector('[data-chart-zoom=in]').click()")
-        cdp.frames()
-        after = cdp.value(seen)
-        self.assertAlmostEqual(before[0], after[0], delta=0.02)
-        self.assertAlmostEqual(before[1], after[1], delta=2)
+                " svg = b.querySelector('svg'), s = svg.getBoundingClientRect(), z = document.querySelector('[data-chart-zoom=in]'),"
+                " foot = document.querySelector('.tree-frame-buttons').getBoundingClientRect().top;"
+                " return [(r.left + b.clientWidth / 2 - s.left) / s.width, z.getBoundingClientRect().top,"
+                " ((Math.max(r.top, 0) + Math.min(r.bottom, foot)) / 2 - s.top) / s.height * svg.viewBox.baseVal.height]; })()")
+        for page in ('charts.html#type=pedigree&gen=5', 'charts.html#start=p-075114a0f8&type=descendants'):
+            with self.subTest(page=page):
+                cdp = self._open(page, self.CHART, True)
+                cdp.value("document.querySelector('[data-chart-body]').scrollLeft = 120")
+                cdp.frames()
+                before = cdp.value(seen)
+                cdp.value("document.querySelector('[data-chart-zoom=in]').click()")
+                cdp.frames()
+                after = cdp.value(seen)
+                self.assertAlmostEqual(before[0], after[0], delta=0.02)
+                self.assertAlmostEqual(before[1], after[1], delta=2)
+                self.assertAlmostEqual(before[2], after[2], delta=1)
 
 
 if __name__ == '__main__':

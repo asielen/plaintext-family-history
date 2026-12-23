@@ -2,12 +2,15 @@
  *
  * A relative takes hold of a chart as they would a map: drag it to move it,
  * two fingers or Ctrl and the wheel to zoom where the pointer is, three
- * buttons to zoom in, zoom out and see it whole. The buttons never lie over
- * a person: they stand in the frame's bottom right corner, where a drawing
- * too wide for the room beside them stops short, and on a narrow screen in a
- * strip under the drawing.
- * The page always scrolls past it: a plain wheel, and one finger while the
- * chart is at its opening size, belong to the page (the picture viewer's
+ * buttons to zoom in, zoom out and see it whole. The buttons stay on the
+ * screen while the chart is in view and never lie over a person: they stand
+ * in the frame's bottom right corner, where a drawing too wide for the room
+ * beside them stops short, and on a narrow screen in a strip that comes after
+ * the chart's last row. Until the reader is there, the rows pass behind the
+ * strip at the foot of the screen, as behind a toolbar.
+ *
+ * The page always scrolls past the frame: a plain wheel, and one finger while
+ * the chart is at its opening size, belong to the page (the picture viewer's
  * and the family map's rule). The Charts page, the family tree on a person
  * page and the tree on the relationship page all use it.
  *
@@ -41,7 +44,7 @@
   var MIN = 0.25, MAX = 4;
   // Both are in design/styles.css too (.tree-frame).
   var GUTTER = 52;        // the strip at the right the buttons stand in, one over another
-  var NARROW = '(max-width: 40rem)';    // the screens on which they stand under the drawing instead
+  var NARROW = '(max-width: 40rem)';    // the screens on which they stand in a strip across the foot instead
   var SHORTEST = 136;     // the frame is never shorter than its three buttons
   var CAP = 0.75;         // of the window's height, for a frame with `cap`
 
@@ -117,8 +120,14 @@
     function changed() { if (opts.onchange) opts.onchange(); }
     function pageBy(dy) { if (Math.abs(dy) >= 0.5) global.scrollBy({ top: dy, left: 0, behavior: 'instant' }); }
 
-    /* Are the buttons under the drawing? */
+    /* Are the buttons in the strip across the foot? */
     function under() { return !!(global.matchMedia && global.matchMedia(NARROW).matches); }
+    /* Where the window stops showing the chart: at the strip, if there is
+     * one, for what is behind it cannot be seen. */
+    function foot() {
+      var strip = under() && tools.firstChild.getBoundingClientRect();
+      return strip && strip.height ? Math.min(global.innerHeight, strip.top) : global.innerHeight;
+    }
     /* The width a drawing has without running past the frame's side or under
      * the buttons. */
     function room() { return wrap.clientWidth - (under() ? 0 : GUTTER); }
@@ -188,13 +197,13 @@
       var b = box.getBoundingClientRect(), at = button.getBoundingClientRect().top;
       // The middle of what the reader can see of the chart.
       var x = b.left + box.clientWidth / 2;
-      var y = (Math.max(b.top, 0) + Math.min(b.bottom, global.innerHeight)) / 2;
+      var y = (Math.max(b.top, 0) + Math.min(b.bottom, foot())) / 2;
       if (how === 'fit') {
         mode = 'fit';
         zoomTo(fitted(), x, y, true);
         box.scrollLeft = 0; box.scrollTop = 0;
-        // A chart much taller than the screen is now a short one above it.
-        if (wrap.getBoundingClientRect().top < 0) wrap.scrollIntoView({ block: 'start', behavior: 'instant' });
+        // The whole of it on the screen, not only in the frame.
+        wrap.scrollIntoView({ block: 'nearest', behavior: 'instant' });
         changed();
         return;
       }
@@ -219,7 +228,7 @@
       var left = dy - (top - box.scrollTop);
       if (Math.abs(left) < 0.5) return;
       var r = box.getBoundingClientRect();
-      if (finger || (left < 0 && r.bottom > global.innerHeight) || (left > 0 && r.top < 0)) pageBy(-left);
+      if (finger || (left < 0 && r.bottom > foot() + 1) || (left > 0 && r.top < 0)) pageBy(-left);
     }
 
     // ---- the wheel ----
@@ -410,7 +419,7 @@
       return box.querySelector('svg');
     }
 
-    return { wrap: wrap, show: show, forPaper: forPaper, room: room, svg: function () { return svg; },
+    return { wrap: wrap, show: show, forPaper: forPaper, room: room, foot: foot, svg: function () { return svg; },
              scale: function () { return scale; } };
   }
 
