@@ -277,6 +277,7 @@ CODE MAP
     _death_subjects           - who a death or burial claim is read as the death of
     _mark_deceased_not_living - THE accept-side step every accept path calls: mark
                                 who died as living: false (unknown only), warn otherwise
+    _say_still_unmarked       - accepted again: who is still not marked, and the command
     _warn_still_marked        - an accepted death claim that stops naming someone
                                 (un-accepted, or edited): say who is still marked as
                                 no longer living (never reverted)
@@ -2767,8 +2768,24 @@ def _mark_deceased_not_living(
             result.exit_code = max(result.exit_code, EXIT_WARNINGS)
             result.add('warning',
                        f'{cid} is accepted, but {name} could not be marked as no '
-                       f'longer living: {why} This finishes it: '
-                       f'`fha person set-living {shown_pid} false`.')
+                       f'longer living: {why} {_finish_marking(shown_pid)}')
+
+
+def _finish_marking(shown_pid: str) -> str:
+    return f'This finishes it: `{fha_launcher()} person set-living {shown_pid} false`.'
+
+
+def _say_still_unmarked(archive_root: Path, result: Result, claim: dict, confirmed: bool) -> None:
+    """A death accepted again: who it names and is still not marked (their
+    record was locked the first time), and the command. Nobody is marked here."""
+    read = _death_reading_of(claim)
+    for pid in read[1].named if read else ():
+        _path, meta = _read_person(archive_root, pid)
+        if meta and not is_merged_meta(meta) and normalize_living(meta.get('living')) in (
+                _MARKABLE_LIVING + (('true',) if confirmed else ())):
+            shown = fmt_id_display(pid)
+            result.add('warning', f'{meta.get("name") or shown} ({shown}) is still not marked as '
+                                  f'no longer living. {_finish_marking(shown)}')
 
 
 def _warn_still_marked(
@@ -3683,11 +3700,12 @@ def run_claim(
         if registry_error_note is not None:
             result.add('warning', _place_registry_error_note(
                 place_text, registry_error_note, already=True))
-        # Already accepted: nobody is marked (#250 review). A person left
-        # unmarked is still reported by `fha lint` W136. Told again who is on
-        # it, he is told what still cites it: a record may have been locked.
+        # Already accepted: nobody is marked (#250 review), and nothing is
+        # finished for him. What a locked record left undone is named.
         if stays and (claim_type, persons, roles) != (None, None, None):
             apply_ties(True)
+        if stays and (status or confirm_deceased) and not keep_living:
+            _say_still_unmarked(archive_root, result, written_claim, confirm_deceased)
         if dry_run:
             result.add('info', _DRY_RUN_TRAILER)
         return result

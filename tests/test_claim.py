@@ -4080,16 +4080,34 @@ class DeathClaimReviewFixTests(_DeathFixture, unittest.TestCase):
 
     def test_a_person_record_that_could_not_be_written_says_what_finishes_it(self) -> None:
         import person
-        _death_source(self.root, _claim_item('C-aa11bb22cc', 'death', _ADA))
+        finishes = (f'This finishes it: `{re.escape(_lib_mod.fha_launcher())} person set-living '
+                    r'(\S+) (\S+)`')
+        _death_source(self.root, _claim_item('C-aa11bb22cc', 'death', _ADA)
+                      + _claim_item('C-bb22cc33dd', 'residence', _ADA))
         with mock.patch.object(_lib_mod, 'write_text_exact_atomic',
                                side_effect=PermissionError('open in another program')):
             result = self._accept('C-aa11bb22cc')
         self.assertEqual(result.exit_code, EXIT_WARNINGS, self._text(result))
         self.assertEqual(self._living(self.ada), 'unknown')
         self.assertIn('Ada Hartley could not be marked as no longer living', self._text(result))
-        found = re.search(r'This finishes it: `fha person set-living (\S+) (\S+)`', self._text(result))
+        self.assertRegex(self._text(result), finishes)
+        # The same command again says what is left, and leaves it to him.
+        for cids in (['C-aa11bb22cc'], ['C-aa11bb22cc', 'C-bb22cc33dd']):
+            for dry in (True, False):
+                with self.subTest(cids=cids, dry=dry):
+                    again = self._accept(*cids, dry_run=dry)
+                    self.assertEqual(again.exit_code, EXIT_CLEAN, self._text(again))
+                    self.assertEqual(self._text(again).count(
+                        f'Ada Hartley ({_ADA.lower()}) is still not marked as no longer living.'), 1)
+                    found = re.search(finishes, self._text(again))
+                    self.assertEqual(self._living(self.ada), 'unknown')
+        for more in ({'keep_living': True}, {'date': '1950'}):      # he means it, or asked something else
+            result = claim.run_claim(self.root, claim_id='C-aa11bb22cc', **more,
+                                     **({'status': 'accepted'} if 'keep_living' in more else {}))
+            self.assertNotIn('still not marked', self._text(result))
         self.assertEqual(person.run_set_living(self.root, *found.groups()).exit_code, EXIT_CLEAN)
         self.assertEqual(self._living(self.ada), 'false')
+        self.assertNotRegex(self._text(self._accept('C-aa11bb22cc')), finishes)
 
     def test_an_edit_that_still_names_the_deceased_says_nothing_extra(self) -> None:
         _death_source(self.root, _claim_item('C-aa11bb22cc', 'death', _ADA))

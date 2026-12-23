@@ -584,7 +584,7 @@ fha claim new --source s-id --type TYPE --value "…" [--date DATE]
 - Judged from the claim as written: single accepts parse the saved text; batches re-read each record after all writes (warn, naming W136 and `set-living`, if unreadable) and mark each person once; `claim new` parses what it appended.
 - Compare-and-set: the flag changes only if still unknown/missing at write time.
 - Same helper for single, batch, `claim new` and `fha serve` (which then rebuilds the index in full).
-- `--dry-run` previews ("Would mark …"). `--keep-living` skips this; a stopped batch's recovery command carries it. A person record that could not be written is named with the `fha person set-living` command that finishes the job, exit 1; nothing else here affects the exit code.
+- `--dry-run` previews ("Would mark …"). `--keep-living` skips this; a stopped batch's recovery command carries it. A person record that could not be written is named with the `fha person set-living` command that finishes the job, exit 1; nothing else here affects the exit code. Accepting the claim again marks nobody, and says who is still not marked, with that command.
 
 Moving an accepted death/burial claim out of `accepted`, or editing it so it stops naming someone as deceased, never reverts the flag; it warns for each such person still `living: false`, with `fha person set-living <p-id> unknown`. A newly named person is not marked unless `--confirm-deceased` says they died (W136 reports them).
 
