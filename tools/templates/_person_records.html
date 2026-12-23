@@ -60,9 +60,10 @@
 {%- macro records_section(person, root_prefix) -%}
 {%- set rec = person.records %}
 {%- set n = rec.rows | length %}
-{%- set total = n + (rec.also | length) %}
 {{ section_open('records', page='person') }}
-<div class="sect-head"><h2 class="section-heading">Records</h2>{% if n %}<span class="sect-count">{{ '{:,}'.format(total) }} {{ 'record' if total == 1 else 'records' }}</span>{% endif %}</div>
+{#- The count is the list's own, the one the timeline's "All 8 records, by
+    date" gives; the records folded under the list are said apart. -#}
+<div class="sect-head"><h2 class="section-heading">Records</h2>{% if n %}<span class="sect-count">{{ '{:,}'.format(n) }} {{ 'record' if n == 1 else 'records' }}{% if rec.also %}, and {{ '{:,}'.format(rec.also | length) }} more under "Also linked"{% endif %}</span>{% endif %}</div>
 {%- if n %}
 <div class="records-x" data-records>
 {%- if rec.bar %}

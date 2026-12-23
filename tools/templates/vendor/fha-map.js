@@ -310,21 +310,14 @@
   }
 
   /* The people the picker offers for what she has typed: every word must
-   * start a word of the name (accents and case ignored), at most `limit`,
-   * in the list's own order. Empty words offer the first `limit`. */
-  function fold(text) {
-    var s = String(text || '').toLowerCase();
-    return s.normalize ? s.normalize('NFD').replace(/[̀-ͯ]/g, '') : s;
-  }
+   * start a word of the name, read as every box on the site reads them
+   * (vendor/fha-fold.js), at most `limit`, in the list's own order. Empty
+   * words offer the first `limit`. */
   function pickerMatches(journeys, query, limit) {
-    var words = fold(query).split(/[^a-z0-9']+/).filter(Boolean);
+    var folding = typeof window !== 'undefined' && window.FhaFold ? window.FhaFold : require('./fha-fold.js');
     var out = [];
     for (var i = 0; i < journeys.length && out.length < limit; i++) {
-      var parts = fold(journeys[i].name).split(/[^a-z0-9']+/);
-      var ok = words.every(function (w) {
-        return parts.some(function (p) { return p.indexOf(w) === 0; });
-      });
-      if (ok) out.push(i);
+      if (folding.starts(journeys[i].name, query)) out.push(i);
     }
     return out;
   }
@@ -361,8 +354,8 @@
     clear(panel);
     panel.appendChild(el('h2', place.name));
     if (place.label && place.label !== place.name) panel.appendChild(el('p', place.label, 'note'));
-    panel.appendChild(el('p', place.count != null ? sizeText(place) + " in the family's records."
-                                                  : plural(place.events, 'event') + " in the family's records."));
+    panel.appendChild(el('p', place.count != null ? sizeText(place) + " in the family’s records."
+                                                  : plural(place.events, 'event') + " in the family’s records."));
     if (place.people.length) {
       var list = el('ul', null, 'map-people');
       place.people.forEach(function (person) {

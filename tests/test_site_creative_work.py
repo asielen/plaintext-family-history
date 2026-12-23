@@ -116,8 +116,8 @@ class OwnWorkOnThePersonPageTests(_Work):
         self.seed()
         self.build()
         page = self.person_page()
-        self.assertIn("Thomas's own work", page)
-        section = page.split("Thomas's own work", 1)[1].split('</section>', 1)[0]
+        self.assertIn('Thomas’s own work', page)
+        section = page.split('Thomas’s own work', 1)[1].split('</section>', 1)[0]
         self.assertIn(f'../sources/{POEM}.html', section)
         self.assertIn('The Fall of Troy', section)
         self.assertIn('Poem', section)
@@ -133,7 +133,7 @@ class OwnWorkOnThePersonPageTests(_Work):
         self.seed()
         self.build()
         glance = self.person_page().split('id="timeline"', 1)[1].split('</section>', 1)[0]
-        self.assertIn('Wrote "The Fall of Troy"', glance)
+        self.assertIn('Wrote “The Fall of Troy”', glance)
         self.assertNotRegex(glance, r'class="tl-what">Authorship')
 
     def test_the_person_a_poem_is_for_is_not_its_maker(self):
@@ -148,7 +148,7 @@ class OwnWorkOnThePersonPageTests(_Work):
         page = self.page()
         self.assertRegex(page, r'A poem by <a [^>]*>Thomas Edward Hartley</a></dd>')
         self.assertNotIn('own work', self.person_page(base.MARGARET))
-        self.assertIn("Thomas's own work", self.person_page())
+        self.assertIn('Thomas’s own work', self.person_page())
 
     def test_a_finding_that_someone_did_not_make_it_credits_no_one(self):
         self.seed()
@@ -159,7 +159,7 @@ class OwnWorkOnThePersonPageTests(_Work):
         self.assertNotIn('A poem by', self.page())
         page = self.person_page()
         self.assertNotIn('own work', page)
-        self.assertNotIn('Wrote "The Fall of Troy"', page)
+        self.assertNotIn('Wrote “The Fall of Troy”', page)
 
     def test_with_no_work_there_is_no_section(self):
         self.seed_couple()
