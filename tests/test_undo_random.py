@@ -138,9 +138,10 @@ class Trouble:
     A moment is a file operation Python announces, before or after the undo
     history has noted it, or, for `off`, a line of the log that is only half
     written, or a piece of a photo exiftool is at. `error` fails that
-    operation, once or from then on; `ctrl-c`
-    interrupts there; after `off` nothing else happens at all, and what the
-    disk had not been told to hold may be gone from the log."""
+    operation, once or from then on; `ctrl-c` interrupts there; after `off`
+    nothing else happens at all, but that a file which was being written may
+    have some of its new text, and what the disk had not been told to hold may
+    be gone from the log."""
 
     now = staticmethod(lambda do: do())       # `moment` of the one there is now
 
@@ -166,11 +167,24 @@ class Trouble:
             return do()
         self.left -= 1
         self.came = True
-        self.off = self.kind == 'off'
         if not self.early:
             do()
+        self.off = self.kind == 'off'
         raise {'off': SwitchedOff(), 'ctrl-c': KeyboardInterrupt(),
                'error': OSError(errno.EIO, 'the drive did not answer')}[self.kind]
+
+    def half_written(self, event: str, args: tuple) -> None:
+        """It went off when this had been noted, and it had begun to do it."""
+        if event == 'shutil.copyfile':
+            source, path = map(Path, args)
+            data = source.read_bytes()
+        elif event == 'open' and args[2] & (os.O_TRUNC | os.O_APPEND):
+            path = Path(args[0])
+            data = (path.read_bytes() if args[2] & os.O_APPEND else b'') + self.rng.randbytes(500)
+        else:
+            return
+        if path.exists() or self.rng.random() < .8:
+            path.write_bytes(data[:self.rng.randrange(len(data) + 1)])
 
     def __enter__(self) -> 'Trouble':
         real = {name: getattr(undo._Recorder, name) for name in ('see', 'close', 'finish', '_go_on')}
@@ -178,8 +192,16 @@ class Trouble:
         patiently, put_right = undo._patiently, undo._put_right
 
         def see(recorder, event, args):
-            if threading.get_ident() not in recorder._inside:
+            if threading.get_ident() in recorder._inside:
+                return
+            was_off = self.off
+            try:
                 self.moment(lambda: real['see'](recorder, event, args))
+            except SwitchedOff:
+                if not (was_off or self.early or self.in_the_log):
+                    with recorder._ours():
+                        self.half_written(event, args)
+                raise
 
         def unless_off(do):
             def done(*args):
@@ -457,18 +479,19 @@ class HisEdit:
             self.path.unlink()
         else:
             self.path.write_bytes(self.new)
-            if later:
-                os.utime(self.path, (time.time() + 60,) * 2)
+            if later:                         # or an older file that he has put there
+                os.utime(self.path, (time.time() + rng.choice((3, 60, -30, -10 ** 8)),) * 2)
 
     def __str__(self) -> str:
         return f'he does this himself: {self.kind} {self.path.relative_to(self.root).as_posix()}'
 
-    def take_out(self, done: bool, state: dict) -> bool:
+    def take_out(self, done: bool, state: dict, half_way: bool) -> bool:
         """Undo it by hand, wherever his file is now. `done` says whether the
         undo went ahead, and `state` is how everything should be without his
-        edit. Returns whether putting it back again can still give the same as
-        before: not when he deleted a file of the command's own, or when a
-        file of his has moved along in a folder."""
+        edit, but for an undo that is still `half_way`. Returns whether putting
+        it back again can still give the same as before: not when he deleted a
+        file of the command's own, or when a file of his has moved along in a
+        folder."""
         now, path = photograph(self.root), self.path
         if self.kind == 'delete' and done:
             missing = [name for name in state.keys() - now.keys()
@@ -482,7 +505,8 @@ class HisEdit:
                 raise AssertionError(f'his own file is gone, or there {len(here)} times')
             path, came_from = here[0], self.path
             self.path = path
-            if self.kind == 'make' or undo._fold(path.relative_to(self.root).as_posix()) not in {
+            if self.kind == 'make' or not half_way and undo._fold(
+                    path.relative_to(self.root).as_posix()) not in {
                     undo._fold(name.removeprefix('./')) for name in state}:
                 path.unlink()                 # (the other: only there because the undo was cut off)
                 return path == came_from
@@ -540,8 +564,8 @@ class Round:
             self.story.append(f'command {n + 1}')
             command = MadeUpCommand(self.root, self.rng)
             if 'and there the computer was switched off' in ' '.join(self.story):
-                # What a killed command left is known by its size and date only,
-                # so a file that has another date since counts as changed.
+                # The last thing a killed command wrote is known by its date
+                # only, so that counts as changed when it has another one since.
                 command.kinds.remove('do_set_the_date')
                 command.kinds.remove('do_write_the_same')
             trouble = contextlib.nullcontext()
@@ -643,7 +667,7 @@ class Round:
             edit = HisEdit(self.root, self.rng, ('change', 'change', 'make') if off or begun
                            else ('change', 'change', 'make', 'delete'),
                            # A file that a command was writing just as the power went is
-                           # taken for the command's when it changes in the next seconds.
+                           # taken for the command's when it changes within two seconds.
                            later=off and not begun)
         except StopIteration:
             return False
@@ -651,8 +675,9 @@ class Round:
         with_it = photograph(self.root)
         result = undo.run_undo(self.root, n, redo=redo)
         said = result.messages[0].text
+        half_way = bool(undo._History(self.root).cut_off(n))
         try:
-            if not edit.take_out(result.ok, after if result.ok else before) or (
+            if not edit.take_out(result.ok, after if result.ok else before, half_way) or (
                     begun and edit.kind == 'make'):
                 self.over = True
         except AssertionError as e:
@@ -666,9 +691,19 @@ class Round:
         if 'too big to keep' in said:
             return False
         his = edit.path.relative_to(self.root).as_posix()
-        if his.lower() not in said.replace('\\', '/').lower():
+        if his.lower() not in said.replace('\\', '/').lower() and (
+                'cut off while writing this' not in said):       # (that is a copy of his file)
             self.fail(f'{what} does not name his file, {his}')
         finished = 'has been finished' in said
+        if begun and not half_way and edit.old is not None and edit.old not in [
+                state[name][0] for state in (before, after) for name in state
+                if undo._fold(name) == undo._fold(his)]:
+            # He found it in a folder that had moved already, with a text that
+            # had not changed yet, say. It stays like that, and in the way.
+            plan = undo.plan_undo(self.root, n, redo=redo)
+            if plan.ok or his.lower() not in plan.messages[0].text.lower():
+                self.fail(f'{what} does not mind {his} any more')
+            raise _NoRedo
         if finished or 'has been put right' in said:
             # His file was left out of that, so it is as the undo that was cut
             # off had it, or had not reached it yet, and so are its folders.

@@ -80,15 +80,6 @@ class Letters(SmallArchive):
                     do(self.root, name)
                 self.after.append(self.look())
 
-    @contextlib.contextmanager
-    def the_computer_goes_off(self, how: str = 'off'):
-        """Yields what has it go off (or another trouble come) at the next
-        file operation."""
-        with Trouble(how, random.Random(1), 10 ** 9) as trouble:
-            trouble.early = trouble.in_the_log = False
-            yield lambda: setattr(trouble, 'at', trouble.moments + 1)
-        self.assertTrue(trouble.came)
-
     def killed_at(self, name: str, moment: str = 'before_the_list', how: str = 'off') -> None:
         """The command, killed when it had got so far with one letter."""
         with self.the_computer_goes_off(how) as now:
@@ -168,7 +159,7 @@ class TestKilled(Letters):
         self.assertIn('Take this change back? [y/N] y\n', said)
         self.assertIn('Taken back. Every file is as it was before that command.\n', said)
         self.assertEqual(self.look(), self.before)
-        self.assertIn('There is nothing to take back', self.undo())
+        self.assertIn('There is nothing more to take back', self.undo())
 
     def test_after_the_first_one(self):
         self.killed_at('wedding.jpg')
@@ -251,15 +242,6 @@ class TestKilled(Letters):
                         (self.root / 'letters' / name).touch()
         self.assertIn('Put 1931.txt back? [y/N]', self.undo())
         self.assertEqual(self.look(), begun)
-
-    def test_the_finished_ones_can_do_without_it(self):
-        self.killed_at('1931.txt', 'after_it')
-        self.assertEqual(self.take_back(2), '')
-        for path in (self.root / '.cache' / 'undo').glob('000002.*'):
-            path.unlink()
-        self.assertEqual(self.numbers(), [1])
-        self.assertEqual(self.take_back(1), '')
-        self.assertEqual(self.look(), self.before)
 
     def test_the_finished_ones_had_changed_nothing(self):
         """The first letters were left alone, so there is only the one to put back."""

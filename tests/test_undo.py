@@ -146,7 +146,9 @@ class TestHeTakesItBack(Undo):
         self.fha('undo --yes', gives=0)
         self.assert_as_it_was()
         self.assertEqual(self.states(), ['taken back', 'taken back'])
-        self.assertIn('There is nothing to take back', self.fha('undo --yes', gives=0))
+        self.assertRegex(self.fha('undo --yes', gives=0),
+                         r'There is nothing more to take back\. To put back again what you took back '
+                         r'last: \S*fha undo --redo\n')
         self.assertIn('To put it back again, this will:', self.fha('undo --redo --yes', gives=0))
         self.assertEqual(tree(self.archive), one)
         self.fha('undo --redo --yes', gives=0)
@@ -263,9 +265,11 @@ class TestALaterEditIsNeverLost(Undo):
         self.assertIn('Somebody changed these by hand or with another program, and that is left '
                       f'alone:\n  {THOMAS_RECORD}', said)
         self.assertEqual(tree(self.archive), after)
+        self.assertIn(f'To have the rest taken back all the same, put the earlier {THOMAS_RECORD} back '
+                      'yourself, then run this again.\n', said)
         copy = re.search(r'as it was before the command: (.+)', said).group(1)
         self.assertEqual(self.text(copy), earlier)
-        # He copies it back himself, and then there is nothing left to do.
+        # He does that, and then there is nothing left to do.
         shutil.copy2(self.path(copy), self.path(THOMAS_RECORD))
         self.assertIn('Every file is already like that', self.fha('undo --yes', gives=0))
         self.assert_as_it_was()
@@ -283,11 +287,17 @@ class TestALaterEditIsNeverLost(Undo):
         self.fha(SEX)
         self.path(THOMAS_RECORD).unlink()
         self.assertIn(f'{THOMAS_RECORD}  (deleted or moved)', self.fha('undo --yes', gives=2))
+        then = self.text(CAESAR_RECORD)
         self.fha(f'confirm merge {CAESAR} --into p-cd795c61e0 --reason "The same man"', gives=None)
         self.write(CAESAR_RECORD, 'my own notes\n')
-        self.assertIn(f'{CAESAR_RECORD}  (there is a new file with that name)',
-                      self.fha('undo --yes', gives=2))
-        self.assertEqual(self.text(CAESAR_RECORD), 'my own notes\n')
+        said = self.fha('undo --yes', gives=2)
+        self.assertIn(f'{CAESAR_RECORD}  (there is a new file with that name)', said)
+        self.assertIn(f'To have the rest taken back all the same, move {CAESAR_RECORD} to another '
+                      'folder, then run this again.\n', said)
+        self.path(CAESAR_RECORD).rename(self.path('notes/mine.md'))
+        self.fha('undo --yes', gives=0)
+        self.assertEqual(self.text(CAESAR_RECORD), then)
+        self.assertEqual(self.text('notes/mine.md'), 'my own notes\n')
 
     def test_a_dry_run_refuses_too_and_leaves_no_copies(self):
         self.fha(SEX)
@@ -346,7 +356,7 @@ class TestARecordTheCommandMade(Undo):
         self.write(CENSUS_RECORD, census + f'\nWith [[{self.rose()}|Rose Tillman]].\n')
         after = tree(self.archive)
         said = self.fha('undo --yes', gives=2)
-        self.assertIn('because it made records that other records name now', said)
+        self.assertIn('because other records name what it made', said)
         self.assertIn(f'{CENSUS_RECORD} names Rose Tillman ({self.rose()})', said)
         self.assertIn('Take those mentions out first', said)
         self.assertEqual(tree(self.archive), after)

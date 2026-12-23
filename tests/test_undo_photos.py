@@ -250,6 +250,18 @@ class TestHeWentOnWithThePhoto(Photos):
             (self.root / '.cache' / 'undo' / name).write_bytes(b'half')
         self.assert_undone_and_redone()
 
+    def test_the_photo_that_was_kept_is_damaged(self):
+        """A power cut can do that too. It never goes over a good one."""
+        aside = self.root / '.cache' / 'undo' / '000001.1.aside'
+        self.assertEqual(aside.read_bytes(), self.old)
+        for data in (b'', self.old[:70_000], bytes(len(self.old))):
+            with self.subTest(size=len(data)):
+                aside.write_bytes(data)
+                said = self.assert_refused('  photos/1962/wedding.jpg')
+                self.assertNotIn('.cache/', said)
+        aside.unlink()
+        self.assert_refused('  photos/1962/wedding.jpg')
+
     def test_a_power_cut_left_some_of_either(self):
         """In any order: a disk writes what it is given in the order it likes."""
         rng = random.Random(1)
@@ -312,6 +324,24 @@ class TestTheFileBesideIt(Photos):
         self.beside.unlink()
         self.assertEqual(self.take_back(), '')
         self.assertEqual(self.look()['photos'], self.before['photos'])
+
+    def test_he_takes_an_older_change_back_first(self):
+        """That does not settle which of the two is whole, or whose work the
+        photo is now."""
+        for moment, words in ((4, 'may be the only whole copy'), (9, 'may have been changed since')):
+            with self.command():
+                (self.root / 'people' / 'a.md').write_text('one', encoding='utf-8')
+            self.assertTrue(self.cut_off(self.once, moment))
+            if moment == 9:
+                self.photo.write_bytes(self.photo.read_bytes() + b'his own words')
+            self.assertEqual(self.take_back(1), '')
+            said = self.take_back(2)
+            self.assertIn(words, said)
+            shutil.copy2(self.earlier_copy(said), self.photo)
+            self.beside.unlink(missing_ok=True)
+            self.assertEqual(self.take_back(2), '')
+            self.assertEqual(self.look(), self.before)
+            self.start_again()
 
     def test_the_command_went_on_and_ended_by_itself(self):
         """exiftool failed while it copied, and the command said so."""

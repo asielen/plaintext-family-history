@@ -13,6 +13,7 @@ tests/test_undo.py is the undo as he uses it.
 import ast
 import contextlib
 import errno
+import hashlib
 import os
 import random
 import re
@@ -21,7 +22,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -59,8 +59,13 @@ class SmallArchive(unittest.TestCase):
         self.before = self.look()
 
     def look(self) -> dict:
-        return {name: photograph(folder) for name, folder in (
-            ('archive', self.root), ('photos', self.photos), ('elsewhere', self.elsewhere))}
+        """Every file as it is now. Of a big one only the fingerprint, so that
+        a test which fails says at once what is different."""
+        def short(what):
+            return what if len(what[0]) < 1000 else (hashlib.sha256(what[0]).hexdigest(), *what[1:])
+        return {name: {path: short(what) for path, what in photograph(folder).items()}
+                for name, folder in (('archive', self.root), ('photos', self.photos),
+                                     ('elsewhere', self.elsewhere))}
 
     @contextlib.contextmanager
     def command(self, *words: str):
@@ -86,6 +91,17 @@ class SmallArchive(unittest.TestCase):
         with self.command():
             for old, new in (words.split() for words in renames):
                 (self.root / old).rename(self.root / new)
+
+    @contextlib.contextmanager
+    def the_computer_goes_off(self, how: str = 'off', *, early: bool = False):
+        """Yields what has it go off (or another trouble come) at the next
+        file operation: when that has been noted and before it is done, or
+        `early`, before it is noted."""
+        with Trouble(how, random.Random(1), 10 ** 9) as trouble:
+            trouble.early, trouble.in_the_log = early, False
+            trouble.half_written = lambda *_args: None       # nothing of it is written yet
+            yield lambda: setattr(trouble, 'at', trouble.moments + 1)
+        self.assertTrue(trouble.came)
 
     def assert_undone_and_redone(self, n: int = 1) -> None:
         after = self.look()
@@ -605,11 +621,13 @@ with undo.recording(['process', 'inbox/scan.pdf'], archive_root=root):
         self.assert_undone_and_redone()
 
     def test_a_file_he_writes_afterwards_is_his(self):
+        """The command had written it before it was killed at the photo. With
+        a program that puts the old date back, even."""
         self.run_it()
         path = self.root / 'folk' / 'b.md'
+        date = path.stat().st_mtime_ns
         path.write_text('his', encoding='utf-8')
-        later = time.time() + 60
-        os.utime(path, (later, later))
+        os.utime(path, ns=(date, date))
         self.assertIn('folk/b.md', self.take_back())
         self.assertEqual(path.read_text(encoding='utf-8'), 'his')
 

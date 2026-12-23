@@ -41,6 +41,12 @@ touched yet or the two are the same (`_Kept.torn_photos`). With no such file
 there, exiftool does the same thing again to a copy: that tells its work from
 what somebody has done to the photo since.
 
+WHOSE FILE IT IS. A file that is not as the command left it is left alone, and
+what is in it decides that, not its date. A command that was killed has noted
+what is in every file it had finished. Only of the one that it was writing just
+then nothing says so. That one counts as the command's own when it was written
+while the command was at it, or in the two seconds after (`_judge_cut_short`).
+
 TAKING BACK keeps a log of its own in the same way, `000412.undo`, and so does
 putting back again (`--redo`), `000412.redo`. One that stops part way puts its
 files back from that log at once; one that was killed does it the next time he
@@ -54,6 +60,12 @@ one of the whole command, with a mark in it after every part, and one for the
 part it is at, which goes when that part is finished. So a command that was
 killed leaves two changes. The unfinished part is the newest, to be taken back
 first; the finished ones are the log of the whole, read up to its last mark.
+
+IN A COPY OF THE ARCHIVE. The log names each file as said from the archive, so
+a change can be taken back in a copy, or when the archive's folder has another
+name now. It is refused where that would reach into the first archive: when
+that is still there, and the change touched files that both of them use, such
+as photos on another drive (`_refuse_shared`).
 
 WHAT IS NOT KEPT. `.cache/`, `generated/`, `out/`, `.git/` and `.fha/` (apart
 from the few files in `_KEPT_ANYWAY`), anything outside the archive and the
@@ -77,7 +89,9 @@ CODE MAP
   Taking back
     _History / _Kept         - the changes kept in .cache/undo, and one of them
     _Kept.torn_photos        - a command cut off while exiftool was at a photo
-    _plan / _Plan            - what putting a change back would do, or why not
+    _plan / _Plan            - what putting a change back would do
+    _refuse_shared / _refuse_torn / _refuse_conflicts / _refuse_named_since
+                             - the reasons not to do it, in words
     _carry_out               - do it, checking each file again first
     _carry                   - one whole undo or --redo, with a log of its own
     _put_right               - one that stopped part way: put its files back
@@ -121,6 +135,7 @@ from _lib import (  # noqa: E402
     EXIT_ERRORS,
     EXIT_FAILURE,
     EXIT_WARNINGS,
+    ID_RE,
     GeneratedRegionStamps,
     Result,
     add_no_wait_argument,
@@ -377,6 +392,7 @@ class _Step:
     source: str | None = None                 # copy: the file it is a copy of
     told: dict | None = None                  # outside: what exiftool was told (`_in_full`)
     n: int = 0
+    at: float = 0.0                           # when it was announced
 
 
 # The kinds that take a while: whether one is over cannot be seen on the disk.
@@ -398,7 +414,9 @@ def _outcome(step: _Step) -> list[tuple]:
         a_now, *a_whose = step.before[a.n]
         there = _look(a.path)
         if step.kind in ('remove', 'rmdir'):
-            if there == _NONE and a_now != _NONE:
+            # Another file with that name is a new one of his. Were it taken
+            # for the one that was to go, an undo would delete that one's copy.
+            if a_now != _NONE and (there == _NONE or a_now[0] == 'file' and there != a_now):
                 out.append((a, _NONE, None, None))
                 if b is not None:             # its copy elsewhere is the file itself now
                     out.append((b, step.before[b.n][0], *a_whose))
@@ -413,7 +431,7 @@ def _outcome(step: _Step) -> list[tuple]:
             if there[:2] == a_now[:2]:
                 out.append((a, there, *a_whose))
         elif step.kind == 'mkdir':
-            if a_now == _NONE and there != _NONE:
+            if a_now == _NONE and there == ('folder',):
                 out.append((a, there, None, None))
     return out
 
@@ -645,14 +663,16 @@ def _listen(recorder: '_Recorder'):
     if not _listening:
         sys.addaudithook(_audit)              # for good: Python has no way to take one off
         _listening = True
-    before = _lib.outside_write_watcher, _lib.part_watcher
-    _lib.outside_write_watcher, _lib.part_watcher = recorder.outside_write, recorder.one_part
+    watchers = {'outside_write_watcher': recorder.outside_write, 'part_watcher': recorder.one_part,
+                'minted_watcher': recorder.minted}
+    before = {name: getattr(_lib, name) for name in watchers}
+    vars(_lib).update(watchers)
     _recorder = recorder
     try:
         yield
     finally:
         _recorder = None
-        _lib.outside_write_watcher, _lib.part_watcher = before
+        vars(_lib).update(before)
 
 
 @contextlib.contextmanager
@@ -675,14 +695,16 @@ def _no_ctrl_c(*, forget: bool = False):
         earlier(signal.SIGINT, None)
 
 
+_LOG_RE = re.compile(r'([0-9]{6,12})\.change')
+
+
 def _history_numbers(folder: Path) -> list[int]:
     """The numbers of the changes kept, oldest first."""
     try:
         names = os.listdir(folder)
     except OSError:
         return []
-    return sorted(int(name[:-7]) for name in names
-                  if name.endswith('.change') and name[:-7].isdigit())
+    return sorted(int(m[1]) for name in names if (m := _LOG_RE.fullmatch(name)))
 
 
 class _Log:
@@ -703,6 +725,9 @@ class _Log:
         while True:
             self.number = number or (_history_numbers(folder) or [0])[-1] + 1
             self.path = folder / f'{self.number:06d}{ending}'
+            if size is not None:              # marked read-only, perhaps
+                with contextlib.suppress(OSError):
+                    os.chmod(self.path, 0o600)
             try:
                 self.fd = os.open(self.path, flags, 0o600)
                 break
@@ -748,6 +773,8 @@ class _Log:
         os.fsync(self.fd)
         self._synced = time.monotonic()
         self.waited += self._synced - now
+        if self._synced - now > 0.5:          # what follows is written after this (`_judge_cut_short`)
+            os.utime(self.path)
 
     def start_again(self) -> None:
         os.ftruncate(self.fd, 0)
@@ -806,6 +833,7 @@ class _Recorder(_Change):
         self._told: set[int] = set()          # items the log says something happened to
         self._asides: set[str] = set()        # photos kept whole while exiftool is at them
         self._steps = 0
+        self._ids: list[str] = []             # that it has minted and the log does not say yet
         self.part: dict | None = None         # when this keeps one part of a command: which
         self._at: str | None = None           # the name of the part the command is at
         self._done = 0                        # how many of its parts are finished
@@ -857,6 +885,13 @@ class _Recorder(_Change):
         finally:
             self.see('outside', ())           # it is done: look at the file now
 
+    def minted(self, ids) -> None:
+        """The command has new IDs (`_lib.mint_ids`), and is about to use them."""
+        with self._ours():
+            self._ids += ids
+            if self._inner is not None:
+                self._inner.minted(ids)
+
     def _handle(self, event: str, args: tuple, me: int) -> None:
         if self._off:
             return
@@ -881,7 +916,7 @@ class _Recorder(_Change):
             return                            # in memory, or opened for reading only
         getattr(self, method)(*names, me)
 
-    def _covers(self, path: str) -> tuple[str, str] | None:
+    def _covers(self, path: str, me: int) -> tuple[str, str] | None:
         """The name of a file to keep, or None (noting what was made elsewhere)."""
         name = self.places.name_of(path)
         if isinstance(name, tuple) and self.covered:
@@ -889,10 +924,19 @@ class _Recorder(_Change):
         if name is not None:
             self._elsewhere = True
         self._made.add(self.places.full(path))
+        step = self.waiting.get(me)
+        if step is None or step.kind != 'outside':     # (starting exiftool opens a file or two)
+            self._settle(me)                  # what this thread did before that is over
         return None
 
+    def _pair(self, path: str) -> tuple[str, str]:
+        """The pair that names a file, also one that is not covered."""
+        name = self.places.name_of(path)
+        return name if isinstance(name, tuple) else (
+            'outside', os.path.abspath(path).replace(os.sep, '/'))
+
     def _on_write(self, path: str, me: int, source: str | None = None) -> None:
-        name = self._covers(path)
+        name = self._covers(path, me)
         if name is None:
             return
         waiting = self.waiting.get(me)
@@ -913,15 +957,12 @@ class _Recorder(_Change):
     def _on_rename(self, source: str, path: str, me: int) -> None:
         a_name, b_name = self.places.name_of(source), self.places.name_of(path)
         if not (isinstance(a_name, tuple) or isinstance(b_name, tuple)) or not self.covered:
-            self._covers(path)
+            self._covers(path, me)
             return
-        if not isinstance(b_name, tuple):
-            b_name = ('outside', os.path.abspath(path).replace(os.sep, '/'))
-        if not isinstance(a_name, tuple):
-            if self.places.full(source) in self._made:
-                self._on_write(path, me)      # made by this command, then put in place
-                return
-            a_name = ('outside', os.path.abspath(source).replace(os.sep, '/'))
+        if not isinstance(a_name, tuple) and self.places.full(source) in self._made:
+            self._on_write(path, me)          # made by this command, then put in place
+            return
+        a_name, b_name = self._pair(source), self._pair(path)
         a, b = self._item(*a_name), self._item(*b_name)
         self._settle(me, a, b)
         pairs = [(a, b)]
@@ -943,9 +984,9 @@ class _Recorder(_Change):
             # copied into the archive, and now deleted where it was.
             full = self.places.full(path)
             if full in self._made or full not in self._copies:
-                self._covers(path)
+                self._covers(path, me)
                 return
-            name = ('outside', os.path.abspath(path).replace(os.sep, '/'))
+            name = self._pair(path)
         item = self._item(*name)
         self._settle(me, item)
         there = _look(item.path)
@@ -957,7 +998,7 @@ class _Recorder(_Change):
         self._begin(_Step('remove', [(item, copy)]), me)
 
     def _on_rmtree(self, path: str, me: int) -> None:
-        name = self._covers(path)
+        name = self._covers(path, me)
         if name is None:
             return
         items = [self._item(*name)]
@@ -984,7 +1025,7 @@ class _Recorder(_Change):
             self._begin(_Step('rmdir', [(item, None)]), me)
 
     def _on_link(self, path: str, me: int) -> None:
-        name = self._covers(path)
+        name = self._covers(path, me)
         if name is not None:
             item = self._item(*name)
             self._settle(me, item)
@@ -999,7 +1040,7 @@ class _Recorder(_Change):
             self._begin(_Step('times', [(item, None)]), me)
 
     def _on_outside(self, path: str, args, me: int) -> None:
-        name = self._covers(path)
+        name = self._covers(path, me)
         if name is None:
             return
         item, beside = self._item(*name), self._item(name[0], name[1] + _BESIDE)
@@ -1201,16 +1242,24 @@ class _Recorder(_Change):
 
     def _put_in_log(self, owner: _Item, data, size: int) -> None:
         """Keep a file whole."""
-        if size > _COMPARE_BYTES:             # a piece at a time, as it is
+        sha = hashlib.sha256()
+        if size > _COMPARE_BYTES:             # a piece at a time, as it is, and then the fingerprint
+            def passing():
+                for piece in data:
+                    sha.update(piece)
+                    yield piece
             kept = {'len': size, 'size': size, 'z': 0, 'sha': None}
-            body = data
+            kept['at'] = self._note({'keep': owner.n, **kept}, passing())
+            kept['sha'] = sha.hexdigest()
+            self._note({'kept': owner.n, 'sha': kept['sha']})
         else:
             whole = b''.join(data)
+            sha.update(whole)
             packed = zlib.compress(whole, 1) if _squeezes(whole) else whole
             kept = {'len': len(packed), 'size': len(whole), 'z': int(packed is not whole),
-                    'sha': hashlib.sha256(whole).hexdigest()}
-            body = (packed,)
-        owner.kept = {**kept, 'at': self._note({'keep': owner.n, **kept}, body)}
+                    'sha': sha.hexdigest()}
+            kept['at'] = self._note({'keep': owner.n, **kept}, (packed,))
+        owner.kept = kept
 
     def _put_aside(self, owner: _Item, data) -> None:
         """Keep a photo whole in a file of its own while exiftool is at it.
@@ -1279,11 +1328,15 @@ class _Recorder(_Change):
     def _begin(self, step: _Step, me: int) -> None:
         """Say what is about to happen, on the disk, before it does."""
         self._steps += 1
-        step.n = self._steps
+        step.n, step.at = self._steps, round(time.time(), 3)
         items = [i for pair in step.pairs for i in pair if i is not None]
         step.before = {i.n: (i.now, i.holds, i.edits) for i in items}
         self._since |= step.before.keys()
-        self._note({'do': step.kind, 'n': step.n, 'source': step.source,
+        if self._ids:
+            self._note({'ids': self._ids})
+            self._ids = []
+        self._note({'do': step.kind, 'n': step.n, 'at': step.at,
+                    **({'source': self._pair(step.source)} if step.source else {}),
                     'pairs': [[a.n, b.n if b else 0] for a, b in step.pairs],
                     'open': sorted(self._writing), **({'told': step.told} if step.told else {})},
                    sync=True)
@@ -1300,6 +1353,18 @@ class _Recorder(_Change):
         self._since.add(item.n)
         return True
 
+    def _fingerprint(self, item: _Item, sha: str | None = None) -> None:
+        """Note what is in a file that the command has written. Should it be
+        killed later on, that says whether somebody has changed the file since."""
+        if item.now[0] != 'file' or item.sha or item.holds:
+            return
+        if sha is None:
+            with contextlib.suppress(OSError):
+                sha = _sha_of(item.path)
+        if sha:
+            item.sha = sha
+            self._note({'left': item.n, 'sha': sha})
+
     def _settle(self, me: int, *next_ones: _Item) -> None:
         """Judge the last write this thread announced, now that it is over, and
         look again at files that were still being written. `next_ones` are what
@@ -1309,12 +1374,14 @@ class _Recorder(_Change):
             if (not any(n in step.before for step in self.waiting.values())
                     and not self._look_again(self.items[n - 1])):
                 self._writing.discard(n)      # two looks alike: it is written
+                self._fingerprint(self.items[n - 1])
         for thread, step in list(self.waiting.items()):
             if (thread != me and not any(i in pair for i in next_ones for pair in step.pairs)
                     and (step.kind in _WRITES or not _outcome(step))):
                 continue                      # another thread may be in the middle of it
             first = step.pairs[0][0]
             _now, holds, edits = step.before[first.n]
+            shas = {a.n: a.sha for a, _b in step.pairs}
             found = self.apply_outcome(step)
             self._since |= {item.n for item, *_state in found}
             for item, *_state in found if step.kind != 'times' else ():
@@ -1333,6 +1400,12 @@ class _Recorder(_Change):
                         self._is_copy_of(b, a.copy_of)
                         a.copy_of = None
             self._note({'done': step.n, 'now': [[i.n, *state] for i, *state in found]})
+            if step.kind in ('write', 'copy'):
+                self._fingerprint(first)
+            elif step.kind == 'rename':
+                for a, b in step.pairs:
+                    if b is not None and a.now == _NONE:
+                        self._fingerprint(b, shas[a.n])
             del self.waiting[thread]
             owner = self.items[(holds or edits) - 1] if holds or edits else None
             if step.kind == 'outside':
@@ -1374,7 +1447,7 @@ class _Recorder(_Change):
 
     def _head(self) -> dict:
         return {'fha': _FORMAT, 'words': self.words, 'line': self._line(), 'at': self.started,
-                'pid': os.getpid(), 'born': process_start_time(os.getpid()),
+                'pid': os.getpid(), 'born': process_start_time(os.getpid()), 'tops': self.places.tops,
                 **({'part': self.part} if self.part else {})}
 
     def _line(self) -> str:
@@ -1490,7 +1563,8 @@ class _Recorder(_Change):
             self._note(end, sync=True)
             self.ended = True
         if self.undo_of is None:
-            _tidy(self.log.path.parent, self.log.number)
+            with contextlib.suppress(OSError, ValueError):     # the next command tries again
+                _tidy(self.log.path.parent, self.log.number)
 
     def _notice(self) -> str:
         return (f'This change cannot be taken back with `fha undo`, because {self.stub}. '
@@ -1506,8 +1580,8 @@ class _Recorder(_Change):
             return
         path = folder / 'passed-over.json'
         try:
-            seen = json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+            seen = dict(json.loads(path.read_text(encoding='utf-8')))
+        except (OSError, ValueError, TypeError):
             seen = {}
         seen[turns.verb_in(self.words)] = {'at': time.time(), 'line': self._line(),
                                            'covered': self.covered}
@@ -1581,21 +1655,27 @@ def _exiftool(args: list[str], folder: Path) -> None:
                        stdin=subprocess.DEVNULL, capture_output=True)
 
 
-def _is_made_of(path: str, new: str, old: str) -> bool:
+def _is_made_of(path: str, new: str, old: str | None = None) -> bool:
     """Whether every bit of a file is what one of two others has at the same
-    place: the one that was being copied over the other when that was cut off."""
-    with open(_long(path), 'rb') as fh, open(_long(new), 'rb') as a, open(_long(old), 'rb') as b:
-        size, *sizes = (os.fstat(f.fileno()).st_size for f in (fh, a, b))
-        if not min(sizes) <= size <= max(sizes):
-            return False
-        while piece := fh.read(65536):
-            one, other = a.read(65536), b.read(65536)
-            # Where the shorter one ends, the longer one goes on.
-            either = [(one + other[len(one):])[:len(piece)], (other + one[len(other):])[:len(piece)]]
-            if piece not in either and any(
-                    piece[at:at + 512] not in [e[at:at + 512] for e in either]
-                    for at in range(0, len(piece), 512)):
+    place: the one that was being copied over the other when that was cut off.
+    Without an `old` one there was nothing yet, and what is not written may
+    read as zeros. False as well when one of them cannot be read."""
+    try:
+        with (open(_long(path), 'rb') as fh, open(_long(new), 'rb') as a,
+              open(_long(old), 'rb') if old else contextlib.nullcontext() as b):
+            size, other, before = (os.fstat(f.fileno()).st_size if f else 0 for f in (fh, a, b))
+            if not min(other, before) <= size <= max(other, before):
                 return False
+            while piece := fh.read(65536):
+                one, two = a.read(65536), b.read(65536) if b else bytes(len(piece))
+                # Where the shorter one ends, the longer one goes on.
+                either = [(one + two[len(one):])[:len(piece)], (two + one[len(two):])[:len(piece)]]
+                if piece not in either and any(
+                        piece[at:at + 512] not in [e[at:at + 512] for e in either]
+                        for at in range(0, len(piece), 512)):
+                    return False
+    except OSError:
+        return False
     return True
 
 
@@ -1673,9 +1753,8 @@ def _tidy(folder: Path, newest: int) -> None:
     undo was cut off, until that is finished."""
     files: dict[int, list[Path]] = {}
     for name in os.listdir(folder):
-        number = name.split('.', 1)[0]
-        if number.isdigit():
-            files.setdefault(int(number), []).append(folder / name)
+        if m := re.match(r'([0-9]{6,12})\.', name):
+            files.setdefault(int(m[1]), []).append(folder / name)
     total, full = 0, False
     for place, n in enumerate(sorted(files, reverse=True)):
         size = made = 0
@@ -1692,7 +1771,13 @@ def _tidy(folder: Path, newest: int) -> None:
         shutil.rmtree(folder / 'earlier' / f'{n:06d}', ignore_errors=True)
         for path in sorted(files[n], key=lambda p: p.suffix == '.change'):   # that one last
             with contextlib.suppress(OSError):
-                path.unlink()
+                _delete(path)
+
+
+def _delete(path: Path) -> None:
+    """Delete a file of the history, also one marked read-only."""
+    _unlock(str(path))
+    _patiently(os.unlink, str(path))
 
 
 # ── Taking back ───────────────────────────────────────────────────────────────
@@ -1731,9 +1816,10 @@ class _Kept(_Change):
         self.stub: str | None = None
         self.finishing: dict | None = None    # an undo: the steps left past the point of return
         self.good = 0                         # how far the log is whole
-        self.last_step = self._last_done = 0
+        self.last_step = 0
         self.mark: dict | None = None         # a part was finished, and nothing begun after that
         self._open: set[int] = set()          # items that were still being written then
+        self.ids: set[str] = set()            # that the command minted
         self._at_photos: list[_Step] = []     # exiftool was at these when it was cut off
         self._untouched: set[int] = set()     # it had not touched these yet
         self.whole: dict[int, tuple] = {}     # one it was at -> (the photo before that, its sha, its date)
@@ -1801,6 +1887,8 @@ class _Kept(_Change):
             self.items[entry['keep'] - 1].kept = {**entry, 'at': at}
             if 'on' in entry:
                 self.items[entry['on'] - 1].edits = entry['keep']
+        elif 'kept' in entry:
+            self.items[entry['kept'] - 1].kept['sha'] = entry['sha']
         elif 'aside' in entry:
             self.items[entry['aside'] - 1].kept = entry
         elif 'unkept' in entry:
@@ -1815,8 +1903,8 @@ class _Kept(_Change):
         elif 'do' in entry:
             pairs = [(self.items[a - 1], self.items[b - 1] if b else None)
                      for a, b in entry['pairs']]
-            step = _Step(entry['do'], pairs, source=entry['source'], told=entry.get('told'),
-                         n=entry['n'])
+            step = _Step(entry['do'], pairs, told=entry.get('told'), n=entry['n'], at=entry['at'],
+                         source=self.places.path_of(*entry['source']) if 'source' in entry else None)
             step.before = {i.n: (i.now, i.holds, i.edits) for pair in pairs for i in pair if i}
             self.waiting[step.n] = step
             self.last_step = step.n
@@ -1824,8 +1912,8 @@ class _Kept(_Change):
             self._open = set(entry['open'])
         elif 'done' in entry:
             step = self.waiting.pop(entry['done'], None)
-            self._last_done = entry['done']
             if step is None:                  # an undo that was cut off is being put back
+                self.waiting.clear()
                 self._open = set()
             elif step.kind in ('write', 'copy'):
                 self._open |= step.before.keys()
@@ -1841,6 +1929,8 @@ class _Kept(_Change):
             item = self.items[entry['final'] - 1]
             now, item.holds, item.edits = entry['now']
             item.now, item.sha, item.spelled = tuple(now), entry['sha'], entry['spelled']
+        elif 'ids' in entry:
+            self.ids.update(rid.lower() for rid in entry['ids'])
         elif 'finishing' in entry:
             self.finishing = entry['finishing']
         elif 'step' in entry:
@@ -1851,31 +1941,51 @@ class _Kept(_Change):
 
     def _judge_cut_short(self) -> None:
         """The command was cut off: its last write may or may not have
-        happened, so look. Only of a file it was writing just then is it not
-        known what it left there. Such a file is taken for the command's own
-        when it was written within ten seconds of the last line in the log,
-        and otherwise for somebody else's."""
-        noted = {n: self.items[n - 1].now for n in self._open}
+        happened, so look.
+
+        Of every other file the log says what the command left in it. Of one
+        that it was writing just then it does not, and the file may be the
+        command's work or somebody else's. A copy that was under way shows by
+        what is in it. Any other file is taken for the command's own when it
+        was written while the command was at it, and for changed since when it
+        is older than that or more than two seconds later."""
+        noted = {}                            # number -> (its state then, since when, what it is a copy of)
+        for item in (self.items[n - 1] for n in self._open):
+            if not self.as_left(item, _look(item.path)):     # (it may have had more to write)
+                noted[item.n] = ((item.now, None, None),
+                                 item.now[2] / 1e9 if item.now[0] == 'file' else 0, None)
         for step in self.waiting.values():
-            if step.n > self._last_done:
-                if step.kind == 'outside':
-                    self._at_photos.append(step)            # `torn_photos` looks at those
-                elif step.kind in _WRITES:
-                    noted |= {n: now for n, (now, *_whose) in step.before.items()}
-                for item, *_state in self.apply_outcome(step):
-                    if step.kind not in _WRITES:
-                        noted.pop(item.n, None)     # moved, or another file is there now
+            if step.kind == 'outside':
+                self._at_photos.append(step)            # `torn_photos` looks at those
+            elif step.kind in ('write', 'copy'):
+                noted |= {n: (before, step.at, step.source) for n, before in step.before.items()}
+            for item, *_state in self.apply_outcome(step):
+                if step.kind not in _WRITES:
+                    noted.pop(item.n, None)   # moved, or another file is there now
+                if step.kind != 'times':
+                    item.sha = None
         self.respell()
-        stopped = self.path.stat().st_mtime + 10
-        for n, then in noted.items():
+        stopped = self.path.stat().st_mtime
+        for n, ((then, holds, _edits), since, source) in noted.items():
             item = self.items[n - 1]
             there = _look(item.path)
-            if there[0] != 'file' or there == then:
+            if there == then:                 # it was about to begin, unless this is by chance
+                kept = self.items[holds - 1].kept if holds else None
+                if kept and _sha_of(item.path) == kept['sha']:
+                    item.holds = holds
                 continue
-            if there[2] / 1e9 > stopped:
-                item.now = _CHANGED_SINCE
-            elif n in self._open:
-                item.now, item.holds, item.edits = there, None, None
+            if there[0] != 'file':
+                continue
+            if _SPARE_RE.search(item.rel):
+                own = True                    # an undo gave it that name
+            elif source:
+                own = _is_made_of(item.path, source)
+            else:
+                coarse = 0.05 if there[2] % 1_000_000_000 else 2     # a USB stick may round so much
+                own = since - coarse <= there[2] / 1e9 <= stopped + 2 + coarse
+            item.now, item.holds, item.edits = (there, None, None) if own else (
+                _CHANGED_SINCE, item.holds, item.edits)
+            item.sha = None
 
     def torn_photos(self) -> list[tuple[_Item, _Item]]:
         """The photos that may be damaged, each with the file beside it that
@@ -2056,6 +2166,19 @@ class _History:
                 with contextlib.suppress(_Refused):
                     out.append(self.change(n))
         return out
+
+    def settle_newer(self, n: int) -> None:
+        """Write down how a command that was cut off later than change `n` left
+        its files. Only the disk says so, and to undo `n` may change that. (It
+        does not say so while a still newer change to them stands.)"""
+        for m in self.numbers:
+            if (m > n and (self.glance(m) or {}).get('state') == 'cut short'
+                    and not _finished(self.path(m))):
+                with contextlib.suppress(_Refused, OSError):
+                    other = self.change(m)
+                    if not (any(other.by_key.keys() & c.by_key.keys() for c in self.newer_than(other))
+                            or other.torn_photos()):
+                        other.finish(cut=True)
 
     def passed_over(self, since: float) -> list[dict]:
         """Commands since then that `fha undo` does not cover."""
@@ -2742,6 +2865,35 @@ def _number(entry: dict) -> str:
     return f'{fha_launcher()} undo {entry["n"]}'
 
 
+def _refuse_shared(history: _History, log: _Kept) -> None:
+    """Stop in a copy of the archive when the change was made in the first one,
+    that is still there, and files outside both are part of it. A photo folder
+    on another drive belongs to both, and the first one would miss what this
+    takes out of it."""
+    then, places = log.head.get('tops') or {}, history.places
+    first = then.get('', '')
+    if not first or not os.path.isfile(os.path.join(first, 'fha.yaml')) or _is_same_folder(
+            first, places.tops['']):
+        return
+    both = {'outside', *(base for base in then
+                         if base and _is_same_folder(then[base], places.path_of(base, '')))}
+    shared = [i.shown for i in log.changed() if i.base in both]
+    if shared:
+        what = 'putting it back again' if log.is_undo else 'taking it back'
+        raise _Refused(
+            f'This change was made in another copy of this archive, which is still there: {first}. It '
+            f'changed files that lie outside both ({_some(shared)}), so {what} here would change them '
+            'for that copy too. Do it there instead. If you do not use that copy any more, rename its '
+            'folder and run this again. Nothing was changed.')
+
+
+def _is_same_folder(one: str, other: str) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:                           # one of them is not there now
+        return os.path.normcase(one) == os.path.normcase(other)
+
+
 def _refuse_torn(history: _History, change: _Kept, copies: bool = True) -> None:
     """Stop when a photo may be damaged and the file beside it may be the only
     whole copy. Which of the two is good is for him to see."""
@@ -2791,11 +2943,21 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
             out.append(f'  {_number(entry)}    ({_cut(entry["line"], 60)}: {_some(by_change[n])})')
     if by_hand:
         out.append('Somebody changed these by hand or with another program, and that is left alone:')
+        copied, new = [], []
         for item, there in by_hand:
             out.append(f'  {item.shown}{_since(item, there)}')
-            if copies and not redo and (copy := _earlier_copy(history, plan.change, item)):
+            copy = _earlier_copy(history, plan.change, item) if copies and not redo else None
+            if copy:
                 out.append(f'    as it was before {"that" if item.n in plan.change.whole else "the command"}: '
                            f'{copy}')
+            if there[0] == 'file' and _NONE in (item.was, item.now) and not (item.holds or item.edits):
+                new.append(item.shown)
+            elif copy:
+                copied.append(item.shown)
+        if len(copied) + len(new) == len(plan.conflicts):
+            ways = [f'put the earlier {_some(copied)} back yourself'] * bool(copied) + [
+                f'move {_some(new)} to another folder'] * bool(new)
+            out.append(f'To have the rest {word} all the same, {" and ".join(ways)}, then run this again.')
     if not redo and (folder := _set_aside_folder(plan.change)):
         out.append('Or put this set-aside back around those changes, which leaves them as they are '
                    'and lists what is left to do by hand:\n'
@@ -2823,6 +2985,8 @@ def _since(item: _Item, there: tuple) -> str:
         return '  (there is a new file with that name)'
     if item.now == _CHANGED_SINCE:
         return '  (the command was cut off while writing this, and it may have been changed since)'
+    if there[0] == item.now[0] == 'file' and item.now[3] & ~there[3] & stat.S_IWUSR:
+        return '  (marked read-only)'
     return ''
 
 
@@ -2866,12 +3030,20 @@ _RECORD_SUFFIXES = ('.md', '.yaml', '.yml')
 
 
 def _refuse_named_since(history: _History, change: _Kept) -> None:
-    """Stop when a record the command made is named by another record now:
-    taking it back would leave that record pointing at nothing."""
-    made: dict[str, str] = {}                 # id -> how he knows it
+    """Stop when something the command made is named by another record now:
+    taking it back would leave that record pointing at nothing.
+
+    That is a record it made, by its ID, and a photo or scan it filed, by its
+    place. An ID it had only begun to use counts as well: when a filing was cut
+    short, he may have written the record himself."""
+    made = {rid: rid for rid in change.ids}   # id -> how he knows it
+    filed: dict[str, dict[str, str]] = {}     # folder -> {a file that is new in it: its name for him}
     before = set()
     for item in change.changed():
         if not item.rel.lower().endswith(_RECORD_SUFFIXES):
+            if item.was == _NONE and item.now[0] == 'file' and item.base != 'outside':
+                name = _fold(item.shown)
+                filed.setdefault(name.rpartition('/')[0], {})[name] = item.shown
             continue
         if (item.now[0] == _look(item.path)[0] == 'file'
                 and item.holds is None and item.edits is None):
@@ -2883,9 +3055,15 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
         if item.kept and 'pieces' not in item.kept:
             before |= {m.lower() for m in _ID_LINE_RE.findall(_text_of(change.earlier(item)))}
     made = {rid: name for rid, name in made.items() if rid not in before}
-    if not made:
+    if not made and not filed:
         return
-    any_of = re.compile(r'\b(?:' + '|'.join(made) + r')\b', re.I)
+
+    def named_in(text: str) -> set[str]:
+        """Which of those a record names, as he knows them."""
+        low = _fold(text)
+        return {made[rid] for m in ID_RE.finditer(text) if (rid := m.group().lower()) in made} | {
+            shown for folder, files in filed.items() if folder in low
+            for name, shown in files.items() if name in low}
     newer = history.newer_than(change)
     done = change.end['end'] if change.end else change.path.stat().st_mtime
     named = []
@@ -2894,7 +3072,7 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
         if item is not None and change.is_changed(item):
             continue
         text = _text_of(_read(path))
-        found = {m.lower() for m in any_of.findall(text)}
+        found = named_in(text)
         if not found or is_generated_text(text):
             continue
         since = [(c, other) for c in newer
@@ -2904,13 +3082,12 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
             # record for a name that is waiting for one): no obstacle.
             c, other = since[0]
             if (other.kept and 'pieces' not in other.kept and not _since_then(other.was[2], done)
-                    and any_of.search(_text_of(c.earlier(other)))):
+                    and named_in(_text_of(c.earlier(other)))):
                 continue
-        named.append((rel, sorted(made[rid] for rid in found),
-                      max((c.number for c, _other in since), default=None)))
+        named.append((rel, sorted(found), max((c.number for c, _other in since), default=None)))
     if not named:
         return
-    out = ['This change cannot be taken back, because it made records that other records name now:']
+    out = ['This change cannot be taken back, because other records name what it made:']
     for rel, names, _n in named[:_LONG_LIST]:
         out.append(f'  {rel} names {", ".join(names)}')
     if len(named) > _LONG_LIST:
@@ -3078,6 +3255,9 @@ def _choose(history: _History, number: int | None, redo: bool) -> int:
             raise _Nothing('Nothing has been taken back, so there is nothing to put back again.')
     else:
         n = number or partly or history.last()
+        if n is None and history.last_undone():
+            raise _Nothing('There is nothing more to take back. To put back again what you took back '
+                           f'last: {fha_launcher()} undo --redo')
         if n is None:
             raise _Nothing('There is nothing to take back: no fha command has changed this '
                            'archive since its undo history began.')
@@ -3121,10 +3301,12 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         plan = None
         if history.cut_off(n):                # what is left to do shows once that is put right
             begun, _of = _cut_off_undo(history, n)
+            _refuse_shared(history, begun)
             if begun.finishing is None:
                 _refuse_conflicts(history, _plan(begun, mending=True), redo=redo)
         else:
             log = history.change(n, '.undo') if redo else change
+            _refuse_shared(history, log)
             _refuse_unkept(log)
             _refuse_torn(history, log, copies)
             plan = _plan(log)
@@ -3232,6 +3414,7 @@ def _carry(history: _History, n: int, redo: bool) -> list[str]:
         return stayed_then                    # that was all there was left to do
     try:
         log = history.change(n, '.undo' if redo else '.change')
+        _refuse_shared(history, log)
         _refuse_unkept(log)
         _refuse_torn(history, log)
         plan = _plan(log, careful=True)
@@ -3242,6 +3425,7 @@ def _carry(history: _History, n: int, redo: bool) -> list[str]:
             _refuse_named_since(history, log)
             if log.unended:
                 log.finish(cut=True)
+        history.settle_newer(n)
     except (_Refused, OSError) as e:
         why = str(_unread(e) if isinstance(e, OSError) else e)
         raise _Refused(settled + why.replace('Nothing was', 'Nothing else was') if settled
@@ -3314,6 +3498,7 @@ def _settle_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
     found, said, stayed = history.cut_off(n), '', []
     if found:
         begun, of = _cut_off_undo(history, n)
+        _refuse_shared(history, begun)
         try:
             if begun.finishing is not None:
                 log, plan = begun.go_on(), _Plan(of, **begun.finishing)
@@ -3352,7 +3537,7 @@ def _forget_undo(history: _History, n: int) -> None:
     with contextlib.suppress(OSError):
         for ending in ('.undo', '.redo'):
             if (path := history.path(n, ending)).exists():
-                _patiently(os.unlink, str(path))
+                _delete(path)
 
 
 # ── Interface ─────────────────────────────────────────────────────────────────

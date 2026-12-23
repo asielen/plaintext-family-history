@@ -8415,8 +8415,10 @@ def outside_write(path: str | Path, args: Iterable[str] = ()):
             else outside_write_watcher(path, args))
 
 
-# Set by undo.py as well, for a command that does many separate things in a row.
+# Set by undo.py as well, for a command that does many separate things in a row,
+# and for the IDs a command mints.
 part_watcher: Callable[[str, int], Any] | None = None
+minted_watcher: Callable[[list[str]], Any] | None = None
 
 
 def one_part(name: str, of: int):
@@ -13570,6 +13572,8 @@ def mint_ids(prefix: str, count: int, archive_root: str | Path) -> list[str]:
         if candidate not in existing:
             result.append(candidate)
             existing.add(candidate)
+    if minted_watcher is not None:
+        minted_watcher(result)
     return result
 
 
