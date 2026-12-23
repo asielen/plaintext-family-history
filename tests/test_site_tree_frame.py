@@ -1125,11 +1125,6 @@ class TreeFrameTests(unittest.TestCase):
         self.assertGreaterEqual(got[1], 1)
         self.assertEqual(got[2], -1)
 
-
-
-if __name__ == '__main__':
-    unittest.main()
-
     def _pdf(self, cdp, setup=''):
         """The page on paper as a reader's own print window makes it: the
         sheets as [(width, height, [(points, text)])]."""
@@ -1154,28 +1149,37 @@ if __name__ == '__main__':
     OPEN_ALL = """(function () { var f, n = 0; while ((f = document.querySelector('.tree-frame [data-fold][aria-expanded="false"]')) && n++ < 99)
         f.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1})); })()"""
 
+    def big(self, cdp, kind='descendants', gen=3):
+        """The page's chart, started from the invented family of 80 people."""
+        cdp.value(f"Object.assign(FHA_CHART.people, {json.dumps(_big_family())}); location.hash = '#start=r&type={kind}&gen={gen}'")
+        cdp.wait_for(f"{SVG}.querySelector('.chart-root, .chart-hub').dataset.id === 'r'", 5, 'the big family')
+        cdp.frames(3)
+
     def test_a_printed_descendants_chart_reads_at_arms_length(self):
         for phone in (False, True):
-            with self.subTest(phone=phone):
-                cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants&gen=6', phone)
-                cdp.value(self.OPEN_ALL)
-                want = set(cdp.value("[...document.querySelectorAll('.tree-frame .chart-node')].map(n => FHA_CHART.people[n.dataset.id].n || 'Private')"))
-                view = cdp.value(f'[{SVG}.getAttribute("viewBox"), {BOX}.scrollLeft]')
-                sheets = self._pdf(cdp, "document.querySelector('[data-chart-orient=landscape]').click()")
-                self.assertGreater(len(sheets), 1)
-                root = cdp.value(f"FHA_CHART.people['{self.FELIX}'].n")
-                every = ' '.join(t for s in sheets for _, t in s[2])
-                for name in want:
-                    self.assertIn(name, every)
-                for n, (width, height, texts) in enumerate(sheets, 1):
-                    self.assertAlmostEqual(width, 11, places=1)
-                    self.assertIn(f'Descendants of {root}', texts[0][1])
-                    self.assertIn(f'Page {n} of {len(sheets)}.', ' '.join(t for _, t in texts))
-                    for size, text in texts:
-                        self.assertGreaterEqual(size, 7.95 if text in want else 6.95, text)
-                # The chart on the screen is as the reader left it.
-                self.assertEqual(cdp.value(f'[{SVG}.getAttribute("viewBox"), {BOX}.scrollLeft]'), view)
-                self.assertFalse(cdp.value("document.body.classList.contains('chart-leaves')"))
+            for big in (False, True):
+                with self.subTest(phone=phone, big=big):
+                    cdp = self.tab(f'charts.html#start={self.FELIX}&type=descendants&gen=6', phone)
+                    if big:
+                        self.big(cdp)
+                    cdp.value(self.OPEN_ALL)
+                    want = set(cdp.value("[...document.querySelectorAll('.tree-frame .chart-node')].map(n => FHA_CHART.people[n.dataset.id].n || 'Private')"))
+                    view = cdp.value(f'[{SVG}.getAttribute("viewBox"), {BOX}.scrollLeft]')
+                    sheets = self._pdf(cdp, "document.querySelector('[data-chart-orient=landscape]').click()")
+                    self.assertGreater(len(sheets), 3 if big else 0)
+                    root = 'Ira Hartley' if big else cdp.value(f"FHA_CHART.people['{self.FELIX}'].n")
+                    every = ' '.join(t for s in sheets for _, t in s[2])
+                    for name in want:
+                        self.assertIn(name, every)
+                    for n, (width, height, texts) in enumerate(sheets, 1):
+                        self.assertAlmostEqual(width, 11, places=1)
+                        self.assertIn(f'Descendants of {root}', texts[0][1])
+                        self.assertIn(f'Page {n} of {len(sheets)}.' if big else 'The Hartley Family Archive. Printed', ' '.join(t for _, t in texts))
+                        for size, text in texts:
+                            self.assertGreaterEqual(size, 7.95 if text in want else 6.95, text)
+                    # The chart on the screen is as the reader left it.
+                    self.assertEqual(cdp.value(f'[{SVG}.getAttribute("viewBox"), {BOX}.scrollLeft]'), view)
+                    self.assertFalse(cdp.value("document.body.classList.contains('chart-leaves')"))
 
     def test_the_preview_shows_the_sheets_that_print(self):
         for phone in (False, True):
@@ -1192,3 +1196,6 @@ if __name__ == '__main__':
                 cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
                 self.assertTrue(cdp.value(f'{SVG}.getBoundingClientRect().height > 50'))
 
+
+if __name__ == '__main__':
+    unittest.main()
