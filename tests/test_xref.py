@@ -208,6 +208,7 @@ class XrefTests(unittest.TestCase):
                 ('born in Easton, New York on 3 May 1840, daughter of Margaret Cole', 'Easton, New York'),
                 ('born in Easton, New York between 1839 and 1841', 'Easton, New York'),
                 ('born in Easton, New York (birth index)', 'Easton, New York'),
+                ('a daughter (born in Easton, New York)', 'Easton, New York'),
                 ('born in Easton, New York, per her gravestone', 'Easton, New York')):
             with self.subTest(wording=wording):
                 self.assertEqual(self._two_vitals(

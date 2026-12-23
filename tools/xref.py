@@ -309,7 +309,7 @@ _DATE_IN_WORDING_RE = re.compile(
 _PLACE_IN_WORDING_RES = {
     claim_type: re.compile(
         rf'(?:\b(?:{verb})[\s\0]+(?:in|at)\s+(?:the\s+)?|(?:\b{noun}|(?<!\w\s)\bplace)\s*:\s*)'
-        r'((?:\b(?:st|mt|ft|co|[a-z])\.|[^.;\n(\0])+)', re.I)
+        r'((?:\b(?:st|mt|ft|co|[a-z])\.|[^.;\n()\0])+)', re.I)
     for claim_type, verb, noun in (
         ('birth', 'born', 'birthplace'), ('death', 'died', 'deathplace'),
         ('marriage', 'married', 'marriage place'), ('burial', 'buried', 'burial place'),
