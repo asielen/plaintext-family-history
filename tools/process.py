@@ -8236,11 +8236,9 @@ def _same_name_in_batch(item: _BatchItem, first: _BatchItem, place: Path,
     return why + 'Give this one another name in the inbox, then file it'
 
 
-@contextlib.contextmanager
 def _keeping_a_note(args: argparse.Namespace, total: int, archive_root: Path, fha_config: dict):
-    """Yields what writes down the item in hand before it is filed, for whoever
-    has to say what happened if the run is cut short (`_lib.half_filed`). The
-    note is deleted when the run ends by itself.
+    """Returns what writes down the item in hand before it is filed, for whoever
+    has to say what happened if the run is cut short (`_lib.half_filed`).
 
     Places are named as he knows them (`inbox/...`), never by a path of this
     computer, so they hold in a copy of the archive too.
@@ -8269,11 +8267,7 @@ def _keeping_a_note(args: argparse.Namespace, total: int, archive_root: Path, fh
             path.parent.mkdir(exist_ok=True)
             write_text_exact_atomic(path, json.dumps(note, ensure_ascii=False, indent=1) + '\n')
         return note
-    try:
-        yield write
-    finally:
-        with contextlib.suppress(OSError):
-            path.unlink()
+    return write
 
 
 def _say_what_was_cut_short(args: argparse.Namespace) -> None:
@@ -8316,9 +8310,9 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
     failed: list[tuple[str, str]] = []
     altered: list[tuple[str, str]] = []
     worst, reached, unsafe = EXIT_CLEAN, 0, False
+    write_down = _keeping_a_note(args, len(ready), archive_root, fha_config)
     print()
-    with _finish_the_item_first() as stopping, _keeping_a_note(
-            args, len(ready), archive_root, fha_config) as write_down:
+    with _finish_the_item_first() as stopping:
         for number, item in enumerate(ready, 1):
             if stopping() or unsafe:
                 break
@@ -8341,6 +8335,9 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
         _flush_backup_messages(_RUN.backup, wait=False)
         if filed:
             print_index_after_write(archive_root, 'fha process')
+        if not unsafe:                          # else he is told again next time
+            with contextlib.suppress(OSError):
+                filing_note_path(archive_root).unlink()
 
     waiting = ready[reached:]
     print(f'\nFiled {len(filed)} of {len(ready)}.')

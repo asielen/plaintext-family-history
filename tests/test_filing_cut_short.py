@@ -326,7 +326,7 @@ class WhatHeIsTold(CutShortBase):
         said = self.notice('inbox/scans/cedar.txt', '--dry-run')
         self.assertEqual(re.sub(r'(today|on \S+) at \d\d:\d\d', 'THEN', said), f'''\
 WARNING: A filing that started THEN was cut short at inbox/scans/birch.txt, with 1 of 3 filed. \
-Nothing was put back. That one has no record yet, and this is where its files are now:
+That one was not put back, and it has no record yet. This is where its files are now:
   inbox/processed/scans/birch.txt: the original of inbox/scans/birch.txt
   documents/letter/the-birch_{self.sid}.txt: a copy of inbox/scans/birch.txt
   inbox/processed/scans/birch.notes.md: the original of inbox/scans/birch.notes.md
@@ -435,7 +435,7 @@ If you have dealt with it another way, delete .cache/{self.note.name}, and this 
 
 
 class TheNote(CutShortBase):
-    def test_it_is_there_only_while_files_are_filed(self):
+    def test_it_goes_when_the_run_ends_unless_an_item_could_not_be_put_back(self):
         seen, real = [], process._run_batch_item
 
         def look(args, item, *, dry_run, **kwargs):
@@ -471,7 +471,7 @@ class TheNote(CutShortBase):
                 command = f'{_lib.fha_launcher()} process {EVERY} --type letter'
                 self.assertEqual(seen, [('inbox/scans/ash.txt', 0, 3, command), ('inbox/scans/birch.txt', 1, 3, command),
                                         ('inbox/scans/cedar.txt', 1, 3, command)][:count])
-                self.assertEqual(self.notes(), [])
+                self.assertEqual(len(self.notes()), how is not_put_back)
 
     def test_when_the_last_one_was_cut_short_there_are_no_others(self):
         self.cut_at(3, False, *self.three_letters(), only='_write_new_record')

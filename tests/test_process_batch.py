@@ -882,6 +882,8 @@ class PartWay(BatchBase):
         self.assertEqual((len(self.records()), len(self.indexed)), (1, 1))
         self.assertIn('could not be put back', out)
         self.assertIn('cedar.txt', out.split('Not reached')[1])
+        _rc, _out, err = self.run_cli('inbox/none.txt')         # and he is told again until it is settled
+        self.assertIn('cut short at inbox/scans/birch.txt, with 1 of 3 filed. That one was not put back', err)
 
     def test_ctrl_c_finishes_the_item_in_hand_and_leaves_the_rest(self):
         names = self.three_letters()

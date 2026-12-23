@@ -5210,9 +5210,9 @@ def heavy_run_busy_text(holder: str) -> str:
 # The window is closed, or the power goes, while fifty scans are being filed.
 # One of them is then half done: its original put aside, and a copy in the
 # library that no record knows. So `fha process` keeps a note of the item it
-# has in hand, and deletes it when it ends by itself. A note that is still
-# there only says where to look: what he is told is what is found there now,
-# and nothing is moved, changed or deleted because of it.
+# has in hand, and deletes it at the end, unless that item could not be put
+# back. A note that is still there only says where to look: what he is told is
+# what is found there now, and nothing is moved, changed or deleted because of it.
 
 _SOURCE_KEYWORD_RE = re.compile(r'^SOURCE:\s*(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
 
@@ -5247,9 +5247,9 @@ def filings_cut_short(archive_root: str | Path, fha_config: dict, *, typed_root:
                     path.unlink()
                 continue
             said = (f'A filing that started {_heavy_run_started_text(note["started"])} was cut short at '
-                    f'{note["item"]}, with {note["done"]} of {note["total"]} filed. Nothing was put back. '
-                    + (f'{note["source_id"]} does not list its files yet' if note['joins'] else
-                       'That one has no record yet') + ', and this is where its files are now:')
+                    f'{note["item"]}, with {note["done"]} of {note["total"]} filed. That one was not put back, and '
+                    + (f'{note["source_id"]} does not list its files' if note['joins'] else 'it has no record')
+                    + ' yet. This is where its files are now:')
             how = half['how']
             if note['done'] + 1 < note['total']:
                 how += ('\nFor the others, run the whole command again:\n  '
