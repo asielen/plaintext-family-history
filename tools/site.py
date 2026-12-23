@@ -31651,7 +31651,7 @@ class _SiteBuilder:
             name = self._shown_row(meta)['name'] or fmt_id_display(other)
             score = weight.get(other, Fraction(0)) + pho.get(other, 0)
             rows.append((other, name, src.get(other, 0), pho.get(other, 0), score))
-        rows.sort(key=lambda r: (-r[4], -(r[2] + r[3]), -r[2], fold_accents(r[1]).casefold(), r[0]))
+        rows.sort(key=lambda r: (-r[4], -(r[2] + r[3]), -r[2], _index_plain(r[1]), r[0]))
         return rows
 
     def _swarm_nodes(self, pid: str) -> tuple[int, list[dict]]:

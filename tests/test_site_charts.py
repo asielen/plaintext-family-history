@@ -668,6 +668,10 @@ class ChartDrawingTests(_ChartsBase):
     def test_saved_file_name_is_the_title_never_an_id(self):
         self.assertEqual(_node("out(C.slug('Ancestors of Józef Wróbel, 4 generations fan'))", {}),
                          'ancestors-of-jozef-wrobel-4-generations-fan')
+        # Letters and marks are read as in every box on the site: the Ł was
+        # dropped ("ucja") and the mark cut the name in two ("o-brien").
+        self.assertEqual(_node("out(C.slug('Descendants of Łucja O’Brien, 3 generations'))", {}),
+                         'descendants-of-lucja-obrien-3-generations')
 
 
 @unittest.skipUnless(HAS_NODE, 'node is not installed')

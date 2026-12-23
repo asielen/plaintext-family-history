@@ -269,6 +269,19 @@ class SwarmCountTests(_SwarmBase):
         self.assertIn('The 60 who share most are shown, and 5 more are not.', page)
         self.assertEqual(self._noscript_list().count('<li>'), 60)
 
+    def test_people_who_share_the_same_go_by_name_as_in_every_other_list(self):
+        # The mark in O'Brien was read as a letter before "a", so Mary
+        # O'Brien came before Mary Oakes here and after her everywhere else.
+        self._seed_person(T, 'Thomas Hartley', surname='Hartley')
+        people = {'p-cccccccccc': "Mary O'Brien", 'p-dddddddddd': 'Mary Oakes', 'p-ffffffffff': 'Łucja Wróbel',
+                  'p-gggggggggg': 'Lydia Webb'}
+        for pid, name in people.items():
+            self._seed_person(pid, name, surname=name.split()[1])
+        self._seed_source('s-1111111111', '1880 census', people=(T, *people))
+        self._run(linked=False)
+        self.assertEqual([n['n'] for n in self._swarm()['nodes']],
+                         ['Łucja Wróbel', 'Lydia Webb', 'Mary Oakes', 'Mary O’Brien'])
+
 
 class SwarmWeightTests(_SwarmBase):
     """A long interview or a county history names dozens of people once

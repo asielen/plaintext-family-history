@@ -2035,10 +2035,11 @@
     return slug(chartTitle(data, state) + (state.type === 'fan' ? ' fan' : ''));
   }
 
-  /* A file name from the chart's title, never an id. */
+  /* A file name from the chart's title, never an id, its letters and marks
+   * read as every box on the site reads them (vendor/fha-fold.js). */
   function slug(text) {
-    return String(text).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'family-chart';
+    var folding = global.FhaFold || require('./fha-fold.js');
+    return folding.fold(text).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'family-chart';
   }
 
   function dateWords(d) {
