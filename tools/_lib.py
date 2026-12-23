@@ -16456,8 +16456,10 @@ def render_file_entry(item: dict) -> list[str]:
     Shared by `fha process` (bundle/--more/inline-list normalization) and
     `fha source extract` (appending a derived-artifact entry) - one renderer,
     so every tool that writes a files: item emits the identical two-space
-    block style and quoting.
+    block style and quoting. An item of another list may be a bare word.
     """
+    if not isinstance(item, dict):
+        return [f'  - {yaml_inline(item)}']
     keys = list(item.keys())
     first, *rest = keys
     lines = [f'  - {first}: {yaml_inline(item[first])}']
@@ -16465,8 +16467,9 @@ def render_file_entry(item: dict) -> list[str]:
     return lines
 
 
-def append_file_entry_to_record(record_text: str, entry_lines: list[str]) -> str:
-    """Insert a files: list item into a record's frontmatter (text surgery).
+def append_file_entry_to_record(record_text: str, entry_lines: list[str], key: str = 'files') -> str:
+    """Insert a files: list item into a record's frontmatter (text surgery),
+    or an item of the list `key` names (`external_links`).
 
     The text is edited rather than YAML round-tripped so human comments and
     field order survive untouched (the same discipline as `fha places
@@ -16497,22 +16500,22 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str]) -> str
 
     files_idx = None
     for i in range(start + 1, end):
-        if lines[i].rstrip() == 'files:' or lines[i].rstrip().startswith('files:'):
+        if lines[i].startswith(f'{key}:'):
             files_idx = i
             break
 
     if files_idx is None:
         insert_at = end
-        block = ['files:' + cr] + entry_lines
+        block = [f'{key}:' + cr] + entry_lines
         return '\n'.join(lines[:insert_at] + block + lines[insert_at:])
 
-    if lines[files_idx].rstrip() != 'files:':
-        inline_value = lines[files_idx].split(':', 1)[1].strip()
-        existing_items = safe_load_yaml(inline_value) if inline_value not in ('', '~', 'null') else None
-        lines[files_idx] = 'files:' + cr
+    inline_value = lines[files_idx].split(':', 1)[1].strip()
+    if inline_value and not inline_value.startswith('#'):
+        existing_items = safe_load_yaml(inline_value) if inline_value not in ('~', 'null') else None
+        lines[files_idx] = f'{key}:' + cr
         if existing_items:
             preserved_lines = []
-            for item in existing_items:
+            for item in existing_items if isinstance(existing_items, list) else [existing_items]:
                 preserved_lines.extend(ln + cr for ln in render_file_entry(item))
             lines[files_idx + 1:files_idx + 1] = preserved_lines
             end += len(preserved_lines)

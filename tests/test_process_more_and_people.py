@@ -7,6 +7,7 @@ No exiftool is run: the keyword seams are the in-memory `FakePhotoStore`.
 import argparse
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -209,8 +210,9 @@ class NoLineOfHisNotesIsLost(Base):
         'notes alone': (),
     }
 
-    def filed_with(self, kind, lines):
-        """The record of one item of this kind whose notes say this at the top, and what its Notes say."""
+    def filed_with(self, kind, lines, *options):
+        """The record of one item of this kind whose notes say this at the top, and what its Notes say.
+        What the preview said, and then the filing, is in `said`."""
         self.setUp()
         files = self.kinds[kind]
         for name in files:
@@ -222,7 +224,10 @@ class NoLineOfHisNotesIsLost(Base):
             lines += 'asset_elsewhere: true\n'
         notes = 'inbox/farm/notes.md' if kind == 'a folder' else f'{name.partition(".")[0]}.notes.md'
         self.file(notes, f'---\n{lines}---\nWords below the line.\n'.encode())
-        rc, _out, err = self.run_process(name, *(('--variants', 'one') if kind == 'a set' else ()))
+        argv = [name, *(('--variants', 'one') if kind == 'a set' else ()), *options]
+        self.said = [self.run_process(*argv, '--dry-run')[1]] if options else []
+        rc, out, err = self.run_process(*argv)
+        self.said.append(out)
         self.assertEqual((rc, (self.archive / notes).exists()), (EXIT_CLEAN, False), err)
         record = self.record()
         self.assertEqual(record['parse_errors'], [])
@@ -299,6 +304,47 @@ class NoLineOfHisNotesIsLost(Base):
                                   'true', 'who is the man on the left?'))
                 self.assertIn('Thomas Hartley', notes)
                 self.assertNotIn('T, h, o', notes)
+
+    def test_what_an_option_replaces_is_said_and_is_in_its_notes(self):
+        lines = 'title: The farm\nsource_date: 1888\nsource_type: letter\nexternal_links: https://example.org/farm\n'
+        for kind in self.kinds:
+            with self.subTest(kind):
+                meta, notes = self.filed_with(
+                    kind, lines, '--title', 'The old farm', '--date', '1900', '--type', 'census')
+                self.assertEqual((meta['title'], meta['source_date'], meta['source_type'], notes), (
+                    'The old farm', '1900', 'census',
+                    'Words below the line.\n\ntitle: The farm\n\nsource_date: 1888\n\nsource_type: letter\n'))
+                for said in self.said:
+                    for words in ('its notes say The farm, and --title makes that The old farm\n',
+                                  'its notes say 1888, and --date makes that 1900\n',
+                                  'its notes say letter, and --type makes that census\n'):
+                        self.assertEqual(said.count(words), 1, said)
+                _meta, notes = self.filed_with(
+                    kind, lines, '--title', 'The farm', '--date', '1888', '--type', 'letter')
+                self.assertEqual((notes, [s for s in self.said if 'its notes say' in s]), ('Words below the line.\n', []))
+
+    def test_who_keeps_the_original_is_not_lost_to_the_option(self):
+        lines = 'physical_location:\n  holder: Aunt Ada\n  as_of: 2019-05\n'
+        meta, notes = self.filed_with('a document', lines, '--physical-location', 'Aunt Ruth')
+        self.assertEqual((meta['physical_location']['holder'], notes),
+                         ('Aunt Ruth', f'Words below the line.\n\n{lines}'))
+        for said in self.said:
+            self.assertIn('its notes say Aunt Ada, and --physical-location makes that Aunt Ruth\n', said)
+        meta, notes = self.filed_with('a document', lines, '--physical-location', 'Aunt Ada')
+        self.assertEqual((meta['physical_location'], notes),
+                         ({'holder': 'Aunt Ada', 'as_of': '2019-05'}, 'Words below the line.\n'))
+
+    def test_a_line_end_of_another_program_does_not_lose_the_next_line(self):
+        for end in ('\x85', '\u2028', '\u2029'):
+            with self.subTest(ascii(end)):
+                _meta, notes = self.filed_with(
+                    'a document', f'title: The farm{end}  by the river\nphotographer: Uncle Jan\n')
+                self.assertEqual(notes, 'Words below the line.\n\nphotographer: Uncle Jan\n')
+
+    @unittest.skipUnless(os.name == 'nt', 'only Windows takes the two names for one file')
+    def test_a_file_named_in_capitals_keeps_its_role(self):
+        meta, _notes = self.filed_with('a folder', 'files:\n  - file: PAGE.TXT\n    role: transcript\n')
+        self.assertEqual(meta['files'][0].get('role'), 'transcript')
 
 
 if __name__ == '__main__':

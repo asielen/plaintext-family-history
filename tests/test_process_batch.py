@@ -151,6 +151,10 @@ class OnePreviewOneYes(BatchBase):
                      'its notes say Aunt Ada, and --physical-location makes that Aunt Ruth'):
             self.assertIn(said, deed)
         self.assertNotIn('its notes say', will)
+        self.assertEqual(self.run_cli('inbox/*', *given, '--yes')[0], EXIT_CLEAN)
+        deed, will = (r.read_text(encoding='utf-8').rsplit('Mine.\n', 1)[1] for r in self.records())
+        self.assertEqual((deed, will), ('\nsource_date: 1888-04-02\n\nsource_type: land-record\n\n'
+                                        'physical_location:\n  holder: Aunt Ada\n', ''))
 
     def test_a_folder_is_moved_and_no_copy_of_it_is_promised(self):
         self.file('inbox/ash.txt', b'ash')

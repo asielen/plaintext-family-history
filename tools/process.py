@@ -168,6 +168,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _inbox_shown / _dest_example - an inbox path as typed, a --dest example (#275)
 #    _read_sidecar             - its hint frontmatter + prose body
 #    _lines_with_no_field      - what he wrote in it that a record has no field for, for its Notes
+#    _read_notes               - the same for an item being filed: what an option replaces is said and kept
 #    _fields_from_notes        - what it gives the new record, the same for every kind of item
 #    _bundle_file_hints        - bundle notes per-file role/copy/primary hints
 #
@@ -188,6 +189,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    process_photo_group       - one S-id over a variation set (transactional)
 #    process_folder            - triage a folder, process selected groups
 #    process_bundle            : file a notes.md bundle as one source (documents into its own folder)
+#    _given_to_source          - what the notes of a bundle give the source it joins (attach_to:)
 #    attach_more               - relocate --more's file out of inbox/ if needed (#111),
 #                                 then hand off to the engine below
 #    _more_file_kind           - which root a --more file joins (a record's page: documents, #274)
@@ -307,6 +309,7 @@ from _lib import (
     SOURCE_NOTES_PLACEHOLDER,
     bundle_role,
     claims_edit_problem,
+    comments_dropped,
     configure_utf8_stdout,
     edtf_confidence,
     find_source_record_path,
@@ -1528,11 +1531,11 @@ def _render_file_entry(item: dict) -> list[str]:
     return render_file_entry(item)
 
 
-def _append_file_entry(record_text: str, entry_lines: list[str]) -> str:
+def _append_file_entry(record_text: str, entry_lines: list[str], key: str = 'files') -> str:
     """Delegates to the shared `_lib.append_file_entry_to_record` (moved
     there for `fha source extract`; thin alias for existing call sites)."""
     from _lib import append_file_entry_to_record
-    return append_file_entry_to_record(record_text, entry_lines)
+    return append_file_entry_to_record(record_text, entry_lines, key)
 
 
 # ── Source-stub sidecar (*.notes.md) ──────────────────────────────────────────
@@ -2154,20 +2157,28 @@ _NOTES_KEYS = frozenset({
     'title', 'source_type', 'source_date', 'source_class', 'citation', 'repository', 'newspaper', 'provenance',
     'external_links', 'physical_location', 'people', 'external_ids', 'restricted', 'needs_info',
     'needs_info_reason', 'asset_elsewhere', 'asset_path_absolute', 'attach_to', 'noted'})
+# Those a folder does not give the source it joins (`attach_to:`), which keeps its own.
+_NOTES_ITS_OWN = ('source_type', 'source_date', 'source_class', 'repository', 'newspaper', 'provenance',
+                  'physical_location', 'restricted', 'needs_info', 'needs_info_reason')
+_CAPTURE_SAID = '# add these files to that source'         # what `fha capture` writes beside `attach_to:`
+# Those an option of the command says too.
+_NOTES_OPTIONS = {'source_date': '--date', 'source_type': '--type', 'physical_location': '--physical-location',
+                  'title': '--title'}
 # What it can use there, where that is not everything.
 _NOTES_TAKE = {
     'source_class': '|'.join(SOURCE_CLASS_VALUES), 'external_ids': r'\{.*\}', 'needs_info': 'true|false',
     'asset_elsewhere': 'true|false', 'noted': r'\d{4}-\d\d-\d\d', 'original_filename': r'[^/\\]*'}
 
 
-def _lines_with_no_field(front: str, meta: dict, *, bundle: bool, alone: bool) -> list[str]:
+def _lines_with_no_field(front: str, meta: dict, *, bundle: bool, alone: bool, unused=()) -> list[str]:
     """What he wrote at the top of a notes file that the record has no field for, for its Notes: the notes
     file is deleted once it is read, so a line left out here is gone.
 
     That is each name fha does not read with its lines, each it does read with something there it cannot
-    use, the first of two with one name, and each line with a `# comment`, which YAML leaves out
-    (`title: Lot #4` reads as "Lot"). It goes in as he wrote it, but for the `#` of a comment on a line of
-    its own, which would make a heading there."""
+    use, each in `unused` (the record says that otherwise), the first of two with one name, and each line
+    with a `# comment`, which YAML leaves out (`title: Lot #4` reads as "Lot"). It goes in as he wrote it,
+    but for the `#` of a comment on a line of its own, which would make a heading there."""
+    front = re.sub('[\x85\u2028\u2029]', '\n', front)        # YAML ends a line there too
     of_this_kind = ('files', 'roles') if bundle else ('asset_path',) if alone else ('original_filename',)
     known = {name for name in (*_NOTES_KEYS, *of_this_kind) if re.fullmatch(
         f'({_NOTES_TAKE.get(name, ".*")})?', str(meta.get(name) or '').strip(), re.I | re.S)}
@@ -2178,8 +2189,7 @@ def _lines_with_no_field(front: str, meta: dict, *, bundle: bool, alone: bool) -
              {'file', 'name', 'path', 'role', 'copy', 'is_primary', 'original_filename'})):
         if any(isinstance(entry, dict) and entry.keys() - read for entry in inside):
             known.discard(name)
-    if meta.get('attach_to'):
-        known -= {'provenance', 'physical_location'}        # the source these files join keeps its own
+    known -= set(unused)
     top = yaml.compose(front, Loader=yaml.SafeLoader)
     names = {name.start_mark.line: name.value for name, _value in top.value} if top else {}
     last = {name: line for line, name in names.items()}     # of two with one name, that one is read
@@ -2190,14 +2200,14 @@ def _lines_with_no_field(front: str, meta: dict, *, bundle: bool, alone: bool) -
         name, at = names.get(number, name), comments.get(number)
         if at is not None and not line[:at].strip():
             line = line[:at] + line[at:].lstrip('#').strip()
-        if name not in known or (at is not None and name != 'attach_to'):       # fha's own comment is on that one
+        if name not in known or (at is not None and _CAPTURE_SAID not in line):
             kept.append(((name, at == 0), line.rstrip()))
     paragraphs = [textwrap.dedent('\n'.join(line for _key, line in lines)).strip('\n')
                   for _key, lines in itertools.groupby(kept, key=lambda k: k[0])]
     return [p for p in paragraphs if p]
 
 
-def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False) -> tuple[dict, str]:
+def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False, unused=()) -> tuple[dict, str]:
     """Parse a stub sidecar into (hint frontmatter, prose body).
 
     `attach_to:` (add these files to an existing source) is read only from a
@@ -2211,7 +2221,8 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False) -
     A `people:` hint (names the captured page showed, not yet resolved to
     P-ids) has nowhere else to land in a §14 record, so it is folded into that
     same prose rather than silently dropped when the sidecar is consumed, and
-    so is every line a record has no field for (`_lines_with_no_field`).
+    so is every line a record has no field for, or says otherwise (`unused`;
+    `_lines_with_no_field`).
 
     Raises ProcessError on malformed frontmatter rather than silently dropping
     it: the sidecar is consumed (deleted) on a successful run, so any citation/
@@ -2249,7 +2260,7 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False) -
     # Strip the frontmatter off the body; keep the prose the human wrote.
     body = '\n\n'.join(filter(None, [
         (rec.get('body') or '').strip(),
-        *_lines_with_no_field(rec['frontmatter'], meta, bundle=bundle, alone=alone)]))
+        *_lines_with_no_field(rec['frontmatter'], meta, bundle=bundle, alone=alone, unused=unused)]))
     names = [str(n) for n in _one_or_more(meta.get('people')) if str(n).strip()]
     if names:
         hint = 'Captured people mentioned on source page (unreconciled): ' + ', '.join(names)
@@ -2266,6 +2277,26 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False) -
             hint = (f'Site id of the person this page is about{who}: {ids} - '
                     "add it to that person's external_ids when you link them.")
             body = f'{body}\n\n{hint}' if body else hint
+    return meta, body
+
+
+def _read_notes(notes: Path, shown: str, report: dict | None, dry_run: bool, *, bundle: bool = False,
+                alone: bool = False, **given) -> tuple[dict, str]:
+    """`_read_sidecar` for an item as it is filed. Where an option of the command (`given`) says otherwise
+    than his notes, he is told, and what he had written goes into the record's Notes."""
+    meta, body = _read_sidecar(notes, bundle=bundle, alone=alone)
+    said = {}
+    for name, flag in _NOTES_OPTIONS.items():
+        new, own = given.get(name), meta.get(name)
+        own = _holder_in(own) if name == 'physical_location' else own
+        same = normalize_date if name == 'source_date' else str
+        if new and own and same(str(new)) != same(str(own)):
+            said[name] = f'its notes say {own}, and {flag} makes that {new}'
+            print(f'{"[dry-run] " if dry_run else ""}{shown}: {said[name]}')
+    if said:
+        body = _read_sidecar(notes, bundle=bundle, alone=alone, unused=said)[1]
+    if report is not None:
+        report['replaced'] = list(said.values())
     return meta, body
 
 
@@ -2904,7 +2935,10 @@ def process_document(
     notes_body = None
     sidecar_meta: dict = {}
     if sidecar is not None:
-        sidecar_meta, notes_body = _read_sidecar(sidecar)
+        sidecar_meta, notes_body = _read_notes(
+            sidecar, on_disk.name, report, dry_run, title=title, source_date=source_date,
+            source_type=None if source_type == _DEFAULT_DOCUMENT_TYPE else source_type,
+            physical_location=physical_location)
         # A stub may hint a better title / source_type than the bare filename.
         if title is None and sidecar_meta.get('title'):
             final_title = str(sidecar_meta['title'])
@@ -2936,7 +2970,9 @@ def process_document(
             ),
         )
 
-    holder = str(physical_location or '').strip() or sidecar_meta.get('physical_location')
+    holder = str(physical_location or '').strip()
+    if holder in ('', _holder_in(sidecar_meta.get('physical_location'))):       # the notes may say since when too
+        holder = sidecar_meta.get('physical_location')
     if (not holder and ask_physical_location and not dry_run
             and _is_scan(file_path, sidecar_meta)):
         holder = _ask_physical_location(file_path)
@@ -3188,7 +3224,8 @@ def process_pointer_only(
     `source_id`/`report` are `process_document`'s same mint-override/
     report-back pair - see its docstring.
     """
-    sidecar_meta, notes_body = _read_sidecar(sidecar, alone=True)
+    sidecar_meta, notes_body = _read_notes(sidecar, sidecar.name, report, dry_run, alone=True, title=title,
+                                           source_type=source_type, source_date=source_date)
     resolved_type = source_type or _DEFAULT_DOCUMENT_TYPE
     if source_type is None and sidecar_meta.get('source_type'):
         resolved_type = str(sidecar_meta['source_type'])
@@ -3355,7 +3392,8 @@ def process_photo(
     notes_body = None
     sidecar_meta: dict = {}
     if sidecar is not None:
-        sidecar_meta, notes_body = _read_sidecar(sidecar)
+        sidecar_meta, notes_body = _read_notes(sidecar, on_disk.name, report, dry_run, title=title,
+                                               source_type=source_type, source_date=source_date)
         source_type = source_type or _type_in_notes(sidecar, sidecar_meta)
         if title is None and sidecar_meta.get('title'):
             final_title = str(sidecar_meta['title'])
@@ -3598,7 +3636,8 @@ def process_photo_group(
     notes_body = None
     sidecar_meta: dict = {}
     if sidecar is not None:
-        sidecar_meta, notes_body = _read_sidecar(sidecar)
+        sidecar_meta, notes_body = _read_notes(sidecar, primary.name, report, dry_run, title=title,
+                                               source_type=source_type, source_date=source_date)
         source_type = source_type or _type_in_notes(sidecar, sidecar_meta)
         if title is None and sidecar_meta.get('title'):
             final_title = str(sidecar_meta['title'])
@@ -4125,6 +4164,36 @@ def _bundle_attach_target(
             'source_type': rtype if rtype in SOURCE_TYPES else None, 'files': held}
 
 
+def _given_to_source(record_text: str, meta: dict) -> tuple[str, set[str]]:
+    """What the notes of a folder (`meta`) give the source it joins: that record with each web address it
+    has not got added to its `external_links:`, and the names of what else they say and it does not, which
+    goes into its Notes. So does an address it has, when the notes give another day it was looked at, and
+    any when its own are written in a way fha cannot add to."""
+    def address(link: dict) -> str:
+        return link['url'].strip().rstrip('/').lower()
+
+    def plain(value) -> str:
+        return ' '.join(str(value).lower().split())
+
+    source, links = parse_frontmatter_strict(record_text) or {}, _sidecar_external_links(meta)
+    has = {address(link): link for link in _sidecar_external_links(source)}
+    new = {address(link): {k: v for k, v in link.items() if v} for link in links if address(link) not in has}
+    text = record_text
+    with contextlib.suppress(ValueError, yaml.YAMLError):
+        for link in new.values():
+            text = _append_file_entry(text, _render_file_entry(link), 'external_links')
+    whole = {**source, 'external_links': [*_one_or_more(source.get('external_links')), *new.values()]}
+    if new and parse_frontmatter_strict(text) == whole and not comments_dropped(record_text, text):
+        has |= new
+    else:
+        text = record_text
+    unused = {name for name in _NOTES_ITS_OWN if meta.get(name) and plain(meta[name]) != plain(source.get(name))}
+    if any(address(link) not in has or str(link.get('accessed') or '') not in (
+            '', str(has[address(link)].get('accessed') or '')) for link in links):
+        unused.add('external_links')
+    return text, unused
+
+
 def _attached_record_text(
     old_text: str, entries: list[dict], *, record_label: str,
     bundle_title: str, citation: str | None, notes_body: str,
@@ -4246,9 +4315,9 @@ def process_bundle(
     image of a deed he already holds and said it belongs there. The files
     are filed and named exactly as for a new source but under that s-id,
     none of them becomes the main file, the record gains one `files:` entry
-    each, and the notes are added to its `## Notes`. Everything else the
-    record says is left as it is (`_bundle_attach_target`,
-    `_attached_record_text`).
+    each and the web addresses it has not got, and the rest of the notes is
+    added to its `## Notes`. Everything else the record says is left as it is
+    (`_bundle_attach_target`, `_given_to_source`, `_attached_record_text`).
 
     `source_id`/`report` are `process_document`'s mint-override/report-back
     pair, for a batch, which files the folder under the id its preview showed.
@@ -4258,7 +4327,7 @@ def process_bundle(
     (`attach_to:`) joins it, unless that source has the same file already.
     """
     notes_path = folder / 'notes.md'
-    sidecar_meta, notes_body = _read_sidecar(notes_path, bundle=True)
+    sidecar_meta, _ = _read_sidecar(notes_path, bundle=True)
 
     unsupported = sorted(
         p.name for p in folder.iterdir()
@@ -4278,7 +4347,9 @@ def process_bundle(
     if not assets:
         raise ProcessError(f'bundle folder {folder.name} has a notes.md but no asset files.')
 
-    file_hints = _bundle_file_hints(sidecar_meta)
+    in_folder = {os.path.normcase(a.name): a.name for a in assets}     # Windows takes `Page.PDF` for `page.pdf`
+    file_hints = {in_folder.get(os.path.normcase(name), name): hint
+                  for name, hint in _bundle_file_hints(sidecar_meta).items()}
     missing_hints = sorted(name for name in file_hints if not (folder / name).is_file())
     if missing_hints:
         names = ', '.join(missing_hints)
@@ -4309,6 +4380,13 @@ def process_bundle(
               f'{fmt_id_display(attach["sid"])}, which keeps its title. To change that, run '
               f'`fha source set-title {fmt_id_display(attach["sid"])} "New title"`.')
         title = slug = None
+    if attach is None:
+        _, notes_body = _read_notes(notes_path, folder.name, report, dry_run, bundle=True, title=title,
+                                    source_type=source_type, source_date=source_date)
+    else:
+        joined_text, unused = _given_to_source(attach['old_text'], sidecar_meta)
+        _, notes_body = _read_sidecar(notes_path, bundle=True, unused=unused)
+        and_link = 'their web address to its external_links and ' if joined_text != attach['old_text'] else ''
     final_title = title or (
         str(sidecar_meta['title']) if sidecar_meta.get('title')
         else _title_from_name(folder.name))
@@ -4575,7 +4653,7 @@ def process_bundle(
                       files=[(item['src'], item['dest']) for item in plan])
 
     text = _attached_record_text(
-        attach['old_text'], [item['entry'] for item in plan],
+        joined_text, [item['entry'] for item in plan],
         record_label=_rel(record_path, archive_root), bundle_title=final_title,
         citation=_sidecar_str(sidecar_meta, 'citation'), notes_body=notes_body,
     ) if attach is not None else _scaffold_text(
@@ -4630,8 +4708,8 @@ def process_bundle(
         for note in rename_notes:
             print(f'[dry-run] {note}')
         if attach is not None:
-            print(f'[dry-run] Would list them in {_rel(record_path, archive_root)} and add their '
-                  'notes to its Notes')
+            print(f'[dry-run] Would list them in {_rel(record_path, archive_root)} and add {and_link}'
+                  'their notes to its Notes')
         else:
             print(f'[dry-run] Would scaffold {_rel(record_path, archive_root)}')
             if people:
@@ -4770,7 +4848,7 @@ def process_bundle(
     for warning in keyword_warnings:
         print(warning, file=sys.stderr)
     if attach is not None:
-        print(f'Listed them in {_rel(record_path, archive_root)} and added their notes to its Notes')
+        print(f'Listed them in {_rel(record_path, archive_root)} and added {and_link}their notes to its Notes')
     else:
         print(f'Scaffolded {_rel(record_path, archive_root)} with {len(assets)} files')
         if people:
@@ -7907,21 +7985,7 @@ def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, ar
     return f'{why}. To file it all the same, name it on its own: `fha process "{item.shown}"`'
 
 
-def _replaced(args: argparse.Namespace, item: _BatchItem) -> list[str]:
-    """What the item's own notes say that is given another way for all of them."""
-    meta = _read_sidecar(item.others[0], bundle=item.kind == 'folder')[0] if item.others else {}
-    out = []
-    for flag, given, own in (('--date', args.source_date, meta.get('source_date')),
-                             ('--type', args.source_type, meta.get('source_type')),
-                             ('--physical-location', args.physical_location,
-                              _holder_in(meta.get('physical_location')))):
-        same = normalize_date if flag == '--date' else str
-        if given and own and same(str(given)) != same(str(own)):
-            out.append(f'its notes say {own}, and {flag} makes that {given}')
-    return out
-
-
-def _show_item(number: int, item: _BatchItem, args: argparse.Namespace, archive_root: Path) -> None:
+def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
     report = item.report
     print(f'\n{number:>3}. {item.name}' + (f' ({len(item.files)} files)' if item.kind == 'folder' else ''))
     if report.get('joins'):
@@ -7936,7 +8000,7 @@ def _show_item(number: int, item: _BatchItem, args: argparse.Namespace, archive_
         print('       no file to move: its notes become the record')
     elif not item.moves_to:
         print('       stays where it is')
-    for said in _replaced(args, item):
+    for said in report.get('replaced', ()):
         print(f'       {said}')
 
 
@@ -8169,7 +8233,7 @@ def _preview_and_ask(
         print(f'\n{len(ready)} {"item" if len(ready) == 1 else "items"} to file'
               + (f' ({count} files):' if count != len(ready) else ':'))
         for number, item in enumerate(ready, 1):
-            _show_item(number, item, args, archive_root)
+            _show_item(number, item, archive_root)
         if _RUN.people:
             print('\nPeople named in every one: ' + ', '.join(
                 f'{_RUN.names.get(normalize_id(p), "")} ({p})'.strip() for p in _RUN.people))

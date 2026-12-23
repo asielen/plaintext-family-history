@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "1fc21cf4a9b37a4a2de4fd50e501db642e05b825e2c9204741ed55681bcd9c58",
+      "sha256": "d55ca536e4270e203384f715266a51a6a9e72e8d3d80b0e8ba2ed3845d51e513",
       "spec_version": "2.95",
       "src": "tools/_lib.py"
     },
@@ -1814,7 +1814,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "48a85a33b52a31b3c16593c2496426afa34f3c5a712e43178be658c75ba6ea5f",
+      "sha256": "3b7fcfb89ebdd765f34e42a0bc05676be76b607974349b480df8d298d339bee9",
       "spec_version": "2.95",
       "src": "tools/process.py"
     },
@@ -3033,7 +3033,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a575cc5999bfa465517b4213f22d08ee200ff384f9211c4231c9a550d9a3d1e2",
+      "sha256": "dcb35be81a9c868fc0be8b4a130ebfde44a511428a6cc9d812fa29d1b0367cbf",
       "spec_version": "2.95",
       "src": "TOOLING.md"
     },

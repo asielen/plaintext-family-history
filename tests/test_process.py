@@ -3665,6 +3665,67 @@ class ProcessTestCase(unittest.TestCase):
         self.assertTrue(notes.endswith('\n\nphotographer: Uncle Jan\n\nphysical_location: Aunt Rose\n'), notes)
         self.assertNotIn('add these files to that source', notes)
 
+    def test_what_a_joining_capture_says_is_in_the_source_it_joins(self) -> None:
+        # The source keeps its own date and repository, so what this capture
+        # says of them is in its Notes, as he wrote it. The page the capture
+        # came from is with the source's web addresses.
+        record, sid = self._filed_film_source()
+        before = read_record(record)['meta']
+        link = '  - url: https://example.org/film?i=12\n    accessed: 2026-05-02\n'
+        said = ('repository: the county recorder', 'newspaper: The Daily Courier', 'source_date: 1888-04-02',
+                'source_class: derivative', 'needs_info: true', 'needs_info_reason: who signed it?')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self._run([str(self._film_bundle(12, (
+                f'attach_to: {sid}   # add these files to that source; delete this line to file them as a new source\n'
+                '# Ada had both pages in one envelope\n'
+                f'external_links:\n{link}' + ''.join(f'{line}\n' for line in said))))]), EXIT_CLEAN)
+        after = read_record(record)
+        self.assertEqual({k: v for k, v in after['meta'].items() if k not in ('files', 'external_links')},
+                         {k: v for k, v in before.items() if k != 'files'})
+        self.assertEqual(after['meta']['external_links'],
+                         [{'url': 'https://example.org/film?i=12', 'accessed': '2026-05-02'}])
+        self.assertTrue(after['body'].endswith(
+            '\n\n'.join(('', 'Ada had both pages in one envelope', *said)) + '\n'), after['body'])
+        self.assertIn('added their web address to its external_links and their notes to its Notes', out.getvalue())
+
+        # The next image: the same page on the same day adds nothing, on
+        # another day the day is in the Notes, and what the source says too
+        # is not said again.
+        for number, day in ((13, '2026-05-02'), (14, '2026-06-30')):
+            again = f'external_links:\n  - url: https://EXAMPLE.org/film?i=12/\n    accessed: {day}\n'
+            self.assertEqual(self._run([str(self._film_bundle(
+                number, f'attach_to: {sid}\nsource_class: original\n{again}'))]), EXIT_CLEAN)
+            self.assertEqual(read_record(record)['meta']['external_links'], after['meta']['external_links'])
+            notes = read_record(record)['body'].rsplit(f'Image {number} of the deed', 1)[1]
+            self.assertEqual(notes.split('\n\n', 1)[1:], [again] if number == 14 else [])
+
+    def test_a_web_address_joins_the_ones_he_typed_himself(self) -> None:
+        # However he wrote his own, they stay as they are, his comment too.
+        # Where fha cannot add to them, the new one is in the Notes.
+        new = {'url': 'https://example.org/film?i=12'}
+        for typed, listed in (
+                ('external_links: https://example.org/a\n', ['https://example.org/a', new]),
+                ('external_links: [https://example.org/a]\n', ['https://example.org/a', new]),
+                ('external_links:   # the pages of it\n    - https://example.org/a\n', None),
+                ('external_links:   # the pages of it\n  - https://example.org/a\n', ['https://example.org/a', new]),
+                ('external_links: [https://example.org/a]   # the page of it\n', None),
+                ('external_links: [https://example.org/a,\n  https://example.org/b]\n', None),
+                ('external_links:\n- url: https://example.org/a\n', None)):
+            with self.subTest(typed):
+                record, sid = self._filed_film_source()
+                text = record.read_text(encoding='utf-8').replace('files:\n', f'{typed}files:\n', 1)
+                record.write_text(text, encoding='utf-8')
+                before = read_record(record)['meta']['external_links']
+                self.assertEqual(self._run([str(self._film_bundle(
+                    12, f'attach_to: {sid}\nexternal_links: {new["url"]}\n'))]), EXIT_CLEAN)
+                after = read_record(record)
+                self.assertEqual(after['meta']['external_links'], listed or before)
+                self.assertEqual(f'external_links: {new["url"]}\n' in after['body'], listed is None)
+                self.assertEqual('of it' in typed, '   # the page' in record.read_text(encoding='utf-8'))
+            shutil.rmtree(self.archive)
+            _make_archive(self.archive.parent)
+
     def test_a_title_typed_for_a_folder_that_joins_a_source_does_not_rename_the_capture(self) -> None:
         record, sid = self._filed_film_source()
         bundle = self._film_bundle(12, f'attach_to: {sid}\n')
