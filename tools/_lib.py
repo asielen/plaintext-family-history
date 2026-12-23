@@ -294,6 +294,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    write_embedded_keywords   - THE keyword writer: add/remove in every field, one call
 #    outside_write / one_part  - what `fha undo` has to be told: another program
 #                                 writes into this file; this is one of many parts
+#    leftover_can_go           - and what it can tell: the scan is whole, so what
+#                                 exiftool left beside a copy of it can go
 #    undo_line                 - "To undo: fha undo 412", for a command that ends with it
 #    read_photo_comment / write_photo_comment - the comment a photo's summary is kept in
 #
@@ -8566,6 +8568,8 @@ def outside_write(path: str | Path, args: Iterable[str] = ()):
 # and for the IDs a command mints.
 part_watcher: Callable[[str, int, Iterable], Any] | None = None
 minted_watcher: Callable[[list[str]], Any] | None = None
+# And whether the file exiftool left beside this photo can be deleted (`_after_failed_write`).
+leftover_can_go: Callable[[Path], bool] | None = None
 
 
 def one_part(name: str, of: int, files: Iterable[str | Path] = ()):
@@ -8737,17 +8741,28 @@ def leftover_words(photo: Path, then: str = ' and run this again') -> str:
         f'Delete {left}{then}.')
 
 
+# The document `take_undo_copy` was asked for last, and the copy it made of that.
+_undo_copy: tuple[Path, Path] | None = None
+
+
 def _after_failed_write(path: Path, failure: str, before: tuple[int, int] | None) -> str:
     """What to say when exiftool could not change `path`, and what becomes of the
-    file it wrote first. That goes only when the photo is still the one it was
-    `before` exiftool started; else it stays, for it may be the only whole picture.
+    file it wrote first. That stays when it may be the only whole picture. It goes
+    when the photo is still the one it was `before` exiftool started, or is a
+    document that is put back here from its undo copy, or a copy of a scan that is
+    whole (`leftover_can_go`): the caller deletes such a copy, and the scan goes
+    back to the inbox, so there is nothing to tell him of.
     """
     tmp = exiftool_tmp_of(path)
     if _EXIFTOOL_TMP_EXISTS_RE.search(failure):     # it was not there when we looked, a moment ago
         return (f'Another program is changing {path} now, or was stopped while it did. Do not '
                 f'delete {tmp}, which may be the only whole copy. Wait a minute, then run this again.')
     if tmp.exists():
-        if before is None or size_and_time(path) != before:
+        if _undo_copy is not None and _undo_copy[0] == path and size_and_time(_undo_copy[1]) == before:
+            with contextlib.suppress(OSError):
+                shutil.copy2(_undo_copy[1], path)
+        if (before is None or size_and_time(path) != before) and not (
+                leftover_can_go is not None and leftover_can_go(path)):
             return (f'{failure}. The change to {path} was cut off half way and it may be damaged. '
                     + _settle_words(path))
         with contextlib.suppress(OSError):
@@ -17884,6 +17899,7 @@ def take_undo_copy(path: Path) -> Path:
     edits a PDF by appending an update), so a run that writes a keyword into
     a document keeps this copy and puts it back on rollback.
     """
+    global _undo_copy
     fd, name = tempfile.mkstemp(prefix='fha-undo-', suffix=path.suffix)
     os.close(fd)
     try:
@@ -17891,6 +17907,7 @@ def take_undo_copy(path: Path) -> Path:
     except OSError:
         Path(name).unlink(missing_ok=True)
         raise
+    _undo_copy = path, Path(name)
     return Path(name)
 
 

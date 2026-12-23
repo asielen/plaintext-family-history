@@ -151,6 +151,40 @@ class OurOwnFailedWriteTests(PlaceBase):
                     self.assertIn(needed, why)
                 tmp_of(photo).unlink()
 
+    def test_a_document_goes_back_from_the_copy_made_for_that(self) -> None:
+        # So he has nothing to settle, whatever program did not finish.
+        for what, write in self.writers():
+            letter = self.photo('letter.pdf', b'a letter')
+            copy = self.undo_copy(letter)
+
+            def stops_half_way(p=letter):
+                tmp_of(p).write_bytes(b'the whole new letter')
+                p.write_bytes(b'the wter')
+
+            with self.subTest(what), self.run_exiftool(rc=1, says='Error writing letter.pdf', does=stops_half_way):
+                why = write(letter)
+                self.assertIn('Error writing', why)
+                self.assertNotIn('damaged', why)
+                self.assertEqual((letter.read_bytes(), _lib.size_and_time(letter)),
+                                 (b'a letter', _lib.size_and_time(copy)))
+                self.assertFalse(tmp_of(letter).exists())
+
+    def test_an_older_copy_of_a_document_is_not_put_back(self) -> None:
+        letter = self.photo('letter.pdf', b'a letter')
+        self.undo_copy(letter)
+        letter.write_bytes(b'his copy')         # as long as that one
+        os.utime(letter, (10 ** 9, 10 ** 9))
+        with self.run_exiftool(rc=1, does=lambda: [tmp_of(letter).write_bytes(b'the whole new letter'),
+                                                   letter.write_bytes(b'the copy')]):
+            why = self.writers()[0][1](letter)
+        self.assertIn('do not delete it', why)
+        self.assertEqual((letter.read_bytes(), tmp_of(letter).read_bytes()), (b'the copy', b'the whole new letter'))
+
+    def undo_copy(self, path: Path) -> Path:
+        copy = _lib.take_undo_copy(path)
+        self.addCleanup(copy.unlink, missing_ok=True)
+        return copy
+
     def test_what_another_program_is_writing_now_stays(self) -> None:
         # It was not there a moment ago, so another exiftool has this photo in hand.
         for what, write in self.writers():
@@ -390,14 +424,14 @@ class RealExiftoolCutOffTests(unittest.TestCase):
             self.setUp()
         self.fail('that moment never came: a larger scan is needed')
 
-    def assert_nothing_touches_them(self, *commands) -> None:
+    def assert_nothing_touches_them(self, *commands, says='may be the only whole copy, so do not delete it') -> None:
         both = (self.photo, tmp_of(self.photo))
         before = [p.read_bytes() for p in both]
         for argv in commands:
             with self.subTest(argv):
                 rc, said = self.said('process', *map(str, argv))
                 self.assertNotEqual(rc, EXIT_CLEAN, said)
-                self.assertIn('may be the only whole copy, so do not delete it', said)
+                self.assertIn(says, said)
                 self.assertTrue([p.read_bytes() for p in both] == before)       # (big, so not assertEqual)
         backup = OriginalBackup(self.archive, {})
         for why in (_lib.write_embedded_keywords(self.photo, add=[SOURCE], backup=backup, command='t'),
@@ -426,13 +460,22 @@ class RealExiftoolCutOffTests(unittest.TestCase):
                 return tmp.stat().st_size > 2 ** 20
             return False
 
-        self.cut_off(begun, lambda photo, part: photo == self.old and len(part) < len(photo))
-        self.assert_nothing_touches_them([self.photo])
-        # The photo is the good one: the other goes to a folder of his.
-        tmp_of(self.photo).rename(self.archive.parent / 'half.tif')
-        rc, said = self.said('process', str(self.photo))
-        self.assertEqual(rc, EXIT_CLEAN, said)
-        self.assertIn('SOURCE', str(read_fields(self.photo)))
+        for what in ('fha undo', 'by hand'):
+            with self.subTest(what):
+                self.setUp()
+                self.cut_off(begun, lambda photo, part: photo == self.old and len(part) < len(photo))
+                self.assert_nothing_touches_them([self.photo], says='was cut short, and has to be put back first')
+                # The photo is the good one, and the log of that command says so.
+                if what == 'fha undo':
+                    rc, said = self.said('undo', '--yes')
+                    self.assertEqual(rc, EXIT_CLEAN, said)
+                else:
+                    tmp_of(self.photo).rename(self.archive.parent / 'half.tif')
+                self.assertEqual([p.name for p in self.photo.parent.iterdir()], ['farm.tif'])
+                self.assertTrue(self.photo.read_bytes() == self.old)
+                rc, said = self.said('process', str(self.photo))
+                self.assertEqual(rc, EXIT_CLEAN, said)
+                self.assertIn('SOURCE', str(read_fields(self.photo)))
 
 
 if __name__ == '__main__':

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import os
 import random
 import re
@@ -88,6 +89,7 @@ def made_up_exiftool(args: list[str], folder: str | Path = '.', moment=None) -> 
     old, at = photo.read_bytes(), int(said['at'])
     new = old[:at] + bytes.fromhex(said['words']) + old[at + int(said['drop']):]
     made_up_exiftool.last = photo, old, new
+    made_up_exiftool.found.add(hashlib.sha256(old).digest())
     moment(lambda: beside.write_bytes(new[:len(new) // 2]))
     moment(lambda: beside.write_bytes(new))
     with open(photo, 'r+b', buffering=0) as fh:
@@ -97,20 +99,26 @@ def made_up_exiftool(args: list[str], folder: str | Path = '.', moment=None) -> 
     moment(beside.unlink)
 
 
-made_up_exiftool.last = None
+made_up_exiftool.last, made_up_exiftool.found = None, set()     # (and each photo as it found it)
 
 
 def settle_a_torn_photo(root: Path, rng: random.Random) -> str:
     """The computer went off. If that was while a photo was being copied over,
     the undo has to be refused, naming the photo and the file beside it. He
-    looks at both and does one of the things he was told; returns which."""
+    looks at both and does one of the things he was told; returns which. Only
+    of a copy whose own photo is still there as exiftool found it is there
+    nothing to ask him."""
     photo, old, new = made_up_exiftool.last or (root / 'none', b'', b'')
     beside = photo.with_name(photo.name + '_exiftool_tmp')
     torn = photo.exists() and beside.exists() and photo.read_bytes() not in (old, new)
     now = photograph(root)
     plan = undo.plan_undo(root)
     said = plan.messages[0].text if plan.messages else ''
-    if torn != ('may be the only whole copy' in said) or photograph(root) != now:
+    refused = 'may be the only whole copy' in said
+    if torn and not refused:
+        torn = not any(hashlib.sha256(it[0]).digest() in made_up_exiftool.found
+                       for it in now.values() if it != 'folder')
+    if torn != refused or photograph(root) != now:
         raise AssertionError(f'{photo.name} is torn: {torn}, and the undo says: {said or "yes"}')
     if not torn:
         return ''
@@ -510,8 +518,9 @@ class HisEdit:
         undo went ahead, and `state` is how everything should be without his
         edit, but for an undo that is still `half_way`. Returns whether putting
         it back again can still give the same as before: not when he deleted a
-        file of the command's own, when a file of his has moved along in a
-        folder, or when the date or the mark had to be set here."""
+        file of the command's own, or changed one that it was just about to
+        delete, when a file of his has moved along in a folder, or when the
+        date or the mark had to be set here."""
         now, path = photograph(self.root), self.path
         if self.kind == 'delete' and done:
             missing = [name for name in state.keys() - now.keys()
@@ -529,7 +538,7 @@ class HisEdit:
                     path.relative_to(self.root).as_posix()) not in {
                     undo._fold(name.removeprefix('./')) for name in state}:
                 path.unlink()                 # (the other: only there because the undo was cut off)
-                return path == came_from
+                return self.kind == 'make' and path == came_from
         # As it is in that state: it may have another date and mark there than
         # when he came to it, in the middle of an undo that has been put right
         # since. After an undo that went ahead only the date may be another, of
@@ -731,7 +740,8 @@ class Round:
             return False
         his = edit.path.relative_to(self.root).as_posix()
         if his.lower() not in said.replace('\\', '/').lower() and (
-                'cut off while writing this' not in said):       # (that is a copy of his file)
+                # (That is a copy of his file.)
+                'cut off while writing this' not in said and 'may be the only whole copy' not in said):
             self.fail(f'{what} does not name his file, {his}')
         finished = 'has been finished' in said
         if begun and not half_way and his in now and edit.old is not None and edit.old not in [
@@ -756,13 +766,15 @@ class Round:
                 for name in [k for k, v in want.items() if v[0] == edit.old and now.get(k) == other.get(k)]:
                     del want[name]
                     now.pop(name, None)
-            waiting = re.findall(r'^(.+) stays where it is', said, re.M)
-            self.compare(want, {k: v for k, v in now.items() if k != his and k not in waiting},
+            waiting = {k: now.pop(k) for k in re.findall(r'^(.+) stays where it is', said, re.M) if k in now}
+            for name in waiting:              # so nothing else can go there either
+                want.pop(name, None)
+            self.compare(want, {k: v for k, v in now.items() if k != his},
                          f'{what} after "{said}"', other, stays=said.splitlines())
             if finished:
                 raise _NoRedo
             before.clear()
-            before.update(want, **({his: now[his]} if his in now else {}))
+            before.update(want, **waiting, **({his: now[his]} if his in now else {}))
         elif 'could not be put right' not in said and now != was:
             self.fail(f'{what} was refused, but {with_it.keys() ^ now.keys()} changed')
         if half_way and his in now:

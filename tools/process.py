@@ -286,6 +286,7 @@ from _lib import (
     EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES,
     ExiftoolUnavailableError,
     exiftool_apart,
+    exiftool_tmp_of,
     find_archive_root,
     half_written,
     leftover_words,
@@ -7915,12 +7916,12 @@ def _run_batch_item(args: argparse.Namespace, item: _BatchItem, *, dry_run: bool
 
 
 def _left_half_done(item: _BatchItem) -> bool:
-    """Whether an item that failed is not back exactly where it was."""
-    if item.report.get('rollback_incomplete'):
-        return True
+    """Whether an item that failed is not back exactly as it was."""
+    left = item.moves_to
+    if item.report.get('rollback_incomplete') or any(exiftool_tmp_of(p).exists() for p in [*item.files, *left]):
+        return True                         # (exiftool was cut off in one: the preview lets no such file through)
     if not all(p.is_file() for p in [*item.files, *item.others]):
         return True
-    left = item.moves_to
     record = item.report.get('record')
     if record is not None and not item.report.get('joins'):
         left.append(record)

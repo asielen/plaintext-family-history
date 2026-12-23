@@ -5,7 +5,9 @@ What the owner gets: no undo ever costs him a picture. exiftool makes the new
 version of a photo in a file beside it, and copies that over the photo. When
 the computer goes off in the middle of that, the file beside it may be the only
 whole copy. `fha undo` then touches nothing, names both files, and says how to
-settle it. In every other case the photo goes back exactly as it was.
+settle it. In every other case the photo goes back exactly as it was. So does a
+scan that was copied into the library, when the copy is the one that is half
+written: the scan itself is whole, and the log can tell.
 
 Most of these have a made-up exiftool that works the same way
 (`made_up_exiftool` in tests/test_undo_random.py). The last ones kill the real
@@ -98,6 +100,31 @@ class Photos(SmallArchive):
             command(lambda: setattr(trouble, 'at', trouble.moments + moment))
         return trouble.came
 
+    def exiftool_fails(self, command, line: int = 0, after: int = 4) -> bool:
+        """It copied one piece of its own file, or (`after` 3) none. With a
+        `line`, the command is killed when it writes that many more in its log."""
+        left = 10 ** 9
+
+        def now() -> None:
+            nonlocal left
+            left = after
+
+        def moment(do) -> None:
+            nonlocal left
+            left -= 1
+            if left < 0:
+                if line:
+                    trouble.at = Fraction(trouble.moments + line, 3)
+                raise OSError('the drive did not answer')
+            do()
+        with Trouble('off', random.Random(1), 10 ** 9) as trouble, self.command():
+            trouble.in_the_log = True
+            with mock.patch.object(Trouble, 'now', moment), contextlib.suppress(OSError):
+                command(now)
+            for more in ('x.md', 'y.md'):
+                (self.root / 'people' / more).write_text('two', encoding='utf-8')
+        return trouble.came
+
     def start_again(self) -> None:
         """As if nothing had been kept yet."""
         shutil.rmtree(self.root / '.cache')
@@ -150,16 +177,21 @@ class Photos(SmallArchive):
 
     WAYS = he_keeps_the_new_one, he_puts_the_earlier_one_back, he_takes_the_file_beside_it_away
 
+    def he_has_nothing_to_settle(self, photo: Path, beside: Path) -> None:
+        """It is a copy of a scan that is whole."""
+        self.assertEqual((self.photos / 'parked.jpg').read_bytes(), self.PHOTO)
+        self.assertTrue(beside.exists())
+
 
 class TestAtEveryMoment(Photos):
     """Whenever it is killed: the photo goes back exactly, at once, or, when it
     is part the old one and part the new one, after he has settled it."""
 
     @mock.patch.object(os, 'fsync', new=lambda _fd: None)     # which takes most of the time
-    def play(self, command, photo: Path) -> None:
+    def play(self, command, photo: Path, ways=Photos.WAYS) -> None:
         beside = photo.with_name(photo.name + '_exiftool_tmp')
         found = set()
-        settling = itertools.cycle(self.WAYS)
+        settling = itertools.cycle(ways)
         for early in (True, False):
             for moment in itertools.count(1):
                 came = self.cut_off(command, moment, early)
@@ -195,7 +227,15 @@ class TestAtEveryMoment(Photos):
         self.play(self.after_a_move, self.photos / 'moved.jpg')
 
     def test_a_copy_that_the_command_made(self):
-        self.play(self.into_a_copy, self.photos / 'filed.jpg')
+        self.play(self.into_a_copy, self.photos / 'filed.jpg', [Photos.he_has_nothing_to_settle])
+
+    def test_a_copy_that_it_wrote_into_a_second_time(self):
+        """The scan is as the first one found it, not the second."""
+        def command(now):
+            self.into_a_copy(lambda: None)
+            now()
+            self.write(self.photos / 'filed.jpg', AT_THE_END)
+        self.play(command, self.photos / 'filed.jpg', [Photos.he_has_nothing_to_settle])
 
 
 class TestHeWentOnWithThePhoto(Photos):
@@ -330,6 +370,41 @@ class TestTheFileBesideIt(Photos):
             (self.photos / '1963' / 'wedding.jpg').write_bytes(b'cropped')
         self.assert_undone_and_redone()
 
+    def test_one_that_a_later_command_left(self):
+        """The earlier command had finished with the photo, so that one is not
+        about to be settled: the later one is taken back first."""
+        for later in (lambda: self.cut_off(self.once, 4), lambda: self.beside.write_bytes(b'from elsewhere')):
+            with self.subTest(later=later), self.command():
+                self.once(lambda: None)
+            with self.subTest(later=later):
+                later()
+                said = self.take_back(1)
+                self.assertNotIn('may be the only whole copy', said)
+                if said:
+                    self.assertRegex(said, r'Take that back first:\n  \S*fha undo 2 ')
+                else:
+                    self.assertEqual((self.photo.read_bytes(), self.beside.read_bytes()),
+                                     (self.PHOTO, b'from elsewhere'))
+            self.start_again()
+            self.beside.unlink()
+            self.photo.write_bytes(self.PHOTO)
+
+    def test_one_from_before_that_gave_way_to_another(self):
+        """fha deletes one that is the same as the photo before it has exiftool
+        write (`_lib.half_written`). The one that exiftool then leaves is its own."""
+        def command(now):
+            self.beside.unlink()
+            self.once(now)
+        for died in (lambda: self.cut_off(command, 4), lambda: self.exiftool_fails(command)):
+            shutil.copy2(self.photo, self.beside)
+            self.before = self.look()
+            with self.subTest(died=died):
+                died()
+                self.he_puts_the_earlier_one_back(self.photo, self.beside)
+                self.assertEqual(self.take_back(), '')
+                self.assertEqual(self.look(), self.before)
+            self.start_again()
+
     def test_the_photo_is_gone(self):
         self.assertTrue(self.cut_off(self.once, 4))
         self.photo.unlink()
@@ -377,12 +452,13 @@ class TestTheFileBesideIt(Photos):
     def test_exiftool_failed_and_the_command_went_on(self):
         """The drive did not answer while it copied, say. The command ended by
         itself, or was killed at a line of its log after that: he had closed
-        the window, and that ends exiftool first. (The two that leave no photo
-        from before the command in that place have no earlier one to give.)"""
+        the window, and that ends exiftool first. (Of one that was written into
+        twice there is no earlier one to give, only the one from before the
+        command.)"""
         for command, name, ways in ((self.once, '1962/wedding.jpg', self.WAYS),
                                     (self.after_a_move, 'moved.jpg', self.WAYS),
                                     (self.twice, '1962/wedding.jpg', self.WAYS[::2]),
-                                    (self.into_a_copy, 'filed.jpg', self.WAYS[::2])):
+                                    (self.into_a_copy, 'filed.jpg', [Photos.he_has_nothing_to_settle])):
             photo, came = self.photos / name, 0
             for line, way in itertools.product(range(8), ways):
                 with self.subTest(command=command.__name__, way=way.__name__, line=line):
@@ -392,31 +468,6 @@ class TestTheFileBesideIt(Photos):
                     self.assert_undone_and_redone()
                 self.start_again()
             self.assertGreaterEqual(came, 5 * len(ways))
-
-    def exiftool_fails(self, command, line: int = 0, after: int = 4) -> bool:
-        """It copied one piece of its own file, or (`after` 3) none. With a
-        `line`, the command is killed when it writes that many more in its log."""
-        left = 10 ** 9
-
-        def now() -> None:
-            nonlocal left
-            left = after
-
-        def moment(do) -> None:
-            nonlocal left
-            left -= 1
-            if left < 0:
-                if line:
-                    trouble.at = Fraction(trouble.moments + line, 3)
-                raise OSError('the drive did not answer')
-            do()
-        with Trouble('off', random.Random(1), 10 ** 9) as trouble, self.command():
-            trouble.in_the_log = True
-            with mock.patch.object(Trouble, 'now', moment), contextlib.suppress(OSError):
-                command(now)
-            for more in ('x.md', 'y.md'):
-                (self.root / 'people' / more).write_text('two', encoding='utf-8')
-        return trouble.came
 
     @mock.patch.object(os, 'fsync', new=lambda _fd: None)
     def test_exiftool_failed_before_it_had_copied_anything(self):
@@ -440,6 +491,79 @@ class TestTheFileBesideIt(Photos):
             self.assertEqual(self.earlier_copy(said), copy)
         shutil.copy2(copy, self.photo)
         self.assert_undone_and_redone()
+
+
+class TestAScanThatIsNotWhole(Photos):
+    """The copy in the library is half written, and nothing shows that the scan
+    it was made from is still as it was. Then the file beside the copy may be
+    all there is."""
+
+    @mock.patch.object(os, 'fsync', new=lambda _fd: None)
+    def test_he_has_changed_it_since(self):
+        parked, spare = self.photos / 'parked.jpg', self.elsewhere / 'spare.jpg'
+        for died in (lambda: self.cut_off(self.into_a_copy, 4), lambda: self.exiftool_fails(self.into_a_copy)):
+            for his in (b'cropped', b'', self.PHOTO[:200_000], bytes(len(self.PHOTO)), None):
+                with self.subTest(his=his and his[:9]):
+                    died()
+                    shutil.move(parked, spare)
+                    if his is not None:
+                        parked.write_bytes(his)
+                        shutil.copystat(spare, parked)       # (its date does not say it)
+                    self.names(self.photos / 'filed.jpg', self.photos / 'filed.jpg_exiftool_tmp')
+                    shutil.move(spare, parked)
+                    self.assert_undone_and_redone()
+                self.start_again()
+
+    def test_he_has_changed_the_copy_since(self):
+        """The scan is whole, and what he has made of the copy is his."""
+        filed = self.photos / 'filed.jpg'
+        for died in (lambda: self.cut_off(self.into_a_copy, 4), lambda: self.exiftool_fails(self.into_a_copy)):
+            for his in (b'cropped', os.urandom(len(self.PHOTO))):
+                with self.subTest(size=len(his)):
+                    died()
+                    filed.write_bytes(his)
+                    self.assert_refused('changed since', '\n  photos/filed.jpg')
+                    self.assertEqual(filed.read_bytes(), his)
+                    filed.unlink()
+                    self.assertEqual(self.take_back(), '')
+                    self.assertEqual(self.look(), self.before)
+                self.start_again()
+
+    def test_another_copy_does_not_stand_for_it(self):
+        """The photo is written into where it lies. A copy of it that the
+        command had made first does not mean that this one goes back."""
+        def command(now):
+            shutil.copy2(self.photo, self.photos / 'copy.jpg')
+            self.once(now)
+        self.assertTrue(self.cut_off(command, 4))
+        self.he_puts_the_earlier_one_back(self.photo, self.beside)
+        self.assert_undone_and_redone()
+
+    def test_the_command_had_changed_it_first(self):
+        """What counts is the scan as exiftool found it."""
+        def command(now):
+            self.photo.write_bytes(self.PHOTO[::-1])
+            self.into_a_copy(now)
+        self.assertTrue(self.cut_off(command, 4))
+        self.assert_undone_and_redone()
+
+    def test_a_file_from_another_day_beside_the_copy(self):
+        filed, beside = self.photos / 'filed.jpg', self.photos / 'filed.jpg_exiftool_tmp'
+        beside.write_bytes(b'from another day')
+        self.before = self.look()
+        with self.command():
+            self.into_a_copy(lambda: None)
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.look(), self.before)
+        self.start_again()
+
+        def command(now):
+            beside.unlink()                   # for another to come in its place
+            self.into_a_copy(now)
+        self.assertTrue(self.cut_off(command, 4))
+        self.he_takes_the_file_beside_it_away(filed, beside)
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.look(), self.before)
 
 
 class TestWhatIsKeptOfIt(Photos):
@@ -664,7 +788,7 @@ class TestWhatHeReads(Photos):
         self.cut_off(self.once, 4)
         self.assertEqual(self.take_back(), """\
 This change cannot be taken back yet. It stopped while words were being written into a photo, and \
-the photo may be damaged. The file beside it may be the only whole copy:
+the photo may be damaged. The second of these may be the only whole copy:
   photos/1962/wedding.jpg
   photos/1962/wedding.jpg_exiftool_tmp
 To settle it, copy the second file to another folder, give the copy the photo's own ending (.jpg), \

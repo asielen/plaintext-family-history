@@ -36,12 +36,17 @@ beside it, `<photo>_exiftool_tmp`, copies that over the photo and deletes it.
 Until that is over the photo as it was is kept whole, in `000412.7.aside`. If
 the command was killed just then, the photo may be part the one and part the
 other, and the file beside it may be the only whole copy of the new one. So an
-undo leaves both alone, and says how to settle it, unless the photo was not
-touched yet or the two are the same (`_Kept.torn_photos`). With no such file
-there, exiftool does the same thing again to a copy: that tells its work from
-what somebody has done to the photo since. When exiftool alone failed there
-and the command went on, the log holds the whole photo from before, and what
-is in the file beside it, so he can settle it in the same ways.
+undo leaves both alone, and says how to settle it (`_Kept.torn_photos`), unless
+the two are the same or the scan is whole (`_Change.can_go`): it holds what the
+log noted just before exiftool ran. The scan is the photo itself, not touched
+yet, or the file it is a copy of, as when one from the inbox is filed. With no
+such file there, exiftool does the same thing again to a copy: that tells its
+work from what somebody has done to the photo since.
+  When exiftool alone failed there, the command asks the same (`_lib.
+leftover_can_go`): it can take away its copy of a whole scan, and what exiftool
+left, and nobody has to look at anything. Of any other photo the log holds the
+whole one from before, and what is in the file beside it, so he can settle it
+in the same ways.
 
 WHOSE FILE IT IS. A file that is not as the command left it is left alone, and
 what is in it decides that, not its date. A command that was killed has noted
@@ -97,6 +102,8 @@ CODE MAP
     _Recorder.one_part / _go_on / _note_mark
                              - a command in many parts, each with a log of its own
     _differences             - what sets two versions of a photo apart
+    _Change.follow / can_go  - where a scan went; whether it is whole, so that what
+                               exiftool left beside a copy of it can be deleted
     _tidy                    - drops the oldest changes
   Taking back
     _History / _Kept         - the changes kept in .cache/undo, and one of them
@@ -490,6 +497,10 @@ class _Change:
         self.items: list[_Item] = []
         self.by_key: dict[tuple[str, str], _Item] = {}
         self.waiting: dict[int, _Step] = {}   # announced, not yet judged
+        self._from: dict[tuple, tuple] = {}   # a path a file was moved or copied to -> where that was at first
+        self._moved: dict[tuple, tuple] = {}  # that place -> where the command has moved the file itself
+        self._noted: dict[tuple, set[str]] = {}    # and what was in it when exiftool began on it, or on a copy
+        self._beside: dict[int, _Item] = {}   # a file that exiftool was to make -> the photo it was to go over
         self.path: Path | None = None         # its log
         self.is_undo = False                  # what an undo did, not a command
 
@@ -511,6 +522,52 @@ class _Change:
         for item, now, holds, edits in found:
             item.now, item.holds, item.edits = now, holds, edits
         return found
+
+    def follow(self, step: _Step, source: tuple[str, str] | None) -> None:
+        """Something is about to happen: remember where each file comes from
+        (`source` is that of a copy), and what exiftool finds in a photo."""
+        came = [(self.key(*source), step.pairs[0][0])] if source else [
+            (self.key(a.base, a.rel), b) for a, b in step.pairs if step.kind == 'rename']
+        for was_at, item in came:
+            # (A document put back from a copy in the temporary folder is the one it was.)
+            if was_at[0] != 'outside' or step.before[item.n][0] == _NONE:
+                key = self.key(item.base, item.rel)
+                home = self._from[key] = self._from.get(was_at, was_at)
+                if not source and self._moved.get(home, home) == was_at:
+                    self._moved[home] = key
+        if step.kind == 'outside':
+            photo, *besides = (item for item, _none in step.pairs)
+            self._beside |= {beside.n: photo for beside in besides}
+            if 'sha' in (step.told or ()):
+                self._noted.setdefault(self.first_at(photo), set()).add(step.told['sha'])
+
+    def first_at(self, item: _Item) -> tuple[str, str]:
+        """Where the file at a path, or the one it is a copy of, was at first."""
+        key = self.key(item.base, item.rel)
+        return self._from.get(key, key)
+
+    def places_of(self, base: str, rel: str) -> list[_Item]:
+        """The paths a file from before the command was at, was moved to or
+        was copied to. (Also one that cannot be told by what is in it now: a
+        photo that was cut off while it was written.)"""
+        return [i for i in self.items if self.first_at(i) == self.key(base, rel)]
+
+    def photo_of(self, beside: _Item) -> _Item | None:
+        """The photo or document this command had exiftool make this file
+        beside; None for any other file."""
+        return None if self.original(beside) else self._beside.get(beside.n)
+
+    def can_go(self, beside: _Item) -> bool:
+        """Whether a file that exiftool left can be deleted, because the scan is
+        whole: its bytes are what the log noted before exiftool ran. The scan is
+        the photo itself, or the file it is a copy of, wherever the command has
+        moved that. Anything short of that is for him to look at
+        (`torn_photos`), and so is one where another lay before the command."""
+        if (photo := self.photo_of(beside)) is None or beside.was != _NONE:
+            return False
+        home = self.first_at(photo)
+        return any(_look(scan)[0] == 'file' and _sha_of(scan, sys.maxsize) in self._noted.get(home, ())
+                   for scan in {photo.path, self.places.path_of(*self._moved.get(home, home))})
 
     def is_changed(self, item: _Item) -> bool:
         """Whether the command left this path other than it found it."""
@@ -708,8 +765,9 @@ def _listen(recorder: '_Recorder'):
     if not _listening:
         sys.addaudithook(_audit)              # for good: Python has no way to take one off
         _listening = True
-    watchers = {'outside_write_watcher': recorder.outside_write, 'part_watcher': recorder.one_part,
-                'minted_watcher': recorder.minted, 'change_number': recorder.number}
+    watchers = {'outside_write_watcher': recorder.outside_write, 'leftover_can_go': recorder.leftover_can_go,
+                'part_watcher': recorder.one_part, 'minted_watcher': recorder.minted,
+                'change_number': recorder.number}
     before = {name: getattr(_lib, name) for name in watchers}
     vars(_lib).update(watchers)
     _recorder = recorder
@@ -952,6 +1010,14 @@ class _Recorder(_Change):
             yield
         finally:
             self.see('outside', ())           # it is done: look at the file now
+
+    def leftover_can_go(self, photo: str | Path) -> bool:
+        """Whether the command can delete what exiftool, which has just
+        stopped, left beside a photo (`_lib.leftover_can_go`)."""
+        with self._ours(), contextlib.suppress(Exception):
+            base, rel = self.places.name_of(str(photo))
+            return self.can_go(self.by_key[self.key(base, rel + _BESIDE)])
+        return False
 
     def minted(self, ids) -> None:
         """The command has new IDs (`_lib.mint_ids`), and is about to use them."""
@@ -1474,8 +1540,9 @@ class _Recorder(_Change):
         if self._ids:
             self._note({'ids': self._ids})
             self._ids = []
-        self._note({'do': step.kind, 'n': step.n, 'at': step.at,
-                    **({'source': self._pair(step.source)} if step.source else {}),
+        source = self._pair(step.source) if step.source else None
+        self.follow(step, source)
+        self._note({'do': step.kind, 'n': step.n, 'at': step.at, **({'source': source} if source else {}),
                     'pairs': [[a.n, b.n if b else 0] for a, b in step.pairs],
                     'open': sorted(self._writing), **({'told': step.told} if step.told else {})},
                    sync=True)
@@ -2005,11 +2072,9 @@ class _Kept(_Change):
         self._first: dict | None = None       # or it had not come to the end of this one yet
         self._open: set[int] = set()          # items that were still being written then
         self._begun: dict[int, float] = {}    # when the command began to write each of its items
-        self._from: dict[tuple, tuple] = {}   # a path a file was moved or copied to -> where that was at first
         self.ids: set[str] = set()            # that the command minted
         self._at_photos: list[_Step] = []     # exiftool was at these when it was cut off
         self._failed: _Step | None = None     # or had just stopped, and left its own file there
-        self._untouched: set[int] = set()     # it had not touched these yet
         self.whole: dict[int, tuple] = {}     # one it was at -> (the photo before that, its sha, its date)
         self._read(up_to)
 
@@ -2037,8 +2102,6 @@ class _Kept(_Change):
         not judged by the disk again when that has changed."""
         end = {'end': self.end['end'] if self.end else self.path.stat().st_mtime,
                'files': self.count_files(), **more}
-        if self._untouched:
-            end['untouched'] = sorted(self._untouched)
         log = log or self.go_on()
         try:
             for item in self.items:
@@ -2061,13 +2124,6 @@ class _Kept(_Change):
         if not self.unended and not self.end.get('cut'):
             return {}
         return self.head.get('part') or self.mark or {'parts': 0, **(self._first or {})}
-
-    def places_of(self, base: str, rel: str) -> list[_Item]:
-        """The paths a file from before the command was at, was moved to or
-        was copied to. (Also one that cannot be told by what is in it now: a
-        photo that was cut off while it was written.)"""
-        return [i for i in self.items if (key := self.key(i.base, i.rel))
-                and self._from.get(key, key) == self.key(base, rel)]
 
     def _take(self, entry: dict, at: int) -> None:
         """One line of the log."""
@@ -2112,10 +2168,7 @@ class _Kept(_Change):
             step = _Step(entry['do'], pairs, told=entry.get('told'), n=entry['n'], at=entry['at'],
                          source=self.places.path_of(*entry['source']) if 'source' in entry else None)
             step.before = {i.n: (i.now, i.holds, i.edits) for pair in pairs for i in pair if i}
-            came = [(self.key(*entry['source']), pairs[0][0])] if 'source' in entry else [
-                (self.key(a.base, a.rel), b) for a, b in pairs if step.kind == 'rename']
-            for source, item in came:
-                self._from[self.key(item.base, item.rel)] = self._from.get(source, source)
+            self.follow(step, entry.get('source'))
             self.waiting[step.n] = step
             self.last_step = step.n
             self.mark = None
@@ -2152,7 +2205,6 @@ class _Kept(_Change):
             self.finishing['done'] = entry['step']
         elif 'end' in entry:
             self.end, self.stub = entry, entry.get('stub')
-            self._untouched.update(entry.get('untouched', ()))
 
     def _judge_cut_short(self) -> None:
         """The command was cut off: its last write may or may not have
@@ -2206,9 +2258,9 @@ class _Kept(_Change):
             item.sha = None
 
     def torn_photos(self) -> list[tuple[_Item, _Item]]:
-        """The photos that may be damaged, each with the file beside it that
-        may be its only whole copy (the top of this file says how that comes
-        about).
+        """The photos that may be damaged, each with the file exiftool left
+        that may be its only whole copy (the top of this file says how that
+        comes about).
 
         Of a photo exiftool was at when the command was cut off, this first
         makes sure what is there now: the photo as it was, or nothing but
@@ -2219,33 +2271,35 @@ class _Kept(_Change):
             now, holds, edits = step.before[photo.n]
             if 'from' in told:
                 self.whole[photo.n] = self.path.parent / told['from'], told['sha'], now[2]
-            there, beside = _look(photo.path), photo.path + _BESIDE
+            there, beside = _look(photo.path), self.by_key[self.key(photo.base, photo.rel + _BESIDE)]
             if there[0] != 'file':
                 continue
             sha = _sha_of(photo.path, sys.maxsize)
             photo.now, photo.holds, photo.edits, photo.sha = there, None, None, sha
             if sha == told.get('sha'):
                 photo.holds, photo.edits = holds, edits
-                self._untouched.add(photo.n)
-            elif not (_sha_of(beside, sys.maxsize) == sha if _look(beside)[0] == 'file'
-                      else 'args' in told and self._is_exiftools_work(photo, told)):
+            elif not (self._is_exiftools_work(photo, told) if _look(beside.path)[0] != 'file' else
+                      _sha_of(beside.path, sys.maxsize) == sha or 'from' in told and self.can_go(beside)
+                      and _is_made_of(photo.path, beside.path, str(self.whole[photo.n][0]))):
                 photo.now, photo.edits, photo.sha = _CHANGED_SINCE, holds or edits, None
         torn = []
         for beside in self.items:
-            photo = self.by_key.get(self.key(beside.base, beside.rel.removesuffix(_BESIDE)))
-            if photo in (beside, None) or beside.was != _NONE or self.original(beside):
-                continue                      # it was there before the command, here or elsewhere
+            photo, left = self.photo_of(beside), _look(beside.path)[0] == 'file'
+            if photo is None or beside.now[0] != 'file':
+                continue                      # what is there now, if anything, is of a later command
+            if _look(photo.path)[0] != 'file':       # perhaps the command itself has put it back
+                home = self.first_at(photo)
+                photo = self.by_key.get(self._moved.get(home, home), photo)
             there = _look(photo.path)
-            if _look(beside.path)[0] != 'file':
-                if beside.sha and there[0] == 'file' and _sha_of(photo.path, sys.maxsize) == beside.sha:
-                    # As he was told, he has put the new one in the place of the photo.
-                    photo.now, photo.holds, photo.sha = there, None, beside.sha
-                continue
-            if ((photo.holds or photo.n in self._untouched) and self.as_left(photo, there, careful=True)
-                    or there[0] == 'file' and _sha_of(photo.path, sys.maxsize) == _sha_of(
-                        beside.path, sys.maxsize)):
-                continue
-            torn.append((photo, beside))
+            sha = _sha_of(photo.path, sys.maxsize) if there[0] == 'file' else None
+            if not left:                      # he has done with it as he was told
+                if sha == beside.sha:
+                    photo.now, photo.holds, photo.sha = there, None, sha
+                beside.now, beside.sha = _NONE, None
+            elif not (sha == _sha_of(beside.path, sys.maxsize) or self.can_go(beside)
+                      # (Or the command has put another file in its place.)
+                      or photo.holds and self.as_left(photo, there, careful=True)):
+                torn.append((photo, beside))
         return torn
 
     def _is_exiftools_work(self, photo: _Item, told: dict) -> bool:
@@ -2254,6 +2308,8 @@ class _Kept(_Change):
         to a copy of the photo as it was: one it had finished with is like
         that copy now, and one it was cut off in is part the one and part the
         other."""
+        if 'args' not in told:
+            return False
         folder, stem = self.path.parent, f'{self.path.stem}.again'
         copy = stem + Path(photo.path).suffix
         own = {name: f'{stem}.{n}' for n, name in enumerate(told['files'])}
@@ -3175,7 +3231,7 @@ def _refuse_torn(history: _History, change: _Kept, copies: bool = True) -> None:
     what, part = (('document', 'the last pages') if ending.lower() == '.pdf'
                   else ('photo', 'the lower part'))
     out = [f'This change cannot be taken back yet. It stopped while words were being written into a '
-           f'{what}, and the {what} may be damaged. The file beside it may be the only whole copy:']
+           f'{what}, and the {what} may be damaged. The second of these may be the only whole copy:']
     for photo, beside in torn:
         out += [f'  {photo.shown}', f'  {beside.shown}']
     # Half a picture still opens, so "does it open?" is the wrong question.

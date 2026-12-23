@@ -25,6 +25,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +45,7 @@ from tests.test_process_more_and_people import SID, THOMAS
 from tests.test_undo_random import SwitchedOff, Trouble, made_up_exiftool, photograph, settle_a_torn_photo
 
 MARK = b'\nKEYWORDS '
+WRITERS = {name: getattr(process, name) for name in ('_run_exiftool_embed_source', '_run_exiftool_remove_source')}
 
 
 class InTheFile:
@@ -56,14 +58,17 @@ class InTheFile:
         except ValueError:
             raise RuntimeError(_lib.half_written(Path(path)) or 'exiftool failed reading it') from None
 
+    def told(self, path, words):
+        """What `made_up_exiftool` is told to put these words there."""
+        held = Path(path).read_bytes()
+        at, new = len(held.partition(MARK)[0]), MARK + json.dumps(words).encode() if words else b''
+        return [f'-at={at}', f'-drop={len(held) - at}', f'-words={new.hex()}']
+
     def write(self, path, words):
         if why := _lib.half_written(Path(path), tidy=True):
             return why
-        held = Path(path).read_bytes()
-        at, new = len(held.partition(MARK)[0]), MARK + json.dumps(words).encode() if words else b''
-        args = [f'-at={at}', f'-drop={len(held) - at}', f'-words={new.hex()}']
-        ours = undo._recorder._ours() if undo._recorder else contextlib.nullcontext()
-        with _lib.outside_write(path, args), ours:      # (nobody hears of what another program writes)
+        args = self.told(path, words)
+        with _lib.outside_write(path, args), unheard():
             made_up_exiftool([*args, str(path)])
 
     def embed(self, path, sid, extra_keywords=None, **_k):
@@ -72,6 +77,11 @@ class InTheFile:
     def remove(self, path, sid, extra_keywords=None, **_k):
         gone = {f'SOURCE: {sid}', *(extra_keywords or [])}
         return self.write(path, [word for word in self.read(path) if word not in gone])
+
+
+def unheard():
+    """Nobody hears of what another program writes."""
+    return undo._recorder._ours() if undo._recorder else contextlib.nullcontext()
 
 
 class CutShortBase(BatchBase):
@@ -293,6 +303,211 @@ class AtEveryMoment(CutShortBase):
             self.file('inbox/will.notes.md',
                       b'---\ntitle: A will\nasset_elsewhere: true\nasset_path: the courthouse\n---\nMine.\n')
         self.every_moment(make, 'inbox/*', 'inbox/will.notes.md')
+
+
+class OnlyExiftoolDied(CutShortBase):
+    """Something ends exiftool while it writes, and fha goes on: it puts back
+    what it was filing. The file that exiftool left goes as well when the log
+    of the command shows that the scan is whole, so there is nothing for him to
+    look at, and nothing to undo."""
+
+    def setUp(self):
+        super().setUp()
+        self.doomed, self.meanwhile, self.torn = ['farm.', 'letter_'], lambda: None, []
+        for where, name, fake in ((_lib, '_run_exiftool', self.exiftool),
+                                  *((process, name, real) for name, real in WRITERS.items())):
+            patch = mock.patch.object(where, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.letter = b'%PDF-1 ' + b'a letter ' * 30
+
+    def exiftool(self, args, path, **_k):
+        """exiftool, as `_lib` starts it to write keywords. In a file with a
+        name that is `doomed` it is ended, once, when that is half the old one
+        and half the new one, and the new one is whole beside it."""
+        doomed = next(filter(path.name.startswith, self.doomed), None)
+        words = self.store.read(path)
+        for sign, word in re.findall('^-XMP-dc:Subject([-+])=(.*)$', Path(args[1]).read_text(encoding='utf-8'), re.M):
+            words = [w for w in words if w != word] + [word] * (sign == '+')
+
+        def moment(do):
+            do()
+            old, new = made_up_exiftool.last[1:]
+            if doomed and path.read_bytes() not in (old, new, new[:len(old)]):
+                raise ChildProcessError
+        with unheard():
+            try:
+                made_up_exiftool([*self.store.told(path, words), str(path)], moment=moment)
+            except ChildProcessError:
+                self.assertEqual(_lib.exiftool_tmp_of(path).read_bytes(), made_up_exiftool.last[2])
+                self.doomed.remove(doomed)
+                self.torn.append(path.relative_to(self.archive).as_posix())
+                self.meanwhile()
+                return SimpleNamespace(returncode=9, stdout='', stderr='')
+        return SimpleNamespace(returncode=0, stdout='    1 image files updated\n', stderr='')
+
+    def assert_he_hears_no_more_of_it(self, said):
+        self.assertEqual(len(self.torn), 1)
+        self.assertIn('exiftool stopped with exit code 9', said)
+        for word in ('damaged', '_exiftool_tmp', ' undo'):
+            self.assertNotIn(word, said)
+        self.assertEqual([name for name in self.held() if name.endswith('_exiftool_tmp')], [])
+        self.assertEqual((self.notices('inbox/none.txt', 'x'), self.doctor()[0]), ([], []))
+
+    def test_a_photo_from_the_inbox_is_back_there(self):
+        for argv in (['inbox/scans/farm.png'], ['inbox/scans/farm*', '--yes'],
+                     ['inbox/scans/farm*', '--variants', 'one', '--yes']):
+            with self.subTest(argv=argv):
+                self.start_again()
+                self.file('inbox/scans/farm.png', _png(1))
+                self.file('inbox/scans/farm.notes.md', b'---\ntitle: The farm\n---\nMine.\n')
+                if '--variants' in argv:
+                    self.file('inbox/scans/farm-back.png', _png(2))
+                before = photograph(self.archive)
+                code, out, err = self.run_cli(*argv)
+                self.assertEqual((code, self.torn), (EXIT_FAILURE, ['photos/_from-archive/farm.png']), out + err)
+                self.assert_he_hears_no_more_of_it(out + err)
+                now = photograph(self.archive)       # (a set may leave the folders it made)
+                self.assertEqual({k: v for k, v in now.items() if v != 'folder' or k in before}, before)
+                code, out, err = self.run_cli(*argv)
+                self.assertEqual(code, EXIT_CLEAN, out + err)
+                self.assert_on_record(before)
+
+    def test_a_photo_that_joins_a_source_goes_back_too(self):
+        self.file('inbox/house.png', _png(2))
+        self.assertEqual(self.run_cli('inbox/house.png')[0], EXIT_CLEAN)
+        self.file('inbox/farm.png', _png(1))
+        before, argv = photograph(self.archive), ['photos/_from-archive/house.png', '--more', 'inbox/farm.png', 'back']
+        code, out, err = self.run_cli(*argv)
+        self.assertEqual((code, self.torn), (EXIT_FAILURE, ['photos/_from-archive/farm.png']), out + err)
+        self.assert_he_hears_no_more_of_it(out + err)
+        self.assertEqual(photograph(self.archive), before)
+        self.assertEqual(self.run_cli(*argv)[0], EXIT_CLEAN)
+        self.assert_on_record(before)
+
+    def test_the_others_of_many_are_filed(self):
+        self.file('inbox/farm.png', _png(1))
+        self.file('inbox/table.png', _png(2))
+        code, out, err = self.run_cli('inbox/*', '--yes')
+        self.assertEqual((code, len(self.records())), (EXIT_FAILURE, 1))
+        self.assertIn('Failed, and left where they were:', out)
+        self.assert_he_hears_no_more_of_it(out + err)
+        self.assertEqual(self.run_cli('inbox/*', '--yes')[0], EXIT_CLEAN)
+        self.assert_on_record({})
+
+    def test_a_letter_is_filed_without_the_keyword(self):
+        for name, more in (('inbox/letter.pdf', ()), ('inbox/lett*', ('--yes',)), ('documents/Ada/letter.pdf', ())):
+            with self.subTest(name=name, more=more):
+                self.start_again()
+                self.file(name.replace('lett*', 'letter.pdf'), self.letter)
+                before = photograph(self.archive)
+                code, out, err = self.run_cli(name, '--type', 'letter', *more)
+                self.assertEqual(code, EXIT_CLEAN, out + err)
+                self.assertIn('was filed without its SOURCE: ', out + err)
+                self.assert_he_hears_no_more_of_it(out + err)
+                self.assertEqual({data for name, data in self.held().items() if name.endswith('.pdf')}, {self.letter})
+                self.assert_on_record(before)
+                self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
+
+    def test_the_scan_is_not_the_same_any_more(self):
+        """Then what exiftool left may be all there is, so it stays, and he hears of it."""
+        self.file('inbox/farm.png', _png(1))
+        self.meanwhile = lambda: self.file('inbox/processed/farm.png', b'cropped')
+        code, _out, err = self.run_cli('inbox/farm.png')
+        self.assertEqual(code, EXIT_FAILURE)
+        self.assertIn('may be the only whole copy, so do not delete it', err)
+        [left] = [data for name, data in self.held().items() if name.endswith('_exiftool_tmp')]
+        self.assertEqual(left, made_up_exiftool.last[2])
+
+    def test_he_has_no_other_copy_of_it(self):
+        """A photo in a folder is moved, and one in his library is written into
+        where it lies. So many stop there, and `fha undo` says where the two
+        are that he has to look at."""
+        for (name, dest, item), many, way in itertools.product(
+                (('inbox/album/farm.png', 'photos/_from-archive/farm.png', 'inbox/album'),
+                 ('photos/Trip/farm.png',) * 3), (False, True), ('the new one', 'the earlier one', 'as it is')):
+            with self.subTest(name=name, many=many, way=way):
+                self.start_again()
+                self.file(name, _png(1))
+                if item != name:
+                    self.file(f'{item}/notes.md', b'---\ntitle: The album\nsource_type: photo\n---\nMine.\n')
+                if many:
+                    self.file('inbox/z.png', _png(3))
+                before = photograph(self.archive)
+                if many:
+                    self.file('photos/Trip/a.png', _png(2))
+                argv = ['photos/Trip/a.png', item, 'inbox/z.png', '--yes'] if many else [item]
+                code, out, err = self.run_cli(*argv)
+                self.assertEqual((code, self.torn), (EXIT_FAILURE, [dest]), out + err)
+                self.assertIn('may be the only whole copy, so do not delete it', out + err)
+                self.assertRegex(out + err, r'Run `\S*fha undo.*` to put it back as it was, then the same')
+                if many:
+                    self.assertIn('could not be put back as it was, so the filing stopped there:', out)
+                    self.assertIn('Not reached, and left where they were:\n  inbox/z.png', out)
+
+                photo, beside, now = self.archive / name, self.archive / f'{dest}_exiftool_tmp', self.held()
+                code, said = self.undo()
+                self.assertEqual((code, self.held()), (EXIT_ERRORS, now))
+                self.assertIn(f'\n  {name}\n  {dest}_exiftool_tmp\n', said)
+                earlier = self.archive / said.partition('kept here: ')[2].splitlines()[0]
+                self.assertEqual(earlier.read_bytes(), _png(1))
+                if way != 'as it is':
+                    shutil.copy2(beside if way == 'the new one' else earlier, photo)
+                beside.unlink()
+                code, said = self.undo()
+                self.assertEqual(code, EXIT_CLEAN, said)
+                now = photograph(self.archive)
+                self.assertEqual({k: v for k, v in now.items() if k in before or not many}, before)
+                self.assertEqual(self.run_cli(*(argv[1:] if many else argv))[0], EXIT_CLEAN)
+                self.assert_on_record(before)
+
+
+class BothDied(CutShortBase):
+    """The power goes when a photo in the library is half the old one and half
+    the new one. `fha undo` looks at the scan it is a copy of."""
+
+    def setUp(self):
+        super().setUp()
+        self.file('inbox/farm.png', _png(1))
+
+    def half_way(self, *argv):
+        """Cut a filing short just then. Returns everything as it was before,
+        the photo, and the file beside it."""
+        for at in range(1, 100):
+            before = photograph(self.archive)
+            self.cut_short(*argv, at=at)
+            if made_up_exiftool.last:
+                photo, old, new = made_up_exiftool.last
+                beside = _lib.exiftool_tmp_of(photo)
+                if photo.read_bytes() not in (old, new) and beside.exists():
+                    return before, photo, beside
+            self.start_again()
+        self.fail('it never was half way')
+
+    def test_the_scan_is_whole(self):
+        for argv in (['inbox/farm.png'], ['inbox/*', '--yes']):
+            with self.subTest(argv=argv):
+                self.start_again()
+                before, photo, beside = self.half_way(*argv)
+                now = photograph(self.archive)
+                code, said = self.undo()
+                self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), said)
+                for path in (photo, beside):
+                    self.assertIn(path.relative_to(self.archive).as_posix(), said)
+                self.assertEqual((self.undo('--redo')[0], photograph(self.archive)), (EXIT_CLEAN, now))
+                self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
+                self.assertEqual(self.run_cli(*argv)[0], EXIT_CLEAN)
+                self.assert_on_record(before)
+
+    def test_the_scan_is_not_the_same_any_more(self):
+        _before, photo, beside = self.half_way('inbox/farm.png')
+        self.file('inbox/processed/farm.png', b'cropped')
+        now = photograph(self.archive)
+        code, said = self.undo()
+        self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, now))
+        for word in ('may be the only whole copy', 'Nothing was changed.',
+                     *(f'\n  {path.relative_to(self.archive).as_posix()}\n' for path in (photo, beside))):
+            self.assertIn(word, said)
 
 
 class WhatHeIsTold(CutShortBase):
