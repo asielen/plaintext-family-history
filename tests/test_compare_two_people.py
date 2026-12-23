@@ -277,6 +277,21 @@ class RelativesTests(_Base):
         self.assertEqual([row['a'][0]['person'], row['b'][0]['person']], [ADA, OTHER_ADA])
         self.assertIn(f'fha compare {ADA} {OTHER_ADA}', row['note'])
 
+    def test_a_relative_matched_by_another_name_says_which_and_middle_names_too(self):
+        self.a.source([_parent(ADA, TOM)])
+        self.a.source([_parent(OTHER_ADA, TWIN)])
+        for one, other, said in (
+                ({'name': 'Ada Shaw', 'name_at_birth': 'Ada Hartley'}, {'name': 'Ada Hartley'},
+                 'Both have the name Ada Hartley.'),
+                ({'name': 'Ada Jane Hartley'}, {'name': 'Ada Louise Hartley'},
+                 'One name on two records. The middle names differ: Jane, Louise.')):
+            with self.subTest(said=said):
+                self.a.person(ADA, **one)
+                self.a.person(OTHER_ADA, **other)
+                note = self.one_row(self.pair(), 'agree', 'children')['note']
+                self.assertTrue(note.startswith(f'{said} `'), note)
+                self.assertTrue(note.endswith(f'fha compare {ADA} {OTHER_ADA}` sets those side by side.'), note)
+
     def test_two_adas_born_years_apart_are_not_offered_as_a_match(self):
         self.a.source([_parent(ADA, TOM), _vital('birth', ADA, '1875')])
         self.a.source([_parent(OTHER_ADA, TWIN), _vital('birth', OTHER_ADA, '1890')])
@@ -375,6 +390,61 @@ class NamesAndRecordsTests(_Base):
         self.assertEqual(self.one_row(self.pair(), 'differ', 'name')['note'], 'Spelled almost the same.')
         self.a.person(TWIN, 'George Shaw')
         self.assertIn('No name', self.one_row(self.pair(), 'differ', 'name')['note'])
+
+    def test_middle_names_that_differ_are_told_beside_a_name_that_agrees(self):
+        for one, other, middles in (
+                ('Thomas Edward Hartley', 'Thomas William Hartley', 'Edward, William'),
+                ('THOMAS EDWARD HARTLEY', 'Thomas John William Hartley', 'Edward, John William'),
+                ('Thomas Edward Hartley', 'Thomas E. Hartley', None),
+                ('Thomas Edward Hartley', 'Thomas William Edward Hartley', None),
+                ('Thomas Edward Hartley', 'Thomas Hartley', None),
+                ('Thomas Edward van Hartley', 'Thomas van Hartley', None),
+                ('Thomas "Tom" Hartley', 'Thomas Edward Hartley', None)):
+            with self.subTest(one=one, other=other):
+                self.a.person(TOM, one)
+                self.a.person(TWIN, other)
+                self.assertEqual(self.one_row(self.pair(), 'agree', 'name')['note'],
+                                 middles and f'The middle names differ: {middles}.')
+
+    def test_a_surname_she_had_at_another_time_is_no_middle_name(self):
+        self.a.person(TOM, 'Margaret Cole Hartley', name_at_birth='Margaret Ann Cole')
+        self.a.person(TWIN, 'Margaret Ann Hartley')
+        self.assertIsNone(self.one_row(self.pair(), 'agree', 'name')['note'])
+
+    def test_a_full_name_on_file_for_both_settles_the_middle_names(self):
+        self.a.person(TOM, 'Thomas Edward Hartley', name_variants=['Thomas William Hartley'])
+        self.a.person(TWIN, 'Thomas William Hartley')
+        self.assertEqual(self.one_row(self.pair(), 'agree', 'name')['note'],
+                         'Both have the name Thomas William Hartley.')
+
+    def test_the_name_that_matched_is_told_when_it_is_not_the_main_one_of_both(self):
+        self.a.person(TWIN, 'Margaret Cole')
+        for field in ('name_at_birth', 'married_name', 'also_known_as', 'name_variants'):
+            for typed, said in (('Margaret Cole', 'Both have the name Margaret Cole.'),
+                                ('Margaret A. Cole', 'Margaret A. Cole matches Margaret Cole.')):
+                with self.subTest(field=field, typed=typed):
+                    many = field in ('also_known_as', 'name_variants')
+                    self.a.person(TOM, 'Margaret Hartley', **{field: [typed] if many else typed})
+                    row = self.one_row(self.pair(), 'agree', 'name')
+                    self.assertEqual(self.cells(row), [['Margaret Hartley', typed], ['Margaret Cole']])
+                    self.assertEqual(row['note'], said)
+
+    def test_a_name_he_marked_private_matches_and_is_not_printed(self):
+        self.a.person(TOM, 'Margaret Hartley', name_at_birth={'value': 'Margaret Cole', 'restricted': True})
+        self.a.person(TWIN, 'Margaret Cole')
+        row = self.one_row(self.pair(), 'agree', 'name')
+        self.assertEqual(self.cells(row), [['Margaret Hartley'], ['Margaret Cole']])
+        self.assertEqual(row['note'], 'A name you marked private matches.')
+
+    def test_a_name_taken_off_a_record_since_the_last_index_is_not_called_private(self):
+        self.a.person(TOM, 'Margaret Hartley', name_at_birth='Margaret Cole')
+        self.a.person(TWIN, 'Margaret Cole')
+        self.a.build()
+        self.a.person(TOM, 'Margaret Hartley')
+        _code, text = self.cli(TOM, TWIN, '--json', build=False)
+        self.assertIn('index may be stale', text)
+        row = self.one_row(json.loads(text[text.index('{'):])['data'], 'agree', 'name')
+        self.assertEqual(row['note'], 'Another name on file matches.')
 
     def test_a_junior_and_a_senior_differ_since_a_man_is_both_in_his_time(self):
         self.a.person(TOM, 'Thomas Hartley Jr.')

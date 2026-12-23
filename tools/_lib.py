@@ -34427,6 +34427,23 @@ def _as_written_word(word: str) -> str:
     return word[:1].upper() + word[1:].lower() if word.isupper() and len(word) > 1 else word
 
 
+def _name_form(text: str, main: bool = False, surname: str = '') -> dict | None:
+    """One name in the parts two names are compared by, or None when it cannot
+    be compared: a placeholder, or a name of one word. A sort surname he set
+    wins over the last word (SPEC §13)."""
+    if is_placeholder_name(text):
+        return None
+    core, suffix = strip_generational_suffix(name_words(text))
+    if len(core) < 2:
+        return None
+    given, surname_word = person_name_key(core[0]), surname or core[-1]
+    surname = person_name_key(surname_word)
+    if not given or not surname:
+        return None
+    return {'given': given, 'surname': surname, 'suffix': suffix, 'main': main,
+            'given_word': core[0], 'surname_word': surname_word}
+
+
 def _duplicate_name_forms(conn: sqlite3.Connection,
                           persons: dict) -> dict[str, list[dict]]:
     """Every person's comparable name forms: {pid: [{given, surname, suffix,
@@ -34460,24 +34477,12 @@ def _duplicate_name_forms(conn: sqlite3.Connection,
         seen: set[tuple] = set()
         kept: list[dict] = []
         for text, main in forms:
-            if is_placeholder_name(text):
-                continue
-            core, suffix = strip_generational_suffix(name_words(text))
-            if len(core) < 2:
-                continue
-            given = person_name_key(core[0])
-            surname_word = core[-1]
-            if main and surnames.get(pid):
-                surname_word = surnames[pid]
-            surname = person_name_key(surname_word)
-            if not given or not surname:
-                continue
-            key = (given, surname, suffix)
-            if key in seen:
+            form = _name_form(text, main, surnames.get(pid, '') if main else '')
+            key = form and (form['given'], form['surname'], form['suffix'])
+            if form is None or key in seen:
                 continue
             seen.add(key)
-            kept.append({'given': given, 'surname': surname, 'suffix': suffix,
-                         'main': main, 'given_word': core[0], 'surname_word': surname_word})
+            kept.append(form)
         if kept:
             out[pid] = kept
     return out

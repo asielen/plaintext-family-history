@@ -86,9 +86,11 @@ from _lib import (
     joined_life_problems,
     load_fha_yaml,
     load_not_same_person,
+    name_words,
     normalize_id,
     open_index_db,
     parentage_parties,
+    person_alias_mirror,
     person_name_key,
     person_name_refusal,
     person_vital_window,
@@ -101,6 +103,7 @@ from _lib import (
     role_meaning,
     fact_rules_out,
     PlaceReader,
+    SURNAME_PARTICLES,
     same_record_subject,
     source_copy_groups,
     site_data_reader,
@@ -108,8 +111,10 @@ from _lib import (
     source_dates_agree,
     source_site_collection,
     spouse_parties,
+    strip_generational_suffix,
     # The possible-duplicate list's own tests and the family tree's own words,
     # so two people are told apart the same way everywhere.
+    _as_written_word,
     _claim_year,
     _counted_claims,
     _duplicate_claim_dicts,
@@ -117,7 +122,9 @@ from _lib import (
     _duplicate_name_match,
     _EXACT_DATE_RE,
     _kin_lineal,
+    _name_form,
     _own_vital_claims,
+    _person_other_names,
     _POWER_TIE_OTHER_ROLE,
     _PROFILE_SITES,
     _vital_relation,
@@ -232,9 +239,9 @@ def _after_text(span: dict | None) -> str:
     return f'about {mid} years after' if mid > 0 else f'about {-mid} years before'
 
 
-def _source_meta(archive_root: Path, src: dict) -> dict:
+def _record_meta(archive_root: Path, row: dict) -> dict:
     try:
-        return read_record(archive_root / src['path']).get('meta') or {}
+        return read_record(archive_root / row['path']).get('meta') or {}
     except Exception:  # an unreadable record just means no extra facts
         return {}
 
@@ -316,7 +323,7 @@ def _rows(conn, claims: list[dict], pid: str, archive_root: Path, fha_config: di
         if c['source_id'] not in sources:
             s = conn.execute('SELECT * FROM sources WHERE id=?', (c['source_id'],)).fetchone()
             sources[c['source_id']] = dict(s) if s else {'id': c['source_id'], 'title': c['source_id'], 'path': ''}
-    metas = {sid: _source_meta(archive_root, s) if s.get('path') else {} for sid, s in sources.items()}
+    metas = {sid: _record_meta(archive_root, s) if s.get('path') else {} for sid, s in sources.items()}
     # Which wedding a record is of: the couple, not everyone named on it, so a
     # record that also names a witness is still the same wedding.
     people_of = {c['id']: frozenset(spouse_parties(_claim_people(conn, c['id']))) for c in claims}
@@ -602,13 +609,31 @@ def _spelling_ratio(x: str, y: str) -> float:
     return difflib.SequenceMatcher(None, *sorted((x, y))).ratio()
 
 
+def _names_match(x: dict, y: dict) -> bool:
+    """The same first name and surname, and no Jr beside a Sr? A name is read
+    by `_lib._name_form`, with case and accents already folded."""
+    return (x['given'] == y['given'] and x['surname'] == y['surname']
+            and not (x['suffix'] and y['suffix'] and x['suffix'] != y['suffix']))
+
+
 def _same_name(mine: list[dict], theirs: list[dict]) -> bool:
-    """Does some name of one match some name of the other: the same first name
-    and surname, and no Jr beside a Sr? The forms are
-    `_lib._duplicate_name_forms`, with case and accents already folded."""
-    return any(x['given'] == y['given'] and x['surname'] == y['surname']
-               and not (x['suffix'] and y['suffix'] and x['suffix'] != y['suffix'])
-               for x in mine for y in theirs)
+    """Does some name of one match some name of the other?"""
+    return any(_names_match(x, y) for x in mine for y in theirs)
+
+
+def _middle_names(name: str, surnames: set[str]) -> list[str]:
+    """The words between a first name and a surname, less a nickname in quotes
+    or brackets, a "van", and any surname of either person, which is where a
+    wife's birth name often stands."""
+    return [_as_written_word(w) for w in strip_generational_suffix(name_words(name))[0][1:-1]
+            if w[0].isupper() and not set(person_name_key(w).split()) <= surnames | SURNAME_PARTICLES]
+
+
+def _middle_names_fit(a: list[str], b: list[str]) -> bool:
+    """Could both be one person's middle names? "E." fits Edward, and a record
+    may leave one out."""
+    few, many = sorted((person_name_key(' '.join(words)).split() for words in (a, b)), key=len)
+    return all(any(x.startswith(y) or y.startswith(x) for y in many) for x in few)
 
 
 def _dates_relation(x: dict, y: dict) -> str:
@@ -656,8 +681,10 @@ def _verdict(mine: list[dict], theirs: list[dict], relate) -> str:
 class _Pair:
     """Two people's records, read once, and the rows that set them side by side."""
 
-    def __init__(self, conn, a: str, b: str, statuses: tuple[str, ...], noted: set[frozenset[str]]):
-        self.conn, self.a, self.b, self.statuses, self.noted = conn, a, b, statuses, noted
+    def __init__(self, archive_root: Path, conn, a: str, b: str, statuses: tuple[str, ...],
+                 noted: set[frozenset[str]]):
+        self.root, self.conn = archive_root, conn
+        self.a, self.b, self.statuses, self.noted = a, b, statuses, noted
         self.ctx = completeness_context(conn)
         self.places = PlaceReader(conn)
         self.copies = source_copy_groups(conn)
@@ -725,14 +752,48 @@ class _Pair:
 
     # ── names and dates ──
 
+    def names(self, pid: str) -> list[tuple[str, str]]:
+        """A person's names as his record spells them, each 'main', 'other' or
+        'private'. One he marked private is matched by, and never printed. The
+        index holds a birth or married name in small letters only."""
+        row = self.ctx['persons'].get(pid) or {}
+        meta = _record_meta(self.root, row) or {'name': row.get('name')}
+        main = str(meta.get('name') or '').strip()
+        found = [(n, 'main' if n == main else 'other') for n in person_alias_mirror(meta)]
+        found += [(n, 'private') for n, private in _person_other_names(meta) if private]
+        return [(n, kind) for n, kind in found if not is_placeholder_name(n)]
+
+    def name_notes(self, p: str, q: str) -> tuple[str, str]:
+        """What a match on a first name and a surname leaves out: (which name
+        matched, when it is not the main one of both; middle names that
+        differ), each a sentence or ''."""
+        def forms(pid):
+            main = next((f for f in self.forms.get(pid, []) if f['main']), None)
+            return [(n, kind, main if kind == 'main' else _name_form(n)) for n, kind in self.names(pid)]
+
+        surnames = {w for pid in (p, q) for f in self.forms.get(pid, []) for w in f['surname'].split()}
+        private, found = False, []
+        for (x, x_kind, x_form), (y, y_kind, y_form) in itertools.product(forms(p), forms(q)):
+            if not x_form or not y_form or not _names_match(x_form, y_form):
+                continue
+            if 'private' in (x_kind, y_kind):
+                private = True
+                continue
+            middles = [_middle_names(n, surnames) for n in (x, y)]
+            fit = _middle_names_fit(*middles) if all(middles) else None
+            found.append((not fit, (x_kind, y_kind).count('other'), x, y, fit, middles))
+        if not found:
+            return ('A name you marked private matches.' if private else 'Another name on file matches.'), ''
+        # The names that match in full come first, then the main ones.
+        found.sort(key=lambda f: f[:2])
+        _loose, others, x, y, fit, _middles = found[0]
+        apart = [] if fit else [' '.join(words) for f in found if f[4] is False for words in f[5]]
+        same = person_name_key(x) == person_name_key(y)
+        return ('' if not others else f'Both have the name {x}.' if same else f'{x} matches {y}.',
+                f'The middle names differ: {apart[0]}, {apart[1]}.' if apart else '')
+
     def name_row(self) -> dict | None:
-        cells = []
-        for pid in (self.a, self.b):
-            others = [r[0] for r in self.conn.execute(
-                'SELECT variant FROM person_variants WHERE person_id=? ORDER BY rowid', (pid,))]
-            main = (self.ctx['persons'].get(pid) or {}).get('name')
-            cells.append([_said(n) for n in dict.fromkeys((str(main or ''), *others))
-                          if not is_placeholder_name(n)])
+        cells = [[_said(n) for n, kind in self.names(pid) if kind != 'private'] for pid in (self.a, self.b)]
         if not any(cells):
             return None
         if not all(cells):
@@ -746,7 +807,8 @@ class _Pair:
             shown = [s.upper() if set(s) <= set('ivx') else s.capitalize() for s in suffixes]
             return _row('name', 'Name', _DIFFER, *cells, f'One is written {shown[0]}, the other {shown[1]}.')
         if whole or _same_name(mine, theirs):
-            return _row('name', 'Name', _AGREE, *cells)
+            notes = self.name_notes(self.a, self.b) if _same_name(mine, theirs) else ()
+            return _row('name', 'Name', _AGREE, *cells, ' '.join(filter(None, notes)) or None)
         close = _duplicate_name_match(mine, theirs, _spelling_ratio)
         return _row('name', 'Name', _DIFFER, *cells, 'Spelled almost the same.' if close else
                     'No name of one matches a name of the other.')
@@ -887,9 +949,11 @@ class _Pair:
             twin = next((q for q in left[1] if _same_name(self.forms.get(p, []), self.forms.get(q, []))
                          and self.two_people(p, q) is None), None)
             if twin:
-                rows.append(_row(topic, label, _AGREE, cells([p], mine), cells([twin], theirs),
-                                 f'One name on two records. `{fha_launcher()} compare '
-                                 f'{fmt_id_display(p)} {fmt_id_display(twin)}` sets those side by side.'))
+                matched, middles = self.name_notes(p, twin)
+                rows.append(_row(topic, label, _AGREE, cells([p], mine), cells([twin], theirs), ' '.join(
+                    filter(None, (matched or 'One name on two records.', middles,
+                                  f'`{fha_launcher()} compare {fmt_id_display(p)} {fmt_id_display(twin)}` '
+                                  'sets those side by side.')))))
                 left[0].remove(p)
                 left[1].remove(twin)
         return rows, *(dict(zip(ps, cells(ps, side))) for ps, side in zip(left, (mine, theirs)))
@@ -1210,7 +1274,8 @@ def run_compare_pair(archive_root: Path, *, person: str, other: str, accepted_on
         survivors = index_merge_survivors(conn)
         noted = {frozenset(survivors.get(x, x) for x in pair): date
                  for pair, date in load_not_same_person(archive_root).items()}
-        pair = _Pair(conn, a['person'], b['person'], _statuses(accepted_only, include_rejected), set(noted))
+        pair = _Pair(archive_root, conn, a['person'], b['person'],
+                     _statuses(accepted_only, include_rejected), set(noted))
         rows = [r for r in (*pair.tie_rows(), pair.sex_row(), pair.name_row(), *pair.vital_rows(),
                             *pair.relative_rows(), *pair.joined_life_rows(), *pair.lived_rows(),
                             *pair.page_rows()) if r]
