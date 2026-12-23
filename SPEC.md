@@ -153,6 +153,8 @@ This table is the spec's own and editable; editing it is a spec change (see Gove
 
 The vocabulary is mostly closed: new normalized types are added here deliberately; everything else lands in `event`/`note` + `subtype`, so no fact ever stalls for lack of a category.
 
+A `subtype` belongs to the type it was written under: the nature of a `relationship`, or of the parents' tie on a `birth`, and any other word on an `event` or `note`. When a claim's type is corrected, a word that means nothing on the new type comes off, and the tool says which word it was. Left on, `civil`, from a record first typed as a marriage, would read as how the parents on a birth are related to the child.
+
 ### 8.3 Multi-subject claims and roles
 
 A claim may name several people. **`persons:` lists who the claim is about; the optional `roles:` map says what each of them is.** `roles:` is **required on `relationship` claims**, and the order of `persons:` never carries meaning on any claim: positional convention is too fragile for exporters and tree regeneration.
@@ -161,7 +163,7 @@ A claim may name several people. **`persons:` lists who the claim is about; the 
 
 Why: records of these events name the people around them as a matter of course, and a claim that names them all without saying who is who is how a son's death is read as his father's, a bride's father as her husband, or a mother's obituary filed under her son.
 
-The readers below keep their fallbacks so older records still read. The linter reports any gap (an error on an accepted claim, a warning on a suggested one). `fha claim` will not accept such a claim, nor a death or burial whose deceased is marked living until the human has checked that the record really is theirs and says so; then the one accept also marks them no longer living. Saying who is who never needs the file opened: `fha claim` writes the `roles:` map from the command line, on a new claim or an existing one, and when it refuses a claim for want of roles it prints the command that gives them. A marriage or divorce that names exactly two people, neither of them given another part, is written with both under `spouse:` without asking, unless the archive already records the two as parent and child, or as brother and sister: a record that names the bride and her father, with the groom not in the archive yet, names two people as well. Then the tool says what is recorded and asks who married.
+The readers below keep their fallbacks so older records still read. The linter reports any gap (an error on an accepted claim, a warning on a suggested one). `fha claim` will not accept such a claim, nor a death or burial whose deceased is marked living until the human has checked that the record really is theirs and says so; then the one accept also marks them no longer living. Correcting an accepted death or burial onto somebody marked living asks the same. Saying who is who never needs the file opened: `fha claim` writes the `roles:` map from the command line, on a new claim or an existing one. When it refuses, it prints each likely answer as a whole command, the correction first: on a marriage, a new name under `spouse:` most often means that one of the two was wrong, not that three people married. A marriage or divorce that names exactly two people, neither of them given another part, is written with both under `spouse:` without asking, unless the archive already records the two as parent and child, or as brother and sister: a record that names the bride and her father, with the groom not in the archive yet, names two people as well. Then the tool says what is recorded and asks who married.
 
 **Every other claim naming two or more people gives everyone a role too**: the person whose fact it is as `subject:` (a residence, an occupation, a military record, or `head` / `household_member` on a census), the others by their part (`spouse`, `child`, `parent`, `employer`, `witness`, a descriptive word). When nobody is primary (a party they all attended, a household that moved together), `subject:` lists everyone, and that is the human's answer, not a default. A father's occupation that names his son, unroled, shows on the son's timeline as the son's job. The linter warns on the gap; it does not block an accept, since these claims make no one born, dead or married.
 
@@ -183,7 +185,7 @@ The directional pairs (`enslaved`/`enslaver`, `employer`/`employee`) and `member
 
 **Who married (`marriage`, `divorce`).** The couple is:
 
-1. the people under `roles: spouse:`, when it names two or more (three or more is the serial case, one claim recording successive marriages, and every pairing derives); otherwise
+1. the people under `roles: spouse:`, when it names two or more (three or more is the serial case, one claim recording successive marriages, and every pairing derives; it is read where someone wrote it by hand, and `fha claim` writes each marriage as its own claim); otherwise
 2. the two people named, when exactly two distinct people are named and neither carries only roles other than `spouse` (a spouse who was also the informant is still a spouse); otherwise
 3. nobody. Tooling reports a claim that resolves two or more people and yields no couple, rather than guessing.
 

@@ -23,7 +23,8 @@ Covers:
   * a list whose dashes stand at the margin is read and edited like any other,
     and an entry that cannot be edited is named;
   * a record that could not be written is named, and the same command given again
-    finishes the job.
+    finishes the job;
+  * a new `--type` takes the old type's `subtype:` off the claim, and says so.
 """
 
 import re
@@ -505,6 +506,57 @@ class ListsAtTheMarginTests(_Corrections):
         self.assertEqual(self.people_text(), before)
 
 
+class AnotherKindOfRecordTests(_Corrections):
+    """`subtype:` says what kind of marriage, tie or event it was, so it goes
+    with a new `--type` only where it still means something (SPEC §8.2)."""
+
+    TIE = f'  roles:\n    child: {ADA}\n    parent: {THOMAS}\n'
+
+    def _retype(self, was: str, word: str, now: str, *argv: str) -> tuple[str, str | None]:
+        """(what is said, the subtype then on the claim) after `--type now`."""
+        people, roles = ((MARGARET, THOMAS), COUPLE) if was == 'marriage' else ((ADA, THOMAS), self.TIE)
+        self.accepted(_claim(f'  subtype: {word}   # on the back\n{roles}', ctype=was, people=people))
+        before = (self.source.read_bytes(), self.people_text())
+        told = {}
+        for dry in (('--dry-run',), ()):
+            code, said = self.run_cli(CID, '--type', now, *argv, *dry)
+            self.assertEqual(code, EXIT_CLEAN, said)
+            told[dry] = [ln.removeprefix('[dry-run]').strip() for ln in said.splitlines()
+                         if ' now none' in ln or ' went too' in ln]
+            if dry:
+                self.assertEqual((self.source.read_bytes(), self.people_text()), before)
+        self.assertEqual(*told.values())
+        return said, self.only_claim().get('subtype')
+
+    def test_a_word_for_the_marriage_does_not_become_the_parents_tie(self) -> None:
+        said, left = self._retype('marriage', 'civil', 'birth', '--persons', f'{ADA},{THOMAS}',
+                                  '--role', f'child:{ADA}', '--role', f'parent:{THOMAS}')
+        self.assertIsNone(left)
+        self.assertIn('subtype was civil, now none: the word does not fit type birth', said)
+        self.assertIn('subtype: went too: # on the back', said)
+        self.assertEqual(self.record(ADA).read_text(encoding='utf-8').split('relationships:\n')[1],
+                         _entry(THOMAS, 'parent', CID) + '---\n')
+
+    def test_where_the_word_still_fits_it_stays(self) -> None:
+        cases = (
+            ('relationship', 'adoptive', 'birth', True), ('birth', 'adoptive', 'relationship', True),
+            ('relationship', 'friend', 'birth', False), ('relationship', 'half', 'birth', False),
+            ('relationship', 'adoptive', 'baptism', False), ('birth', 'home', 'relationship', False),
+            ('event', 'visit', 'note', True), ('event', 'visit', 'residence', False),
+            ('relationship', 'friend', 'event', False), ('marriage', 'civil', 'event', True),
+            ('marriage', 'civil', 'divorce', False), ('marriage', 'civil', 'marriage', True),
+        )
+        for was, word, now, stays in cases:
+            with self.subTest(was=was, word=word, now=now):
+                said, left = self._retype(was, word, now)
+                self.assertEqual(left, word if stays else None)
+                self.assertEqual(f'subtype was {word}' in said, not stays, said)
+                self.assertEqual('# on the back' in self.source.read_text(encoding='utf-8'), stays)
+                self.assertEqual(self.tie_findings(), [])
+                if (now, stays) == ('birth', True):
+                    self.assertIn('subtype: adoptive', self.record(ADA).read_text(encoding='utf-8'))
+
+
 class LockedRecordTests(_Corrections):
     """One person's record is open in another program. Everything else is
     written, he is told, and the same command given again finishes the job."""
@@ -567,6 +619,10 @@ class LockedRecordTests(_Corrections):
         couple = _claim(COUPLE, ctype='marriage', people=(MARGARET, THOMAS))
         self._finishes(couple, CID, '--type', 'census')
         self._finishes(couple, CID, '--type', 'residence')
+        # The word for the bond has left the claim by the time it is run again.
+        step = _claim('  subtype: step\n' + AnotherKindOfRecordTests.TIE,
+                      ctype='relationship', people=(ADA, THOMAS))
+        self._finishes(step, CID, '--type', 'baptism')
 
     def test_what_reads_as_the_tools_goes_either_way(self) -> None:
         # Copied from another entry, for a tie no census can make.

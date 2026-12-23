@@ -30,6 +30,7 @@ import contextlib
 import io
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -4024,6 +4025,58 @@ class DeathClaimReviewFixTests(_DeathFixture, unittest.TestCase):
         self.assertEqual(self._living(self.ada), 'false')
         self.assertEqual(self._living(self.john), 'false')
         self.assertEqual(self._living(self.mary), 'unknown')   # newly named: not marked
+
+    # 9b. Putting an accepted death on somebody marked living asks what
+    # accepting one asks, and his one yes settles both.
+    def test_an_accepted_death_moved_onto_someone_living_asks_first(self) -> None:
+        cases = (
+            ('who is on it', ('death', _ADA, ''), {'persons': [_THOMAS]}),
+            ('who has which part', ('burial', f'{_ADA}, {_THOMAS}',
+                                    f'  roles:\n    deceased: [{_ADA}]\n    spouse: [{_THOMAS}]\n'),
+             {'roles': {'deceased': [_THOMAS], 'spouse': [_ADA]}}),
+            ('what kind of record it is', ('residence', _THOMAS, ''), {'claim_type': 'death'}),
+        )
+        (self.root / 'fha.yaml').write_text('roots:\n  documents: documents\n', encoding='utf-8')
+        for label, (ctype, people, roles), asked in cases:
+            with self.subTest(label):
+                _death_person(self.root, _ADA, 'Ada Hartley', 'false')
+                _death_person(self.root, _THOMAS, 'Thomas Hartley', 'true', 'M')
+                source = _death_source(self.root, _claim_item(
+                    'C-aa11bb22cc', ctype, people, roles=roles, status='accepted'))
+                before = (self.thomas.read_bytes(), source.read_bytes())
+                for extra in ({'dry_run': True}, {'status': 'accepted'}, {}):
+                    result = claim.run_claim(self.root, claim_id='C-aa11bb22cc', **asked, **extra)
+                    text = self._text(result)
+                    self.assertEqual(result.exit_code, EXIT_FAILURE, text)
+                    self.assertEqual((self.thomas.read_bytes(), source.read_bytes()), before)
+                    self.assertIn('was not changed: it records the ', text)
+                    self.assertIn('of Thomas Hartley (p-bbbbbbbbbb), who is marked as living', text)
+                line = next(ln for ln in text.splitlines() if '--confirm-deceased' in ln)
+                words = shlex.split(re.sub(r'^\s*\S*fha claim ', '', line))
+                for dry in (['--dry-run'], []):
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                        code = claim._standalone_main([*words, *dry, '--root', str(self.root)])
+                    self.assertEqual(code, EXIT_CLEAN, out.getvalue())
+                    self.assertIn('Would mark Thomas Hartley as no longer living' if dry
+                                  else 'Thomas Hartley is now marked as no longer living',
+                                  out.getvalue())
+                    self.assertNotIn('No person record', out.getvalue())
+                    self.assertEqual(self._living(self.thomas), 'true' if dry else 'false')
+                self.assertEqual('fha person set-living p-aaaaaaaaaa unknown' in out.getvalue(),
+                                 ctype != 'residence', out.getvalue())
+
+    def test_nobody_is_asked_about_a_second_time(self) -> None:
+        # He accepted Thomas's death and kept him marked as living on purpose.
+        _death_source(self.root, _claim_item('C-aa11bb22cc', 'death', _THOMAS, status='accepted'))
+        for edit in ({'notes': 'Read twice.'},
+                     {'persons': [_THOMAS, _JOHN],
+                      'roles': {'deceased': [_THOMAS], 'informant': [_JOHN]}},
+                     {'roles': {'deceased': [_THOMAS], 'witness': [_JOHN]}, 'confirm_deceased': True}):
+            with self.subTest(edit=edit):
+                result = claim.run_claim(self.root, claim_id='C-aa11bb22cc', **edit)
+                self.assertEqual(result.exit_code, EXIT_CLEAN, self._text(result))
+                self.assertEqual(self._living(self.thomas), 'true')
 
     def test_a_person_record_that_could_not_be_written_says_what_finishes_it(self) -> None:
         import person
