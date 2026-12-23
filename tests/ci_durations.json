@@ -284,7 +284,7 @@
  "test_undo.py": 99.5,
  "test_undo_commands.py": 309.0,
  "test_undo_parts.py": 27.2,
- "test_undo_photos.py": 11.0,
+ "test_undo_photos.py": 24.5,
  "test_undo_random.py": 8.6,
  "test_undo_recorder.py": 23.9,
  "test_undo_since.py": 10.0,
