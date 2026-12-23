@@ -678,7 +678,8 @@ class CitationTests(_Base):
         self.assertIn(f'{PROOF} line 10: {self.GOES} becomes its title in "The page 1900 census, Fairview '
                       'puts him there.", which then has no record behind it', lines)
         self.a.write(NOTE, f'He moved. {self.GOES}\n\nHe stayed. {self.GOES} says so.\n\n'
-                           f'He farmed {self.GOES}\nnear Fairview.\n\n- He rode.\n  {self.GOES}\n')
+                           f'He farmed {self.GOES}\nnear Fairview.\n\n- He rode.\n  {self.GOES}\n\n'
+                           f'He swam {self.GOES} {self.STAYS}.\n\nHe ran. {self.STAYS} {self.GOES} {self.GOES}\n')
         lines = self.mentions()
         self.assertIn(f'{NOTE} line 1: {self.GOES} becomes its title in "He moved. (1900 census, '
                       'Fairview)", which then has no record behind it', lines)
@@ -688,6 +689,12 @@ class CitationTests(_Base):
                       'Fairview) near Fairview.", which then has no record behind it', lines)
         self.assertIn(f'{NOTE} line 9: {self.GOES} becomes its title in "He rode. (1900 census, '
                       'Fairview)", which then has no record behind it', lines)
+        # Two side by side read as the page shows them once one is words.
+        self.assertIn(f'{NOTE} line 11: {self.GOES} becomes its title in "He swam (1900 census, Fairview) '
+                      '(1880 census, Hartley household).", which then has 1 record behind it', lines)
+        self.assertIn(f'{NOTE} line 13: {self.GOES} becomes its title in "He ran. (1880 census, Hartley '
+                      'household), (1900 census, Fairview), (1900 census, Fairview)", which then has 1 record '
+                      'behind it (2 times)', lines)
 
     def test_a_long_sentence_is_cut_and_json_carries_it(self) -> None:
         self.life_story('He kept ' + 'very ' * 60 + f'neat books {self.GOES} {self.STAYS}.')

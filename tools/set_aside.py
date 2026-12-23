@@ -1503,7 +1503,7 @@ def _sentence_left(arch: _Archive, text: str, at: int, targets: set[str],
     text = _only_words(text) + '\n'
     # What stands after a full stop and cites belongs to the sentence before.
     run = rf'{_CITED}[\s{_CITED}]*'
-    covered = re.sub(rf'{run}(?:{_PARTED}{run})*|(?<=[.!?])\s+{_TITLED}+(?={_CLAUSE_ENDS})',
+    covered = re.sub(rf'{run}(?:{_PARTED}{run})*|(?<=[.!?])\s+{_TITLED}[\s,;{_TITLED}]*(?={_CLAUSE_ENDS})',
                      lambda m: ' ' * len(m.group()), _covered(arch, text, numbered)[0])
     start, end = 0, len(text)
     for m in re.finditer(r'\s·\s', covered):
@@ -1514,7 +1514,9 @@ def _sentence_left(arch: _Archive, text: str, at: int, targets: set[str],
     label = re.match(rf'\s*(?:{_LIST_MARK}\s+)?(\*\*[^*]+:\*\*)', covered) if start else None
     a, b = next(((start + a, start + b) for a, b in sentence_spans(covered[start:end])
                  if start + b > at), (start, end))
-    words, edits = _link_edits(arch, text[a:b], numbered)
+    # What goes first, as in his file: the site reads what is left around it.
+    left, _ = _link_edits(arch, text[a:b], numbered, targets)
+    words, stay = _link_edits(arch, left, numbered)
     if a == 0:
         words = re.sub(rf'^\s*(?:{_LIST_MARK}|#+)\s', '', words)
     if header:
@@ -1523,7 +1525,7 @@ def _sentence_left(arch: _Archive, text: str, at: int, targets: set[str],
     if label:
         words = f'{label.group(1)} {words}'
     cited = {e['id'] if id_type_of(e['id']) == 'S' else arch.claim_ids.get(e['id'])
-             for e in edits if e['kind'] != 'name' and e['id'] not in targets} - {None}
+             for e in stay if e['kind'] != 'name'} - {None}
     return {'sentence': textwrap.shorten(words.replace('**', ''), 200, placeholder=' …'),
             'records_left': len(cited)}
 
