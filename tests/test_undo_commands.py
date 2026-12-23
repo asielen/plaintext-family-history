@@ -511,6 +511,7 @@ NOT_COVERED = {
     'install': 'makes a new archive, or puts the tools into one',
     'update-tools': 'changes the tools, not the records',
     'capture --ingest': 'moves files in from the Downloads folder, where undo has no business',
+    'capture --host': 'the browser puts what it captured in the inbox, while he does other things',
 }
 
 

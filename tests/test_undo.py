@@ -1,0 +1,632 @@
+"""`fha undo` as he uses it: what it shows, asks, refuses and says afterwards.
+
+What the owner gets: "I just did the wrong thing. Put it back." One word does
+that, he sees what will happen before he says yes, it never touches a file he
+has changed since, and if it is cut off part way, running it once more settles
+it.
+
+These run on copies of example-archive with the real commands.
+tests/test_undo_commands.py shows that every command can be undone,
+tests/test_undo_recorder.py how a change is kept, and tests/test_undo_random.py
+plays random ones with trouble on the way.
+"""
+
+import itertools
+import os
+import random
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for folder in (HERE.parent, HERE.parent / 'tools', HERE):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import undo  # noqa: E402
+from index_equivalence import assert_matches_full_rebuild  # noqa: E402
+from test_undo_commands import (  # noqa: E402
+    CAESAR, CAESAR_RECORD, CENSUS, CENSUS_RECORD, JAMES_RECORD, SET_ASIDE, SUGGESTED, THOMAS,
+    THOMAS_RECORD, Keyboard, act, make_archive, run, somebody_new, tree,
+)
+from test_undo_random import Trouble  # noqa: E402
+
+SEX = f'person set-sex {THOMAS} unknown'      # changes one record
+TITLE = f'source set-title {CENSUS} "The census of 1850"'     # another one
+ROSE = 'person new "Rose Tillman" --sex F --birth 1871'       # makes one
+MERGE = f'confirm merge {CAESAR} --into {THOMAS} --reason "The same man"'    # several, and deletes one
+
+
+class Undo(unittest.TestCase):
+    """A copy of the example archive for each test, with its index made."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        folder = tempfile.TemporaryDirectory(prefix='fha-undo-test-', ignore_cleanup_errors=True)
+        cls.addClassCleanup(folder.cleanup)
+        cls.top = Path(folder.name)
+        cls.ready = make_archive(cls.top)
+
+    def setUp(self) -> None:
+        self.archive = self.top / self.id().rsplit('.', 1)[-1][:60]
+        shutil.copytree(self.ready, self.archive)
+        self.before = tree(self.archive)
+
+    def fha(self, words: str, answers: str = '', *, gives: int | None = None, during=None) -> str:
+        """Run a command; returns what it said. `gives` is the exit code it
+        must have; without one, anything but an error."""
+        code, said = run(self.archive, words, answers, during)
+        if gives is None:
+            self.assertLess(code, 2, said)
+        else:
+            self.assertEqual(code, gives, said)
+        return said
+
+    def path(self, rel: str) -> Path:
+        return self.archive / rel
+
+    def text(self, rel: str) -> str:
+        return self.path(rel).read_bytes().decode('utf-8')
+
+    def write(self, rel: str, text: str) -> None:
+        self.path(rel).write_bytes(text.encode('utf-8'))
+
+    def assert_as_it_was(self) -> None:
+        self.assertEqual(tree(self.archive), self.before)
+
+    def states(self) -> list[str]:
+        """What `--list` says of each change, the oldest first."""
+        said = self.fha('undo --list')
+        return [(re.findall(r'\[([^\]]+)\]$', line) or [''])[0]
+                for line in reversed(said.splitlines()) if re.match(r' *\d+  ', line)]
+
+
+class TestHeTakesItBack(Undo):
+    def test_it_shows_the_last_change_and_asks(self):
+        self.fha(SEX)
+        after = tree(self.archive)
+        said = self.fha('undo', 'n\n', gives=0)
+        for words in ('Change 1, today at ', "Set or correct a person's sex", f'  fha {SEX}',
+                      'To take it back, this will:', 'Put back the earlier text of:',
+                      THOMAS_RECORD, 'Take this change back? [y/N]', 'Nothing was changed.'):
+            self.assertIn(words, said)
+        self.assertEqual(tree(self.archive), after)
+        said = self.fha('undo', 'y\n', gives=0)
+        self.assertIn('Taken back. Every file is as it was before that command.', said)
+        self.assertRegex(said, r'To put it back again: \S*fha undo --redo')
+        self.assert_as_it_was()
+
+    def test_what_happens_to_each_file_is_in_plain_words(self):
+        self.fha(ROSE)
+        said = self.fha('undo --dry-run', gives=0)
+        self.assertRegex(said, 'Delete, because this command made them:\n    '
+                               r'people/stubs/tillman__rose_p-\w{10}\.md')
+        self.fha(MERGE)
+        said = self.fha('undo --dry-run', gives=0)
+        self.assertIn('Bring back, because this command deleted them:\n    ' + CAESAR_RECORD, said)
+
+    def test_with_nobody_to_ask_it_only_shows(self):
+        self.fha(SEX)
+        after = tree(self.archive)
+        said = self.fha('undo', gives=0, during=lambda _archive: mock.patch.object(
+            Keyboard, 'isatty', lambda _self: False))
+        self.assertIn(THOMAS_RECORD, said)
+        self.assertRegex(said, r'Nothing was changed\. To do it: \S*fha undo 1 --yes')
+        self.assertEqual(tree(self.archive), after)
+
+    def test_a_dry_run_only_shows(self):
+        self.fha(SEX)
+        after = tree(self.archive)
+        self.assertIn('Nothing was changed (--dry-run).', self.fha('undo --dry-run --yes', gives=0))
+        self.assertEqual(tree(self.archive), after)
+        self.assertEqual(self.states(), [''])
+
+    def test_ctrl_c_at_the_question(self):
+        self.fha(SEX)
+        after = tree(self.archive)
+        said = self.fha('undo', gives=3, during=lambda _archive: mock.patch.object(
+            undo, '_prompt', side_effect=KeyboardInterrupt))
+        self.assertIn('Stopped (Ctrl+C). Nothing was changed.', said)
+        self.assertEqual(tree(self.archive), after)
+
+    def test_twice_goes_back_two_steps_and_redo_comes_forward_again(self):
+        self.fha(SEX)
+        one = tree(self.archive)
+        self.fha(TITLE)
+        two = tree(self.archive)
+        self.fha('undo --yes', gives=0)
+        self.assertEqual(tree(self.archive), one)
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+        self.assertEqual(self.states(), ['taken back', 'taken back'])
+        self.assertIn('There is nothing to take back', self.fha('undo --yes', gives=0))
+        self.assertIn('To put it back again, this will:', self.fha('undo --redo --yes', gives=0))
+        self.assertEqual(tree(self.archive), one)
+        self.fha('undo --redo --yes', gives=0)
+        self.assertEqual(tree(self.archive), two)
+        self.assertEqual(self.states(), ['', ''])
+        self.assertIn('Nothing has been taken back, so there is nothing to put back again.',
+                      self.fha('undo --redo --yes', gives=0))
+
+    def test_an_older_one(self):
+        self.fha(SEX)
+        self.fha(TITLE)
+        self.fha(ROSE)
+        said = self.fha('undo --list', gives=0)
+        self.assertRegex(said, rf'(?s)    3  today .* fha {ROSE}.*    2 .*    1  today at \d\d:\d\d '
+                               rf'+1 file  fha {SEX}')
+        self.fha('undo 1 --yes', gives=0)
+        now = tree(self.archive)
+        thomas = os.path.split(THOMAS_RECORD)
+        self.assertEqual(now['/'.join(thomas)], self.before['/'.join(thomas)])
+        self.assertIn('The census of 1850', self.text(CENSUS_RECORD))
+        self.assertEqual(self.states(), ['taken back', '', ''])
+        for n in (3, 2):                      # the last one that stands is next
+            self.assertIn(f'Change {n}, ', self.fha('undo --yes', gives=0))
+        self.assert_as_it_was()
+
+    def test_things_he_may_type_wrong(self):
+        self.assertIn('fha has kept no changes for this archive yet.', self.fha('undo --list', gives=0))
+        self.fha(SEX)
+        self.assertIn('There is no change 7.', self.fha('undo 7 --yes', gives=1))
+        self.assertIn('has not been taken back', self.fha('undo --redo 1 --yes', gives=2))
+        self.assertIn('--list stands alone', self.fha('undo --list 1', gives=2))
+        self.fha('undo --yes', gives=0)
+        self.assertRegex(self.fha('undo 1 --yes', gives=2),
+                         r'has already been taken back\. To put it back again: \S*fha undo --redo 1')
+
+    def test_a_command_that_makes_no_records_is_passed_over(self):
+        self.fha(SEX)
+        self.path('generated').mkdir(exist_ok=True)
+        self.fha('gedcom --all --out generated/tree.ged')
+        said = self.fha('undo --yes', gives=0)
+        self.assertRegex(said, r'Passed over: `fha gedcom --all --out generated/tree.ged .*`, today at')
+        self.assertIn('changed none of your records', said)
+        self.assert_as_it_was()
+
+    def test_an_action_in_the_workbench_is_one_too(self):
+        code, _said = act(self.archive, 'claim.review', {'claim_id': SUGGESTED, 'status': 'accepted'})
+        self.assertEqual(code, 0)
+        self.assertNotEqual(tree(self.archive), self.before)
+        said = self.fha('undo --yes', gives=0)
+        self.assertIn(f'fha claim {SUGGESTED} --status accepted', said)
+        self.assert_as_it_was()
+
+    def test_the_workbench_says_when_a_change_was_too_big_to_keep(self):
+        with mock.patch.object(undo, 'KEEP_BYTES', 10):
+            _code, said = act(self.archive, 'claim.review',
+                              {'claim_id': SUGGESTED, 'status': 'accepted'})
+        self.assertIn('This change cannot be taken back with `fha undo`', said)
+
+
+class TestAfterwards(Undo):
+    def test_the_index_is_what_a_full_rebuild_would_make(self):
+        self.fha(MERGE)
+        self.fha(ROSE)
+        for words in ('undo --yes', 'undo --yes', 'undo --redo --yes'):
+            said = self.fha(words, gives=0)
+            self.assertIn('The search index is up to date with this change.', said)
+            assert_matches_full_rebuild(self, self.archive)
+
+    def test_a_summary_fha_wrote_is_not_taken_for_his_own_words(self):
+        """fha remembers what it last wrote in the summary of a person record,
+        so that it can tell when he typed there. After an undo that is no
+        longer what is there, and it was not him."""
+        died = '**Died:** 3 November 2015'
+        self.fha('views refresh')
+        self.fha('claim c-fe0000001a --date 2015-11-04')
+        self.fha('views refresh')
+        self.assertNotIn(died, self.text(JAMES_RECORD))
+        self.fha('undo --yes', gives=0)
+        self.assertIn(died, self.text(JAMES_RECORD))
+        for words in ('lint', 'views refresh'):
+            self.assertNotIn('changed by hand', self.fha(words))
+        self.assertNotIn(died, self.text(JAMES_RECORD))
+
+    def test_a_command_that_only_wrote_lists_points_at_the_change_before_it(self):
+        self.fha(SEX)
+        self.fha(TITLE)
+        self.fha('views refresh')
+        said = self.fha('undo --dry-run', gives=0)
+        self.assertRegex(said, 'It only wrote lists that fha makes from your records. The change '
+                               'before it is 2, `fha source set-title')
+
+    def test_the_files_have_their_old_dates(self):
+        """So whatever compares dates (a backup, the quick site build) sees the
+        files it knew."""
+        def dates() -> dict:
+            return {p: p.stat().st_mtime_ns for folder in ('people', 'sources')
+                    for p in self.path(folder).rglob('*.md')}
+        then = dates()
+        self.fha(MERGE)
+        after = dates()
+        self.fha('undo --yes', gives=0)
+        self.assertEqual(dates(), then)
+        self.fha('undo --redo --yes', gives=0)
+        self.assertEqual(dates(), after)
+
+
+class TestALaterEditIsNeverLost(Undo):
+    def test_a_file_he_changed_by_hand_is_named_and_left(self):
+        earlier = self.text(THOMAS_RECORD)
+        self.fha(SEX)
+        self.write(THOMAS_RECORD, self.text(THOMAS_RECORD) + '\nHe kept bees.\n')
+        after = tree(self.archive)
+        said = self.fha('undo --yes', gives=2)
+        self.assertIn('Somebody changed these by hand or with another program, and that is left '
+                      f'alone:\n  {THOMAS_RECORD}', said)
+        self.assertEqual(tree(self.archive), after)
+        copy = re.search(r'as it was before the command: (.+)', said).group(1)
+        self.assertEqual(self.text(copy), earlier)
+        # He copies it back himself, and then there is nothing left to do.
+        shutil.copy2(self.path(copy), self.path(THOMAS_RECORD))
+        self.assertIn('Every file is already like that', self.fha('undo --yes', gives=0))
+        self.assert_as_it_was()
+
+    def test_all_or_nothing(self):
+        """One file of several was changed since: none of them goes back."""
+        self.fha(MERGE)
+        self.write(THOMAS_RECORD, self.text(THOMAS_RECORD) + '\nHe kept bees.\n')
+        after = tree(self.archive)
+        self.fha('undo --yes', gives=2)
+        self.assertEqual(tree(self.archive), after)
+        self.assertFalse(self.path(CAESAR_RECORD).exists())
+
+    def test_a_file_he_deleted_or_made_since(self):
+        self.fha(SEX)
+        self.path(THOMAS_RECORD).unlink()
+        self.assertIn(f'{THOMAS_RECORD}  (deleted or moved)', self.fha('undo --yes', gives=2))
+        self.fha(f'confirm merge {CAESAR} --into p-cd795c61e0 --reason "The same man"', gives=None)
+        self.write(CAESAR_RECORD, 'my own notes\n')
+        self.assertIn(f'{CAESAR_RECORD}  (there is a new file with that name)',
+                      self.fha('undo --yes', gives=2))
+        self.assertEqual(self.text(CAESAR_RECORD), 'my own notes\n')
+
+    def test_a_dry_run_refuses_too_and_leaves_no_copies(self):
+        self.fha(SEX)
+        self.write(THOMAS_RECORD, 'mine\n')
+        self.assertNotIn('as it was before the command', self.fha('undo --dry-run', gives=2))
+        self.assertFalse(self.path('.cache/undo/earlier').exists())
+
+    def test_a_file_that_was_only_touched_is_the_same_file(self):
+        self.fha(SEX)
+        os.utime(self.path(THOMAS_RECORD), (time.time() + 90, time.time() + 90))
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_a_program_that_keeps_the_date_does_not_hide_an_edit(self):
+        self.fha(SEX)
+        record = self.path(THOMAS_RECORD)
+        st = record.stat()
+        record.write_bytes(record.read_bytes().replace(b'Hartley', b'HARTLEY'))
+        os.utime(record, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertIn(THOMAS_RECORD, self.fha('undo --yes', gives=2))
+        self.assertIn(b'HARTLEY', record.read_bytes())
+
+    def test_a_newer_command_is_named_and_goes_first(self):
+        self.fha(SEX)
+        self.fha(TITLE)
+        self.fha(f'person set-sex {THOMAS} F')
+        after = tree(self.archive)
+        said = self.fha('undo 1 --yes', gives=2)
+        self.assertRegex(said, r'A newer fha command changed them\. Take that back first:\n'
+                               r'  \S*fha undo 3    \(fha person set-sex \S+ F')
+        self.assertNotIn('by hand', said)
+        self.assertEqual(tree(self.archive), after)
+        self.fha('undo 3 --yes', gives=0)
+        self.fha('undo 1 --yes', gives=0)
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_a_set_aside_points_at_its_own_undo(self):
+        """That one can work around what he has changed since."""
+        self.fha(SET_ASIDE, 'y\n')
+        folder = next(p.name for p in self.path('set-aside').iterdir() if p.is_dir())
+        self.write(f'set-aside/{folder}/MANIFEST.md',
+                   self.text(f'set-aside/{folder}/MANIFEST.md') + '\nMy own note.\n')
+        self.assertRegex(self.fha('undo --yes', gives=2), rf'fha set-aside --undo {folder}\n')
+        self.fha(f'set-aside --undo {folder}')
+
+
+class TestARecordTheCommandMade(Undo):
+    def rose(self) -> str:
+        return re.search(r'p-[0-9a-z]{10}', next(
+            p.name for p in self.path('people').rglob('tillman__rose_*'))).group()
+
+    def test_one_that_another_record_names_now_stays(self):
+        self.fha(ROSE)
+        census = self.text(CENSUS_RECORD)
+        self.write(CENSUS_RECORD, census + f'\nWith [[{self.rose()}|Rose Tillman]].\n')
+        after = tree(self.archive)
+        said = self.fha('undo --yes', gives=2)
+        self.assertIn('because it made records that other records name now', said)
+        self.assertIn(f'{CENSUS_RECORD} names Rose Tillman ({self.rose()})', said)
+        self.assertIn('Take those mentions out first', said)
+        self.assertEqual(tree(self.archive), after)
+        self.write(CENSUS_RECORD, census)
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_the_command_that_named_it_goes_first(self):
+        self.fha(ROSE)
+        self.fha(f'claim new --source {CENSUS} --type residence --persons {self.rose()} '
+                 '--value "Lived in Easton" --date 1851')
+        self.assertRegex(self.fha('undo 1 --yes', gives=2),
+                         r'Take back the newer changes that did that first:\n  \S*fha undo 2    \(')
+        self.fha('undo --yes', gives=0)
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_one_that_was_waited_for_can_go(self):
+        """`fha stubs` makes a record for a name that is in a claim already.
+        Editing that claim afterwards is no reason to keep the record."""
+        somebody_new('p-bee5000001')(self.archive)
+        self.fha('index')
+        self.before = tree(self.archive)
+        self.fha('stubs', 'y\n')
+        made = tree(self.archive)
+        self.assertNotEqual(made, self.before)
+        self.fha(TITLE)
+        self.fha('undo 1 --yes', gives=0)
+        self.fha('undo 2 --yes', gives=0)
+        self.assert_as_it_was()
+
+
+class TestItStopsPartWay(Undo):
+    """At one file operation after another of an undo, and then of a redo."""
+
+    def each_moment(self, kind: str, every: int = 1):
+        """Take a merge back, stopped at one moment after another; yields what
+        the undo that was stopped said (None: the power went)."""
+        self.fha(MERGE)
+        after = tree(self.archive)
+        for redo, start, end in ((False, after, self.before), (True, self.before, after)):
+            for at in itertools.count(1, every):
+                trouble = Trouble(kind, random.Random(at), at)
+                trouble.early, trouble.in_the_log, trouble.left = at % 2 == 1, False, 1
+                result = None
+                with trouble:
+                    result = undo.run_undo(self.archive, 1, redo=redo)
+                if not trouble.came:
+                    self.assertTrue(result.ok)
+                    self.assertGreater(at, 10)
+                    break
+                if result is not None and result.ok:       # making a folder that is there already
+                    self.assertTrue(undo.run_undo(self.archive, 1, redo=not redo).ok)
+                    continue
+                with self.subTest(redo=redo, at=at):
+                    yield result, redo, start, end
+            self.assertEqual(tree(self.archive), end)
+
+    def test_an_error_puts_everything_back(self):
+        for result, redo, start, _end in self.each_moment('error'):
+            said = result.messages[0].text
+            self.assertFalse(result.ok)
+            self.assertIn('the drive did not answer', said)
+            self.assertIn('Nothing has been ' + ('put back again' if redo else 'taken back')
+                          + ': every file is as it was when you started.', said)
+            self.assertEqual(tree(self.archive), start)
+
+    def test_so_does_ctrl_c(self):
+        for result, _redo, start, _end in self.each_moment('ctrl-c'):
+            self.assertIn('Stopped (Ctrl+C). Nothing ', result.messages[0].text)
+            self.assertEqual(tree(self.archive), start)
+
+    def test_after_a_power_cut_running_it_again_finishes_it(self):
+        for result, redo, start, end in self.each_moment('off', every=3):
+            self.assertIsNone(result)
+            if undo._History(self.archive).undone(1) == redo:       # else it was at the very end
+                self.assertTrue(undo.run_undo(self.archive, 1, redo=redo).ok)
+            self.assertEqual(tree(self.archive), end)
+            self.assertTrue(undo.run_undo(self.archive, 1, redo=not redo).ok)
+            self.assertEqual(tree(self.archive), start)
+
+
+class TestItWasCutOffAndHeWentOn(Undo):
+    """The power went during an undo, and he did other things before he came
+    back to it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.fha(MERGE)
+        self.after = tree(self.archive)
+        # Cut off when the record of Thomas has its earlier text again.
+        for at in itertools.count(3):
+            self.undo_and_cut_off(1, at)
+            if tree(self.archive)[THOMAS_RECORD] == self.before[THOMAS_RECORD]:
+                break
+            self.fha('undo --redo --yes', gives=0)
+            self.assertEqual(tree(self.archive), self.after)
+        self.assertEqual(self.states(), ['partly taken back'])
+
+    def undo_and_cut_off(self, n: int, at: int) -> None:
+        with Trouble('off', random.Random(1), at) as trouble:
+            trouble.early, trouble.in_the_log = True, False
+            undo.run_undo(self.archive, n)
+
+    def test_what_a_newer_command_did_is_not_lost(self):
+        self.fha(SEX)
+        newer = tree(self.archive)[THOMAS_RECORD]
+        said = self.fha('undo --yes', gives=2)
+        self.assertIn('An earlier `fha undo` was cut off part way through this.', said)
+        self.assertIn('The undo that was cut off has been put right first.', said)
+        self.assertRegex(said, r'Take that back first:\n  \S*fha undo 2 ')
+        self.assertEqual(tree(self.archive)[THOMAS_RECORD], newer)
+        self.assertEqual(self.states(), ['', ''])
+        for _ in range(2):
+            self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_a_hand_edit_is_left_alone(self):
+        there = self.text(THOMAS_RECORD)
+        self.write(THOMAS_RECORD, there + '\nHe kept bees.\n')
+        said = self.fha('undo --yes', gives=2)
+        self.assertIn(f'that is left alone:\n  {THOMAS_RECORD}\n', said)
+        self.assertEqual(self.text(THOMAS_RECORD), there + '\nHe kept bees.\n')
+        self.assertEqual({**tree(self.archive), THOMAS_RECORD: None},
+                         {**self.after, THOMAS_RECORD: None})       # the others are as they were
+        copy = re.search(r'as it was before the command: (.+)', said).group(1)
+        self.assertEqual(self.text(copy), there)
+        shutil.copy2(self.path(copy), self.path(THOMAS_RECORD))
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_an_older_change_waits_for_it(self):
+        """Its files may be half way."""
+        self.fha('undo --yes', gives=0)
+        self.fha(TITLE)
+        self.assertEqual(self.states(), ['taken back', ''])
+        self.undo_and_cut_off(2, 3)
+        self.assertEqual(self.states(), ['taken back', 'partly taken back'])
+        self.assertRegex(self.fha('undo --redo 1 --yes', gives=2),
+                         r'An undo of change 2 was cut off part way\. Finish that first: \S*fha undo 2')
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+
+# Runs an fha command that dies, without any goodbye, at its Nth rename or delete.
+KILLED = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+left = int(sys.argv[2])
+def listen(event, args):
+    global left
+    if event in ('os.rename', 'os.remove') and '.cache' not in str(args[0]):
+        left -= 1
+        if left < 0:
+            os._exit(9)
+import fha
+sys.addaudithook(listen)
+sys.exit(fha.main(sys.argv[3:]))
+"""
+
+
+class TestTheCommandItselfWasKilled(Undo):
+    def test_what_it_did_can_be_taken_back(self):
+        """A set-aside that is killed after a few of its files."""
+        done = subprocess.run(
+            [sys.executable, '-c', KILLED, str(HERE.parent / 'tools'), '4',
+             'set-aside', 'p-pk4bz9swq7', '--reason', 'Not family.', '--despite-tie', '--apply',
+             '--root', str(self.archive)],
+            cwd=self.archive, input='y\n', capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 9, done.stdout + done.stderr)
+        self.assertNotEqual(tree(self.archive), self.before)
+        self.assertEqual(self.states(), ['cut short'])
+        said = self.fha('undo --yes', gives=0)
+        self.assertIn('That command was cut off before it finished. This takes back what it did do.',
+                      said)
+        self.assert_as_it_was()
+
+
+class TestMoreThanOneAtOnce(Undo):
+    def test_a_command_that_is_still_running(self):
+        with undo.recording(['test'], archive_root=self.archive):
+            self.write(CENSUS_RECORD, 'new\n')
+            plan = undo.plan_undo(self.archive)
+        self.assertRegex(plan.messages[0].text, 'is still running. Wait until it has finished.')
+
+    def test_another_command_holds_the_archive(self):
+        self.fha(SEX)
+        holder = subprocess.Popen(
+            [sys.executable, '-c',
+             'import sys; sys.path.insert(0, sys.argv[1]); import _lib\n'
+             'with _lib.heavy_run_lock(sys.argv[2], "fha index"):\n'
+             '    print("ready", flush=True); sys.stdin.read()',
+             str(HERE.parent / 'tools'), str(self.archive)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), 'ready')
+            said = self.fha('undo --yes --no-wait', gives=3)
+            self.assertIn('fha index', said)
+        finally:
+            holder.communicate('', timeout=60)
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    @unittest.skipUnless(os.name == 'nt', 'only Windows keeps an open file from being replaced')
+    def test_a_file_that_is_open_in_another_program(self):
+        self.fha(MERGE)
+        after = tree(self.archive)
+        with open(self.path(THOMAS_RECORD), 'rb'):
+            said = self.fha('undo --yes', gives=2)
+            self.assertIn('Another program has a file open that this has to put back', said)
+        self.assertEqual(tree(self.archive), after)
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+
+class TestTheHistoryItself(Undo):
+    def log(self, name: str = '000001.change') -> Path:
+        return self.path('.cache/undo') / name
+
+    def test_a_damaged_one_is_not_used(self):
+        self.fha(MERGE)
+        after = tree(self.archive)
+        whole = self.log().read_bytes()
+        lines = whole.split(b'\n')
+        self.log().write_bytes(whole.replace(lines[4], b'x' * len(lines[4])))
+        self.assertIn('is damaged, so it cannot be used. Nothing was changed.',
+                      self.fha('undo --yes', gives=2))
+        # A byte in the earlier text of a file: the fingerprint tells.
+        at = max(range(len(lines)), key=lambda n: len(lines[n]) if b'{' != lines[n][:1] else 0)
+        self.log().write_bytes(whole.replace(lines[at], b'y' + lines[at][1:]))
+        code, said = run(self.archive, 'undo --yes')
+        self.assertGreaterEqual(code, 2, said)
+        self.assertIn('Nothing', said)
+        self.assertEqual(tree(self.archive), after)
+
+    def test_one_from_another_version_is_not_used(self):
+        self.fha(SEX)
+        self.log().write_bytes(self.log().read_bytes().replace(b'{"fha":1,', b'{"fha":9,', 1))
+        self.assertIn('was kept by another version of fha', self.fha('undo --yes', gives=2))
+
+    def test_other_files_in_the_folder_are_no_changes(self):
+        self.fha(SEX)
+        for name in ('notes.txt', 'x.change', '000009.change'):
+            self.log(name).write_text('', encoding='utf-8')
+        self.assertEqual(self.states(), [''])
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_a_drive_that_is_too_full(self):
+        self.fha(SEX)
+        after = tree(self.archive)
+        with mock.patch.object(undo, '_free_at', return_value=1000):
+            self.assertRegex(self.fha('undo --yes', gives=2),
+                             'The drive is too full for this: it needs 8 MB free, and there are 0 MB')
+        self.assertEqual(tree(self.archive), after)
+
+    def test_a_file_too_big_to_keep_twice(self):
+        """The undo is still made. Only putting it back again is not possible."""
+        self.fha(SEX)
+        with mock.patch.object(undo, '_UNDO_KEEPS_BYTES', 10):
+            self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+        self.assertRegex(self.fha('undo --redo --yes', gives=2),
+                         'This change cannot be put back again: .* was too big to keep')
+
+    def test_nothing_is_kept_of_a_dry_run_or_a_refusal(self):
+        self.fha('source set-title s-0000000000 "Nothing"', gives=None)
+        for words in (f'{TITLE} --dry-run', f'{MERGE} --dry-run', 'person set-sex p-0000000000 F',
+                      f'person set-sex {THOMAS} neither'):
+            run(self.archive, words)
+        self.assertEqual(self.states(), [])
+        self.assert_as_it_was()
+
+    def test_it_is_private_and_goes_with_the_cache(self):
+        self.fha(SEX)
+        if os.name != 'nt':
+            self.assertEqual(stat.S_IMODE(self.log().stat().st_mode), 0o600)
+        shutil.rmtree(self.path('.cache'))
+        self.assertIn('There is nothing to take back', self.fha('undo', gives=0))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,770 @@
+"""What `fha undo` keeps of a command, and how: the recorder in tools/undo.py.
+
+What the owner gets: the undo is complete, whatever a command does to his
+files, and keeping it costs him next to nothing. A photo that only got a
+keyword is not copied whole, a scan that only moved is not copied at all, and
+nothing that goes wrong here ever stops his command.
+
+These run on a small made-up archive. tests/test_undo_commands.py runs the
+real commands, tests/test_undo_random.py made-up ones by the thousand, and
+tests/test_undo.py is the undo as he uses it.
+"""
+
+import ast
+import contextlib
+import errno
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+TOOLS = HERE.parent / 'tools'
+for folder in (TOOLS, HERE):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import _lib  # noqa: E402
+import undo  # noqa: E402
+from test_undo_random import Trouble, photograph  # noqa: E402
+
+
+class SmallArchive(unittest.TestCase):
+    """A few files, a photo folder that lies somewhere else, and a folder that
+    is not part of the archive at all."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory(prefix='fha-undo-test-', ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.top = Path(folder.name).resolve()
+        self.root, self.photos, self.elsewhere = (
+            self.top / name for name in ('archive', 'photos', 'elsewhere'))
+        for path in (self.root / 'people', self.root / 'sources', self.photos / '1962',
+                     self.elsewhere):
+            path.mkdir(parents=True)
+        (self.root / 'fha.yaml').write_text(
+            f'archive_name: Hartley\nroots:\n  photos: {self.photos.as_posix()}\n', encoding='utf-8')
+        (self.root / 'people' / 'a.md').write_text('Thomas\n', encoding='utf-8')
+        (self.root / 'sources' / 'census.md').write_text('census\n', encoding='utf-8')
+        self.photo = self.photos / '1962' / 'wedding.jpg'
+        self.photo.write_bytes(os.urandom(300_000))
+        self.before = self.look()
+
+    def look(self) -> dict:
+        return {name: photograph(folder) for name, folder in (
+            ('archive', self.root), ('photos', self.photos), ('elsewhere', self.elsewhere))}
+
+    @contextlib.contextmanager
+    def command(self, *words: str):
+        with undo.recording(words or ('test',), archive_root=self.root, quiet=True) as recorder:
+            yield recorder
+
+    def numbers(self) -> list[int]:
+        return undo._History(self.root).numbers
+
+    def kept_bytes(self) -> int:
+        """How much the history takes on the disk."""
+        return sum(p.stat().st_size for p in (self.root / '.cache' / 'undo').iterdir())
+
+    def take_back(self, n: int = 1, *, redo: bool = False) -> str:
+        """Take a change back; returns what was said when that is refused."""
+        plan = undo.plan_undo(self.root, n, redo=redo)
+        if plan.ok:
+            plan = undo.run_undo(self.root, n, redo=redo)
+        return '' if plan.ok else plan.messages[0].text
+
+    def rename(self, *renames: str) -> None:
+        """One command that renames 'one/file another/file', and so on."""
+        with self.command():
+            for old, new in (words.split() for words in renames):
+                (self.root / old).rename(self.root / new)
+
+    def assert_undone_and_redone(self, n: int = 1) -> None:
+        after = self.look()
+        self.assertNotEqual(after, self.before)
+        self.assertEqual(self.take_back(n), '')
+        self.assertEqual(self.look(), self.before)
+        self.assertEqual(self.take_back(n, redo=True), '')
+        self.assertEqual(self.look(), after)
+        self.assertEqual(self.take_back(n), '')
+        self.assertEqual(self.look(), self.before)
+
+
+class TestWhatIsKept(SmallArchive):
+    def test_nothing_of_files_that_are_made_again_or_lie_elsewhere(self):
+        (self.root / '.fha').mkdir()
+        with self.command():
+            for path in (self.root / 'generated/site/index.html', self.root / 'out/tree.ged',
+                         self.root / '.cache/index.sqlite', self.root / '.git/index',
+                         self.root / '.fha/tools/undo.py', self.elsewhere / 'backup.zip'):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('made', encoding='utf-8')
+        self.assertEqual(self.numbers(), [])
+
+    def test_his_style_files_in_the_tools_folder(self):
+        """`.fha/` holds the tools, which are not his work, and his design, which is."""
+        with self.command():
+            for name in ('design/custom.css', 'design/css/home.css', 'obsidian-bases.txt'):
+                path = self.root / '.fha' / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('mine', encoding='utf-8')
+        self.assert_undone_and_redone()
+
+    def test_nothing_when_the_command_changed_nothing(self):
+        record = self.root / 'people' / 'a.md'
+        with self.command():
+            record.write_bytes(record.read_bytes())
+            with open(record, 'ab'):
+                pass
+            record.with_suffix('.tmp').write_text('x', encoding='utf-8')
+            record.with_suffix('.tmp').unlink()
+            (self.root / 'people').mkdir(exist_ok=True)
+        self.assertEqual(self.numbers(), [])
+        self.assertFalse((self.root / '.cache').exists())
+
+    def test_a_file_that_is_open_all_the_while(self):
+        """A list that a command begins first and closes last."""
+        with self.command(), open(self.root / 'sources' / 'list.csv', 'w', encoding='utf-8') as fh:
+            for n in range(6):
+                (self.root / 'people' / f'{n}.md').write_text(f'{n}\n', encoding='utf-8')
+                fh.write(f'{n}\n')
+        self.assert_undone_and_redone()
+
+    def test_a_folder_that_lies_somewhere_else(self):
+        with self.command():
+            (self.photos / '1962' / 'new.jpg').write_bytes(b'new')
+            self.photo.rename(self.photos / 'wedding.jpg')
+            (self.root / 'people' / 'a.md').unlink()
+        self.assert_undone_and_redone()
+
+    def test_a_scan_moved_in_from_elsewhere_goes_back_there(self):
+        scan = self.elsewhere / 'scan.pdf'
+        scan.write_bytes(b'%PDF')
+        self.before = self.look()
+        with self.command():
+            shutil.move(scan, self.root / 'sources' / 'census.pdf')
+        self.assert_undone_and_redone()
+
+    def test_a_command_inside_another_is_part_of_it(self):
+        with self.command('outer'):
+            (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+            with self.command('inner'):
+                (self.root / 'sources' / 'census.md').unlink()
+        self.assertEqual(self.numbers(), [1])
+        self.assert_undone_and_redone()
+
+    def test_commands_that_fetch_files_from_elsewhere_are_passed_over(self):
+        with self.command('claim', 'new'):
+            (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+        for words in (('install',), ('update-tools', '--yes'), ('capture', '--ingest'),
+                      ('capture', '--host'), ('capture', '--ing', '--all')):
+            with self.subTest(words=words), self.command(*words):
+                (self.root / 'people' / 'new.md').write_text('new', encoding='utf-8')
+        self.assertEqual(self.numbers(), [1])
+        self.assertEqual({e['line'] for e in undo._History(self.root).passed_over(0)},
+                         {'fha install', 'fha update-tools --yes', 'fha capture --ing --all'})
+
+
+class TestAnotherProgram(SmallArchive):
+    """exiftool writes into a photo without Python hearing of it, so the two
+    places that start it say so (`_lib.outside_write`)."""
+
+    def write_from_outside(self, path: Path, how: str) -> None:
+        script = f'import sys; p = sys.argv[1]; d = open(p, "rb").read(); {how}'
+        with _lib.outside_write(path):
+            subprocess.run([sys.executable, '-c', script, str(path)], check=True, timeout=60)
+
+    def test_only_the_bytes_that_differ_are_kept(self):
+        with self.command():
+            self.write_from_outside(
+                self.photo, 'open(p, "wb").write(d[:500] + b"a keyword" + d[520:])')
+        self.assertLess(self.kept_bytes(), 5000)
+        self.assert_undone_and_redone()
+
+    def test_a_photo_written_twice_and_then_moved(self):
+        with self.command():
+            self.write_from_outside(self.photo, 'open(p, "wb").write(d[:500] + b"one" + d[500:])')
+            self.write_from_outside(self.photo, 'open(p, "wb").write(b"two" + d[7:])')
+            self.photo.rename(self.photos / 'moved.jpg')
+        self.assertLess(self.kept_bytes(), 5000)
+        self.assert_undone_and_redone()
+
+    def test_a_photo_that_came_out_all_different(self):
+        with self.command():
+            self.write_from_outside(
+                self.photo, 'import os; open(p, "wb").write(os.urandom(len(d)))')
+        self.assert_undone_and_redone()
+
+    def test_a_photo_opened_first_to_see_whether_it_can_be_written(self):
+        with self.command() as kept:
+            with open(self.photo, 'r+b'):
+                pass
+            self.write_from_outside(self.photo, 'open(p, "wb").write(d[:9] + b"one" + d[9:])')
+        self.assertIsNone(kept.notice)
+        self.assert_undone_and_redone()
+
+    def test_nothing_when_it_wrote_nothing(self):
+        with self.command():
+            self.write_from_outside(self.photo, 'pass')
+        self.assertEqual(self.numbers(), [])
+
+    # Every place in the tools that starts another program, and why it cannot
+    # change his files behind the recorder's back.
+    READS = 'it only reads'
+    PROGRAMS = {
+        ('_lib.py', 'write_embedded_keywords'): 'outside_write',
+        ('photoindex.py', '_run_exiftool_write_comment'): 'outside_write',
+        ('_lib.py', '_bx_git_tracked'): READS,
+        ('_lib.py', 'copy_recording_without_tags'): 'it writes a copy for the site, in generated/',
+        ('_lib.py', 'iptc_charset_plan'): READS,
+        ('_lib.py', 'read_keyword_row'): READS,
+        ('doctor.py', '_check_sources_gitignore'): READS,
+        ('doctor.py', 'run_doctor'): READS,
+        ('lint.py', '_run_exiftool_keyword_rows'): READS,
+        ('lint.py', '_texts_at_ref'): READS,
+        ('lint.py', 'git'): READS,
+        ('media.py', '_probe_with_ffprobe'): READS,
+        ('photoindex.py', '_run_exiftool'): READS,
+        ('photoindex.py', '_run_exiftool_read_comments'): READS,
+        ('process.py', '_read_folder_metas'): READS,
+        ('process.py', '_run_exiftool_read_meta'): READS,
+        ('scaffold.py', '_warn_unmatched_style_rules'): READS,
+        ('serve.py', '_os_open'): 'it opens a file or folder for him to look at',
+        ('serve.py', 'run_api_pickfile'): 'it shows a window to choose a file in',
+        ('site_background.py', 'launch'): 'it builds the site, in generated/',
+        ('site_snapshot.py', '__init__'): 'it draws a page of the site',
+        ('source.py', '_run'): READS,
+    }
+
+    @staticmethod
+    def programs_started() -> dict[tuple[str, str], bool]:
+        """{(file, function): whether every start in it is inside `outside_write`}."""
+        found: dict[tuple[str, str], bool] = {}
+
+        def starts_one(call: ast.Call) -> bool:
+            f = call.func
+            return isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and (
+                (f.value.id == 'subprocess' and f.attr in ('run', 'Popen', 'call', 'check_call',
+                                                          'check_output', 'getoutput'))
+                or (f.value.id == 'os' and (f.attr in ('system', 'popen', 'startfile')
+                                            or f.attr.startswith(('exec', 'spawn', 'posix_spawn')))))
+
+        def walk(node: ast.AST, name: str, function: str, said: bool) -> None:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                function = node.name
+            if isinstance(node, ast.With):
+                said = said or any(isinstance(i.context_expr, ast.Call)
+                                   and getattr(i.context_expr.func, 'id', '') == 'outside_write'
+                                   for i in node.items)
+            if isinstance(node, ast.Call) and starts_one(node):
+                found[name, function] = found.get((name, function), True) and said
+            for child in ast.iter_child_nodes(node):
+                walk(child, name, function, said)
+        for path in sorted(TOOLS.glob('*.py')):
+            # Only the functions with one of these words in them: reading all
+            # of the tools this way takes a while.
+            for part in re.split(r'(?m)^(?=(?:async )?def |class )', path.read_text(encoding='utf-8')):
+                if re.search(r'\bsubprocess\b|\bos\.(system|popen|startfile|exec|spawn|posix)', part):
+                    walk(ast.parse(part), path.name, '(the file itself)', False)
+        return found
+
+    def test_every_place_that_starts_a_program_is_known(self):
+        """A new one fails this. If it writes into the archive, put
+        `with outside_write(path):` around it; then add it to `PROGRAMS`."""
+        found = self.programs_started()
+        self.assertEqual(sorted(found), sorted(self.PROGRAMS))
+        for place, why in self.PROGRAMS.items():
+            self.assertEqual(found[place], why == 'outside_write', place)
+
+    def test_no_command_that_writes_records_hands_the_work_to_other_processes(self):
+        """Another process is not listened to. Only the site build has them."""
+        users = [p.name for p in sorted(TOOLS.glob('*.py'))
+                 if 'ProcessPoolExecutor' in p.read_text(encoding='utf-8')
+                 or 'multiprocessing' in p.read_text(encoding='utf-8')]
+        self.assertEqual(users, ['site.py'])
+
+
+@contextlib.contextmanager
+def two_drives(*tops: Path):
+    """These folders are on drives of their own: a rename from one to the
+    other fails."""
+    def apart(do):
+        def rename(src, dst, **more):
+            ends = [next(n for n, top in enumerate(tops) if undo._below(
+                os.path.abspath(undo._short(os.fspath(p))), str(top))) for p in (src, dst)]
+            if ends[0] == ends[1]:
+                return do(src, dst, **more)
+            sys.audit('os.rename', src, dst, -1, -1)
+            raise OSError(errno.EXDEV, 'The system cannot move the file to a different disk drive')
+        return rename
+    with (mock.patch.object(os, 'rename', apart(os.rename)),
+          mock.patch.object(os, 'replace', apart(os.replace))):
+        yield
+
+
+class TestMoves(SmallArchive):
+    def test_a_moved_file_is_not_copied(self):
+        with self.command():
+            os.replace(self.photo, self.photos / 'wedding.jpg')
+        self.assertLess(self.kept_bytes(), 5000)
+        self.assert_undone_and_redone()
+
+    def test_nor_are_the_files_in_a_folder_that_is_renamed(self):
+        with self.command():
+            (self.photos / '1962').rename(self.photos / '1963')
+        self.assertLess(self.kept_bytes(), 5000)
+        self.assert_undone_and_redone()
+
+    def test_a_move_to_another_drive_is_a_move(self):
+        """The system copies the file and deletes it where it was."""
+        with two_drives(self.root, self.photos, self.elsewhere):
+            with self.command():
+                shutil.move(self.photo, self.root / 'sources' / 'wedding.jpg')
+            self.assertLess(self.kept_bytes(), 5000)
+            self.assert_undone_and_redone()
+
+    def test_a_folder_moved_to_another_drive(self):
+        (self.photos / '1962' / 'more').mkdir()
+        (self.photos / '1962' / 'more' / 'b.jpg').write_bytes(os.urandom(100_000))
+        self.before = self.look()
+        with two_drives(self.root, self.photos, self.elsewhere):
+            with self.command():
+                shutil.move(self.photos / '1962', self.root / 'sources' / '1962')
+            self.assert_undone_and_redone()
+
+    def test_a_file_that_came_back_and_was_then_deleted(self):
+        record = self.root / 'people' / 'a.md'
+        spare = self.root / 'people' / 'spare.md'
+        with self.command():
+            shutil.copy2(record, spare)
+            record.unlink()
+            spare.rename(record)
+            record.unlink()
+        self.assert_undone_and_redone()
+
+    def test_a_copy_that_was_changed_is_not_a_move(self):
+        with self.command():
+            copy = self.photos / 'copy.jpg'
+            shutil.copy2(self.photo, copy)
+            copy.write_bytes(b'another')
+            self.photo.unlink()
+        self.assert_undone_and_redone()
+
+    def test_an_empty_folder_that_changed_places(self):
+        (self.root / 'sources' / 'x').mkdir()
+        self.before = self.look()
+        self.rename('sources y', 'people spare', 'y/x people', 'spare y/x')
+        self.assert_undone_and_redone()
+
+    def test_a_new_file_of_his_that_is_in_the_way(self):
+        """A folder goes home with what he has put in it since. That may be a
+        file with the name of one that has to go there too."""
+        self.rename('people folk', 'folk/a.md sources/a.md')
+        his = self.root / 'folk' / 'a.md'
+        his.write_text('his', encoding='utf-8')
+        now = self.look()
+        self.assertIn('folk/a.md  (there is a new file with that name)', self.take_back())
+        self.assertEqual(self.look(), now)
+        his.rename(his.with_name('his.md'))
+        self.assertEqual(self.take_back(), '')
+        his = self.root / 'people' / 'his.md'
+        self.assertEqual(his.read_text(encoding='utf-8'), 'his')
+        his.unlink()
+        self.assertEqual(self.look(), self.before)
+
+    def test_it_waits_for_a_drive_that_is_not_plugged_in(self):
+        with self.command():
+            self.photo.rename(self.photos / 'wedding.jpg')
+        self.photos.rename(self.top / 'unplugged')
+        self.assertIn('Is its drive plugged in?', self.take_back())
+        (self.top / 'unplugged').rename(self.photos)
+        self.assert_undone_and_redone()
+
+    def test_an_archive_that_has_moved_since(self):
+        with self.command():
+            (self.root / 'people' / 'a.md').rename(self.root / 'people' / 'b.md')
+        moved = self.top / 'moved'
+        self.root.rename(moved)
+        self.root = moved
+        self.assert_undone_and_redone()
+
+
+class TestNames(SmallArchive):
+    def test_a_name_that_comes_back_in_another_case(self):
+        old, new = self.root / 'people' / 'a.md', self.root / 'people' / 'A.md'
+        with self.command():
+            os.replace(old, new)
+        self.assert_undone_and_redone()
+        with self.command():
+            spare = old.with_name('spare')
+            os.replace(old, spare)
+            shutil.copyfile(self.root / 'sources' / 'census.md', new)
+            os.replace(spare, new)
+        self.assertEqual(self.take_back(2), '')
+        self.assertEqual(self.look(), self.before)
+
+    def test_another_case_and_another_folder(self):
+        for renames in (('people folk', 'folk/a.md folk/A.MD'),
+                        ('people/a.md people/A.MD', 'people folk'),
+                        ('people x', 'sources people', 'x sources', 'people PEOPLE',
+                         'sources/a.md sources/A.md'),
+                        ('sources x', 'people SOURCES')):
+            with self.subTest(renames):
+                self.rename(*renames)
+                self.assert_undone_and_redone(self.numbers()[-1])
+
+    def test_long_paths_and_accents(self):
+        deep = self.root / 'sources'
+        for part in ('Census of Cornwall and the parishes around it', 'Zażółć gęślą jaźń') * 4:
+            deep = deep / part
+        os.makedirs(undo._long(str(deep)))
+        old = undo._long(str(deep / 'kept é.md'))
+        with open(old, 'w', encoding='utf-8') as fh:
+            fh.write('kept')
+        self.assertGreater(len(old), 260)
+
+        def there() -> dict:
+            top = undo._long(str(self.root / 'sources'))
+            return {os.path.join(here, name): open(os.path.join(here, name), 'rb').read()
+                    for here, _dirs, names in os.walk(top) for name in names}
+        before = there()
+        with self.command():
+            os.replace(old, undo._long(str(deep / 'Łódź.md')))
+            with open(undo._long(str(deep / 'new ö.md')), 'w', encoding='utf-8') as fh:
+                fh.write('new')
+        self.assertNotEqual(there(), before)
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(there(), before)
+
+    def test_a_path_typed_another_way_is_the_same_file(self):
+        record = self.root / 'people' / 'a.md'
+        with self.command(), contextlib.chdir(self.root / 'people'):
+            Path('a.md').write_text('one\n', encoding='utf-8')
+            Path('../sources/../people/a.md').write_text('two\n', encoding='utf-8')
+            os.replace('a.md', self.root / 'sources' / '..' / 'b.md')
+        self.assertFalse(record.exists())
+        self.assert_undone_and_redone()
+
+    def test_the_archive_reached_through_a_link(self):
+        link = self.top / 'link'
+        try:
+            os.symlink(self.root, link, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest('links are not allowed here')
+        with undo.recording(['test'], archive_root=link, quiet=True):
+            (link / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+            (self.root / 'people' / 'a.md').rename(link / 'people' / 'b.md')
+        self.assert_undone_and_redone()
+
+    def test_a_link_a_command_made_is_named_and_left(self):
+        link = self.root / 'sources' / 'link.md'
+        with self.command():
+            try:
+                os.symlink(self.root / 'people' / 'a.md', link)
+            except (OSError, NotImplementedError):
+                self.skipTest('links are not allowed here')
+        self.assertIn('sources/link.md  (a link, which cannot be put back)', self.take_back())
+        self.assertTrue(link.is_symlink())
+
+
+class TestNothingHereStopsHisCommand(SmallArchive):
+    def test_a_change_too_big_to_keep_is_made_and_says_so_once(self):
+        with mock.patch.object(undo, 'KEEP_BYTES', 100_000):
+            with self.command() as kept:
+                (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+                self.photo.unlink()
+                (self.root / 'sources' / 'census.md').unlink()
+        self.assertFalse(self.photo.exists())
+        self.assertRegex(kept.notice, 'cannot be taken back with `fha undo`, because it is too big')
+        self.assertIn('The change itself was made.', kept.notice)
+        self.assertLess(self.kept_bytes(), 1000)
+        self.assertIn('cannot be taken back, because it is too big', self.take_back())
+
+    def test_the_change_before_one_that_is_too_big_is_named(self):
+        with self.command():
+            (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+        with mock.patch.object(undo, 'KEEP_BYTES', 100_000), self.command():
+            self.photo.unlink()
+        self.assertRegex(self.take_back(2), r'The change before it can: \S*fha undo 1')
+        self.assertEqual(self.take_back(1), '')
+
+    def test_a_drive_with_no_room_for_the_history(self):
+        def full(_log, _data):
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        with mock.patch.object(undo._Log, '_write', full), self.command() as kept:
+            (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+        self.assertEqual((self.root / 'people' / 'a.md').read_text(encoding='utf-8'), 'one\n')
+        self.assertIn('No space left on device', kept.notice)
+
+    def test_a_mistake_in_the_recorder_itself(self):
+        def broken(*_args):
+            raise RuntimeError('a mistake')
+        with mock.patch.object(undo._Recorder, '_item', broken), self.command() as kept:
+            (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+        self.assertEqual((self.root / 'people' / 'a.md').read_text(encoding='utf-8'), 'one\n')
+        self.assertIn('a mistake', kept.notice)
+
+    def test_a_file_that_vanished_unheard_is_not_passed_over(self):
+        """Nothing in the tools does this. If something ever does, he hears
+        that this change cannot be taken back, not that it was."""
+        record = self.root / 'people' / 'a.md'
+        with self.command() as kept:
+            os.utime(record)
+            with kept._ours():                # as another program would
+                record.unlink()
+        self.assertIn('because people/a.md is gone, and what was in it was not kept', kept.notice)
+
+    def test_one_that_was_opened_first_is_still_put_back(self):
+        record = self.root / 'people' / 'a.md'
+        with self.command() as kept:
+            with open(record, 'ab'):
+                pass
+            with kept._ours():
+                record.unlink()
+        self.assertIsNone(kept.notice)
+        self.assert_undone_and_redone()
+
+    def test_the_command_fails_as_it_would_without_it(self):
+        with self.assertRaises(FileNotFoundError), self.command():
+            (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+            (self.root / 'people' / 'nobody.md').unlink()
+        self.assert_undone_and_redone()
+
+    def test_it_listens_only_while_a_command_runs(self):
+        with self.command():
+            (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+        (self.root / 'people' / 'later.md').write_text('mine', encoding='utf-8')
+        self.assertEqual(self.take_back(), '')
+        self.assertTrue((self.root / 'people' / 'later.md').exists())
+
+
+class TestManyAtOnce(SmallArchive):
+    def test_threads(self):
+        def work(k: int) -> None:
+            for n in range(25):
+                path = self.root / 'people' / f'{k}-{n % 5}.md'
+                path.write_text(f'{k} {n}\n', encoding='utf-8')
+                if n % 7 == 6:
+                    path.unlink()
+        with self.command():
+            threads = [threading.Thread(target=work, args=(k,)) for k in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assert_undone_and_redone()
+
+    def test_two_commands_started_together_get_a_number_each(self):
+        folder = self.root / '.cache' / 'undo'
+        with mock.patch.object(undo, '_history_numbers', side_effect=[[], [], [1]]):
+            logs = [undo._Log(folder, '.change'), undo._Log(folder, '.change')]
+        for log in logs:
+            log.close()
+        self.assertEqual([log.number for log in logs], [1, 2])
+
+
+class TestACommandThatWasKilled(SmallArchive):
+    SCRIPT = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import _lib, undo
+root, photo = sys.argv[2:4]
+with undo.recording(['process', 'inbox/scan.pdf'], archive_root=root):
+    os.rename(root + '/people', root + '/folk')
+    with open(root + '/folk/b.md', 'w') as fh:
+        fh.write('new')
+    with _lib.outside_write(photo):
+        undo._recorder._inside.add(__import__('threading').get_ident())
+        with open(photo, 'r+b') as fh:
+            fh.write(b'half a keyw')
+        os._exit(9)
+"""
+
+    def test_what_it_did_can_be_taken_back(self):
+        done = subprocess.run([sys.executable, '-c', self.SCRIPT, str(TOOLS), str(self.root),
+                               str(self.photo)], timeout=60)
+        self.assertEqual(done.returncode, 9)
+        change = undo.run_list(self.root).data['changes'][0]
+        self.assertEqual((change['line'], change['state']), ('fha process inbox/scan.pdf', 'cut short'))
+        self.assert_undone_and_redone()
+
+    def test_a_file_he_writes_afterwards_is_his(self):
+        subprocess.run([sys.executable, '-c', self.SCRIPT, str(TOOLS), str(self.root),
+                        str(self.photo)], timeout=60)
+        path = self.root / 'folk' / 'b.md'
+        path.write_text('his', encoding='utf-8')
+        later = time.time() + 60
+        os.utime(path, (later, later))
+        self.assertIn('folk/b.md', self.take_back())
+        self.assertEqual(path.read_text(encoding='utf-8'), 'his')
+
+
+    def test_wherever_its_log_breaks_off(self):
+        """In the middle of a line too: the power can go at any moment."""
+        with self.command():
+            os.rename(self.root / 'people', self.root / 'folk')
+            (self.root / 'folk' / 'b.md').write_text('new', encoding='utf-8')
+            shutil.copy2(self.root / 'sources' / 'census.md', self.root / 'folk' / 'c.md')
+            (self.root / 'sources' / 'census.md').unlink()
+        after = self.look()
+        log = self.root / '.cache' / 'undo' / '000001.change'
+        whole = log.read_bytes()
+        lines = [m.end() for m in re.finditer(rb'\n', whole)]
+        # Everything up to its last write was on the disk before that was made.
+        start = whole.index(b'\n', whole.rindex(b'{"do":')) + 1
+        for size in sorted({n + d for n in lines for d in (-1, 0, 1)} | set(range(start, len(whole), 97))):
+            if not start <= size <= len(whole):
+                continue
+            with self.subTest(size=size), mock.patch.object(undo, 'pid_is_running', return_value=False):
+                log.write_bytes(whole[:size])
+                self.assertEqual(self.take_back(), '')
+                self.assertEqual(self.look(), self.before)
+                self.assertEqual(self.take_back(redo=True), '')
+                self.assertEqual(self.look(), after)
+        log.write_bytes(whole[:lines[0] - 1])     # nothing had been changed then
+        self.assertEqual(self.numbers(), [])
+        self.assertIn('There is nothing to take back', self.take_back(None))
+
+
+class TestAnUndoThatWasCutOff(SmallArchive):
+    """Just before it was finished, and then he changed a file himself. That
+    is not lost, everything else is put right, and he is never stuck."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        with self.command():
+            (self.root / 'people').rename(self.root / 'folk')
+            (self.root / 'sources' / 'census.md').write_text('the census\n', encoding='utf-8')
+            with _lib.outside_write(self.photo), undo._recorder._ours():
+                self.photo.write_bytes(self.photo.read_bytes()[:-9] + b'a new keyword')
+        self.after = self.look()
+        moments = self.cut_off_at(10 ** 6)    # so not at all, only to count them
+        self.assertEqual(self.take_back(redo=True), '')
+        self.cut_off_at(moments)
+        self.assertEqual(self.state(), 'partly taken back')
+        self.assertEqual(self.look()['photos'], self.before['photos'])
+
+    def cut_off_at(self, moment: int) -> int:
+        with Trouble('off', random.Random(1), moment) as trouble:
+            trouble.early = trouble.in_the_log = False
+            undo.run_undo(self.root, 1)
+        return trouble.moments
+
+    def state(self) -> str:
+        return undo.run_list(self.root).data['changes'][0]['state']
+
+    def assert_named_and_left(self, name: str, *places: str) -> None:
+        """It is refused and names the file, and all but that is as it was
+        before the undo."""
+        self.assertIn(name, self.take_back())
+        self.assertEqual(self.state(), '')
+        now = self.look()
+        for where, path in (place.split(':') for place in places):
+            now[where].pop(path, None)
+            self.after[where].pop(path, None)
+        self.assertEqual(now, self.after)
+
+    def test_nothing_changed_since(self):
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.look(), self.before)
+
+    def test_a_file_in_a_folder_that_had_moved_back(self):
+        (self.root / 'people' / 'a.md').write_text('his\n', encoding='utf-8')
+        self.assert_named_and_left('folk/a.md', 'archive:folk/a.md')
+        his = self.root / 'folk' / 'a.md'
+        self.assertEqual(his.read_text(encoding='utf-8'), 'his\n')
+        his.write_text('Thomas\n', encoding='utf-8')
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.look(), self.before)
+
+    def test_one_that_he_deleted_there(self):
+        (self.root / 'people' / 'a.md').unlink()
+        self.assert_named_and_left('folk/a.md  (deleted or moved)', 'archive:folk/a.md')
+        (self.root / 'folk' / 'a.md').write_text('Thomas\n', encoding='utf-8')
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.look(), self.before)
+
+    def test_a_photo_that_had_its_earlier_keywords_again(self):
+        self.photo.write_bytes(b'cropped')
+        self.assert_named_and_left('photos/1962/wedding.jpg', 'photos:1962/wedding.jpg')
+        self.assertEqual(self.photo.read_bytes(), b'cropped')
+
+    def test_a_record_that_had_its_earlier_text_again(self):
+        census = self.root / 'sources' / 'census.md'
+        census.write_text('his\n', encoding='utf-8')
+        self.assert_named_and_left('sources/census.md', 'archive:sources/census.md')
+        self.assertEqual(census.read_text(encoding='utf-8'), 'his\n')
+        census.write_text('census\n', encoding='utf-8')
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.look(), self.before)
+
+
+class TestTheHistory(SmallArchive):
+    def make(self, count: int, size: int = 0) -> None:
+        for n in range(count):
+            with self.command('test', str(n)):
+                (self.root / 'sources' / 'scan.jpg').write_bytes(os.urandom(size + 10))
+
+    def age(self, days: float) -> None:
+        for path in (self.root / '.cache' / 'undo').iterdir():
+            then = path.stat().st_mtime - days * 86400
+            os.utime(path, (then, then))
+
+    def test_fifty_changes_stay_however_old(self):
+        with mock.patch.object(undo, 'KEEP_CHANGES', 5):
+            self.make(8)
+            self.assertEqual(self.numbers(), list(range(1, 9)))     # all from today
+            self.age(40)
+            self.make(1)
+        self.assertEqual(self.numbers(), [5, 6, 7, 8, 9])
+
+    def test_the_oldest_go_when_it_takes_too_much_room(self):
+        with mock.patch.object(undo, 'KEEP_BYTES', 70_000):
+            self.make(6, 20_000)
+        self.assertEqual(self.numbers(), [4, 5, 6])
+        self.assertLessEqual(self.kept_bytes(), 70_000)
+
+    def test_an_older_one_does_not_outlive_a_newer_one(self):
+        """Else a file the newer one changed would be blamed on him."""
+        self.make(1)
+        self.make(2, 50_000)
+        with mock.patch.object(undo, 'KEEP_BYTES', 60_000):
+            self.make(1, 1_000)
+        self.assertEqual(self.numbers(), [4])
+
+    def test_the_newest_stays_whatever_its_size(self):
+        self.make(1, 30_000)
+        self.make(1)                          # keeps the 30,000 bytes the first one made
+        undo._tidy(self.root / '.cache' / 'undo', 2)
+        with mock.patch.object(undo, 'KEEP_BYTES', 10):
+            undo._tidy(self.root / '.cache' / 'undo', 2)
+        self.assertEqual(self.numbers(), [2])
+
+    def test_one_that_is_partly_taken_back_stays_until_that_is_finished(self):
+        self.make(3)
+        begun = self.root / '.cache' / 'undo' / '000001.undo'
+        begun.write_text('{"fha":1,"words":["undo","1"],"line":"fha undo 1","at":1.0}\n',
+                         encoding='utf-8')
+        with mock.patch.object(undo, 'KEEP_BYTES', 10):
+            undo._tidy(self.root / '.cache' / 'undo', 3)
+        self.assertEqual(self.numbers(), [1, 3])
+
+    def test_it_can_be_deleted_like_the_rest_of_the_cache(self):
+        self.make(2)
+        shutil.rmtree(self.root / '.cache')
+        self.assertIn('There is nothing to take back',
+                      undo.plan_undo(self.root).messages[0].text)
+        self.make(1)
+        self.assertEqual(self.numbers(), [1])
+
+
+if __name__ == '__main__':
+    unittest.main()
