@@ -280,6 +280,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    expected_keyword_fields  - the writer's resulting state, for previews and verifiers
 #    iptc_charset_plan         - write a legacy Latin-1 IPTC block in Latin-1, never relabel it
 #    write_embedded_keywords   - THE keyword writer: add/remove in every field, one call
+#    outside_write / one_part  - what `fha undo` has to be told: another program
+#                                 writes into this file; this is one of many parts
 #
 #  Record parsing
 #    read_text_exact            - newline-exact record read (no CRLF/LF translation)
@@ -8408,6 +8410,20 @@ def outside_write(path: str | Path):
     the file back. Anything new that has another program write into the
     archive uses it too."""
     return contextlib.nullcontext() if outside_write_watcher is None else outside_write_watcher(path)
+
+
+# Set by undo.py as well, for a command that does many separate things in a row.
+part_watcher: Callable[[str, int], Any] | None = None
+
+
+def one_part(name: str, of: int):
+    """Goes around one of the `of` separate things a command does in a row,
+    such as filing one scan of fifty (`with one_part(scan.name, 50): ...`).
+    When the command is killed in the twelfth, `fha undo` puts that one back
+    and leaves the eleven that were finished. A command that ends by itself
+    is one change, whatever parts it had. A part closes every file it writes
+    before it ends."""
+    return contextlib.nullcontext() if part_watcher is None else part_watcher(name, of)
 
 
 # exiftool's `-overwrite_original_in_place` writes through `<file>_exiftool_tmp`

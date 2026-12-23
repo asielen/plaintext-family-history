@@ -1,0 +1,391 @@
+"""A command that does many separate things and is killed in the middle: what
+`fha undo` takes back (`_lib.one_part`, tools/undo.py).
+
+What the owner gets: he files fifty scans, and the computer goes off at the
+twelfth. `fha undo` puts that one back and leaves the eleven that were done.
+Asked once more, it takes those back too.
+
+The command here is made up. It files letters the way `fha process` does: each
+one is moved out of the inbox, gets a record, and is added to a list that all
+of them share. One is a photo, which gets a keyword from outside Python.
+"""
+
+import contextlib
+import io
+import itertools
+import os
+import random
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+TOOLS = HERE.parent / 'tools'
+for folder in (TOOLS, HERE):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import _lib  # noqa: E402
+import undo  # noqa: E402
+from test_undo_random import Trouble  # noqa: E402
+from test_undo_recorder import SmallArchive  # noqa: E402
+
+LETTERS = ('1912.txt', 'wedding.jpg', '1931.txt')
+
+
+def file_one(root: Path, name: str, before_the_list=lambda: None, after_it=lambda: None) -> None:
+    """File one letter out of the inbox."""
+    filed, record = root / 'letters' / name, root / 'sources' / f'{name}.md'
+    filed.parent.mkdir(exist_ok=True)
+    (root / 'inbox' / name).rename(filed)
+    if name.endswith('.jpg'):
+        with _lib.outside_write(filed), undo._recorder._ours():
+            filed.write_bytes(filed.read_bytes()[:-9] + b'a new keyword')
+    spare = record.with_suffix('.tmp')
+    spare.write_text(f'files: letters/{name}\n', encoding='utf-8')
+    os.replace(spare, record)
+    before_the_list()
+    with open(root / 'sources' / 'list.md', 'a', encoding='utf-8') as fh:
+        fh.write(f'{name}\n')
+    after_it()
+    (root / 'sources').touch()
+
+
+class Letters(SmallArchive):
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / 'inbox').mkdir()
+        for name in LETTERS:
+            (self.root / 'inbox' / name).write_bytes(
+                os.urandom(90_000) if name.endswith('.jpg') else f'letter {name}\n'.encode())
+        (self.root / 'sources' / 'list.md').write_text('all letters\n', encoding='utf-8')
+        self.before = self.look()
+        self.after = [self.before]            # [n]: how everything was when n of them were filed
+        # Only the made-up command is ever killed here, and this process is not.
+        running = mock.patch.object(undo, 'pid_is_running', return_value=False)
+        running.start()
+        self.addCleanup(running.stop)
+
+    def file_them(self, do=file_one) -> None:
+        """The command."""
+        self.after = [self.look()]
+        with self.command('process', 'inbox'):
+            for name in LETTERS:
+                with _lib.one_part(name, len(LETTERS)):
+                    do(self.root, name)
+                self.after.append(self.look())
+
+    @contextlib.contextmanager
+    def the_computer_goes_off(self):
+        """Yields what has it go off at the next file operation."""
+        with Trouble('off', random.Random(1), 10 ** 9) as trouble:
+            trouble.early = trouble.in_the_log = False
+            yield lambda: setattr(trouble, 'at', trouble.moments + 1)
+        self.assertTrue(trouble.came)
+
+    def killed_at(self, name: str, moment: str = 'before_the_list') -> None:
+        """The command, killed when it had got so far with one letter."""
+        with self.the_computer_goes_off() as now:
+            self.file_them(lambda root, this: file_one(
+                root, this, **({moment: now} if this == name else {})))
+
+    def undo(self, *words: str, answer: str = 'y') -> str:
+        """`fha undo` as he types it, and what it says."""
+        out = io.StringIO()
+
+        def ask(question: str) -> str:
+            print(question + answer)
+            return answer
+        with (contextlib.redirect_stdout(out), contextlib.redirect_stderr(out),
+              mock.patch.object(undo, '_stdin_is_interactive', return_value=True),
+              mock.patch.object(undo, '_prompt', ask)):
+            undo._standalone_main([*words, '--root', str(self.root)])
+        return out.getvalue().replace(_lib.fha_launcher(), 'fha')
+
+
+class TestKilled(Letters):
+    def test_at_any_moment(self):
+        """The unfinished letter goes back first, then the finished ones, and
+        everything is exactly as it was then. Both can be put back again."""
+        seen = set()
+        for early, in_the_log in ((False, False), (True, False), (True, True)):
+            for moment in itertools.count(1):
+                trouble = Trouble('off', random.Random(moment), moment)
+                trouble.early, trouble.in_the_log = early, in_the_log
+                with trouble, mock.patch.object(os, 'fsync'):
+                    self.file_them()
+                with self.subTest(early=early, in_the_log=in_the_log, moment=moment):
+                    seen.add(self.take_it_back_step_by_step())
+                self.assertEqual(self.look(), self.before)
+                for path in (self.root / '.cache' / 'undo').glob('*'):
+                    path.unlink()
+                if not trouble.came:
+                    break
+        self.assertEqual(seen, {(), (0,), (0, 1), (0, 2)})
+
+    def take_it_back_step_by_step(self) -> tuple[int, ...]:
+        """Returns how many letters were filed at each step on the way back."""
+        history, killed = undo._History(self.root), self.look()
+        numbers, steps = history.numbers, [0]
+        if len(numbers) == 2:
+            steps.append(history.glance(numbers[0])['parts'])
+            self.assertEqual(steps[1], len(self.after) - 1)     # every one that was finished
+        states = [*(self.after[step] for step in steps), killed]
+        if not numbers:
+            self.assertEqual(killed, self.before)
+            return ()
+        for redo in (False, True, False):
+            for k in range(len(numbers))[::1 if redo else -1]:
+                self.assertEqual(self.take_back(numbers[k], redo=redo), '')
+                self.assertEqual(self.look(), states[k + redo])
+        return tuple(steps)
+
+    def test_what_he_reads(self):
+        self.killed_at('1931.txt')
+        said = self.undo('--list').splitlines()
+        self.assertRegex(said[0], r'^    2  today at \d\d:\d\d     2 files  fha process inbox  '
+                                  r'\[cut short at 1931\.txt, after 2 of 3\]$')
+        self.assertRegex(said[1], r'^    1  today at \d\d:\d\d     5 files  fha process inbox  '
+                                  r'\[cut short after 2 of 3\]$')
+        said = self.undo()
+        self.assertIn('  That command was cut short at 1931.txt, after 2 of 3. This puts 1931.txt back. '
+                      'The 2 before that stay as they are.\n', said)
+        self.assertIn('  Move back:\n    letters/1931.txt  to  inbox/1931.txt\n', said)
+        self.assertIn('Put 1931.txt back? [y/N] y\n', said)
+        self.assertIn('Taken back. Every file is as it was before the command came to 1931.txt.\n'
+                      'To take back the 2 before that as well: fha undo 1\n', said)
+        self.assertEqual(self.look(), self.after[2])
+        said = self.undo()
+        self.assertIn('  That command was cut short after 2 of 3. This takes back the 2 that were '
+                      'finished.\n', said)
+        self.assertIn('Take this change back? [y/N] y\n', said)
+        self.assertIn('Taken back. Every file is as it was before that command.\n', said)
+        self.assertEqual(self.look(), self.before)
+        self.assertIn('There is nothing to take back', self.undo())
+
+    def test_after_the_first_one(self):
+        self.killed_at('wedding.jpg')
+        said = self.undo(answer='n')
+        self.assertIn('  That command was cut short at wedding.jpg, after 1 of 3. This puts '
+                      'wedding.jpg back. The one before that stays as it is.\n', said)
+        self.assertIn('This takes back the one that was finished. What it had begun after that is '
+                      'change 2.\n', self.undo('1', '--dry-run'))
+        self.assertIn('To take back the one before that as well: fha undo 1\n', self.undo())
+
+    def test_in_the_first_one(self):
+        """Nothing was finished, so there is one change."""
+        self.killed_at('1912.txt')
+        self.assertEqual(self.numbers(), [1])
+        self.assertIn('  That command was cut off before it finished. This takes back what it did '
+                      'do.\n', self.undo())
+        self.assertEqual(self.look(), self.before)
+
+    def test_after_the_last_one(self):
+        """What a command does when all the parts are over is not one of them."""
+        with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
+            for name in LETTERS:
+                with _lib.one_part(name, len(LETTERS)):
+                    file_one(self.root, name)
+            filed = self.look()
+            (self.root / 'sources' / 'done.md').write_text('.', encoding='utf-8')
+            now()
+            (self.root / 'sources' / 'done.md').unlink()
+        said = self.undo()
+        self.assertIn('  That command was cut short after 3 of 3. This takes back what it had begun '
+                      'after that. The 3 before that stay as they are.\n', said)
+        self.assertIn('Taken back. Every file is as it was before that.\n', said)
+        self.assertEqual(self.look(), filed)
+        self.undo()
+        self.assertEqual(self.look(), self.before)
+
+    def test_the_finished_ones_first(self):
+        """He can ask for that, as for any older change."""
+        self.killed_at('1931.txt')
+        self.assertEqual(self.take_back(1), '')
+        self.assertEqual((self.look()['archive']['letters/1931.txt'], self.numbers()),
+                         (self.before['archive']['inbox/1931.txt'], [1, 2]))
+        self.assertEqual(self.take_back(2), '')
+        now = self.look()
+        self.assertEqual(now['archive'].pop('letters/'), 'folder')      # had to stay, as was said
+        self.assertEqual(now, self.before)
+
+    def test_the_log_of_the_unfinished_one_is_lost(self):
+        """Then the whole command is one change, and nothing is forgotten."""
+        self.killed_at('1931.txt')
+        (self.root / '.cache' / 'undo' / '000002.change').unlink()
+        self.assertEqual(self.numbers(), [1])
+        self.assertIn('cut off before it finished', self.undo())
+        self.assertEqual(self.look(), self.before)
+
+    def test_between_two_of_them(self):
+        """What it does there belongs to the finished ones."""
+        with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
+            for name in LETTERS:
+                (self.root / 'sources' / f'about {name}.md').write_text('.', encoding='utf-8')
+                begun = self.look()
+                with _lib.one_part(name, len(LETTERS)):
+                    file_one(self.root, name, **({'after_it': now} if name == '1931.txt' else {}))
+        self.assertIn('Put 1931.txt back? [y/N]', self.undo())
+        self.assertEqual(self.look(), begun)
+        self.undo()
+        self.assertEqual(self.look(), self.before)
+
+    def test_in_a_half_of_one(self):
+        """A part inside a part is no part of its own."""
+        with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
+            for name in LETTERS:
+                begun = self.look()
+                with _lib.one_part(name, 3):
+                    with _lib.one_part('the first half', 2):
+                        file_one(self.root, name)
+                    if name == '1931.txt':
+                        now()
+                    with _lib.one_part('the other half', 2):
+                        (self.root / 'letters' / name).touch()
+        self.assertIn('Put 1931.txt back? [y/N]', self.undo())
+        self.assertEqual(self.look(), begun)
+
+    def test_the_finished_ones_can_do_without_it(self):
+        self.killed_at('1931.txt', 'after_it')
+        self.assertEqual(self.take_back(2), '')
+        for path in (self.root / '.cache' / 'undo').glob('000002.*'):
+            path.unlink()
+        self.assertEqual(self.numbers(), [1])
+        self.assertEqual(self.take_back(1), '')
+        self.assertEqual(self.look(), self.before)
+
+    def test_the_finished_ones_had_changed_nothing(self):
+        """The first letters were left alone, so there is only the one to put back."""
+        def leave_two(root: Path, name: str) -> None:
+            path = root / 'inbox' / name
+            path.rename(path.with_suffix('.busy'))
+            path.with_suffix('.busy').rename(path)
+            if name == LETTERS[-1]:
+                file_one(root, name, after_it=now)
+        with self.the_computer_goes_off() as now:
+            self.file_them(leave_two)
+        self.assertEqual(self.numbers(), [2])
+        said = self.undo()
+        self.assertIn('  That command was cut short at 1931.txt, after 2 of 3. This puts 1931.txt '
+                      'back.\n', said)
+        self.assertNotIn('as well', said)
+        self.assertEqual(self.look(), self.before)
+
+    def test_a_real_process(self):
+        script = f"""
+import sys, time
+sys.path[:0] = sys.argv[1:3]
+import _lib, undo
+from pathlib import Path
+from test_undo_parts import file_one
+with undo.recording(['process', 'inbox'], archive_root=sys.argv[3]):
+    for name in {LETTERS!r}:
+        with _lib.one_part(name, {len(LETTERS)}):
+            file_one(Path(sys.argv[3]), name)
+            print(name, flush=True)
+            if name == {LETTERS[1]!r}:
+                time.sleep(60)
+"""
+        process = subprocess.Popen([sys.executable, '-c', script, str(TOOLS), str(HERE), str(self.root)],
+                                   stdout=subprocess.PIPE, text=True)
+        with process:
+            while process.stdout.readline() != 'wedding.jpg\n':
+                pass
+            process.kill()
+        self.assertIn('Put wedding.jpg back? [y/N]', self.undo())
+        self.assertEqual({p.name for p in (self.root / 'inbox').iterdir()}, set(LETTERS[1:]))
+        self.undo()
+        self.assertEqual(self.look(), self.before)
+
+
+class TestNotKilled(Letters):
+    """It is one change, taken back whole, however it ended."""
+
+    def assert_one_change(self) -> None:
+        self.assertEqual([p.name for p in (self.root / '.cache' / 'undo').iterdir()],
+                         ['000001.change'])
+        self.assertIn('Take this change back? [y/N]', self.undo(answer='n'))
+        self.assert_undone_and_redone()
+
+    def test_it_came_to_its_end(self):
+        self.file_them()
+        self.assert_one_change()
+
+    def test_a_letter_that_could_not_be_filed(self):
+        def fail(root: Path, name: str) -> None:
+            file_one(root, name)
+            if name == LETTERS[1]:
+                raise OSError('the drive did not answer')
+        with self.assertRaises(OSError):
+            self.file_them(fail)
+        self.assert_one_change()
+
+    def test_ctrl_c(self):
+        with Trouble('ctrl-c', random.Random(1), 19), self.assertRaises(KeyboardInterrupt):
+            self.file_them()
+        self.assert_one_change()
+
+    def test_it_did_more_when_they_were_over(self):
+        with self.command('process', 'inbox'):
+            for name in LETTERS:
+                with _lib.one_part(name, len(LETTERS)):
+                    file_one(self.root, name)
+            (self.root / 'sources' / 'list.md').write_text('all of them\n', encoding='utf-8')
+        self.assert_one_change()
+
+    def test_the_log_of_a_part_that_would_not_go(self):
+        """A virus scanner had it open just then. It counts for nothing."""
+        with mock.patch.object(undo._Log, 'remove', undo._Log.close):
+            self.file_them()
+        self.assertEqual(self.numbers(), [1])
+        self.assert_undone_and_redone()
+
+    def test_nothing_is_kept_when_nothing_changed(self):
+        self.file_them(lambda root, name: (root / 'inbox' / name).stat())
+        self.assertFalse((self.root / '.cache').exists())
+
+    def test_it_costs_nothing_when_nothing_is_kept(self):
+        with _lib.one_part('1912.txt', 3) as this:
+            self.assertIsNone(this)
+
+
+class TestWhenSomethingCannotBeKept(Letters):
+    def test_the_whole_is_too_big_but_not_the_part(self):
+        """Whether that came out in this part or before."""
+        for moment in LETTERS[1:]:
+            def file_and_delete(root: Path, name: str, moment: str = moment) -> None:
+                if name == moment:
+                    undo.KEEP_BYTES = undo._recorder.log.size + 10
+                    (root / 'people' / 'a.md').write_bytes(b'x' * 99)
+                    (root / 'people' / 'a.md').unlink()
+                file_one(root, name, **({'after_it': now} if name == '1931.txt' else {}))
+            with self.subTest(moment), mock.patch.object(undo, 'KEEP_BYTES', undo.KEEP_BYTES):
+                (self.root / 'people' / 'a.md').write_bytes(b'Thomas\n' * 9)
+                self.before = self.look()
+                with self.the_computer_goes_off() as now:
+                    self.file_them(file_and_delete)
+                self.assertEqual(self.take_back(2), '')
+                self.assertEqual(self.look(), self.after[2])
+                self.assertIn('cannot be taken back, because it is too big', self.take_back(1))
+            self.doCleanups()
+            self.setUp()
+
+    def test_the_part_alone_could_not_be_kept(self):
+        """Then the whole command is taken back, that part with it."""
+        keep = undo._Recorder._handle
+
+        def not_the_part(recorder, *args) -> None:
+            if recorder.part and recorder.part['name'] == '1931.txt' and len(recorder.items) > 2:
+                raise OSError('out of luck')
+            keep(recorder, *args)
+        with mock.patch.object(undo._Recorder, '_handle', not_the_part):
+            self.killed_at('1931.txt')
+        self.assertEqual(self.numbers(), [1])
+        self.undo()
+        self.assertEqual(self.look(), self.before)
+
+
+if __name__ == '__main__':
+    unittest.main()

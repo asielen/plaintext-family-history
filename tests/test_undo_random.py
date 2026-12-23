@@ -13,6 +13,10 @@ undo is at work, while that is being put right, or while the command itself is
 running. An undo then says nothing was done, and nothing is, or it says to run
 it again, and that finishes it.
 
+Some of the commands do what they do in parts (`_lib.one_part`). One of those
+that is switched off leaves two changes: the parts that were finished, and what
+it had begun after them.
+
 Now and then he changes, makes or deletes a file himself just before an undo,
 also before one that has to go on where another was cut off. It is then refused
 and names his file, or it is done and his file is still there.
@@ -104,7 +108,7 @@ class Trouble:
                'error': OSError(errno.EIO, 'the drive did not answer')}[self.kind]
 
     def __enter__(self) -> 'Trouble':
-        real = {name: getattr(undo._Recorder, name) for name in ('see', 'close', 'finish')}
+        real = {name: getattr(undo._Recorder, name) for name in ('see', 'close', 'finish', '_go_on')}
         write, close, sync = undo._Log._write, undo._Log.close, undo._Log.sync
         patiently, put_right = undo._patiently, undo._put_right
 
@@ -143,6 +147,7 @@ class Trouble:
             mock.patch.object(undo._Recorder, 'see', see),
             mock.patch.object(undo._Recorder, 'close', unless_off(real['close'])),
             mock.patch.object(undo._Recorder, 'finish', unless_off(real['finish'])),
+            mock.patch.object(undo._Recorder, '_go_on', unless_off(real['_go_on'])),
             mock.patch.object(undo._Log, '_write', write_some),
             mock.patch.object(undo._Log, 'close', unless_off(close)),
             mock.patch.object(undo._Log, 'sync', sync_all),
@@ -159,8 +164,8 @@ class Trouble:
         for log, held in self.logs.items():
             if self.off and log.fd >= 0:
                 size = os.fstat(log.fd).st_size
-                if self.rng.random() < .5:
-                    os.ftruncate(log.fd, self.rng.randrange(held, size + 1))
+                if self.rng.random() < .5:    # (a log that was given up began again, shorter)
+                    os.ftruncate(log.fd, self.rng.randrange(min(held, size), size + 1))
                 os.close(log.fd)
                 log.fd = -1
         return isinstance(error, SwitchedOff)
@@ -482,18 +487,33 @@ class Round:
             trouble = contextlib.nullcontext()
             if self.trouble == 'off' and self.rng.random() < .5:
                 trouble = Trouble('off', self.rng)
+            things, in_parts = self.rng.choice((1, 2, 3, 5, 9)), self.rng.random() < .4
+            finished = [self.states[-1]]      # how everything was after each of its parts
             with trouble, undo.recording(['test', str(n)], archive_root=self.root,
                                          quiet=True) as recorder:
-                for _ in range(self.rng.choice((1, 2, 3, 5, 9))):
-                    command.one_thing()
+                while things > 0:
+                    now, things = self.rng.choice((1, 1, 2, 4)), things - 1
+                    with _lib.one_part(f'part {len(finished)}', 9) if in_parts else contextlib.nullcontext():
+                        for _ in range(now if in_parts else 1):
+                            command.one_thing()
+                    if in_parts:
+                        command.did.append(f'(part {len(finished)} is finished)')
+                        finished.append(photograph(self.root))
             self.story += [f'    {what}' for what in command.did]
             if getattr(trouble, 'came', False):
                 self.story.append('    and there the computer was switched off')
             elif recorder.notice:
                 self.fail(recorder.notice)
-            now = photograph(self.root)
-            kept = [k for k in undo._History(self.root).numbers if k not in self.numbers]
+            now, history = photograph(self.root), undo._History(self.root)
+            kept = [k for k in history.numbers if k not in self.numbers]
             if kept:
+                if part := history.glance(kept[-1]).get('part'):
+                    self.story.append(f'    ({part["parts"]} parts are a change by themselves)')
+                    if len(kept) > 1:
+                        self.states.append(finished[part['parts']])
+                    else:                     # those had changed nothing
+                        self.compare(self.states[-1], finished[part['parts']], 'the parts', dates=False)
+                        self.states[-1] = finished[part['parts']]
                 self.numbers += kept
                 self.states.append(now)
             else:
