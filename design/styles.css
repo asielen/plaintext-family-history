@@ -2485,6 +2485,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
 .chart-panel-do { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); width: 100%;
                   padding-top: var(--space-2); border-top: 1px solid var(--rule); }
 .chart-panel-do .ctl { text-align: left; }
+.chart-print-why { width: 0; min-width: 100%; margin: 0; }
 .chart-save-msg:empty { display: none; }
 .chart-lede { max-width: none; margin-bottom: var(--space-2); }
 .chart-lede .relate-link { margin: 0; }

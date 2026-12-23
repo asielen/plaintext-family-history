@@ -22,7 +22,9 @@ What a relative gets:
   screen: the boxes are as wide, and the rings as thick, as the names need,
   and a long name goes on to a second line, never cut.
 - Descendants prints on as many sheets as its names need to stay readable,
-  each with the start person's name.
+  each with the start person's name. A Pedigree's names print at 8 points on
+  however many sheets the reader chose, and the orientation that looks
+  pressed is the one that prints.
 - By keyboard a chart is one Tab stop, and the arrow keys go box to box.
 - After printing, or the print preview, the chart is as the reader left it.
 """
@@ -460,6 +462,37 @@ class PhoneFanTests(unittest.TestCase):
         self.assertEqual(self.draw(people, room=902)[3], usual[3])
         self.assertEqual(self.draw(people, room=300, wide=True)[3], usual[3])
         self.assertEqual(self.draw(people, gen=4)[3], self.draw(people, room=None, gen=4)[3])
+
+
+def _narrowing(rows=14) -> dict:
+    """Six generations of which the last has only `rows` people."""
+    people = _ancestors(gens=6)
+    gone = [f'a{n}' for n in range(32 + rows, 64)]
+    for key in gone:
+        del people[key]
+    for p in people.values():
+        p['p'] = [t for t in p['p'] if t[0] in people]
+    return people
+
+
+@unittest.skipUnless(HAS_NODE, 'node is not installed')
+class PrintedPedigreeTests(unittest.TestCase):
+
+    def test_names_print_at_8_points_on_however_many_sheets_the_reader_chose(self):
+        # Two pages side by side drew six generations at 3 to 7 points, when
+        # the one page the reader had turned down would have had 8.
+        for people, gens in ((_ancestors(), 4), (_ancestors(gens=5), 5), (_ancestors(gens=6), 6), (_narrowing(), 6)):
+            asked = [{'type': 'pedigree', 'root': 'a1', 'gen': gens, 'dates': True, 'hide': False, 'shade': True, 'walls': False,
+                      'paper': paper, 'orient': way, 'tiles': tiles}
+                     for paper in ('letter', 'a4', 'tabloid', 'a3') for way in ('landscape', 'portrait') for tiles in (1, 2, 4)]
+            got = node(CHARTS_JS, """out(%s.map(function (s) { var data = {people: %s}, p = M.paperPlan(data, s);
+                var drawn = p.svg ? [p.svg] : (p.halves ? [1, 2] : [0]).map(h => M.pedigreeSvg(data, s, {}, {paper: true, half: h, bw: p.bw}));
+                return [p.sheets, Math.min(...drawn.map(v => M.paperScale(v, s.paper, p.orient, p.svg ? s.tiles : 1))) * 12 * 0.75]; }));"""
+                       % (json.dumps(asked), json.dumps(people)))
+            for s, (sheets, points) in zip(asked, got):
+                with self.subTest(people=len(people), paper=s['paper'], way=s['orient'], tiles=s['tiles']):
+                    self.assertGreaterEqual(points, 7.99)
+                    self.assertEqual(sheets, 2 if s['tiles'] == 1 and s['paper'] in ('letter', 'a4') and gens == 6 else s['tiles'])
 
 
 def _big_family() -> dict:
@@ -1568,6 +1601,73 @@ class TreeFrameTests(unittest.TestCase):
                         self.assertTrue(all(texts for _, _, texts in want))
                         cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
                         self.assertEqual(sheets(cdp), want)
+
+    def test_a_pedigree_side_by_side_prints_at_arms_length(self):
+        for people in (_ancestors(gens=6), _narrowing()):
+            for way in ('landscape', 'portrait'):
+                with self.subTest(people=len(people), way=way):
+                    cdp = self.tab(self.PAGES[0])
+                    cdp.value(f"Object.assign(FHA_CHART.people, {json.dumps(people)}); location.hash = '#start=a1&type=pedigree&gen=6'")
+                    cdp.wait_for(f"{SVG}.querySelector('.chart-root').dataset.id === 'a1'", 5, 'the invented family')
+                    cdp.value(self.PAPER % ('letter', 2, way))
+                    sheets = self._pdf(cdp)
+                    self.assertEqual(len(sheets), 2)
+                    for _, _, texts in sheets:
+                        self.assertGreater(len(texts), 8)
+                        for size, text in texts:
+                            self.assertGreaterEqual(size, 6.95 if re.match(r'\d', text) else 7.95, text)
+
+    def test_the_orientation_that_looks_pressed_is_the_one_that_prints(self):
+        # "Landscape" looked pressed while Descendants printed upright, and
+        # "Portrait" while a Pedigree of five generations was turned.
+        pressed = "document.querySelector('[data-chart-orient][aria-pressed=true]').dataset.chartOrient"
+        why = "(function () { var w = document.querySelector('[data-chart-why]'); return w.hidden ? '' : w.textContent; })()"
+        turned = set()
+        for page in ('the invented family', f'charts.html#start={self.FELIX}&type=descendants&gen=6',
+                     f'charts.html#start={BRADFORD}&type=pedigree&gen=5', f'charts.html#start={BRADFORD}&type=pedigree&gen=3',
+                     f'charts.html#start={BRADFORD}&type=fan'):
+            for way in ('', 'landscape', 'portrait'):
+                with self.subTest(page=page, way=way):
+                    cdp = self.tab(page if page.startswith('charts') else self.PAGES[0])
+                    if not page.startswith('charts'):
+                        self.big(cdp)
+                    cdp.value("document.querySelector('.chart-panel-print').parentNode.open = true")
+                    if way:
+                        cdp.value(f"document.querySelector('[data-chart-orient={way}]').click()")
+                    cdp.frames(4)
+                    looks = cdp.value(pressed)
+                    sheets = self._pdf(cdp)
+                    self.assertEqual(looks, 'landscape' if sheets[0][0] > sheets[0][1] else 'portrait')
+                    # Turned against the reader's choice, it says why.
+                    self.assertEqual(cdp.value(why), '' if way in ('', looks) else
+                                     f'In {way} the names would print too small to read, so the chart prints in {looks}.')
+                    turned.add((way, looks))
+                    cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
+                    cdp.frames(2)
+                    self.assertEqual(cdp.value(pressed), looks)
+                    sheet = cdp.value("(function () { var r = [...document.querySelectorAll('.chart-preview, .chart-leaf')].map(e => e.getBoundingClientRect())"
+                                      ".filter(r => r.height)[0]; return r.width > r.height; })()")
+                    self.assertEqual(sheet, looks == 'landscape')
+                    self.assertIn(f' paper, {looks}, on {"one page" if len(sheets) == 1 else f"{len(sheets)} pages"}.',
+                                  cdp.value("document.querySelector('[data-chart-paper-note]').textContent"))
+        self.assertIn(('', 'portrait'), turned)
+        self.assertIn(('portrait', 'landscape'), turned)
+
+    def test_the_words_say_when_each_side_of_the_family_has_its_own_sheet(self):
+        cdp = self.tab(self.PAGES[0])
+        cdp.value(f"Object.assign(FHA_CHART.people, {json.dumps(_ancestors(gens=6))}); location.hash = '#start=a1&type=pedigree&gen=6'")
+        cdp.wait_for(f"{SVG}.querySelector('.chart-root').dataset.id === 'a1'", 5, 'the invented family')
+        note = "document.querySelector('[data-chart-paper-note]').textContent"
+        for tiles, why in ((1, ''), (2, 'Side by side the names would print too small to read, so each side of the family has a page of its own.')):
+            with self.subTest(tiles=tiles):
+                cdp.value(self.PAPER % ('letter', tiles, 'landscape'))
+                cdp.value("document.querySelector('.chart-panel-print').parentNode.open = true")
+                cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
+                cdp.frames(3)
+                self.assertIn('on 2 pages, one for each side of the family.', cdp.value(note))
+                self.assertEqual(cdp.value("document.querySelector('[data-chart-why]').textContent"), why)
+                self.assertEqual(len(self._pdf(cdp)), 2)
+                cdp.value("document.querySelector('[data-chart-opt=preview]').click()")
 
     def test_the_preview_shows_the_sheets_that_print(self):
         for phone in (False, True):

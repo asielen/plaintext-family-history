@@ -1810,52 +1810,93 @@
     return Math.max(PRINT_NAME_PT * 4 / 3 / 12, PRINT_YEARS_PT * 4 / 3 / PED_PAPER.years);
   }
 
-  /* What a drawing shrinks to on a sheet of this paper. */
-  function paperScale(svg, paper, orient) {
+  /* What a drawing shrinks to on a sheet of this paper, or on `n` sheets
+   * put together (`tiles`). */
+  function paperScale(svg, paper, orient, n) {
     var m = /viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"/.exec(svg || '');
     if (!m) return 1;
-    var room = paperRoom(paper, orient);
-    return Math.min(room[0] / parseFloat(m[3]), room[1] / parseFloat(m[4]));
+    var room = paperRoom(paper, orient), part = tiles([0, 0, parseFloat(m[3]), parseFloat(m[4])], n || 1)[0];
+    return Math.min(room[0] / part[2], room[1] / part[3]);
   }
+
+  /* The two ways a sheet can lie, the reader's first. */
+  function bothWays(state) { return state.orient === 'portrait' ? ['portrait', 'landscape'] : ['landscape', 'portrait']; }
 
   /* How a pedigree goes to paper: on one sheet in the reader's orientation
    * when its names keep to the floor there, else turned the other way,
    * else the father's side and the mother's side on a sheet each (the
    * start person on both), rather than shrink the type below the floor.
    * {orient, halves, bw}; when nothing holds the floor, one sheet in the
-   * orientation that shrinks it least. `bw` is the box width that holds
-   * the longest name whole, or the widest the floor allows on that sheet:
-   * a name is cut only when its box truly cannot hold it. */
+   * orientation that shrinks it least. */
   function pedigreePrintPlan(data, state) {
     var plan = pedigreeSheets(data, state);
-    var s = slots(data, state.root, state.gen), longest = 0;
-    for (var n = 1; n < s.ids.length; n++) {
-      if (s.ids[n]) longest = Math.max(longest, textWidth(nameOf(data, s.ids[n], state), 12, n === 1));
-    }
-    var floor = pedigreeFloor() - 1e-6;
-    function drawn(bw) {
-      return plan.halves ? [1, 2].map(function (h) { return pedigreeSvg(data, state, newMarks(), { paper: true, half: h, bw: bw }); })
-                         : [pedigreeSvg(data, state, newMarks(), { paper: true, bw: bw })];
-    }
-    function holds(svgs) {
-      return svgs.every(function (v) { return paperScale(v, state.paper, plan.orient) >= floor; });
-    }
-    // The narrowest box that prints every name whole (the type stays as
-    // large as it can); failing that, the widest the floor allows.
-    plan.bw = PED_PAPER.bw;
-    for (var bw = PED_PAPER.bw; bw <= Math.max(PED_PAPER.bw, Math.ceil(longest + 22)); bw += 4) {
-      var svgs = drawn(bw);
-      if (!holds(svgs)) break;
-      plan.bw = bw;
-      if (!svgs.some(function (v) { return v.indexOf('…') >= 0; })) break;
-    }
+    plan.bw = printedBox(data, state, plan.orient, 1, plan.halves ? [1, 2] : [0]);
     return plan;
   }
 
+  /* The width of a printed pedigree's boxes: the narrowest that prints
+   * every name whole (the type stays as large as it can); failing that, the
+   * widest the floor allows, for a name is cut only when its box truly
+   * cannot hold it. `halves` are the sides of the family drawn (0: both),
+   * each over `n` sheets. */
+  function printedBox(data, state, orient, n, halves) {
+    var s = slots(data, state.root, state.gen), longest = 0, best = PED_PAPER.bw, floor = pedigreeFloor() - 1e-6;
+    for (var i = 1; i < s.ids.length; i++) {
+      if (s.ids[i]) longest = Math.max(longest, textWidth(nameOf(data, s.ids[i], state), 12, i === 1));
+    }
+    for (var bw = PED_PAPER.bw; bw <= Math.max(PED_PAPER.bw, Math.ceil(longest + 22)); bw += 4) {
+      var svgs = halves.map(function (h) { return pedigreeSvg(data, state, newMarks(), { paper: true, half: h, bw: bw }); });
+      if (!svgs.every(function (v) { return paperScale(v, state.paper, orient, n) >= floor; })) break;
+      best = bw;
+      if (!svgs.some(function (v) { return v.indexOf('…') >= 0; })) break;
+    }
+    return best;
+  }
+
+  /* A chart the reader spreads over two or four sheets (`state.tiles`):
+   * {orient, svg}, the whole drawing, for `tiles` to cut. A fan is as a wide
+   * screen has it, the way the reader chose. So is a pedigree whose names
+   * keep to the floor there; else it takes the paper's tighter boxes, or is
+   * turned. null when none of that is enough (six full generations on two
+   * sheets side by side). */
+  function spread(data, state) {
+    var wide = draw(data, state, true).svg, found = null;
+    if (state.type === 'fan') return { orient: state.orient, svg: wide };
+    bothWays(state).forEach(function (o) {
+      var bw = printedBox(data, state, o, state.tiles, [0]);
+      [wide, pedigreeSvg(data, shaded(state), newMarks(), { paper: true, bw: bw })].forEach(function (svg) {
+        if (!found && paperScale(svg, state.paper, o, state.tiles) >= pedigreeFloor() - 1e-6) found = { orient: o, svg: svg };
+      });
+    });
+    return found;
+  }
+
+  /* How the chart goes to paper: {orient, sheets}, `sheets` how many, and
+   * what its kind needs: the `pages` of Descendants (descendantsPages), the
+   * `svg` of a chart spread over sheets put together (spread), or `halves`
+   * and `bw` for a pedigree (pedigreePrintPlan), a side of the family on
+   * each of two sheets also when side by side is not enough. */
+  function paperPlan(data, state, marks) {
+    var plan = state.type === 'descendants' ? descendantsPages(data, state, marks) : state.tiles > 1 && spread(data, state);
+    plan = plan || (state.type === 'fan' ? { orient: state.orient } : pedigreePrintPlan(data, state));
+    plan.sheets = plan.pages ? plan.pages.length : plan.svg ? state.tiles : plan.halves ? 2 : 1;
+    return plan;
+  }
+
+  /* Why the paper is not as the reader asked, or ''. */
+  function whyNot(plan, state) {
+    var out = [];
+    if (state.turned && plan.orient !== state.orient) {
+      out.push('In ' + state.orient + ' the names would print too small to read, so the chart prints in ' + plan.orient + '.');
+    }
+    if (state.tiles > 1 && plan.halves) {
+      out.push('Side by side the names would print too small to read, so each side of the family has a page of its own.');
+    }
+    return out.join(' ');
+  }
+
   function pedigreeSheets(data, state) {
-    var floor = pedigreeFloor() - 1e-6;
-    var orients = [state.orient === 'portrait' ? 'portrait' : 'landscape'];
-    orients.push(orients[0] === 'landscape' ? 'portrait' : 'landscape');
+    var floor = pedigreeFloor() - 1e-6, orients = bothWays(state);
     var whole = pedigreeSvg(data, state, newMarks(), { paper: true });
     var i;
     for (i = 0; i < 2; i++) {
@@ -2041,7 +2082,7 @@
 
   var api = { parseHash: parseHash, initialState: initialState, fanGen: fanGen, hashFor: hashFor, slots: slots,
     birthParents: birthParents, childrenIndex: childrenIndex, sideOf: sideOf, fanSvg: fanSvg,
-    pedigreeSvg: pedigreeSvg, pedigreePrintPlan: pedigreePrintPlan, paperScale: paperScale, pedigreeFloor: pedigreeFloor,
+    pedigreeSvg: pedigreeSvg, pedigreePrintPlan: pedigreePrintPlan, paperPlan: paperPlan, paperScale: paperScale, pedigreeFloor: pedigreeFloor,
     descendantRows: descendantRows, countBelow: countBelow, descendantsPages: descendantsPages, descendantsSvg: descendantsSvg,
     hourglassSvg: hourglassSvg, personView: personView, personKey: personKey,
     printScale: printScale, paperView: paperView, openScale: openScale, MIN_NAME_PX: MIN_NAME_PX, BOX_SCALE: BOX_SCALE, shadeWords: shadeWords, wordYears: wordYears, PRINT_WIDTH: PRINT_WIDTH, MIN_PRINT_SCALE: MIN_PRINT_SCALE, PRINT_HEIGHT: PRINT_HEIGHT,
@@ -2086,11 +2127,13 @@
       if (state.preview) { frame.putAside(); fresh = fresh || !hold; }
       else if (fresh) { hold = null; fresh = false; }
       // Descendants has print pages of its own, and the preview shows them.
-      var paged = state.type === 'descendants', marks = newMarks();
-      var plan = state.preview && paged ? descendantsPages(data, state, marks) : null;
+      var paged = state.type === 'descendants', leavesUp = state.preview && paged;
+      // How it will print is worked out only while something needs it.
+      var marks = newMarks();
+      var plan = state.preview || printMenu.open || (state.tiles > 1 && !paged) ? paperPlan(data, state, marks) : null;
       // The frame as this drawing will have it, before its width is read.
       sheet.classList.toggle('chart-preview', state.preview && !paged);
-      sheet.hidden = !!plan;
+      sheet.hidden = leavesUp;
       if (frame.wrap.clientWidth) state.room = frame.room() / BOX_SCALE;
       var drawn = draw(data, state, state.preview && !paged);
       var svg = state.preview ? frame.forPaper(drawn.svg) :
@@ -2105,30 +2148,42 @@
       var key = q('[data-chart-key]');
       if (key) { key.textContent = lines[1]; key.hidden = !lines[1] || state.preview; }
       body.setAttribute('data-paper', state.paper);
-      var orient = plan ? plan.orient : state.orient, across = paged ? 1 : state.tiles;
-      body.setAttribute('data-orient', orient);
-      body.classList.toggle('chart-tiled', across > 1);
-      body.classList.toggle('chart-leaves', !!plan);
+      body.setAttribute('data-orient', plan ? plan.orient : state.orient);
+      body.classList.toggle('chart-tiled', !!(plan && plan.svg));
+      body.classList.toggle('chart-leaves', leavesUp);
       q('[data-chart-across]').hidden = paged;
-      var note = q('[data-chart-paper-note]');
-      note.hidden = !state.preview;
-      note.textContent = 'Shown on ' + ({ letter: 'Letter', a4: 'A4', tabloid: 'Tabloid', a3: 'A3' })[state.paper] +
-        ' paper, ' + orient + (across > 1 ? ', across ' + across + ' pages' : plan && plan.pages.length > 1 ? ', on ' + plan.pages.length + ' pages' : ', on one page') +
-        '. Your browser’s print window has the last word: choose the same paper and orientation there.';
+      q('[data-chart-paper-note]').hidden = !state.preview;
+      if (plan) tellPaper(plan);
       Array.prototype.forEach.call(root.querySelectorAll('[data-chart-type]'), function (b) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-chart-type') === state.type));
       });
       var shadeLabel = q('[data-chart-shade-label]');
       if (shadeLabel) shadeLabel.textContent = shadeWords(state.type);
-      Array.prototype.forEach.call(root.querySelectorAll('[data-chart-orient]'), function (b) {
-        b.setAttribute('aria-pressed', String(b.getAttribute('data-chart-orient') === orient));
-      });
       var picker = q('#chart-start');
       if (picker && doc.activeElement !== picker) picker.value = nameOf(data, state.root, state);
-      q('[data-chart-tiles-print]').setAttribute('aria-hidden', String(!plan));
-      if (plan) leaves(plan, marks);
-      else buildTiles(drawn.marks);
+      q('[data-chart-tiles-print]').setAttribute('aria-hidden', String(!leavesUp));
+      q('[data-chart-tiles-print]').innerHTML = '';
+      if (leavesUp) leaves(plan, marks);
+      else if (plan && plan.svg) buildTiles(plan.svg, drawn.marks);
     }
+
+    /* The controls and the preview's note say how the chart will print: the
+     * orientation that looks pressed is the one it has on paper, with the
+     * reason when that is not the one the reader chose. */
+    var printMenu = q('.chart-panel-print').parentNode;
+    function tellPaper(plan) {
+      Array.prototype.forEach.call(root.querySelectorAll('[data-chart-orient]'), function (b) {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-chart-orient') === plan.orient));
+      });
+      var why = q('[data-chart-why]');
+      why.textContent = whyNot(plan, state);
+      why.hidden = !why.textContent;
+      q('[data-chart-paper-note]').textContent = 'Shown on ' + ({ letter: 'Letter', a4: 'A4', tabloid: 'Tabloid', a3: 'A3' })[state.paper] +
+        ' paper, ' + plan.orient + (plan.svg ? ', across ' + plan.sheets + ' pages' : plan.sheets === 1 ? ', on one page' :
+          ', on ' + plan.sheets + ' pages' + (plan.halves ? ', one for each side of the family' : '')) +
+        '. Your browser’s print window has the last word: choose the same paper and orientation there.';
+    }
+    printMenu.addEventListener('toggle', function () { if (printMenu.open) tellPaper(paperPlan(data, state)); });
 
     /* The printed pages of Descendants, for the preview and the paper. */
     function leaves(plan, marks) {
@@ -2142,15 +2197,12 @@
       }).join('');
     }
 
-    /* A pedigree or a fan over two or four sheets, cut from the drawing a
-     * wide screen has: a phone's boxes and the reader's zoom stay on the
-     * screen. */
-    function buildTiles(marks) {
-      var box = q('[data-chart-tiles-print]');
-      box.innerHTML = '';
-      if (state.type === 'descendants' || state.tiles < 2) return;
-      var whole = doc.createElement('div');
-      whole.innerHTML = draw(data, state, true).svg;
+    /* A pedigree or a fan over two or four sheets put together, cut from
+     * the whole drawing `text` (spread): a phone's boxes and the reader's
+     * zoom stay on the screen. */
+    function buildTiles(text, marks) {
+      var box = q('[data-chart-tiles-print]'), whole = doc.createElement('div');
+      whole.innerHTML = text;
       var svg = whole.firstChild;
       var vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
       tiles(vb, state.tiles).forEach(function (t, i, all) {
@@ -2350,7 +2402,7 @@
     }
     // A narrow frame has boxes sized to it: they are drawn again when a phone
     // is turned, but never while the chart is up as it prints.
-    var settle = null, printing = false;
+    var settle = null, printing = false, lay = '';    // (`lay`: data-orient before the print)
     function refit() {
       if (settle) global.clearTimeout(settle);
       settle = global.setTimeout(function () {
@@ -2364,15 +2416,16 @@
     // chart on the screen staying as the reader left it.
     global.addEventListener('beforeprint', function () {
       if (state.type !== 'descendants' || state.preview) return;
-      var marks = newMarks(), plan = descendantsPages(data, state, marks);
+      var marks = newMarks(), plan = paperPlan(data, state, marks);
       leaves(plan, marks);
+      lay = body.getAttribute('data-orient');
       body.setAttribute('data-orient', plan.orient);
       body.classList.add('chart-leaves');
     });
     global.addEventListener('afterprint', function () {
       if (state.type !== 'descendants' || state.preview) return;
       body.classList.remove('chart-leaves');
-      body.setAttribute('data-orient', state.orient);
+      body.setAttribute('data-orient', lay);
       q('[data-chart-tiles-print]').innerHTML = '';
     });
     // A fan is drawn again for the paper as a wide screen has it, and a
@@ -2381,10 +2434,11 @@
     // (pedigreePrintPlan). The reader's own drawing comes back afterwards
     // as they left it.
     global.addEventListener('beforeprint', function () {
-      if (state.type === 'descendants' || state.tiles > 1) return;
+      var plan = state.type === 'descendants' ? null : paperPlan(data, state);
+      if (!plan || plan.svg) return;    // (its pages, or its sheets put together, are ready)
       printing = true;
+      lay = body.getAttribute('data-orient');
       if (state.type === 'fan') { frame.forPaper(draw(data, state, true).svg); return; }
-      var plan = pedigreePrintPlan(data, state);
       var marks = newMarks(), paperState = shaded(state);
       frame.forPaper(pedigreeSvg(data, paperState, marks, { paper: true, half: plan.halves ? 1 : 0, bw: plan.bw }));
       body.setAttribute('data-orient', plan.orient);
@@ -2403,7 +2457,7 @@
       body.classList.remove('chart-halves');
       if (state.preview) { render('.chart-root, .chart-hub'); return; }
       frame.fromPaper();
-      body.setAttribute('data-orient', state.orient);
+      body.setAttribute('data-orient', lay);
       q('[data-chart-title]').textContent = chartTitle(data, state);
       q('[data-chart-tiles-print]').innerHTML = '';
       refit();
