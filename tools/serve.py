@@ -146,6 +146,7 @@ import person  # noqa: E402
 import places as places_mod  # noqa: E402
 import process as process_mod  # noqa: E402
 import source as source_mod  # noqa: E402
+import turns  # noqa: E402 - an action waits its turn, like a command that writes
 import undo as undo_mod  # noqa: E402 - keeps what each action changes, for `fha undo`
 import xref as xref_mod  # noqa: E402
 
@@ -2882,7 +2883,11 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
                      'messages': [{'level': 'error', 'text': err, 'next_step': None}],
                      'changed': [], 'data': {}, 'cli_echo': ''}
 
-    with state.lock:
+    # Waiting comes before `state.lock`: he can look at pages meanwhile.
+    with (turns.my_turn([verb, '--dry-run'] if dry_run else [verb], archive_root=state.archive_root,
+                        command=spec.get('line') or spec['echo'](kw)) as refused, state.lock):
+        if refused:
+            return 200, {**_msg_payload(False, refused), 'cli_echo': spec['echo'](kw)}
         try:
             if dry_run:
                 # A preview writes nothing, the scan caches in .cache/ included.
@@ -3122,8 +3127,12 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
     def _sidecar_name(dest_name: str) -> str:
         return os.path.splitext(dest_name)[0] + '.notes.md'
 
-    with state.lock, undo_mod.recording(['upload'], archive_root=state.archive_root,
-                                        line=f'Put {base} in the inbox (in the workbench)'):
+    line = f'Put {base} in the inbox (in the workbench)'
+    with (turns.my_turn(['upload'], archive_root=state.archive_root, command=line) as refused,
+          state.lock,
+          undo_mod.recording(['upload'], archive_root=state.archive_root, line=line)):
+        if refused:
+            return 200, _msg_payload(False, refused)
         inbox.mkdir(parents=True, exist_ok=True)
         dest = inbox / base
         stem, ext = os.path.splitext(base)

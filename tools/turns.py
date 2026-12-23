@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""
+turns.py - one fha command at a time changes an archive (TOOLING §1).
+
+Two commands that changed the same person at the same moment used to lose one
+of the two edits, while both said it was saved: each had read the record before
+the other wrote it. With a few assistants at work in one archive that happens
+sooner or later. So a command that writes has the archive to itself from its
+first look at the records until it ends. The next one says in a line who it
+waits for, and starts by itself when that one is done. After a minute it stops,
+having changed nothing, and says so.
+
+WHO NEVER WAITS. A command that only reads, a preview, `fha index` and a site
+build (`writes` tells them apart). Those that read or rebuild the whole archive
+have a lock of their own among themselves, `_lib.heavy_run_lock`. A command
+that has to wait for one of those lets others have their turn meanwhile.
+
+A QUESTION keeps the turn: what he says yes to must still be true when he
+answers. So the command that waits says what the other one is asking.
+
+THE LOCK is a byte of `.cache/writing.lock` that the computer itself keeps
+locked for the process that holds it. It is let go the moment that process
+ends, however it ends, so there is never one left behind to judge.
+
+fha.py takes a turn for each command and serve.py for each action in the
+workbench. A command inside another is part of the outer one's turn.
+
+CODE MAP
+--------
+  verb_in / archive_in / writes  - what a typed command is, and where it works
+  my_turn                        - the `with` block a front door opens
+  _Turn                          - the lock itself
+"""
+
+from __future__ import annotations
+
+import builtins
+import contextlib
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import _lib  # noqa: E402
+from _lib import configure_utf8_stdout, find_archive_root, shell_quote  # noqa: E402
+
+configure_utf8_stdout()
+
+WAIT_SECONDS = 60
+_LOOK_AGAIN_SECONDS = 0.1
+_LOCKED_BYTE = 1 << 30                        # far past the text in the file, which others read
+
+
+# ── What a typed command is ───────────────────────────────────────────────────
+
+# The commands that only read, or only make what can be made again, each with
+# the words that have it write into the archive after all. A command that is
+# not here writes, as far as this knows: waiting for nothing costs a moment,
+# and the other mistake could cost an edit. tests/test_undo_commands.py holds
+# every command there is to this list.
+_REPAIRS = ('--fix', '--mint', '--spawn', '--format-w')
+_READS: dict[str, tuple[str, ...]] = {
+    **dict.fromkeys(('backup', 'calendar', 'compare', 'cooccur', 'date', 'doctor', 'find', 'id',
+                     'index', 'media', 'metrics', 'packet', 'relate', 'report', 'repositories',
+                     'search', 'wikitree', 'xref', 'views ahnentafel', 'views ahnentafel-index',
+                     'views descendants', 'views family-sheet', 'views register', 'views tree',
+                     'places lint', 'working-copy status'), ()),
+    'install': (),                            # makes a new archive, where nobody is at work yet
+    'lint': _REPAIRS,
+    'check': _REPAIRS,
+    'convert-mining': ('--apply',),
+    'gedcom': ('--apply',),                   # `fha gedcom import`
+    'normalize-links': ('--write',),
+    'photoindex': ('tag-person', 'untag-person', 'publish', 'set-summary'),
+    'places candidates': ('--register',),
+    'places link': ('--apply',),
+    'reorganize': ('--apply',),
+    'set-aside': ('--apply', '--resume-undo'),
+    'site': ('set', 'unset', 'look', 'home', 'hide', 'unhide'),
+    'views brackets': ('--fix', '--realign'),
+    'index.rebuild': (),                      # in the workbench
+    'site.publish': (),
+}
+# With one of these a command only shows something. `fha capture --host` is the
+# browser's own way in: it answers questions while he looks at a page, and adds
+# new files to the inbox, never touching one that is there.
+_SHOWS = ('--list', '--show', '--help', '-h', '--host')
+# Commands that take a turn themselves when they are about to write: one runs
+# all day, the other asks first, and then looks again before it does anything.
+_OWN_TURNS = ('serve', 'undo')
+
+
+def verb_in(words: list[str]) -> str:
+    """The command's own word, past any `--root PATH` typed before it."""
+    return (_plain_words(words) or [''])[0]
+
+
+def _plain_words(words: list[str]) -> list[str]:
+    """The words that are not options, nor the path after `--root`."""
+    out, skip = [], False
+    for word in words:
+        if skip or word.startswith('-'):
+            skip = word in ('--root', '--spec-root')
+        else:
+            out.append(word)
+    return out
+
+
+def archive_in(words: list[str]) -> Path | None:
+    """The archive a typed command works on: its `--root` (which argparse also
+    takes cut short), else the one it was run in."""
+    found = None
+    for i, word in enumerate(words):
+        name, equals, value = word.partition('=')
+        if len(name) > 2 and '--root'.startswith(name):
+            given = value if equals else (words[i + 1] if i + 1 < len(words) else '')
+            if given and (Path(given) / 'fha.yaml').is_file():
+                found = Path(given).resolve()
+    return found or find_archive_root()
+
+
+def writes(words: list[str]) -> bool:
+    """Whether a typed command may write into the archive."""
+    if any(word in _SHOWS or word.startswith('--dry') for word in words):
+        return False
+    plain = _plain_words(words)
+    these = _READS.get(' '.join(plain[:2]), _READS.get(' '.join(plain[:1])))
+    if these is None:
+        return bool(plain)
+    options = [word.partition('=')[0] for word in words if word.startswith('--') and len(word) > 3]
+    return any(this in plain[1:] or any(this.startswith(o) or o.startswith(this) for o in options)
+               for this in these)                 # (argparse takes `--app` for `--apply`)
+
+
+# ── Whose turn it is ──────────────────────────────────────────────────────────
+
+class _Turn:
+    """The lock of one archive, held by this command or not."""
+
+    def __init__(self, archive_root: Path, command: str) -> None:
+        self.path = archive_root / '.cache' / 'writing.lock'
+        self.thread = threading.get_ident()
+        self.fd = -1
+        self.info = {'command': _short(command, 300), 'asks': None}
+        self.other: dict | None = None        # the same about the command that holds it
+        self._made_folder = False
+        self._no_file_since: float | None = None
+
+    def take(self) -> bool:
+        """Take the lock if nobody has it. Where there can be none (a drive
+        that knows no locks, a folder nobody may write in) nobody waits."""
+        try:
+            if not self.path.parent.exists():
+                self.path.parent.mkdir()
+                self._made_folder = True
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_BINARY', 0), 0o600)
+        except (FileExistsError, FileNotFoundError, PermissionError):
+            # Another command makes or removes it right now, unless it stays so.
+            self._no_file_since = self._no_file_since or time.monotonic()
+            return time.monotonic() - self._no_file_since > 3
+        except OSError:
+            return True
+        self._no_file_since = None
+        try:
+            self._lock(fd)
+            if os.name != 'nt' and not os.path.samestat(os.fstat(fd), os.stat(self.path)):
+                raise FileNotFoundError
+        except (BlockingIOError, PermissionError):
+            self.other = self._read(fd)
+            os.close(fd)
+            return False
+        except FileNotFoundError:             # the one before has just removed this file
+            os.close(fd)
+            return False
+        except OSError:
+            os.close(fd)
+            return True
+        self.fd = fd
+        self.note()
+        return True
+
+    @staticmethod
+    def _lock(fd: int, take: bool = True) -> None:
+        if os.name == 'nt':
+            import msvcrt
+            os.lseek(fd, _LOCKED_BYTE, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB if take else fcntl.LOCK_UN)
+
+    @staticmethod
+    def _read(fd: int) -> dict:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            info = json.loads(os.read(fd, 10_000))
+            return info if isinstance(info, dict) else {}
+        except (OSError, ValueError):         # it is being written
+            return {}
+
+    def note(self, **more) -> None:
+        """Say in the file who has the lock, for the command that waits."""
+        self.info.update(more)
+        if self.fd >= 0:
+            with contextlib.suppress(OSError):
+                os.ftruncate(self.fd, 0)
+                os.lseek(self.fd, 0, os.SEEK_SET)
+                os.write(self.fd, json.dumps(self.info).encode('ascii'))
+
+    def let_go(self) -> None:
+        """Let go of the lock, and leave no file behind. While somebody waits
+        Windows will not delete it; the last one to have a turn does."""
+        fd, self.fd = self.fd, -1
+        if fd >= 0:
+            if os.name != 'nt':               # first, or it could be the next one's
+                with contextlib.suppress(OSError):
+                    os.unlink(self.path)
+            with contextlib.suppress(OSError):
+                self._lock(fd, take=False)
+            os.close(fd)
+            if os.name == 'nt':               # there an open file cannot be deleted
+                with contextlib.suppress(OSError):
+                    os.unlink(self.path)
+        if self._made_folder:
+            self._made_folder = False
+            with contextlib.suppress(OSError):
+                self.path.parent.rmdir()      # only when nothing else is in it
+
+    @contextlib.contextmanager
+    def for_others(self):
+        """Let others have a turn while this command waits for a long run
+        (`_lib.heavy_run_lock`). It looks at the records after that wait, or
+        looks again, so it cannot write over what they did."""
+        if threading.get_ident() != self.thread:
+            yield                             # not the one whose turn it is
+            return
+        self.let_go()
+        yield
+        refused = self.wait(WAIT_SECONDS)
+        if refused:
+            raise _lib.HeavyRunBusy(refused)
+
+    def wait(self, seconds: float) -> str | None:
+        """Wait for the lock. Returns None once it is taken, or what to tell
+        him when it is not."""
+        end = time.monotonic() + seconds
+        said = asked = False
+        try:
+            while not self.take():
+                if time.monotonic() >= end:
+                    return ('Nothing was changed. ' + ('After a minute a' if seconds else 'A')
+                            + f'{self._busy()} Try again when that is done.')
+                asks = self.other is not None and self.other.get('asks') is not None
+                if self.other is not None and (not said or (asks and not asked)):
+                    print(f'A{self._busy()} This one starts by itself when that is done.',
+                          file=sys.stderr, flush=True)
+                    said, asked = True, asks
+                time.sleep(_LOOK_AGAIN_SECONDS)
+        except KeyboardInterrupt:
+            return _lib.HEAVY_RUN_STOPPED_TEXT
+        return None
+
+    def _busy(self) -> str:
+        """What the other command is at, but for the first letter."""
+        other = self.other or {}
+        command, asks = other.get('command'), other.get('asks')
+        return ('nother fha command' + (f' (`{_short(command, 90)}`)' if command else '')
+                + (' is still working in this archive.' if asks is None else
+                   f' is waiting for an answer to "{_short(asks, 90)}".' if asks else
+                   ' is waiting for an answer.'))
+
+
+def _short(text: str, length: int) -> str:
+    text = ' '.join(str(text).split())
+    return text if len(text) <= length else text[:length - 1].rstrip() + '…'
+
+
+_turns: dict[str, _Turn] = {}                 # the ones this process has now
+
+
+@contextlib.contextmanager
+def my_turn(words, *, archive_root: str | Path | None = None, command: str = ''):
+    """Have the archive for one writing command, for a `with` block. `words` is
+    the command as typed, without `fha`; `command` is what to call it for
+    whoever waits, when that is not what was typed.
+
+    Yields None when it may go ahead, or what to tell him when it is still not
+    its turn after a minute: then it must do nothing. A command that only reads
+    goes ahead at once."""
+    words = [str(w) for w in words]
+    if not writes(words) or (archive_root is None and verb_in(words) in _OWN_TURNS):
+        yield None
+        return
+    root = Path(archive_root) if archive_root else archive_in(words)
+    if root is None:                          # the command says so itself
+        yield None
+        return
+    key = os.path.normcase(os.path.abspath(root))
+    if key in _turns and _turns[key].thread == threading.get_ident():
+        yield None                            # inside another command, which has the turn
+        return
+    turn = _Turn(root, command or ' '.join(['fha', *(shell_quote(w) for w in words)]))
+    refused = turn.wait(0 if '--no-wait' in words else WAIT_SECONDS)
+    if refused:
+        turn.let_go()
+        yield refused
+        return
+    _turns[key] = turn
+    ask, builtins.input = builtins.input, _noting_questions(turn, builtins.input)
+    before, _lib.while_waiting_for_a_long_run = _lib.while_waiting_for_a_long_run, turn.for_others
+    try:
+        yield None
+    finally:
+        builtins.input = ask
+        _lib.while_waiting_for_a_long_run = before
+        del _turns[key]
+        turn.let_go()
+
+
+def _noting_questions(turn: _Turn, ask):
+    """`input`, saying in the lock what is asked until there is an answer."""
+    def ask_and_note(*prompt):
+        turn.note(asks=_short(str(prompt[0]).strip().rpartition('\n')[2], 300) if prompt else '')
+        try:
+            return ask(*prompt)
+        finally:
+            turn.note(asks=None)
+    return ask_and_note

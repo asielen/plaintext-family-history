@@ -46,6 +46,7 @@ import build_commands_doc  # noqa: E402
 import fha  # noqa: E402
 import serve  # noqa: E402
 import site_css  # noqa: E402
+import turns  # noqa: E402
 from _lib import load_fha_yaml  # noqa: E402
 from keyword_fixture_files import EXIFTOOL, fixture_bytes, legacy_iptc_write  # noqa: E402
 from test_places import _write_geonames  # noqa: E402
@@ -738,6 +739,17 @@ class TestNoCommandIsForgotten(unittest.TestCase):
         self.assertEqual(sorted(serve.VERBS.keys() - listed), [],
                          'Give each of these a row in CHANGES if it changes the archive, or in '
                          'LEAVES_ALONE if it does not.')
+
+    def test_what_changes_the_archive_waits_its_turn(self):
+        """Or two at the same moment could lose an edit (turns.py). A preview
+        does not wait."""
+        rows = [shlex.split(row.words) for row in self.rows]
+        self.assertEqual([words for words in rows if not turns.writes(words)], [])
+        self.assertEqual([words for words in rows if turns.writes([*words, '--dry-run'])], [])
+
+    def test_what_only_reads_does_not(self):
+        self.assertEqual([row.words for row in LEAVES_ALONE if turns.writes(shlex.split(row.words))],
+                         ['stubs'], 'Give each of the others a line in turns._READS.')
 
     def test_nothing_is_listed_that_is_gone(self):
         commands = self.commands()

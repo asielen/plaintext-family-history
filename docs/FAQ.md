@@ -92,7 +92,7 @@ Yes. A Plaintext archive is already an Obsidian vault: Markdown files with YAML 
 
 ### Can I keep my archive in Dropbox, iCloud Drive or OneDrive, or edit it from two places at once?
 
-You can store it there, but treat it like a shared spreadsheet: one editor at a time. The tools don't lock files, so they assume a single writer: you, or an assistant working for you, but never both at the same moment and never two assistants at once. A lock would need a program running in the background all the time, and the project avoids that. With one person at one keyboard, which is how almost everyone uses it, this never comes up.
+You can store it there, but treat it like a shared spreadsheet: one editor at a time. The `fha` commands take care of that among themselves: while one is changing your records, the next one waits until it is done, so two assistants can work in the archive at once. Nothing can keep a command apart from a file you have open in an editor, or from another computer. With one person at one keyboard, which is how almost everyone uses it, this never comes up.
 
 It matters once a folder that syncs continuously, or a second editor working at the same time, is involved. A sync service can rewrite a file while a tool is saving it, and an assistant working the archive while you hand-edit the same files can each save over the other's change, with nothing to warn either of you. Your records aren't damaged (they're still plain text you can open and fix), but a change can disappear. Finish one session, yours or the assistant's, before starting the next. If you need the archive on a second computer, use **`fha working-copy`**, which carries the text records there through git; git tells you when two edits conflict instead of quietly keeping one.
 

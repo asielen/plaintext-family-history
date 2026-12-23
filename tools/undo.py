@@ -94,6 +94,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import _lib  # noqa: E402
+import turns  # noqa: E402
 from _lib import (  # noqa: E402
     EXIT_CLEAN,
     EXIT_ERRORS,
@@ -104,7 +105,6 @@ from _lib import (  # noqa: E402
     add_no_wait_argument,
     configure_utf8_stdout,
     fha_launcher,
-    find_archive_root,
     get_roots,
     heavy_run_lock_or_refusal,
     index_after_write,
@@ -591,7 +591,7 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
     `.notice`."""
     global _recorder
     words = [str(w) for w in words]
-    verb = _verb(words)
+    verb = turns.verb_in(words)
     if verb in _OWN_RECORDING:
         yield None
         return
@@ -646,30 +646,6 @@ def _no_ctrl_c(*, forget: bool = False):
         signal.signal(signal.SIGINT, earlier)
     if came and not forget and callable(earlier):
         earlier(signal.SIGINT, None)
-
-
-def _verb(words: list[str]) -> str:
-    """The command's own word, past any `--root PATH` typed before it."""
-    skip = False
-    for word in words:
-        if skip or word.startswith('-'):
-            skip = word in ('--root', '--spec-root')
-            continue
-        return word
-    return ''
-
-
-def _root_in(words: list[str]) -> Path | None:
-    """The archive a typed command works on: its `--root` (which argparse also
-    takes cut short), else the one it was run in."""
-    found = None
-    for i, word in enumerate(words):
-        name, equals, value = word.partition('=')
-        if len(name) > 2 and '--root'.startswith(name):
-            given = value if equals else (words[i + 1] if i + 1 < len(words) else '')
-            if given and (Path(given) / 'fha.yaml').is_file():
-                found = Path(given).resolve()
-    return found or find_archive_root()
 
 
 def _history_numbers(folder: Path) -> list[int]:
@@ -848,7 +824,7 @@ class _Recorder(_Change):
         if self._off:
             return
         if self.places is None:
-            root = self._root or _root_in(self.words)
+            root = self._root or turns.archive_in(self.words)
             if root is None:
                 self._off = True
                 return
@@ -1397,7 +1373,8 @@ class _Recorder(_Change):
             seen = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             seen = {}
-        seen[_verb(self.words)] = {'at': time.time(), 'line': self._line(), 'covered': self.covered}
+        seen[turns.verb_in(self.words)] = {'at': time.time(), 'line': self._line(),
+                                           'covered': self.covered}
         temp = path.with_suffix(f'.{os.getpid()}.tmp')
         with contextlib.suppress(OSError):
             temp.write_text(json.dumps(seen), encoding='utf-8')
@@ -2451,7 +2428,7 @@ def _set_aside_folder(change: _Kept) -> str | None:
     """The dated folder, if the change was a `fha set-aside`: that command has
     an undo of its own, which can work around what has changed since."""
     words = change.head['words']
-    if _verb(words) != 'set-aside' or any(w.startswith(('--u', '--res')) for w in words):
+    if turns.verb_in(words) != 'set-aside' or any(w.startswith(('--u', '--res')) for w in words):
         return None
     return next((i.rel.split('/')[1] for i in change.items if i.rel.startswith('set-aside/')), None)
 
@@ -2661,7 +2638,7 @@ def _in_plain_words(line: str) -> str:
     if first != 'fha':                        # a file dropped on the workbench's inbox
         return ''
     try:
-        verb = _verb(words)
+        verb = turns.verb_in(words)
         rest = words[words.index(verb):]
         said = _PLAIN.get(' '.join(rest[:2])) or _PLAIN.get(verb)
         if said:
@@ -3069,9 +3046,13 @@ def _cmd_undo(args: argparse.Namespace) -> int:
         print('\nStopped (Ctrl+C). Nothing was changed.', file=sys.stderr)
         return EXIT_FAILURE
     print()
-    # Taken only after the answer: a question waiting at the keyboard must not
-    # hold up another command.
-    with heavy_run_lock_or_refusal(archive_root, 'fha undo', wait=not args.no_wait) as refused:
+    # Both only after the answer: `run_undo` looks at everything again, so a
+    # question waiting at the keyboard need not hold up another command.
+    words = ['undo', '--no-wait'] if args.no_wait else ['undo']
+    with contextlib.ExitStack() as held:
+        refused = (held.enter_context(turns.my_turn(words, archive_root=archive_root))
+                   or held.enter_context(heavy_run_lock_or_refusal(
+                       archive_root, 'fha undo', wait=not args.no_wait)))
         if refused:
             print(refused, file=sys.stderr)
             return EXIT_FAILURE

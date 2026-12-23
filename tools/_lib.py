@@ -4741,6 +4741,9 @@ _HEAVY_RUN_DEPTH: dict[str, int] = {}
 # under a number that has since come round to this process.
 _HEAVY_RUN_MINE: set[str] = set()
 _HEAVY_RUN_GUARD = threading.Lock()
+# Goes around the wait for a long run. A command that writes lets others write
+# meanwhile (turns.py puts that here).
+while_waiting_for_a_long_run: Callable = contextlib.nullcontext
 
 
 class HeavyRunBusy(Exception):
@@ -4981,8 +4984,10 @@ def _heavy_run_release(path: Path) -> None:
         pass
 
 
-def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
-    """Take the lock, waiting while another live run holds it.
+def _heavy_run_acquire(path: Path, command: str, wait: bool, out,
+                       meanwhile: contextlib.ExitStack) -> bool:
+    """Take the lock, waiting while another live run holds it (inside
+    `meanwhile`: `while_waiting_for_a_long_run`).
 
     Returns False when .cache/ cannot hold a lock at all (a read-only folder),
     so the command runs as it always did rather than not at all.
@@ -5030,6 +5035,7 @@ def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
             print(f'{busy} Waiting for it to finish; this command starts on its '
                   'own when it does. Press Ctrl+C to stop waiting.',
                   file=out, flush=True)
+            meanwhile.enter_context(while_waiting_for_a_long_run())
             announced = True
         time.sleep(HEAVY_RUN_POLL_SECONDS)
 
@@ -5062,7 +5068,8 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     # not leave an empty .cache/ behind just for the lock.
     made_cache = not path.parent.exists()
     try:
-        locked = _heavy_run_acquire(path, command, wait, out)
+        with contextlib.ExitStack() as meanwhile:
+            locked = _heavy_run_acquire(path, command, wait, out, meanwhile)
     except BaseException:
         # Ctrl+C landing just after the file was made: do not leave it.
         with _HEAVY_RUN_GUARD:

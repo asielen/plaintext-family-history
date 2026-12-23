@@ -212,9 +212,17 @@ Look at the photos it lists, then edit that `file:` line to point at the right o
 
 ## A change I made (or the assistant made) has vanished
 
-**What happened.** The tools don't lock files, so they assume one editor at a time: you, or an assistant working for you, never both at once. If your archive folder syncs continuously (Dropbox, iCloud Drive, OneDrive) and a sync happened in the middle of a save, or an assistant was working while you hand-edited the same files, whichever save came last replaced the other without warning. Nothing is damaged (it's still plain text you can open), but the earlier edit is gone. With one person at one keyboard this is unlikely; with a syncing folder or a second editor working at the same time it's much more likely.
+**What happened.** Two editors saved the same file. The `fha` commands wait for each other, but they can't see a file you have open in an editor, or another computer. If your archive folder syncs continuously (Dropbox, iCloud Drive, OneDrive) and a sync happened in the middle of a save, or an assistant was working while you hand-edited the same files, whichever save came last replaced the other without warning. Nothing is damaged (it's still plain text you can open), but the earlier edit is gone. With one person at one keyboard this is unlikely; with a syncing folder or a second editor working at the same time it's much more likely.
 
 **Fix.** Restore the missing edit from your latest `fha backup` zip or from git (see [Undoing a change](#undoing-a-change)), then make it again. To prevent it, finish one session, yours or the assistant's, before starting the next, and if the folder is in Dropbox, iCloud or OneDrive, pause syncing (or don't open the folder on a second device) while you work. Nothing watches for this in the background, so the habit is the protection.
+
+---
+
+## A command says another fha command is still working
+
+**What happened.** Only one command at a time may change your records, so that no edit is lost. The one that waits names the other one and starts by itself when that is done. After a minute it stops without having changed anything.
+
+**Fix.** Usually nothing: let the other one finish, then run yours again. If the message says that the other command is waiting for an answer, find the window where it asks and answer it there. If you can't find that window, close the ones you don't need: a command that is closed lets go at once.
 
 ---
 
