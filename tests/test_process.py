@@ -4932,11 +4932,12 @@ class TypeFlagRoutingTests(unittest.TestCase):
 class ExiftoolReadOnlyRetryTests(unittest.TestCase):
     """#110: a read-only inbox file's embed failure must not block a retry
     with a misleading 'temp file already exists' error once the real cause
-    (read-only) is fixed.
+    (read-only) is fixed. What an EARLIER run left beside the photo is another
+    matter: tests/test_photo_write_cut_off.py.
 
     Exercises `_run_exiftool_embed_source` directly (not through the
     FakePhotoStore every other photo test in this file uses) with a mocked
-    `subprocess.run`, so the read-only-clear / stray-tmp-cleanup logic these
+    `subprocess.run`, so the read-only-clear / own-tmp-cleanup logic these
     tests pin actually runs - the fake seam other tests install replaces
     that whole function and would test nothing here.
     """
@@ -4962,16 +4963,6 @@ class ExiftoolReadOnlyRetryTests(unittest.TestCase):
             err = process._run_exiftool_embed_source(self.photo, 'S-aaaaaaaaaa', backup=self.backup)
         self.assertIsNone(err)
         self.assertTrue(os.access(self.photo, os.W_OK))
-
-    def test_stray_tmp_from_an_earlier_failed_run_is_cleared_before_retry(self) -> None:
-        # Simulates exactly the issue's own repro sequence: attempt 1 already
-        # failed and left its temp file behind; nobody deleted it by hand.
-        self._tmp_file().write_bytes(b'stale from a previous attempt')
-        with unittest.mock.patch.object(process.subprocess, 'run') as run:
-            run.return_value = subprocess.CompletedProcess([], 0, stdout='', stderr='')
-            err = process._run_exiftool_embed_source(self.photo, 'S-aaaaaaaaaa', backup=self.backup)
-        self.assertIsNone(err)
-        self.assertFalse(self._tmp_file().exists())
 
     def test_a_failed_attempt_cleans_up_its_own_stray_tmp(self) -> None:
         def fake_run(cmd, **kwargs):
@@ -5014,20 +5005,6 @@ class ExiftoolReadOnlyRetryTests(unittest.TestCase):
             second = process._run_exiftool_embed_source(self.photo, 'S-aaaaaaaaaa', backup=self.backup)
         self.assertIsNone(second)
         self.assertEqual(calls['n'], 2)
-
-    def test_tmp_exists_error_names_the_real_fix_when_cleanup_cannot_run(self) -> None:
-        # Defense in depth for the rare case the stray file itself cannot be
-        # deleted (e.g. locked by another process): the message that reaches
-        # the user must name the real fix, not just repeat exiftool's own
-        # unrelated-sounding text.
-        raw = f'Error: Temporary file already exists: {self.photo}_exiftool_tmp'
-        rewritten = process._format_exiftool_tmp_error(raw, self.photo)
-        self.assertIn('previous failed attempt', rewritten)
-        self.assertIn(f'{self.photo}_exiftool_tmp', rewritten)
-
-    def test_ordinary_stderr_is_passed_through_unchanged(self) -> None:
-        raw = 'Error: some unrelated exiftool failure'
-        self.assertEqual(process._format_exiftool_tmp_error(raw, self.photo), raw)
 
 
 class PeopleWrittenWithNamesTests(unittest.TestCase):

@@ -1044,7 +1044,7 @@ Stage A of the process pipeline. Stage B (draft `suggested` claims) and C (revie
 Transactional: a failure undoes every step in reverse order. `--dry-run` prints each step and writes nothing.
 
 1. **Resolve** `FILE` as typed, else relative to the archive root; a double miss names both. (Same for `--more`.) On Windows a folder typed as `"inbox\my scans\"`, which is what Tab leaves in PowerShell, arrives with the rest of the line in its name; the error says to leave off that last `\`.
-2. **Refuse** a file already carrying an s-id (name or keyword); anything under `inbox/processed/`; a file outside every root and the inbox ("isn't in your inbox (...) or in the archive's folders - move it into the inbox first"); a non-image in the photo library (move it to the inbox).
+2. **Refuse** a file already carrying an s-id (name or keyword); anything under `inbox/processed/`; a file outside every root and the inbox ("isn't in your inbox (...) or in the archive's folders - move it into the inbox first"); a non-image in the photo library (move it to the inbox); a file whose last change was cut off half way (§13f), in the item or among its destinations, and the `_exiftool_tmp` beside it, which a pattern leaves out.
 3. **Read the shape:** bare file; stub sidecar (asset + `*.notes.md`); bundle folder (files + `notes.md`); variation group; or a folder to triage.
 4. **Type and root** (below); `--type` is validated against SPEC §14 before any I/O.
 5. **Group variations** and ask one / separate / skip (or `--variants`).
@@ -2464,13 +2464,18 @@ Copies the archive into one dated zip outside it. **Restore needs no tool: unzip
 originals_backup: D:/PhotoOriginals     # absolute, or relative to the archive root
 ```
 
-**Scope:** every embedded-metadata write into an original: `fha process`'s `SOURCE:` keyword and rollback (photos and documents-root TIFF/JPEG/PNG/PDF, §6), `photoindex tag-person`/`set-summary` (§9), `fha source clear-keyword` (§3d). All keyword writes go through `_lib.write_embedded_keywords`, which applies the guard. Writes use `exiftool -overwrite_original_in_place` (keeps DAMs like Lightroom tracking the file); the guard covers a write ruining the only copy.
+**Scope:** every embedded-metadata write into an original: `fha process`'s `SOURCE:` keyword and rollback (photos and documents-root TIFF/JPEG/PNG/PDF, §6), `photoindex tag-person`/`set-summary` (§9), `fha source clear-keyword` (§3d). Every one of them goes through `_lib._write_in_place`, which applies the guard and the rule below. Writes use `exiftool -overwrite_original_in_place` (keeps DAMs like Lightroom tracking the file); the guard covers a write ruining the only copy.
 
 **One copy, once, per file.** Before the first write the file is copied to `<dest>/<alias path>` (`photos/1912/margaret.jpg` -> `<dest>/photos/1912/margaret.jpg`) via `.part` + `os.replace`. An existing copy is never overwritten, so it stays pre-fha and cost stays one copy per written file. Copies are keyed by path because the first write mints the `SOURCE:` keyword; a moved photo gets a fresh copy at its new path. Nothing reads the copies back.
 
 **Destination** must be outside the archive and every asset root, checked both ways and case-folded; `fha backup` therefore never zips it.
 
 **Fail closed.** If configured and the copy fails (unwritable, disk full, malformed value), that file's write is refused through the per-file error channel (batches report per photo; `process` rollback runs). The message names the file, cause and next step, including "remove `originals_backup:` from fha.yaml to write without safety copies". A malformed value is never read as "not configured".
+
+**A change cut off half way.** exiftool writes the whole new photo as `farm.jpg_exiftool_tmp`, copies that back into `farm.jpg`, and deletes it last. Stopped while it copies, the photo is half new and half old, and the other file is the only whole picture.
+- What lies beside a file before a write is never deleted, unless the two are byte for byte the same (that change had finished). Otherwise nothing is written (`_lib.half_written`), and the message names both files, says not to delete the `_exiftool_tmp`, and says how to settle it: copy it elsewhere, give the copy the photo's name, and look at both side by side for a lower part that is grey, smeared or missing. No code goes by whether a picture opens: a JPEG with its lower half damaged opens too.
+- After a failed write of its own, fha deletes what exiftool left only when the photo still has the size and time it had just before exiftool started. Else it stays, and the message says the same.
+- `fha process` asks before it copies, renames or files anything, so the two files stay together.
 
 **Not configured:** warn once per run, then proceed; `tag-person`/`set-summary` warn before their prompt. **`--dry-run`** says where copies would go, or that none are set. Runs report copies made, already present, and bytes, as `Result` messages with code `originals-backup`.
 

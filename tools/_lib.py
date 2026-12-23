@@ -274,13 +274,17 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES - documents-root formats that hold a keyword
 #    keyword_fields_from_row / keyword_values_from_row - one exiftool row -> keywords
 #    read_keyword_row / read_embedded_keywords - the shared keyword read
-#    clear_read_only_bit / cleanup_exiftool_tmp / format_exiftool_tmp_error - #110
+#    clear_read_only_bit       - an original off read-only media can be written into (#110)
+#    size_and_time             - is a file still the one it was a moment ago?
+#    exiftool_tmp_of / half_written - a photo whose last change was cut off half way is
+#                                 left alone, and so is the whole picture beside it
 #    format_exiftool_webp_error - what to do about an exiftool too old for WebP
 #    exiftool_write_failure    - exit code AND report read (exit 0 can still fail)
 #    _file_for_exiftool / _argfile_line - what exiftool is told, in a UTF-8 file, word for word
 #    expected_keyword_fields  - the writer's resulting state, for previews and verifiers
 #    iptc_charset_plan         - write a legacy Latin-1 IPTC block in Latin-1, never relabel it
-#    _write_in_place           - every write into an original: safety copy, argument file, report
+#    _write_in_place / _after_failed_write - every write into an original: safety copy, argument
+#                                 file, report, and what exiftool left when it failed
 #    write_embedded_keywords   - THE keyword writer: add/remove in every field, one call
 #    read_photo_comment / write_photo_comment - the comment a photo's summary is kept in
 #
@@ -8417,13 +8421,14 @@ def _exiftool_row(fields: Iterable[str], path: str | Path, *, command: str) -> d
 
     Raises `ExiftoolUnavailableError` when exiftool is missing and a plain
     RuntimeError when it ran but could not read this file (or printed
-    something that is not JSON). A field the file does not have is not in the
-    row; that is never an exception.
+    something that is not JSON); a photo an earlier change left half written
+    is named as that. A field the file does not have is not in the row; that
+    is never an exception.
     """
     path = Path(path)
     proc = _run_exiftool(['-j', *fields], path, command=command)
     if proc.returncode != 0:
-        raise RuntimeError(f'exiftool failed reading {path.name}: {proc.stderr.strip()}')
+        raise RuntimeError(half_written(path) or f'exiftool failed reading {path.name}: {proc.stderr.strip()}')
     try:
         rows = json.loads(proc.stdout or '[]')
     except json.JSONDecodeError as e:
@@ -8441,9 +8446,11 @@ def read_embedded_keywords(path: str | Path, *, command: str) -> list[str]:
     return keyword_values_from_row(read_keyword_row(path, command=command))
 
 
-# exiftool's `-overwrite_original_in_place` writes through `<file>_exiftool_tmp`
-# and renames it over the original only on success (#110).
-_EXIFTOOL_TMP_SUFFIX = '_exiftool_tmp'
+# With `-overwrite_original_in_place` exiftool writes the whole new photo as
+# `<file>_exiftool_tmp`, copies that back INTO the photo, and deletes it last.
+# Stopped while it copies, the photo is half new and half old, and that other
+# file is the only whole picture there is (TOOLING §13f).
+EXIFTOOL_TMP_SUFFIX = '_exiftool_tmp'
 _EXIFTOOL_TMP_EXISTS_RE = re.compile(r'temporary file already exists', re.I)
 _EXIFTOOL_NOT_UPDATED_RE = re.compile(r"files weren't updated due to errors", re.I)
 _EXIFTOOL_UPDATED_RE = re.compile(r'(\d+) image files updated', re.I)
@@ -8462,28 +8469,70 @@ def clear_read_only_bit(path: Path) -> None:
         pass
 
 
-def cleanup_exiftool_tmp(path: Path) -> None:
-    """Delete a stray `<file>_exiftool_tmp` left by an earlier failed write (#110).
+def size_and_time(path: Path) -> tuple[int, int] | None:
+    """Tells whether a file is still the one it was; None when none is there."""
+    with contextlib.suppress(OSError):
+        now = path.stat()
+        return now.st_size, now.st_mtime_ns
+    return None
 
-    Left in place, it makes the next attempt fail with exiftool's "temporary
-    file already exists" - a second, differently-worded error that hides
-    whether the first cause was fixed. Best-effort.
+
+def exiftool_tmp_of(path: Path) -> Path:
+    """The file exiftool writes a changed photo to before it copies it back."""
+    return path.with_name(path.name + EXIFTOOL_TMP_SUFFIX)
+
+
+def _settle_words(path: Path) -> str:
+    """How he finds out which of the two is the whole picture, and what then.
+
+    Only he can: a JPEG that holds half of itself still opens without an error,
+    so no code may go by whether a file opens.
     """
-    try:
-        path.with_name(path.name + _EXIFTOOL_TMP_SUFFIX).unlink(missing_ok=True)
-    except OSError:
-        pass
+    tmp = exiftool_tmp_of(path)
+    part = 'the last pages' if path.suffix.lower() == '.pdf' else 'the lower part of the picture'
+    return (f'{tmp} may be the only whole copy, so do not delete it. Copy it to another folder, '
+            f'rename that copy to {path.name}, and look at it and at {path} side by side. Both may '
+            f'open, so look at {part}: grey, smeared or missing means that one is damaged. If '
+            f'{path.name} is damaged or gone, put the good copy in its place. Then move '
+            f'{tmp.name} to another folder and run this again.')
 
 
-def format_exiftool_tmp_error(stderr_text: str, path: Path) -> str:
-    """Rewrite exiftool's "temporary file already exists" to name the fix (#110)."""
-    if not _EXIFTOOL_TMP_EXISTS_RE.search(stderr_text):
-        return stderr_text
-    tmp_path = path.with_name(path.name + _EXIFTOOL_TMP_SUFFIX)
-    return (
-        f'{stderr_text} - this is a stray file left by a previous failed attempt, '
-        f'not a new problem; delete {tmp_path} and try again'
-    )
+def half_written(path: Path, *, tidy: bool = False) -> str | None:
+    """Why this photo or document must be left alone: an earlier change to it
+    was cut off half way (see `EXIFTOOL_TMP_SUFFIX`). None when nothing says so.
+
+    What lies beside it is never deleted, but for one case: byte for byte the
+    same as the photo, it is left from a change that had finished, and with
+    `tidy` it goes.
+    """
+    tmp = exiftool_tmp_of(path)
+    if not tmp.exists():
+        return None
+    if same_file_bytes(path, tmp):
+        if tidy:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+        return None
+    return (f'{path} was left alone, because an earlier change to it was cut off half way and it '
+            f'may be damaged. ' + _settle_words(path))
+
+
+def _after_failed_write(path: Path, failure: str, before: tuple[int, int] | None) -> str:
+    """What to say when exiftool could not change `path`, and what becomes of the
+    file it wrote first. That goes only when the photo is still the one it was
+    `before` exiftool started; else it stays, for it may be the only whole picture.
+    """
+    tmp = exiftool_tmp_of(path)
+    if _EXIFTOOL_TMP_EXISTS_RE.search(failure):     # it was not there when we looked, a moment ago
+        return (f'Another program is changing {path} now, or was stopped while it did. Do not '
+                f'delete {tmp}, which may be the only whole copy. Wait a minute, then run this again.')
+    if tmp.exists():
+        if before is None or size_and_time(path) != before:
+            return (f'{failure}. The change to {path} was cut off half way and it may be damaged. '
+                    + _settle_words(path))
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+    return format_exiftool_webp_error(failure, path)
 
 
 _EXIFTOOL_CANNOT_WRITE_RE = re.compile(
@@ -8649,26 +8698,26 @@ def _write_in_place(path: Path, args: list[str], *, backup: 'OriginalBackup', co
                     expect_change: bool) -> str | None:
     """Let exiftool change one file of his; None, or what went wrong in plain words.
 
-    Every write into an original goes through here. The run's `OriginalBackup`
+    Every write into an original goes through here. A photo an earlier change
+    left half written is refused (`half_written`). The run's `OriginalBackup`
     takes its pristine copy first, and a refused copy refuses the write
     (TOOLING §13f). `args` say what to change. They travel in a UTF-8 argument
     file, because Windows hands a command line over in the local alphabet,
     where `Łódź` becomes `L?dz`.
     """
+    if why := half_written(path, tidy=True):
+        return why
     try:
         backup.ensure(path)
     except BackupRefused as e:
         return str(e)
     clear_read_only_bit(path)
-    cleanup_exiftool_tmp(path)
     lines = ['-charset', 'UTF8', *args, '-overwrite_original_in_place']
     with _file_for_exiftool(''.join(map(_argfile_line, lines)), '.args') as argfile:
+        before = size_and_time(path)
         proc = _run_exiftool(['-@', argfile], path, command=command)
     failure = exiftool_write_failure(proc, expect_change=expect_change)
-    if failure is not None:
-        cleanup_exiftool_tmp(path)
-        return format_exiftool_webp_error(format_exiftool_tmp_error(failure, path), path)
-    return None
+    return None if failure is None else _after_failed_write(path, failure, before)
 
 
 def read_photo_comment(path: str | Path, *, command: str) -> str | None:
@@ -8746,6 +8795,8 @@ def write_embedded_keywords(
     for value in add + remove:
         if '\n' in value or '\r' in value or not value.strip():
             return f'{value!r} cannot be written as a keyword (it is blank or spans lines).'
+    if why := half_written(path):       # before it is read, which may fail on half a photo
+        return why
     format_tags = keyword_tags_for(path)
     if add_tags is None:
         tags_for_add = format_tags

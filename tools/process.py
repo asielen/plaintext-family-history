@@ -123,7 +123,6 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    (all four delegate to _lib's shared keyword reader/writer - #252: every
 #     keyword goes into IPTC Keywords + XMP dc:subject + lr:hierarchicalSubject)
 #    _run_exiftool_read_keywords - every keyword embedded in one file (fields unioned)
-#    _clear_read_only / _cleanup_exiftool_tmp / _format_exiftool_tmp_error - #110 aliases
 #    _run_exiftool_embed_source  - write `SOURCE: {S-id}` into one file
 #    _run_exiftool_remove_source - remove a just-written `SOURCE: {S-id}`
 #    _embed_document_keyword     - the same keyword into a documents-root file (#252)
@@ -132,6 +131,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #                                  rollback of a document keyword (a PDF append; in _lib,
 #                                  shared with `fha source merge`)
 #    _document_keyword_undo      - the undo step that restores those bytes
+#    _refuse_half_written       - a photo an earlier change left half written stays put
 #    _refuse_if_document_belongs_elsewhere - the embedded-ID preflight for companions
 #    _open_backup                - the run's safety-copy policy, announced (TOOLING §13f)
 #    _flush_backup_messages      - print its notices (warnings to stderr)
@@ -268,7 +268,9 @@ from _lib import (
     BackupRefused,
     EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES,
     ExiftoolUnavailableError,
+    EXIFTOOL_TMP_SUFFIX,
     exiftool_apart,
+    half_written,
     FhaConfigError,
     HeldFiles,
     KEYWORD_READ_ARGS,
@@ -282,14 +284,11 @@ from _lib import (
     SOURCE_NOTES_PLACEHOLDER,
     bundle_role,
     claims_edit_problem,
-    clear_read_only_bit,
-    cleanup_exiftool_tmp,
     configure_utf8_stdout,
     edtf_confidence,
     find_source_record_path,
     format_edtf_error,
     format_exiftool_error,
-    format_exiftool_tmp_error,
     format_source_type_error,
     fha_launcher,
     fmt_id_display,
@@ -333,6 +332,7 @@ from _lib import (
     source_documents_type_folder,
     select_variation_primary,
     shell_quote,
+    size_and_time,
     files_entry_is_main,
     files_entry_role,
     is_working_copy,
@@ -941,14 +941,6 @@ def _run_exiftool_read_keywords(file_path: Path) -> list[str]:
     return read_embedded_keywords(file_path, command='fha process')
 
 
-# The #110 hygiene helpers moved to `_lib` with the shared writer; these names
-# stay so existing callers and tests read the same.
-_EXIFTOOL_TMP_SUFFIX = '_exiftool_tmp'
-_clear_read_only = clear_read_only_bit
-_cleanup_exiftool_tmp = cleanup_exiftool_tmp
-_format_exiftool_tmp_error = format_exiftool_tmp_error
-
-
 def _run_exiftool_embed_source(
     file_path: Path, s_id: str, extra_keywords: list[str] | None = None,
     *, backup: OriginalBackup, remove_keywords: list[str] | None = None,
@@ -968,7 +960,7 @@ def _run_exiftool_embed_source(
     copy it takes is the photo as the camera or scanner left it; a copy that
     fails refuses the write, returned through the same per-file error string
     an exiftool failure uses, so the caller's rollback runs unchanged. The
-    read-only bit and any stray `_exiftool_tmp` are cleared first (#110).
+    read-only bit is cleared first (#110).
 
     Returns None on success, the failure text on a per-file failure (including
     exiftool exiting 0 while reporting that it wrote nothing); raises
@@ -1126,6 +1118,21 @@ def _document_source_keyword(path: Path) -> str | None:
         return None
 
 
+def _photo_of_exiftool_tmp(path: Path) -> Path | None:
+    """The photo exiftool was changing when it left this file; None for any other file."""
+    name = path.name.removesuffix(EXIFTOOL_TMP_SUFFIX)
+    return path.with_name(name) if name != path.name else None
+
+
+def _refuse_half_written(*paths: Path) -> None:
+    """Refuse, before anything moves, a photo or document an earlier change left
+    half written (`_lib.half_written`). The file beside it may be the only whole
+    one, and a move would part the two."""
+    for path in paths:
+        if why := half_written(_photo_of_exiftool_tmp(path) or path):
+            raise ProcessError(why)
+
+
 def _refuse_if_document_belongs_elsewhere(path: Path, sid: str | None, *, role: str) -> None:
     """Refuse before any rename or write if a document file that is about
     to receive a `SOURCE:` keyword already carries a DIFFERENT source's.
@@ -1135,8 +1142,10 @@ def _refuse_if_document_belongs_elsewhere(path: Path, sid: str | None, *, role: 
     this covers the companions processed with it - the `-back` scan pulled in
     automatically, `--more`, a bundle's documents and a refile out of the
     documents root - so no file is ever given a second source. `sid` None
-    means "no source minted yet": any embedded ID refuses.
+    means "no source minted yet": any embedded ID refuses. So does a file an
+    earlier change left half written.
     """
+    _refuse_half_written(path)
     embedded = _document_source_keyword(path)
     if embedded is None or (sid is not None and embedded == sid.lower()):
         return
@@ -1781,6 +1790,7 @@ def _relocate_from_inbox(
                        and sidecar is None)
     if print_name_used:
         new_path = dest_root / name_if_taken
+    _refuse_half_written(file_path, new_path)
     rename_note = (jpeg_filing_note(file_path.name, new_path.name)
                    if filing_name != file_path.name else '')
     new_sidecar = dest_root / sidecar.name if sidecar is not None else None
@@ -2682,6 +2692,7 @@ def process_document(
             f'{file_path.name} already carries an S-id ({fmt_id_display(existing)}); '
             'it looks already processed. Refusing to mint a second ID.'
         )
+    _refuse_half_written(real_path if real_path is not None else file_path)
     if embedded := _document_source_keyword(real_path if real_path is not None else file_path):
         shown = fmt_id_display(embedded)
         message = (
@@ -3152,6 +3163,7 @@ def process_photo(
             root_label='photos root', doing='processing'),
     )
     on_disk = real_path if real_path is not None else file_path
+    _refuse_half_written(on_disk)
 
     # Read all keywords at once: one exiftool call detects a pre-existing SOURCE:
     # keyword (refuses re-processing) and identifies which P-ids from --people are
@@ -3390,6 +3402,7 @@ def process_photo_group(
     # ExifTool's -= operator removes every occurrence of a value, so rolling back
     # a P-id keyword that predated this run would delete it permanently.
     per_member_new_people: dict[Path, list[str]] = {}
+    _refuse_half_written(*(real_paths.get(m, m) for m in members))
     for m in members:
         m_on_disk = real_paths.get(m, m)
         if dry_run:
@@ -4320,6 +4333,7 @@ def process_bundle(
                          'embed': _document_takes_keyword(dest), 'entry': entry})
 
     for item in plan:
+        _refuse_half_written(item['src'], item['dest'])
         if item['dest'].exists() and item['kind'] == 'photo':
             # A photo of that name is already filed: a second copy of it, or a
             # different photo that shares its name - said plainly, with the
@@ -5361,6 +5375,7 @@ def _attach_more_engine(
     `more_original_name` is the `.jfif` name of a file filed as `.jpg`.
     """
     more_on_disk = more_real_path if more_real_path is not None else more_file
+    _refuse_half_written(more_on_disk)
     # SPEC §14: `is_primary: true` alone marks the main file. `--more FILE
     # primary:LABEL` attaches another copy of the main file (a second
     # digitization): it is listed by its copy: label with no role line, and
@@ -6492,6 +6507,8 @@ def process_refile(
             f'{stored_alias} is not on disk. If the {alias_root} folder lives on '
             f'an external drive, plug it in; if the file was moved, {fix}.')
 
+    _refuse_half_written(src)
+
     # P1 (audit finding, same source as above): confirm the file this would
     # move actually IS the requested source's own asset before touching it.
     # Inventory drift - a hand-edited or stale files: entry that still names a
@@ -7367,14 +7384,6 @@ def _same_file_now_at(old: Path, new: Path) -> None:
         _RUN.keywords[os.path.normcase(new)] = held
 
 
-def _size_and_time(path: Path) -> tuple[int, int] | None:
-    """Tells whether a file is still the one it was; None when none is there."""
-    with contextlib.suppress(OSError):
-        now = path.stat()
-        return now.st_size, now.st_mtime_ns
-    return None
-
-
 def _taken_in_batch(dest: Path) -> bool:
     """Whether an item shown before this one takes that name: when this one's
     turn comes the file is there, so the preview has to count it now."""
@@ -7455,7 +7464,7 @@ class _BatchItem:
         if self.folder:
             with contextlib.suppress(OSError):
                 paths |= set(self.path.iterdir())
-        return {path: _size_and_time(path) for path in paths}
+        return {path: size_and_time(path) for path in paths}
 
     def changed(self) -> str | None:
         """What about it is not as it was in the preview, or None."""
@@ -7489,7 +7498,8 @@ def _pattern_matches(raw: str, archive_root: Path, fha_config: dict) -> list[Pat
     for place in places:
         found = [Path(hit) for hit in glob.glob(str(place).replace('[', '[[]'))]
         found = [p for p in found if not p.name.startswith('.') and p.name.lower() not in _NOT_HIS_FILES
-                 and not is_template_file(p) and not _is_under(p, kept)]
+                 and not is_template_file(p) and not _is_under(p, kept)
+                 and _photo_of_exiftool_tmp(p) not in found]
         if found:
             return sorted(found, key=lambda p: str(p).lower())
     return []
@@ -8565,6 +8575,11 @@ def _run_process(args: argparse.Namespace) -> int:
             return EXIT_ERRORS
     if file_path is None:
         print(f'ERROR: {path_error}', file=sys.stderr)
+        return EXIT_ERRORS
+    if (photo := _photo_of_exiftool_tmp(file_path)) is not None:
+        print('ERROR: ' + (half_written(photo) or (
+            f'{file_path.name} is left over from a change to {photo.name} that was finished, and the two '
+            f'are the same. File {photo.name} instead.')), file=sys.stderr)
         return EXIT_ERRORS
 
     # Not a CLI flag (`_add_arguments` never registers it) - only `fha serve`'s

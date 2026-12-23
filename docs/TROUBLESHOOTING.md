@@ -82,6 +82,21 @@ Moving files around within the documents or photos folder is a different thing: 
 
 ---
 
+## A file beside my photo ends in `_exiftool_tmp`
+
+**What happened.** The computer went off, or a window was closed, while fha was writing a keyword or a caption into the photo. The new photo is written to a second file first (`farm.jpg_exiftool_tmp`) and then copied over the old one. Cut off during that copy, the photo itself is damaged and the second file is the only whole one. So fha changes neither, and says so when you next use that photo.
+
+**Fix.** Don't delete the file that ends in `_exiftool_tmp` before you have looked at both:
+
+1. Copy it to another folder, your desktop for instance, and rename that copy to the photo's own name, `farm.jpg`.
+2. Look at the copy and the photo side by side. Both may open, so look at the lower part of the picture (in a PDF, the last pages). Grey, smeared or missing means that one is damaged.
+3. If the photo is the damaged one, put the good copy in its place.
+4. Move the file that ends in `_exiftool_tmp` out of the folder, and do again what you were doing.
+
+If neither is whole, take the photo from your backup, or from the folder `originals_backup:` names in `fha.yaml` if you set one: it holds each photo as it was before fha first wrote into it.
+
+---
+
 ## I edited a record and now something's broken (bad YAML)
 
 **What happened.** The top of each record is structured text called YAML. A stray quote, a tab or a missing colon can make a record unreadable. It's easy to do and easy to undo.
