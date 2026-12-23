@@ -282,6 +282,14 @@ class RelativesTests(_Base):
         self.a.source([_parent(OTHER_ADA, TWIN), _vital('birth', OTHER_ADA, '1890')])
         self.one_row(self.pair(), 'only_one', 'children')
 
+    def test_a_junior_and_a_senior_among_relatives_are_not_offered_as_a_match(self):
+        self.a.person(HENRY, 'Henry Hartley Jr.', sex='M')
+        self.a.person(OTHER_HENRY, 'Henry Hartley Sr.', sex='M')
+        self.a.source([_parent(HENRY, TOM)])
+        self.a.source([_parent(OTHER_HENRY, TWIN)])
+        row = self.one_row(self.pair(), 'only_one', 'children')
+        self.assertEqual([row['a'][0]['person'], row['b'][0]['person']], [HENRY, OTHER_HENRY])
+
     def test_a_wife_both_name_agrees_with_each_records_wedding_date(self):
         self.a.source([_wedding(TOM, WIFE, '1872-06-04', place_text='Fairview, Kansas')])
         self.a.source([_wedding(TWIN, WIFE, '1872')])
@@ -329,6 +337,13 @@ class ImpossibleLifeTests(_Base):
                         'roles': {'spouse': [HENRY, WIFE], 'child': [TWIN]}},
                        _vital('note', TWIN, '1850'), _vital('event', TWIN, '1850', subtype='probate')])
         self.assertEqual(self.pair()['clashes'], [])
+
+    def test_one_life_of_more_than_a_hundred_and_twenty_years(self):
+        self.a.source([_vital('birth', TOM, '1800')])
+        self.a.source([_vital('death', TWIN, '1925')])
+        row = self.one_row(self.pair(), 'clashes', 'joined-life')
+        self.assertEqual(self.cells(row), [['born 1800'], ['died 1925']])
+        self.assertEqual(row['note'], 'One person would have lived more than 120 years.')
 
     def test_a_widowers_two_wives_of_one_name(self):
         for pid in (TOM, TWIN):
