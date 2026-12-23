@@ -1324,7 +1324,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "2a04da5489164d751373f863f7b6689e9ef2301fd744dbffd9bda73bc1e7d587",
+      "sha256": "6a2b99ecfd5dd5b5a355a6830aa40d75d0f451a35ed2b2a2baf93f03a2939ca0",
       "spec_version": "2.99",
       "src": "tools/_lib.py"
     },
@@ -1485,7 +1485,7 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "90273531417793c66f91f6b0917cfc346ec39c2c246750b576ecb32d73198ace",
+      "sha256": "7c3540bdda2a0e8ddceddc3fc58627e2881247c9c36cdac579a9f74b93289086",
       "spec_version": "2.99",
       "src": "tools/claim.py"
     },
@@ -2837,14 +2837,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "3ce29d5bd1a2a4ae672edc8572f551e2d06b37f9690f17edb3106fde3497c46b",
+      "sha256": "42cbefd8edb2e8f51a9afede42bad63c184d03ed25095daed2a96663cd65e59f",
       "spec_version": "2.99",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "dbe6e3d943944855771535821e93b23bfdc565066c12c0ff1f7d62aaa1c4c91c",
+      "sha256": "e5ac7a7c79d13b23585aff5172f762526c4ab4ac5f4b0a02e62c402c946dbe4b",
       "spec_version": "2.99",
       "src": "TOOLING.md"
     },

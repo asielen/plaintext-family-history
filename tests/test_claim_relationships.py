@@ -192,12 +192,11 @@ class AcceptWritesEntriesTests(unittest.TestCase):
         self.assertNotIn(str(self.root / self.margaret), result.changed)
         self.assertEqual((result.ok, result.exit_code), (True, EXIT_WARNINGS))
         warnings = ' '.join(m.text for m in result.messages if m.level == 'warning')
-        self.assertIn('run the same command again to finish', warnings)
+        self.assertIn('fha lint --fix-applied', warnings)
         texts = ' '.join(m.text for m in result.messages)
         self.assertNotIn("Margaret Cole's record now lists", texts)
-        # The same command finishes the job.
-        result = claim.run_claim(self.root, claim_id=REL, status='accepted')
-        self.assertEqual(result.exit_code, EXIT_CLEAN, result.messages)
+        # The fix the warning names finishes the job.
+        lint.run_lint(self.root, {}, fix_applied=True)
         self.assertIn(f'claims: ["[[{REL}]]"]', _read(self.root, self.margaret))
 
     def test_rerunning_the_accept_adds_nothing_twice(self) -> None:

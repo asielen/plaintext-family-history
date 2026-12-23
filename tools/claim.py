@@ -183,15 +183,15 @@ shared rule (`_lib.claim_owed_relationship_entries`, the one lint W115 checks
 against) and writes each record once, after working every edit out in memory.
 Disputing, rejecting or superseding a claim, or parking an accepted one at
 suggested, takes it back out of every `claims:` list. A record with no list is never given one.
-Correcting who is on a claim that stays accepted, or what it records, moves
-its ties with it: the ones it does not make leave the records, the ones it
-makes now go on (`_lib.plan_relationship_corrections`), and the output names
-whose records changed. An entry is removed only when it says, line for line,
-what a tool writes for that tie; anything else is his, and only loses the
-claim. All of it is read off the person records, so when one was open in
-another program (exit 1) the same command finishes the job. An event record
-that still names someone the claim has dropped is reported, never edited
-(`_say_events_still_naming`).
+Correcting who is on a claim that stays accepted, or what it records, undoes
+only what the claim itself made: the ties it made as it was and does not make
+as corrected leave the records, the ones it makes now go on
+(`_lib.plan_relationship_corrections`), and the output names whose records
+changed. An entry is removed only when it says, line for line, what a tool
+writes for that tie; anything else is his, and only loses the claim. An entry
+that cites the claim for a tie it never made is left as it is, and named. An
+event record that still names someone the claim has dropped is reported,
+never edited (`_say_events_still_naming`).
 
 **`fha claim new`** mints a brand-new claim onto an EXISTING source record - the
 CLI-driven counterpart to hand-typing a claim item under `## Claims`. It shares
@@ -284,10 +284,8 @@ CODE MAP
     _apply_relationships      : after an accept, write the relationships: entries the
                                 claim owes on records that keep the list; after a
                                 dispute/reject/supersede, take the claim back out;
-                                after a correction, move the ties it changed; a second
-                                run finishes what a locked record left undone
-    _leaves_the_tree / _people_may_cite - does this status take the claim out of the
-                                records, and is there one that could cite it
+                                after a correction, move the ties it changed
+    _people_may_cite          - is there a record that could cite it at all
     _say_events_still_naming  : an event record listing the claim and someone it no
                                 longer names (reported with the command, never edited)
 
@@ -2896,16 +2894,6 @@ def _warn_still_marked(
 _UNCITE_STATUSES = ('disputed', 'rejected', 'superseded')
 
 
-def _leaves_the_tree(status: str | None, claim: dict) -> bool:
-    """Whether a command setting `status` on `claim` (as it read before)
-    takes it out of the entries that cite it. A claim parked at suggested
-    leaves them when it was accepted, or was parked before (it carries its
-    review date), so the same command finishes what a locked record left."""
-    return status in _UNCITE_STATUSES or (status == 'suggested' and (
-        str(claim.get('status') or '').strip().lower() == 'accepted'
-        or bool(claim.get('reviewed'))))
-
-
 # A YAML escape that could spell part of an id another way inside a
 # double-quoted scalar: `\x63`, `c` (`\U…` once lowercased), or a
 # backslash ending a line, which joins it to the next with no space.
@@ -2947,8 +2935,7 @@ _TIE_FIELDS = ('type', 'subtype', 'negated', 'persons', 'roles')
 def _apply_relationships(
     archive_root: Path, result: Result, *,
     accepted: list[dict] = (), uncited: list[str] = (),
-    corrected: tuple[dict | None, dict, list[dict]] | None = None, stays: bool = False,
-    finish: str = 'run the same command again to finish',
+    corrected: tuple[dict, dict, list[dict]] | None = None,
     sources: dict[str, str] | None = None, dry_run: bool = False,
 ) -> None:
     """Keep the person records' `relationships:` lists in step with the decision.
@@ -2959,114 +2946,101 @@ def _apply_relationships(
     Writing those entries by hand, on two records per claim, is exactly the
     YAML a hand edit gets wrong; lint W115 reports every one left out.
 
-    `accepted` are claims this command accepted, as written, the ones that
-    already were included. Each entry such a claim owes
-    (`_lib.claim_owed_relationship_entries`, the rule lint W115 reads) is
-    written on a person whose record already has a `relationships:` list: an
-    entry for the same tie gains the claim in its `claims:` list, otherwise a
-    new entry citing it is added, and a guess (`status: hypothesis`) is never
-    rewritten. A record with no list is left alone, because a list, once
-    there, must hold every tie the person has.
+    `accepted` are claims this command moved INTO accepted (as written). Each
+    entry such a claim owes (`_lib.claim_owed_relationship_entries`, the rule
+    lint W115 reads) is written on a person whose record already has a
+    `relationships:` list: an entry for the same tie gains the claim in its
+    `claims:` list, otherwise a new entry citing it is added, and a guess
+    (`status: hypothesis`) is never rewritten. A record with no list is left
+    alone, because a list, once there, must hold every tie the person has.
 
     `uncited` are claim ids this command moved to disputed, rejected or
-    superseded, or parked back at suggested: each is taken out of every
-    `claims:` list that cites it, and no entry is ever removed; one left
-    citing no evidence is named in a plain line for the owner, with the
+    superseded, or from accepted back to suggested: each is taken out of
+    every `claims:` list that cites it, and no entry is ever removed; one
+    left citing no evidence is named in a plain line for the owner, with the
     command that takes it away.
 
-    `corrected` is a claim that reads accepted after a command that said who
-    is on it or what it records: `(as it was, as written, every claim of its
-    source as written)`. The ties it does not make leave the records that
-    list it, the ones it makes are added
-    (`_lib.plan_relationship_corrections`). With `stays` (it was accepted
-    before too) one line says it still is and whose records changed. A batch
-    sets a status and nothing else, so it never corrects a claim.
+    `corrected` is a claim that was and stays accepted, after a command that
+    changed who is on it or what it records, or said it again: `(as it was,
+    as written, every claim of its source as written)`. Only the ties it made
+    as it was and does not make now leave the records, the ones it makes are
+    added, and any other entry that cites it, though it does not say so, is
+    named (`_lib.plan_relationship_corrections`). One line says it is still
+    accepted and whose records changed. A batch sets a status and nothing
+    else, so it never corrects a claim.
     `sources` maps a claim id to its source, so an entry citing that source
     with `source:` counts as already applying the claim.
 
     Every edit is worked out and checked in memory before any person record
-    is written, and `dry_run` prints the same lines a live run would. What is
-    owed is read off the records each time, never off what this command
-    changed, so when a record cannot be written the same command finishes the
-    job later: `finish` says how, and the exit code is 1. So it is for an
-    entry these tools cannot edit, which is named with the hand fix. The
-    claim's own change stands either way. `data['relationships_updated']`
-    lists the people whose records changed (or would), so `fha serve`
-    rebuilds the person rows."""
-    def kin(claim: object) -> bool:
-        return isinstance(claim, dict) and str(claim.get('type') or '') in KIN_CLAIM_TYPES
-
-    owing = [c for c in accepted if kin(c)]
+    is written, and `dry_run` prints the same lines a live run would. The
+    claim's own change stands whatever happens to a person record: one that
+    could not be written, read or edited is a warning and exit 1.
+    `data['relationships_updated']` lists the people whose records changed
+    (or would), so `fha serve` rebuilds the person rows."""
     uncited = [normalize_id(c) for c in uncited]
-    was, now = corrected[:2] if corrected else (None, None)
-    recast = was is not None and any(was.get(f) != now.get(f) for f in _TIE_FIELDS)
-    # Ids an entry may still cite though the claim makes no tie (any more).
-    left_over = uncited + ([normalize_id(str(now.get('id') or ''))] if corrected else [])
-    if not (owing or kin(was) or kin(now)
-            or (left_over and _people_may_cite(archive_root, left_over))):
-        if stays and recast:
-            _say_still_accepted(result, now, [], dry_run)
-        return
-    people = read_person_records(archive_root)
-    aliases = person_alias_map(people)
-    # The entries name people and claims as links: in the file-name form
-    # when fha.yaml says links: obsidian (SPEC §18).
-    links = link_writer(archive_root)
-    if corrected:
-        plan = plan_relationship_corrections([corrected], people, aliases,
-                                             claim_sources=sources, links=links)
-    elif owing:
-        plan = plan_relationship_entries(owing, people, aliases, claim_sources=sources)
-    else:
-        plan = plan_relationship_removals(uncited, people, aliases)
-    for pid in sorted({p for c in (*owing, was, now) if c for p in claim_person_pids(c, aliases)}
-                      - set(people)):
-        path = find_person_record_path(archive_root, pid)
-        if path is not None:
-            plan['problems'].append(
-                f'{path.name} could not be read, so what it lists under relationships: was not '
-                'looked at. Run `fha lint` to see what is wrong with it, then '
-                f'{finish}.')
-    for edit in plan['edits'].values():
-        edit['after'] = convert_written_links(edit['before'], edit['after'], links)
+    was, now = corrected[:2] if corrected else ({}, {})
+    named = [*accepted, was, now]
+    people, plan = {}, {'edits': {}, 'problems': []}
+    links = None
+    if any(str(c.get('type') or '') in KIN_CLAIM_TYPES for c in named) or (
+            (uncited or corrected) and _people_may_cite(
+                archive_root, uncited or [normalize_id(str(now.get('id') or ''))])):
+        people = read_person_records(archive_root)
+        aliases = person_alias_map(people)
+        # The entries name people and claims as links: in the file-name form
+        # when fha.yaml says links: obsidian (SPEC §18).
+        links = link_writer(archive_root)
+        if corrected:
+            plan = plan_relationship_corrections([corrected], people, aliases,
+                                                 claim_sources=sources, links=links)
+        elif accepted:
+            plan = plan_relationship_entries(accepted, people, aliases, claim_sources=sources)
+        else:
+            plan = plan_relationship_removals(uncited, people, aliases)
+        for pid in sorted({p for c in named for p in claim_person_pids(c, aliases)} - set(people)):
+            path = find_person_record_path(archive_root, pid)
+            if path is not None:
+                plan['problems'].append(
+                    f'{path.name} could not be read, so what it lists under relationships: was '
+                    'not looked at. `fha lint` says what is wrong with it; once it reads, '
+                    '`fha lint --fix-applied` adds the ties missing there.')
     failed: dict[Path, Exception] = {}
-    if not dry_run:
-        for path, edit in plan['edits'].items():
-            try:
-                # Atomic: a failed write leaves the person record as it was.
-                write_text_exact_atomic(path, reapply_newline(edit['after'], edit['before']))
-            except (OSError, ValueError) as e:
-                failed[path] = e
-                continue
-            result.note_changed(path)
+    for path, edit in plan['edits'].items():
+        edit['after'] = convert_written_links(edit['before'], edit['after'], links)
+        if dry_run:
+            continue
+        try:
+            # Atomic: a failed write leaves the person record as it was.
+            write_text_exact_atomic(path, reapply_newline(edit['after'], edit['before']))
+        except (OSError, ValueError) as e:
+            failed[path] = e
+            continue
+        result.note_changed(path)
     shown = dict(plan, edits={p: e for p, e in plan['edits'].items() if p not in failed})
-    updated: list[str] = result.data.setdefault('relationships_updated', [])
-    updated += [fmt_id_display(edit['pid']) for edit in shown['edits'].values()]
-    if corrected and stays and (recast or shown['edits']):
-        _say_still_accepted(result, now, [
-            str(people[e['pid']][1].get('name') or '').strip() or fmt_id_display(e['pid'])
-            for e in shown['edits'].values()], dry_run)
-    for level, text, path in relationship_plan_lines(shown, people, dry_run=dry_run):
-        result.add(level, ('[dry-run] ' if dry_run else '') + text, path=path)
+    pids = [edit['pid'] for edit in shown['edits'].values()]
+    result.data.setdefault('relationships_updated', []).extend(map(fmt_id_display, pids))
+    if corrected and (pids or any(was.get(f) != now.get(f) for f in _TIE_FIELDS)):
+        lead, still, were, one = (('[dry-run] ', 'would still be', 'would be', 'would be')
+                                  if dry_run else ('', 'is still', 'were', 'was'))
+        said = f'{lead}{_claim_label(now)} {still} accepted.'
+        if pids:
+            said += f' These person records {were} changed to match it: ' + ', '.join(
+                str(people[p][1].get('name') or '').strip() or fmt_id_display(p) for p in pids) + '.'
+        elif not result.data.get('marked_not_living'):      # that changed one, and has been said
+            said += f' No person record {one} changed.'
+        result.add('info', said)
+    for level, line, path in relationship_plan_lines(shown, people, dry_run=dry_run):
+        result.add(level, ('[dry-run] ' if dry_run else '') + line, path=path)
     for path, error in failed.items():
         result.add('warning',
                    f'{path.name} could not be written ({error}), so it was left as it was. Check '
-                   f'that it is not open in another program or set to read-only, then {finish}.',
+                   'that it is not open in another program or set to read-only, then run '
+                   + ('the same command again: it names what is left there, with the commands.'
+                      if corrected else '`fha lint`, which lists what is left to put right there '
+                                        '(`fha lint --fix-applied` adds the missing entries).'),
                    path=path)
     if failed or plan['problems']:
         result.exit_code = max(result.exit_code, EXIT_WARNINGS)
-
-
-def _say_still_accepted(result: Result, claim: dict, names: list[str], dry_run: bool) -> None:
-    """'c-… is still accepted.', and whose records the correction changed."""
-    lead, still, were, was = (('[dry-run] ', 'would still be', 'would be', 'would be') if dry_run
-                              else ('', 'is still', 'were', 'was'))
-    said = f'{lead}{_claim_label(claim)} {still} accepted.'
-    if names:
-        said += f' These person records {were} changed to match it: {", ".join(names)}.'
-    elif not result.data.get('marked_not_living'):      # that changed one, and has been said
-        said += f' No person record {was} changed.'
-    result.add('info', said)
 
 
 def _say_events_still_naming(
@@ -3718,22 +3692,19 @@ def run_claim(
                                     before=read_claim)
         if question is not None:
             return _refuse(result, question)
-    # What the person records list, brought in step with the claim (a batch
-    # does this itself, for the claims it wrote). Also when the claim already
-    # read as asked: an earlier run may have found one of the records locked.
-    def apply_ties() -> None:
-        if _in_batch:
-            return
-        told_who = claim_type is not None or persons is not None or roles is not None
-        accepts = status == 'accepted'
-        _apply_relationships(
-            archive_root, result, dry_run=dry_run, stays=stays,
-            accepted=[_effective_claim(written_claim)] if accepts else [],
-            uncited=[cid] if _leaves_the_tree(status, read_claim) else [],
-            corrected=(None if claim_type is not None and not recast else read_claim,
-                       written_claim, claims_in_text(new_text) or [])
-            if (accepts or stays) and told_who else None,
-            sources={cid: result.data['source_id']} if result.data.get('source_id') else {})
+
+    def apply_ties(is_correction: bool) -> None:
+        """What the person records list, in step with the claim (a batch does
+        this itself, for the claims it wrote)."""
+        if not _in_batch:
+            _apply_relationships(
+                archive_root, result, dry_run=dry_run,
+                accepted=[accepted_now] if accepted_now is not None else [],
+                uncited=[cid] if status in _UNCITE_STATUSES or (
+                    status == 'suggested' and was_accepted) else [],
+                corrected=(read_claim, written_claim, claims_in_text(new_text) or [])
+                if is_correction else None,
+                sources={cid: result.data['source_id']} if result.data.get('source_id') else {})
 
     if not _in_batch:
         if (status == 'accepted' and not was_accepted) or (corrected and confirm_deceased):
@@ -3760,8 +3731,10 @@ def run_claim(
             result.add('warning', _place_registry_error_note(
                 place_text, registry_error_note, already=True))
         # Already accepted: nobody is marked (#250 review). A person left
-        # unmarked is still reported by `fha lint` W136.
-        apply_ties()
+        # unmarked is still reported by `fha lint` W136. Told again who is on
+        # it, he is told what still cites it: a record may have been locked.
+        if stays and (claim_type, persons, roles) != (None, None, None):
+            apply_ties(True)
         if dry_run:
             result.add('info', _DRY_RUN_TRAILER)
         return result
@@ -3789,7 +3762,7 @@ def run_claim(
                                       confirm_deceased=confirm_deceased, spared=spared)
         if still_marked is not None:
             _warn_still_marked(archive_root, result, [still_marked], status, dry_run=True)
-        apply_ties()
+        apply_ties(corrected)
         if recast:
             _say_events_still_naming(archive_root, result, read_claim, written_claim, dry_run=True)
         result.add('info', _DRY_RUN_TRAILER)
@@ -3833,7 +3806,7 @@ def run_claim(
                                   confirm_deceased=confirm_deceased, spared=spared)
     if still_marked is not None:
         _warn_still_marked(archive_root, result, [still_marked], status)
-    apply_ties()
+    apply_ties(corrected)
     if recast:
         _say_events_still_naming(archive_root, result, read_claim, written_claim)
     result.add('info', _INDEX_REMINDER, next_step='fha index')
@@ -4202,8 +4175,6 @@ def run_claim_batch(
     applied: list[str] = []
     accepted_claims: list[dict] = []
     unaccepted_claims: list[dict] = []
-    settled_claims: list[dict] = []     # accepted by this command, already so or not
-    uncited: list[str] = []
     as_written: dict[Path, dict[str, dict]] = {}
     unreadable: list[str] = []
     for cid, sub in planned:
@@ -4221,10 +4192,6 @@ def run_claim_batch(
                 == 'accepted'
             moved = sub.data.get('status') != 'already-done' and (
                 (status == 'accepted') != was_accepted)
-            if _leaves_the_tree(status, read_claim or {}):
-                uncited.append(cid)
-            if status == 'accepted' and not moved and written_claim is not None:
-                settled_claims.append(_effective_claim(written_claim))
             if moved:
                 if dry_run:
                     now = written_claim
@@ -4270,11 +4237,14 @@ def run_claim_batch(
     if unaccepted_claims:
         _warn_still_marked(archive_root, result, [(c, None) for c in unaccepted_claims],
                            status, dry_run=dry_run)
-    # The relationships: entries, for the claims this batch wrote (or, under
-    # dry-run, previewed) or found done: every edit worked out before any
-    # person record is written, as for a single claim.
+    # The relationships: entries, for the claims this batch actually wrote
+    # (or, under dry-run, previewed): every edit worked out before any person
+    # record is written, as for a single claim. Parked again after being
+    # accepted, a claim no longer backs a tie either.
+    uncited = applied if status in _UNCITE_STATUSES else [
+        str(c.get('id') or '') for c in unaccepted_claims]
     _apply_relationships(
-        archive_root, result, accepted=accepted_claims + settled_claims, uncited=uncited,
+        archive_root, result, accepted=accepted_claims, uncited=uncited,
         sources={normalize_id(str(d.get('claim_id') or '')): d.get('source_id')
                  for d in result.data['results'] if d.get('source_id')},
         dry_run=dry_run)
@@ -4833,10 +4803,7 @@ def run_claim_new(
     if accepted_now is not None:
         _mark_deceased_not_living(archive_root, result, [accepted_now],
                                   keep_living=keep_living, confirm_deceased=confirm_deceased)
-        # Never "run it again" here: that would record a second claim.
-        _apply_relationships(
-            archive_root, result, accepted=[accepted_now], sources={cid: sid},
-            finish=f'run `{fha_launcher()} claim {fmt_id_display(cid)} --status accepted` to finish')
+        _apply_relationships(archive_root, result, accepted=[accepted_now], sources={cid: sid})
     if status == 'suggested':
         result.add('info',
                    'Minted as `suggested` - review it with '

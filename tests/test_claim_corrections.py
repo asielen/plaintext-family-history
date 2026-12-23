@@ -20,10 +20,11 @@ Covers:
     that same command;
   * only an entry that says line for line what a tool writes is ever removed: one
     he typed keeps every line of his own;
+  * an entry citing the claim for a tie it never made is his: no change to the
+    claim touches it, and it is named once with the command that takes it off;
   * a list whose dashes stand at the margin is read and edited like any other,
     and an entry that cannot be edited is named;
-  * a record that could not be written is named, and the same command given again
-    finishes the job;
+  * a record that could not be written is named, and so is what is left to do;
   * a new `--type` takes the old type's `subtype:` off the claim, and says so.
 """
 
@@ -390,25 +391,124 @@ class OnlyWhatAToolWroteGoesTests(_Corrections):
                     '    subtype: adoptive\n---\n'), self.record(ADA).read_text(encoding='utf-8'))
                 self.assertIn(f'person relate {ADA} --remove {MARGARET}', said)
 
-    def test_a_tie_no_record_of_that_kind_makes(self) -> None:
-        # He gave the census as his evidence that she is the mother.
-        his = f'  - to: "[[Margaret Cole]]"\n    type: parent\n    claims: ["[[{CID}]]"]\n'
-        for argv in (('--persons', f'{ADA},{THOMAS}'), ('--type', 'residence')):
-            with self.subTest(argv=argv):
-                self.accepted(_claim(ctype='census', people=(ADA, MARGARET)))
-                self.give(ADA, his)
-                code, said = self.run_cli(CID, *argv)
-                self.assertEqual(code, EXIT_CLEAN, said)
-                self.assertTrue(self.record(ADA).read_text(encoding='utf-8').endswith(
-                    'relationships:\n  - to: "[[Margaret Cole]]"\n    type: parent\n---\n'))
-                self.assertIn(f'person relate {ADA} --remove {MARGARET}', said)
-
     def test_an_entry_a_second_claim_joined_later_is_kept_for_it(self) -> None:
         self.accepted(_claim(BIRTH))
         self.give(ADA, _entry(MARGARET, 'parent', CID, OTHER_CID) + _entry(THOMAS, 'parent', CID))
         code, said = self.run_cli(CID, *TheTieMovesTests.TO_JOHN)
         self.assertEqual(code, EXIT_CLEAN, said)
         self.assertEqual(self.listed(ADA), [(MARGARET, 'parent', [OTHER_CID])])
+
+
+class WhatTheClaimNeverMadeTests(_Corrections):
+    """He cites a certificate on ties he typed himself. The archive makes no
+    tie from such a record, so no change to it touches what he wrote."""
+
+    FAMILY = (ADA, MARGARET, THOMAS)
+    # What kind of record: its parts, who is on it, and the (child, parent)
+    # ties he cites it for.
+    KINDS = {
+        'death': (f'  roles:\n    deceased: {ADA}\n    parent: [{THOMAS}, {MARGARET}]\n', FAMILY,
+                  ((ADA, MARGARET), (ADA, THOMAS))),
+        'census': (f'  roles:\n    household_member: [{ADA}, {MARGARET}, {THOMAS}]\n', FAMILY,
+                   ((ADA, MARGARET), (ADA, THOMAS))),
+        'occupation': (f'  roles:\n    subject: {THOMAS}\n    witness: [{ADA}, {MARGARET}]\n', FAMILY,
+                       ((ADA, THOMAS),)),
+        'event': (f'  roles:\n    subject: [{ADA}, {MARGARET}, {THOMAS}]\n', FAMILY,
+                  ((ADA, MARGARET), (ADA, THOMAS))),
+        'marriage': (f'  roles:\n    spouse: [{JOHN}, {MARGARET}]\n    parent: {THOMAS}\n',
+                     (JOHN, MARGARET, THOMAS), ((JOHN, THOMAS),)),
+    }
+
+    def _cited(self, ctype: str, *also: str) -> dict[str, str]:
+        """An accepted claim, cited by hand on both records of each of its
+        ties, in the very words a tool writes, beside the claims `also`."""
+        roles, people, ties = self.KINDS[ctype]
+        proof = _claim(BIRTH).replace(CID, OTHER_CID) if also else ''
+        self.accepted(_claim(roles, ctype=ctype, people=people) + proof)
+        for pid in people:
+            his = ''.join(_entry(b if a == pid else a, 'parent' if a == pid else 'child', *also, CID)
+                          for a, b in ties if pid in (a, b))
+            couple = [p for p in (JOHN, MARGARET) if p != pid]
+            self.give(pid, (_entry(couple[0], 'spouse', CID)
+                            if ctype == 'marriage' and pid != THOMAS else '') + his)
+        return self.people_text()
+
+    def test_no_change_to_it_touches_what_he_wrote(self) -> None:
+        for ctype, (roles, people, _ties) in self.KINDS.items():
+            same = ('--persons', ','.join(people))
+            parts = [word for part, who in re.findall(r'(\w+): \[?(p-[^\n\]]+)', roles)
+                     for word in ('--role', f'{part}:{who.replace(", ", ",")}')]
+            for argv in ((*same, '--date', '1901'), (*same, '--type', ctype), tuple(parts),
+                         ('--notes', 'Read again.'), ('--status', 'accepted')):
+                for also in ((), (OTHER_CID,)) if ctype == 'death' else ((),):
+                    with self.subTest(ctype=ctype, argv=argv, also=also):
+                        before = self._cited(ctype, *also)
+                        code, said = self.run_cli(CID, *argv)
+                        self.assertEqual(code, EXIT_CLEAN, said)
+                        self.assertEqual(self.people_text(), before)
+
+    def test_a_new_date_from_the_page_touches_nothing(self) -> None:
+        # Its form sends every field it shows, changed or not.
+        for ctype, (_roles, people, _ties) in self.KINDS.items():
+            with self.subTest(ctype=ctype):
+                before = self._cited(ctype)
+                index.build_index(self.root, {})
+                state = serve.ServeState(self.root, _lib.load_fha_yaml(self.root), 0)
+                _status, payload = serve.run_api_run(state, 'claim.review', {
+                    'claim_id': CID, 'claim_type': ctype, 'value': f'a {ctype} record',
+                    'date': '1901', 'persons': ','.join(people)}, False)
+                self.assertTrue(payload['ok'], payload['messages'])
+                self.assertEqual(self.only_claim()['date'], 1901)
+                self.assertEqual(self.people_text(), before)
+
+    def test_what_still_cites_it_is_named_once_with_the_command(self) -> None:
+        his = _entry(MARGARET, 'parent', CID)
+        for argv in (('--persons', f'{ADA},{THOMAS}'), ('--type', 'residence'), ('--type', 'census')):
+            for dry in (('--dry-run',), ()):
+                with self.subTest(argv=argv, dry=dry):
+                    self.accepted(_claim(ctype='census', people=(ADA, MARGARET)))
+                    self.give(ADA, his)
+                    code, said = self.run_cli(CID, *argv, *dry)
+                    self.assertEqual(code, EXIT_CLEAN, said)
+                    self.assertTrue(self.record(ADA).read_text(encoding='utf-8').endswith(his + '---\n'))
+                    self.assertEqual(said.count(
+                        f"Ada Hartley's record {'would still list' if dry else 'still lists'} Margaret "
+                        f'Cole as a parent, citing {CID}, which does not say so.'), 1, said)
+                    self.assertEqual(said.count(f'person relate {ADA} --remove {MARGARET}'), 1, said)
+        # Beside the birth that does prove it: named, with nothing to take away.
+        self.accepted(_claim(ctype='census', people=(ADA, MARGARET))
+                      + _claim(BIRTH).replace(CID, OTHER_CID))
+        self.give(ADA, _entry(MARGARET, 'parent', OTHER_CID, CID))
+        code, said = self.run_cli(CID, '--persons', f'{ADA},{THOMAS}')
+        self.assertIn(f'Margaret Cole as a parent, citing {CID}, which does not say so.', said)
+        self.assertNotIn('--remove', said)
+        self.accepted(_claim(ctype='census', people=(ADA, MARGARET)))
+        self.give(ADA, his)
+        done = person.run_unrelate(self.root, ADA, MARGARET)
+        self.assertEqual((done.exit_code, self.listed(ADA)), (EXIT_CLEAN, []), done.messages)
+
+    def test_a_record_that_does_say_so_is_not_called_silent(self) -> None:
+        # The death certificate names her parents. It makes no tie, and says one.
+        for ctype in ('death', 'marriage'):
+            with self.subTest(ctype=ctype):
+                before = self._cited(ctype)
+                code, said = self.run_cli(CID, '--type', ctype)
+                self.assertEqual((code, self.people_text()), (EXIT_CLEAN, before), said)
+                self.assertNotIn('does not say so', said)
+        code, said = self.run_cli(CID, '--persons', f'{JOHN},{MARGARET}', '--role',
+                                  f'spouse:{JOHN},{MARGARET}')
+        self.assertEqual((code, self.people_text()), (EXIT_CLEAN, before), said)
+        self.assertIn(f"John Hartley's record still lists Thomas Hartley as a parent, citing {CID}, "
+                      'which does not say so.', said)
+
+    def test_a_date_fix_and_a_second_accept_read_nobodys_record(self) -> None:
+        # Seconds each in an archive of thousands of people, for nothing.
+        self.accepted(_claim(BIRTH))
+        with mock.patch.object(claim, 'read_person_records', side_effect=AssertionError):
+            for argv in (('--type', 'birth', '--persons', ','.join(self.FAMILY), '--date', '1888'),
+                         ('--status', 'accepted')):
+                code, said = self.run_cli(CID, *argv)
+                self.assertEqual(code, EXIT_CLEAN, said)
 
 
 class ListsAtTheMarginTests(_Corrections):
@@ -559,9 +659,7 @@ class AnotherKindOfRecordTests(_Corrections):
 
 class LockedRecordTests(_Corrections):
     """One person's record is open in another program. Everything else is
-    written, he is told, and the same command given again finishes the job."""
-
-    FATHERLESS = f'  roles:\n    child: {ADA}\n    parent: {MARGARET}\n'
+    written, and he is told which record was not and what to do about it."""
 
     def _locked(self, pid: str):
         real = claim.write_text_exact_atomic
@@ -572,102 +670,74 @@ class LockedRecordTests(_Corrections):
             return real(path, text)
         return mock.patch.object(claim, 'write_text_exact_atomic', side_effect=write)
 
-    def _finishes(self, claims: str, *argv: str, accepted: bool = True) -> None:
-        """Whichever one record is locked, `argv` twice leaves what `argv` once
-        leaves with nothing locked, and a third time changes nothing."""
-        start = self.accepted if accepted else self.holding
-        start(claims)
+    def _with_one_locked(self, start, check, *argv: str) -> None:
+        """Run `argv` with one record locked, for each record it changes, then
+        `check(who, what was said, every record as it should be)`."""
+        start()
         before = self.people_text()
         code, said = self.run_cli(*argv)
         self.assertEqual(code, EXIT_CLEAN, said)
         whole = self.people_text()
-        changed = [pid for pid in _NAMES if any(
-            pid in name and before[name] != text for name, text in whole.items())]
+        changed = [p for p in _NAMES if any(p in name and before[name] != text
+                                            for name, text in whole.items())]
         self.assertGreater(len(changed), 1)
         for pid in changed:
             with self.subTest(argv=argv, locked=_NAMES[pid]):
-                start(claims)
+                start()
                 with self._locked(pid):
                     code, said = self.run_cli(*argv)
                 self.assertEqual(code, EXIT_WARNINGS, said)
                 name = self.record(pid).name
-                self.assertEqual(self.people_text()[name], before[name])
-                warned = next(ln for ln in said.splitlines() if 'could not be written' in ln)
-                self.assertIn(name, warned)
-                self.assertIn('run the same command again to finish', warned)
+                self.assertEqual(self.people_text(), {**whole, name: before[name]})
+                self.assertIn(f'{name} could not be written', said)
                 self.assertNotIn(f"{_NAMES[pid]}'s record now lists", said)
-                code, said = self.run_cli(*argv, '--dry-run')
-                self.assertEqual(code, EXIT_CLEAN, said)
-                self.assertIn(f"{_NAMES[pid]}'s record would", said)
-                code, said = self.run_cli(*argv)
-                self.assertEqual(code, EXIT_CLEAN, said)
-                self.assertEqual(self.people_text(), whole, said)
-                self.assertIn(f"{_NAMES[pid]}'s record", said)
-                code, said = self.run_cli(*argv)
-                self.assertEqual((code, self.people_text()), (EXIT_CLEAN, whole), said)
-                self.assertNotIn("'s record", said)
+                check(pid, said, whole)
 
-    def test_a_correction(self) -> None:
-        self._finishes(_claim(BIRTH), CID, *TheTieMovesTests.TO_JOHN)
+    def test_a_correction_given_again_names_what_is_left(self) -> None:
+        def again(pid: str, said: str, whole: dict) -> None:
+            self.assertIn('run the same command again', said)
+            code, said = self.run_cli(*argv)
+            self.assertEqual(code, EXIT_CLEAN, said)
+            left = [t for t in self.listed(pid) if ADA in (pid, t[0])]
+            self.assertEqual(len(left), {ADA: 2, JOHN: 0}.get(pid, 1))
+            self.assertEqual(said.count(f', citing {CID}, which does not say so.'), len(left), said)
+            for a, b in re.findall(r'person relate (p-\w+) --remove (p-\w+)', said):
+                self.assertEqual(person.run_unrelate(self.root, a, b).exit_code, EXIT_CLEAN)
+            self.assertEqual(self.people_text(), whole)
 
-    def test_a_correction_that_accepts_as_well(self) -> None:
-        self._finishes(_claim(BIRTH), CID, *TheTieMovesTests.TO_JOHN, '--status', 'accepted')
-        self._finishes(_claim(), CID, *TheTieMovesTests.TO_JOHN, '--status', 'accepted',
-                       accepted=False)
+        for more in ((), ('--status', 'accepted')):
+            argv = (CID, *TheTieMovesTests.TO_JOHN, *more)
+            self._with_one_locked(lambda: self.accepted(_claim(BIRTH)), again, *argv)
 
-    def test_another_kind_of_record(self) -> None:
-        couple = _claim(COUPLE, ctype='marriage', people=(MARGARET, THOMAS))
-        self._finishes(couple, CID, '--type', 'census')
-        self._finishes(couple, CID, '--type', 'residence')
-        # The word for the bond has left the claim by the time it is run again.
-        step = _claim('  subtype: step\n' + AnotherKindOfRecordTests.TIE,
-                      ctype='relationship', people=(ADA, THOMAS))
-        self._finishes(step, CID, '--type', 'baptism')
+    def test_accepting_points_to_the_check_that_adds_the_rest(self) -> None:
+        both = _claim(f'  roles:\n    child: {ADA}\n    parent: {MARGARET}\n', people=(ADA, MARGARET))
+        both += _claim(COUPLE, ctype='marriage', people=(MARGARET, THOMAS)).replace(CID, OTHER_CID)
 
-    def test_what_reads_as_the_tools_goes_either_way(self) -> None:
-        # Copied from another entry, for a tie no census can make.
-        copied = _entry(MARGARET, 'spouse', CID)
-        for lock in (False, True):
-            with self.subTest(lock=lock):
-                self.accepted(_claim(ctype='census', people=(JOHN, THOMAS)))
-                self.give(ADA, copied)
-                argv = (CID, '--type', 'birth', *TheTieMovesTests.TO_JOHN)
-                if lock:
-                    with self._locked(ADA):
-                        self.assertEqual(self.run_cli(*argv)[0], EXIT_WARNINGS)
-                    self.assertEqual(len(self.listed(ADA)), 1)
-                code, said = self.run_cli(*argv)
-                self.assertEqual((code, self.listed(ADA)), (EXIT_CLEAN, []), said)
+        def fixed(_pid: str, said: str, whole: dict) -> None:
+            self.assertIn('fha lint --fix-applied', said)
+            lint.run_lint(self.root, {}, fix_applied=True)
+            self.assertEqual(self.people_text(), whole)
 
-    def test_accepting(self) -> None:
-        self._finishes(_claim(BIRTH), CID, '--status', 'accepted', accepted=False)
+        for ids in ((CID,), (CID, OTHER_CID)):
+            self._with_one_locked(lambda: self.holding(both), fixed, *ids, '--status', 'accepted')
 
-    def test_leaving_accepted(self) -> None:
-        for status in ('disputed', 'rejected', 'suggested'):
-            self._finishes(_claim(BIRTH), CID, '--status', status)
+    def test_leaving_accepted_points_to_the_check_that_lists_the_rest(self) -> None:
+        def listed(pid: str, said: str, _whole: dict) -> None:
+            self.assertIn('fha lint', said)
+            self.assertIn(self.record(pid).name, str([f.path for f in self.tie_findings()]))
 
-    def test_several_claims_in_one_command(self) -> None:
-        both = _claim(self.FATHERLESS, people=(ADA, MARGARET)) + _claim(
-            COUPLE, ctype='marriage', people=(MARGARET, THOMAS)).replace(CID, OTHER_CID)
-        self._finishes(both, CID, OTHER_CID, '--status', 'accepted', accepted=False)
         for status in ('disputed', 'suggested'):
-            self._finishes(both, CID, OTHER_CID, '--status', status)
+            self._with_one_locked(lambda: self.accepted(_claim(BIRTH)), listed, CID, '--status', status)
 
-    def test_a_new_claim_is_finished_by_accepting_it_not_by_minting_another(self) -> None:
+    def test_a_new_claim(self) -> None:
         self.holding('')
-        argv = ('birth', '--role', f'child:{ADA}', '--role', f'parent:{MARGARET}')
         with self._locked(MARGARET):
-            code, said = self.mint(*argv)
+            code, said = self.mint('birth', '--role', f'child:{ADA}', '--role', f'parent:{MARGARET}')
         self.assertEqual(code, EXIT_WARNINGS, said)
         cid = str(self.only_claim()['id'])
         self.assertEqual((self.listed(ADA), self.listed(MARGARET)), ([(MARGARET, 'parent', [cid])], []))
-        self.assertNotIn('same command', said)
-        line = next(ln for ln in said.splitlines() if 'could not be written' in ln)
-        words = shlex.split(re.search(r'`\S*fha claim (.*?)`', line).group(1))
-        code, said = self.run_cli(*words)
-        self.assertEqual(code, EXIT_CLEAN, said)
-        self.assertEqual(self.listed(MARGARET), [(ADA, 'child', [cid])])
-        self.only_claim()
+        self.assertNotIn('same command', said)      # that would record a second birth
+        self.assertIn('fha lint --fix-applied', said)
 
     def test_a_record_that_does_not_read_is_named(self) -> None:
         self.holding(_claim(BIRTH))
@@ -678,11 +748,6 @@ class LockedRecordTests(_Corrections):
         self.assertEqual(code, EXIT_WARNINGS, said)
         self.assertIn(f'{path.name} could not be read', said)
         self.assertIn('fha lint', said)
-        path.write_text(path.read_text(encoding='utf-8').replace('name: "Margaret', 'name: Margaret'),
-                        encoding='utf-8')
-        code, said = self.run_cli(CID, '--status', 'accepted')
-        self.assertEqual(code, EXIT_CLEAN, said)
-        self.assertEqual(self.listed(MARGARET), [(ADA, 'child', [CID])])
 
     def test_his_own_citations_stay_when_he_only_accepts_again(self) -> None:
         # Nothing was said about who is on it, so what he wrote is not touched.
