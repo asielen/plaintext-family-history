@@ -210,6 +210,8 @@ A working session follows the same loop: **capture, file and process, review, re
 
 **Several records of one wedding?** When you accept facts from a license, a newspaper notice or a family Bible that all describe the same day, the assistant offers to gather them into one event record. The report points such a day out too, once two records name the same three or more people on it (the couple and a witness, say). Before it writes anything, the assistant asks you two things: what to call it, and whose event it was. Your answer to the second decides who may see it: a shared family website shows a wedding or a funeral only once the people it belongs to have died (a reunion that belongs to everyone there, once someone on it has died), and leaves living guests off it ([what an event's page shows](CUSTOMIZING_SITE.md)). Say "no" and nothing changes; the records stay as they are.
 
+**Did something go wrong?** Say "undo that." The assistant shows you what goes back and, on your yes, runs `fha undo`, which puts every file as it was before the change.
+
 Within a week you'll know the few phrases you use. You never need the command names.
 
 ---

@@ -91,4 +91,4 @@ Here `photos/1880/portrait.jpg` is the file `D:/Family Photos/1880/portrait.jpg`
 - `inbox/`: new material waiting to be filed.
 - `docs/`: the manual. `docs/GETTING_STARTED.md` is the keeper's guide, `docs/CHEATSHEET.md` the one-page summary, and `docs/SPEC.md` the full rules this archive follows.
 - `AGENTS.md`, `CLAUDE.md`, `fha`, `fha.cmd`, `serve.cmd`, and the hidden `.fha/` folder: the tools and their instructions. The archive does not need them to be read.
-- `generated/` and `.cache/`: made by the tools from the files above, and can be made again. Nothing in them is the only copy of anything.
+- `generated/` and `.cache/`: made by the tools from the files above, and can be made again. Nothing in them is the only copy of anything, except that `.cache/undo/` keeps earlier versions of files changed in recent weeks, so that a mistake could be taken back.

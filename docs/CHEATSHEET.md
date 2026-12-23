@@ -51,6 +51,9 @@ fha lint                      # "is my archive shaped right?"
 fha lint --changed            # quick check before a commit: only what changed since the last one
 fha reconcile --dry-run       # after reorganizing documents or photos: preview the re-links, run without --dry-run to apply
 fha reorganize                # preview giving each multi-file source its own documents folder; add --apply --yes to do it
+fha undo                      # take back the last change a command made: it shows you first, then asks
+fha undo --list               # the last 20 changes; fha undo 412 takes back number 412
+fha undo --redo               # put back again what you just took back
 fha backup                    # dated zip beside the archive; to restore, unzip it
 fha update-tools --dry-run --repo PATH-TO-PROJECT   # preview a tools update (docs/UPDATING.md)
 fha relate p-aaaa p-bbbb      # how are these two related?

@@ -214,7 +214,7 @@ Look at the photos it lists, then edit that `file:` line to point at the right o
 
 **What happened.** Two editors saved the same file. The `fha` commands wait for each other, but they can't see a file you have open in an editor, or another computer. If your archive folder syncs continuously (Dropbox, iCloud Drive, OneDrive) and a sync happened in the middle of a save, or an assistant was working while you hand-edited the same files, whichever save came last replaced the other without warning. Nothing is damaged (it's still plain text you can open), but the earlier edit is gone. With one person at one keyboard this is unlikely; with a syncing folder or a second editor working at the same time it's much more likely.
 
-**Fix.** Restore the missing edit from your latest `fha backup` zip or from git (see [Undoing a change](#undoing-a-change)), then make it again. To prevent it, finish one session, yours or the assistant's, before starting the next, and if the folder is in Dropbox, iCloud or OneDrive, pause syncing (or don't open the folder on a second device) while you work. Nothing watches for this in the background, so the habit is the protection.
+**Fix.** If an `fha` command wrote over it, `fha undo` puts the file back. Otherwise restore the missing edit from your latest `fha backup` zip or from git (see [Undoing a change](#undoing-a-change)), then make it again. To prevent it, finish one session, yours or the assistant's, before starting the next, and if the folder is in Dropbox, iCloud or OneDrive, pause syncing (or don't open the folder on a second device) while you work. Nothing watches for this in the background, so the habit is the protection.
 
 ---
 
@@ -227,6 +227,10 @@ Look at the photos it lists, then edit that `file:` line to point at the right o
 ---
 
 ## Undoing a change
+
+**What a command just did.** Tell the assistant *"undo that"*, or run `fha undo`. It shows the last change an `fha` command made and what happens to each file, and asks before it does anything. Run it again to go back one more. `fha undo --list` shows the last 20 changes with their numbers, `fha undo 412` takes back number 412, and `fha undo --redo` puts back again what you just took back. What you did in the workbench counts too, and so does a command that was cut off half way, by a power cut or a closed window (`fha doctor` tells you when the last one was).
+
+Every file goes back, or none does. If you've changed one of them since, `fha undo` leaves everything alone, names that file and says where its earlier text is, so you can copy from it. It only knows what `fha` commands did, not what you typed in an editor, and only the recent ones: the last 50, and any from the last 30 days. For anything else, use one of these.
 
 **Without git.** Restore the file (or the whole folder) from your latest backup zip, the one `fha backup` writes into the folder beside your archive (and that [SETUP_FROM_ZIP](SETUP_FROM_ZIP.md#backups) suggests you also copy to a separate drive or cloud folder). Unzip it somewhere handy and copy the good version over the broken one. Run `fha backup` before any big editing session and you'll always have a version to go back to; `fha doctor` tells you how long it's been.
 

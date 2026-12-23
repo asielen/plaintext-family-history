@@ -36,6 +36,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `doctor.py` | fha doctor: archive health check |
 | `event.py` | fha event: start an event record, add and remove its claims, sources and people, and write its story (TOOLING §3e) |
 | `story.py` | fha story: start a narrative under `notes/narratives/`, change its words and its settings, share it (TOOLING §3f) |
+| `undo.py` | fha undo: take back the last change a command or a workbench action made (TOOLING §3h). `--list`, `--redo`, `--yes`, `--dry-run`, `--no-wait`, `--root` all ✓ implemented. Exit codes 0 done, shown or declined, 1 no such change, 2 refused with nothing changed, 3 stopped part way or another command is at work |
 | `fha.py` | the `fha` dispatcher |
 | `find.py` | fha find: the universal locator. `--not-looked-at-since DATE` (people whose pages on other sites were last looked at before then, or never) and `--duplicate-pages` (people with more than one page on a site): `--site`, `--json`, `--limit` all ✓ implemented |
 | `gedcom.py` | fha gedcom: derive a GEDCOM 5.5.1 exchange file (TOOLING §13a) |

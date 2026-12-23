@@ -190,6 +190,10 @@ configure_utf8_stdout()
 #                               misreports it as a profile missing required
 #                               fields instead of the real problem
 #
+#  What was cut off part way
+#    _check_cut_off            - an undo, or the last command, that a power cut
+#                               stopped; `fha undo` settles it
+#
 #  Top-level
 #    run_doctor                - orchestrate all checks; return a Result (no printing)
 #    _cmd_doctor               - render a doctor Result to stdout → exit code
@@ -1496,6 +1500,33 @@ def _check_unresolved_companion_owners(archive_root: Path, lines: list[str],
     return EXIT_WARNINGS
 
 
+# ── What was cut off part way (fha undo, TOOLING §3h) ─────────────────────────
+
+def _check_cut_off(archive_root: Path, lines: list[str], checks: list[dict]) -> int:
+    """After a power cut or a closed window, say what was left half done: an
+    undo, or the last command. `fha undo` settles both. Guarded like the lint
+    import below: a broken undo.py must not take the whole report with it."""
+    worst = EXIT_CLEAN
+    try:
+        from undo import cut_off_now
+        found = cut_off_now(archive_root)
+    except Exception as exc:
+        lines.append(f'undo: {_WARN} check skipped ({exc})  '
+                     f'next: run `{_LAUNCHER} undo --list --root "{archive_root}"`')
+        checks.append({'id': 'undo', 'status': 'warn', 'detail': f'check skipped: {exc}',
+                       'next_step': 'fha undo --list'})
+        return EXIT_WARNINGS
+    for status, text, n in found:
+        command = f'{_LAUNCHER} undo {n} --root "{archive_root}"'
+        lines.append(f'undo: {_BAD if status == "error" else _WARN} {text}  next: run `{command}`'
+                     + (' to put that right' if status == 'error' else
+                        ' if you want it undone: it shows what it will put back, and asks'))
+        checks.append({'id': 'undo_cut_off' if status == 'error' else 'command_cut_off',
+                       'status': status, 'detail': text, 'next_step': command})
+        worst = max(worst, EXIT_ERRORS if status == 'error' else EXIT_WARNINGS)
+    return worst
+
+
 # ── Tools-version check (fha install / fha update-tools, TOOLING §13c) ───────────
 
 def _check_tools_version(archive_root: Path, lines: list[str], checks: list[dict]) -> int:
@@ -2016,6 +2047,7 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
                        'detail': ', '.join(f.name for f in cut_off),
                        'next_step': 'fha set-aside --resume-undo'})
         worst = max(worst, EXIT_ERRORS)
+    worst = max(worst, _check_cut_off(archive_root, lines, checks))
     is_fixture = is_fixture_path(archive_root)
     wc_mode = is_working_copy(archive_root)
     # Spelled with the launcher (see _LAUNCHER): every one of these is printed

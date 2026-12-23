@@ -886,3 +886,17 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Weighting a record step by how many people the record names.** A weighted answer cannot be explained in a sentence: "3 steps, 1 through a record" can, "a score of 2.4" cannot.
 - **Storing every pair of people who share a record.** 2,000 people make two million pairs. The search reads who a record names when it reaches someone in it.
 - **Counting two people at one place in one year as a step.** That is a lead for the report, too loose to call a connection.
+
+## 46. An undo is kept by watching the files, and stops at a later edit
+
+**The rule.** `fha undo` puts back every file a command changed, or none (SPEC §5 rule 6). No tool reports what it writes. While a command runs, Python announces each file that is about to be written, copied, renamed or deleted, and the undo history keeps what was there. When a file has been changed since, the undo stops before its first write, names the file and says where the earlier text is.
+
+**Why.** An undo that misses one file is worse than none: the record goes back and the photo stays renamed, and he finds out months later. About sixty places in the tools write, and the next one will be added by somebody who isn't thinking about undo. A report can be forgotten and an announcement can't. A test runs every command, takes it back and compares the whole archive, so the promise is checked and not only made. Stopping at a later edit costs him a minute of copying; writing over it would cost him words that nothing else holds.
+
+**Rejected.**
+
+- **Git.** Many archives have none, the photos and documents are never in it, and it goes back to a commit, not to the moment before one command.
+- **Each tool lists what it wrote.** Several do, to clean up after a failure halfway. Each list knows its own writes and not those of the helpers, the index or the next feature.
+- **A copy of the archive before every command.** Complete and simple, but copying thousands of records takes longer than most commands do, and the photos wouldn't fit.
+- **Taking back the files that are unchanged and leaving the rest.** Half of a merge or a rename taken back is a worse archive than either whole.
+- **Working around the later edit.** `fha set-aside --undo` does that for the one change whose files are known. For any change at all it would have to guess which lines are his.

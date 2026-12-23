@@ -456,6 +456,13 @@ class TestItWasCutOffAndHeWentOn(Undo):
             self.assertEqual(tree(self.archive), self.after)
         self.assertEqual(self.states(), ['partly taken back'])
 
+    def test_the_doctor_says_so_first(self):
+        said = self.fha('doctor', gives=2)
+        self.assertRegex(said, r'^undo: \S An undo of change 1 was cut off part way, so some of its '
+                               r'files are back and some are not\.  next: run `\S*fha undo 1 --root ')
+        self.fha('undo --yes', gives=0)
+        self.assertNotIn('undo:', self.fha('doctor'))
+
     def undo_and_cut_off(self, n: int, at: int) -> None:
         with Trouble('off', random.Random(1), at) as trouble:
             trouble.early, trouble.in_the_log = True, False
@@ -519,16 +526,31 @@ sys.exit(fha.main(sys.argv[3:]))
 
 
 class TestTheCommandItselfWasKilled(Undo):
-    def test_what_it_did_can_be_taken_back(self):
-        """A set-aside that is killed after a few of its files."""
+    def killed(self, at: int, *words: str) -> None:
         done = subprocess.run(
-            [sys.executable, '-c', KILLED, str(HERE.parent / 'tools'), '4',
-             'set-aside', 'p-pk4bz9swq7', '--reason', 'Not family.', '--despite-tie', '--apply',
+            [sys.executable, '-c', KILLED, str(HERE.parent / 'tools'), str(at), *words,
              '--root', str(self.archive)],
             cwd=self.archive, input='y\n', capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 9, done.stdout + done.stderr)
         self.assertNotEqual(tree(self.archive), self.before)
         self.assertEqual(self.states(), ['cut short'])
+
+    def test_the_doctor_says_so(self):
+        """Until he takes it back, or goes on with something else."""
+        merge = ('confirm', 'merge', CAESAR, '--into', THOMAS, '--reason', 'The same man')
+        self.killed(1, *merge)
+        said = self.fha('doctor')
+        self.assertRegex(said, r'undo: \S The last command was cut off before it finished: `fha confirm '
+                               r'merge [^`]+`, today at \d\d:\d\d\.  next: run `\S*fha undo 1 --root ')
+        self.fha(ROSE)
+        self.assertNotIn('undo:', self.fha('doctor'))
+
+    def test_what_it_did_can_be_taken_back(self):
+        """A set-aside that is killed after a few of its files."""
+        self.killed(4, 'set-aside', 'p-pk4bz9swq7', '--reason', 'Not family.', '--despite-tie',
+                    '--apply')
+        said = self.fha('doctor', gives=2)        # that one has words of its own there
+        self.assertNotIn('undo:', said.replace('--resume-undo', ''))
         said = self.fha('undo --yes', gives=0)
         self.assertIn('That command was cut off before it finished. This takes back what it did do.',
                       said)

@@ -132,6 +132,8 @@ How work on this repo is organised, so several agents (or people) can work at on
 
 **Correctness:** think through failure modes before finalizing: empty inputs, malformed YAML, missing files, partial writes, interrupted runs, and `--dry-run` vs. live-execution divergence. Make cleanup paths explicit; never leave the archive in an inconsistent state after an error. Do not declare work complete while known medium or high correctness issues remain.
 
+**Undo:** `fha undo` remembers what a command changes without being told, so a new command needs no code for it (TOOLING §3h). It does need a row in `tests/test_undo_commands.py`, which runs it and takes it back, and that suite fails until it has one. Code that starts another program that writes into the archive goes inside `with _lib.outside_write(path, args):`. A command that does many separate things in a row, such as filing fifty scans, goes around each with `with _lib.one_part(name, of):`, so that when it is killed only the unfinished one is taken back.
+
 **User-facing output:** the person reading this tool's output is a non-technical genealogist (AGENTS.md → "Who you serve"). Hold every line he can see to this bar:
 
 - **Every error states a cause AND the exact next command.** "No source found for s-7q2x9c4m1. Run `fha find s-7q2x9c4m1` to see which IDs exist." is a good message; "lookup failed." is not. A message that tells him something broke but not what to do leaves him stuck, and that is a bug.

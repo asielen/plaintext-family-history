@@ -3267,6 +3267,22 @@ def run_list(archive_root: str | Path, limit: int = 20) -> Result:
     return result
 
 
+def cut_off_now(archive_root: str | Path) -> list[tuple[str, str, int]]:
+    """What `fha doctor` says first, because records may be half changed: that
+    an undo was cut off part way, or the last command was. [('error' or 'warn',
+    the plain words, the change for `fha undo`)]"""
+    history, out = _History(archive_root), []
+    partly, _begun = history.last_cut_off()
+    if partly:
+        out.append(('error', f'An undo of change {partly} was cut off part way, so some of its files '
+                    'are back and some are not.', partly))
+    last = history.glance(history.last() or 0)
+    if last and last['state'] == 'cut short' and turns.verb_in(last['words']) != 'set-aside':
+        out.append(('warn', 'The last command was cut off before it finished: '
+                    f'`{_cut(last["line"], 80)}`, {_when(last["at"])}.', last['n']))
+    return out                                # (of a set-aside the doctor speaks by itself)
+
+
 def _choose(history: _History, number: int | None, redo: bool) -> int:
     """The change asked for, or the reason there is none to take back."""
     partly, begun = history.last_cut_off()

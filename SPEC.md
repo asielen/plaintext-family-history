@@ -4,7 +4,7 @@
 
 **Who this is for:** people defining or auditing the archive rules (spec authors, implementers, and anyone checking whether a tool or record conforms). To use the archive, start with `GETTING_STARTED.md` in the archive's `docs/` folder.
 
-**Version 2.93, 2026-12-22**
+**Version 2.94, 2026-12-22**
 
 This document is the source of truth for the archive: its philosophy, its data model, and its physical format. Its companion, **`TOOLING.md`**, is the design document for every supporting script, deep enough that all tooling can be rebuilt from scratch, in any language, from the two documents together. When a tool and the spec disagree, the spec wins. When the spec and the files disagree, fix one, and record the decision in the commit that fixes it.
 
@@ -62,11 +62,12 @@ The same born-minimal pattern governs everything else. A **person** mentioned in
 
 Own the format and the glue; borrow the hard engines (exiftool, OCR, transcription, SQLite). Specifics:
 
-1. **Nothing generated is load-bearing.** Indexes, search, caches, generated views, embeddings: all rebuildable from the archive. Delete any of them and the next run restores them.
+1. **Nothing generated is load-bearing.** Indexes, search, caches, generated views, embeddings: all rebuildable from the archive. Delete any of them and the next run restores them. (The undo history of rule 6 is not restored, and nothing in the archive needs it.)
 2. **The spec is the source of truth for tooling.** Every script is an executable copy of rules written in these documents; if a script cannot be regenerated from the spec, the spec is incomplete. If Python fades or every script dies, the archive remains fully usable **by hand**: a person names a file, fills in the template that comes with the archive (`archive-template/`), and links to it by name (`[[grandpas-letter]]`), with no software at all. The machine IDs are a convenience the tools add and maintain; a human never has to create one.
 3. **Python is preferred** for scripts, minimal dependencies, small and single-purpose. No script may be *required*. The preferred language may change in the future.
 4. **Tools report by default** and modify only when explicitly asked.
 5. **The tools are a headless core.** Each tool is an engine that computes and returns a structured result; rendering that result for a human is a separate, replaceable layer. Whatever drives the tools (a terminal command, an AI agent shelling out, a batch pipeline, a click in a UI) calls the same engine and reads the same result, so a deterministic write-back behaves the same whichever interface runs it (§6).
+6. **What a tool changed, a tool can take back.** Every command that changes the archive, and every action in the workbench, is remembered while it runs, and `fha undo` puts each file it touched back as it was: all of them or none, and never over a change made since (§2 principle 6). The history covers recent changes only, and it is a convenience: git and backups remain the lasting ones. It lives in `.cache/undo/`, so deleting `.cache/` loses nothing of the archive, only the chance to take those changes back. It is as private as the archive itself and never goes into a site, a packet or a backup.
 
 **The archive test.** Any tool that touches the archive must pass:
 
@@ -453,8 +454,8 @@ family_archive/              ← the root (default name; rename freely - nothing
     processed/               ←   originals of items already filed, kept for a look before deleting
   ── machinery and disposable output (never the truth) ──
   .fha/                      ← the vendored tools and site design; refreshed by `fha update-tools`
-  .cache/                    ← tool caches (index.sqlite, photos.sqlite), rebuilt from the records;
-                                 leave it to the tools
+  .cache/                    ← tool caches (index.sqlite, photos.sqlite), rebuilt from the records,
+                                 and the undo history (§5), which is not; leave it to the tools
   generated/                 ← built output (the site, standalone views, galleries); regenerable
 ```
 
@@ -1500,6 +1501,7 @@ Invariants for all tools: generated artifacts are disposable caches; tools repor
 | **Formatter** | Conservative normalization as a lint feature (`--format-check/--format-write`): key order, ID casing (lowercase, §10), blank lines, record section order, `value` first in each claim, final newline; never rewrites prose. |
 | **Web capture** | Turn an open record page into an inbox source stub: scrape citation info from the HTML, accept a dropped/fetched asset (or store the page itself as an HTML asset when the page *is* the record), write a research-log entry, and stage for the processing pipeline. Site recipes for common sources; generic scrape as default. Sits on the open page, no credentialed scraping. A sibling mode, `--path`, registers a file that must never move (no page, no asset copy, a pointer stub only). Full design: TOOLING_INGESTION.md. |
 | **Deterministic write-backs** | Human-directed, surgical edits to a record's own fields, the review/minting gesture behind every "confirm" click: move a claim's `status:`/correct its fields, or mint a brand-new claim onto a source (`fha claim`); set a person's `living:` flag, mint a new person stub, jot an unsourced relationship belief, write a provisional vitals estimate, or edit/append a curated profile's prose section, or rewrite one existing note entry named by its exact text (`fha person`); append a note to (or rewrite one note on) a source's own `## Notes`, or merge two records of one piece of evidence into one (§9: a merge moves the files, claims and notes it names and refuses before any write when the two records' accepted claims are about different people) (`fha source`); set a registry place's coordinates/alt-names/dated history or append a dated place research note (`fha places set`/`note`); write a new event record, add or remove its members, or edit its story (`fha event`, `fha confirm event`). Every edit is bounded to the field/section named, previewed before writing, and never moves a claim to `accepted` except by direct human instruction (§6). Full design: TOOLING.md §3b/§3c/§3d/§3e/§10. |
+| **Undo** | Take back the last change that a command or a workbench action made, or an earlier one by its number, and put back again what was just taken back; previewed first, and done on the human's yes. Every file goes back byte for byte, or none does. Refused, naming the file or record, when a file was changed since (by hand, by another program, or by a newer command, which is then named as the one to take back first) and when another record names what the change made. What a command writes is seen as it writes it, so a command added later is covered without doing anything for it, and a test holds every command that writes to it. A command that was killed can be taken back too; one that does many separate things in a row is then taken back to the last one it finished. A photo that was cut off while another program was writing into it is left alone, with the way to settle it, and a file that may be the only whole copy of a photo is never deleted. Not covered: what is made again from the records (the index, the site, reports, exports), backups, `fha install`, `fha update-tools`, and `fha capture --ingest`, which moves files in from the downloads folder. Full design: TOOLING.md §3h. |
 | **Research workbench** | A human-started, local, browser-based way to run the same headless tool engines every terminal command drives (§5). It adds no capability. Every action previews before it writes and is gated by the same human decision §6 requires; nothing it does is undocumented (every action names its equivalent command). Not a daemon, no accounts, no network beyond the machine it runs on; disposable by construction (§5). Full design: TOOLING_INTERFACE.md §1b. |
 | **Citation assistant** *(proposed)* | Suggest missing `[[s-…]]` citations by matching uncited prose against accepted claims. |
 
