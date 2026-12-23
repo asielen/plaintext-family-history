@@ -2059,7 +2059,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "e8f7a5315ad2df5abdc4cf3f6ac2e4754cea8285363b5fdefbd106976dd36e9b",
+      "sha256": "214d8ba2d827ac6482f753fb7a932c256ddb97834bf95ee77d2907358047a0ba",
       "spec_version": "2.96",
       "src": "tools/serve.py"
     },
@@ -2892,7 +2892,7 @@
     {
       "path": ".fha/tools/xref.py",
       "category": "operating",
-      "sha256": "3c643bc779a26a9a14aa55e0b783878dc0192e2f7da018961bb8698041e53320",
+      "sha256": "2d8effba4cff1d92e0bb515f70303f2b566218791e5f4fbb6cff2d8b2bd0455c",
       "spec_version": "2.96",
       "src": "tools/xref.py"
     },
@@ -2938,7 +2938,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "82015788ec9344087999820f434db9939ff86b8ec2e2f8cccce1fe6a6147dd42",
+      "sha256": "518f3e0d2b5af73331006e7ea3117366d0e72dbbd4efe983afde94c94eec8f1d",
       "spec_version": "2.96"
     },
     {
@@ -3005,7 +3005,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "68ab24df602c2601c9b81e66f9b4878d263518e473870d7d2e9b0eae5ba08635",
+      "sha256": "fd7115c7a39029bfad16491e92dec2670adb0eb42326eaff37b4762f30f828fd",
       "spec_version": "2.96",
       "src": "TOOLING.md"
     },

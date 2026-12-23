@@ -1012,8 +1012,9 @@ Find which of your facts back each other up and which ones conflict.
 
   fha xref
 
-Read-only: it lists corroboration and contradiction candidates for you to act
-on with `fha confirm xref`. It never writes to the archive.
+Read-only: it lists pairs that agree, pairs that conflict, and pairs whose dates
+agree but whose places you should check. Record what you decide with
+`fha confirm xref`. It never writes to the archive.
 ```
 
 | Argument | What it does |
