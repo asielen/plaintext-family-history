@@ -442,8 +442,6 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    source_id_held / lost_source_words - does any source have this id; what to do about
 #                                files that carry one no source has (W218)
-#    filing_note_path / filings_cut_short / half_filed - the item `fha process` had in hand when
-#                                it was cut short: where its files are now, and how to file it
 #    ACCENT_FOLD, fold_accents - fold accented letters to base letters for slugs and
 #                                 comparison keys (Wiśniewska -> Wisniewska, issue #279)
 #    fold_typed, TYPED_MARKS    - text as every search compares it with what was typed
@@ -4958,22 +4956,16 @@ def _heavy_run_stale_reason(path: Path, holder: dict | None) -> str | None:
     return None
 
 
-def run_info(command: str) -> dict:
-    """Which run this is, for a file that outlives it: `_heavy_run_stale_reason`
-    tells from it whether that run has ended."""
+def _heavy_run_try_create(path: Path, command: str) -> bool | None:
+    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
     import socket
-    return {
+    info = {
         'pid': os.getpid(),
         'command': command,
         'started': datetime.datetime.now().isoformat(timespec='seconds'),
         'started_at': time.time(),
         'host': socket.gethostname(),
     }
-
-
-def _heavy_run_try_create(path: Path, command: str) -> bool | None:
-    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
-    info = run_info(command)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with _HEAVY_RUN_GUARD:
@@ -5214,171 +5206,6 @@ def heavy_run_busy_text(holder: str) -> str:
     """What the workbench shows when a long command holds the archive."""
     return (f'Another fha command is working on this archive ({holder}); '
             'try again when it finishes.')
-
-
-# ── A filing cut short (.cache/filing-*.json) ─────────────────────────────────
-#
-# The window is closed, or the power goes, while fifty scans are being filed.
-# One of them is then half done: its original put aside, and a copy in the
-# library that no record knows. So `fha process` keeps a note of the item it
-# has in hand, and deletes it at the end, unless that item could not be put
-# back. A note that is still there only says where to look: what he is told is
-# what is found there now, and nothing is moved, changed or deleted because of it.
-
-_SOURCE_KEYWORD_RE = re.compile(r'^SOURCE:\s*(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
-
-
-def filing_note_path(archive_root: str | Path) -> Path:
-    """The note this run of `fha process` keeps of the item it has in hand."""
-    return Path(archive_root) / '.cache' / f'filing-{os.getpid()}.json'
-
-
-def filings_cut_short(archive_root: str | Path, fha_config: dict, *, typed_root: str | None = None,
-                      tidy: bool = False) -> list[dict]:
-    """What to say of each filing that was cut short and left an item half
-    done: `said`, `files` (a line for each) and `how` to file it, with the
-    `--root` he gave; and, for who files another thing now, the `item`, its
-    `note` and the `apart` of `half_filed`. With `tidy`, the note of one whose
-    item is settled is deleted.
-
-    A note that is damaged is passed over, and so is one whose run is still
-    going. This only tells him something, so nothing in it may stop a command.
-    """
-    found: list[dict] = []
-    if is_working_copy(archive_root):       # his photos and documents are on another computer
-        return found
-    for path in sorted((Path(archive_root) / '.cache').glob('filing-*.json')):
-        note = _heavy_run_read(path)[1]
-        if note is None or _heavy_run_stale_reason(path, note) is None:
-            continue
-        with contextlib.suppress(Exception):
-            half = half_filed(archive_root, fha_config, note, typed_root)
-            if half is None:
-                if tidy:
-                    path.unlink()
-                continue
-            said = (f'A filing that started {_heavy_run_started_text(note["started"])} was cut short at '
-                    f'{note["item"]}, with {note["done"]} of {note["total"]} filed. That one was not put back, and '
-                    + (f'{note["source_id"]} does not list its files' if note['joins'] else 'it has no record')
-                    + ' yet. This is where its files are now:')
-            how = half['how']
-            if note['done'] + 1 < note['total']:
-                how += ('\nFor the others that still wait, run the whole command again:\n  '
-                        + _with_root(note['command'], typed_root))
-            found.append(half | {'said': said, 'item': note['item'], 'note': f'.cache/{path.name}', 'how': how + (
-                f'\nIf you have dealt with it another way, delete .cache/{path.name}, and this is not said again.')})
-    return found
-
-
-def _with_root(command: str, typed_root: str | None) -> str:
-    return command + (f' --root {shell_quote(str(typed_root))}' if typed_root else '')
-
-
-def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
-               typed_root: str | None = None) -> dict | None:
-    """Where the files of the item in `note` are now, and how to file it. None
-    when it is settled: it is on record, it is back as it was, or he has filed
-    it some other way. While one is not where it was, `apart` has a set for each
-    of them that is not on record: the places it is in.
-
-    `note['files']` has each file of it, with the other places the filing puts
-    it: the original kept in the inbox, the first copy, the name it is filed
-    under. An original that came from the inbox is never written into.
-    """
-    root, sid = Path(archive_root), note['source_id'].lower()
-    listed: set[str] = set()                # what the record of a source he had already lists by now
-    if note['joins']:
-        record = find_source_record_path(root, sid)
-        meta = read_record(record, on_decode_error=lambda _p: None).get('meta') or {} if record else {}
-        listed = {str(entry.get('file')) for entry in meta.get('files') or [] if isinstance(entry, dict)}
-    elif source_id_held(root, sid):
-        return None
-
-    is_notes = re.compile(r'(^|[./])notes\.md$', re.I).search
-    files: dict[str, dict[str, Path]] = {}  # each file of it -> where it is now, and where copies of it are
-    for own, places in note['files'].items():
-        at = files[own] = {alias: path for alias in (own, *places)
-                           if (path := resolve_path(alias, fha_config, root)).is_file()}
-        if own not in at and len(at) == 1 and not is_notes(own):
-            alias, path = next(iter(at.items()))
-            if alias.startswith('inbox/'):  # only the original is left: he may have moved the copy
-                at |= _copy_in_library(root, fha_config, path)
-    # A file that is back where it was joins that source again as it is, with its id in it or not.
-    carries = _source_ids_in(path for own, at in files.items() if not is_notes(own) for alias, path in at.items()
-                             if (not note['joins'] if alias == own else not alias.startswith('inbox/')))
-
-    lines: list[str] = []
-    waiting = dict(files)                   # those not on record
-    damaged: list[Path] = []                # half written, perhaps, with no whole original known
-    back = filed = left = 0                 # its files that are back, that are on record, and the others
-    move_back = move_out = False
-    for own, at in files.items():
-        original = own if own in at else next((alias for alias in at if alias.startswith('inbox/')), None)
-        half = {alias for alias, path in at.items() if half_written(path)}
-        if list(at) == [own] and sid not in carries.get(at[own], ()) and not half:
-            back += 1
-            continue
-        if listed & {*at, *note['files'][own]} or any(
-                source_id_held(root, other) for alias, path in at.items() if alias != own
-                for other in carries.get(path, set()) - {sid}):
-            filed += 1
-            del waiting[own]
-            continue
-        left += not is_notes(own)
-        for alias, path in at.items():
-            copy = original not in (None, alias)
-            tagged = sid in carries.get(path, ())
-            lines.append(f'{alias}: ' + (
-                'where it was' + (f', and it carries {sid}' if tagged else '') if alias == own else
-                f'a copy of {own}' if copy and (tagged or same_file_bytes(path, at[original])) else
-                f'where the copy of {own} was going, but not the same file, so look at it before you move it' if copy else
-                f'the original of {own}' if alias == original else f'this is {own}'))
-            if exiftool_tmp_of(path).exists():
-                lines.append(f'{alias}{EXIFTOOL_TMP_SUFFIX}: ' + (
-                    'left from writing into that copy, so move the two together' if copy else
-                    'it may be the only whole one, so do not delete it' if alias in half else
-                    'the same as the file above it, so delete it'))
-                damaged += [path] if alias in half and not copy else []
-            move_out |= copy
-            move_back |= not copy and alias != own
-        if not at:
-            lines.append(f'{own}: not there, and not where it was going')
-    if not lines or (filed and not left):
-        return None
-    if back:
-        lines.append(f'The other {"file" if back == 1 else f"{back} files"} of it: where '
-                     f'{"it was" if back == 1 else "they were"}')
-    how = [f'First find out whether {path.name} is whole. {_settle_words(path, then="")}' for path in damaged]
-    if move_back:
-        how.append('Move each file back to where it was, under the name it had'
-                   + (', and the copies to a folder outside your archive.' if move_out else '.'))
-    elif move_out:
-        how.append('Move the copies to a folder outside your archive.')
-    how.append(f'{"Then file" if how else "File"} it with:\n  {_with_root(note["alone"], typed_root)}')
-    return {'files': lines, 'how': ' '.join(how), 'apart': [set(at.values()) for at in waiting.values()]
-            if any(own not in at for own, at in waiting.items()) else []}
-
-
-def _source_ids_in(paths: Iterable[Path]) -> dict[Path, set[str]]:
-    """The source ids each file carries, in its name or inside it. What cannot
-    be read shows none."""
-    out = {path: {m.group(1).lower() for m in [_DOCUMENTS_NAME_SID_RE.search(path.stem)] if m} for path in paths}
-    words: dict[Path, list[str]] = {}
-    with contextlib.suppress(RuntimeError):
-        words = read_many_keywords([path for path, named in out.items() if not named], command='fha process')
-    for path, found in words.items():
-        out[path] |= {m.group(1).lower() for word in found if (m := _SOURCE_KEYWORD_RE.match(str(word).strip()))}
-    return out
-
-
-def _copy_in_library(archive_root: Path, fha_config: dict, original: Path) -> dict[str, Path]:
-    """The copy he has of a kept original, wherever it is now, by the name it is shown under."""
-    held = HeldFiles(archive_root, fha_config, resolve_path('inbox', fha_config, archive_root),
-                     inbox=False, every_kind=True)
-    with contextlib.closing(held):
-        size = original.stat().st_size
-        copy = held.find(original, size) or held.filed_by_name(original, size)
-    return {} if copy is None else {_shown_in_archive(copy, archive_root): copy}
 
 
 class FhaConfigError(Exception):
@@ -8647,18 +8474,26 @@ def outside_write(path: str | Path, args: Iterable[str] = ()):
 
 # Set by undo.py as well, for a command that does many separate things in a row,
 # and for the IDs a command mints.
-part_watcher: Callable[[str, int], Any] | None = None
+part_watcher: Callable[[str, int, Iterable], Any] | None = None
 minted_watcher: Callable[[list[str]], Any] | None = None
 
 
-def one_part(name: str, of: int):
+def one_part(name: str, of: int, files: Iterable[str | Path] = ()):
     """Goes around one of the `of` separate things a command does in a row,
     such as filing one scan of fifty (`with one_part(scan.name, 50): ...`).
     When the command is killed in the twelfth, `fha undo` puts that one back
     and leaves the eleven that were finished. A command that ends by itself
     is one change, whatever parts it had. A part closes every file it writes
-    before it ends."""
-    return contextlib.nullcontext() if part_watcher is None else part_watcher(name, of)
+    before it ends.
+
+    `files` is what the thing is made of, each file where it lies before this.
+    The block is given a function to call last when it failed. It returns
+    whether something was left that `fha undo` can put back, as if the command
+    had been killed in this one, and what the command still does belongs to
+    that then."""
+    if part_watcher is None:
+        return contextlib.nullcontext(lambda: False)
+    return part_watcher(name, of, files)
 
 
 # How many files one exiftool run reads: enough that its start-up no longer

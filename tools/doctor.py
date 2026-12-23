@@ -21,7 +21,6 @@ Checks (in order):
   7. Lint summary       (E/W counts, import-and-call, no shell-out)
   8. Inbox aging        (items older than 14 days)
   8b. Staged captures   (browser-companion bundles waiting for `fha capture --ingest`)
-  8c. A filing cut short (`fha process` with many files, ended part way)
   9. Counts             (restricted sources, living/unknown persons)
  10. E018 findings      (agent-instruction drift details)
  11. Tools version      (.plaintext-version + pending update backups)
@@ -86,7 +85,6 @@ from _lib import (
     OriginalBackup,
     carries_person_record_fields,
     files_entry_is_main,
-    filings_cut_short,
     COMPANION_KINDS,
     configure_utf8_stdout,
     db_mtime,
@@ -193,8 +191,8 @@ configure_utf8_stdout()
 #                               fields instead of the real problem
 #
 #  What was cut off part way
-#    _check_cut_off            - an undo, or the last command, that a power cut
-#                               stopped; `fha undo` settles it
+#    _check_cut_off            - an undo, a filing or the last command that a power
+#                               cut stopped; `fha undo` settles it
 #
 #  Top-level
 #    run_doctor                - orchestrate all checks; return a Result (no printing)
@@ -1506,26 +1504,25 @@ def _check_unresolved_companion_owners(archive_root: Path, lines: list[str],
 
 def _check_cut_off(archive_root: Path, lines: list[str], checks: list[dict]) -> int:
     """After a power cut or a closed window, say what was left half done: an
-    undo, or the last command. `fha undo` settles both. Guarded like the lint
-    import below: a broken undo.py must not take the whole report with it."""
+    undo, a filing, or the last command. `fha undo` settles them all. Guarded
+    like the lint import below: a broken undo.py must not take the whole
+    report with it."""
     worst = EXIT_CLEAN
     try:
         from undo import cut_off_now
-        found = cut_off_now(archive_root)
+        found = [cut for cut in cut_off_now(archive_root, typed_root=archive_root) if 'text' in cut]
     except Exception as exc:
         lines.append(f'undo: {_WARN} check skipped ({exc})  '
                      f'next: run `{_LAUNCHER} undo --list --root "{archive_root}"`')
         checks.append({'id': 'undo', 'status': 'warn', 'detail': f'check skipped: {exc}',
                        'next_step': 'fha undo --list'})
         return EXIT_WARNINGS
-    for status, text, n in found:
-        command = f'{_LAUNCHER} undo {n} --root "{archive_root}"'
-        lines.append(f'undo: {_BAD if status == "error" else _WARN} {text}  next: run `{command}`'
-                     + (' to put that right' if status == 'error' else
-                        ' if you want it undone: it shows what it will put back, and asks'))
-        checks.append({'id': 'undo_cut_off' if status == 'error' else 'command_cut_off',
-                       'status': status, 'detail': text, 'next_step': command})
-        worst = max(worst, EXIT_ERRORS if status == 'error' else EXIT_WARNINGS)
+    for cut in found:
+        bad = cut['level'] == 'error'
+        lines.append(f'undo: {_BAD if bad else _WARN} {cut["text"]}  next: run `{cut["command"]}` {cut["how"]}')
+        checks.append({'id': 'undo_cut_off' if bad else 'command_cut_off', 'status': cut['level'],
+                       'detail': cut['text'], 'next_step': cut['command']})
+        worst = max(worst, EXIT_ERRORS if bad else EXIT_WARNINGS)
     return worst
 
 
@@ -2565,13 +2562,6 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
             lines.append(f'inbox: {_OK} no items older than 14 days  next: no action needed')
             checks.append({'id': 'inbox', 'status': 'ok', 'detail': 'no aged items', 'next_step': None})
         lines.append('')
-
-    # `fha process` ended part way: the item it was at, until that is settled.
-    for cut in filings_cut_short(archive_root, fha_config, typed_root=root_arg):
-        lines += [f'filing: {_WARN} {cut["said"]}', *(f'  {line}' for line in cut['files']),
-                  f'  next: {cut["how"]}', '']
-        checks.append({'id': 'filing', 'status': 'warn', 'detail': cut['said'], 'next_step': cut['how']})
-        worst = max(worst, EXIT_WARNINGS)
 
     # `inbox_triage_dirs:` (#290) - only reported when it needs fixing: a
     # malformed value does not stop `fha process` (it parks as before), so

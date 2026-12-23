@@ -519,6 +519,7 @@ class TestItWasCutOffAndHeWentOn(Undo):
 # Runs an fha command that dies, without any goodbye, at its Nth rename or delete.
 KILLED = """
 import os, sys
+sys.dont_write_bytecode = True     # else those files count too
 sys.path.insert(0, sys.argv[1])
 left = int(sys.argv[2])
 def listen(event, args):

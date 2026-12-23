@@ -18,6 +18,7 @@ import random
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -126,7 +127,7 @@ class TestKilled(Letters):
         history, killed = undo._History(self.root), self.look()
         numbers, steps = self.numbers(), [0]
         if len(numbers) == 2:
-            steps.append(history.glance(numbers[0])['parts'])
+            steps.append(history.marks[numbers[0]]['parts'])
             self.assertEqual(steps[1], len(self.after) - 1)     # every one that was finished
         states = [*(self.after[step] for step in steps), killed]
         if not numbers:
@@ -174,6 +175,23 @@ class TestKilled(Letters):
         """Nothing was finished, so there is one change."""
         self.killed_at('1912.txt')
         self.assertEqual(self.numbers(), [1])
+        self.assertIn('  [cut short at 1912.txt]\n', self.undo('--list'))
+        said = self.undo()
+        self.assertIn('  That command was cut short at 1912.txt. This puts 1912.txt back.\n', said)
+        self.assertIn('Put 1912.txt back? [y/N] y\n', said)
+        self.assertIn('Taken back. Every file is as it was before that command.\n', said)
+        self.assertEqual(self.look(), self.before)
+
+    def test_in_the_first_one_when_it_had_done_something_before(self):
+        """That is a change of its own, and stays."""
+        with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
+            (self.root / 'sources' / 'begun.md').write_text('.', encoding='utf-8')
+            begun = self.look()
+            with _lib.one_part('1912.txt', 3):
+                file_one(self.root, '1912.txt', now)
+        said = self.undo()
+        self.assertIn('  That command was cut short at 1912.txt. This puts 1912.txt back.\n', said)
+        self.assertEqual(self.look(), begun)
         self.assertIn('  That command was cut off before it finished. This takes back what it did '
                       'do.\n', self.undo())
         self.assertEqual(self.look(), self.before)
@@ -255,8 +273,7 @@ class TestKilled(Letters):
             self.file_them(leave_two)
         self.assertEqual(self.numbers(), [2])
         said = self.undo()
-        self.assertIn('  That command was cut short at 1931.txt, after 2 of 3. This puts 1931.txt '
-                      'back.\n', said)
+        self.assertIn('  That command was cut short at 1931.txt. This puts 1931.txt back.\n', said)
         self.assertNotIn('as well', said)
         self.assertEqual(self.look(), self.before)
 
@@ -285,6 +302,30 @@ with undo.recording(['process', 'inbox'], archive_root=sys.argv[3]):
         self.assertEqual({p.name for p in (self.root / 'inbox').iterdir()}, set(LETTERS[1:]))
         self.undo()
         self.assertEqual(self.look(), self.before)
+
+
+    def test_he_wrote_the_record_of_the_unfinished_one_himself(self):
+        """The command had made an ID for each letter before it began. The one
+        he has used himself since then is in no file name yet."""
+        ids, sources = {}, self.root / 'sources'
+        with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
+            ids |= zip(LETTERS, _lib.mint_ids('S', len(LETTERS), self.root), strict=True)
+            for name in LETTERS:
+                with _lib.one_part(name, len(LETTERS)):
+                    if name == '1931.txt':
+                        (self.root / 'inbox' / name).rename(self.root / 'letters' / name)
+                        now()
+                    file_one(self.root, name)
+                    (sources / f'{name}.md').rename(sources / f'{name}_{ids[name]}.md')
+
+        def undo_when_he_names(rid: str) -> str:
+            his = self.root / 'people' / 'c.md'
+            his.write_text(f'Seen: {rid}\n', encoding='utf-8')
+            os.utime(his, (time.time() + 60,) * 2)
+            return self.undo(answer='n')
+        for name in LETTERS[:2]:              # that is a matter for the change before this one
+            self.assertIn('Put 1931.txt back? [y/N]', undo_when_he_names(ids[name]))
+        self.assertIn(f'  people/c.md names {ids["1931.txt"]}\n', undo_when_he_names(ids['1931.txt']))
 
 
 class TestNotKilled(Letters):
@@ -386,8 +427,109 @@ class TestNotKilled(Letters):
         self.assertFalse((self.root / '.cache').exists())
 
     def test_it_costs_nothing_when_nothing_is_kept(self):
-        with _lib.one_part('1912.txt', 3) as this:
-            self.assertIsNone(this)
+        with _lib.one_part('1912.txt', 3) as not_put_back:
+            self.assertFalse(not_put_back())
+
+
+class TestOneThatFailed(Letters):
+    """One letter could not be filed, nor could everything be put back, and the
+    command says so. `fha undo` puts it back then, as if the command had been
+    killed in it."""
+
+    def stop_at(self, failing: str, then=lambda: None) -> bool:
+        """The command, which stops at that letter. Returns whether it was told
+        that `fha undo` can put it back."""
+        self.after = [self.look()]
+        with self.command('process', 'inbox'):
+            for name in LETTERS:
+                with _lib.one_part(name, len(LETTERS)) as not_put_back:
+                    file_one(self.root, name)
+                    if name == failing:
+                        told = not_put_back()
+                if name == failing:
+                    break
+                self.after.append(self.look())
+            then()
+        return told
+
+    def markers(self) -> list[str]:
+        return sorted(p.name for p in (self.root / '.cache' / 'undo').iterdir() if p.suffix != '.change')
+
+    def test_a_later_one(self):
+        self.assertTrue(self.stop_at('1931.txt'))
+        failed = self.look()
+        self.assertEqual((self.numbers(), self.markers()), ([1, 2], ['000002.open', '000002.part']))
+        said = self.undo('--list').splitlines()
+        self.assertRegex(said[0], r'^    2  .*     3 files  .*  \[cut short at 1931\.txt, after 2 of 3\]$')
+        self.assertRegex(said[1], r'^    1  .*     5 files  .*  \[cut short after 2 of 3\]$')
+        said = self.undo()
+        self.assertIn('  That command was cut short at 1931.txt, after 2 of 3. This puts 1931.txt back. '
+                      'The 2 before that stay as they are.\n', said)
+        self.assertEqual(self.look(), self.after[2])
+        self.undo()
+        self.assertEqual(self.look(), self.before)
+        self.assertEqual(self.take_back(1, redo=True), '')
+        self.assertEqual(self.look(), self.after[2])
+        self.assertEqual(self.take_back(2, redo=True), '')
+        self.assertEqual(self.look(), failed)
+
+    def test_the_first_one(self):
+        self.assertTrue(self.stop_at('1912.txt'))
+        self.assertEqual((self.numbers(), self.markers()), ([1], ['000001.open']))
+        self.assertIn('  That command was cut short at 1912.txt. This puts 1912.txt back.\n', self.undo())
+        self.assertEqual(self.look(), self.before)
+
+    def test_what_the_command_still_does_belongs_to_it(self):
+        def more() -> None:
+            with _lib.one_part('another', 3):
+                (self.root / 'sources' / 'done.md').write_text('.', encoding='utf-8')
+            (self.root / 'sources' / 'list.md').write_text('all of them\n', encoding='utf-8')
+        self.stop_at('1931.txt', more)
+        self.undo()
+        self.assertEqual(self.look(), self.after[2])
+
+    def test_it_was_put_back(self):
+        """Then it does not count, and the rest are done."""
+        def there_and_back(root: Path, name: str) -> None:
+            if name == 'wedding.jpg':
+                (root / 'inbox' / name).rename(root / 'inbox' / 'busy')
+                (root / 'inbox' / 'busy').rename(root / 'inbox' / name)
+                self.assertFalse(self.not_put_back())
+            else:
+                file_one(root, name, **({'after_it': now} if name == '1931.txt' else {}))
+        with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
+            for name in LETTERS:
+                with _lib.one_part(name, len(LETTERS)) as self.not_put_back:
+                    there_and_back(self.root, name)
+        self.assertIn('  That command was cut short at 1931.txt, after 1 of 3. ', self.undo())
+
+    def test_the_command_put_it_back_after_all(self):
+        with self.command('process', 'inbox'):
+            for name in LETTERS[:2]:
+                with _lib.one_part(name, len(LETTERS)):
+                    file_one(self.root, name)
+            before = self.look()
+            with _lib.one_part('1931.txt', len(LETTERS)) as not_put_back:
+                (self.root / 'inbox' / '1931.txt').rename(self.root / 'letters' / '1931.txt')
+                self.assertTrue(not_put_back())
+            (self.root / 'letters' / '1931.txt').rename(self.root / 'inbox' / '1931.txt')
+        self.assertEqual(self.look(), before)
+        self.assertEqual((self.numbers(), self.markers()), ([1], []))
+        self.assertIn('Take this change back? [y/N]', self.undo(answer='n'))
+        self.assert_undone_and_redone()
+
+    def test_it_could_not_be_kept(self):
+        """Then `fha undo` cannot put that one back alone, and says nothing else."""
+        def fail(recorder, *args) -> None:
+            if recorder.part and recorder.part['name'] == '1931.txt':
+                raise OSError('out of luck')
+            keep(recorder, *args)
+        keep = undo._Recorder._handle
+        with mock.patch.object(undo._Recorder, '_handle', fail):
+            self.assertFalse(self.stop_at('1931.txt'))
+        self.assertEqual(self.numbers(), [1])
+        self.assertIn('Take this change back? [y/N]', self.undo())
+        self.assertEqual(self.look(), self.before)
 
 
 class TestWhenSomethingCannotBeKept(Letters):

@@ -84,14 +84,13 @@ Moving files around within the documents or photos folder is a different thing: 
 
 ## The computer went off while my scans were being filed
 
-**What happened.** The scans filed before that are in the archive, and the ones after it are still in your inbox. Only the one that was being filed can be half done: the scan itself in `inbox/processed/`, a copy of it in your library, and no record yet. Nothing puts it back by itself, so that no file of yours is ever moved or deleted behind your back.
+**What happened.** The scans filed before that are in the archive, and the ones after it are still in your inbox. Only the one that was being filed can be half done: the scan itself in `inbox/processed/`, a copy of it in your library, and no record yet.
 
-**Fix.** Run `fha doctor`, or `fha process` for whatever you file next. Either one names the scan it was at, says where its files are now and which of them is the original, and gives the command that files it once you have moved them back. It says so until that scan is filed or back in your inbox. For the rest, run your first command again. It leaves out what belongs to that scan, its back for instance, so the two never become two sources.
+**Fix.** Run `fha undo`. It names that scan and, on your yes, puts it back in your inbox as it was, with its notes and its back. The scans filed before it stay filed. Then run your first command again, and it files the rest. It's the same for one scan or one folder that you filed by itself.
 
-**If it was one scan, or one folder, that you filed by itself,** neither command names it. `fha lint` does (W218), but only once a file of it has its new id. So look yourself:
+You don't have to remember any of this: `fha process` and `fha doctor` name the scan and the command until you have done it. Until then nothing of that scan is filed, so its back never becomes a source of its own.
 
-- **A scan from the inbox.** The scan, its back and your notes may be in `inbox/processed/` by now, with a copy of each in your library. Put them back in the inbox, move the copies to a folder outside your archive (and the file beside one that ends in `_exiftool_tmp`, if there is one), and file the scan again.
-- **A folder.** Some of its pages may be in your library by now: a document with the new id at the end of its name, a photo under its own name. Put them back in the folder before you file it again, or the rest becomes a source without them.
+If `fha undo` says that a photo may be damaged, see the next section.
 
 ---
 
@@ -104,7 +103,7 @@ Moving files around within the documents or photos folder is a different thing: 
 1. Copy it to another folder, your desktop for instance, and rename that copy to the photo's own name, `farm.jpg`.
 2. Look at the copy and the photo side by side. Both may open, so look at the lower part of the picture (in a PDF, the last pages). Grey, smeared or missing means that one is damaged.
 3. If the photo is the damaged one, put the good copy in its place.
-4. Move the file that ends in `_exiftool_tmp` out of the folder, and do again what you were doing.
+4. Move the file that ends in `_exiftool_tmp` out of the folder, and do again what you were doing. If you were filing scans, that is `fha undo` first.
 
 If neither is whole, take the photo from your backup, or from the folder `originals_backup:` names in `fha.yaml` if you set one: it holds each photo as it was before fha first wrote into it.
 

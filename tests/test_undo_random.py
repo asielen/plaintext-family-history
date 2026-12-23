@@ -15,7 +15,8 @@ it again, and that finishes it.
 
 Some of the commands do what they do in parts (`_lib.one_part`). One of those
 that is switched off leaves two changes: the parts that were finished, and what
-it had begun after them.
+it had begun after them. So does one that says a part failed and is not put
+back.
 
 Now and then he changes, makes or deletes a file himself just before an undo,
 also before one that has to go on where another was cut off. It is then refused
@@ -188,13 +189,14 @@ class Trouble:
             path.write_bytes(data[:self.rng.randrange(len(data) + 1)])
 
     def __enter__(self) -> 'Trouble':
-        real = {name: getattr(undo._Recorder, name) for name in ('see', 'close', 'finish', '_go_on')}
+        real = {name: getattr(undo._Recorder, name) for name in (
+            'see', 'close', 'finish', '_go_on', '_not_put_back')}
         write, close, sync = undo._Log._write, undo._Log.close, undo._Log.sync
         patiently, put_right = undo._patiently, undo._put_right
 
         def see(recorder, event, args):
-            if threading.get_ident() in recorder._inside:
-                return
+            if threading.get_ident() in recorder._inside or args and isinstance(args[0], int):
+                return                        # (a file that is open already)
             was_off, last, self.last = self.off, self.last, (event, args)
             what = last if event == 'open' and last[0] == 'shutil.copyfile' and (
                 str(last[1][1]) == args[0]) else self.last  # (the copy, opening the file it makes)
@@ -238,6 +240,7 @@ class Trouble:
             mock.patch.object(undo._Recorder, 'close', unless_off(real['close'])),
             mock.patch.object(undo._Recorder, 'finish', unless_off(real['finish'])),
             mock.patch.object(undo._Recorder, '_go_on', unless_off(real['_go_on'])),
+            mock.patch.object(undo._Recorder, '_not_put_back', unless_off(real['_not_put_back'])),
             mock.patch.object(undo._Log, '_write', write_some),
             mock.patch.object(undo._Log, 'close', unless_off(close)),
             mock.patch.object(undo._Log, 'sync', sync_all),
@@ -601,18 +604,23 @@ class Round:
             if self.trouble == 'off' and self.rng.random() < .5:
                 trouble = Trouble('off', self.rng)
             things, in_parts = self.rng.choice((1, 2, 3, 5, 9)), self.rng.random() < .4
-            finished = [self.states[-1]]      # how everything was after each of its parts
+            finished, failed = {0: self.states[-1]}, False      # how everything was after so many parts
             made_up_exiftool.last = None
             with trouble, undo.recording(['test', str(n)], archive_root=self.root,
                                          quiet=True) as recorder:
                 while things > 0:
                     now, things = self.rng.choice((1, 1, 2, 4)), things - 1
-                    with _lib.one_part(f'part {len(finished)}', 9) if in_parts else contextlib.nullcontext():
-                        for _ in range(now if in_parts else 1):
+                    if not in_parts:
+                        command.one_thing()
+                        continue
+                    with _lib.one_part('a part', 9) as not_put_back:
+                        for _ in range(now):
                             command.one_thing()
-                    if in_parts:
-                        command.did.append(f'(part {len(finished)} is finished)')
-                        finished.append(photograph(self.root))
+                        failed = failed or self.rng.random() < .1 and not_put_back()
+                    if not failed:
+                        finished[recorder._done] = photograph(self.root)
+                    command.did.append(f'({recorder._done} parts are finished)'
+                                       if not failed else '(this one has failed)')
             self.story += [f'    {what}' for what in command.did]
             if getattr(trouble, 'came', False):
                 self.story.append('    and there the computer was switched off')
@@ -744,6 +752,10 @@ class Round:
             want, other = (after, before) if finished else (before, after)
             want = {k: v for k, v in want.items() if undo._fold(k) != undo._fold(his)}
             want |= {k: v for k, v in now.items() if v == 'folder' and his.startswith(k)}
+            if finished:                      # where that file was to go, had he not changed it first
+                for name in [k for k, v in want.items() if v[0] == edit.old and now.get(k) == other.get(k)]:
+                    del want[name]
+                    now.pop(name, None)
             waiting = re.findall(r'^(.+) stays where it is', said, re.M)
             self.compare(want, {k: v for k, v in now.items() if k != his and k not in waiting},
                          f'{what} after "{said}"', other, stays=said.splitlines())

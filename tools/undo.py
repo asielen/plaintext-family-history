@@ -62,7 +62,14 @@ one of the whole command, with a mark in it after every part, and one for the
 part it is at (`000413.part` beside that says so), which goes when that part is
 finished. So a command that was killed leaves two changes. The unfinished part
 is the newest, to be taken back first; the finished ones are the log of the
-whole, read up to its last mark.
+whole, read up to its last mark. It is the same when a part failed, could not
+put everything back, and said so.
+
+A FILING THAT WAS CUT SHORT is named by `fha process` and `fha doctor` until it
+is settled, and until then nothing is filed that has a file of it
+(`cut_off_now`). So that this costs nothing where there are thousands of
+changes, `000413.open` stands beside a log until its command has come to its
+end; it goes as well when he has filed one of those files another way.
 
 IN A COPY OF THE ARCHIVE. The log names each file as said from the archive, so
 a change can be taken back in a copy, or when the archive's folder has another
@@ -87,6 +94,8 @@ CODE MAP
     _Item / _Step / _Change  - one file, one write, one change
     _Log                     - the file a change is written to
     _Recorder                - watches one command and keeps what it changes
+    _Recorder.one_part / _go_on / _note_mark
+                             - a command in many parts, each with a log of its own
     _differences             - what sets two versions of a photo apart
     _tidy                    - drops the oldest changes
   Taking back
@@ -99,6 +108,8 @@ CODE MAP
     _carry                   - one whole undo or --redo, with a log of its own
     _put_right               - one that stopped part way: put its files back
     _settle_cut_off          - the same, or on to the end, for one that was killed
+    cut_off_now / _cut_filing / _where_now
+                             - what was cut off and is not settled, for others to say
     plan_undo / run_undo / run_list - the engine -> Result
   Interface
     _print_plan / _print_list / _cmd_undo / register
@@ -149,6 +160,7 @@ from _lib import (  # noqa: E402
     heavy_run_lock_or_refusal,
     index_after_write,
     is_generated_text,
+    is_working_copy,
     load_fha_yaml,
     pid_is_running,
     process_start_time,
@@ -225,6 +237,14 @@ def _look(path: str) -> tuple:
     if stat.S_ISDIR(st.st_mode):
         return ('folder',)
     return ('file', st.st_size, st.st_mtime_ns, stat.S_IMODE(st.st_mode))
+
+
+def _size_and_date(path) -> tuple:
+    """What a file is told from others by at a glance; nothing when it is not
+    there."""
+    with contextlib.suppress(OSError):
+        return _look(str(path))[1:3]
+    return ()
 
 
 def _sha_of(path: str, most: int = _COMPARE_BYTES) -> str | None:
@@ -715,7 +735,7 @@ def _no_ctrl_c(*, forget: bool = False):
         earlier(signal.SIGINT, None)
 
 
-_LOG_RE = re.compile(r'([0-9]{6,12})\.(change|part|undo|redo)')
+_LOG_RE = re.compile(r'([0-9]{6,12})\.(change|open|part|undo|redo)')
 
 
 def _history_numbers(folder: Path, *endings: str) -> list[int]:
@@ -740,9 +760,10 @@ class _Log:
                  size: int | None = None, waited: float = 0.0, part: bool = False) -> None:
         """A new log, for the next change or for `number`; with a `size`, one
         that was cut off there and is now gone on with. `waited` is how long
-        this command has waited for the disk already (see `sync`). `part` when
-        it is only for one part of a command: an empty file beside it says so,
-        for who looks through thousands of logs."""
+        this command has waited for the disk already (see `sync`). For who
+        looks through thousands of logs, an empty file beside it says that the
+        command has not come to its end (`.open`), and another that the log is
+        only for one `part` of it."""
         folder.mkdir(parents=True, exist_ok=True)
         flags = os.O_RDWR | getattr(os, 'O_BINARY', 0) | (
             os.O_CREAT | os.O_EXCL if size is None else 0)
@@ -758,9 +779,10 @@ class _Log:
             except FileExistsError:
                 if number:
                     raise                     # else another command took the number: the next one
-        self.beside = self.path.with_suffix('.part') if part else None
-        if self.beside:
-            self.beside.touch()
+        self.beside = [self.path.with_suffix(name) for name in ('.open', '.part')[:1 + part]
+                       if ending == '.change' and size is None]
+        for path in self.beside:
+            path.touch()
         self.size = size or 0
         self._untidy = size is not None
         self.waited = waited
@@ -814,11 +836,17 @@ class _Log:
             os.close(self.fd)
             self.fd = -1
 
+    def ended(self) -> None:
+        """The command came to its end, and the log says so too."""
+        for path in self.beside[:1]:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+
     def remove(self) -> None:
         self.close()
-        os.unlink(self.path)
-        if self.beside:
-            os.unlink(self.beside)
+        for path in (self.path, *self.beside):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
         for folder in (self.path.parent, self.path.parent.parent):
             try:
                 os.rmdir(folder)              # only when this made it and nothing else is in it
@@ -864,10 +892,14 @@ class _Recorder(_Change):
         self._asides: set[str] = set()        # photos kept whole while exiftool is at them
         self._steps = 0
         self._ids: list[str] = []             # that it has minted and the log does not say yet
+        self._unused: set[str] = set()        # those of sources that no file has in its name yet
         self.part: dict | None = None         # when this keeps one part of a command: which
-        self._at: str | None = None           # the name of the part the command is at
-        self._done = 0                        # how many of its parts are finished
+        self._at: dict | None = None          # the part the command is at: `name`, `of`, `files`
+        self._failed = False                  # that one could not be put back
+        self._done = 0                        # how many of its parts have changed something
+        self._filed: set[tuple] = set()       # the size and date of each file those were made of
         self._mark: dict = {}                 # the line of the log that said so last
+        self._then: dict[int, tuple] = {}     # what they had made of each file by then
         self._since: set[int] = set()         # items something has happened to after that
         self._inner: _Recorder | None = None  # keeps what comes after it by itself
         self._waited = 0.0                    # for the disk, in the parts before this one
@@ -919,6 +951,7 @@ class _Recorder(_Change):
         """The command has new IDs (`_lib.mint_ids`), and is about to use them."""
         with self._ours():
             self._ids += ids
+            self._unused |= {rid for rid in map(str.lower, ids) if rid.startswith('s-')}
             if self._inner is not None:
                 self._inner.minted(ids)
 
@@ -1104,50 +1137,73 @@ class _Recorder(_Change):
     # -- A command in many parts ----------------------------------------------
 
     @contextlib.contextmanager
-    def one_part(self, name: str, of: int):
+    def one_part(self, name: str, of: int, files=()):
         """One of many separate things is done inside this (`_lib.one_part`)."""
         if self._at is not None:              # inside another one: it belongs to that
-            yield
+            yield self._not_put_back
             return
         try:
-            self._go_on(str(name), of)
-            yield
+            self._go_on({'name': str(name), 'of': of, 'files': [(str(f), *_size_and_date(f)) for f in files]})
+            yield self._not_put_back
         finally:
-            self._go_on(None, of)
+            self._go_on(None)
 
-    def _go_on(self, name: str | None, of: int) -> None:
-        """The part `name` begins, or one has ended. Whatever was done before
-        this moment is finished."""
+    def _not_put_back(self) -> bool:
+        """The part it is at failed. Returns whether it has left anything that
+        `fha undo` can put back by itself."""
+        kept = self._inner or self
+        with self._ours(), contextlib.suppress(Exception):
+            self._failed = kept.log is not None and not kept.stub and self._after_the_mark()[1]
+        return self._failed
+
+    def _go_on(self, part: dict | None) -> None:
+        """A part begins, or one has ended. Whatever was done before this
+        moment is finished, unless that part failed and left something: then
+        what the command still does belongs to it."""
+        if part is None and self._failed:
+            return
         with self._ours():
-            self._at = name
-            self._done += name is None
             try:
-                if self.log is not None and (name is None or (self._inner and self._inner.log)):
-                    self._note_mark(of)
+                if self.log is not None and (part is None or not self._inner or self._inner.log):
+                    items, changed = self._after_the_mark()
+                    if part is None and changed:
+                        self._done += 1
+                        self._filed |= {f[1:] for f in self._at['files'] if f[1:]}
+                    self._note_mark(items, (part or self._at)['of'])
             except Exception as e:  # noqa: BLE001 - as in `see`
                 self._missed_one = True
                 self._give_up(f'something went wrong while its earlier files were kept ({e})')
+            self._at = part
             if self._inner is not None:
-                self._inner.part['name'] = name
+                self._inner.part |= part or {'name': None, 'files': []}
 
-    def _note_mark(self, of: int) -> None:
-        """Note how everything was left so far, so that it can be taken back
-        without what comes next, and start another log for that."""
+    def _after_the_mark(self) -> tuple[list[_Item], bool]:
+        """The items something has happened to since the last mark, and whether
+        any of them is not as it was then."""
         items = [self.items[n - 1] for n in sorted(self._since)]
         self.look_over(items)
+        left = {i.n: self.is_changed(i) and (i.sha or i.now, i.holds, i.edits, i.spelled) for i in items}
+        changed = any(how != self._then.get(n, False) for n, how in left.items())
+        self._then |= left
+        return items, changed
+
+    def _note_mark(self, items: list[_Item], of: int) -> None:
+        """Note how everything was left so far, so that it can be taken back
+        without what comes next, and start another log for that."""
         for item in items:
             if item.n in self._told or self.is_changed(item):
                 self._note(item.final())
         self._mark = {'mark': self._mark.get('mark', 0) + 1, 'parts': self._done, 'of': of,
-                      'at': time.time(), 'files': self._mark.get('files', False) or any(
-                          self.is_changed(item) for item in items)}
+                      'at': time.time(), 'files': any(self._then.values())}
         self.log.add(self._mark)
         self.log.sync()                       # only then is the log of the part not needed any more
         self._since.clear()
         before, self._inner = self._inner, _Recorder(self.words, line=self.line, covered=self.covered)
         self._inner.places, self._inner.started = self.places, self._mark['at']
         self._inner.part = {'whole': self.log.number, 'after': self._mark['mark'],
-                            'parts': self._done, 'of': of, 'name': None}
+                            'parts': self._done, 'of': of, 'name': None, 'files': []}
+        self._unused -= {m.group().lower() for item in items for m in ID_RE.finditer(item.rel)}
+        self._inner.minted(sorted(self._unused))      # the next part may use them
         if before is not None:
             before.drop()
             self._inner._waited = before.log.waited if before.log else before._waited
@@ -1524,9 +1580,11 @@ class _Recorder(_Change):
         return self.log.add(entry, body, sync=sync)
 
     def _head(self) -> dict:
+        key, part = ('part', self.part) if self.part else ('first', self._at)
         return {'fha': _FORMAT, 'words': self.words, 'line': self._line(), 'at': self.started,
                 'pid': os.getpid(), 'born': process_start_time(os.getpid()), 'tops': self.places.tops,
-                **({'part': self.part} if self.part else {})}
+                **({key: {**part, 'files': [(*self._pair(f), *seen) for f, *seen in part['files']]}}
+                   if part else {})}
 
     def _line(self) -> str:
         line = self.line() if callable(self.line) else self.line
@@ -1555,17 +1613,23 @@ class _Recorder(_Change):
         """Look at every file once more and close the log. A command that
         changed nothing leaves none."""
         with self._ours():
+            cut, inner = self._at is not None, self._inner    # by a part that failed
+            if cut and inner is not None:
+                inner._at = self._at
+                inner.finish()
+                cut = inner.log is not None   # else it was put back after all
+            alone = cut and inner is not None and inner.ended
             try:
                 if self.places is not None:
                     self.look_over()
-                    self._finish()
+                    self._finish(cut, up_to=self._mark['mark'] if alone else 0)
             except Exception as e:  # noqa: BLE001 - the command itself has done its work
                 if self.undo_of is not None:
                     raise
                 self._give_up(f'something went wrong while its earlier files were kept ({e})')
                 self.notice = self._notice()
-            if self._inner is not None:       # it ended by itself, so it is one change
-                self._inner.drop()
+            if inner is not None and not alone:
+                inner.drop()                  # it is one change
             self.close()
 
     def close(self) -> None:
@@ -1624,7 +1688,9 @@ class _Recorder(_Change):
             return self.as_left(item, there)
         return False
 
-    def _finish(self) -> None:
+    def _finish(self, cut: bool = False, up_to: int = 0) -> None:
+        """Close the log. `cut` when a part of the command failed and is not
+        put back, `up_to` the mark before it when it has a log of its own."""
         changed = self.changed()
         if not changed and not self._missed_one and self.undo_of is None:
             if self.log is not None:
@@ -1636,7 +1702,8 @@ class _Recorder(_Change):
         gone = [i for i in changed if i.lost and i.n not in here]
         if gone and self.undo_of is None:
             self._give_up(gone[0].lost)
-        end = {'end': time.time(), 'files': self.count_files()}
+        end = {'end': time.time(), 'files': self.count_files(), **({'cut': True} if cut else {}),
+               **({'up_to': up_to} if up_to else {})}
         if self.stub:
             self.notice = self._notice()
             if self.log is None:
@@ -1649,9 +1716,24 @@ class _Recorder(_Change):
                     self._note(item.final())
             self._note(end, sync=True)
             self.ended = True
+        if not cut or up_to:
+            self.log.ended()
+        self._settle_filings()
         if self.undo_of is None:
             with contextlib.suppress(OSError, ValueError):     # the next command tries again
                 _tidy(self.log.path.parent, self.log.number)
+
+    def _settle_filings(self) -> None:
+        """Of a filing that was cut short before, this one may have filed a
+        file, from wherever that was by now. Then he has dealt with it, and
+        nobody speaks of it any more (`cut_off_now`)."""
+        folder = self.log.path.parent
+        for n in _history_numbers(folder, 'open') if self._filed else ():
+            with contextlib.suppress(_Refused, OSError, *_UNREADABLE):
+                cut = _Kept(folder / f'{n:06d}.change', self.places)
+                if any(self._filed & {tuple(seen), *(i.now[1:3] for i in cut.places_of(base, rel))}
+                       for base, rel, *seen in cut.at.get('files', ())):
+                    os.unlink(cut.path.with_suffix('.open'))
 
     def _notice(self) -> str:
         return (f'This change cannot be taken back with `fha undo`, because {self.stub}. '
@@ -1906,8 +1988,10 @@ class _Kept(_Change):
         self.good = 0                         # how far the log is whole
         self.last_step = 0
         self.mark: dict | None = None         # a part was finished, and nothing begun after that
+        self._first: dict | None = None       # or it had not come to the end of this one yet
         self._open: set[int] = set()          # items that were still being written then
         self._begun: dict[int, float] = {}    # when the command began to write each of its items
+        self._from: dict[tuple, tuple] = {}   # a path a file was moved or copied to -> where that was at first
         self.ids: set[str] = set()            # that the command minted
         self._at_photos: list[_Step] = []     # exiftool was at these when it was cut off
         self._failed: _Step | None = None     # or had just stopped, and left its own file there
@@ -1939,8 +2023,6 @@ class _Kept(_Change):
         not judged by the disk again when that has changed."""
         end = {'end': self.end['end'] if self.end else self.path.stat().st_mtime,
                'files': self.count_files(), **more}
-        if self.mark:
-            end |= {'parts': self.mark['parts'], 'of': self.mark['of']}
         if self._untouched:
             end['untouched'] = sorted(self._untouched)
         log = log or self.go_on()
@@ -1956,13 +2038,30 @@ class _Kept(_Change):
         """The log itself, to be gone on with where it broke off."""
         return _Log(self.path.parent, self.path.suffix, self.number, size=self.good)
 
+    @property
+    def at(self) -> dict:
+        """How far a command in many parts was when it was cut off: the `name`
+        and the `files` of the part it was at, after so many `parts` `of` all.
+        With no name in it, it was between two of them, or this is the log of
+        those that were finished."""
+        if not self.unended and not self.end.get('cut'):
+            return {}
+        return self.head.get('part') or self.mark or {'parts': 0, **(self._first or {})}
+
+    def places_of(self, base: str, rel: str) -> list[_Item]:
+        """The paths a file from before the command was at, was moved to or
+        was copied to. (Also one that cannot be told by what is in it now: a
+        photo that was cut off while it was written.)"""
+        return [i for i in self.items if (key := self.key(i.base, i.rel))
+                and self._from.get(key, key) == self.key(base, rel)]
+
     def _take(self, entry: dict, at: int) -> None:
         """One line of the log."""
         if 'fha' in entry:
             if entry['fha'] != _FORMAT:
                 raise _Refused(f'Change {self.number} was kept by another version of fha, which '
                                'this one cannot read. Nothing was changed.')
-            self.head, self.stub = entry, entry.get('stub')
+            self.head, self.stub, self._first = entry, entry.get('stub'), entry.get('first')
         elif 'item' in entry:
             n, was = entry['item'], tuple(entry['was'])
             item = _Item(n, entry['base'], entry['path'],
@@ -1999,6 +2098,10 @@ class _Kept(_Change):
             step = _Step(entry['do'], pairs, told=entry.get('told'), n=entry['n'], at=entry['at'],
                          source=self.places.path_of(*entry['source']) if 'source' in entry else None)
             step.before = {i.n: (i.now, i.holds, i.edits) for pair in pairs for i in pair if i}
+            came = [(self.key(*entry['source']), pairs[0][0])] if 'source' in entry else [
+                (self.key(a.base, a.rel), b) for a, b in pairs if step.kind == 'rename']
+            for source, item in came:
+                self._from[self.key(item.base, item.rel)] = self._from.get(source, source)
             self.waiting[step.n] = step
             self.last_step = step.n
             self.mark = None
@@ -2021,7 +2124,7 @@ class _Kept(_Change):
             if step and step.kind == 'outside' and any(b.now != _NONE for b, _none in step.pairs[1:]):
                 self._failed = step           # until the log says what that left in the photo
         elif 'mark' in entry:
-            self.mark = entry
+            self.mark, self._first = entry, None
             self._open = set()                # how each of them was left has just been said
         elif 'final' in entry:
             item = self.items[entry['final'] - 1]
@@ -2184,6 +2287,7 @@ class _History:
         self.folder = self.archive_root / '.cache' / HISTORY_FOLDER
         self.places = _Places(archive_root)
         self.numbers = _history_numbers(self.folder)
+        self.open = _history_numbers(self.folder, 'open')                 # still running, or cut off
         self.touched = _history_numbers(self.folder, 'undo', 'redo')      # taken back, or begun to be
         self.marks: dict[int, dict] = {}      # a command cut off in one of its parts -> its last mark
         self.parts: dict[int, int] = {}       # the log of that part -> the one of the whole command
@@ -2220,8 +2324,7 @@ class _History:
         if 'part' in head and n not in self.parts:
             return None                       # that part was finished, or is not over: all is in the whole
         if n in self.marks and not end:
-            mark = self.marks[n]
-            end = {'end': mark['at'], 'cut': True, 'parts': mark['parts'], 'of': mark['of']}
+            end = {'end': self.marks[n]['at'], 'cut': True}
         out = {**head, **end, 'n': n, 'state': ''}
         if self.cut_off(n):
             out['state'] = 'partly taken back'
@@ -2254,10 +2357,11 @@ class _History:
         return max(begun)[::-1] if begun else (None, 0.0)
 
     def change(self, n: int, ending: str = '.change') -> _Kept:
-        mark = self.marks.get(n) if ending == '.change' and not _finished(self.path(n)) else None
         try:
-            return _Kept(self.path(n, ending), self.places, mark['mark'] if mark else 0)
-        except (LookupError, TypeError, ValueError, AttributeError) as e:
+            end = _ends(self.path(n))[1] if ending == '.change' else {}
+            up_to = end.get('up_to', 0) if end else self.marks.get(n, {}).get('mark', 0)
+            return _Kept(self.path(n, ending), self.places, 0 if ending != '.change' else up_to)
+        except _UNREADABLE as e:
             raise _Damaged(n) from e
 
     def last(self, before: float = math.inf) -> int | None:
@@ -2369,13 +2473,11 @@ _WORDS = {
 _TEXT_SUFFIXES = ('.md', '.yaml', '.yml', '.txt', '.css', '.json')
 
 
-def _where_cut(entry: dict) -> str:
-    """How far a command in many parts was when it was cut off, for `--list`:
+def _where_cut(at: dict) -> str:
+    """How far a command in many parts was when it was cut off (`_Kept.at`):
     ' at letter.jpg, after 11 of 50'."""
-    part = entry.get('part') or entry
-    if 'parts' not in part:
-        return ''
-    return (f' at {part["name"]},' if part.get('name') else '') + f' after {part["parts"]} of {part["of"]}'
+    name, done = at.get('name'), at.get('parts')
+    return ','.join([f' at {name}'] * bool(name) + [f' after {done} of {at.get("of")}'] * bool(done))
 
 
 def _the_ones(n: int) -> str:
@@ -2384,23 +2486,26 @@ def _the_ones(n: int) -> str:
 
 def _about_the_cut(history: _History, change: _Kept) -> str:
     """What he should know before a command that was cut off is taken back."""
-    part = change.head.get('part')
-    if not part and not change.mark:
+    part, name, done = change.head.get('part'), change.at.get('name'), change.at.get('parts')
+    if not name and not done:
         return 'That command was cut off before it finished. This takes back what it did do.'
-    done = (part or change.mark)['parts']
-    where = _where_cut({'part': part} if part else change.mark)
-    if not part:
+    said = f'That command was cut short{_where_cut(change.at)}. This '
+    if not name and not part:
         rest = next((n for n, whole in history.parts.items()
                      if whole == change.number and not history.undone(n)), None)
-        return (f'That command was cut short{where}. This takes back {_the_ones(done)} that '
-                + ('was' if done == 1 else 'were') + ' finished.'
-                + (f' What it had begun after that is change {rest}.' if rest else ''))
-    name = part['name']
-    stay = '' if part['whole'] not in history.numbers or history.undone(part['whole']) else (
+        return (f'{said}takes back {_the_ones(done)} that ' + ('was' if done == 1 else 'were')
+                + ' finished.' + (f' What it had begun after that is change {rest}.' if rest else ''))
+    stay = '' if not _before_that(history, change) else (
         f' {_the_ones(done).capitalize()} before that '
         + ('stays as it is.' if done == 1 else 'stay as they are.'))
-    return (f'That command was cut short{where}. This '
-            + (f'puts {name} back.' if name else 'takes back what it had begun after that.') + stay)
+    return said + (f'puts {name} back.' if name else 'takes back what it had begun after that.') + stay
+
+
+def _before_that(history: _History, change: _Kept) -> int | None:
+    """The change that has the finished parts, when this is the one after them."""
+    part = change.head.get('part')
+    return part['whole'] if part and part['parts'] and part['whole'] in history.numbers and (
+        not history.undone(part['whole'])) else None
 
 
 def _describe(change: _Change, redo: bool = False) -> list[tuple[str, list[str]]]:
@@ -2991,6 +3096,9 @@ class _Nothing(_Refused):
     """There is nothing to take back, or to put back again."""
 
 
+_UNREADABLE = (LookupError, TypeError, ValueError, AttributeError)    # what reading a damaged log may raise
+
+
 class _Damaged(_Refused):
     """What was kept of a change cannot be read any more."""
 
@@ -3403,27 +3511,99 @@ def run_list(archive_root: str | Path, limit: int = 20) -> Result:
     result.data['changes'] = list(itertools.islice(
         filter(None, map(history.glance, reversed(history.numbers))), limit))
     for entry in result.data['changes']:
-        if entry['state'] == 'cut short' and 'files' not in entry:
+        if entry['state'] == 'cut short':
             with contextlib.suppress(_Refused, OSError):
-                entry['files'] = history.change(entry['n']).count_files()
+                change = history.change(entry['n'])
+                entry |= {'files': change.count_files(), 'where': _where_cut(change.at)}
     result.data['older'] = max(0, len(history.numbers) - limit)
     return result
 
 
-def cut_off_now(archive_root: str | Path) -> list[tuple[str, str, int]]:
-    """What `fha doctor` says first, because records may be half changed: that
-    an undo was cut off part way, or the last command was. [('error' or 'warn',
-    the plain words, the change for `fha undo`)]"""
+def _is_filing(words: list[str]) -> bool:
+    return turns.verb_in(words).split('.')[0] == 'process'    # (`process.file` in the workbench)
+
+
+def cut_off_now(archive_root: str | Path, *, filings: bool = False,
+                typed_root: str | Path | None = None) -> list[dict]:
+    """What was cut off part way and `fha undo` still has to settle: an undo,
+    filings, and the last command, whatever that was. `fha doctor` says it
+    first, because records may be half changed; `fha process` asks for the
+    `filings` alone.
+
+    Each has its `level`, what happened as `text`, and the `command` with
+    `how` it helps, as in "Run `command` how". There is no `text` when there is
+    nothing to take back, or he has gone on with it some other way. A filing has
+    two more: where its `files` are (`_where_now`), and `why` they wait."""
     history, out = _History(archive_root), []
     partly, _begun = history.last_cut_off()
-    if partly:
-        out.append(('error', f'An undo of change {partly} was cut off part way, so some of its files '
-                    'are back and some are not.', partly))
-    last = history.glance(history.last() or 0)
-    if last and last['state'] == 'cut short' and turns.verb_in(last['words']) != 'set-aside':
-        out.append(('warn', 'The last command was cut off before it finished: '
-                    f'`{_cut(last["line"], 80)}`, {_when(last["at"])}.', last['n']))
-    return out                                # (of a set-aside the doctor speaks by itself)
+    here = not is_working_copy(archive_root)  # else his photos and documents are on another computer
+    for n in dict.fromkeys([*filter(None, [partly]), *reversed(history.open)]):
+        with contextlib.suppress(_Refused, OSError):
+            entry = history.glance(n)
+            if entry is None or n in history.marks or n != partly and entry['state'] != 'cut short':
+                continue                      # only what was finished, still at work, or taken back
+            change, filing = history.change(n), here and _is_filing(entry['words'])
+            found = None
+            if n == partly and (filing or not filings):
+                found = {'level': 'error', 'text': f'An undo of change {n} was cut off part way, so some '
+                         'of its files are back and some are not.', 'how': 'to finish it',
+                         'why': 'an undo of this was cut off part way, and has to be finished first.',
+                         'files': [{_real(i.path) for i in change.changed()}]}
+            elif n != partly and filing and change.at.get('name'):
+                found = _cut_filing(history, entry, change)
+            elif (n == history.last() and not (filings or change.mark)
+                    and turns.verb_in(entry['words']) != 'set-aside'):
+                found = {'text': 'The last command was cut off before it finished: '
+                         f'`{_cut(entry["line"], 80)}`, {_when(entry["at"])}.',
+                         'how': 'if you want it undone: it shows what it will put back, and asks'}
+            if found:                         # (of a set-aside the doctor speaks by itself)
+                out.append({'level': 'warn', **found, 'command': f'{fha_launcher()} undo {n}' + (
+                    f' --root {shell_quote(str(typed_root))}' if typed_root else '')})
+    return out
+
+
+def _cut_filing(history: _History, entry: dict, cut: _Kept) -> dict:
+    """What `cut_off_now` says of a filing."""
+    _refuse_shared(history, cut)
+    _refuse_unkept(cut)
+    torn = cut.torn_photos()
+    _refuse_named_since(history, cut)         # he has put it on record himself
+    plan, name, done = _plan(cut), cut.at['name'], cut.at['parts']
+    when = re.sub('^(?=[0-9])', 'on ', _when(history._ended(entry)))
+    files, apart = _where_now(cut, cut.at['files'])
+    out = {'how': 'to put that one back, then the same command again',
+           'why': f'the filing of {name} was cut short, and has to be put back first.', 'files': files}
+    if torn or plan.missing or plan.last or any(step[0] != 'make' for step in plan.steps) or (
+            # Another file with the name of one that is to go back: `fha undo` says to move it.
+            plan.conflicts and all(item.now == _NONE for item, _there in plan.conflicts)):
+        out['text'] = f'A filing was cut short {when}, at {name}' + (
+            f' ({done} of {cut.at["of"]} {"was" if done == 1 else "were"} filed)' if done else '') + '.'
+    elif not apart:
+        out['files'] = []                     # it is as if nothing had happened
+    return out
+
+
+def _where_now(cut: _Kept, own) -> tuple[list[set[str]], bool]:
+    """For each file that something was made of, as the log names it, the
+    places where it or a copy of it is now, and whether any of them is not
+    where it was."""
+    out, apart = [], False
+    for base, rel, *seen in own:
+        home, here = cut.places.path_of(base, rel), []
+        for path, item in [(home, None), *((i.path, i) for i in cut.places_of(base, rel))]:
+            there = _look(path)
+            # (Another file may have the name it had by now.)
+            if there[0] == 'file' and (_fold(path) != _fold(home) or list(there[1:3]) == seen
+                                       or item is not None and cut.as_left(item, there)):
+                here.append(path)
+        apart = apart or home not in here
+        out.append(set(map(_real, here)))
+    return list(filter(None, out)), apart
+
+
+def _real(path: str) -> str:
+    """One spelling for a file, whichever way he gets to it."""
+    return os.path.normcase(os.path.realpath(path))
 
 
 def _choose(history: _History, number: int | None, redo: bool) -> int:
@@ -3507,7 +3687,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         number=n, redo=redo, line=entry['line'], when=_when(entry['at']),
         plain=_in_plain_words(entry['line']), state=entry['state'], before=before,
         cut=_about_the_cut(history, change) if entry['state'] == 'cut short' else '',
-        part=(entry.get('part') or {}).get('name'),
+        part=change.at.get('name'),
         what=_describe(change, redo),
         staying=[_stays(change, path) for path in plan.staying] if plan and not redo else [],
         nothing_left=plan is not None and not (plan.steps or plan.last) and all(
@@ -3560,9 +3740,9 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
                   if not part else 'that.'))
     for folder in stayed:
         result.add('info', folder)
-    if part and not redo and part['whole'] in history.numbers and not history.undone(part['whole']):
+    if not redo and (whole := _before_that(history, change)):
         result.add('info', f'To take back {_the_ones(part["parts"])} before that as well: '
-                   f'{fha_launcher()} undo {part["whole"]}')
+                   f'{fha_launcher()} undo {whole}')
     result.add('info', f'To take it back again: {fha_launcher()} undo {n}' if redo else
                f'To put it back again: {fha_launcher()} undo --redo')
     cache = history.archive_root / '.cache'
@@ -3773,8 +3953,7 @@ def _print_list(data: dict) -> None:
         print(f'{c["n"]:>5}  {_when(c["at"]):<{wide}}  '
               f'{_count(files, "file") if files is not None else "?":>10}  '
               f'{_cut(c["line"], 90)}'
-              + (f'  [{c["state"]}{_where_cut(c) if c["state"] == "cut short" else ""}]'
-                 if c['state'] else ''))
+              + (f'  [{c["state"]}{c.get("where", "")}]' if c['state'] else ''))
     if data['older']:
         print(f'       and {_count(data["older"], "older change")}')
     print(f'\nTo take one back: {fha_launcher()} undo NUMBER')

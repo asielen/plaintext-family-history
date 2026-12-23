@@ -124,8 +124,8 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #                                files what it showed and nothing else (`--yes --expect LIST`)
 #    _run_batch_item           - one item through `_run_process`, its printing held back
 #    _file_batch / _left_half_done / _finish_the_item_first - filing, failure, Ctrl+C
-#    _keeping_a_note / _say_what_was_cut_short / _filed_apart - the item in hand, for when the
-#                                run is cut short, and what waits until it is whole again
+#    _say_what_was_cut_short / _filed_apart / _filed_with - a filing that was cut short (`fha undo`
+#                                has it), and what waits until it is put back
 #
 #  exiftool seams (monkeypatched in tests - process never imports photoindex)
 #    (all four delegate to _lib's shared keyword reader/writer - #252: every
@@ -228,7 +228,6 @@ import contextlib
 import dataclasses
 import datetime
 import errno
-import functools
 import glob
 import hashlib
 import io
@@ -287,16 +286,12 @@ from _lib import (
     EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES,
     ExiftoolUnavailableError,
     exiftool_apart,
-    filing_note_path,
-    filings_cut_short,
     find_archive_root,
-    half_filed,
     half_written,
     leftover_words,
     lost_source_words,
     one_part,
     photo_of_exiftool_tmp,
-    run_info,
     source_id_held,
     FhaConfigError,
     HeldFiles,
@@ -1927,9 +1922,7 @@ def _relocate_from_inbox(
                 f'if it is not needed, and run this again. Nothing was moved.')
 
     if _RUN is not None:
-        _RUN.moved[file_path] = [parked_path, new_path]
-        if sidecar is not None:
-            _RUN.moved[sidecar] = [parked_sidecar, new_sidecar]
+        _RUN.kept += [parked for parked in (parked_path, parked_sidecar) if parked is not None]
 
     # Where a photo lands is said in full on the dry run AND the live run:
     # the photo library is the owner's to arrange, and a photo filed into
@@ -3967,10 +3960,11 @@ def process_folder(
     rc = EXIT_CLEAN
     for idx in chosen:
         members = scored[idx]['members']
-        rc = max(rc, _process_variation_set(
-            archive_root, fha_config, members, slug=None, title=None,
-            source_date=source_date, dry_run=dry_run, source_type=source_type,
-            people=people, backup=backup, variants=variants))
+        with one_part(_typed_path(scored[idx]['primary'], fha_config, archive_root), len(chosen), members):
+            rc = max(rc, _process_variation_set(
+                archive_root, fha_config, members, slug=None, title=None,
+                source_date=source_date, dry_run=dry_run, source_type=source_type,
+                people=people, backup=backup, variants=variants))
     return rc
 
 
@@ -7629,7 +7623,7 @@ class _BatchRun:
         self.previewed: set[str] = set()
         self.keywords: dict[str, tuple[int, int, list[str]]] = {}
         self.no_exiftool: str | None = None
-        self.moved: dict[Path, list[Path]] = {}     # an inbox file of the item in hand -> its original, its copy
+        self.kept: list[Path] = []                  # where the originals of the item in hand are kept
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
 
     def remember(self, path: Path, values: list[str]) -> None:
@@ -7691,7 +7685,6 @@ class _BatchItem:
     seen: dict = dataclasses.field(default_factory=dict)            # `state` when it was looked at
     copies: dict = dataclasses.field(default_factory=dict)          # its file -> the copy he has of it
     report: dict = dataclasses.field(default_factory=dict)          # filled by the engine that ran
-    moved: dict = dataclasses.field(default_factory=dict)           # `_BatchRun.moved`, from its preview
     why: str = ''                                                   # why it was not filed
 
     @property
@@ -7706,18 +7699,6 @@ class _BatchItem:
         """Where its files go, but for one that is keyworded where it lies."""
         here = {os.path.normcase(p) for p in self.files}
         return [dest for _old, dest in self.report.get('files', ()) if os.path.normcase(dest) not in here]
-
-    @property
-    def places(self) -> dict[Path, list[Path]]:
-        """Each file of it, with the other places a filing that is cut short may leave it in."""
-        out = {path: list(self.moved.get(path, ())) for path in [*self.files, *self.others]}
-        for old, dest in self.report['files']:
-            for path, at in out.items():
-                if old in (path, *at) and dest not in (path, *at):
-                    at.append(dest)
-        if first := self.report.get('first_move'):
-            out[first['src']] = [first['dest']]
-        return out
 
     def state(self) -> dict[Path, tuple[int, int] | None]:
         """The size and time of each file of it (None when one is not there),
@@ -7902,7 +7883,7 @@ def _run_batch_item(args: argparse.Namespace, item: _BatchItem, *, dry_run: bool
     one = argparse.Namespace(**{
         **vars(args), 'file': str(item.path), 'dry_run': dry_run, 'source_id': sid,
         'title': None, 'slug': None, 'more': None, 'batch_item': item})
-    _RUN.moved = {}
+    _RUN.kept = []
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
@@ -8148,13 +8129,12 @@ def _command_to_file(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
     return f'{_typed_again(args)} --yes --expect {_what_he_saw(args, ready)}'
 
 
-def _typed_again(args: argparse.Namespace, names: list[str] | None = None) -> str:
-    """The command as he typed it, but for --dry-run, --yes and --expect. With
-    `names`, for those files instead, and without --root, a path of this computer."""
-    words = [*(args.file if names is None else names)]
+def _typed_again(args: argparse.Namespace) -> str:
+    """The command as he typed it, but for --dry-run, --yes and --expect."""
+    words = [*args.file]
     for flag, value in (('--type', args.source_type), ('--date', args.source_date), ('--people', args.people),
                         ('--physical-location', args.physical_location), ('--dest', args.dest),
-                        ('--variants', args.variants), ('--root', args.root if names is None else None)):
+                        ('--variants', args.variants), ('--root', args.root)):
         if value is not None:
             words += [flag, value]
     typed = [shell_quote(word) for word in words]
@@ -8204,9 +8184,8 @@ def _preview_and_ask(
                 skipped.append((item.name, item.why))
                 continue
             here = {os.path.normcase(p) for p in item.files}
-            item.moved = _RUN.moved
             places = {os.path.normcase(p): p for p in
-                      [*(dest for _old, dest in item.report['files']), *(kept for kept, _copy in item.moved.values())]}
+                      [*(dest for _old, dest in item.report['files']), *_RUN.kept]}
             taken = next((key for key in places if key in claimed and key not in here), None)
             if taken is not None:
                 skipped.append((item.name, _same_name_in_batch(
@@ -8316,75 +8295,57 @@ def _same_name_in_batch(item: _BatchItem, first: _BatchItem, place: Path,
     return why + 'Give this one another name in the inbox, then file it'
 
 
-def _keeping_a_note(args: argparse.Namespace, total: int, archive_root: Path, fha_config: dict):
-    """Returns what writes down the item in hand before it is filed, for whoever
-    has to say what happened if the run is cut short (`_lib.half_filed`).
-
-    Places are named as he knows them (`inbox/...`), never by a path of this
-    computer, so they hold in a copy of the archive too.
-    """
-    path = filing_note_path(archive_root)
-
-    @functools.cache
-    def folder(at: Path) -> str:
-        return _typed_path(at, fha_config, archive_root)
-
-    def shown(place: Path) -> str:
-        name = f'{folder(place.parent)}/{place.name}'
-        return place.name if Path(name).is_absolute() else name
-
-    run = run_info(_typed_again(args, [
-        shown(Path(word)) if Path(word).is_absolute() else word for word in args.file]))
-
-    def write(item: _BatchItem, done: int) -> dict:
-        # The rest of a set is found beside a photo in the library, not beside one in the inbox.
-        names = [item.path, *(member for member in item.members if member in item.moved)]
-        note = {**run, 'done': done, 'total': total, 'item': item.shown,
-                'alone': _typed_again(args, [shown(name) for name in names]),
-                'source_id': item.report['source_id'], 'joins': bool(item.report.get('joins')),
-                'files': {shown(own): [shown(at) for at in places] for own, places in item.places.items()}}
-        with contextlib.suppress(OSError):          # filing can go on without it
-            path.parent.mkdir(exist_ok=True)
-            write_text_exact_atomic(path, json.dumps(note, ensure_ascii=False, indent=1) + '\n')
-        return note
-    return write
+def _cut_short(archive_root: Path, typed_root: str | None = None) -> list[dict]:
+    """The filings that were cut short and are not put back, as `fha undo`
+    knows them. Nothing that goes wrong here may stop a filing."""
+    with contextlib.suppress(Exception):
+        from undo import cut_off_now
+        return cut_off_now(archive_root, filings=True, typed_root=typed_root)
+    return []
 
 
 def _say_what_was_cut_short(args: argparse.Namespace) -> None:
-    """Name the item an earlier run of many files was at when it was cut short,
-    and where its files are now. `_filed_apart` leaves out what belongs to it."""
-    archive_root, args.cut_short = Path(args.root) if args.root else find_archive_root(), []
-    with contextlib.suppress(Exception):            # what is wrong here, the command itself will say
-        args.cut_short = filings_cut_short(archive_root, load_fha_yaml(archive_root, strict=True),
-                                           typed_root=args.root, tidy=not args.dry_run)
-        for cut in args.cut_short:
-            print('\n  '.join([f'WARNING: {cut["said"]}', *cut['files']]) + f'\n{cut["how"]}\n', file=sys.stderr)
+    """Name the item an earlier run was at when it was cut short, and how to
+    put it back. `_filed_apart` leaves out what belongs to it until then."""
+    args.cut_short = _cut_short(Path(args.root) if args.root else find_archive_root(), args.root)
+    for cut in args.cut_short:
+        if 'text' in cut:
+            print(f'WARNING: {cut["text"]} Run `{cut["command"]}` {cut["how"]}.\n', file=sys.stderr)
+
+
+def _filed_with(args: argparse.Namespace, archive_root: Path, fha_config: dict, path: Path) -> list[Path]:
+    """The files that are filed when this file or folder is: with a file go its
+    notes, its back and its variations."""
+    if path.is_dir():
+        return [p for p in path.iterdir() if p.is_file()]
+    source_type = str(getattr(args, 'source_type', None) or '').strip().lower() or None
+    named = argparse.Namespace(file=[str(path)], variants='one')
+    return [p for item in _batch_items(named, archive_root, fha_config, source_type)[0]
+            for p, seen in item.seen.items() if seen]
 
 
 def _filed_apart(args: argparse.Namespace, archive_root: Path, fha_config: dict, path: Path) -> str | None:
-    """Why this file or folder is not filed now: it is some of the files of an
-    item whose filing was cut short, and would be a source without the others.
-    None when it is all of them, or none. With a file counts what is filed with
-    it: its notes, its back, its variations."""
-    cuts, said = getattr(args, 'cut_short', None), 'said above'
-    if cuts is None:                                # the workbench, which has not said it
-        cuts, said = filings_cut_short(archive_root, fha_config), '`fha doctor` says'
-    if not cuts:
+    """Why this file or folder is not filed now: a file of it is one of an item
+    whose filing was cut short, and that is to be put back first. Once he has
+    gone on with that one some other way, all of its files may be filed
+    together, but never some without the others."""
+    cuts = getattr(args, 'cut_short', None)
+    if cuts is None:                                # the workbench
+        cuts = _cut_short(archive_root)
+    if not any(cut['files'] for cut in cuts):
         return None
-    if path.is_dir():
-        goes = list(path.iterdir())
-    else:
-        source_type = str(getattr(args, 'source_type', None) or '').strip().lower() or None
-        named = argparse.Namespace(file=[str(path)], variants='one')
-        goes = [p for item in _batch_items(named, archive_root, fha_config, source_type)[0] for p in item.seen]
-    mine = {os.path.normcase(os.path.realpath(p)) for p in goes}
+    mine = {os.path.normcase(os.path.realpath(p)) for p in _filed_with(args, archive_root, fha_config, path)}
     for cut in cuts:
-        held = [any(os.path.normcase(os.path.realpath(p)) in mine for p in places) for places in cut['apart']]
-        if any(held) and not all(held):
-            return (f'the filing of {cut["item"]} was cut short, and this is only some of its files. Filed now, this '
-                    f'would be a source without the others. Put them back as {said} first, or, if you have dealt with '
-                    f'it another way, delete {cut["note"]}.')
+        held = [bool(places & mine) for places in cut['files']]
+        if any(held) and ('text' in cut or not all(held)):
+            return f'{cut["why"]} Run `{cut["command"]}`.'
     return None
+
+
+def _undo_first(args: argparse.Namespace) -> str:
+    """What to do when filing something failed and left it half done."""
+    root = f' --root {shell_quote(args.root)}' if args.root else ''
+    return f'Run `{fha_launcher()} undo{root}` to put it back as it was, then the same command again.'
 
 
 def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list[tuple[str, str]],
@@ -8394,8 +8355,7 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
     filed: list[_BatchItem] = []
     failed: list[tuple[str, str]] = []
     altered: list[tuple[str, str]] = []
-    worst, reached, unsafe = EXIT_CLEAN, 0, False
-    write_down = _keeping_a_note(args, len(ready), archive_root, fha_config)
+    worst, reached, unsafe, kept = EXIT_CLEAN, 0, False, False
     print()
     with _finish_the_item_first() as stopping:
         for number, item in enumerate(ready, 1):
@@ -8406,24 +8366,23 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
                 altered.append((item.name, what))
                 print(f'{number:>3} of {len(ready)}  {item.name} was left alone: {what}')
                 continue
-            note = write_down(item, len(filed))
-            with one_part(item.shown, len(ready)):
+            first = item.report.get('first_move')
+            files = [p for p, seen in item.seen.items() if seen] + ([first['src']] if first else [])
+            with one_part(item.shown, len(ready), files) as not_put_back:
                 rc = _run_batch_item(args, item, dry_run=False, told=told)
+                unsafe = rc != EXIT_CLEAN and _left_half_done(item)
+                kept = unsafe and not_put_back()
             if rc == EXIT_CLEAN:
                 filed.append(item)
                 where = ', '.join(_rel(dest, archive_root) for dest in item.moves_to)
                 print(f'{number:>3} of {len(ready)}  {item.name} -> {where or item.report["source_id"]}')
                 continue
             worst = max(worst, rc)
-            unsafe = _left_half_done(item)
             failed.append((item.name, item.why))
             print(f'{number:>3} of {len(ready)}  {item.name} was not filed: {_to_paste(item.why)}')
         _flush_backup_messages(_RUN.backup, wait=False)
         if filed:
             print_index_after_write(archive_root, 'fha process')
-        if not unsafe:                          # else he is told again next time
-            with contextlib.suppress(OSError):
-                filing_note_path(archive_root).unlink()
 
     waiting = ready[reached:]
     print(f'\nFiled {len(filed)} of {len(ready)}.')
@@ -8432,8 +8391,8 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
             *failed, last = failed
             print('\nThis one failed and could not be put back as it was, so the filing stopped there:')
             _list_with_reasons([last])
-            if half := half_filed(archive_root, fha_config, note, args.root):
-                print('\n  '.join(['Its files are here now:', *half['files']]) + f'\n{half["how"]}')
+            if kept:
+                print(_undo_first(args))
         if failed:
             print('\nFailed, and left where they were:')
             _list_with_reasons(failed)
@@ -8994,11 +8953,33 @@ def _run_process(args: argparse.Namespace) -> int:
     if (photo := photo_of_exiftool_tmp(file_path)) is not None:
         print(f'ERROR: {leftover_words(photo, f" and file {photo.name}")}', file=sys.stderr)
         return EXIT_ERRORS
-    if item is None and not getattr(args, 'more', None) and (
-            why := _filed_apart(args, archive_root, fha_config, file_path)):
+    more = getattr(args, 'more', None)
+    if item is None and not more and (why := _filed_apart(args, archive_root, fha_config, file_path)):
         print(f'ERROR: {why} Nothing was changed.', file=sys.stderr)
         return EXIT_ERRORS
+    if item is not None or dry_run or (file_path.is_dir() and not (file_path / 'notes.md').is_file()):
+        return _file_this(args, item, archive_root, fha_config, file_path)    # (a folder in many parts)
+    name, files = more[0] if more else args.file, []
+    with contextlib.suppress(Exception):            # they are only for when this is cut short
+        path = file_path if not more else _resolve_input_file(
+            more[0], archive_root, require_file=True, fha_config=fha_config)[0]
+        name = _typed_path(path, fha_config, archive_root)
+        files = [path] if more else _filed_with(args, archive_root, fha_config, path)
+    with one_part(name, 1, files) as not_put_back:
+        rc = EXIT_FAILURE
+        try:
+            rc = _file_this(args, item, archive_root, fha_config, file_path)
+        finally:
+            if rc not in (EXIT_CLEAN, EXIT_WARNINGS) and not_put_back():
+                print(_undo_first(args), file=sys.stderr)
+    return rc
 
+
+def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: Path, fha_config: dict,
+               file_path: Path) -> int:
+    """File the one thing that was named, or preview it: a file, a folder, or
+    with `--more` a file that joins a source."""
+    dry_run = bool(getattr(args, 'dry_run', False))
     # Not a CLI flag (`_add_arguments` never registers it) - only `fha serve`'s
     # process.file verb sets it on the Namespace it builds by hand, threading
     # back an earlier dry-run's minted id so Apply commits exactly the source

@@ -449,7 +449,7 @@ class TestWhatIsKeptOfIt(Photos):
                 with self.command():
                     command(lambda: None)
                     kept = self.root / '.cache' / 'undo'
-                    self.assertEqual([p.name for p in kept.iterdir()], ['000001.change'])
+                    self.assertEqual(sorted(p.name for p in kept.iterdir()), ['000001.change', '000001.open'])
                 self.assertLess(self.kept_bytes(), 10_000)
                 self.assert_undone_and_redone()
                 self.start_again()

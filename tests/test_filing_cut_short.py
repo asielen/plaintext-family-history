@@ -1,24 +1,28 @@
-"""`fha process` with many files, ended part way by a closed window or a power
-cut (TOOLING §6). The item it was at stays as it is. The next `fha process` and
-`fha doctor` say where its files are now and how to file it, and nothing is
-moved, changed or deleted because of what the earlier run left.
+"""`fha process` ended part way, by a closed window or a power cut (TOOLING §6).
 
-Each run here is stopped before every single thing it does to the disk, and
-again when that thing is half done. exiftool is played by `InTheFile`, which
-writes as exiftool does: the whole new file beside the photo first, and then
-over the photo.
+What it was filing is half filed then. The next `fha process` and `fha doctor`
+say so, `fha undo` puts its files back as they were, and the same command files
+it after all. Until he has done that, nothing is filed that is only some of its
+files.
+
+`AtEveryMoment` files things of every kind, by themselves and as one of many,
+and has the power go at every single thing that does to the disk, and in the
+middle of it. exiftool is played by `made_up_exiftool`, which writes as
+exiftool does: the whole new file beside the photo, and then over the photo, a
+piece at a time.
 """
+import argparse
 import contextlib
+import io
 import itertools
 import json
 import os
+import random
 import re
-import shlex
 import shutil
 import signal
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,140 +34,145 @@ sys.path.insert(0, str(ROOT))
 import _lib
 import doctor
 import process
-from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_WARNINGS
+import undo
+from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS
+from tests import test_undo_random
 from tests.test_atomic_record_writes import write_dies_partway
 from tests.test_loose_files import _png
 from tests.test_process_batch import BatchBase
 from tests.test_process_more_and_people import SID, THOMAS
+from tests.test_undo_random import SwitchedOff, Trouble, made_up_exiftool, photograph, settle_a_torn_photo
 
 MARK = b'\nKEYWORDS '
-EVERY = '"inbox/scans/*"' if os.name == 'nt' else "'inbox/scans/*'"         # as a command is printed here
-
-
-class Cut(BaseException):
-    """The power goes: no code of the run comes after it."""
 
 
 class InTheFile:
-    """Keywords in the file's own bytes."""
+    """Keywords in the file's own bytes, written there the way exiftool does it."""
 
     def read(self, path):
         words = Path(path).read_bytes().partition(MARK)[2]
-        return json.loads(words) if words else []
+        try:
+            return json.loads(words) if words else []
+        except ValueError:
+            raise RuntimeError(_lib.half_written(Path(path)) or 'exiftool failed reading it') from None
 
     def write(self, path, words):
-        body = Path(path).read_bytes().partition(MARK)[0]
-        Path(path).write_bytes(body + (MARK + json.dumps(words).encode() if words else b''))
+        if why := _lib.half_written(Path(path), tidy=True):
+            return why
+        held = Path(path).read_bytes()
+        at, new = len(held.partition(MARK)[0]), MARK + json.dumps(words).encode() if words else b''
+        args = [f'-at={at}', f'-drop={len(held) - at}', f'-words={new.hex()}']
+        ours = undo._recorder._ours() if undo._recorder else contextlib.nullcontext()
+        with _lib.outside_write(path, args), ours:      # (nobody hears of what another program writes)
+            made_up_exiftool([*args, str(path)])
 
     def embed(self, path, sid, extra_keywords=None, **_k):
-        self.write(path, [*self.read(path), *([f'SOURCE: {sid}'] if sid else []), *(extra_keywords or [])])
+        return self.write(path, [*self.read(path), *([f'SOURCE: {sid}'] if sid else []), *(extra_keywords or [])])
 
     def remove(self, path, sid, extra_keywords=None, **_k):
         gone = {f'SOURCE: {sid}', *(extra_keywords or [])}
-        self.write(path, [w for w in self.read(path) if w not in gone])
-
-    def half_embed(self, path, *args, **kwargs):
-        """The whole new file is beside the photo, and half of it is in the photo."""
-        old = path.read_bytes()
-        tmp = path.with_name(path.name + '_exiftool_tmp')
-        tmp.write_bytes(old)
-        self.embed(tmp, *args, **kwargs)
-        new = tmp.read_bytes()
-        path.write_bytes(new[:len(old) // 2] + b'?' * (len(old) - len(old) // 2))
-
-    def embed_untidied(self, path, *args, **kwargs):
-        """The photo is written, and the new file is still beside it."""
-        self.embed(path, *args, **kwargs)
-        path.with_name(path.name + '_exiftool_tmp').write_bytes(path.read_bytes())
-
-
-def half_copy(source, dest, **_k):
-    Path(dest).write_bytes(Path(source).read_bytes()[:20])
+        return self.write(path, [word for word in self.read(path) if word not in gone])
 
 
 class CutShortBase(BatchBase):
     def setUp(self):
         super().setUp()
-        own = Path(self._tmp.name, 'temp')      # a run that is stopped may leave a safety copy there
+        own = Path(self._tmp.name, 'temp')      # one that is cut short may leave a safety copy there
         own.mkdir()
-        self.store = InTheFile()
+        self.store, made_up_exiftool.last = InTheFile(), None
         for where, name, fake in (
                 (tempfile, 'tempdir', str(own)),
                 (process, '_run_exiftool_read_keywords', self.store.read),
                 (process, '_run_exiftool_embed_source', self.store.embed),
                 (process, '_run_exiftool_remove_source', self.store.remove),
-                (_lib, 'read_many_keywords', lambda paths, **_k: {p: self.store.read(p) for p in paths})):
+                (_lib, 'read_many_keywords', self.read_many),
+                (undo, '_exiftool', made_up_exiftool),
+                (undo, 'pid_is_running', lambda _pid: False),       # (it is this very program)
+                (test_undo_random, 'PIECE', 60),
+                (os, 'fsync', lambda _fd: None)):
             patch = mock.patch.object(where, name, fake)
             patch.start()
             self.addCleanup(patch.stop)
 
-    def bytes_of_all(self):
-        """Every file he has, with its bytes."""
-        return {p.relative_to(self.archive).as_posix(): p.read_bytes()
-                for p in self.archive.rglob('*') if p.is_file() and '.cache' not in p.parts
-                and p.suffix != '.tmp'}                 # hidden, and no program reads it
+    def read_many(self, paths, **_k):
+        """As the real one, without those exiftool cannot read."""
+        found = {}
+        for path in paths:
+            with contextlib.suppress(RuntimeError):
+                found[path] = self.store.read(path)
+        return found
 
-    def notes(self):
-        return list((self.archive / '.cache').glob('filing-*'))
+    def start_again(self):
+        self.doCleanups()
+        self.setUp()
 
-    def notice(self, *argv):
-        """What a run says of an earlier one, without the rest of its warnings."""
-        said = re.search(r'WARNING: A filing that started .*? is not said again\.\n', self.run_cli(*argv)[2], re.S)
-        return said.group() if said else ''
+    def run_cli(self, *argv):
+        """`fha process`, which remembers what it changes."""
+        with undo.recording(['process', *argv], archive_root=self.archive):
+            return super().run_cli(*argv)
 
-    def cut_at(self, number, half, *argv, only=None):
-        """File until the disk is written to for the `number`th time (or that
-        step of process.py, `only`, comes for the `number`th time), and stop
-        there: before that, with it `half` done, or before it is `tidied` up
-        after. Returns what it was doing, or None when the run ended first."""
-        count, cut = itertools.count(1), []
-        halves = {('half', 'copy2'): half_copy, ('half', '_run_exiftool_embed_source'): self.store.half_embed,
-                  ('untidied', '_run_exiftool_embed_source'): self.store.embed_untidied}
+    def cut_short(self, *argv, at=10 ** 9, early=True, before=None, nth=1):
+        """File, and have the power go at the `at`th thing that does to the
+        disk, `early` or in the middle of it, or when process.py comes to this
+        function of its own for the `nth` time."""
+        times, real = itertools.count(1), getattr(process, before or '_cmd_process')
 
-        def cutting(name, real):
-            def step(*args, **kwargs):
-                if cut:
-                    raise Cut
-                if only in (None, name) and next(count) == number:
-                    cut.append(name)
-                    if half:
-                        halves[half, name](*args, **kwargs)
-                    raise Cut
-                return real(*args, **kwargs)
-            return step
-        with contextlib.ExitStack() as stack:
-            for where, name in {(os, 'rename'), (os, 'replace'), (os, 'unlink'), (os, 'mkdir'), (os, 'rmdir'),
-                                (shutil, 'copy2'), (process, only or '_run_exiftool_embed_source')}:
-                stack.enter_context(mock.patch.object(where, name, cutting(name, getattr(where, name))))
-            try:
-                self.run_cli(*argv, '--yes')
-            except Cut:
-                pass
+        def there(*args, **kwargs):
+            if before and next(times) == nth:
+                trouble.came = trouble.off = True
+                raise SwitchedOff
+            return real(*args, **kwargs)
+        with (Trouble('off', random.Random(at), at) as trouble,
+              mock.patch.object(process, before or '_cmd_process', there)):
+            trouble.early, trouble.in_the_log = early, False
+            self.run_cli(*argv)
         process._RUN = None
-        for note in self.notes():               # every later run has another number
-            note.rename(note.with_name('filing-1.json'))
-        return cut[0] if cut else None
+        self.assertEqual(trouble.came, bool(before) or trouble.came)
+        return trouble
 
-    def lines(self, said):
-        return re.findall(r'^  (\S.*?): (.*)$', said, re.M)
+    def undo(self, *argv):
+        """`fha undo --yes`"""
+        parser, said = argparse.ArgumentParser(), io.StringIO()
+        undo._add_arguments(parser)
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            code = undo._cmd_undo(parser.parse_args([*argv, '--yes', '--root', str(self.archive)]))
+        return int(code), said.getvalue()
 
-    def as_told(self, said):
-        """Move things as the lines say, and nothing else."""
-        aside = self.archive.parent / 'aside'
-        aside.mkdir(exist_ok=True)
-        for name, what in self.lines(said):
-            path = self.archive / name
-            if what.startswith('it may be the only whole one'):     # he looks, and it is the good one
-                shutil.copy2(path, path.with_name(path.name.removesuffix('_exiftool_tmp')))
-                path.rename(aside / path.name)
-            elif what.endswith('so delete it'):
-                path.unlink()
-            elif what.startswith(('a copy of', 'where the copy of')) or what.endswith('so move the two together'):
-                path.rename(aside / path.name)
-        for name, what in self.lines(said):
-            if own := re.match(r'(?:the original of|this is) (.*)', what):
-                (self.archive / own[1]).parent.mkdir(parents=True, exist_ok=True)
-                (self.archive / name).rename(self.archive / own[1])
+    def notices(self, *argv):
+        """What a preview says of filings that were cut short."""
+        return re.findall(r'^WARNING: (.* was cut (?:short|off) .*)$', self.run_cli(*argv, '--dry-run')[2], re.M)
+
+    def doctor(self):
+        """What `fha doctor` says of them, and its whole report."""
+        config = _lib.load_fha_yaml(self.archive) | {'capture_staging': str(self.archive.parent / 'captures')}
+        data = doctor.run_doctor(self.archive, config).data
+        return [c for c in data['checks'] if c['id'].endswith('_cut_off')], '\n'.join(data['lines'])
+
+    def held(self):
+        """Every file he has, with its bytes."""
+        return {name: it[0] for name, it in photograph(self.archive).items() if it != 'folder'}
+
+    def assert_on_record(self, before):
+        """A source lists every file there is in the library, and each one it
+        lists is there; nothing waits in the inbox, and each picture and letter
+        he had is there whole, with or without keywords. (The words of a notes
+        file are in the record. What exiftool left beside a photo that is the
+        same goes at the next change to that, and lint names it.)"""
+        held, records = self.held(), self.records()
+        held = {name: data for name, data in held.items() if held.get(name.removesuffix('_exiftool_tmp')) != data
+                or not name.endswith('_exiftool_tmp')}
+        listed = {entry['file'] for record in records
+                  for entry in _lib.read_record(record)['meta'].get('files') or []}
+        self.assertTrue(records)
+        self.assertEqual(listed, {name for name in held if name.startswith(('documents/', 'photos/'))
+                                  and not name.endswith('.notes.md')})
+        self.assertEqual([name for name in held if re.match('inbox/(?!processed/)', name)], [])
+        whole = {data.partition(MARK)[0] for data in held.values()}
+        words = '\n'.join(record.read_text(encoding='utf-8') for record in records)
+        for name, it in before.items():
+            if it != 'folder' and not name.startswith('sources/'):
+                self.assertTrue(it[0].partition(MARK)[0] in whole or name.endswith('notes.md') and 'Mine.' in words,
+                                name)
 
     def next_image(self):
         """A source with one image of a film, and a captured folder with the next."""
@@ -174,111 +183,83 @@ class CutShortBase(BatchBase):
         self.file('inbox/next/data.json', b'{"image": {"dgs": "8000011", "imageNumber": 12}}')
 
 
-class EveryStep(CutShortBase):
-    def every_step(self, make, *argv, says=True):
-        """Stop at each step in turn. He runs the same command again and says yes,
-        and it leaves alone what is half done. What it says is checked against the
-        archive, then done, and the item has to be filed by it."""
-        seen, said_something = set(), 0
-        for number in itertools.count(1):
-            for half in (False, 'half', 'untidied'):
-                self.setUp()
-                make()
-                before = self.bytes_of_all()
-                doing = self.cut_at(number, half, *argv)
-                if doing is None:
-                    self.assertEqual(said_something > 0, says)
-                    return seen
-                with self.subTest(number=number, doing=doing, half=half):
-                    said_something += bool(self.say_and_do(before, *argv))
-                seen.add((doing, half))
-                if doing != '_run_exiftool_embed_source' and (half or doing != 'copy2'):
+class AtEveryMoment(CutShortBase):
+    def every_moment(self, make, many, one, *options):
+        """File what `make` makes, as one of `many` and by its own name."""
+        for name in filter(None, (many, one)):
+            argv = [name, *options]
+            self.start_again()
+            make()
+            began = self.cut_short(*argv, '--dry-run').moments      # so far it only reads
+            for at in itertools.count(max(1, began)):
+                for early in (True, False):
+                    self.start_again()
+                    make()
+                    before = photograph(self.archive)
+                    trouble = self.cut_short(*argv, '--yes', at=at, early=early)
+                    if not trouble.came:
+                        break
+                    with self.subTest(name=name, at=at, early=early, doing=trouble.last):
+                        self.put_right(before, *argv, '--yes')
+                    if trouble.last[0] not in ('open', 'shutil.copyfile'):
+                        break                   # there is no middle of a move
+                if not trouble.came:
                     break
+            self.assertGreater(at, began)
+            self.assert_on_record(before)
 
-    def say_and_do(self, before, *argv):
-        after = self.bytes_of_all()
-        said = self.notice(*argv, '--yes')
-        if said:
-            self.assertEqual(self.bytes_of_all(), after)
-            self.named(said, before, after)
-            self.as_told(said)
-            rc, out, err = self.run_cli(*self.commands(said)[0], '--yes')
-            self.assertEqual((rc, self.notice(*argv)), (EXIT_CLEAN, ''), out + err)
-            self.assertEqual([name for name in self.bytes_of_all() if re.match('inbox/(?!processed/)', name)], [])
-        self.assertTrue(self.on_record(), said)
-        self.assertEqual(self.notes(), [])
-        self.nothing_lost(before)
-        return said
-
-    def on_record(self):
-        """A source lists every file there is in the library, and each one it lists is
-        there. (The words of a notes file are in the record.)"""
-        listed = {entry['file'] for record in self.records()
-                  for entry in _lib.read_record(record)['meta'].get('files') or []}
-        there = {name for name in self.bytes_of_all()
-                 if name.startswith(('documents/', 'photos/')) and not name.endswith('.notes.md')}
-        return bool(self.records()) and listed == there
-
-    def named(self, said, before, after):
-        """Every file that is not as it was is named, and every name is right."""
-        for name in {*before, *after}:
-            if before.get(name) != after.get(name):
-                self.assertIn(name, said)
-        for name, what in self.lines(said):
-            if not name.startswith('The other '):
-                self.assertEqual(name in after, 'not there' not in what, name)
-        # Only a photo with no untouched original has to be looked at first.
-        self.assertEqual('First find out whether' in said, 'it may be the only whole one' in said)
-
-    def commands(self, said):
-        return [shlex.split(line.strip())[2:] for line in said.splitlines() if ' process ' in line and line[:2] == '  ']
-
-    def nothing_lost(self, before):
-        """Each picture and letter he had is still there whole, with or without keywords."""
-        now = {held.partition(MARK)[0] for held in self.bytes_of_all().values()}
-        words = '\n'.join(record.read_text(encoding='utf-8') for record in self.records())
-        for name, held in before.items():
-            if not name.startswith('sources/'):
-                kept = held.partition(MARK)[0] in now
-                self.assertTrue(kept or name.endswith('notes.md') and 'Mine.' in words, name)
+    def put_right(self, before, *argv):
+        """He runs the same command again. It files all of it or leaves it
+        alone, and then `fha undo` puts it back as it was."""
+        now = photograph(self.archive)
+        _code, _out, said = self.run_cli(*argv)
+        if photograph(self.archive) == now:
+            self.assertIn('WARNING: A filing was cut short today', said)
+            settle_a_torn_photo(self.archive, random.Random(1))
+            code, told = self.undo()
+            self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), told)
+            code, out, err = self.run_cli(*argv)
+            self.assertEqual((code, 'cut short' in err), (EXIT_CLEAN, False), out + err)
+        self.assert_on_record(before)
+        self.assertEqual(undo.cut_off_now(self.archive), [])
 
     def test_a_photo_with_notes(self):
         def make():
             self.person()
             self.file('inbox/scans/farm.png', _png(1))
             self.file('inbox/scans/farm.notes.md', b'---\ntitle: The farm\n---\nMine.\n')
-        self.every_step(make, 'inbox/scans/*', '--people', THOMAS)
+        self.every_moment(make, 'inbox/scans/*', 'inbox/scans/farm.png', '--people', THOMAS)
 
     def test_a_photo_where_it_lies(self):
         def make():
             self.person()
             self.store.write(self.file('photos/Trip/farm.png', _png(1)), ['Hartley farm'])
-        self.assertIn(('_run_exiftool_embed_source', 'untidied'), self.every_step(make, 'photos/Trip/*', '--people', THOMAS))
+        self.every_moment(make, 'photos/Trip/*', 'photos/Trip/farm.png', '--people', THOMAS)
 
     def test_the_variations_of_one_photo(self):
         def make():
             self.file('inbox/IMG_5.png', _png(1))
             self.file('inbox/IMG_5-back.png', _png(2))
-        self.every_step(make, 'inbox/*', '--variants', 'one')
+        self.every_moment(make, 'inbox/*', 'inbox/IMG_5*', '--variants', 'one')
 
     def test_the_variations_of_one_photo_where_they_lie(self):
         def make():
             self.file('photos/Trip/IMG_5.png', _png(1))
             self.file('photos/Trip/IMG_5-back.png', _png(2))
-        self.every_step(make, 'photos/Trip/*', '--variants', 'one')
+        self.every_moment(make, 'photos/Trip/*', 'photos/Trip/IMG_5.png', '--variants', 'one')
 
     def test_a_letter_with_its_back_and_notes(self):
         def make():
             self.file('inbox/letter.pdf', b'%PDF-1 the front of it')
             self.file('inbox/letter-back.pdf', b'%PDF-1 the back of it')
             self.file('inbox/letter.notes.md', '\ufeff---\r\ntitle: A letter\r\n---\r\nMine.\n'.encode())
-        self.every_step(make, 'inbox/*', '--type', 'letter')
+        self.every_moment(make, 'inbox/*', 'inbox/letter.pdf', '--type', 'letter')
 
     def test_a_letter_in_his_documents_folder(self):
         def make():
             self.file('documents/Ada/letter.pdf', b'%PDF-1 the front of it')
             self.file('documents/Ada/letter-back.pdf', b'%PDF-1 the back of it')
-        self.every_step(make, 'documents/Ada/*')
+        self.every_moment(make, 'documents/Ada/*', 'documents/Ada/letter.pdf')
 
     def test_a_captured_folder(self):
         def make():
@@ -286,351 +267,350 @@ class EveryStep(CutShortBase):
             self.file('inbox/deed/one.pdf', b'%PDF-1 page one of it')
             self.file('inbox/deed/two.txt', b'two')
             self.file('inbox/deed/farm.png', _png(1))
-        self.every_step(make, 'inbox/*')
+        self.every_moment(make, 'inbox/*', 'inbox/deed')
 
     def test_a_captured_folder_of_photos(self):
         def make():
             self.file('inbox/reunion/notes.md', b'---\ntitle: The reunion\n---\nMine.\n')
             self.file('inbox/reunion/table.png', _png(1))
             self.file('inbox/reunion/porch.png', _png(2))
-        self.every_step(make, 'inbox/*')
+        self.every_moment(make, 'inbox/*', 'inbox/reunion')
 
     def test_a_capture_that_joins_a_source_whose_file_moves_with_it(self):
         def make():
             self.next_image()
             self.file('inbox/next/page.pdf', b'%PDF-1 the next page of it')
-        self.every_step(make, 'inbox/*')
+        self.every_moment(make, 'inbox/*', 'inbox/next')
+
+    def test_a_file_that_joins_a_source_by_name(self):
+        def make():
+            self.filed_letter()
+            self.file('inbox/envelope.pdf', b'%PDF-1 the envelope')
+        self.every_moment(make, None, SID, '--more', 'inbox/envelope.pdf', 'envelope')
 
     def test_notes_whose_file_is_kept_elsewhere(self):
         def make():
             self.file('inbox/will.notes.md',
                       b'---\ntitle: A will\nasset_elsewhere: true\nasset_path: the courthouse\n---\nMine.\n')
-        self.every_step(make, 'inbox/*', says=False)
+        self.every_moment(make, 'inbox/*', 'inbox/will.notes.md')
 
 
 class WhatHeIsTold(CutShortBase):
-    """One letter of three is filed. The next was cut short with only its
-    record still to be written."""
+    def setUp(self):
+        super().setUp()
+        self.letters = [*self.three_letters(), '--type', 'letter']
+
+    def test_the_words(self):
+        then = 'to put that one back, then the same command again'
+        for argv, name, filed, n in ((self.letters, 'birch', ' (1 of 3 was filed)', 2),
+                                     (['inbox/scans/birch.txt'], 'birch', '', 1)):
+            with self.subTest(argv=argv):
+                self.start_again()
+                self.cut_short(*argv, '--yes', before='_write_new_record', nth=n)
+                root = f'--root {_lib.shell_quote(str(self.archive))}'
+                command = f'{_lib.fha_launcher()} undo {n} {root}'
+                [said] = self.notices('inbox/scans/cedar.txt')
+                when = re.search(r'today at \d\d:\d\d', said).group()
+                cut = f'A filing was cut short {when}, at inbox/scans/{name}.txt{filed}.'
+                self.assertEqual(said, f'{cut} Run `{command}` {then}.')
+                [check], report = self.doctor()
+                self.assertEqual((check['status'], check['detail'], check['next_step']), ('warn', cut, command))
+                self.assertIn(f'{cut}  next: run `{command}` {then}\n', report)
+
+    def test_the_others_are_filed_all_the_same(self):
+        """What is cut short stands in nobody's way, and what was filed before
+        and after it stays when it is put back."""
+        self.cut_short(*self.letters, '--yes', before='_write_new_record', nth=2)
+        code, out, err = self.run_cli('inbox/scans/*', '--type', 'letter')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn('Filed 1 of 1.', out)
+        self.assertEqual(self.undo('2')[0], EXIT_CLEAN)
+        self.assertEqual([path.name for path in (self.archive / 'inbox/scans').iterdir()], ['birch.txt'])
+        self.assertEqual(self.notices('inbox/scans/*'), [])
+        self.assertEqual(self.run_cli('inbox/scans/*', '--type', 'letter')[0], EXIT_CLEAN)
+        self.assertEqual(len(self.records()), 3)
+        self.assert_on_record({})
+
+    def test_nothing_is_said_when_nothing_was_done(self):
+        """It was cut short before the first file was touched, or in the search index."""
+        self.cut_short('inbox/scans/ash.txt', before='_relocate_from_inbox')
+        self.assertEqual((self.notices('inbox/scans/ash.txt'), self.doctor()[0]), ([], []))
+        self.cut_short('inbox/scans/ash.txt', before='print_index_after_write')
+        self.assertEqual((self.notices('inbox/scans/birch.txt'), self.doctor()[0]), ([], []))
+        self.assertEqual(len(self.records()), 1)
+
+    def test_a_file_that_joins_a_source(self):
+        self.filed_letter()
+        self.file('inbox/envelope.txt')
+        before = photograph(self.archive)
+        self.cut_short(SID, '--more', 'inbox/envelope.txt', 'envelope', before='_append_file_entry')
+        self.assertIn(' at inbox/envelope.txt. ', self.notices('inbox/scans/ash.txt')[0])
+        self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
+        self.assertEqual(self.run_cli(SID, '--more', 'inbox/envelope.txt', 'envelope')[0], EXIT_CLEAN)
+
+    def test_the_photos_he_picks_in_a_folder(self):
+        for name in ('farm', 'porch', 'table'):
+            self.file(f'photos/Trip/{name}.png', _png(len(name)))
+        with mock.patch.object(process, '_prompt', lambda _question: 'all'):
+            self.cut_short('photos/Trip', before='_write_new_record', nth=2)
+        [said] = self.notices('inbox/scans/ash.txt')
+        self.assertRegex(said, r' at photos/Trip/porch\.png \(1 of 3 was filed\)\. Run `.* undo 2 ')
+        self.assertEqual(self.undo()[0], EXIT_CLEAN)
+        self.assertEqual([self.store.read(path) for path in sorted((self.archive / 'photos/Trip').iterdir())],
+                         [[f'SOURCE: {self.record()["meta"]["id"]}'], [], []])
+
+    def test_the_workbench_leaves_it_alone_too(self):
+        self.cut_short('inbox/scans/ash.txt', before='_write_new_record')
+        [copy] = (self.archive / 'documents').glob('**/*.txt')
+        before = photograph(self.archive)
+        code, _out, err = self.run_process(str(copy))
+        self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, before))
+        self.assertIn('was cut short, and has to be put back first. Run `', err)
+
+
+class WhatSettlesIt(CutShortBase):
+    """One letter of three was cut short with only its record still to be written."""
 
     def setUp(self):
         super().setUp()
         self.three_letters()
-        self.file('inbox/scans/birch.notes.md', b'---\ntitle: The birch\n---\nMine.\n')
-        self.cut_at(2, False, 'inbox/scans/*', '--type', 'letter', only='_write_new_record')
-        [self.note] = self.notes()
-        self.sid = json.loads(self.note.read_text(encoding='utf-8'))['source_id']
-        self.copy = self.archive / f'documents/letter/the-birch_{self.sid}.txt'
+        self.cut_short('inbox/scans/*', '--type', 'letter', '--yes', before='_write_new_record', nth=2)
+        [self.copy] = (self.archive / 'documents/letter').glob('birch_*')
+        self.sid = self.copy.stem.partition('_')[2]
         self.kept = self.archive / 'inbox/processed/scans/birch.txt'
-        self.answer = 'n'
 
-    def doctor(self):
-        """What doctor says of it, and its whole report."""
-        config = _lib.load_fha_yaml(self.archive) | {'capture_staging': str(self.archive.parent / 'captures')}
-        result = doctor.run_doctor(self.archive, config)
-        return [c for c in result.data['checks'] if c['id'] == 'filing'], '\n'.join(result.data['lines'])
+    def he_wrote_the_record_himself(self):
+        record = self.file(f'sources/letter/birch_{self.sid}.md',
+                           f'---\nid: {self.sid}\ntitle: A letter\n---\n'.encode())
+        os.utime(record, (later := record.stat().st_mtime + 60, later))
 
-    def test_the_words(self):
-        fha, root = f'{_lib.fha_launcher()} process', f'--root {_lib.shell_quote(str(self.archive))}'
-        said = self.notice('inbox/scans/cedar.txt', '--dry-run')
-        self.assertEqual(re.sub(r'(today|on \S+) at \d\d:\d\d', 'THEN', said), f'''\
-WARNING: A filing that started THEN was cut short at inbox/scans/birch.txt, with 1 of 3 filed. \
-That one was not put back, and it has no record yet. This is where its files are now:
-  inbox/processed/scans/birch.txt: the original of inbox/scans/birch.txt
-  documents/letter/the-birch_{self.sid}.txt: a copy of inbox/scans/birch.txt
-  inbox/processed/scans/birch.notes.md: the original of inbox/scans/birch.notes.md
-  documents/birch.notes.md: a copy of inbox/scans/birch.notes.md
-Move each file back to where it was, under the name it had, and the copies to a folder outside your archive. \
-Then file it with:
-  {fha} inbox/scans/birch.txt --type letter {root}
-For the others that still wait, run the whole command again:
-  {fha} {EVERY} --type letter {root}
-If you have dealt with it another way, delete .cache/{self.note.name}, and this is not said again.
-''')
-        [check], report = self.doctor()
-        self.assertEqual((check['status'], check['detail'] in said, check['next_step'] in said), ('warn', True, True))
-        for line in said.removeprefix('WARNING: ').splitlines():
-            self.assertIn(line, report)
+    def he_put_it_back_himself(self):
+        self.kept.rename(self.archive / 'inbox/scans/birch.txt')
+        self.copy.unlink()
 
-    def test_a_run_does_what_it_would_without_it(self):
-        def run(argv):
-            rc, out, _err = self.run_cli(*argv)
-            return rc, re.sub(r's-\w{10}', 'ID', out)
-        with_it = {}
-        runs = [('inbox/scans/cedar.txt', '--dry-run'), ('inbox/scans/*', '--dry-run'),
-                ('inbox/scans/*', 'inbox/none.txt', '--dry-run'), ('inbox/none.txt',), ('inbox/scans/*',)]
-        for argv in runs:
-            self.assertIn('was cut short', self.notice(*argv))
-            with_it[argv] = run(argv)
-        self.note.unlink()
-        self.assertEqual(with_it, {argv: run(argv) for argv in runs})
+    def he_put_it_back_and_filed_it(self):
+        self.he_put_it_back_himself()
+        self.assertEqual(self.run_cli('inbox/scans/birch.txt')[0], EXIT_CLEAN)
 
-    def test_whatever_he_did_since_it_touches_nothing(self):
-        """And the words are about what is there now."""
-        inbox = 'inbox/scans/birch.txt'
+    def he_filed_the_copy_with_another_source(self):
+        self.filed_letter()
+        self.copy.rename(self.archive / 'documents/letter/birch.txt')
+        self.assertEqual(self.run_cli(SID, '--more', 'documents/letter/birch.txt', 'x')[0], EXIT_CLEAN)
 
-        def another_letter():
-            self.copy.write_bytes(b'an older letter of his')
+    def he_deleted_the_copy(self):
+        self.copy.unlink()
+        self.kept.unlink()
 
-        def read_only():
-            self.copy.chmod(0o444)
-            self.addCleanup(self.copy.chmod, 0o644)
+    def the_log_is_gone(self):
+        shutil.rmtree(self.archive / '.cache')
 
-        def the_original_back():
-            shutil.copy2(self.kept, self.archive / inbox)
+    def it_cannot_be_read(self):
+        [log] = (self.archive / '.cache/undo').glob('000002.change')
+        log.write_bytes(log.read_bytes()[:300])
 
-        def both_gone():
-            self.copy.unlink()
-            self.kept.unlink()
-        for did, words in ((another_letter, f'inbox/processed/scans/birch.txt: the original of {inbox}\n'),
-                           (read_only, f'.txt: a copy of {inbox}\n'),
-                           (the_original_back, f'{inbox}: where it was\n'),
-                           (both_gone, f'{inbox}: not there, and not where it was going\n')):
+    def this_is_a_copy_without_the_scans(self):
+        self.file('WORKING_COPY')
+
+    def it_is_still_at_work(self):
+        patch = mock.patch.object(undo, 'pid_is_running', lambda _pid: True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_nothing_is_said_any_more(self):
+        self.assertEqual(len(self.notices('inbox/scans/cedar.txt')), 1)
+        for did in (self.he_wrote_the_record_himself, self.he_put_it_back_himself, self.he_put_it_back_and_filed_it,
+                    self.he_filed_the_copy_with_another_source, self.he_deleted_the_copy, self.the_log_is_gone,
+                    self.it_cannot_be_read, self.this_is_a_copy_without_the_scans, self.it_is_still_at_work):
             with self.subTest(did.__name__):
-                self.setUp()
+                self.start_again()
                 did()
-                before = self.bytes_of_all()
-                for argv in ((inbox, '--dry-run'), (inbox,), ('inbox/scans/*',)):
-                    self.assertIn(words, self.notice(*argv))
-                self.assertIn(words, self.doctor()[1])
-                self.assertEqual(self.bytes_of_all(), before)
+                self.assertEqual(self.notices('inbox/scans/cedar.txt'), [])
+                self.assertEqual([c['id'] for c in self.doctor()[0] if 'filing' in c['detail']], [])
 
-    def test_nothing_is_said_once_it_is_settled(self):
-        def he_wrote_the_record_himself():
-            self.file(f'sources/letter/birch_{self.sid}.md', f'---\nid: {self.sid}\ntitle: A letter\n---\n'.encode())
+    def test_until_then_it_is(self):
+        """Whatever else he does, also with another picture of that name."""
+        def he_filed_another():
+            self.assertEqual(self.run_cli('inbox/scans/cedar.txt')[0], EXIT_CLEAN)
 
-        def he_put_it_back():
-            for kept in (self.kept, self.kept.with_name('birch.notes.md')):
-                kept.rename(self.archive / 'inbox/scans' / kept.name)
-            self.copy.unlink()
-            (self.archive / 'documents/birch.notes.md').unlink()
-
-        def he_filed_the_copy_under_another_id():
-            self.filed_letter()
-            self.copy.rename(self.archive / 'documents/letter/birch.txt')
-            self.assertEqual(self.run_process(SID, '--more', 'documents/letter/birch.txt', 'x')[0], EXIT_CLEAN)
-        for did in (he_wrote_the_record_himself, he_put_it_back, he_filed_the_copy_under_another_id):
+        def he_scanned_another_with_that_name():
+            self.file('inbox/scans/birch.txt', b'another letter')
+            self.assertIn('new file with that name', self.undo()[1])
+        for did in (he_filed_another, he_scanned_another_with_that_name):
             with self.subTest(did.__name__):
-                self.setUp()
+                self.start_again()
                 did()
-                self.assertEqual((self.notice('inbox/scans/*', '--dry-run'), self.notes()), ('', [self.note]))
-                self.assertEqual((self.doctor()[0], self.notes()), ([], [self.note]))
-                self.assertEqual((self.notice('inbox/scans/*'), self.notes()), ('', []))
-
-    def test_what_is_passed_over(self):
-        held = json.loads(self.note.read_text(encoding='utf-8'))
-        for name, text in (
-                ('its run is still going', json.dumps(held | {'pid': os.getppid(), 'started_at': time.time()})),
-                ('cut off half way', json.dumps(held)[:80]), ('not a note', '{"pid": 1}'), ('empty', '')):
-            with self.subTest(name):
-                self.note.write_text(text, encoding='utf-8')
-                self.assertEqual((self.notice('inbox/scans/*'), self.doctor()[0]), ('', []))
-                self.assertEqual(self.note.read_text(encoding='utf-8'), text)
-        with self.subTest('a copy of the archive without its files'):
-            self.note.write_text(json.dumps(held), encoding='utf-8')
-            self.file('WORKING_COPY')
-            self.assertEqual((self.notice('inbox/scans/*'), self.doctor()[0]), ('', []))
+                self.assertEqual(len(self.notices('inbox/none.txt', 'x')), 1)
+                self.assertEqual(len(self.doctor()[0]), 1)
 
     def test_a_copy_of_the_archive_looks_at_its_own_files(self):
-        first, before = self.archive, self.bytes_of_all()
+        first, before = self.archive, photograph(self.archive)
         self.archive = first.parent / 'a copy'
         shutil.copytree(first, self.archive)
-        (self.archive / 'documents/letter' / self.copy.name).unlink()
-        said = self.notice('inbox/scans/*')
-        self.assertIn('inbox/processed/scans/birch.txt: ', said)
-        self.assertNotIn(self.copy.name, said)
+        self.assertEqual(self.undo()[0], EXIT_CLEAN)
+        self.assertTrue((self.archive / 'inbox/scans/birch.txt').is_file())
+        self.assertEqual(self.notices('inbox/scans/*'), [])
         self.archive = first
-        self.assertEqual(self.bytes_of_all(), before)
+        self.assertEqual(photograph(first), before)
+        self.assertEqual(len(self.notices('inbox/scans/*')), 1)
 
 
-class TheNote(CutShortBase):
-    def test_it_goes_when_the_run_ends_unless_an_item_could_not_be_put_back(self):
-        seen, real = [], process._run_batch_item
+class WhatWaits(CutShortBase):
+    def assert_waits(self, name, *options, among=None):
+        """It is not filed by its own name, nor as one of many, where it is
+        shown as `among` when it is a page of something."""
+        before = photograph(self.archive)
+        code, _out, err = self.run_cli(name, *options)
+        self.assertEqual((name, code, photograph(self.archive)), (name, EXIT_ERRORS, before))
+        [why] = re.findall(r'^ERROR: (the filing of .* was cut short, and has to be put back first\. '
+                           r'Run `.*undo \d+ .*`\.) Nothing was changed\.$', err, re.M)
+        code, out, _err = self.run_cli(name, 'inbox/none.txt', *options)
+        self.assertEqual((name, code, photograph(self.archive)), (name, EXIT_ERRORS, before))
+        self.assertIn(f'  {among or name}\n       {why}\n', out)
 
-        def look(args, item, *, dry_run, **kwargs):
-            if dry_run:
-                self.assertEqual(self.notes(), [])
-                return real(args, item, dry_run=dry_run, **kwargs)
-            [note] = self.notes()
-            note = json.loads(note.read_text(encoding='utf-8'))
-            seen.append((note['item'], note['done'], note['total'], note['command']))
-            if item.path.name == 'birch.txt':
-                return how(item)
-            return real(args, item, dry_run=dry_run, **kwargs)
-
-        def not_filed(item):
-            item.why = 'the disk is full'
-            return EXIT_ERRORS
-
-        def not_put_back(item):
-            item.path.unlink()
-            return not_filed(item)
-
-        def stopped(item):
-            signal.raise_signal(signal.SIGINT)
-            return not_filed(item)
-        for how, count in ((not_filed, 3), (not_put_back, 2), (stopped, 2)):
-            with self.subTest(how.__name__):
-                self.setUp()
-                self.three_letters()
-                seen.clear()
-                with mock.patch.object(process, '_run_batch_item', look):
-                    # The place of his archive on this computer is not written down.
-                    self.run_cli(str(self.archive / 'inbox' / 'scans' / '*'), '--type', 'letter')
-                command = f'{_lib.fha_launcher()} process {EVERY} --type letter'
-                self.assertEqual(seen, [('inbox/scans/ash.txt', 0, 3, command), ('inbox/scans/birch.txt', 1, 3, command),
-                                        ('inbox/scans/cedar.txt', 1, 3, command)][:count])
-                self.assertEqual(len(self.notes()), how is not_put_back)
-
-    def test_when_the_last_one_was_cut_short_there_are_no_others(self):
-        self.cut_at(3, False, *self.three_letters(), only='_write_new_record')
-        self.answer = 'n'
-        said = self.notice('inbox/none.txt')
-        self.assertIn('cut short at inbox/scans/cedar.txt, with 2 of 3 filed', said)
-        self.assertNotIn('For the others', said)
-
-    def test_it_has_no_path_of_this_computer(self):
-        self.person()
-        self.file('inbox/scans/farm.png', _png(1))
-        self.file('inbox/scans/farm.notes.md', b'---\ntitle: The farm\n---\nMine.\n')
-        self.cut_at(1, False, str(self.archive / 'inbox' / 'scans' / '*'), '--people', THOMAS, only='_write_new_record')
-        [note] = self.notes()
-        self.assertNotIn(Path(self._tmp.name).name, note.read_text(encoding='utf-8'))
-
-    def test_another_picture_under_the_name_of_the_copy(self):
-        self.file('inbox/farm.png', _png(1))
-        self.file('inbox/barn.png', _png(2))
-        self.cut_at(1, False, 'inbox/farm.png', 'inbox/barn.png', only='_run_exiftool_embed_source')
-        self.file('photos/_from-archive/farm.png', _png(3))
-        before = self.bytes_of_all()
-        self.answer = 'n'
-        self.assertIn('photos/_from-archive/farm.png: where the copy of inbox/farm.png was going, but not the same '
-                      'file, so look at it before you move it\n', self.notice('inbox/*'))
-        self.assertEqual(self.bytes_of_all(), before)
-
-    def test_a_copy_he_moved_to_another_folder(self):
-        self.file('inbox/farm.png', _png(1))
-        self.file('inbox/barn.png', _png(2))
-        self.cut_at(1, False, 'inbox/farm.png', 'inbox/barn.png', only='_write_new_record')
-        (self.archive / 'photos/Farm').mkdir()
-        (self.archive / 'photos/_from-archive/farm.png').rename(self.archive / 'photos/Farm/farm.png')
-        self.catalog('photos/Farm/farm.png')
-        self.answer = 'n'
-        self.assertIn('photos/Farm/farm.png: a copy of inbox/farm.png\n', self.notice('inbox/*'))
-
-    def test_a_page_waits_until_the_others_are_with_it(self):
+    def test_a_page_until_the_others_are_with_it(self):
         """Filed now, the back would be a letter of its own."""
         for name in ('ash', 'ash-back', 'birch'):
             self.file(f'inbox/{name}.pdf', b'%PDF-1 ' + name.encode())
-        self.cut_at(5, False, 'inbox/*', only='_relocate_from_inbox')       # two in the preview, and birch, and the front
-        [note] = self.notes()
-        before = self.bytes_of_all()
-        why = (f'the filing of inbox/ash.pdf was cut short, and this is only some of its files. Filed now, this would '
-               f'be a source without the others. Put them back as said above first, or, if you have dealt with it '
-               f'another way, delete .cache/{note.name}.')
+        self.cut_short('inbox/*', '--yes', before='_relocate_from_inbox', nth=5)    # two in the preview, birch, the front
         for name in ('inbox/ash-back.pdf', 'documents/ash.pdf'):
-            rc, _out, err = self.run_cli(name)
-            self.assertEqual((rc, self.bytes_of_all()), (EXIT_ERRORS, before))
-            self.assertIn(f'ERROR: {why} Nothing was changed.', err)
-        self.assertIn('as `fha doctor` says first', self.run_process('inbox/ash-back.pdf')[2])      # the workbench
-        rc, out, _err = self.run_cli('inbox/*', '--yes')
-        self.assertEqual(rc, EXIT_WARNINGS)
-        self.assertIn(f'  inbox/ash-back.pdf\n       {why}\n', out)
+            self.assert_waits(name)
+        code, out, _err = self.run_cli('inbox/*', '--yes')
+        self.assertEqual(code, EXIT_WARNINGS)
         self.assertIn('Filed 1 of 1.', out)
-        note.unlink()
-        self.assertEqual(self.run_cli('inbox/ash-back.pdf')[0], EXIT_CLEAN)
+        self.assertEqual(self.undo('1')[0], EXIT_CLEAN)
+        self.assertEqual(self.run_cli('inbox/*', '--yes')[0], EXIT_CLEAN)
+        self.assertEqual([len(_lib.read_record(record)['meta']['files']) for record in self.records()], [2, 1])
 
-    def test_a_scan_with_nearly_the_same_name_does_not_wait(self):
+    def test_the_pages_that_are_left_in_a_folder(self):
+        self.file('inbox/deed/notes.md', b'---\ntitle: Farm deed\n---\nMine.\n')
+        for n in (1, 2, 3):
+            self.file(f'inbox/deed/{n}.pdf', f'%PDF-1 page {n}'.encode())
+        before = photograph(self.archive)
+        self.cut_short('inbox/deed', before='_embed_document_keyword', nth=2)
+        self.assertEqual(len(list((self.archive / 'inbox/deed').iterdir())), 2)
+        self.assert_waits('inbox/deed')
+        self.assert_waits('inbox/deed/3.pdf', among='inbox/deed')
+        self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
+        self.assertEqual(self.run_cli('inbox/deed')[0], EXIT_CLEAN)
+        self.assertEqual(len(self.record()['meta']['files']), 3)
+
+    def test_a_scan_with_nearly_the_same_name_does_not(self):
         """The names Windows and scanners give. Each is a thing of its own."""
         for cut, other in (('Image (2)', 'Image'), ('Image', 'Image (2)'), ('scan10', 'scan1'), ('scan1', 'scan10')):
             for what in ('photo', 'letter'):
                 with self.subTest(cut=cut, what=what):
-                    self.setUp()
+                    self.start_again()
                     names = [f'inbox/{name}.jpg' for name in (cut, f'{cut}-back', other, f'{other}-back')]
                     for shade, name in enumerate(names):
                         self.file(name, _png(shade))
                     self.file(f'inbox/{cut}.notes.md', b'---\ntitle: The farm\n---\nMine.\n')
                     # The four of the preview, and then the front, which takes the notes with it.
-                    self.cut_at(6, False, *names, '--type', what, '--variants', 'one', only='_relocate_from_inbox')
+                    self.cut_short(*names, '--type', what, '--variants', 'one', '--yes',
+                                   before='_relocate_from_inbox', nth=6)
                     self.assertEqual([(self.archive / name).exists() for name in names], [False, True, True, True])
-                    for name, rc in zip(names[1:], (EXIT_ERRORS, EXIT_CLEAN, EXIT_CLEAN), strict=True):
-                        got, _out, err = self.run_cli(name, '--type', what, '--dry-run')
-                        self.assertEqual((name, got, 'this is only some of its files' in err),
-                                         (name, rc, rc != EXIT_CLEAN))
+                    self.assert_waits(names[1], '--type', what)
+                    for name in names[2:]:
+                        code, _out, err = self.run_cli(name, '--type', what, '--dry-run')
+                        self.assertEqual((name, code), (name, EXIT_CLEAN), err)
 
-    def test_what_lies_together_does_not_wait(self):
-        """Any photo of a set stands for the set, and the front of a letter for the letter."""
-        for name in ('farm', 'farm-back'):
-            self.file(f'inbox/{name}.png', _png(len(name)))
-        self.file('inbox/farm.notes.md', b'---\ntitle: The farm\n---\nMine.\n')
-        self.cut_at(1, False, 'inbox/farm.png', 'inbox/farm-back.png', '--variants', 'one', only='_write_new_record')
-        for name in ('farm', 'farm-back'):
-            rc, out, err = self.run_cli(f'photos/_from-archive/{name}.png', '--variants', 'one', '--dry-run')
-            self.assertEqual((name, rc), (name, EXIT_CLEAN), err)
-            self.assertIn('/the-farm_s-', out)
-        self.setUp()
+    def test_what_he_has_gone_on_with_is_filed_whole(self):
+        """He renamed the copy of the front, so there is nothing to put back
+        by itself, and the back is in the documents folder with it."""
         for name in ('will', 'will-back'):
             self.file(f'inbox/{name}.pdf', b'%PDF-1 ' + name.encode())
-        self.cut_at(2, False, 'inbox/will.pdf', 'inbox/will-back.pdf', only='_derive_slug')     # after the preview's
-        for name, rc in (('will', EXIT_CLEAN), ('will-back', EXIT_ERRORS)):
+        self.cut_short('inbox/will.pdf', before='_derive_slug')
+        self.store.write(self.archive / 'documents/will.pdf', ['His own'])
+        self.assertEqual(self.notices('inbox/none.txt', 'x'), [])
+        for name, code in (('will-back', EXIT_ERRORS), ('will', EXIT_CLEAN)):
             got, _out, err = self.run_cli(f'documents/{name}.pdf', '--dry-run')
-            self.assertEqual((name, got), (name, rc), err)
+            self.assertEqual((name, got), (name, code), err)
 
-    def test_a_page_that_is_left_when_he_filed_the_other(self):
-        self.file('inbox/will.pdf', b'%PDF-1 the front')
-        self.file('inbox/will-back.pdf', b'%PDF-1 the back')
-        self.file('inbox/zoo.pdf', b'%PDF-1 another')
-        self.cut_at(1, False, 'inbox/*', only='_write_new_record')
-        [folder] = (self.archive / 'documents/other').iterdir()
-        [front] = (path for path in folder.iterdir() if 'back' not in path.name)
-        self.store.write(front, [])
-        front.rename(self.archive / 'documents/will.pdf')
-        self.filed_letter()
-        self.assertEqual(self.run_process(SID, '--more', 'documents/will.pdf', 'x')[0], EXIT_CLEAN)
-        self.answer = 'n'
-        self.assertIn('inbox/processed/will-back.pdf: the original of inbox/will-back.pdf', self.notice('inbox/*'))
 
+class OneThatCannotBePutBack(CutShortBase):
+    """Filing something fails, and so does putting it back as it was."""
+
+    def setUp(self):
+        super().setUp()
+        self.letters = self.three_letters()
+        self.before = photograph(self.archive)
+        real = process.process_document
+
+        def fail(root, config, path, **kwargs):
+            if path.name == 'birch.txt' and not kwargs['dry_run']:
+                self.fail_here()
+            return real(root, config, path, **kwargs)
+        patch = mock.patch.object(process, 'process_document', fail)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def lose_the_original(self):
+        (self.archive / 'inbox/processed/scans/birch.txt').unlink()     # it has nothing to put back
+        raise RuntimeError('the disk went away')
+
+    def test_one_of_many(self):
+        self.fail_here = self.lose_the_original
+        code, out, _err = self.run_cli(*self.letters)
+        self.assertEqual((code, len(self.records())), (EXIT_FAILURE, 1))
+        self.assertIn('could not be put back', out)
+        self.assertIn(f'\nRun `{_lib.fha_launcher()} undo --root ', out)
+        self.assertIn(' at inbox/scans/birch.txt (1 of 3 was filed). ', self.notices('inbox/scans/*')[0])
+        self.assertEqual(self.undo()[0], EXIT_CLEAN)
+        self.assertEqual(self.held()['inbox/scans/birch.txt'], b'letter' * 2)
+        self.fail_here = lambda: None
+        self.assertEqual(self.run_cli('inbox/scans/*')[0], EXIT_CLEAN)
+        self.assert_on_record(self.before)
+
+    def test_one_by_itself(self):
+        self.fail_here = self.lose_the_original
+        _code, _out, err = self.run_cli('inbox/scans/birch.txt')
+        self.assertIn(f'\nRun `{_lib.fha_launcher()} undo --root ', err)
+        self.assertEqual(len(self.notices('inbox/scans/*')), 1)
+        self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, self.before))
+
+    def test_nothing_is_said_of_one_that_was(self):
+        def go_wrong():
+            raise RuntimeError('the disk went away')
+
+        for names, how in ((self.letters, go_wrong), (self.letters[1:2], go_wrong), (self.letters, self.stop)):
+            with self.subTest(names=names, how=how.__name__):
+                self.start_again()
+                self.fail_here = how
+                _code, out, err = self.run_cli(*names)
+                self.assertNotIn(' undo', out + err)
+                self.assertEqual((self.notices('inbox/scans/*'), self.doctor()[0]), ([], []))
+
+    def stop(self):
+        signal.raise_signal(signal.SIGINT)      # Ctrl+C
+
+    def test_one_that_he_stopped_himself(self):
+        """Many stop when the one at hand is done. One by itself stops there and then."""
+        self.fail_here = self.stop
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_cli('inbox/scans/birch.txt')
+        self.assertEqual(len(self.notices('inbox/scans/*')), 1)
+        self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, self.before))
+
+
+class WhatIsNeverHalfDone(CutShortBase):
     def test_a_record_is_whole_or_not_there(self):
         """Half a record would pass for the record of its files."""
         names = self.three_letters()
-        before = self.bytes_of_all()
+        before = self.held()
         (self.archive / 'sources/other').mkdir(parents=True)
         with write_dies_partway(self.archive / 'sources/other'):
             self.run_cli(*names, '--yes')
-        self.assertEqual(self.bytes_of_all(), before)
+        self.assertEqual(self.held(), before)
 
-
-class AFolderThatJoinsASource(CutShortBase):
-    def test_a_page_he_put_back_or_added_himself_is_settled(self):
-        """With the id of that source in it or not: it is where it was, or on record."""
-        self.next_image()
-        self.file('inbox/next/page.pdf', b'%PDF-1 the next page of it')
-        self.cut_at(2, False, 'inbox/*', only='write_text_exact_atomic')        # the first is the note
-        self.answer = 'n'
-        page = next(name for name, what in self.lines(self.notice('inbox/*')) if what == 'this is inbox/next/page.pdf')
-        [record] = self.records()
-        text = record.read_text(encoding='utf-8')
-        record.write_text(text.replace('files:\n', f'files:\n  - file: {page}\n'), encoding='utf-8')
-        self.assertNotIn('page.pdf', self.notice('inbox/*'))
-        (self.archive / page).rename(self.archive / 'documents/elsewhere.pdf')
-        said = self.notice('inbox/*')
-        self.assertNotIn('page.pdf', said)
-        self.assertIn('this is inbox/next/data.json', said)
-        (self.archive / 'documents/elsewhere.pdf').rename(self.archive / page)
-        record.write_text(text, encoding='utf-8')
-        self.as_told(self.notice('inbox/*'))
-        self.assertEqual(self.store.read(self.archive / 'inbox/next/page.pdf'), [f'SOURCE: {SID}'])
-        self.assertEqual(self.notice('inbox/*'), '')
-
-    def test_a_page_that_source_has_already_is_refused(self):
+    def test_a_page_that_a_source_has_already_is_refused(self):
         self.next_image()
         name = f'documents/letter/lodge-letter_{SID}.pdf'
         self.source(f'files:\n  - file: {name}\n    is_primary: true\n'
                     f'  - file: documents/letter/lodge-letter_{SID}.json\n')
         for path in (name, 'inbox/next/page.pdf'):
             self.store.write(self.file(path, b'%PDF-1 page one of it'), [f'SOURCE: {SID}'])
-        before = self.bytes_of_all()
-        rc, _out, err = self.run_cli('inbox/next')
-        self.assertEqual((rc, self.bytes_of_all()), (EXIT_ERRORS, before))
+        before = self.held()
+        code, _out, err = self.run_cli('inbox/next')
+        self.assertEqual((code, self.held()), (EXIT_ERRORS, before))
         self.assertIn(f'page.pdf already carries SOURCE: {SID}', err)
 
 

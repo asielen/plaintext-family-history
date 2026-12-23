@@ -672,7 +672,7 @@ class TestNothingHereStopsHisCommand(SmallArchive):
         with self.command() as kept:
             with (mock.patch.object(os, 'fsync', side_effect=full),
                   _lib.outside_write(self.photo), kept._ours()):
-                self.assertEqual(os.listdir(kept.path.parent), ['000001.change'])
+                self.assertEqual(sorted(os.listdir(kept.path.parent)), ['000001.change', '000001.open'])
                 self.photo.write_bytes(b'a caption')
         self.assertIn('No space left on device', kept.notice)
 

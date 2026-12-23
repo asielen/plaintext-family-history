@@ -44,6 +44,7 @@
  "test_export_claims_naming_living.py": 18.4,
  "test_fha_cli.py": 0.2,
  "test_fha_dispatch.py": 1.7,
+ "test_filing_cut_short.py": 70.0,
  "test_find.py": 8.5,
  "test_find_claim_citations.py": 0.3,
  "test_folder_names_windows_safe.py": 0.3,

@@ -306,6 +306,14 @@ CHANGES = {
         Row('process inbox/1964-ethel-hartley-tape --type interview --title "The Ethel Hartley tape"'),
         Row(f'process inbox/porch.jpg --type photo --title "The porch" --people {THOMAS}',
             put('inbox/porch.jpg', fixture_bytes('.jpg')), exiftool=True),
+        Row('process inbox/scans/* --type letter --yes', each(
+            *(put(f'inbox/scans/{name}-letter.txt', f'{name}: {LETTER}') for name in ('mill', 'farm', 'lodge')),
+            put('inbox/scans/farm-letter.notes.md', '---\ntitle: A letter from the farm\n---\nFrom the attic.\n'))),
+        Row('process inbox/scans/* --variants one --yes', each(
+            put('inbox/scans/porch.jpg', fixture_bytes('.jpg')), put('inbox/scans/porch-back.png', fixture_bytes('.png')),
+            put('inbox/scans/deed/notes.md', '---\ntitle: The farm deed\nsource_type: land-record\n---\n'),
+            put('inbox/scans/deed/deed.pdf', _minimal_pdf(['The farm deed']))), exiftool=True),
+        Row(f'process {POEM} --more inbox/page-two.txt transcript', put('inbox/page-two.txt', LETTER)),
         Row(f'process refile {POEM} --to photos --yes'),
         Row('capture --path "D:/Pictures/the mill.jpg" --note "The mill in the flood."'),
         Row('reconcile', move(f'documents/creative-work/the-evening-freight_{POEM}.txt',
