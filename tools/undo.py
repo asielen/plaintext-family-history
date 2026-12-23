@@ -366,13 +366,14 @@ def _outcome(step: _Step) -> list[tuple]:
     worked, so every step is judged by what it left. Asking twice gives the
     same answer, because it is worked out from `step.before`."""
     out = []
+    if step.kind == 'rename':                 # a folder goes with all that is in it, or not at all
+        for a, b in step.pairs if _has_moved(step) else ():
+            out += [(a, _NONE, None, None), (b, *step.before[a.n])]
+        return out
     for a, b in step.pairs:
         a_now, *a_whose = step.before[a.n]
         there = _look(a.path)
-        if step.kind == 'rename' and b is not None and b is not a:
-            if there == _NONE and a_now != _NONE and _look(b.path) != _NONE:
-                out += [(a, _NONE, None, None), (b, a_now, *a_whose)]
-        elif step.kind in ('remove', 'rmdir'):
+        if step.kind in ('remove', 'rmdir'):
             if there == _NONE and a_now != _NONE:
                 out.append((a, _NONE, None, None))
                 if b is not None:             # its copy elsewhere is the file itself now
@@ -391,6 +392,20 @@ def _outcome(step: _Step) -> list[tuple]:
             if a_now == _NONE and there != _NONE:
                 out.append((a, there, None, None))
     return out
+
+
+def _has_moved(step: _Step) -> bool:
+    """Whether a file or folder that was to be renamed has the new name now."""
+    first, to = step.pairs[0]
+    if to is None or to is first:             # only the case of its name: `respell` reads that
+        return False
+    if _look(first.path) == _NONE:
+        return step.before[first.n][0] != _NONE != _look(to.path)
+    # Something has the old name. That may be a new file: his, after the power
+    # went just when the command was at this.
+    return any(before[0] == 'file' and _look(b.path) == before != step.before[b.n][0]
+               and _look(a.path) != before
+               for a, b in step.pairs for before in (step.before[a.n][0],))
 
 
 class _Change:
@@ -1646,7 +1661,9 @@ class _Kept(_Change):
             if step.n > self._last_done:
                 if step.kind in _WRITES:
                     noted |= {n: now for n, (now, *_whose) in step.before.items()}
-                self.apply_outcome(step)
+                for item, *_state in self.apply_outcome(step):
+                    if step.kind not in _WRITES:
+                        noted.pop(item.n, None)     # moved, or another file is there now
         self.respell()
         stopped = self.path.stat().st_mtime + 10
         for n, then in noted.items():
@@ -1883,10 +1900,12 @@ class _Plan:
     steps: list = dataclasses.field(default_factory=list)
     last: list = dataclasses.field(default_factory=list)      # after these there is no way back
     done: int = 0                                             # how many of those are done already
-    tidy: list = dataclasses.field(default_factory=list)      # dates, modes, and folders left empty
+    tidy: list = dataclasses.field(default_factory=list)      # ('as', file, as it was, as it is now)
+                                                              # or ('empty', folder)
     conflicts: list = dataclasses.field(default_factory=list) # (item, what is there now)
     missing: list = dataclasses.field(default_factory=list)   # folders on a drive that is not there
     staying: list = dataclasses.field(default_factory=list)   # paths of folders that hold other files now
+    left: list = dataclasses.field(default_factory=list)      # of files changed after it was cut off
     need: int = 0                                             # bytes that must be free on the drive
 
 
@@ -2064,7 +2083,7 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
             plan.steps.append(('write', src, there, own.n, src))
             there = own.was
         elif there[2:] != own.was[2:] and n not in his:
-            plan.tidy.append(('as', own.path, own.was))
+            plan.tidy.append(('as', own.path, own.was, there))
         if not _at_home(src, own.path):
             moves.append((src, own.path, there))
     if {_fold(spot.path) for spot in left} & {_fold(dst) for _src, dst, _there in moves}:
@@ -2138,13 +2157,13 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
                 where.get(whose) is item and whose not in file_by_file):
             continue
         if all(_fold(os.path.join(item.path, name)) in going for name in _names_in(item.path)):
-            plan.tidy.append(('empty', at(item), None))
+            plan.tidy.append(('empty', at(item)))
         else:
             going.discard(_fold(item.path))
             plan.staying.append(at(item))
     for item in change.dated():
         if _look(item.path) == item.now:
-            plan.tidy.append(('as', item.path, item.was))
+            plan.tidy.append(('as', item.path, item.was, item.now))
     return plan
 
 
@@ -2183,7 +2202,11 @@ def _count(n: int, what: str) -> str:
 # ── Doing it ──────────────────────────────────────────────────────────────────
 
 class _Changed(Exception):
-    """A file is not as it was a moment ago."""
+    """A file (`path`) is not as it was a moment ago."""
+
+    def __init__(self, why: str, path: str = '') -> None:
+        super().__init__(why)
+        self.path = path
 
 
 def _patiently(func, *paths: str) -> None:
@@ -2211,7 +2234,8 @@ def _carry_out(plan: _Plan, recorder: '_Recorder | None', log: _Log | None = Non
     touched. Returns what to say about the folders that had to stay. With a
     `log` and no recorder, this does the last steps of an undo that was cut
     off in the middle of them, and goes on noting how far it is in that log;
-    a file that was changed since stays as it is, and is put in `plan.staying`."""
+    a file that was changed since stays as it is, and is put in `plan.left`."""
+    waiting = []                              # files that had to go in the place of one of those
     for step in plan.steps:
         _do(plan.change, step, recorder)
     if plan.last and recorder not in (None, plan.change):
@@ -2227,32 +2251,42 @@ def _carry_out(plan: _Plan, recorder: '_Recorder | None', log: _Log | None = Non
             recorder.at_step(n)
         try:
             _do(plan.change, step, recorder)
-        except _Changed:
+        except _Changed as e:
             if log is None:
                 raise
-            plan.staying.append(step[1])
+            path = e.path or step[1]
+            if path not in waiting:
+                plan.left.append(path)
+            if step[0] == 'move' and path != step[1]:
+                waiting.append(step[1])
     stayed = [_stays(plan.change, path) for path in plan.staying]
-    for what, path, how in plan.tidy:
+    for what, path, *states in plan.tidy:
         if what == 'as':
-            if _look(path)[0] == 'file':
+            there, was = _look(path), states[0]
+            if any(_same(tuple(state), there, path, None) for state in states):
                 _unlock(path)
-                os.utime(_long(path), ns=(how[2], how[2]))
-                os.chmod(_long(path), how[3])
+                os.utime(_long(path), ns=(was[2], was[2]))
+                os.chmod(_long(path), was[3])
+            elif log is None:
+                raise _Changed(f'{path} has just changed', path)
+            else:
+                plan.left.append(path)
         else:
             try:
                 _patiently(os.rmdir, path)
             except OSError as e:
                 if _look(path) != _NONE:
                     stayed.append(_stays(plan.change, path, None if _names_in(path) else e))
-    return stayed
+    name = plan.change.places.shown
+    return [f'{name(path)} is left as it is, because it was '
+            f'{"changed" if _look(path) != _NONE else "deleted"} after the undo was cut off.'
+            for path in plan.left] + [
+        f'{name(path)} stays where it is, because of that.' for path in waiting] + stayed
 
 
 def _stays(change: _Change, path: str, e: OSError | None = None) -> str:
-    """Why a folder is still there after an undo, or a file is not put back."""
-    name = change.places.shown(path)
-    if _look(path)[0] == 'file':
-        return f'{name} is left as it is, because it was changed after the undo was cut off.'
-    return f'{name}/ stays, ' + (
+    """Why a folder is still there after an undo."""
+    return f'{change.places.shown(path)}/ stays, ' + (
         f'though it is empty now ({e.strerror or e}).' if e else 'because it holds other files now.')
 
 
@@ -2299,7 +2333,7 @@ def _do(change: _Change, step: tuple, recorder: '_Recorder | None') -> None:
 def _check(path: str, there: tuple) -> None:
     """Stop if a file is not what it was when the plan was made."""
     if not _same(there, _look(path), path, None):
-        raise _Changed(f'{path} has just changed')
+        raise _Changed(f'{path} has just changed', path)
 
 
 def _move(src: str, dst: str) -> None:
@@ -2734,7 +2768,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         what=_describe(change, redo),
         staying=[_stays(change, path) for path in plan.staying] if plan and not redo else [],
         nothing_left=plan is not None and not (plan.steps or plan.last) and all(
-            what == 'as' and _look(path)[3:] == how[3:] for what, path, how in plan.tidy),
+            step[0] == 'as' and _look(step[1])[3:] == step[2][3:] for step in plan.tidy),
         passed_over=[] if redo or number else history.passed_over(entry.get('end', entry['at'])))
     return result
 
@@ -2902,7 +2936,7 @@ def _settle_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
                 finally:
                     log.close()
                 said = 'The undo that was cut off has been finished.\n'
-                if plan.staying:
+                if plan.left:
                     raise _Failed(said + '\n'.join(stayed))
             else:
                 recorder = _Recorder(begun.head.get('words', ()), undo_of=n, ending=found)

@@ -433,7 +433,7 @@ class TestNames(SmallArchive):
 
         def there() -> dict:
             top = undo._long(str(self.root / 'sources'))
-            return {os.path.join(here, name): open(os.path.join(here, name), 'rb').read()
+            return {os.path.join(here, name): b''.join(undo._read(os.path.join(here, name)))
                     for here, _dirs, names in os.walk(top) for name in names}
         before = there()
         with self.command():
@@ -614,6 +614,16 @@ with undo.recording(['process', 'inbox/scan.pdf'], archive_root=root):
             (self.root / 'folk' / 'b.md').write_text('new', encoding='utf-8')
             shutil.copy2(self.root / 'sources' / 'census.md', self.root / 'folk' / 'c.md')
             (self.root / 'sources' / 'census.md').unlink()
+        self.assert_exact_wherever_it_breaks_off()
+
+    def test_just_after_a_file_went_in_the_place_of_a_new_one(self):
+        with self.command():
+            new = self.root / 'sources' / 'new.md'
+            new.write_text('new\n' * 99, encoding='utf-8')
+            os.replace(self.root / 'sources' / 'census.md', new)
+        self.assert_exact_wherever_it_breaks_off()
+
+    def assert_exact_wherever_it_breaks_off(self) -> None:
         after = self.look()
         log = self.root / '.cache' / 'undo' / '000001.change'
         whole = log.read_bytes()
@@ -652,10 +662,10 @@ class TestAnUndoThatWasCutOff(SmallArchive):
         self.assertEqual(self.state(), 'partly taken back')
         self.assertEqual(self.look()['photos'], self.before['photos'])
 
-    def cut_off_at(self, moment: int) -> int:
+    def cut_off_at(self, moment: int, n: int = 1) -> int:
         with Trouble('off', random.Random(1), moment) as trouble:
             trouble.early = trouble.in_the_log = False
-            undo.run_undo(self.root, 1)
+            undo.run_undo(self.root, n)
         return trouble.moments
 
     def state(self) -> str:
@@ -691,6 +701,31 @@ class TestAnUndoThatWasCutOff(SmallArchive):
         (self.root / 'folk' / 'a.md').write_text('Thomas\n', encoding='utf-8')
         self.assertEqual(self.take_back(), '')
         self.assertEqual(self.look(), self.before)
+
+    def test_a_new_file_where_one_was_on_its_way(self):
+        """Two files that change places go by way of a spare name. The power
+        went when one of them was there, and he made a file with its name."""
+        self.assertEqual(self.take_back(), '')
+        self.rename('people/a.md people/x.md', 'sources/census.md people/a.md',
+                    'people/x.md sources/census.md')
+        after, came = self.look(), 0
+        for moment in range(1, self.cut_off_at(10 ** 6, n=2)):
+            if self.state() == 'taken back':
+                self.assertEqual(self.take_back(2, redo=True), '')
+            self.cut_off_at(moment, n=2)
+            for name in ('people/a.md', 'sources/census.md'):
+                if not (self.root / name).exists():
+                    came += 1
+                    (self.root / name).write_text('his\n', encoding='utf-8')
+                    self.assertIn(f'{name}  (there is a new file with that name)', self.take_back(2))
+                    self.assertEqual((self.root / name).read_text(encoding='utf-8'), 'his\n')
+                    (self.root / name).unlink()
+                    break
+            self.assertEqual(self.take_back(2), '')
+            self.assertEqual(self.look(), self.before)
+        self.assertGreater(came, 1)
+        self.assertEqual(self.take_back(2, redo=True), '')
+        self.assertEqual(self.look(), after)
 
     def test_a_photo_that_had_its_earlier_keywords_again(self):
         self.photo.write_bytes(b'cropped')

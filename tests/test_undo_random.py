@@ -28,6 +28,7 @@ import contextlib
 import errno
 import os
 import random
+import re
 import shutil
 import stat
 import sys
@@ -398,15 +399,16 @@ class HisEdit:
     def __str__(self) -> str:
         return f'he does this himself: {self.kind} {self.path.relative_to(self.root).as_posix()}'
 
-    def take_out(self, after: dict | None = None) -> bool:
-        """Undo it by hand, wherever his file is now. With `after`, that is how
-        everything should be without it. Returns whether putting it back again
-        can still give the same as before: not when he deleted a file of the
-        command's own, or when a file of his has moved along in a folder."""
+    def take_out(self, done: bool, state: dict) -> bool:
+        """Undo it by hand, wherever his file is now. `done` says whether the
+        undo went ahead, and `state` is how everything should be without his
+        edit. Returns whether putting it back again can still give the same as
+        before: not when he deleted a file of the command's own, or when a
+        file of his has moved along in a folder."""
         now, path = photograph(self.root), self.path
-        if self.kind == 'delete' and after is not None:
-            missing = [name for name in after.keys() - now.keys()
-                       if after[name] != 'folder' and after[name][0] == self.old]
+        if self.kind == 'delete' and done:
+            missing = [name for name in state.keys() - now.keys()
+                       if state[name] != 'folder' and state[name][0] == self.old]
             if not missing:
                 return False
             path = self.root / missing[0]
@@ -416,8 +418,9 @@ class HisEdit:
                 raise AssertionError(f'his own file is gone, or there {len(here)} times')
             path, came_from = here[0], self.path
             self.path = path
-            if self.kind == 'make':
-                path.unlink()
+            if self.kind == 'make' or undo._fold(path.relative_to(self.root).as_posix()) not in {
+                    undo._fold(name.removeprefix('./')) for name in state}:
+                path.unlink()                 # (the other: only there because the undo was cut off)
                 return path == came_from
         path.write_bytes(self.old)
         os.utime(path, ns=(self.st.st_mtime_ns,) * 2)
@@ -566,7 +569,8 @@ class Round:
         result = undo.run_undo(self.root, n, redo=redo)
         said = result.messages[0].text
         try:
-            if not edit.take_out(after if result.ok else None) or (begun and edit.kind == 'make'):
+            if not edit.take_out(result.ok, after if result.ok else before) or (
+                    begun and edit.kind == 'make'):
                 self.over = True
         except AssertionError as e:
             self.fail(f'{what}: "{said}", and {e}')
@@ -587,9 +591,10 @@ class Round:
             # off had it, or had not reached it yet, and so are its folders.
             self.over = True
             want, other = (after, before) if finished else (before, after)
-            want = {k: v for k, v in want.items() if k.lower() != his.lower()}
+            want = {k: v for k, v in want.items() if undo._fold(k) != undo._fold(his)}
             want |= {k: v for k, v in now.items() if v == 'folder' and his.startswith(k)}
-            self.compare(want, {k: v for k, v in now.items() if k != his},
+            waiting = re.findall(r'^(.+) stays where it is', said, re.M)
+            self.compare(want, {k: v for k, v in now.items() if k != his and k not in waiting},
                          f'{what} after "{said}"', other, stays=said.splitlines())
             if finished:
                 raise _NoRedo
@@ -624,7 +629,9 @@ class Round:
                     or (self.trouble != 'none' and abs(a[2] - b[2]) < 2 * 10 ** 9)):
                 want[name] = b
                 continue
-            wrong.append(f'{name}: it should be {str(a)[:100]}, and it is {str(b)[:100]}')
+            a, b = (f'{len(it[0])} bytes {it[0][:20]!r} {it[1:]}' if isinstance(it, tuple) else it
+                    for it in (a, b))
+            wrong.append(f'{name}: it should be {a}, and it is {b}')
         if wrong:
             self.fail(f'{what}: the archive is not as it was\n  ' + '\n  '.join(wrong[:8]))
 
