@@ -934,6 +934,56 @@ class TestAnUndoThatWasCutOff(SmallArchive):
         self.assertEqual(self.take_back(2, redo=True), '')
         self.assertEqual(self.look(), after)
 
+    def test_it_was_cut_off_twice(self):
+        """In the middle of one file, and again just when that was to be put
+        right. What he does to another one the next moment is his, also when it
+        is as long as before and his program puts the date back."""
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.take_back(redo=True), '')
+        filed, came = self.photo.read_bytes(), 0
+        for moment in range(1, self.cut_off_at(10 ** 6)):
+            if self.state() == 'taken back':
+                self.assertEqual(self.take_back(redo=True), '')
+            self.cut_off_at(moment)
+            if self.look()['photos'] == self.before['photos']:       # it has gone home
+                self.cut_off_at(1)
+                date, came = self.photo.stat().st_mtime_ns, came + 1
+                his = self.photo.read_bytes()[:-4] + b'crop'
+                self.photo.write_bytes(his)
+                if came % 2:
+                    os.utime(self.photo, ns=(date, date))
+                with self.subTest(moment=moment):
+                    self.assertIn('  photos/1962/wedding.jpg', self.take_back())
+                    self.assertEqual(self.photo.read_bytes()[-9:], his[-9:])
+                self.photo.write_bytes(filed)
+            self.assertEqual(self.take_back(), '')
+            self.assertEqual(self.look(), self.before)
+        self.assertGreater(came, 2)
+
+    def test_he_writes_in_a_file_that_was_to_go(self):
+        """The command had made it, and the undo was cut off before it had
+        deleted it. What he writes in it stays, also when he saves it while fha
+        waits for his answer. Once he has moved it away, as he is told, the
+        rest is as it was before the command."""
+        self.assertEqual(self.take_back(), '')
+        for moment, folder in ((1, 'folk'), (2, 'folk'), (3, 'people')) * 2:
+            with self.command():
+                (self.root / 'people' / 'new.md').write_text('Margaret\n', encoding='utf-8')
+                (self.root / 'people').rename(self.root / 'folk')
+            n = self.numbers()[-1]
+            self.cut_off_at(moment, n)
+            (self.root / folder / 'new.md').write_text('his\n', encoding='utf-8')
+            with self.subTest(moment=moment, n=n):
+                if n > 4:
+                    self.assertFalse(undo.run_undo(self.root, n).ok)
+                said = self.take_back(n)
+                his, = self.root.glob('*/new.md')
+                self.assertEqual(his.read_text(encoding='utf-8'), 'his\n')
+                self.assertIn(f'move {his.parent.name}/new.md to another folder', said)
+                his.unlink()
+                self.assertEqual(self.take_back(n), '')
+                self.assertEqual(self.look(), self.before)
+
     def test_a_photo_that_had_gone_home(self):
         """The command had filed it and written a caption, and he has put
         another picture where it was. The one that is home is not deleted:

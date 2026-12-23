@@ -1174,8 +1174,12 @@ class _Recorder(_Change):
             self.log, self.path = begun.go_on(), begun.path
             self._steps = begun.last_step
             self._told = {i.n for i in self.items}
-            self._note({'done': self._steps,
-                        'now': [[i.n, i.now, i.holds, i.edits] for i in self.items]}, sync=True)
+            # How all of them are now. (No step has the number 0.)
+            self._note({'done': 0, 'now': [[i.n, i.now, i.holds, i.edits] for i in self.items]})
+            for item in self.items:
+                if item.sha:
+                    self._note({'left': item.n, 'sha': item.sha})
+            self.log.sync()
 
     @contextlib.contextmanager
     def replacing(self, spare: str, original: _Item | None, remade: bool):
@@ -1999,7 +2003,7 @@ class _Kept(_Change):
                 self._begun |= dict.fromkeys(step.before, step.at)
         elif 'done' in entry:
             step = self.waiting.pop(entry['done'], None)
-            if step is None:                  # an undo that was cut off is being put back
+            if step is None:                  # an undo that was cut off is being put back (`go_on`)
                 self.waiting.clear()
                 self._open = set()
             for n, now, holds, edits in entry['now']:
