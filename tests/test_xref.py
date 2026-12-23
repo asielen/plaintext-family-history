@@ -216,6 +216,14 @@ class XrefTests(unittest.TestCase):
         self.assertEqual(self._two_vitals(
             'birth', {'value': 'born in Cape May'}, {'value': 'born', 'place_text': 'Cape May, New Jersey'}), 'corroborates')
 
+    def test_a_place_typed_without_capitals_is_read_by_its_state(self) -> None:
+        there = {'value': 'born', 'place_text': 'Fairview, Kansas'}
+        for wording, verdict in (('born in ohio', 'may disagree'), ('born in easton, new york, 1840', 'may disagree'),
+                                 ('born in fairview, kansas', 'corroborates'), ('born in england', 'may disagree'),
+                                 ('born in or before 1840', 'corroborates'), ('born in a county home', 'corroborates')):
+            with self.subTest(wording=wording):
+                self.assertEqual(self._two_vitals('birth', {'value': wording}, there), verdict)
+
     def test_only_the_place_of_the_claims_own_event_is_read(self) -> None:
         # A marriage that also says where he was born was held against the
         # town of the wedding.

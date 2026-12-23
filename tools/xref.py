@@ -249,6 +249,8 @@ from _lib import (
     PlaceReader,
     Result,
     _MONTH_NAMES,
+    _written_country,
+    _written_state,
     edtf_bounds,
     fmt_id_display,
     fold_accents,
@@ -322,15 +324,17 @@ def _place_from_vital_value(claim_type: str, text: str | None) -> str:
     1840", "died in infancy", "died at age 34"."""
     # Dates come out first: "in" leads into a year as often as into a town.
     match = _PLACE_IN_WORDING_RES[claim_type].search(_DATE_IN_WORDING_RE.sub('\0', text or ''))
-    place = []
-    for part in (match.group(1) if match else '').split(','):
-        part = part.strip()
-        # A place's name starts with a capital, or in a script that has none. The
-        # wording goes on after it: "Easton, New York, daughter of ...", ", aged 9".
-        if not part or part[0].islower() or part[0].isdigit():
-            break
-        place.append(part)
-    return ', '.join(place)
+    parts = [part.strip() for part in (match.group(1) if match else '').split(',')]
+    # A place's name starts with a capital, or in a script that has none. The
+    # wording goes on after it: "Easton, New York, daughter of ...", ", aged 9".
+    ends = next((n for n, part in enumerate(parts)
+                 if not part or part[0].islower() or part[0].isdigit()), len(parts))
+    if not ends:
+        # Typed without capitals, "ohio" and "easton, new york" still end in a
+        # state or a country, and "infancy" doesn't. Two letters may be a word.
+        ends = max((n for n, part in enumerate(parts, 1)
+                    if len(part) > 3 and (_written_state(part) or _written_country(part))), default=0)
+    return ', '.join(parts[:ends])
 
 
 def _with_place_from_wording(claim: dict) -> dict:
