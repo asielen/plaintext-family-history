@@ -2510,7 +2510,7 @@ table.claims.family-children td { vertical-align: middle; padding-top: var(--spa
   .chart-bar > .ctl-select::before { content: "Gen."; color: var(--muted); }
 }
 /* The card beside a chosen box: who it is, their page, and "Start here". */
-.chart-card { position: absolute; z-index: 6; width: max-content; min-width: 13rem; max-width: min(20rem, calc(100% - 16px));
+.chart-card { position: absolute; z-index: 6; width: max-content; min-width: min(13rem, calc(100% - 16px)); max-width: min(20rem, calc(100% - 16px));
               padding: var(--space-3); background: var(--paper); border: 1px solid var(--ink); border-radius: var(--radius-md);
               box-shadow: 0 4px 16px rgb(0 0 0 / 0.18); font-size: var(--text-sm); }
 .chart-card[hidden] { display: none; }

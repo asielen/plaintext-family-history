@@ -689,6 +689,31 @@ class TreeFrameTests(unittest.TestCase):
         self.assertFalse(cdp.value(f'{card}.hidden'))
         self.assertGreater(cdp.value(f'{box}.getBoundingClientRect().top - {card}.getBoundingClientRect().bottom'), 0)
 
+    def test_the_card_is_all_on_a_phone_with_the_text_twice_as_large(self):
+        # It was wider than the screen, and the "x" that shuts it was off the
+        # side. (195: a phone's browser that zooms the whole page to 200%.)
+        for size, text in ((self.PHONES[0], '200%'), (self.PHONES[1], '200%'), ((195, 422), '100%')):
+            for page in (self.PAGES[0], self.PAGES[2]):
+                with self.subTest(size=size, page=page):
+                    cdp = self.tab(page, size)
+                    cdp.value(f"document.documentElement.style.fontSize = '{text}'")
+                    cdp.value(f"Object.values(FHA_CHART.people).forEach((p, i) => {{ if (p.n && i % 2) p.n = {json.dumps(LONG_NAMES[1])}; }})")
+                    cdp.frames(12)
+                    for n in range(cdp.value(f"{SVG}.querySelectorAll('.chart-node').length")):
+                        got = cdp.value(f"""(function () {{
+                            var box = {SVG}.querySelectorAll('.chart-node')[{n}], card = document.querySelector('.chart-card');
+                            {BOX}.scrollLeft += box.getBoundingClientRect().left - 60;
+                            box.dispatchEvent(new MouseEvent('click', {{bubbles: true, cancelable: true, detail: 1}}));
+                            var c = card.getBoundingClientRect();
+                            return {{open: !card.hidden, left: c.left, right: c.right, name: card.textContent, spare: card.clientWidth - card.scrollWidth,
+                                    out: [...card.querySelectorAll('p, a, button, .note')].filter(function (e) {{ var r = e.getBoundingClientRect();
+                                      return r.left < c.left || r.right > c.right || e.scrollWidth > e.clientWidth + 1; }}).map(e => e.textContent)}}; }})()""")
+                        if not got['open']:    # a box in the chart that is no link
+                            continue
+                        self.assertGreaterEqual(got['left'], 0, got)
+                        self.assertLessEqual(got['right'], size[0], got)
+                        self.assertEqual([got['spare'], got['out']], [0, []], got)
+
     def test_one_tab_gets_past_the_chart_and_arrows_walk_it(self):
         for page in self.PAGES:
             with self.subTest(page=page):
