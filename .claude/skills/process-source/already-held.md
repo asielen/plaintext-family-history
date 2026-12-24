@@ -16,9 +16,8 @@ Filing one file compares it with nothing, and filing many at once leaves out onl
 | an index entry | the person and year, for the record it indexes |
 
 ```
-fha find --sounds-like "Thomas Hartley"          # who has this name
-fha find --json "Thomas Hartley" --kind person   # who has it as a private name, or in another alphabet
-fha find <p-id>                                 # every record that names him
+fha brief --who "Thomas Hartley" "Margaret Cole" --kind marriage --year 1871   # records of this event, and of that year about them (--page with an address)
+fha find <p-id>                              # every record that names him, those with no date or another year too
 fha find --json "Marriage notice" --kind source  # words that stand together in a record's title
 fha find --text "Plains Junction"            # one short phrase at a time; reads every text, minutes in a large archive
 fha photoindex find --text "obituary"        # one that was filed as a family photo

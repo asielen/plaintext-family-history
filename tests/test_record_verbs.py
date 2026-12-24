@@ -996,6 +996,11 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
             text = re.sub(r'\\\n\s*', ' ', path.read_text(encoding='utf-8'))
             for command in re.findall(r'fha claim new [^\n`]+', text):
                 shown += 1
+                if command.startswith('fha claim new --from-file'):
+                    # A file of drafts is always suggested, and one that asks
+                    # for another status is refused (tests/test_claim_file.py).
+                    self.assertNotIn('--status', command, f'{path.parent.name}/{path.name}')
+                    continue
                 self.assertIn('--status suggested', command, f'{path.parent.name}/{path.name}')
         self.assertGreater(shown, 5)
 
