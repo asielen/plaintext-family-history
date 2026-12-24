@@ -1,0 +1,462 @@
+"""Every `fha process` command that a filing prints for one item can be run as
+it stands, files the whole item, and keeps what he typed (TOOLING §6, "The
+commands it prints").
+
+Each case lays something in the way of an item, files the pile with one more
+option each time, and runs the commands it prints. What they file has to be
+what the pile makes of the same item when nothing is in its way. An option the
+pile itself refuses for that item is one the command has to leave out, so there
+is no list of options here. No exiftool is run.
+"""
+import os
+import re
+import shlex
+import shutil
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT))
+
+from _lib import EXIT_CLEAN, EXIT_ERRORS, fha_launcher, read_record, shell_quote
+from tests.test_loose_files import _png
+from tests.test_process_batch import BatchBase
+from tests.test_process_more_and_people import THOMAS
+
+TYPED = ['--date', '1901', '--people', THOMAS]
+EACH = ([], ['--type', 'photo'], ['--type', 'letter'], ['--physical-location', 'Aunt Ruth'],
+        ['--dest', 'Farm visit'], ['--variants', 'one'], ['--variants', 'separate'])
+LOST = 's-9x8w7v6t5s'
+FRONT, BACK, OTHER, PDF = _png(1), _png(2), _png(9), b'%PDF-1.4 the back'
+PAIR = {'farm.png': FRONT, 'farm-back.png': BACK}
+LETTER = {'will.txt': b'the will'}
+FOLDER = {'notes.md': b'---\ntitle: Farm deed\n---\nMine.\n', 'one.png': FRONT, 'two.txt': b'two'}
+
+
+class PrintedCommands(BatchBase):
+    def ask(self, question):
+        return '' if 'Who keeps' in question else super().ask(question)
+
+    def lay(self, folder, files):
+        for name, data in files.items():
+            self.file(f'{folder}/{name}', data)
+
+    def printed(self, said):
+        """The words of each command in the reasons, as his shell hands them over."""
+        start = f'{fha_launcher()} process '
+        return [shlex.split(c.removeprefix(start)) for c in re.findall(r'`([^`]+)`', said)
+                if c.startswith(start) and '<' not in c]
+
+    def new_records(self, before):
+        """What each new record says, without its id, and where its files are."""
+        out = []
+        for path in sorted(set(self.records()) - before):
+            meta = read_record(path)['meta']
+            files = [{**f, 'file': re.sub(r'(\d+-)?s-[0-9a-z]{10}', '', f['file'])} for f in meta['files']]
+            for listed in meta['files']:
+                self.assertTrue((self.archive / listed['file']).is_file(), listed)
+            out.append((meta['title'], meta['source_type'], str(meta.get('source_date')), str(meta.get('people')),
+                        (meta.get('physical_location') or {}).get('holder'), files))
+        return sorted(out, key=str)
+
+    def fresh(self, *layers):
+        self.archive = self.archive.parent / 'archive'
+        shutil.rmtree(self.archive)
+        for folder in ('documents', 'photos/1880', 'sources', 'people', 'notes'):
+            (self.archive / folder).mkdir(parents=True)
+        self.file('fha.yaml', b'roots:\n  photos: photos\n  documents: documents\n')
+        self.store.keywords.clear()
+        self.person()
+        for lay in layers:
+            lay()
+
+    def pile_makes(self, names, typed, layers):
+        """What the pile makes of the item with nothing in its way. An option it
+        does not take is left out, as he is told to do."""
+        for options in (typed, typed[:-2]):
+            self.fresh(*layers)
+            before = set(self.records())
+            rc, out, err = self.run_cli(*names, *TYPED, *options)
+            if made := self.new_records(before):
+                return made
+        self.fail(f'the pile files nothing: {names} {typed}\n{out}{err}')
+
+    def check(self, item, in_the_way, *, pile, each=EACH, typed=(), clear=None, names=None,
+              ending=(), of_two=False, same_place=True, add=lambda command: []):
+        """`item` and `in_the_way` lay their files, and `pile` is what he names.
+        Of the commands only those with this `ending` are run: one, or `of_two`,
+        one after the other. Where the command files another file than the pile
+        was to, `names` has it. `clear` lays what the pile then finds."""
+        for option in each:
+            with self.subTest(typed=option):
+                self.fresh(in_the_way, item)
+                said = self.run_cli(*pile, *TYPED, *typed, *option, '--dry-run')
+                commands = [c for c in self.printed('\n'.join(said[1:])) if c[len(c) - len(ending):] == [*ending]]
+                self.assertEqual(len(commands), 2 if of_two else 1, said)
+                before = set(self.records())
+                for command in commands:
+                    rc, out, err = self.run_cli(*command)
+                    self.assertEqual(rc, EXIT_CLEAN, f'{command}\n{out}{err}')
+                made, left = self.new_records(before), self.waiting()
+                want = self.pile_makes(names or pile, [*typed, *ending, *add(command), *option], clear or [item])
+                if not same_place:
+                    for listed in (f for record in (*made, *want) for f in record[-1]):
+                        listed['file'] = Path(listed['file']).name
+                self.assertEqual((made, left), (want, self.waiting()), commands)
+
+    def waiting(self):
+        return [p for p in self.tree() if p.startswith('inbox/') and not p.startswith('inbox/processed/')]
+
+    @staticmethod
+    def its_dest(command):
+        return ['--dest', command[command.index('--dest') + 1]]
+
+    # ── A photo of that name is in the library ───────────────────────────────
+
+    def test_a_name_that_is_taken_in_the_library(self):
+        def taken():
+            for folder in ('_from-archive', 'Farm visit', 'visit'):     # the last is what it would offer
+                self.lay(f'photos/{folder}', {'farm.png': OTHER, 'farm-back.png': _png(8)})
+        photos = [e for e in EACH if e not in (['--type', 'letter'], ['--physical-location', 'Aunt Ruth'],
+                                               ['--dest', 'Farm visit'])]
+        for files, typed, each, of_two in (
+                ({'farm.png': FRONT}, [], photos, False),
+                (PAIR, ['--variants', 'one'], photos[:2], False),
+                (PAIR, ['--variants', 'separate'], photos[:2], True)):
+            with self.subTest(files=list(files), typed=typed):
+                self.check(lambda: self.lay('inbox/visit', files), taken, pile=['inbox/visit/*'], typed=typed,
+                           each=each, of_two=of_two, same_place=False)
+
+    def test_the_folder_he_gave_has_that_name_already(self):
+        self.file('photos/Farm visit/farm.png', OTHER)
+        self.file('inbox/his farm/farm.png', FRONT)
+        self.person()
+        _rc, out, _err = self.run_cli('inbox/his farm/*', *TYPED, '--dest', 'Farm visit')
+        self.assertEqual(self.printed(out), [
+            ['inbox/his farm/farm.png', '--type', 'photo', *TYPED, '--dest', 'his farm']])
+        self.assertIn(f'--dest {shell_quote("his farm")}`', out)
+
+    def test_one_photo_by_itself_keeps_its_title_too(self):
+        self.file('photos/_from-archive/farm.png', OTHER)
+        self.file('inbox/visit/farm.png', FRONT)
+        self.person()
+        _rc, _out, err = self.run_cli('inbox/visit/farm.png', *TYPED, '--title', "Ada's farm")
+        [command] = self.printed(err)
+        self.assertEqual(self.run_cli(*command)[0], EXIT_CLEAN)
+        meta = self.record()['meta']
+        self.assertEqual((meta['title'], str(meta['source_date']), meta['files'][0]['file']),
+                         ("Ada's farm", '1901', 'photos/visit/farm.png'))
+
+    # ── Two of one name in the pile ──────────────────────────────────────────
+
+    def test_two_of_one_name_in_the_pile(self):
+        first = {'farm.png': OTHER, 'farm-back.png': _png(8)}
+        for files, typed in (({'farm.png': FRONT}, []), (PAIR, ['--variants', 'one'])):
+            with self.subTest(files=list(files)):
+                self.check(lambda: self.lay('inbox/b visit', files),
+                           lambda: self.lay('inbox/a', {name: first[name] for name in files}),
+                           pile=['inbox/a/*', 'inbox/b visit/*'], names=['inbox/b visit/*'], typed=typed,
+                           each=([], ['--type', 'photo']), clear=[lambda: self.lay('inbox/b visit', files),
+                                                                 lambda: self.lay('inbox/a', {
+                                                                     name: first[name] for name in files})],
+                           add=self.its_dest)
+
+    def test_the_folder_offered_is_free_after_the_pile_is_filed(self):
+        self.file('inbox/a/farm.png', OTHER)
+        self.file('inbox/b/farm.png', FRONT)
+        _rc, out, _err = self.run_cli('inbox/a/*', 'inbox/b/*', '--dest', 'b', '--yes')
+        [command] = self.printed(out)
+        self.assertEqual(self.its_dest(command), ['--dest', 'b-2'])
+        self.assertEqual((self.run_cli(*command)[0], self.waiting()), (EXIT_CLEAN, []))
+
+    # ── A set, and a back that is a document ─────────────────────────────────
+
+    def test_a_photo_and_its_back(self):
+        each = [e for e in EACH if e != ['--type', 'letter'] and '--variants' not in e]
+        for folder in ('inbox/visit', 'photos/1880'):
+            for answer in ('one', 'separate'):
+                with self.subTest(folder=folder, answer=answer):
+                    self.check(lambda: self.lay(folder, PAIR), lambda: None, pile=[f'{folder}/*'], each=each,
+                               ending=['--variants', answer])
+
+    def test_a_set_whose_back_has_notes_of_its_own(self):
+        notes = {'farm-back.notes.md': b'---\ntitle: Farm\n---\nIn the hand of Margaret Hartley.\n'}
+        self.lay('inbox/visit', PAIR | notes)
+        self.person()
+        _rc, out, _err = self.run_cli('inbox/visit/*', *TYPED, '--variants', 'one', '--dest', 'Farm visit')
+        [command] = self.printed(out)
+        self.assertEqual(self.run_cli(*command)[0], EXIT_CLEAN)
+        self.assertEqual([(str(r[2]), [f['file'] for f in r[-1]]) for r in self.new_records(set())],
+                         [('1901', ['photos/Farm visit/farm-back.png']), ('1901', ['photos/Farm visit/farm.png'])])
+
+    def test_one_source_is_offered_only_when_the_notes_allow_it(self):
+        notes = b'---\ntitle: Farm\n---\nIn the hand of Margaret Hartley.\n'
+        for back, command in (('png', ['inbox/farm.png', 'inbox/farm-back.png', '--variants', 'separate']),
+                              ('pdf', None)):
+            for names in (['inbox/farm*'], ['inbox']):
+                if names == ['inbox'] and back == 'pdf':
+                    continue
+                with self.subTest(back=back, names=names):
+                    self.fresh(lambda: self.lay('inbox', {'farm.png': FRONT, f'farm-back.{back}': BACK,
+                                                          'farm-back.notes.md': notes}))
+                    _rc, out, err = self.run_cli(*names)
+                    found = [c for c in self.printed(out + err) if '*' not in c[0]]
+                    self.assertEqual([c[:2] + c[-2:] for c in found], [command] if command else [])
+                    if names != ['inbox']:
+                        self.assertIn('Copy what they say into farm.notes.md', out)
+                    for words in found:
+                        self.assertEqual(self.run_cli(*words)[0], EXIT_CLEAN)
+                        self.assertEqual((len(self.records()), self.waiting()), (2, []))
+
+    def test_a_photo_filed_alone_names_the_back_that_was_left(self):
+        for answer in ('one', 'separate'):
+            for more in (['--dry-run'], []):
+                with self.subTest(answer=answer, more=more):
+                    self.fresh(lambda: self.lay('inbox', PAIR))
+                    _rc, out, _err = self.run_cli('inbox/farm.png', '--variants', answer, *more)
+                    self.assertIn('Note: this is farm.png alone. farm-back.png beside it in the inbox was not filed',
+                                  out)
+                    self.assertNotIn('no variations were found', out)
+
+    def test_a_back_that_is_a_document(self):
+        for option in EACH[:-1]:
+            if option == ['--type', 'letter']:
+                continue
+            with self.subTest(typed=option):
+                files = {'farm.png': FRONT, 'farm-back.pdf': PDF}
+                self.fresh(lambda: self.lay('inbox/visit', files))
+                _rc, out, _err = self.run_cli('inbox/visit/*', *TYPED, *option, '--dry-run')
+                [command] = self.printed(out)
+                rc, out, err = self.run_cli(*command)
+                self.assertEqual(rc, EXIT_CLEAN, f'{command}\n{out}{err}')
+                made = self.new_records(set())
+                kept = option if option[:1] == ['--physical-location'] else []
+                self.assertEqual(made, self.pile_makes(['inbox/visit/*'], ['--type', 'letter', *kept], [
+                    lambda: self.lay('inbox/visit', files)]))
+
+    # ── One he has already ───────────────────────────────────────────────────
+
+    def filed(self, files, folder='inbox/before', stype='photo'):
+        """The same files under other names, filed by the tool."""
+        def lay():
+            self.lay(folder, {name.replace('farm', 'house').replace('will', 'testament'): data
+                              for name, data in files.items()})
+            rc, out, err = self.run_cli(f'{folder}/*', '--type', stype, '--variants', 'one')
+            self.assertEqual(rc, EXIT_CLEAN, out + err)
+        return lay
+
+    def test_one_that_is_filed_already(self):
+        letters = [['--type', 'letter'], ['--physical-location', 'Aunt Ruth'], ['--dest', 'Farm visit'],
+                   ['--variants', 'one']]
+        for files, typed, each, stype in (
+                ({'farm.png': FRONT}, [], EACH, 'photo'),
+                (PAIR, ['--variants', 'one'], EACH[:2], 'photo'),
+                (PAIR, ['--variants', 'one', '--type', 'photo'],
+                 [['--physical-location', 'Aunt Ruth'], ['--dest', 'Farm visit']], 'photo'),
+                (LETTER, [], letters, 'letter'),
+                (PAIR, ['--type', 'letter'], letters[1:], 'photo')):
+            with self.subTest(files=list(files), typed=typed):
+                self.check(lambda: self.lay('inbox/visit', files), self.filed(files, stype=stype),
+                           pile=['inbox/visit/*'], typed=typed, each=each)
+
+    def test_a_folder_that_is_filed_already(self):
+        def before():
+            self.lay('inbox/before', {f'his-{name}': data for name, data in FOLDER.items() if name != 'notes.md'})
+            self.assertEqual(self.run_cli('inbox/before/*')[0], EXIT_CLEAN)
+        self.check(lambda: self.lay('inbox/deed', FOLDER), before, pile=['inbox/deed', 'inbox/deed/one.png'],
+                   each=[e for e in EACH if e != ['--type', 'letter']])
+
+    def test_one_that_came_in_before_under_the_same_name(self):
+        """Its original is kept under that name, so no command can file it as it is."""
+        for name, data in (('farm.png', FRONT), ('will.txt', b'the will')):
+            with self.subTest(name):
+                self.fresh(lambda: self.lay('inbox', {name: data}))
+                self.assertEqual(self.run_cli('inbox/*')[0], EXIT_CLEAN)
+                self.lay('inbox', {name: data})
+                _rc, out, _err = self.run_cli('inbox/*')
+                for command in self.printed(out):
+                    self.fail(command)
+                self.assertIn('rename this one in the inbox', out)
+
+    def test_a_set_of_which_only_the_front_is_filed(self):
+        """The back in his library joins the source of its front."""
+        self.lay('photos/1880', {'house.png': FRONT})
+        self.person()
+        self.assertEqual(self.run_cli('photos/1880/house.png')[0], EXIT_CLEAN)
+        self.lay('photos/1880', {'house-back.png': BACK})
+        self.catalog('photos/1880/house.png', 'photos/1880/house-back.png')
+        self.lay('inbox/visit', PAIR)
+        for typed in ([], ['--variants', 'one']):
+            _rc, out, _err = self.run_cli('inbox/visit/*', *TYPED, *typed)
+            [command] = self.printed(out)
+        rc, out, err = self.run_cli(*command)
+        self.assertEqual(rc, EXIT_CLEAN, f'{command}\n{out}{err}')
+        [record] = self.records()
+        self.assertEqual([(f['file'], f.get('role')) for f in read_record(record)['meta']['files']],
+                         [('photos/1880/house.png', None), ('photos/1880/house-back.png', 'back')])
+
+    # ── A copy in his library with no source yet ─────────────────────────────
+
+    def test_a_copy_that_has_no_source_yet(self):
+        for files, folder, typed, each in (
+                ({'farm.png': FRONT}, 'photos/1880', [], EACH),
+                (PAIR, 'photos/1880', ['--variants', 'one'], EACH[:5]),
+                (PAIR, 'photos/1880', ['--type', 'letter'], EACH[3:5]),
+                ({'farm.png': FRONT}, 'documents/letter', [], EACH),
+                (PAIR, 'documents/letter', ['--variants', 'one'], EACH[:5]),
+                (LETTER, 'documents/letter', [], EACH)):
+            with self.subTest(files=list(files), folder=folder, typed=typed):
+                def copy():
+                    self.lay(folder, files)
+                    if folder.startswith('photos'):
+                        (self.archive / '.cache/photos.sqlite').unlink(missing_ok=True)
+                        self.catalog(*(f'{folder}/{name}' for name in files))
+                one = ['--variants', 'one'] if typed == ['--type', 'letter'] else []
+                self.check(lambda: self.lay('inbox/visit', files), copy, pile=['inbox/visit/*'], typed=typed,
+                           each=each, names=[f'{folder}/*'], clear=[lambda: self.lay('inbox/visit', files), copy],
+                           add=lambda command: one)
+
+    def test_a_pair_he_has_is_said_before_he_is_asked_what_it_is(self):
+        """The command to file the copies in the inbox as one source would make a second of each."""
+        for folder, names in (('photos/1880', PAIR), ('photos/1880', {'farm.png': FRONT, 'farm-back.pdf': PDF})):
+            with self.subTest(names=list(names)):
+                self.fresh(lambda: self.lay('inbox', names))
+                for name, data in names.items():
+                    self.lay('documents/letter' if name.endswith('.pdf') else folder, {name: data})
+                (self.archive / '.cache/photos.sqlite').unlink(missing_ok=True)
+                self.catalog(*(f'{folder}/{name}' for name in names if name.endswith('.png')))
+                _rc, out, _err = self.run_cli('inbox/farm*', *TYPED, '--dry-run')
+                self.assertIn('which you already have', out)
+                self.assertNotIn('may be one photo', out)
+                for command in self.printed(out):
+                    self.assertFalse(command[0].startswith('inbox/'), command)
+                    self.assertEqual(self.run_cli(*command, '--yes')[0], EXIT_CLEAN)
+                self.assertEqual(self.waiting(), sorted(f'inbox/{name}' for name in names))
+                if names is PAIR:           # now that they have a source, a note is enough
+                    rc, out, _err = self.run_cli(
+                        'inbox/farm.png', 'inbox/farm-back.png', '--variants', 'one', '--yes')
+                    self.assertEqual((rc, out.count('which you already have')), (EXIT_CLEAN, 2), out)
+
+    def test_a_pair_that_is_filed_already_and_has_notes_on_its_back(self):
+        """One source for it would be refused, so that is not what he is given."""
+        self.filed(PAIR)()
+        self.lay('inbox', PAIR | {'farm-back.notes.md': b'---\ntitle: Farm\n---\nIn the hand of Ada.\n'})
+        for typed in ([], ['--variants', 'one']):
+            _rc, out, _err = self.run_cli('inbox/farm*', *typed)
+            self.assertIn('which you already have', out)
+            self.assertEqual([c[-2:] for c in self.printed(out)], [['--variants', 'separate']])
+
+    def test_naming_both_does_not_file_a_pair_whose_copies_have_no_source(self):
+        self.lay('photos/1880', PAIR)
+        self.catalog(*(f'photos/1880/{name}' for name in PAIR))
+        self.lay('inbox', PAIR)
+        rc, out, _err = self.run_cli('inbox/farm.png', 'inbox/farm-back.png', '--variants', 'one', '--yes')
+        self.assertEqual((rc, self.records()), (EXIT_ERRORS, []), out)
+        self.assertEqual(self.printed(out), [['photos/1880/farm.png', '--variants', 'one']])
+
+    def test_what_he_has_of_a_pair_is_said_with_the_question(self):
+        self.lay('photos/1880', {'house.png': FRONT})
+        self.catalog('photos/1880/house.png')
+        self.lay('inbox', PAIR)
+        _rc, out, _err = self.run_cli('inbox/farm*')
+        self.assertIn('farm.png is the same file as photos/1880/house.png, which you already have; the names say', out)
+
+    # ── A folder of separate files ───────────────────────────────────────────
+
+    def test_a_folder_of_separate_files(self):
+        for files, others in (({'farm.png': FRONT}, {}), (LETTER, {}), (LETTER | {'farm.png': FRONT}, {})):
+            for pile in (['inbox/visit', 'inbox/elm.txt'], ['inbox/visit']):
+                with self.subTest(files=list(files), pile=pile):
+                    if pile == ['inbox/visit'] and 'farm.png' not in files:
+                        continue            # by itself it is a folder with no photo in it
+                    self.check_a_folder(files, pile)
+
+    def check_a_folder(self, files, pile):
+        for option in EACH:
+            typed = ['--date', '1901', *option]
+            if len(pile) == 1 and option[:1] == ['--physical-location']:
+                continue                    # refused for a folder, with no command
+            with self.subTest(typed=option):
+                self.fresh(lambda: self.lay('inbox/visit', files))
+                _rc, out, err = self.run_cli(*pile, *typed, '--dry-run')
+                [command] = [c for c in self.printed(out + err) if c[0] == 'inbox/visit/*']
+                self.run_cli(*command)
+                made = self.new_records(set())
+                self.assertEqual(made, self.folder_pile(files, typed))
+
+    def folder_pile(self, files, typed):
+        for options in (typed, typed[:2]):
+            self.fresh(lambda: self.lay('inbox/visit', files))
+            self.run_cli('inbox/visit/*', *options)
+            if made := self.new_records(set()):
+                return made
+        self.fail(f'nothing filed: {typed}')
+
+    def test_one_photo_out_of_a_folder_is_named_with_its_back(self):
+        for option, filed in (([], ['photos/visit/farm.png', 'photos/visit/farm-back.png']),
+                              (['--dest', 'Farm visit'],
+                               ['photos/Farm visit/farm.png', 'photos/Farm visit/farm-back.png']),
+                              (['--type', 'letter'], None)):
+            with self.subTest(option):
+                self.fresh(lambda: self.lay('inbox/visit', PAIR | {'house.png': OTHER}))
+                _rc, _out, err = self.run_cli('inbox/visit', '--date', '1901', *option)
+                command = self.printed(err)[0]
+                rc, out, err = self.run_cli(*command)
+                self.assertEqual(rc, EXIT_CLEAN, f'{command}\n{out}{err}')
+                [(_title, stype, date, _people, _holder, files)] = self.new_records(set())
+                self.assertEqual((date, len(files)), ('1901', 2))
+                if filed:
+                    self.assertEqual([f['file'] for f in files], filed)
+                else:
+                    self.assertEqual(stype, 'letter')
+                self.assertTrue((self.archive / 'inbox/visit/house.png').is_file())
+
+    def test_a_title_is_kept_for_one_file_and_not_for_several(self):
+        for files, title in ((PAIR, 'farm'), ({'farm.png': FRONT}, 'The farm')):
+            with self.subTest(files=list(files)):
+                self.fresh(lambda: self.lay('inbox/visit', files))
+                _rc, _out, err = self.run_cli('inbox/visit', '--title', 'The farm')
+                for command, said in zip(self.printed(err), (title, 'farm'), strict=True):
+                    self.fresh(lambda: self.lay('inbox/visit', files))
+                    self.run_cli(*command, '--variants', 'one')
+                    self.assertEqual(self.record()['meta']['title'], said)
+
+    # ── A file that carries the id of a source that is not there ─────────────
+
+    def test_one_that_carries_a_lost_id(self):
+        def carries():
+            self.store.keywords[str(self.archive / 'photos/1880/farm.png')] = [f'SOURCE: {LOST}']
+
+        def nothing():
+            self.store.keywords.clear()
+
+        for files, folder, typed, each in (
+                ({'farm.png': FRONT}, 'photos/1880', [], EACH),
+                (PAIR, 'photos/1880', ['--variants', 'one'], EACH[:5]),
+                ({f'will_{LOST}.txt': b'the will'}, 'documents/letter', [], EACH)):
+            with self.subTest(files=list(files), typed=typed):
+                for option in each:
+                    fits = not (option[:1] == ['--dest'] or (
+                        option[:1] == ['--physical-location'] and folder.startswith('photos')))
+                    if not fits:
+                        continue            # the pile says so first, and names no command
+                    with self.subTest(typed=option):
+                        self.fresh(lambda: self.lay(folder, files), carries)
+                        _rc, out, _err = self.run_cli(f'{folder}/*', *TYPED, *typed, *option, '--dry-run')
+                        self.assertEqual(len(self.printed(out)), 1, out)
+                        [command] = self.printed(out)
+                        rc, out, err = self.run_cli(*command)
+                        self.assertEqual(rc, EXIT_CLEAN, f'{command}\n{out}{err}')
+                        [(_t, stype, date, people, holder, listed)] = self.new_records(set())
+                        self.assertIn(LOST, self.records()[0].name)
+                        self.assertEqual((date, len(listed)), ('1901', len(files)))
+                        self.assertIn(THOMAS, people)
+                        self.assertEqual(stype, option[1] if option[:1] == ['--type'] else
+                                         'photo' if folder.startswith('photos') else 'letter')
+                        self.assertEqual(holder, option[1] if option[:1] == ['--physical-location'] else None)
+
+
+if __name__ == '__main__':
+    unittest.main()

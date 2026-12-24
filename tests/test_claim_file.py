@@ -14,10 +14,12 @@ from __future__ import annotations
 import collections
 import contextlib
 import io
+import itertools
 import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1183,6 +1185,253 @@ class WhatItSaysTests(_Case):
                 rc, said = self.run_file(self.drafts(CENSUS_RECORD + '  ai_pass: {by: a-model}\n'))
                 self.assertEqual((rc, _lib.read_text_exact(source)), (3, before), said)
                 self.assertIn('would not read as it does now', said)
+
+
+# ── A couple who are close family ────────────────────────────────────────────
+
+class CoupleOrFamilyTests(_Case):
+    """A marriage that only lists two people makes them the couple. Nobody
+    ends up married to a recorded parent, child, brother or sister without a
+    line that says so."""
+    PEOPLE = '  new_people:\n    father: {name: Ellis Reed}\n    girl: {name: Nell Reed}\n'
+    MARRIED = '    - {type: marriage, value: Married, persons: [girl, father]}\n'
+    FIRST = f'- source: {BIBLE}\n{PEOPLE}  facts:\n{MARRIED}'
+    HER_BIRTH = (f'- source: {CENSUS}\n  facts:\n    - {{type: birth, value: Born, '
+                 f'role: {{child: {BIBLE}/girl, parent: {BIBLE}/father}}}}\n')
+
+    def both_ways(self, path: Path) -> tuple[int, str]:
+        """The preview, then the run: the same records wait, for the same reasons."""
+        waits = []
+        for more in (['--dry-run'], []):
+            rc, said = self.run_file(path, *more, '--json')
+            waits.append((rc, [(r['source_id'], [re.sub('line [0-9]+|[pc]-[0-9a-z]{10}', '', w['text']) for w in r['why']])
+                               for r in json.loads(said)['data']['records']]))
+        self.assertEqual(*waits)
+        return rc, said
+
+    def mend(self, path: Path, old: str, new: str) -> None:
+        text = path.read_text(encoding='utf-8')
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding='utf-8')
+
+    def test_a_stopped_run_is_finished_when_a_marriage_only_lists_two(self) -> None:
+        path, real, count = self.drafts(CENSUS_RECORD + self.FIRST), claim_file.write_text_exact_atomic, [0]
+
+        def write(target, text):
+            real(target, text)
+            count[0] += 1
+            if count[0] == 1:                           # the ids are noted, and nothing else is written
+                raise KeyboardInterrupt
+        with mock.patch.object(claim_file, 'write_text_exact_atomic', write):
+            self.run_file(path)
+        self.assertIn('id: c-', path.read_text(encoding='utf-8'))
+        rc, said = self.run_file(path)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.values(BIBLE).count('Married'), 1)
+
+    def test_a_birth_with_a_mistake_in_it_counts(self) -> None:
+        for good, wrong in (('value: Born', 'value: Born, date: 1871-13'), ('value: Born', 'value: Born, dat: 1871'),
+                            ('type: birth', 'type: brith'), ('type: birth', 'tpye: birth'), ('role:', 'rolle:'),
+                            ('parent:', 'parnet:'), (CENSUS, 's-4f5f215e61'), ('facts:', 'fatcs:')):
+            with self.subTest(wrong):
+                self.root = self.copy(f'mistake{abs(hash(wrong))}')
+                before = self.files()
+                path = self.drafts(self.FIRST + self.HER_BIRTH.replace(good, wrong))
+                rc, said = self.both_ways(path)
+                self.assertEqual((rc, self.files()), (3, before), said)
+                self.assertIn('is recorded as a parent of Nell Reed', said)
+                self.assertIn('(line 9)', said)         # where it says so, since that fact has no id yet
+                self.mend(path, 'persons: [girl, father]', 'role: {spouse: girl, parent: father}')
+                self.mend(path, wrong, good)
+                rc, said = self.run_file(path)
+                self.assertEqual(rc, 0, said)
+                self.assertNotIn('Nothing was held back', said)
+
+    def test_a_birth_that_names_a_later_record_counts(self) -> None:
+        path = self.drafts(self.HER_BIRTH + self.FIRST)
+        rc, said = self.both_ways(path)
+        self.assertEqual(rc, 3, said)
+        self.assertIn('is recorded as a parent of', said)
+
+    def married(self) -> tuple[Path, str, str, str]:
+        """The marriage is in, by an earlier run. The file, and the ids."""
+        path = self.drafts(self.FIRST)
+        self.assertEqual(self.run_file(path)[0], 0)
+        text = path.read_text(encoding='utf-8')
+        return (path, *(re.search(rf'{before}id: (\S+),', text)[1] for before in ('girl: {', 'father: {', '- {')))
+
+    def test_a_birth_after_the_marriage_went_in_is_said(self) -> None:
+        path, girl, father, marriage = self.married()
+        with path.open('a', encoding='utf-8') as fh:
+            fh.write(self.HER_BIRTH)
+        rc, said = self.both_ways(path)
+        self.assertEqual(rc, 0, said)
+        birth, = [r for r in json.loads(said)['data']['records'] if r['source_id'] == CENSUS]
+        note, = [n for n in birth['notes'] if 'Nothing was held back' in n['text']]
+        self.assertEqual(note['line'], birth['facts'][0]['line'])
+        for word in (girl, father, marriage, birth['facts'][0]['id'], 'is recorded as a parent of Nell Reed'):
+            self.assertIn(word, note['text'])
+        self.assertIn(note['text'], self.run_file(path)[1])         # as long as it stands, also after a killed run
+        self.take_the_advice(note['text'])
+        self.assertNotIn('Nothing was held back', self.run_file(path)[1])
+
+    def take_the_advice(self, said: str) -> None:
+        """Run the command a warning prints, as it stands."""
+        command, out = re.search(r'`[^`]*(claim c-\w{10} --[^`]*)`', said)[1], io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = claim._standalone_main([*shlex.split(command)[1:], '--root', str(self.root)])
+        self.assertEqual(rc, 0, f'{command}\n{out.getvalue()}')
+
+    def test_the_command_of_the_warning_runs_as_it_stands(self) -> None:
+        """Whoever else has a part keeps it, whichever words the marriage uses."""
+        married = {
+            'a witness': f'type: marriage, role: {{spouse: [girl, father], witness: {THOMAS}}}',
+            'other words': f'type: divorce, role: {{husband: father, wife: girl, informant: [father, {FRANCES}]}}',
+            'her mother': f'type: marriage, role: {{spouse: [girl, father], mother: {FRANCES}}}',
+            'one with no part': f'type: marriage, role: {{spouse: [girl, father]}}, persons: [girl, father, {AMY}]',
+            'he is a witness too': f'type: marriage, role: {{spouse: [girl, father], officiant: [father, {THOMAS}]}}',
+            'a relationship': 'type: relationship, role: {spouse: [girl, father]}'}
+        ties = {'parent': '{type: birth, value: Born, role: {child: GIRL, parent: FATHER}}',
+                'sibling': '{type: relationship, subtype: biological, value: One family, role: {sibling: [GIRL, FATHER]}}'}
+        for n, ((what, marriage), (tie, fact)) in enumerate(itertools.product(married.items(), ties.items())):
+            with self.subTest(what, tie=tie):
+                self.root = self.copy(f'advice{n}')
+                path = self.drafts(f'- source: {BIBLE}\n{self.PEOPLE}  facts:\n    - {{value: Married, {marriage}}}\n')
+                self.assertEqual(self.run_file(path)[0], 0)
+                ids = dict(re.findall(r'(girl|father): \{id: (\S+),', path.read_text(encoding='utf-8')))
+                there, = [c for c in _lib.claims_in_text(_lib.read_text_exact(self.source(BIBLE))) if c['value'] == 'Married']
+                more = self.drafts(f'- source: {CENSUS}\n  facts:\n    - ' + fact.replace(
+                    'GIRL', ids['girl']).replace('FATHER', ids['father']) + '\n', 'more.yaml')
+                rc, said = self.run_file(more)
+                self.assertEqual((rc, said.count('Nothing was held back')), (0, 1), said)
+                self.take_the_advice(said)
+                self.assertNotIn('Nothing was held back', self.run_file(more)[1])
+                now, = [c for c in _lib.claims_in_text(_lib.read_text_exact(self.source(BIBLE))) if c['id'] == there['id']]
+                for pid in (THOMAS, FRANCES):           # nobody else gained or lost a part
+                    self.assertEqual(*([word for word, who in c['roles'].items() if pid in str(who)] for c in (there, now)))
+
+    def test_a_marriage_that_names_somebody_without_an_id_gets_a_sentence(self) -> None:
+        _path, girl, father, marriage = self.married()
+        source = self.source(BIBLE)
+        text = _lib.read_text_exact(source)
+        at = text.index(marriage)
+        head, tail = text[:at], text[at:]
+        source.write_text(head + tail.replace('  roles:\n', '  roles:\n    witness: ["Somebody Else"]\n', 1), encoding='utf-8')
+        index.build_index(self.root, _lib.load_fha_yaml(self.root))
+        rc, said = self.run_file(self.drafts(self.HER_BIRTH.replace(f'{BIBLE}/girl', girl).replace(
+            f'{BIBLE}/father', father), 'more.yaml'))
+        self.assertEqual(rc, 0, said)
+        self.assertIn(f'say who did in {marriage} by hand', said)
+        self.assertNotIn(f'claim {marriage} --', said)
+
+    def test_a_misspelled_sibling_is_a_mistake(self) -> None:
+        fact = (f'- source: {CENSUS}\n  facts:\n    - {{type: relationship, subtype: biological, value: One family, '
+                f'role: {{WORD: [{BIBLE}/girl, {BIBLE}/father]}}}}\n')
+        before = self.files()
+        for word in ('sibbling', 'siblings', 'brother', 'sisters', 'brohter'):
+            with self.subTest(word):
+                rc, said = self.both_ways(self.drafts(self.FIRST + fact.replace('WORD', word)))
+                self.assertEqual((rc, self.files()), (3, before), said)
+                self.assertIn('--role sibling:', said)
+                self.assertIn('as siblings, so say who married', said)
+
+    def test_a_mistake_counts_beside_a_good_fact_of_its_record(self) -> None:
+        birth = f'{{type: birth, value: Born, dat: 1871, role: {{child: {BIBLE}/girl, parent: {BIBLE}/father}}}}'
+        good = f'{{type: residence, value: Here, persons: [{THOMAS}]}}'
+        for facts in (f'[{good}, {birth}]', f'[{birth}, {good}]', f'\n    - {good}\n    - {birth}',
+                      f'\n    - {birth}\n    - {good}'):
+            with self.subTest(facts):
+                rc, said = self.both_ways(self.drafts(f'{self.FIRST}- source: {CENSUS}\n  facts: {facts}\n'))
+                self.assertEqual(rc, 3, said)
+                self.assertIn('is recorded as a parent of Nell Reed', said)
+
+    def test_a_marriage_that_is_in_counts_while_its_record_waits(self) -> None:
+        """Its record has gained a fact with a mistake, and there is no index to ask."""
+        path, girl, father, _marriage = self.married()
+        birth = self.HER_BIRTH.replace(f'{BIBLE}/girl', girl).replace(f'{BIBLE}/father', father)
+        with path.open('a', encoding='utf-8') as fh:
+            fh.write('    - {type: residence, value: Here, dat: 1871}\n' + birth)
+        (self.root / '.cache' / 'index.sqlite').unlink()
+        rc, said = self.both_ways(path)
+        self.assertEqual(rc, 1, said)
+        self.assertIn('has the two as a couple', said)
+
+    def test_a_couple_of_the_archive_is_said_too(self) -> None:
+        """Their marriage is in no record of this file, only in the index."""
+        _path, girl, father, marriage = self.married()
+        facts = {
+            'parent of': f'{{type: birth, value: Born, role: {{child: {girl}, father: {father}}}}}',
+            'both recorded as children of': f'{{type: birth, value: Born, role: {{child: {girl}, parent: {AMY}}}}}\n'
+                            f'    - {{type: birth, value: Born too, role: {{child: {father}, parent: {AMY}}}}}',
+            'as siblings': f'{{type: relationship, subtype: biological, value: Of one family, '
+                           f'role: {{sibling: [{girl}, {father}]}}}}'}
+        for n, (says, fact) in enumerate(facts.items()):
+            with self.subTest(says):
+                rc, said = self.run_file(self.drafts(f'- source: {CENSUS}\n  facts:\n    - {fact}\n', f'{n}.yaml'),
+                                         '--dry-run')
+                self.assertEqual(rc, 0, said)
+                self.assertEqual(said.count('Nothing was held back'), 1, said)
+                self.assertIn(says, said)
+                self.assertIn(marriage, said)
+
+    def test_a_couple_who_are_no_family_or_never_married_are_not_named(self) -> None:
+        path, girl, father, _marriage = self.married()
+        with path.open('a', encoding='utf-8') as fh:
+            fh.write(f'- source: {CENSUS}\n  facts:\n'
+                     f'    - {{type: birth, value: A child, role: {{child: {THOMAS}, parent: [{girl}, {father}]}}}}\n'
+                     f'    - {{type: birth, value: Not his, negated: true, role: {{child: {girl}, parent: {father}}}}}\n')
+        rc, said = self.run_file(path)
+        self.assertEqual(rc, 0, said)
+        self.assertNotIn('Nothing was held back', said)
+
+    def test_what_is_said_of_either_of_the_two_counts(self) -> None:
+        """Brother and sister, by the birth of each on a record of its own."""
+        for pair in ('girl, father', 'father, girl'):
+            births = [f'- source: {sid}\n  facts:\n    - {{type: birth, value: Born, '
+                      f'role: {{child: {BIBLE}/{who}, parent: {THOMAS}}}}}\n'
+                      for sid, who in ((CENSUS, 'girl'), (NOTICE, 'father'))]
+            rc, said = self.both_ways(self.drafts(self.FIRST.replace('girl, father', pair) + ''.join(births)))
+            self.assertEqual(rc, 3, said)
+            self.assertIn('are both recorded as children of', said)
+
+    def test_a_record_waits_with_the_earlier_one_of_its_source(self) -> None:
+        text = (f'- source: {BIBLE}\n{self.PEOPLE}  facts:\n    - {{type: residence, value: Here, persons: [girl]}}\n'
+                f'- source: {CENSUS}\n  facts:\n    - {{type: marriage, value: Married, '
+                f'persons: [{BIBLE}/girl, {BIBLE}/father]}}\n' + CENSUS_RECORD
+                + self.HER_BIRTH.replace(CENSUS, NOTICE))
+        path = self.drafts(text)
+        rc, said = self.both_ways(path)
+        self.assertEqual(rc, 1, said)
+        first, second = [r for r in json.loads(said)['data']['records'] if r['source_id'] == CENSUS]
+        self.assertEqual([r['status'] for r in (first, second)], ['waits', 'waits'])
+        self.assertIn(f'line {first["line"]}', second['why'][0]['text'])
+        self.assertNotIn('was changed while this ran', said)
+        self.mend(path, f'persons: [{BIBLE}/girl, {BIBLE}/father]',
+                  f'role: {{spouse: {BIBLE}/girl, parent: {BIBLE}/father}}')
+        rc, said = self.run_file(path)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.values(CENSUS)[-2:], ['Married', 'Thomas Hartley kept bees'])
+
+    def test_many_marriages_of_one_couple_are_asked_about_once(self) -> None:
+        """What is gone through does not grow with the square of the records."""
+        real, seen = _lib.claim_owed_relationship_entries, {}
+        for records in (5, 20):
+            count = [0]
+
+            def owed(*args, **kw):
+                count[0] += 1
+                return real(*args, **kw)
+            marriage = '    - {type: marriage, value: Married, persons: [%s, %s]}\n' % (THOMAS, 'p-6f7g8h9jka')
+            sources = [p for p in _lib.walk_files(self.root / 'sources', suffix='.md')
+                       if '```yaml' in p.read_text(encoding='utf-8')]
+            text = ''.join(f'- source: {sources[n % len(sources)].stem[-12:]}\n  facts:\n{marriage}'
+                           for n in range(records))
+            with mock.patch.object(claim_file, 'claims_in_text', lambda _text: []), \
+                    mock.patch.object(claim, 'claims_in_text', lambda _text: []), \
+                    mock.patch.object(_lib, 'claim_owed_relationship_entries', owed):
+                rc, said = self.run_file(self.drafts(text), '--dry-run')
+            seen[records] = count[0]
+        self.assertLessEqual(seen[20], 4 * seen[5] + 4, seen)
 
 
 # ── One look, one index update ───────────────────────────────────────────────
