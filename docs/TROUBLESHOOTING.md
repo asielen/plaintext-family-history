@@ -26,13 +26,17 @@ Nothing here is a disaster. Your archive is plain files, you have backups, and m
 fha helper on
 ```
 
-From then on your computer starts a short round every 15 minutes. It takes up the records you changed by hand (in Notepad, Obsidian or a file browser), so that search and the timelines know of them. Once a day it also brings the whole index up to date, checks every record, so that `fha report` has a new check to show you, and refreshes the photo catalog and your private preview if you have them. On Windows it does that when nobody has touched the computer for ten minutes; on a Mac or Linux, after 1 a.m. It never changes a record, and no window opens. When you start something yourself, the helper stops within a moment and goes on later.
+From then on your computer starts a short round every 15 minutes. It takes up the records you changed by hand (in Notepad, Obsidian or a file browser), so that search and the timelines know of them. Once a day it also brings the whole index up to date, checks every record, so that `fha report` has a new check to show you, and refreshes the photo catalog and your private preview if you have them. It does that after 1 a.m., once you have run no `fha` command for ten minutes and, on Windows, not touched the computer for as long. It never changes a record, and no window opens. When you start something yourself, the helper stops within a moment. It tries again after 15 minutes, then after an hour, then after four hours, and then the next night.
 
 **See that it runs.** Run `fha helper`. It says when the last round was and what it did, what the last whole check found, and what went wrong if something did. The first round comes within 15 minutes. To see one at once, run `fha helper round`, or `fha helper round --long` for the whole daily part. On a laptop with Windows it waits while you are on battery. On a Mac, an archive in Documents or on the Desktop may need Full Disk Access for Python (System Settings, Privacy & Security, Full Disk Access).
 
 If you move the archive or install another Python, run `fha helper on` again. That puts it right.
 
+**When a drive is away.** The daily part waits until your documents and photos can be reached, so that the check does not call every file on a missing drive lost. `fha helper` names the folder. Connect the drive, and the helper goes on by itself.
+
 **Turn it off.** Run `fha helper off`.
+
+**Before you delete an archive folder,** run `fha helper off` in it. Otherwise the entry stays in your computer's scheduler. It does no harm there, since it stops at once when the archive is gone. To remove it later, open **Task Scheduler** on Windows and delete the task whose name begins with `Family archive helper`. On a Mac, delete the file whose name begins with `Family-archive-helper` in the `Library/LaunchAgents` folder of your home folder. On Linux, run `crontab -e` and delete the line with `fha helper` in it.
 
 **If you once set up a nightly task by hand,** it goes on working, and the helper does all of it and more, so you can delete it. On Windows, open **Task Scheduler** from the Start menu, click **Task Scheduler Library**, right-click your task (`Refresh family archive index`, if you used the name we suggested), and choose **Delete**. On a Mac or Linux, run `crontab -e` and delete the line with `fha index` in it.
 

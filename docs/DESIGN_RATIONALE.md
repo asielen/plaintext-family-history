@@ -969,5 +969,7 @@ Because nothing depends on it, a helper that stopped working weeks ago is no dan
 - **A watcher on the folders.** Windows drops notices when many files change at once, a network or USB drive may send none, and what changed while the watcher was off is never told. A look at the times of the files finds everything, so the look would have to stay beside the watcher.
 - **One task per chore.** Five entries are five things to set up, to check and to remember on the next computer, and they would have to be kept from running over each other.
 - **Letting the owner's command wait its turn.** The helper would then cost him the time it is meant to save. Its work is always cheaper to do again than his minute.
+- **Trying again at every round after a stop.** The check and the photo scan begin anew each time, so on a day of steady work the computer would be busy without end and nothing would get done.
+- **Doing the long work without the drive that is away.** The day would count as done, with a check that calls every file there missing.
 - **Ending it straight from the command that wants the archive.** An assistant often runs under an account that may write in the archive but may not end another program. A note in `.cache/` works for both.
 - **Turning it on at install.** It changes his computer, not only his archive, so it is his to ask for.

@@ -91,6 +91,7 @@ from _lib import (
     INDEX_REBUILT_KEY,
     index_rounds,
     note_index_rounds,
+    open_photo_catalog,
     index_merge_survivors,
     join_claim_roles,
     configure_utf8_stdout,
@@ -276,6 +277,7 @@ configure_utf8_stdout()
 #    refresh_index           - `fha report`: what changed, with a full rebuild's warnings
 #    _outside_now / _refresh_plan - what changed outside the record files
 #    _Reach / away_text      - the folders nobody can look into now, and the line about them
+#    folders_away            - the same question for the helper, before its long work
 #    _catch_up               - the nightly look through the document folders
 #    _prove_part             - a thirtieth of the records read again and compared
 #
@@ -2037,9 +2039,9 @@ class _FiledFiles:
 
 
 def fill_fingerprints(archive_root: Path, fha_config: dict, on_start=None,
-                      seconds: float = _FILL_SECONDS) -> int:
+                      seconds: float | None = None) -> int:
     """Read filed pictures that have no fingerprint in the index yet, for
-    `seconds` at most, and return how many. What is left waits for the
+    `_FILL_SECONDS` at most (or `seconds`), and return how many. What is left waits for the
     next run; meanwhile `_lib.HeldFiles` reads such a picture when its size
     fits. `on_start(how many are still to read)` is called first, if any are.
 
@@ -2069,7 +2071,8 @@ def fill_fingerprints(archive_root: Path, fha_config: dict, on_start=None,
         if rows and on_start is not None:
             on_start(len(rows))
         now = time.monotonic()
-        until, save_at = now + seconds, now + _FILL_SAVE_SECONDS
+        until = now + (_FILL_SECONDS if seconds is None else seconds)
+        save_at = now + _FILL_SAVE_SECONDS
         for rowid, alias, size, mtime_ns in rows:
             if time.monotonic() > until:
                 break
@@ -4534,6 +4537,28 @@ def _rebuild_would_lose(archive_root: Path, fha_config: dict) -> list[str]:
             except OSError:
                 names = [*names, entry.rstrip('/')]
     return names
+
+
+def folders_away(archive_root: Path, fha_config: dict) -> list[str]:
+    """The folders of `roots:` that cannot be reached now and hold files of the
+    archive: those that records list (`_Reach`), and the photo library when
+    the photo catalog has photos of it. The helper asks before its long work.
+    A folder that nothing is known of, as in a new archive, is not named."""
+    if is_working_copy(archive_root):
+        return []
+    reach = _Reach(archive_root, fha_config)
+    with contextlib.suppress(sqlite3.Error):
+        catalog = open_photo_catalog(archive_root)
+        if catalog is not None:
+            with contextlib.closing(catalog):
+                if catalog.execute("SELECT 1 FROM photos WHERE path NOT LIKE 'MISSING:%' LIMIT 1").fetchone():
+                    reach._root_away('photos', listed=True)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if db_path.is_file():
+        with (contextlib.suppress(sqlite3.Error),
+              contextlib.closing(sqlite3.connect(str(db_path))) as conn):
+            reach.look_at_roots(conn)
+    return [name for name in reach.names if name not in reach.unused]
 
 
 # ── The rows proven a part at a time ──────────────────────────────────────────

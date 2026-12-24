@@ -3078,8 +3078,9 @@ Have the slow work done ahead, by one small task on this computer.
 Every 15 minutes it takes up the records you changed by hand and reads new
 pages and pictures ahead. Once a day it brings the index up to date, checks
 the whole archive, and refreshes the photo catalog and your private preview if
-you have them. On Windows it does that when nobody has used the computer for
-ten minutes; on a Mac or Linux, after 1 a.m.
+you have them. It does that after 1 a.m., when no other fha command has run
+for ten minutes and, on Windows, nobody has touched the computer for as long.
+It waits while a drive with your documents or photos is not connected.
 
 It never changes a record, and nothing needs it: without the helper every
 command gives the same answer, only later. When you start something, the

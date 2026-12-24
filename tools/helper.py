@@ -14,7 +14,8 @@ was not waiting for it.
 The computer's own scheduler starts a round every 15 minutes, and the round
 ends when its work is done: nothing stays in memory. A round has a short part
 (take up records changed by hand, read new pages and pictures ahead) and, once
-a day, a long part (`CHORES`). It writes below `.cache/` and `generated/`
+a day, a long part (`CHORES`), when no other fha command has run for ten
+minutes and every folder of the archive can be reached. It writes below `.cache/` and `generated/`
 alone, so everything it makes can be made again, and no command needs it.
 
 Stepping aside. The round holds the heavy-run lock, marked as the helper's,
@@ -32,10 +33,10 @@ CODE MAP
   run_system                - the one door to schtasks, launchctl and crontab
   entry_name, windows_task, mac_agent, cron_line - the entry for each system
   add_entry, remove_entry, is_on                 - put it in, take it out, look
-  idle_seconds, resting, helper_day              - when there is something to do
+  idle_seconds, resting, helper_day, _must_wait  - when there is something to do
   CHORES, run_chore, run_round                   - a round, seen from the round
   chore_main, read_ahead                         - a chore, seen from its process
-  status_lines, trouble                          - what status, doctor and report say
+  status_lines, doctor_line, trouble             - what status, doctor and report say
   register, _cmd_helper, _standalone_main        - the command line
 """
 from __future__ import annotations
@@ -68,6 +69,7 @@ from _lib import (
     EXIT_FAILURE,
     EXIT_WARNINGS,
     HELPER_CHORE_ENV,
+    FhaConfigError,
     HeavyRunBusy,
     Result,
     ask_helper_to_step_aside,
@@ -76,6 +78,7 @@ from _lib import (
     helper_note_path,
     is_markup_text_file,
     load_fha_yaml,
+    note_index_rounds,
     pid_is_running,
     resolve_path,
     resolve_root_arg,
@@ -86,7 +89,12 @@ from _lib import (
 configure_utf8_stdout()
 
 EVERY_MINUTES = 15
-QUIET_SECONDS = 600        # the long part starts when nobody was at the computer this long
+QUIET_SECONDS = 600        # the long part starts when nobody was at the computer, and no
+                           # other fha command ran, for this long
+# How long the long part waits after it was cut short or failed once, twice and
+# three times in one day; after that, until the next day. A minute less than it
+# says in the guide, because a round never starts at the exact second.
+RETRY_AFTER = (14 * 60, 59 * 60, 239 * 60)
 READ_AHEAD_SECONDS = 120   # the most a short part spends on pages and pictures
 DAY_STARTS_AT = 1          # o'clock: the long part of a new day may begin
 GRACE_SECONDS = 1.5        # a chore asked to stop is ended after this long
@@ -106,8 +114,11 @@ CREATE_NO_WINDOW = 0x08000000
 # long    when a day's long part was done    done    chore -> the day it was last done
 # failed  chore -> [times in a row, why]     since   when it was turned on
 # entry   the name of its entry here         root    the archive's folder at that time
+# tries   [day, times, when]: the long part was begun and not finished
+# away    the folders it could not reach, for which the long part waits
 _STATE_KINDS = {'round': (int, float), 'did': str, 'long': (int, float), 'done': dict,
-                'failed': dict, 'since': (int, float), 'entry': str, 'root': str}
+                'failed': dict, 'since': (int, float), 'entry': str, 'root': str,
+                'tries': list, 'away': str}
 
 
 def _folder(root: Path) -> Path:
@@ -128,6 +139,8 @@ def read_state(root: Path) -> dict:
         name: entry for name, entry in state.get('failed', {}).items()
         if isinstance(entry, list) and len(entry) == 2
         and isinstance(entry[0], int) and isinstance(entry[1], str)}
+    if [type(value) for value in state.get('tries', ())] not in ([str, int, float], [str, int, int]):
+        state.pop('tries', None)
     return state
 
 
@@ -141,11 +154,14 @@ def note_state(root: Path, /, **notes) -> None:
 
 
 def write_log(root: Path, text: str) -> None:
-    """Add lines to the log, with the time, and drop the oldest."""
+    """Add lines to the log, with the time, and drop the oldest. One line that
+    says what the last one says is left out: a drive can be away for weeks."""
     path = _folder(root) / 'log.txt'
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         old = path.read_text(encoding='utf-8', errors='replace').splitlines() if path.is_file() else []
+        if old and text == old[-1].partition('  ')[2]:
+            return
         new = [f'{datetime.datetime.now():%Y-%m-%d %H:%M}  {line}' for line in text.splitlines()]
         path.write_text('\n'.join([*old, *new][-LOG_LINES:]) + '\n', encoding='utf-8')
     except OSError:
@@ -304,6 +320,11 @@ def _write_crontab(lines: list[str]) -> None:
         raise HelperError(f'your crontab could not be written: {err or "crontab gave no reason"}')
 
 
+def _windows_reason(said: str) -> str:
+    """What schtasks answered, to stand inside a sentence of ours."""
+    return said.strip().removeprefix('ERROR: ').rstrip('.') or 'it gave no reason'
+
+
 def add_entry(root: Path, name: str) -> None:
     """Put the entry in, in place of one of the same name. Raises HelperError."""
     system = this_system()
@@ -320,7 +341,7 @@ def add_entry(root: Path, name: str) -> None:
             xml.write_text(windows_task(root, python, user, datetime.datetime.now()), encoding='utf-16')
             code, out, err = run_system(['schtasks', '/Create', '/TN', name, '/XML', str(xml), '/F'])
         if code:
-            raise HelperError(f'Windows did not take the task: {err or out.strip() or "it gave no reason"}')
+            raise HelperError(f'Windows did not take the task: {_windows_reason(err or out)}')
     elif system == 'mac':
         path = mac_agent_path(name)
         try:
@@ -349,7 +370,7 @@ def remove_entry(name: str) -> bool:
     if system == 'windows':
         code, out, err = run_system(['schtasks', '/Delete', '/TN', name, '/F'])
         if code:
-            raise HelperError(f'Windows did not delete the task: {err or out.strip() or "it gave no reason"}')
+            raise HelperError(f'Windows did not delete the task: {_windows_reason(err or out)}')
     elif system == 'mac':
         run_system(['launchctl', 'unload', '-w', str(mac_agent_path(name))])
         try:
@@ -378,13 +399,14 @@ def is_on(root: Path) -> bool:
     return has_entry(entry_name(root))
 
 
-def _remove_entry_of_old_place(root: Path) -> None:
+def _remove_entry_of_old_place(root: Path) -> bool:
     """The archive was moved or renamed: take out the entry for where it was.
-    Not when an archive is still there, since then this one is a copy."""
+    Not when an archive is still there, since then this one is a copy. False
+    when there was none."""
     state = read_state(root)
     old = state.get('root')
-    if old and state.get('entry') not in (None, entry_name(root)) and not (Path(old) / 'fha.yaml').is_file():
-        remove_entry(state['entry'])
+    return bool(old and state.get('entry') not in (None, entry_name(root))
+                and not (Path(old) / 'fha.yaml').is_file() and remove_entry(state['entry']))
 
 
 # ── When there is something to do ─────────────────────────────────────────────
@@ -407,14 +429,16 @@ def idle_seconds() -> float | None:
     return ((ctypes.windll.kernel32.GetTickCount() - last.dwTime) & 0xFFFFFFFF) / 1000
 
 
-def _fha_ran_since(root: Path, when: float) -> bool:
+def _fha_ran_since(root: Path, when: float, until: float = float('inf')) -> bool:
     """Has another command written in `.cache/` since? Nearly every one that
     writes a record does (the index, the lock), and none has to know of the
-    helper for it. The helper notes the time once its own writing is done."""
+    helper for it. The helper notes the time once its own writing is done.
+    `until` is now, for a caller that must not wait for a time still to come
+    (the clock was set back)."""
     try:
         with os.scandir(root / '.cache') as entries:
             times = [entry.stat().st_mtime for entry in entries if entry.is_file()]
-        return max([os.stat(root / '.cache').st_mtime, *times]) > when
+        return any(when < time_ <= until for time_ in [os.stat(root / '.cache').st_mtime, *times])
     except OSError:
         return True
 
@@ -424,6 +448,16 @@ def resting(root: Path, state: dict, now: float, idle: float | None) -> bool:
     round? Then there is nothing new to take up, and the disk is left alone."""
     last = state.get('round', 0)
     return idle is not None and 0 < last <= now and idle > now - last and not _fha_ran_since(root, last)
+
+
+def _must_wait(root: Path, state: dict, now: float) -> bool:
+    """Is it too early for the long part? It is while the owner is at work
+    here, since each of its chores begins anew after a stop, and for a while
+    after it was cut short or failed, longer each time."""
+    if _fha_ran_since(root, now - QUIET_SECONDS, now):         # its own last round counts too
+        return True
+    day, times, when = state.get('tries', ('', 0, 0))
+    return day == helper_day(now) and (times > len(RETRY_AFTER) or 0 <= now - when < RETRY_AFTER[times - 1])
 
 
 def helper_day(now: float) -> str:
@@ -465,7 +499,7 @@ CHORES = (
 AHEAD = 'ahead'          # the short part; its last line of output says what it did
 NOTHING = 'found nothing new'
 _COULD_NOT = {chore.name: chore.failed for chore in CHORES} | {
-    AHEAD: 'take up what you changed', 'round': 'finish a round'}
+    AHEAD: 'take up what you changed', 'round': 'finish a round', 'settings': 'read your settings'}
 
 
 def _console_python() -> str:
@@ -533,18 +567,38 @@ def _clear_note(root: Path) -> None:
         helper_note_path(root).unlink(missing_ok=True)
 
 
+def _away_text(away: list[str]) -> str:
+    return (f'The daily part waits, because this could not be reached: {", ".join(away)}. Connect the drive, or '
+            'let the cloud folder sync. If you emptied the folder yourself, put any file in it.')
+
+
 def run_round(root: Path, *, long: bool = False, clock: Callable[[], float] = time.time,
               idle: Callable[[], float | None] = idle_seconds,
               start: Callable[[Path, str], tuple[int | None, str]] = run_chore) -> Result:
     """One round. `long` does all of the long part now, whatever the hour.
 
+    The long part does not begin while a folder of the archive cannot be
+    reached: the check would count each file there as missing, and the preview
+    would lose its pages. A chore during which one went away is not done.
+
     `data['ended']` is why it ended: 'away' (the archive cannot be reached),
-    'resting', 'busy', 'aside' (it made way for another command) or 'done'.
-    Tests pass the clock, the idle time and what a chore answers."""
+    'settings' (fha.yaml cannot be read), 'resting', 'busy', 'aside' (it made
+    way for another command) or 'done'. Tests pass the clock, the idle time
+    and what a chore answers."""
+    import index
     if not (root / 'fha.yaml').is_file():
         return Result(data={'ended': 'away'})
     state, now = read_state(root), clock()
     day, done, failed = helper_day(now), dict(state.get('done', {})), dict(state.get('failed', {}))
+    try:
+        config = load_fha_yaml(root, strict=True)
+    except FhaConfigError as e:
+        why = str(e).splitlines()[0].split('. ')[0]
+        failed['settings'] = [failed.get('settings', [0])[0] + 1,
+                              f'{why}. Run `fha doctor` to see what it should look like']
+        note_state(root, round=now, did='did nothing', failed=failed)
+        return Result(ok=False, exit_code=EXIT_FAILURE, data={'ended': 'settings'}).add(
+            'error', _failures({'settings': failed['settings']})[0])
     due = [chore.name for chore in CHORES if chore.here(root) and (long or done.get(chore.name) != day)]
 
     def quiet() -> bool:
@@ -552,19 +606,27 @@ def run_round(root: Path, *, long: bool = False, clock: Callable[[], float] = ti
         return long or still is None or still >= QUIET_SECONDS
 
     steps = [AHEAD] if long or not resting(root, state, now, idle()) else []
-    if due and quiet():
+    if due and quiet() and (long or not _must_wait(root, state, now)):
         steps += due
     if not steps:
         return Result(data={'ended': 'resting'}).add(
             'info', 'Nothing to do: nobody has used the computer since the last round.')
-    did, ended = [], 'done'
+    did, ended, began, away = [], 'done', False, []
     try:
         with heavy_run_lock(root, 'fha helper', wait=False, helper=True):
             _clear_note(root)                  # left by someone who has gone on since
             try:
                 for name in steps:
-                    if name != AHEAD and not quiet():
-                        break                  # somebody is back: the rest waits
+                    if name != AHEAD:
+                        if not quiet():
+                            break              # somebody is back: the rest waits
+                        away = index.folders_away(root, config)
+                        if away:
+                            break
+                        if not began:
+                            # Noted first: a computer switched off meanwhile counts too.
+                            began, tries = True, state.get('tries', [day, 0, now])
+                            note_state(root, tries=[day, tries[1] + 1 if tries[0] == day else 1, now])
                     code, said = start(root, name)
                     if code is None:
                         ended = 'aside'
@@ -575,9 +637,12 @@ def run_round(root: Path, *, long: bool = False, clock: Callable[[], float] = ti
                     failed.pop(name, None)
                     if name == AHEAD:
                         did += [said] if said != NOTHING else []
-                    else:
-                        done[name] = day
-                        did.append(next(c.did for c in CHORES if c.name == name))
+                        continue
+                    away = index.folders_away(root, config)
+                    if away:
+                        break
+                    done[name] = day
+                    did.append(next(c.did for c in CHORES if c.name == name))
             finally:
                 _clear_note(root)
     except HeavyRunBusy as busy:
@@ -587,19 +652,27 @@ def run_round(root: Path, *, long: bool = False, clock: Callable[[], float] = ti
     # is no failure, and this round came to its end.
     failed = {name: entry for name, entry in failed.items()
               if name == AHEAD or any(c.name == name and c.here(root) for c in CHORES)}
+    if began and ended == 'done' and not any(name in failed for name in due):
+        note_state(root, tries=None)
     if due and all(done.get(name) == day for name in due) and ended == 'done':
         note_state(root, long=clock())
+    if began or away or not due:
+        note_state(root, away=', '.join(away) or None)
     # Noted once the lock is gone, so that all of the helper's own writing in
     # .cache/ is older than this time (`_fha_ran_since`).
     note_state(root, round=clock(), done=done, failed=failed,
-               did=', '.join(did) or ('made way for another command' if ended == 'aside' else NOTHING))
+               did=', '.join(did) or ('made way for another command' if ended == 'aside' else
+                                      'could not do its work' if failed else NOTHING))
     result = Result(data={'ended': ended, 'did': did})
-    if did or ended == 'done':
+    if did or (ended == 'done' and not failed and not away):
         result.add('info', f'The helper {", ".join(did) or NOTHING}.')
     if ended == 'aside':
         result.exit_code = EXIT_WARNINGS
         result.add('info', 'Another fha command wanted the archive, so the helper stopped. '
                            'It goes on with the rest at a later round.')
+    if away:
+        result.exit_code = EXIT_WARNINGS
+        result.add('info', _away_text(away))
     if failed:
         result.ok, result.exit_code = False, EXIT_FAILURE
         for line in _failures(failed):
@@ -723,7 +796,7 @@ def _failures(failed: dict) -> list[str]:
     """One plain line for each chore that did not work."""
     return [f'The helper could not {_COULD_NOT.get(name, name)}'
             + (f' ({times} times in a row)' if times > 1 else '')
-            + f': {why.removeprefix("ERROR: ").rstrip(".")}. It tries again by itself.'
+            + f': {why.removeprefix("ERROR: ").rstrip(".: ")}. It tries again by itself.'
             for name, (times, why) in sorted(failed.items())]
 
 
@@ -737,6 +810,8 @@ def status_lines(root: Path, *, on: bool) -> list[str]:
                      + (state.get('did') or NOTHING) + '.')
         if state.get('long'):
             lines[1] += f' Daily part last done: {last_check.when_text(state["long"])}.'
+        if state.get('away'):
+            lines.append(_away_text([state['away']]))
     elif on:
         lines.append(f'It has not run yet; the first round comes within {EVERY_MINUTES} minutes.')
     check = last_check.when_and_counts(root)
@@ -752,10 +827,12 @@ def status_lines(root: Path, *, on: bool) -> list[str]:
 def doctor_line(root: Path) -> str:
     """What `fha doctor` says, after "helper: "."""
     if not is_on(root):
-        return 'off; nothing needs it, and `fha helper on` has the slow work done ahead'
+        return 'off; nothing needs it'
     state = read_state(root)
     if state.get('failed'):
         return f'on, but something did not work: run `fha helper`; what it did is in {_folder(root) / "log.txt"}'
+    if state.get('away'):
+        return 'on, but the daily part waits for a folder that cannot be reached: run `fha helper`'
     return 'on, ' + (f'last round {last_check.when_text(state["round"])}' if state.get('round') else 'no round yet')
 
 
@@ -784,10 +861,11 @@ def run_on(root: Path) -> Result:
         _remove_entry_of_old_place(root)
         add_entry(root, name)
     except HelperError as e:
-        return Result(ok=False, exit_code=EXIT_FAILURE).add('error', f'The helper was not turned on: {e}.')
+        return Result(ok=False, exit_code=EXIT_FAILURE).add('error', (
+            f'The helper was not turned on: {e}. Everything works without it.'))
     note_state(root, entry=name, root=str(root), since=time.time())
     when = ('when nobody has used the computer for ten minutes' if this_system() == 'windows'
-            else 'at the first round after 1 a.m.')
+            else 'after 1 a.m., when you have run no fha command for ten minutes')
     return Result().add('info', (
         'The helper is on for this archive. Every 15 minutes it takes up what you changed by hand,\n'
         f'and reads new pages and pictures ahead. Once a day, {when},\n'
@@ -798,15 +876,19 @@ def run_on(root: Path) -> Result:
 
 
 def run_off(root: Path) -> Result:
-    """Stop a round that is running, and take the entry out."""
+    """Stop a round that is running, and take the entry out. When the helper
+    last looked through the document folders is forgotten with it, or every
+    report from then on would say how long ago that was."""
     ask_helper_to_step_aside(root)
     try:
-        _remove_entry_of_old_place(root)
-        was_on = remove_entry(entry_name(root))
+        moved = _remove_entry_of_old_place(root)
+        was_on = remove_entry(entry_name(root)) or moved
     except HelperError as e:
         return Result(ok=False, exit_code=EXIT_FAILURE).add('error', f'The helper was not turned off: {e}.')
     if _folder(root).is_dir():
-        note_state(root, entry=None, root=None, since=None)
+        note_state(root, entry=None, root=None, since=None, away=None)
+    if was_on and (root / '.cache').is_dir():
+        note_index_rounds(root, documents=None, documents_before=None)
     return Result().add('info', 'The helper is off. Everything works as before, only some of it later.' if was_on
                         else 'The helper was not on for this archive, so there was nothing to turn off.')
 
@@ -836,7 +918,7 @@ def _cmd_round(root: Path, long: bool) -> int:
             note_state(root, failed=failed)
         result = Result(ok=False, exit_code=EXIT_FAILURE).add('error', _failures({'round': failed['round']})[0])
     for message in result.messages:
-        if result.data.get('ended') not in ('resting', 'busy'):
+        if result.data.get('ended') not in ('resting', 'busy') and message.text != f'The helper {NOTHING}.':
             write_log(root, message.text)
         if not unseen:
             print(message.text)
@@ -855,8 +937,9 @@ Have the slow work done ahead, by one small task on this computer.
 Every 15 minutes it takes up the records you changed by hand and reads new
 pages and pictures ahead. Once a day it brings the index up to date, checks
 the whole archive, and refreshes the photo catalog and your private preview if
-you have them. On Windows it does that when nobody has used the computer for
-ten minutes; on a Mac or Linux, after 1 a.m.
+you have them. It does that after 1 a.m., when no other fha command has run
+for ten minutes and, on Windows, nobody has touched the computer for as long.
+It waits while a drive with your documents or photos is not connected.
 
 It never changes a record, and nothing needs it: without the helper every
 command gives the same answer, only later. When you start something, the

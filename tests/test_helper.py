@@ -6,9 +6,9 @@ What each group holds the helper to:
   EntryTests      - the exact entry for Task Scheduler, launchd and cron, with
                     awkward folder names; on twice, off, off when never on;
   RoundTests      - when a round does nothing, the short part, the long part
-                    once a day, taking up again after an interruption, a
-                    damaged state file (the clock and the idle time are passed
-                    in, and no chore runs);
+                    once a day, how long it waits after an interruption, a
+                    folder that is away, a damaged state file (the clock and
+                    the idle time are passed in, and no chore runs);
   StepAsideTests  - a real second process holds the archive as the helper, and
                     whoever wants it gets it in time;
   PhotoTests      - the photo commands beside a scan of the helper's;
@@ -42,6 +42,7 @@ sys.path.insert(0, str(TOOLS))
 import _lib  # noqa: E402
 import fha  # noqa: E402
 import helper  # noqa: E402
+import index  # noqa: E402
 import last_check  # noqa: E402
 import photoindex  # noqa: E402
 
@@ -237,9 +238,49 @@ class EntryTests(ArchiveCase):
                 self.assertFalse((self.root / '.cache').exists())
                 self.assertIsNone(computer.crontab)
 
+    def test_off_after_the_archive_has_moved(self) -> None:
+        for system in ('windows', 'mac', 'linux'):
+            with self.subTest(system):
+                computer = FakeComputer()
+                self.on_system(system, computer)
+                root = self.make_archive(f'{system} before')
+                self.cli('on', root)
+                moved = root.rename(self.home / f'{system} after')
+                code, said = self.cli('off', moved)
+                self.assertEqual((code, said.splitlines()[0][:18]), (0, 'The helper is off.'))
+                self.assertEqual((computer.tasks, computer.loaded, computer.crontab or ''), ({}, set(), ''))
+                self.assertIn('was not on', self.cli('off', moved)[1])
+
+    def test_windows_does_not_take_the_task(self) -> None:
+        def refuses(argv: list[str], text: str | None = None) -> tuple[int, str, str]:
+            return (1, '', 'ERROR: Access is denied.') if '/Create' in argv or '/Delete' in argv else (0, '', '')
+        self.on_system('windows', refuses)
+        self.assertEqual(self.cli('on'), (
+            3, 'ERROR: The helper was not turned on: Windows did not take the task: Access is denied. '
+               'Everything works without it.\n'))
+        self.assertNotIn('since', helper.read_state(self.root))
+        self.assertEqual(self.cli('off'), (
+            3, 'ERROR: The helper was not turned off: Windows did not delete the task: Access is denied.\n'))
+
+    def test_turned_off_nobody_speaks_of_its_last_look(self) -> None:
+        self.on_system('linux', FakeComputer())
+        self.cli('on')
+        long_ago = time.time() - 40 * 86400
+        for note in ('documents', 'documents_before'):
+            _lib.note_index_rounds(self.root, part=4, **{note: long_ago})
+        self.assertEqual(index.last_finished_look(self.root), long_ago)
+        self.cli('off')
+        self.assertIsNone(index.last_finished_look(self.root))
+        self.assertEqual(_lib.index_rounds(self.root), {'part': 4})
+        # Another job than the helper may have made the note.
+        _lib.note_index_rounds(self.root, documents=long_ago)
+        self.cli('off')
+        self.assertEqual(index.last_finished_look(self.root), long_ago)
+
     def test_status_says_on_and_off(self) -> None:
         self.on_system('linux', FakeComputer())
         self.assertIn('is off', self.cli('status')[1])
+        self.assertEqual(helper.doctor_line(self.root), 'off; nothing needs it')
         self.cli('on')
         said = self.cli('status')[1]
         self.assertIn('is on', said)
@@ -271,7 +312,11 @@ class RoundTests(ArchiveCase):
         self.answers: dict[str, tuple[int | None, str]] = {}
         self.ran: list[str] = []
 
-    def round(self, at: float = MIDDAY, idle: float | None = None, **more) -> _lib.Result:
+    def round(self, at: float = MIDDAY, idle: float | None = None, wrote: float | None = None,
+              **more) -> _lib.Result:
+        """A round at that time, when a command last wrote in .cache/ at
+        `wrote` (an hour earlier, unless a test says)."""
+        self.settle(at - HOUR if wrote is None else wrote)
         self.ran = []
 
         def start(_root: Path, name: str) -> tuple[int | None, str]:
@@ -281,7 +326,7 @@ class RoundTests(ArchiveCase):
 
     def settle(self, at: float) -> None:
         """As if everything in .cache/ was written at that time."""
-        for path in [*(self.root / '.cache').iterdir(), self.root / '.cache']:
+        for path in [*(self.root / '.cache').glob('*'), *self.root.glob('.cache')]:
             os.utime(path, (at, at))
 
     def test_away(self) -> None:
@@ -301,27 +346,26 @@ class RoundTests(ArchiveCase):
 
     def test_resting(self) -> None:
         self.round(MIDDAY, idle=0)
-        self.settle(MIDDAY - 1)
         later = MIDDAY + 900
-        self.assertEqual(self.round(later, idle=1).data['ended'], 'done')
+        self.assertEqual(self.round(later, idle=1, wrote=MIDDAY - 1).data['ended'], 'done')
         helper.note_state(self.root, round=MIDDAY, done=dict.fromkeys(('index', 'check'), helper.helper_day(MIDDAY)))
-        self.settle(MIDDAY - 1)
-        self.assertEqual(self.round(later, idle=901).data['ended'], 'resting')
+        self.assertEqual(self.round(later, idle=901, wrote=MIDDAY - 1).data['ended'], 'resting')
         self.assertEqual(self.round(later, idle=None).data['ended'], 'done')      # Mac, Linux: not known
         helper.note_state(self.root, round=MIDDAY)
-        self.settle(MIDDAY + 60)                                                  # an fha command has run
-        self.assertEqual(self.round(later, idle=901).data['ended'], 'done')
+        self.assertEqual(self.round(later, idle=901, wrote=MIDDAY + 60).data['ended'], 'done')
 
     def test_a_clock_set_back_does_not_put_it_to_sleep(self) -> None:
-        self.round(MIDDAY + 400 * 86400)
-        self.settle(MIDDAY - 1)
-        self.assertIn('ahead', (self.round(MIDDAY, idle=HOUR), self.ran)[1])
+        late = MIDDAY + 400 * 86400
+        self.answers = {'index': (None, '')}
+        self.round(late)
+        self.answers = {}
+        self.round(MIDDAY, idle=HOUR, wrote=late)
+        self.assertEqual(self.ran, ['ahead', 'index', 'check'])
 
     def test_long_part_waits_for_a_quiet_ten_minutes_and_runs_once_a_day(self) -> None:
         self.round(MIDDAY, idle=30)
         self.assertEqual(self.ran, ['ahead'])
-        self.settle(MIDDAY + 60)                    # a command has run since
-        self.round(MIDDAY, idle=600)
+        self.round(MIDDAY + 700, idle=600)
         self.assertEqual(self.ran, ['ahead', 'index', 'check'])
         self.round(MIDDAY + 11 * HOUR, idle=None)
         self.assertEqual(self.ran, ['ahead'])
@@ -331,6 +375,116 @@ class RoundTests(ArchiveCase):
         self.assertEqual(self.ran, ['ahead', 'index', 'check'])
         self.round(MIDDAY + 13.2 * HOUR, idle=0, long=True)
         self.assertEqual(self.ran, ['ahead', 'index', 'check'])
+
+    def test_long_part_waits_until_no_command_has_run_for_ten_minutes(self) -> None:
+        self.round(MIDDAY, wrote=MIDDAY - 590)
+        self.assertEqual(self.ran, ['ahead'])
+        self.assertNotIn('tries', helper.read_state(self.root))
+        # A round started by hand right after it does not hide that command.
+        self.round(MIDDAY + 5, wrote=MIDDAY)
+        self.assertEqual(self.ran, ['ahead'])
+        self.round(MIDDAY + 900, wrote=MIDDAY + 5)
+        self.assertEqual(self.ran, ['ahead', 'index', 'check'])
+        self.round(MIDDAY + 1000, wrote=MIDDAY + 990, long=True)
+        self.assertEqual(self.ran, ['ahead', 'index', 'check'])
+
+    def test_it_waits_longer_after_each_interruption_or_failure(self) -> None:
+        """A computer in use all day: 15 minutes, 1 hour, 4 hours, tomorrow."""
+        for answer in ((None, ''), (3, 'ERROR: the disk is full')):
+            with self.subTest(answer):
+                helper.note_state(self.root, tries=None, done=None, failed=None, round=None)
+                self.answers = {'index': answer, 'check': answer}
+                tried = []
+                for n in range(4 * 24):             # from noon, every 15 minutes
+                    self.round(MIDDAY + n * 900)
+                    if 'index' in self.ran:
+                        tried.append(n / 4)
+                self.assertEqual(tried, [0, .25, 1.25, 5.25, 13, 13.25, 14.25, 18.25])
+
+    def test_a_computer_switched_off_meanwhile_counts_as_an_interruption(self) -> None:
+        def switched_off(_root: Path, name: str) -> tuple[int, str]:
+            if name == 'index':
+                raise KeyboardInterrupt
+            return 0, helper.NOTHING
+        self.settle(MIDDAY - HOUR)
+        with self.assertRaises(KeyboardInterrupt):
+            helper.run_round(self.root, clock=lambda: MIDDAY, idle=lambda: None, start=switched_off)
+        self.round(MIDDAY + 600)
+        self.assertEqual(self.ran, ['ahead'])
+        self.round(MIDDAY + 900)
+        self.assertEqual(self.ran, ['ahead', 'index', 'check'])
+        self.assertNotIn('tries', helper.read_state(self.root))
+
+    def drive(self) -> Path:
+        """A documents drive with one file that a record lists."""
+        drive = self.home / 'drive'
+        drive.mkdir()
+        (drive / 'letter.txt').write_text('Dear Ann', encoding='utf-8')
+        (self.root / 'fha.yaml').write_text(
+            f'roots:\n  documents: {drive.as_posix()}\n  photos: photos\n', encoding='utf-8')
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+            conn.execute('CREATE TABLE source_files(path, exists_on_disk)')
+            conn.execute("INSERT INTO source_files VALUES ('documents/letter.txt', 1)")
+        return drive
+
+    def test_the_long_part_waits_for_a_folder_that_is_away(self) -> None:
+        drive, elsewhere = self.drive(), self.home / 'elsewhere'
+
+        def left_behind(*names: str) -> None:
+            drive.mkdir()
+            for name in names:
+                (drive / name).touch()
+        for case, leave in (('no folder', lambda: None), ('an empty one', left_behind),
+                            ("the system's own files", lambda: left_behind('desktop.ini', 'Thumbs.db', '.DS_Store'))):
+            for long in (False, True):
+                with self.subTest(case, long=long):
+                    helper.note_state(self.root, done=None, tries=None)
+                    drive.rename(elsewhere)
+                    leave()
+                    result = self.round(long=long)
+                    self.assertEqual((self.ran, result.exit_code), (['ahead'], 1))
+                    said = 'The daily part waits, because this could not be reached: documents ('
+                    self.assertIn(said, result.messages[-1].text)
+                    self.assertIn(said, '\n'.join(helper.status_lines(self.root, on=True)))
+                    self.assertEqual(helper.read_state(self.root).get('done'), {})
+                    with mock.patch.object(helper, 'is_on', lambda root: True):
+                        self.assertIn('the daily part waits', helper.doctor_line(self.root))
+                    shutil.rmtree(drive, ignore_errors=True)
+                    elsewhere.rename(drive)
+                    self.round(MIDDAY + 900)
+                    self.assertEqual(self.ran, ['ahead', 'index', 'check'], 'no wait once it is back')
+                    self.assertNotIn(said, '\n'.join(helper.status_lines(self.root, on=True)))
+
+    def test_a_chore_during_which_a_drive_went_away_is_not_done(self) -> None:
+        drive = self.drive()
+        self.settle(MIDDAY - HOUR)
+
+        def start(_root: Path, name: str) -> tuple[int, str]:
+            self.ran.append(name)
+            if name == 'check':
+                drive.rename(self.home / 'elsewhere')
+            return 0, ''
+        helper.run_round(self.root, clock=lambda: MIDDAY, idle=lambda: None, start=start)
+        self.assertEqual(self.ran, ['ahead', 'index', 'check'])
+        self.assertEqual(list(helper.read_state(self.root)['done']), ['index'])
+
+    def test_a_folder_that_nothing_is_known_of_is_not_waited_for(self) -> None:
+        self.drive()                                # and there is no photos folder
+        self.round()
+        self.assertEqual(self.ran, ['ahead', 'index', 'check'])
+
+    def test_a_broken_settings_file_is_said_in_one_whole_sentence(self) -> None:
+        good = (self.root / 'fha.yaml').read_text(encoding='utf-8')
+        (self.root / 'fha.yaml').write_text('roots: [\n', encoding='utf-8')
+        result = self.round()
+        self.assertEqual((self.ran, result.exit_code), ([], 3))
+        self.assertEqual([m.text for m in result.messages], [
+            'The helper could not read your settings: fha.yaml has a problem on line 2, column 1. '
+            'Run `fha doctor` to see what it should look like. It tries again by itself.'])
+        self.assertIn(result.messages[0].text, helper.status_lines(self.root, on=True))
+        (self.root / 'fha.yaml').write_text(good, encoding='utf-8')
+        self.round()
+        self.assertEqual(helper.read_state(self.root)['failed'], {})
 
     def test_photos_and_preview_only_where_there_are_some(self) -> None:
         (self.root / '.cache' / 'photos.sqlite').touch()
@@ -352,6 +506,7 @@ class RoundTests(ArchiveCase):
         self.assertEqual(helper.read_state(self.root)['long'], MIDDAY + 900)
 
     def test_the_rest_waits_when_somebody_is_back(self) -> None:
+        self.settle(MIDDAY - HOUR)
         idle = iter([700, 700, 700, 5])
         helper.run_round(self.root, clock=lambda: MIDDAY, idle=lambda: next(idle),
                          start=lambda _root, name: self.ran.append(name) or (0, ''))
@@ -366,7 +521,7 @@ class RoundTests(ArchiveCase):
         said = '\n'.join(helper.status_lines(self.root, on=True))
         self.assertIn('could not check the whole archive (2 times in a row): the disk is full. It tries', said)
         self.answers = {'check': (2, 'errors in the records are what a check is for')}
-        self.round(MIDDAY + 1800)
+        self.round(MIDDAY + 900 + HOUR)
         self.assertEqual(helper.read_state(self.root)['failed'], {})
 
     def test_a_damaged_state_file_means_never_ran(self) -> None:
@@ -388,6 +543,9 @@ class RoundTests(ArchiveCase):
         lines = (self.root / '.cache' / 'helper' / 'log.txt').read_text(encoding='utf-8').splitlines()
         self.assertEqual(len(lines), helper.LOG_LINES)
         self.assertTrue(lines[-1].endswith('2 299'))
+        helper.write_log(self.root, '2 299')
+        path = self.root / '.cache' / 'helper' / 'log.txt'
+        self.assertEqual(path.read_text(encoding='utf-8').splitlines(), lines, 'the same line is not said twice')
 
 
 # ── Stepping aside ────────────────────────────────────────────────────────────
@@ -435,6 +593,15 @@ def holder(root: Path, command: str, is_helper: bool):
         yield proc
     finally:
         proc.communicate(timeout=30)
+
+
+def still_runs(pid: int) -> bool:
+    """As `_lib.pid_is_running`, but a process that has ended and that nobody
+    has asked after (Linux keeps its number) does not run."""
+    with contextlib.suppress(OSError):
+        if Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'Z':
+            return False
+    return _lib.pid_is_running(pid)
 
 
 def wait_for(path: Path, seconds: float = 30) -> str:
@@ -536,9 +703,7 @@ class StepAsideTests(StubbornCase):
                                 text=True, start_new_session=True)
 
     def test_a_chore_stops_when_asked_and_when_its_round_is_gone(self) -> None:
-        nobody = subprocess.Popen([sys.executable, '-c', ''])
-        nobody.wait()
-        for parent in ('os.getppid()', str(nobody.pid)):
+        for parent in ('os.getppid()', self.nobody()):
             with self.subTest(parent=parent):
                 ready = self.root / 'ready.txt'
                 ready.unlink(missing_ok=True)
@@ -549,6 +714,30 @@ class StepAsideTests(StubbornCase):
                 self.assertEqual(proc.wait(timeout=20), helper.STOPPED, proc.stdout.read())
                 proc.stdout.close()
                 _lib.helper_note_path(self.root).unlink(missing_ok=True)
+
+    def nobody(self) -> str:
+        """The number of a process that has ended."""
+        gone = subprocess.Popen([sys.executable, '-c', ''])
+        gone.wait()
+        return str(gone.pid)
+
+    def test_a_chore_that_nobody_is_left_to_end_ends_itself(self) -> None:
+        """Its round is gone, and it does not listen: it takes along what it started."""
+        child = self.root / 'child.txt'
+        proc = self.chore('index', (
+            'import signal, subprocess; signal.signal(signal.SIGINT, signal.SIG_IGN); '
+            'p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL, '
+            f'stderr=subprocess.DEVNULL); Path({str(child)!r}).write_text(str(p.pid)); time.sleep(60)'), self.nobody())
+        try:
+            pid = int(wait_for(child))
+            self.assertNotIn(proc.wait(timeout=8), (0, helper.STOPPED, helper.FINISHED))
+            until = time.monotonic() + 5
+            while still_runs(pid) and time.monotonic() < until:
+                time.sleep(0.05)
+            self.assertFalse(still_runs(pid))
+        finally:
+            helper._end(proc)
+            proc.stdout.close()
 
     def test_a_chore_that_breaks_is_a_failure(self) -> None:
         code, said = helper.run_chore(self.root, 'index', [sys.executable, '-c', 'raise SystemExit(1)'])
@@ -599,6 +788,13 @@ class PhotoTests(StubbornCase):
         self.assertEqual(seen, [('stale', 10)] * 3)
         self.assertEqual(self.find('barn')[1], 0)
         self.assertEqual(self.find('wagon')[1], 70)
+
+    def test_a_library_that_only_the_catalog_knows_can_be_away_too(self) -> None:
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+            conn.execute("DELETE FROM source_files WHERE path LIKE 'photos/%'")
+        self.assertEqual(index.folders_away(self.root, self.config), [])
+        (self.root / 'photos').rename(self.root.parent / 'elsewhere')
+        self.assertEqual(index.folders_away(self.root, self.config), ['photos'])
 
     def test_a_scan_that_is_ended_leaves_the_catalog_readable(self) -> None:
         code = (f'import os, sys; sys.path.insert(0, {str(TOOLS)!r}); import _lib, photoindex\n'
@@ -686,6 +882,42 @@ class RealRoundTests(ExampleCase):
         self.assertIn('read 1 saved page', out.getvalue())
         self.assertEqual(helper._pages_to_read(self.root, self.config), [])
 
+    def test_the_short_part_reads_no_longer_than_its_two_minutes(self) -> None:
+        """And keeps each page as it is read: it can be ended at any moment."""
+        self.assertEqual(helper.READ_AHEAD_SECONDS, 120)
+        pages = [self.root / 'documents' / f'page {n}.html' for n in range(4)]
+        for page in pages:
+            page.write_text('<html><body><p>A saved page.</p></body></html>', encoding='utf-8')
+        clock, kept, given = [0.0], [], []
+
+        def fifty_seconds(path: Path) -> str:
+            with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'page-text.sqlite')) as conn:
+                kept.append(conn.execute('SELECT count(*) FROM page_text').fetchone()[0])
+            clock[0] += 50
+            return 'A saved page.'
+        (self.root / '.cache' / 'page-text.sqlite').unlink(missing_ok=True)
+        with (mock.patch.object(time, 'monotonic', lambda: clock[0]),
+              mock.patch.object(_lib, 'read_searchable_text', fifty_seconds),
+              mock.patch.object(helper, '_pages_to_read', lambda root, config: pages),
+              mock.patch.object(index, 'fill_fingerprints', lambda *a, seconds: given.append(seconds) or 0),
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            helper.read_ahead(self.root)
+        self.assertEqual(kept, [0, 1, 2])
+        self.assertIn('read 3 saved pages', out.getvalue())
+        self.assertEqual(given, [0.0], 'nothing is left for the pictures')
+
+    def test_pictures_are_read_no_longer_than_allowed(self) -> None:
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+            conn.execute('UPDATE source_files SET fingerprint = NULL')
+        clock = [0.0]
+
+        def fifty_seconds(path: Path) -> str:
+            clock[0] += 50
+            return 'f'
+        with (mock.patch.object(index, 'kept_fingerprint', fifty_seconds),
+              mock.patch.object(time, 'monotonic', lambda: clock[0])):
+            self.assertEqual(index.fill_fingerprints(self.root, self.config, seconds=20), 1)
+
     def test_the_short_part_leaves_a_full_rebuild_for_later(self) -> None:
         (self.root / '.cache' / 'index.sqlite').unlink()
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -722,6 +954,11 @@ class RealRoundTests(ExampleCase):
         log = (self.root / '.cache' / 'helper' / 'log.txt').read_text(encoding='utf-8')
         self.assertIn('The helper took up 1 changed record', log)
         self.assertNotIn('Traceback', log)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            helper._cmd_round(self.root, False)
+        self.assertEqual(out.getvalue(), 'The helper found nothing new.\n')
+        self.assertEqual((self.root / '.cache' / 'helper' / 'log.txt').read_text(encoding='utf-8'), log,
+                         'the log says nothing of a round with nothing to do')
 
 
 if __name__ == '__main__':
