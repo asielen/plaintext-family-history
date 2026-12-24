@@ -39135,6 +39135,10 @@ class _SiteBuilder:
             'row:person_variant': grouped('SELECT person_id, variant FROM person_variants'),
             'row:place_name': grouped('SELECT place_id, alt_name FROM place_names'),
             'row:place_history': grouped('SELECT * FROM place_history'),
+            # The larger place each place is in, kept whole: the one a place
+            # was moved out of counts its people and records no longer.
+            'row:within': {lid: normalize_id(str(row['within']))
+                           for lid, row in self.place_meta.items() if row['within']},
             # The town each claim's place reads as (the place boxes beside a
             # person's timeline): a registry change can make the words "Easton,
             # New York" a different town, so the page of everyone whose
@@ -39164,9 +39168,8 @@ class _SiteBuilder:
         family tree (it counts from the home person, so it can change far
         from the edit), the searches logged for them, the owner's family
         guesses (`relationships:` with `status: hypothesis`, kept whole, since
-        a guess taken back must still reach the person it named), the larger
-        place each place is in (kept whole too, for the one it was moved out
-        of), and the year, which the completeness ring counts ages from."""
+        a guess taken back must still reach the person it named), and the
+        year, which the completeness ring counts ages from."""
         groups: dict[str, list] = {}
         for g in self._surname_groups():
             for pid in g['pids']:
@@ -39190,8 +39193,6 @@ class _SiteBuilder:
         numbers = {pid: self._ancestor_number_here(pid) for pid in self.person_pages}
         return {'row:surname_groups': groups, 'row:search_log': searches, 'row:guess': guesses,
                 'row:family_number': {pid: n for pid, n in numbers.items() if n},
-                'row:within': {lid: normalize_id(str(row['within']))
-                               for lid, row in self.place_meta.items() if row['within']},
                 'row:year': {'year': _today()[:4]}}
 
     def _place_read_decisions(self) -> dict[str, str]:
