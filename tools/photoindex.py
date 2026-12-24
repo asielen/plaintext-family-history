@@ -303,7 +303,7 @@ from _lib import (
     photoindex_config_drift,
     photoindex_config_fingerprint,
     photo_alias_is_ignored as _alias_is_ignored,
-    photo_people_stamp,
+    photo_people_from_records,
     photo_retie_candidates,
     photo_retie_same_named,
     photo_retie_target,
@@ -1299,13 +1299,21 @@ def _rebuild_photo_people(
     """
     # Taken before the index is read: a record saved in between then reads as
     # changed afterwards (`photoindex_status`).
-    stamp = photo_people_stamp(archive_root, conn)
+    from_records = photo_people_from_records(archive_root, conn)
     index_fresh = _index_is_fresh(archive_root)
     face_tags, names = _load_face_tag_index(archive_root, index_fresh)
     keywords_by_path = _load_keywords_by_path(conn)
     face_regions_by_path = _load_face_regions_by_path(conn)
-    source_people, unreadable_source_dirs = _load_source_people(
-        conn, archive_root, index_fresh)
+    if from_records and index_fresh:
+        # What the index read of the records is noted below, so it is also what
+        # is used. It follows merges, and no record has to be opened again.
+        source_people: dict[str, list[str]] = {}
+        for sid, pid in from_records.listed:
+            source_people.setdefault(sid, []).append(pid)
+        unreadable_source_dirs: list[Path] = []
+    else:
+        source_people, unreadable_source_dirs = _load_source_people(
+            conn, archive_root, index_fresh)
     # A person the owner set aside (SPEC §9) is in no photo: the `p-`
     # keyword stays in the file (photos are never changed for it), but it
     # ties the photo to nobody, so no gallery or page counts them.
@@ -1381,8 +1389,8 @@ def _rebuild_photo_people(
                     'INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                     (path, pid, via),
                 )
-    if stamp and index_fresh and not unreadable_source_dirs:
-        write_cache_meta(conn, PHOTOINDEX_PEOPLE_KEY, stamp)
+    if from_records and index_fresh:
+        write_cache_meta(conn, PHOTOINDEX_PEOPLE_KEY, from_records.stamp())
     else:
         conn.execute('DELETE FROM meta WHERE key=?', (PHOTOINDEX_PEOPLE_KEY,))
     return unreadable_source_dirs
