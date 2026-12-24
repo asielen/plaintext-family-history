@@ -390,7 +390,7 @@ def resolve_media_roots(
     would refuse it forever.
     """
     roots_map = get_roots(fha_config)
-    if not isinstance(roots_map, dict):
+    if not isinstance(fha_config.get('roots', {}), (dict, type(None))):
         raise ConfigProblem(
             "the archive's fha.yaml has a `roots:` setting that is not a "
             'list of `name: folder` lines (for example `documents: '

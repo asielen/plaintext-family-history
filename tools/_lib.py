@@ -6074,12 +6074,10 @@ def load_fha_yaml(archive_root: str | Path, *, strict: bool = False) -> dict:
 
 
 def get_roots(fha_config: dict) -> dict[str, str]:
-    """Extract the roots mapping from fha.yaml config. A blank `roots:`, or an
-    alias with nothing after it, is one the owner has not set."""
+    """Extract the roots mapping from fha.yaml config. A blank `roots:` is one
+    the owner has not set."""
     roots = fha_config.get('roots')
-    return {alias: folder for alias, folder in roots.items()
-            if folder is not None and not isinstance(folder, (list, dict))
-            } if isinstance(roots, dict) else {}
+    return roots if isinstance(roots, dict) else {}
 
 
 PHOTO_FILING_FOLDER_DEFAULT = '_from-archive'
@@ -6118,7 +6116,8 @@ def resolve_path(
     roots = get_roots(fha_config)
     archive_root = Path(archive_root)
 
-    if alias in roots:
+    # An alias with nothing after it (`photos:`) names no folder of its own.
+    if roots.get(alias) is not None:
         root_val = str(roots[alias])
         if os.path.isabs(root_val):
             base = Path(root_val)

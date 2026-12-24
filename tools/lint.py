@@ -1765,7 +1765,7 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
                     registry.place_names.setdefault(name.strip().lower(), set()).add(pid)
             coord_problem = parse_place_coords(place)[2]
             if coord_problem:
-                findings.append(Finding('E', 'E010', places_path, coord_problem))
+                findings.append(Finding('W', 'W109', places_path, coord_problem))
 
     # `walk_files`/read recorders, not rglob + bare read_text: lint's whole
     # product is the sentence "your archive matches the spec", and either
