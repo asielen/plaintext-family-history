@@ -1033,7 +1033,7 @@ Ranked search for pickers and autocomplete; `/api/find` wraps the same engine.
 - Names, place names and titles are read past marks and accents, as `--text` reads files, whatever the `--kind`; text hits come from the full-text tables, asked as there ("Marks, accents and commas" above).
 - Hit: `{id, type, label, detail}`, plus `"unchecked": true` only when true. stdout is one JSON array, or nothing on zero matches.
 - `--kind`: `person`, `source`, `place`, `hypothesis`, `claim`, `event`, `text` (default all); `photo-source` filters to sources owning photo assets (`source_type: photo` or a photo-extension file), hits still `type: source`, a bare s-id still resolves.
-- `--limit` default 20. Works with a bare query or `--text`.
+- `--limit` default 20. Works with a bare query or `--text`. When more match, a line on stderr says the list stops there and names a larger `--limit` (`run_find_json` carries it as `cut_at`, null when the list is whole). `/api/find` does not say so.
 - Absent/incompatible index: exit 3, plain message. With `--related`: refused, naming supported combinations (exit 2).
 
 ### `--sounds-like NAME [--limit N] [--json]`
@@ -2629,7 +2629,7 @@ Unbuilt ideas live in `BACKLOG.md`.
 fha xref [--around ID [ID ...]] [--root PATH]
 ```
 
-Run by the `review-claims` skill at the end of each review, and by the workbench's review page (the whole list); never scheduled. Read-only: it prints candidate pairs with both claims' context. Writes belong to `fha confirm xref` (§14a3).
+Run by the `review-claims` skill once at the end of a review session (`--around` the sources reviewed), and by the workbench's review page (the whole list); never scheduled. Read-only: it prints candidate pairs with both claims' context. Writes belong to `fha confirm xref` (§14a3).
 
 **Input.** Accepted and reviewed-but-open claims (`suggested` with `reviewed:`, SPEC §8.1) from the index, so a parked claim resurfaces when a new source corroborates or contradicts it.
 
@@ -2767,7 +2767,7 @@ Build the layers in order. Each one needs only the layers above it, and a layer 
 | 9 | Intake | `process` (documents, photos, `--more`, folders, bundles, inbox filing, `refile`), `media`, `reorganize`, `convert-mining`, `capture` (`--path`, `--ingest`, the native host) | §6, §6a, §9a, §11, §13b, TOOLING_INGESTION §1-§6 | `test_process`, `test_process_*`, `test_media`, `test_reorganize`, `test_convert_mining`, `test_capture`, `test_capture_*`, `test_browser_companion`, `test_seen_it*` |
 | 10 | Publication | `site` (pages, family chart, interactive trees, standalone redaction) | §12 | `test_site`, `test_templates`, `test_privacy_restricted`, `test_private_fence_surfaces` |
 | 11 | Install and modes | `install`/`update-tools` + `manifest.json`, working-copy mode, `originals_backup:` | §13c, §13d, §13f | `test_scaffold`, `test_working_copy`, `test_originals_backup`, `test_doctor_originals_backup`, `test_browser_extensions`, `test_version_sync`, `test_commands_doc`, `test_gitignore` |
-| 12 | Workbench and skills | `serve`; the skills under `.claude/skills/` | TOOLING_INTERFACE §1b, §2; `.claude/skills/_STANDARD.md` | `test_serve`, `test_skills_inventory`, `test_transcribe_audio`, `test_transcribe_source`, `test_import_recordings`, `test_skill_evals_static` (the pinned rules and the eval cases, `tests/skill_evals/`), then each skill's behavioral done-test (`_STANDARD.md` §9) |
+| 12 | Workbench and skills | `serve`; the skills under `.claude/skills/` | TOOLING_INTERFACE §1b, §2; `.claude/skills/_STANDARD.md` | `test_serve`, `test_skills_inventory`, `test_skills_quick_commands`, `test_transcribe_audio`, `test_transcribe_source`, `test_import_recordings`, `test_skill_evals_static` (the pinned rules and the eval cases, `tests/skill_evals/`), then each skill's behavioral done-test (`_STANDARD.md` §9) |
 
 A module not named above (`test_atomic_record_writes`, `test_consumer_sweep`, `test_unreadable_person_exports`, `test_roots_change`, `test_obsidian_pkm`, `test_samples_conformance`, `test_tools_utf8_stdout`) checks a rule across every tool, so it has to pass at every layer from the one where it first applies.
 
@@ -2827,7 +2827,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `import-tree` skill (A) | "My cousin sent me her tree file." Reads him `fha gedcom import`'s plan, writes on his yes, and starts the review with one family. |
 | `import-notes` skill (A) | "Import my old research notes." Chunks a freeform pile, proposes a home per chunk, writes only on the human's ruling. Drafts no claims. |
 | `import-recordings` skill (A) | "Import these interviews." Dedupes by content hash, dates from the container, groups one sitting into one session source, adds a local whisper pass beside the app transcript. |
-| `review-claims` skill (A) | "Review the census claims." The gate; ends with xref + touched-person view refresh + lint (each write keeps the index current). |
+| `review-claims` skill (A) | "Review the census claims." The gate; several sources in a session close once, with `fha xref --around` them + touched-person view refresh + lint (each write keeps the index current). |
 | `mine-transcript` skill (A) | "Mine grandpa's interview." Invoked, never automatic. |
 | `mine-transcript` skill, `summary.md` (A) | "Write a summary of grandpa's interview." Drafts a short introduction (who talks with whom, on what occasion), a chapter list by part and time and two or three exact quotes, from the transcript and accepted claims only; writes the summary as an AI-DRAFT `## Summary` in the source record on his yes (accepted with `fha confirm draft <s-id>`, then shown above "What this record says", §12) and quotes to `quotes:` on his yes. Leaves living people out; drafts no claims. |
 | `import-recordings` skill, `transcribe.md` (A) | "Run this through whisper." Local faster-whisper pass attached beside the original transcript; both always kept. |
@@ -2913,7 +2913,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha source clear-needs-info <s-id>` (T C) | Take the "needs details" mark off a source that came in as a bare file (§3d). `--dry-run`. |
 | `fha source merge <keeper> <retiree>` (T C) | Make two source records of one piece of evidence into one (§3d): an index entry and the document it indexes, or one record saved from two sites. The retiree's files are re-keyed to the keeper (documents renamed, photos keyword only), its claims move with their ids, its notes and links are added, and its record is removed; its id stays in the keeper's `aliases:`. Refused when the two records' accepted claims are about different people. `--dry-run`. |
 | `fha source clear-keyword <s-id> --keyword … [--replace-with …]` (T C) | Clear or correct one embedded keyword on a source's documents-root file (§3d): the tool-mediated fix for a stray keyword `fha lint --with-exif` (W131) finds. Removes the EXACT on-file value (case-insensitive match against `--keyword`) from every keyword field; `--replace-with` corrects it (into every keyword field the file takes) instead of just clearing it. `--dry-run`. |
-| `fha lint` (T C) | After any batch of edits; the done-gate. Alias: **`fha check`**. Flags: `--with-exif`, fix modes (diff-previewed), `--timings`. Before a commit, `fha lint --changed` reports only on what changed since the last commit and the records it links to; a full `fha lint` stays the check before a release and after `fha update-tools`. |
+| `fha lint` (T C) | Once, at the end of a session's work; the done-gate. Alias: **`fha check`**. Flags: `--with-exif`, fix modes (diff-previewed), `--timings`. In an archive kept in Git that check is `fha lint --changed`, run before the commit: it reports only on what changed since the last commit and the records it links to. A full `fha lint` stays the check without Git, once some of the work is committed, before a release and after `fha update-tools`. |
 | `fha doctor` (T C) | "What's wrong with this archive?" After moves, migrations, weirdness. `--live` checks every record now instead of showing the last whole check. |
 | `fha process <file\|folder> [--type TYPE] [--dest SUB] [--more FILE ROLE[:copy]] [--physical-location HOLDER]` (T C) | Direct intake without the skill conversation; folder mode triages first. Several files, bundles or a pattern (`"inbox/scans/*"`): one preview, one yes (`--yes`), one index update (§6). `--dest` picks the photo-library folder for an inbox photo (default: `_from-archive`, or `photos_filing_folder:`, said in the output); `--more` attaches a file to an existing source, filed and named with it (§6); a scanned document asks once who keeps the original (`--physical-location` answers ahead). |
 | `fha process refile <s-id> --to photos\|documents [--file NAME] [--type TYPE] [--dest SUB] [--yes]` (T C) | Fix a filing decision: move one of a source's files ACROSS the asset roots, with the rename handled at the crossing, `SOURCE:` keyword embedded going into photos, inventory + Notes updated in one transaction. `--type` carries `source_type:` across too, moving the record to `sources/{type}/`; required into documents when the record is still typed `photo`. Photo→documents confirms first (the catalog will see the photo as missing). Within-root moves stay with `fha reconcile`. `--dry-run`. |
@@ -2980,7 +2980,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha id mint P\|S\|C\|L\|H` | `process`, skills, converters. Direct use = hand-authoring with zero tooling: its reason to exist. Ids are written lowercase (`p-`, `s-`, `c-`, `l-`, `h-`); matching is case-insensitive. |
 | `fha stubs` | `lint --mint-stubs`, the process pipeline, converters. |
 | `fha index [--source s-x]` | review sessions (incremental), the report, anything needing queries. |
-| `fha xref` | review-session end (`--around` the record reviewed); the workbench's review page (the whole list). |
+| `fha xref` | review-session end, once (`--around` every record reviewed); the workbench's review page (the whole list). |
 | `fha cooccur` | the report's connections section (people pairs + org/place recurrence). |
 | `fha photoindex` (scan) | The report's first step; incremental, silent. |
 | `fha photoindex triage` | The report's triage section. |

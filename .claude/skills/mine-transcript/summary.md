@@ -22,7 +22,7 @@ When the human asks for it, about one recording or transcript source at a time: 
 
 1. **Find the source and read what it holds.**
    ```
-   fha find "Calvin"                 # or the s-id he names
+   fha find --json "Calvin" --kind person,source   # or the s-id he names; fha find <p-id> lists a person's records
    fha find <s-id>                   # its record file, every file attached, its claims count
    ```
    Open the source record and read its frontmatter: `title:`, `source_date:`, `speakers:`, `people:`, `quotes:` and the `files:` list. The **order of the recordings is the order of the audio and video files in `files:`**, which is what the site numbers its parts by; `fha find` lists files by name, so do not take the order from it. Read the transcript the record's words come from (the file with `role: transcript`; if there is also a whisper pass, read it beside the first as step 1 of `SKILL.md` does, and take times from whichever transcript carries them). Read the whole thing before drafting.
@@ -75,7 +75,7 @@ When the human asks for it, about one recording or transcript source at a time: 
    ```
    ```
    fha index --changed
-   fha lint
+   fha lint --changed            # plain `fha lint` in an archive without Git
    ```
    Tell him what was written, that the summary shows on the family site once he accepts it (`fha confirm draft <s-id>`), and offer one next step: mining the transcript for facts the recording gives that have no claim yet, or `fha site` to see the page.
 

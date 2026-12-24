@@ -2,7 +2,7 @@
 
 Read this when the review is settled and today's claims point at a person with no page yet, a day worth one record, or a place many facts name.
 
-**Make one offer, the most useful one, and no second.** When more than one fits, take them in this order: the wedding, funeral or reunion he has just been reading about, because he has the day in his head now; then a page for a person; then a place. Say nothing about the others: `fha report` lists people, days and places like these ("Promotion candidates", "Event candidates" and its place list), and they keep. He says no, or nothing: write nothing and do not offer again this session. The one offer waits for his explicit yes, and a hedge is not a yes.
+**Make one offer, the most useful one, and no second.** When more than one fits, take them in this order: the wedding, funeral or reunion he has just been reading about, because he has the day in his head now; then a page for a person; then a place. Say nothing about the others: `fha report` lists people, days and places like these ("Promotion candidates", "Event candidates" and its place list), and they keep. Leave out anything `process-source` already asked in its list of questions (its step 8), whatever he answered. He says no, or nothing: write nothing and do not offer again this session. The one offer waits for his explicit yes, and a hedge is not a yes.
 
 ## One record for a wedding, a funeral or a reunion
 
@@ -20,7 +20,7 @@ fha report                                 # section 6c, "Event candidates", pri
   If he says it was not one event, `fha confirm event <key> --dismiss --dry-run`, then apply, and the report stops offering it.
 - **Neither**, but the claims clearly fit one happening → the same offer and the same question, written with `fha event new --title … --kind … --subjects … --claim c-a --claim c-b --dry-run`, then without `--dry-run`.
 
-**Never guess `subjects:`.** Whose event it is decides whether a shared site may show it at all (SPEC §21a), so it comes from his answer and nothing else. This write lands after the done-gate, so a yes reopens the close-out: `fha lint` again (it checks the event's date and place against its claims). An event holds no fact of its own, so a "no" loses nothing: the claims stay as they are.
+**Never guess `subjects:`.** Whose event it is decides whether a shared site may show it at all (SPEC §21a), so it comes from his answer and nothing else. This write lands after the done-gate, so a yes reopens the close-out: `fha lint --changed` again, or plain `fha lint` without Git (it checks the event's date and place against its claims). An event holds no fact of its own, so a "no" loses nothing: the claims stay as they are.
 
 ## A page for someone who has earned one
 
@@ -51,10 +51,10 @@ fha confirm place <c-id> <c-id> … --into <l-id> --dry-run                # alr
 fha confirm place <c-id> <c-id> … --name "…" --hierarchy "…" --dry-run   # new place
 fha confirm place <c-id> <c-id> … --name "…" --hierarchy "…"
 ```
-(The cluster's own `claim_ids` list, printed by `fha places candidates`, is the id list to pass. Show him the `--dry-run` before applying, because those claims reach past this session's source into every record holding one. A **minted** place gets a fresh random `l-…` on each run, so the real id is the one the **apply** run printed, never the dry-run's; a `--into` merge mints nothing and keeps the id you passed.) This write lands *after* the review's `fha lint`, so a yes here reopens the close-out. `fha confirm place` brings the index up to date itself, so run `fha index` only if the write says to:
+(The cluster's own `claim_ids` list, printed by `fha places candidates`, is the id list to pass. Show him the `--dry-run` before applying, because those claims reach past this session's source into every record holding one. A **minted** place gets a fresh random `l-…` on each run, so the real id is the one the **apply** run printed, never the dry-run's; a `--into` merge mints nothing and keeps the id you passed.) This write lands *after* the review's check, so a yes here reopens the close-out. `fha confirm place` brings the index up to date itself, so run `fha index` only if the write says to:
 ```
 fha places lint          # registry hygiene: orphan l-ids, duplicate names, dangling within: links
-fha lint                 # the done-gate again, now covering the last write
+fha lint --changed       # the done-gate again, now covering the last write (plain `fha lint` without Git)
 ```
 (Left alone on purpose: a relinked claim's place shows as a clickable `[[l-…]]` in an affected person's timeline only after that person's next `fha views timeline <p-id>`.)
 
