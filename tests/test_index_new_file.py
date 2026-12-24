@@ -131,23 +131,6 @@ class NewIndexFileTests(unittest.TestCase):
         self.assertEqual(seen, [people])
         self.assert_whole()
 
-    def test_an_index_that_stays_open_is_filled_again_where_it_is(self):
-        reader = sqlite3.connect(self.db)
-        self.addCleanup(reader.close)
-        reader.execute('BEGIN')
-        before = reader.execute('SELECT count(*) FROM citations').fetchone()
-        number = self.number()
-        self.edit_thomas()
-        with mock.patch.object(index, '_SWAP_WAIT_SECONDS', 1.3):
-            self.rebuild()
-        self.assertEqual(self.number(), number)
-        self.assertEqual(self.finds_bees(), 1)
-        self.assertEqual(reader.execute('SELECT count(*) FROM citations').fetchone(), before)
-        self.assertIn('Another program has the index open', self.err.getvalue())
-        reader.close()
-        self.assertFalse((self.cache / 'index-new.sqlite').exists())
-        assert_matches_full_rebuild(self, self.root, {})
-
     def test_an_index_closed_in_time_is_replaced(self):
         reader = sqlite3.connect(self.db, check_same_thread=False)
         reader.execute('SELECT count(*) FROM persons').fetchone()
@@ -162,6 +145,199 @@ class NewIndexFileTests(unittest.TestCase):
         with mock.patch.object(index, '_put_in_place', put):
             self.rebuild()
         self.assertNotEqual(self.number(), number)
+        self.assert_whole()
+
+    def _held_open(self, wait: float = 1.3) -> sqlite3.Connection:
+        """Rebuild while another program is reading the index and does not
+        stop; the program's connection."""
+        reader = sqlite3.connect(self.db)
+        self.addCleanup(reader.close)
+        reader.execute('BEGIN')
+        before = reader.execute('SELECT count(*) FROM citations').fetchone()
+        with mock.patch.object(index, '_SWAP_WAIT_SECONDS', wait):
+            self.rebuild()
+        self.assertEqual(reader.execute('SELECT count(*) FROM citations').fetchone(), before)
+        return reader
+
+    def test_an_index_that_stays_open_gets_the_new_rows_without_a_second_build(self):
+        number = self.number()
+        self.edit_thomas()
+        with mock.patch.object(index, '_derive_relationships',
+                               side_effect=index._derive_relationships) as built:
+            reader = self._held_open()
+        self.assertEqual(built.call_count, 1)
+        self.assertEqual(self.number(), number)
+        self.assertEqual(self.finds_bees(), 1)
+        said = self.err.getvalue()
+        self.assertIn('Another program has the index open', said)
+        self.assertIn('the new rows are being copied into the old file', said)
+        self.assertNotIn('This takes longer', said)
+        reader.close()
+        self.assertTrue(index_is_fresh(self.root))
+        rows = index_table_rows(self.db)
+        self.assert_whole(rows)
+        assert_matches_full_rebuild(self, self.root, {})
+
+    def test_an_open_index_with_small_pages_is_filled_again_and_says_so(self):
+        # SQLite cannot copy large pages into a file with small ones.
+        self._with_small_pages('index.sqlite')
+        self.edit_thomas()
+        self._held_open(0.3).close()
+        self.assertEqual(self.finds_bees(), 1)
+        self.assertEqual(self.page_bytes(), 4096)
+        self.assertIn('The index is still in use, so it is being rebuilt in the old file. '
+                      'This takes longer.', self.err.getvalue())
+        assert_matches_full_rebuild(self, self.root, {})
+
+    def test_an_update_made_before_the_copy_is_not_lost(self):
+        real = index._copy_into_old
+
+        def copy(*args):
+            self.write_directly()
+            return real(*args)
+        with mock.patch.object(index, '_copy_into_old', copy):
+            self._held_open(0.3).close()
+        self.assert_direct_write_kept()
+
+    def test_a_copy_that_is_cut_short_leaves_the_old_rows(self):
+        self.edit_thomas()
+        with mock.patch.object(index, '_copy_into_old', self._stopped_copy()), \
+                self.assertRaises(KeyboardInterrupt):
+            self._held_open(0.3)
+        self.assertEqual(index_table_rows(self.db), self.rows)
+
+    def _stopped_copy(self):
+        """`_copy_into_old`, stopped with Ctrl+C after a step."""
+        real = index._copy_into_old
+
+        def copy(*args):
+            with mock.patch.object(index, '_data_version', side_effect=KeyboardInterrupt):
+                return real(*args)
+        return copy
+
+    def test_nobody_updates_the_index_while_a_rebuild_waits_for_a_reader(self):
+        reader = sqlite3.connect(self.db)
+        self.addCleanup(reader.close)
+        reader.execute('SELECT count(*) FROM persons').fetchone()
+        real_put, tried = index._put_in_place, []
+
+        def nap(_seconds):
+            other = sqlite3.connect(self.db, timeout=0)
+            try:
+                other.execute('BEGIN IMMEDIATE')
+                tried.append('let in')
+            except sqlite3.OperationalError:
+                tried.append('refused')
+            other.close()
+            reader.close()
+
+        def put(*args):
+            with mock.patch.object(index.time, 'sleep', nap):
+                return real_put(*args)
+        with mock.patch.object(index, '_put_in_place', put):
+            self.rebuild()
+        self.assertEqual(tried, ['refused'])
+        self.assert_whole()
+
+    def test_a_scanner_has_two_minutes_to_finish(self):
+        # 1.6 GB from a hard disk; giving up sooner costs more than waiting.
+        self.assertGreaterEqual(index._SWAP_WAIT_SECONDS, 120)
+
+    # Direct writers: they do not remove the new file, as an update does
+
+    def write_directly(self) -> None:
+        """`fha views` putting one page's text right in the index: a commit so
+        small that SQLite does not count it in the file itself."""
+        page = next(self.root.glob('people/**/*_timeline_p-*.md'), None)
+        if page is None:
+            page = (self.root / THOMAS_FILE).with_name(
+                'hartley__thomas_edward_timeline_p-de957bcda1.md')
+        page.write_text('<!-- GENERATED by fha views. Do not edit. -->\n\n'
+                        'He kept bees behind the Fairview house.\n', encoding='utf-8')
+        self.assertEqual(_lib.sync_generated_view_rows(self.root, [page]), 'indexed')
+
+    def assert_direct_write_kept(self) -> None:
+        self.assertEqual(self.finds_bees(), 1)
+        assert_matches_full_rebuild(self, self.root, {})
+
+    def _as_the_lock_goes(self, statement: str, act):
+        """Patch `_start_new_index` so that `act` runs once, just before the
+        old index's connection runs `statement` for the first time after its
+        lock was let go."""
+        real = index._start_new_index
+
+        class Old:
+            def __init__(self, conn):
+                self._conn, self._free, self._done = conn, False, False
+
+            def rollback(self):
+                self._conn.rollback()
+                self._free = True
+
+            def execute(self, sql, *args):
+                if self._free and not self._done and sql.startswith(statement):
+                    self._done = True
+                    act()
+                return self._conn.execute(sql, *args)
+
+            def __getattr__(self, name):
+                return getattr(self._conn, name)
+
+        def start(db_path):
+            old, new = real(db_path)
+            return Old(old), new
+        return mock.patch.object(index, '_start_new_index', start)
+
+    def test_a_page_written_as_the_lock_is_let_go_is_not_lost(self):
+        # At each statement that follows, up to the one that closes the door.
+        for statement in ('PRAGMA locking_mode=EXCLUSIVE', 'BEGIN EXCLUSIVE'):
+            with self.subTest(before=statement):
+                with self._as_the_lock_goes(statement, self.write_directly):
+                    self.rebuild()
+                self.assert_direct_write_kept()
+                self.assertIn('Another command has just updated the index, so it is being '
+                              'rebuilt in the old file.', self.err.getvalue())
+
+    def test_nobody_gets_in_between_the_last_look_and_the_new_file(self):
+        tried = []
+
+        def writer():
+            other = sqlite3.connect(self.db, timeout=0)
+            with contextlib.closing(other), \
+                    self.assertRaisesRegex(sqlite3.OperationalError, 'locked'):
+                other.execute("INSERT INTO meta(key, value) VALUES ('late', '1')")
+            tried.append(1)
+        for statement in ('PRAGMA data_version', 'PRAGMA journal_mode=DELETE'):
+            with self.subTest(before=statement), self._as_the_lock_goes(statement, writer):
+                self.rebuild()
+        self.assertEqual(len(tried), 2)
+        self.assert_whole()
+
+    @unittest.skipIf(os.name == 'nt', 'Windows does not replace a file that is open')
+    def test_a_command_that_opened_the_old_file_just_before_the_swap_opens_the_new_one(self):
+        newer = self.cache / 'newer.sqlite'
+        shutil.copy(self.db, newer)
+        with contextlib.closing(sqlite3.connect(newer)) as conn, conn:
+            conn.execute("INSERT INTO meta(key, value) VALUES ('newer', '1')")
+        real, swapped = sqlite3.connect, []
+
+        def connect(path, *args, **kwargs):
+            conn = real(path, *args, **kwargs)
+            if not swapped:
+                swapped.append(path)
+                os.replace(newer, self.db)
+            return conn
+        with mock.patch.object(index.sqlite3, 'connect', connect):
+            conn = index._open_index(self.db, 'BEGIN IMMEDIATE;', 5)
+        with contextlib.closing(conn):
+            self.assertEqual(conn.execute("SELECT value FROM meta WHERE key='newer'").fetchall(),
+                             [('1',)])
+
+    def test_rows_of_a_half_made_file_that_cannot_be_removed_are_not_kept(self):
+        # Windows removes no file that a scanner is reading.
+        shutil.copy(self.db, self.cache / 'index-new.sqlite')
+        with mock.patch.object(index, '_drop_half_made', lambda path: None):
+            self.rebuild()
         self.assert_whole()
 
     def _windows(self, refusals: int):
@@ -185,12 +361,51 @@ class NewIndexFileTests(unittest.TestCase):
         self.assertNotEqual(self.number(), number)
         self.assert_whole()
 
-    def test_windows_fills_the_old_file_when_the_rename_is_never_allowed(self):
+    def test_windows_copies_the_rows_when_the_rename_is_never_allowed(self):
         number = self.number()
+        self.edit_thomas()
         on, refuse = self._windows(10_000)
-        with on, refuse, mock.patch.object(index, '_SWAP_WAIT_SECONDS', 0.3):
+        with on, refuse, mock.patch.object(index, '_SWAP_WAIT_SECONDS', 0.3), \
+                mock.patch.object(index, '_derive_relationships',
+                                  side_effect=index._derive_relationships) as built:
             self.rebuild()
-        self.assertEqual(self.number(), number)
+        self.assertEqual((built.call_count, self.number()), (1, number))
+        self.assertEqual(self.finds_bees(), 1)
+        self.assert_whole(index_table_rows(self.db))
+        assert_matches_full_rebuild(self, self.root, {})
+
+    def _windows_refuses_once(self, meanwhile):
+        """The first rename is refused, and `meanwhile` happens then."""
+        real, tries = os.replace, []
+
+        def replace(src, dst):
+            if Path(dst) == self.db:
+                tries.append(src)
+                if len(tries) == 1:
+                    meanwhile()
+                    raise PermissionError(errno.EACCES, 'in use', str(dst))
+            return real(src, dst)
+        return mock.patch.object(index.os, 'replace', replace)
+
+    def test_windows_keeps_a_page_written_between_two_tries(self):
+        def plain():        # with the journal off, as the swap left it
+            with contextlib.closing(sqlite3.connect(self.db)) as conn, conn:
+                conn.execute("INSERT INTO meta(key, value) VALUES ('late', '1')")
+        for write in (self.write_directly, plain):
+            with self.subTest(write=write.__name__), self._windows(0)[0], \
+                    self._windows_refuses_once(write), \
+                    mock.patch.object(index, '_get_db', side_effect=index._get_db) as again:
+                self.rebuild()
+                self.assertTrue(again.called)
+        self.assert_direct_write_kept()
+
+    def test_windows_never_puts_a_half_made_index_in_place(self):
+        # Another rebuild begins while this one waits for the rename, and is
+        # killed: the new file is now its half-made one.
+        def other():
+            self._killed_at('index._derive_relationships = lambda *a, **k: os._exit(9)')
+        with self._windows(0)[0], self._windows_refuses_once(other):
+            self.rebuild()
         self.assert_whole()
 
     def test_windows_keeps_an_update_made_between_two_tries(self):
@@ -390,8 +605,7 @@ class NewIndexFileTests(unittest.TestCase):
         self.assertEqual(self.finds_bees(), 1)
         self.assertEqual(self.page_bytes(), 4096)
         updated = index_table_rows(self.db)
-        with mock.patch.object(index, '_room_for_two', lambda path: False):
-            self.rebuild()
+        index.build_index(self.root, {}, in_place=True)
         self.assertEqual(self.page_bytes(), 4096)
         self.assert_whole(updated)
         self.rebuild()

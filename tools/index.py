@@ -261,6 +261,7 @@ configure_utf8_stdout()
 #                              for another command's update
 #    _start_new_index        - the new file a full rebuild fills, the old locked
 #    _put_in_place           - give it the old one's name, when nobody has that open
+#    _copy_into_old          - or copy it into the old one, when somebody keeps that open
 #    build_index             - full rebuild: re-index everything, derive
 #    upsert_source           - incremental: re-index one source, re-derive
 #    update_index            - targeted: re-read named/changed files and the
@@ -860,12 +861,15 @@ _TABLES = (
     'events', 'event_people', 'event_sources', 'event_claims',
     RECORD_PRIVACY_TABLE,
 )
+_DROP_TABLES = ''.join(f'DROP TABLE IF EXISTS {table};\n' for table in _TABLES)
 # How long a rebuild waits for another command's update, which can take minutes
 # too; how long a quick update waits for the index; and how long a finished
-# rebuild waits for the old index to be closed.
+# rebuild waits for the old index to be closed. A backup or a page of the
+# workbench has it open for seconds, a virus scanner that reads a large index
+# from a hard disk for a minute or two.
 _REBUILD_WAIT_SECONDS = 600
 _UPDATE_WAIT_SECONDS = 5
-_SWAP_WAIT_SECONDS = 60
+_SWAP_WAIT_SECONDS = 120
 
 # Memory for the pages of the index a build or update has open, in KB. SQLite's
 # own choice is 2 MB, so on an index of several GB it wrote pages out and read
@@ -930,8 +934,8 @@ def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
     cache_dir.mkdir(parents=True, exist_ok=True)
     db_path = cache_dir / 'index.sqlite'
     if start_over:
-        conn = _open_index(db_path, 'PRAGMA journal_mode=WAL;\nBEGIN IMMEDIATE;\n' + ''.join(
-            f'DROP TABLE IF EXISTS {table};\n' for table in _TABLES) + _SCHEMA,
+        conn = _open_index(
+            db_path, 'PRAGMA journal_mode=WAL;\nBEGIN IMMEDIATE;\n' + _DROP_TABLES + _SCHEMA,
             _REBUILD_WAIT_SECONDS, say_so=True)
         _drop_half_made(db_path)
     else:
@@ -963,6 +967,7 @@ def _index_claim_places(conn: sqlite3.Connection) -> None:
 #      for any other update.
 #   2. `build_index` fills the new file in one transaction.
 #   3. `_put_in_place` swaps the two, once nobody else has the old one open.
+#      If somebody keeps it open, the new rows are copied into the old file.
 #
 # A run that is stopped at any point leaves the old index whole. The next
 # rebuild or update removes the half-made file, under the same write lock, so
@@ -1000,8 +1005,10 @@ def _start_new_index(db_path: Path) -> tuple[sqlite3.Connection, sqlite3.Connect
     old = _open_index(db_path, 'BEGIN IMMEDIATE;', _REBUILD_WAIT_SECONDS, say_so=True)
     try:
         _drop_half_made(db_path)
-        new = _open_index(_new_index_path(db_path),
-                          f'PRAGMA page_size={SQLITE_PAGE_BYTES};\nBEGIN;' + _SCHEMA, 0)
+        # The tables are dropped too: Windows keeps a half-made file that a
+        # scanner is reading, and its rows must not end up in this index.
+        new = _open_index(_new_index_path(db_path), f'PRAGMA page_size={SQLITE_PAGE_BYTES};\n'
+                          'BEGIN;\n' + _DROP_TABLES + _SCHEMA, 0)
         _index_claim_places(new)
     except BaseException:
         old.close()
@@ -1009,31 +1016,54 @@ def _start_new_index(db_path: Path) -> tuple[sqlite3.Connection, sqlite3.Connect
     return old, new
 
 
-def _put_in_place(old: sqlite3.Connection, db_path: Path) -> bool:
-    """Give the finished new index the old one's name. False when that cannot
-    be done, with the old index as it was: another program kept it open for
-    `_SWAP_WAIT_SECONDS`, or a command updated it in the moment its lock was
-    let go, and the new file does not have that update.
+def _data_version(conn: sqlite3.Connection) -> int:
+    """A number that changes when another connection commits to this index."""
+    return conn.execute('PRAGMA data_version').fetchone()[0]
 
-    Turning the old file's `-wal` journal off does three things at once. SQLite
-    refuses it while anyone else has the file open; it writes what the `-wal`
-    file still holds into the index; and it deletes the `-wal` and `-shm`
-    files, which would otherwise be read as part of the new index."""
+
+def _index_head(db_path: Path) -> bytes:
+    """The first bytes of an index whose `-wal` journal is off. Every commit
+    changes them: SQLite counts it there, or notes that the journal is on."""
+    with open(db_path, 'rb') as f:
+        return f.read(100)
+
+
+_STILL_IN_USE = 'The index is still in use'
+_CHANGED_MEANWHILE = 'Another command has just updated the index'
+
+
+def _put_in_place(old: sqlite3.Connection, db_path: Path) -> str | None:
+    """Give the finished new index the old one's name; None when done.
+
+    Otherwise the old index is as it was, and the answer says why, for the line
+    he sees before it is filled again: another program kept it open for
+    `_SWAP_WAIT_SECONDS` and the new rows could not be copied into it either
+    (`_copy_into_old`), or a command updated it in a moment when nobody held
+    its lock, and the new file does not have that update.
+
+    `locking_mode=EXCLUSIVE` makes SQLite open the transaction only when nobody
+    else has the file open, and keep that lock from then on. So nothing can be
+    written between the look at `data_version` and the rename. Turning the
+    `-wal` journal off writes what it still holds into the old index and
+    deletes it; it would otherwise be read as part of the new one."""
     new = _new_index_path(db_path)
-    seen = old.execute('PRAGMA data_version').fetchone()
+    seen, whole = _data_version(old), _stat_key(new)
     started = time.monotonic()
     give_up = started + _SWAP_WAIT_SECONDS
     told = False
     try:
         while True:
             old.rollback()
+            old.execute('PRAGMA locking_mode=EXCLUSIVE')
             try:
-                old.execute('PRAGMA journal_mode=DELETE')
                 old.execute('BEGIN EXCLUSIVE')
                 break
             except sqlite3.OperationalError as e:
-                if 'locked' not in str(e) or time.monotonic() >= give_up:
-                    return False
+                if 'locked' not in str(e):
+                    return _STILL_IN_USE
+            old.execute('PRAGMA locking_mode=NORMAL')
+            if time.monotonic() >= give_up:
+                return _copy_into_old(old, seen, whole, db_path)
             if not told and time.monotonic() - started >= 1:
                 told = True
                 print('Another program has the index open. Waiting for it to finish.',
@@ -1041,31 +1071,86 @@ def _put_in_place(old: sqlite3.Connection, db_path: Path) -> bool:
             try:
                 old.execute('BEGIN IMMEDIATE')      # nobody updates it while this waits
             except sqlite3.OperationalError:
-                return False                        # somebody is
+                return _CHANGED_MEANWHILE           # somebody is
             time.sleep(0.1)
-        if old.execute('PRAGMA data_version').fetchone() != seen:
-            return False
+        if _data_version(old) != seen or _stat_key(new) != whole:
+            return _CHANGED_MEANWHILE
+        old.rollback()
+        old.execute('PRAGMA journal_mode=DELETE')
         if not _replace_retries_permission_errors():
             os.replace(new, db_path)
-            return True
+            return None
         # Windows renames onto a file only when nobody has it open, this
-        # program included. A command that opens it in between is waited for,
-        # and one that writes to it changes its time.
+        # program included, so the lock has to go first. Until the rename
+        # succeeds, each turn looks whether a command wrote to the old index,
+        # and whether another rebuild began to fill the new file.
+        head = _index_head(db_path)
         old.close()
-        stamp = _stat_key(db_path)
-        while _stat_key(db_path) == stamp:
+        while True:
             try:
+                if _index_head(db_path) != head or _stat_key(new) != whole:
+                    return _CHANGED_MEANWHILE
                 os.replace(new, db_path)
-                return True
+                return None
             except PermissionError:
                 if time.monotonic() >= give_up:
-                    return False
+                    break
                 time.sleep(0.1)
-        return False
+        # The journal goes on again, so that others can read while the rows are
+        # copied. SQLite counts that as a change of its own.
+        old = sqlite3.connect(str(db_path))
+        if _index_head(db_path) != head:
+            return _CHANGED_MEANWHILE
+        old.execute('PRAGMA journal_mode=WAL')
+        return _copy_into_old(old, _data_version(old), whole, db_path)
     except FileNotFoundError:
-        return False        # an update that slipped in took the new file for a half-made one
+        return _CHANGED_MEANWHILE   # it took the new file for a half-made one
+    except sqlite3.OperationalError:
+        return _STILL_IN_USE
     finally:
         old.close()
+
+
+def _copy_into_old(old: sqlite3.Connection, seen: int, whole: list[int] | None,
+                   db_path: Path) -> str | None:
+    """Copy the finished new index over the old one, which another program
+    keeps open; None when done, else as `_put_in_place`.
+
+    SQLite's own backup does it, page by page in one transaction: other
+    commands read the old rows until the end, and a copy that is cut short
+    leaves them. It has the write lock from its first step to its last, so a
+    look at `data_version` after a step sees every update made before that. It
+    cannot change the page size of an index in use, so an old index with small
+    pages is filled from the records instead."""
+    print(f'{_STILL_IN_USE}, so the new rows are being copied into the old file.',
+          file=sys.stderr, flush=True)
+
+    class Changed(Exception):
+        pass
+
+    def look(status: int, _left: int, _total: int) -> None:
+        # Somebody else is writing, or has written. (Any other answer ends the
+        # copy by itself, and after the last step the change is this one.)
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or status == sqlite3.SQLITE_OK and (
+                _data_version(old) != seen or _stat_key(_new_index_path(db_path)) != whole):
+            raise Changed
+    try:
+        with (contextlib.closing(sqlite3.connect(_new_index_path(db_path))) as source,
+              contextlib.closing(sqlite3.connect(db_path)) as target):
+            count = source.execute('PRAGMA page_count').fetchone()[0]
+            # Never all of it in the first step: that would be done before the look.
+            source.backup(target, pages=max(1, min(500, count // 2)), progress=look, sleep=0)
+    except Changed:
+        return _CHANGED_MEANWHILE
+    except sqlite3.Error:
+        return _STILL_IN_USE
+    try:
+        old.execute('BEGIN IMMEDIATE')
+        _drop_half_made(db_path)
+        old.rollback()
+    except sqlite3.OperationalError:
+        pass        # who has the lock now removes it
+    return None
 
 
 def _privacy_row(path: Path, archive_root: Path, stat_key: tuple[int, int] | None,
@@ -3505,7 +3590,10 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
         if old is not None and not finished:
             _drop_half_made(db_path)
             old.close()
-    if old is not None and not _put_in_place(old, db_path):
+    why = _put_in_place(old, db_path) if old is not None else None
+    if why:
+        print(f'{why}, so it is being rebuilt in the old file. This takes longer.',
+              file=sys.stderr, flush=True)
         return build_index(archive_root, fha_config, verbose, in_place=True)
 
     if verbose:
