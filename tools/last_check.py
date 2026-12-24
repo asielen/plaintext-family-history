@@ -117,7 +117,8 @@ def _mtime(path: Path) -> float | None:
 
 def files_now(archive_root: Path) -> dict[str, float]:
     """Every record file and its time, from folder listings: opens none."""
-    return dict(record_freshness_snapshot(archive_root).manifest)
+    return {rel: mtime for rel, (mtime, _size)
+            in record_freshness_snapshot(archive_root).manifest.items()}
 
 
 # Taken once, as this file loads, like the index's own mark: an update of the

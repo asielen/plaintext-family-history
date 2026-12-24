@@ -152,6 +152,7 @@ from _lib import (
     roots_change_orphans,
     format_roots_orphan_warning,
     index_manifest_path,
+    file_stamp,
     record_path_manifest,
     social_parties,
     SOCIAL_TIE_SUBTYPES,
@@ -4508,8 +4509,8 @@ def _ids_without_files(archive_root: Path, ids) -> list[str]:
 
 
 def _work_for_changes(
-    archive_root: Path, stored: dict[str, float] | None,
-    unreadable: list[Path] | None = None,
+    archive_root: Path, stored: dict | None,
+    unreadable: list[Path] | None = None, *, dry_run: bool = False,
 ) -> tuple[dict[str, str], str | None]:
     """Every record file added, edited or deleted since the index last read
     it, from the path manifest: ({path: why}, full-rebuild reason or None).
@@ -4517,7 +4518,11 @@ def _work_for_changes(
     The files inside a folder that will not open are not listed, so they
     would read as deleted. They are left as the index has them instead (the
     folder goes into `unreadable`, and the caller notes it for the next full
-    rebuild): a drive that is briefly away must not empty the index."""
+    rebuild): a drive that is briefly away must not empty the index.
+
+    A list from earlier tools holds times and no sizes. It is compared by time
+    this once, and the files that still have theirs get their size noted, so
+    the next look compares both."""
     if stored is None:
         return {}, 'there is no record of which files the index last read'
     # One walk gives both the folders that would not open and the files.
@@ -4535,6 +4540,10 @@ def _work_for_changes(
     for rel in diff['removed']:
         if not rel.startswith(blocked):
             work[rel] = 'deleted since the last update'
+    unsized = {rel: snapshot.manifest[rel] for rel, then in stored.items()
+               if not isinstance(then, tuple) and rel in snapshot.manifest and rel not in work}
+    if unsized and not dry_run:
+        update_path_manifest(index_manifest_path(archive_root), unsized)
     return work, None
 
 
@@ -4630,13 +4639,6 @@ def _cited_claims(conn: sqlite3.Connection, rels) -> set[str]:
     return {row[0] for row in _in_chunks(
         conn, "SELECT DISTINCT token FROM citations WHERE kind = 'C' AND path IN ({})",
         {_native(rel) for rel in rels})}
-
-
-def _mtime_or_none(path: Path) -> float | None:
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return None
 
 
 def _read_or_none(path: Path) -> dict | None:
@@ -4823,7 +4825,7 @@ def _check_shared_working_answer_ids(conn: sqlite3.Connection, root: Path,
 
 def _apply_targeted(
     conn: sqlite3.Connection, archive_root: Path, fha_config: dict,
-    work: dict[str, str], stored_manifest: dict[str, float] | None,
+    work: dict[str, str], stored_manifest: dict | None,
     on_parse_error=None, on_decode_error=None, citation_only=(),
     text_stats: dict | None = None, on_text_warning=None,
     skip=frozenset(), unreadable: list[Path] | None = None,
@@ -4851,12 +4853,12 @@ def _apply_targeted(
         by_kind[kind].append(rel)
     for rels in by_kind.values():
         rels.sort()
-    # Each file's time is taken BEFORE it is read: an edit landing mid-run
-    # then leaves the file newer than the manifest says, so it reads stale.
+    # Each file's time and size are taken BEFORE it is read: an edit landing
+    # mid-run then differs from what the manifest says, so it reads stale.
     # Only the files the manifest watches: a links-only file is not one. A
     # file left waiting counts as read too: the pending log carries it.
-    manifest: dict[str, float | None] = {
-        rel: _mtime_or_none(root / rel) for rel in work
+    manifest: dict[str, tuple[float, int] | None] = {
+        rel: file_stamp(root / rel) for rel in work
         if _targeted_kind(rel)[0] not in (None, 'links')}
     citation_paths: set[str] = set(by_kind['links'])
     deferred: dict[str, str] = {rel: PENDING_DUPLICATE for rel in sorted(skip)}
@@ -4891,7 +4893,7 @@ def _apply_targeted(
         by_kind[_targeted_kind(rel)[0]].append(rel)
         reread[rel] = why
         read.add(rel)
-        manifest[rel] = _mtime_or_none(root / rel)
+        manifest[rel] = file_stamp(root / rel)
     _check_shared_person_ids(conn, root, by_kind['person'])
 
     # fha.yaml reaches the index through `roots:` alone, which decides where
@@ -4920,7 +4922,7 @@ def _apply_targeted(
             by_kind['source'].append(rel)
             reread[rel] = 'its files are found through roots: in fha.yaml, which changed'
             read.add(rel)
-            manifest[rel] = _mtime_or_none(root / rel)
+            manifest[rel] = file_stamp(root / rel)
         _set_meta(conn, _ROOTS_KEY, roots_now)
 
     def people_and_places() -> set[str]:
@@ -5013,14 +5015,14 @@ def _apply_targeted(
             continue
         reread[rel] = f'it mentions "{name}", which now means a different record (or none)'
         read.add(rel)
-        manifest[rel] = _mtime_or_none(root / rel)
+        manifest[rel] = file_stamp(root / rel)
         referrers.append(rel)
     for rel, why in _check_shared_source_ids(conn, root, by_kind['source'] + referrers).items():
         if rel in skip:
             continue
         reread[rel] = why
         read.add(rel)
-        manifest[rel] = _mtime_or_none(root / rel)
+        manifest[rel] = file_stamp(root / rel)
         referrers.append(rel)
     kin_people = _kin_people(conn, by_kind['source'] + referrers)
     source_ids = _record_ids(conn, 'sources', by_kind['source'] + referrers)
@@ -5067,7 +5069,7 @@ def _apply_targeted(
     gone |= {k for k in (stored_manifest or {}) if k.startswith('events/')}
     gone = {rel for rel in gone - set(event_rels) if not (root / rel).exists()}
     for rel in event_rels:
-        manifest.setdefault(rel, _mtime_or_none(root / rel))
+        manifest.setdefault(rel, file_stamp(root / rel))
     for rel in gone:
         manifest[rel] = None
     citation_paths |= set(event_rels) | gone
@@ -5333,7 +5335,8 @@ def _update_index(
             for rel, why in found.items():
                 work.setdefault(rel, why)
         if reason is None and changed:
-            found, reason = _work_for_changes(archive_root, stored, unreadable_records)
+            found, reason = _work_for_changes(archive_root, stored, unreadable_records,
+                                              dry_run=dry_run)
             for rel, why in found.items():
                 work.setdefault(rel, why)
     finally:
@@ -5450,8 +5453,8 @@ def _update_index(
         # by a command would otherwise read as a deleted file next time.
         # places.yaml, fha.yaml and the old capture log are watched too.
         update_path_manifest(index_manifest_path(archive_root), {
-            rel: mtime for rel, mtime in plan['manifest'].items()
-            if mtime is None or _targeted_kind(rel)[0] in ('places', 'settings', 'capture')
+            rel: stamp for rel, stamp in plan['manifest'].items()
+            if stamp is None or _targeted_kind(rel)[0] in ('places', 'settings', 'capture')
             or _indexed_record_file(archive_root / rel, archive_root)})
         # The index file must read newer than every file just read, whether
         # or not SQLite has folded its write-ahead log into it yet.

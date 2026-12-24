@@ -763,7 +763,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #
 #  Freshness manifests (#48) - path-SET tracking, so a DELETION (invisible to
 #  a single "newest mtime" watermark) is detectable; additive to everything above
-#    record_path_manifest      - {path: mtime} counterpart to newest_record_mtime
+#    file_stamp / same_file_stamp - a file's (time, size), and whether it is still that
+#    record_path_manifest      - {path: (mtime, size)} counterpart to newest_record_mtime
 #    person_profile_path_manifest - {path: mtime} counterpart to newest_person_record_mtime
 #    source_record_path_manifest - {path: mtime} counterpart to newest_source_record_mtime
 #    photoindex_record_manifest - the people/ + sources/photos/ half of the photo manifest
@@ -6486,7 +6487,8 @@ def open_index_quietly(
     ours = {_manifest_relpath(Path(p), archive_root) for p in written}
     now, then = ({rel: t for rel, t in files.items() if rel not in ours} for files in (
         snapshot.manifest, read_path_manifest(index_manifest_path(archive_root)) or {}))
-    current = not snapshot.unreadable and now == then and max(now.values(), default=0.0) <= mtime
+    current = (not snapshot.unreadable and not manifest_has_changed(manifest_diff(then, now))
+               and max((t for t, _size in now.values()), default=0.0) <= mtime)
     try:
         return sqlite3.connect(str(db_path)), current
     except sqlite3.Error:
@@ -28109,7 +28111,28 @@ class RecordSnapshot(NamedTuple):
     freshness is asked about (`record_freshness_snapshot`)."""
     newest: float               # `newest_record_mtime`
     unreadable: list[Path]      # the folders that would not list
-    manifest: dict[str, float]  # `record_path_manifest`
+    manifest: dict[str, tuple[float, int]]  # `record_path_manifest`
+
+
+def file_stamp(path: str | Path) -> tuple[float, int] | None:
+    """(time, size) of a file, as the list of files the index read keeps them
+    (`record_path_manifest`), or None when it is not there."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime, st.st_size
+
+
+def same_file_stamp(then, now) -> bool:
+    """Whether a file is as it was. Any other size, or any other time, newer or
+    older, says it is not: a file put back by a backup program can be older, and
+    an edit can leave the time as it was. An entry without a size (a list
+    written by earlier tools, or the photo catalog's) is compared by its time."""
+    if isinstance(then, tuple) and isinstance(now, tuple):
+        return then == now
+    return ((then[0] if isinstance(then, tuple) else then)
+            == (now[0] if isinstance(now, tuple) else now))
 
 
 def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
@@ -28119,8 +28142,8 @@ def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
     on a family archive of ten thousand records that check used to take
     seconds: it walked the record folders twice (once for the newest time,
     once for the list of files) and did `Path` arithmetic on every file.
-    This walks them once with `os.scandir`, takes each file's time from the
-    folder listing, and builds each archive-relative name from the folders
+    This walks them once with `os.scandir`, takes each file's time and size
+    from the folder listing, and builds each archive-relative name from the folders
     it went through. The files counted and the times read are exactly those
     of `_md_file_mtimes` + `_indexed_record_file` + `_manifest_relpath`,
     which `newest_record_mtime` and `record_path_manifest` used before;
@@ -28131,7 +28154,7 @@ def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
     archive_root = Path(archive_root)
     unreadable: list[Path] = []
     on_error = unreadable_dir_recorder(unreadable)
-    manifest: dict[str, float] = {}
+    manifest: dict[str, tuple[float, int]] = {}
     kinds = FileScanCache(archive_root, FILE_KINDS_CACHE)
     for top in INDEXED_RECORD_DIRS:
         for rel, entry in _scan_md_entries(archive_root / top, on_error=on_error):
@@ -28153,25 +28176,23 @@ def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
                         lambda _p: kinds.judge(key, entry, 'utf-8-sig', is_generated_text)):
                     continue
             try:
-                mtime = entry.stat().st_mtime
+                st = entry.stat()
             except OSError:
                 continue
-            manifest[key] = mtime
+            manifest[key] = (st.st_mtime, st.st_size)
     kinds.save()
-    newest = max(manifest.values(), default=0.0)
+    newest = max((mtime for mtime, _size in manifest.values()), default=0.0)
     if unreadable:
         newest = max(newest, time.time())
     for extra in (archive_root / 'places' / 'places.yaml', archive_root / 'fha.yaml',
                   # The old capture log is read into search_log; an index that
                   # has not seen its newest lines is missing searches (#304).
                   capture_log_path(archive_root)):
-        try:
-            mtime = extra.stat().st_mtime
-        except OSError:
+        stamp = file_stamp(extra)
+        if stamp is None:
             continue
-        manifest[_manifest_relpath(extra, archive_root)] = mtime
-        if mtime > newest:
-            newest = mtime
+        manifest[_manifest_relpath(extra, archive_root)] = stamp
+        newest = max(newest, stamp[0])
     return RecordSnapshot(newest, unreadable, manifest)
 
 
@@ -28303,13 +28324,13 @@ def newest_person_record_mtime(archive_root: Path) -> float:
 #   - a path in the stored set, absent from disk  -> DELETION (the bug #48
 #     reports - a duplicate source filed twice, deleted in Finder, silently
 #     still "found" for weeks)
-#   - a path in both, mtime differs                -> modification (already
-#     detected by the watermark functions above; unchanged)
+#   - a path in both, time or size differs          -> modification (a newer
+#     time the watermark functions above detect already; `same_file_stamp`)
 #   - a path on disk, absent from the stored set    -> addition (already
 #     detected by the watermark functions above; unchanged)
 #
-# Content hashing is explicitly OUT of scope (#48 decision): path+mtime fixes
-# the reported bug at a cost that stays cheap even on a large photo library.
+# Content hashing is explicitly OUT of scope (#48 decision): a folder listing
+# gives path, time and size at a cost that stays cheap even on a large library.
 #
 # This section is ADDITIVE, not a replacement. Every existing mtime-watermark
 # check (`newest_record_mtime`, `photoindex_status`'s own walk, serve.py's
@@ -28371,11 +28392,11 @@ def _manifest_relpath(path: Path, archive_root: Path) -> str:
         return str(path).replace('\\', '/')
 
 
-def record_path_manifest(archive_root: str | Path) -> dict[str, float]:
+def record_path_manifest(archive_root: str | Path) -> dict[str, tuple[float, int]]:
     """The #48 path-set counterpart to `newest_record_mtime`: the SAME file
     selection (sources/people/notes `.md` minus generated companions, plus
-    `places.yaml`, `fha.yaml` and the old capture logs) as `{path: mtime}` instead of one max, so a
-    deleted record shows up as a missing key rather than disappearing into a
+    `places.yaml`, `fha.yaml` and the old capture logs) as `{path: (mtime, size)}`
+    instead of one max, so a deleted record shows up as a missing key rather than disappearing into a
     watermark that only ever moves forward.
 
     Does not itself decide fresh/stale, and does not persist anything - see
@@ -28455,8 +28476,11 @@ def photoindex_record_manifest(archive_root: str | Path) -> dict[str, float]:
     return manifest
 
 
-def read_path_manifest(manifest_path: str | Path) -> dict[str, float] | None:
+def read_path_manifest(manifest_path: str | Path) -> dict[str, tuple[float, int] | float] | None:
     """Read a stored #48 path manifest, or None on missing/corrupt/malformed.
+
+    An entry is (time, size), or the time alone in the photo catalog's list and
+    in an index's list from earlier tools: `same_file_stamp` compares either.
 
     Callers MUST treat None as "everything changed", never as "nothing to
     compare, assume fresh" - see `manifest_diff`'s `stored=None` case. A
@@ -28484,18 +28508,23 @@ def read_path_manifest(manifest_path: str | Path) -> dict[str, float] | None:
     paths = raw.get('paths')
     if not isinstance(paths, dict):
         return None
-    out: dict[str, float] = {}
+    out: dict[str, tuple[float, int] | float] = {}
     for key, value in paths.items():
         if not isinstance(key, str):
             return None
         try:
-            out[key] = float(value)
+            if isinstance(value, list):
+                mtime, size = value
+                out[key] = float(mtime), int(size)
+            else:
+                out[key] = float(value)
         except (TypeError, ValueError):
             return None
     return out
 
 
-def write_path_manifest(manifest_path: str | Path, paths: dict[str, float]) -> None:
+def write_path_manifest(manifest_path: str | Path,
+                        paths: dict[str, tuple[float, int] | float]) -> None:
     """Write a #48 path manifest atomically, replacing it in full.
 
     Used by a FULL rebuild (`index.build_index`, `photoindex.run_scan`),
@@ -28521,10 +28550,10 @@ def write_path_manifest(manifest_path: str | Path, paths: dict[str, float]) -> N
 
 
 def update_path_manifest(
-    manifest_path: str | Path, updates: dict[str, float | None],
+    manifest_path: str | Path, updates: dict[str, tuple[float, int] | float | None],
 ) -> None:
-    """Patch a stored #48 path manifest in place: a float sets/overwrites
-    that path's recorded mtime, `None` REMOVES the path (the manifest
+    """Patch a stored #48 path manifest in place: a (time, size) or a time
+    sets/overwrites that path's entry, `None` REMOVES the path (the manifest
     counterpart to a delete, or the old key half of a rename).
 
     A missing or corrupt stored manifest is treated as an empty one here,
@@ -28546,11 +28575,11 @@ def update_path_manifest(
     """
     manifest_path = Path(manifest_path)
     manifest = read_path_manifest(manifest_path) or {}
-    for path, mtime in updates.items():
-        if mtime is None:
+    for path, stamp in updates.items():
+        if stamp is None:
             manifest.pop(path, None)
         else:
-            manifest[path] = mtime
+            manifest[path] = stamp
     write_path_manifest(manifest_path, manifest)
 
 
@@ -28754,7 +28783,7 @@ class ResearchLogSweep:
         self.rows: list[tuple] = []          # search_log rows still to write
         self.log_written = False             # an entry reached the file
         self.log_was_indexed = False         # nothing in the log but ours is new to the index
-        self.log_mtime: float | None = None  # the log's time after our last entry
+        self.log_stamp: tuple[float, int] | None = None  # the log's time and size after our last entry
         # The newest search_log row before our first entry; None until it is looked up.
         self.newest_before: tuple | None = None
         self.db_seen: tuple = ()             # the index files' times and sizes at the last look
@@ -28775,15 +28804,15 @@ class ResearchLogSweep:
         with the log. Only then may this run mark the log as read afterwards:
         an entry typed by hand or synced in from another machine must keep the
         index stale until `fha index` replays it (#304 review)."""
-        now = db_mtime(self.log_path)
+        now = file_stamp(self.log_path)
         if not self.rows:
             listed = read_path_manifest(index_manifest_path(self.archive_root))
-            self.log_was_indexed = listed is not None and listed.get(self._rel()) == now
+            self.log_was_indexed = listed is not None and same_file_stamp(listed.get(self._rel()), now)
             try:
                 self.newest_before = self._look()
             except sqlite3.Error:
                 self.newest_before = ()      # writing says what is wrong with the index
-        elif now != self.log_mtime:
+        elif now != self.log_stamp:
             self.log_was_indexed = False     # someone else wrote in the log since our last entry
 
     def add(self, row: tuple, log_ok: bool, *, try_first: bool) -> bool:
@@ -28811,7 +28840,7 @@ class ResearchLogSweep:
                 pass                         # said at the end, when writing fails too
         self.rows.append(row)
         self.log_written = self.log_written or log_ok
-        self.log_mtime = db_mtime(self.log_path)
+        self.log_stamp = file_stamp(self.log_path)
         return not self.overtaken
 
     def write_index(self) -> bool:
@@ -28852,8 +28881,8 @@ class ResearchLogSweep:
             manifest_path = index_manifest_path(self.archive_root)
             listed = read_path_manifest(manifest_path)
             if (listed is not None and self._newest(conn) == newest
-                    and db_mtime(self.log_path) == self.log_mtime):
-                listed[self._rel()] = self.log_mtime
+                    and file_stamp(self.log_path) == self.log_stamp):
+                listed[self._rel()] = self.log_stamp
                 write_path_manifest(manifest_path, listed)
         except Exception:  # noqa: BLE001 - never fail a write over cache bookkeeping
             pass
@@ -28912,7 +28941,8 @@ def refresh_research_log_text(conn: sqlite3.Connection, log_path: Path, log_rel:
 
 
 def manifest_diff(
-    stored: dict[str, float] | None, current: dict[str, float],
+    stored: dict[str, tuple[float, int] | float] | None,
+    current: dict[str, tuple[float, int] | float],
 ) -> dict[str, list[str]]:
     """Compare a stored #48 manifest against a fresh listing.
 
@@ -28935,7 +28965,8 @@ def manifest_diff(
         'added': sorted(current_keys - stored_keys),
         'removed': sorted(stored_keys - current_keys),
         'modified': sorted(
-            p for p in (stored_keys & current_keys) if stored[p] != current[p]
+            p for p in (stored_keys & current_keys)
+            if not same_file_stamp(stored[p], current[p])
         ),
     }
 
@@ -28946,7 +28977,7 @@ def manifest_has_changed(diff: dict[str, list[str]]) -> bool:
 
 
 def record_manifest_is_stale(archive_root: str | Path,
-                             current: dict[str, float] | None = None) -> bool:
+                             current: dict[str, tuple[float, int]] | None = None) -> bool:
     """The #48 additive freshness check every `index.sqlite` reader ORs onto
     its existing mtime-watermark comparison (`open_index_db`,
     `find._index_is_fresh`, `doctor._index_freshness`): True when the stored
@@ -28970,7 +29001,7 @@ def record_manifest_is_stale(archive_root: str | Path,
 
 
 def files_newer_than_index(archive_root: str | Path, conn: sqlite3.Connection,
-                           now: dict[str, float]) -> set[str] | None:
+                           now: dict[str, tuple[float, int]]) -> set[str] | None:
     """The record files (as `now`, a `record_path_manifest`, names them) whose
     rows in the index may not be what the file says: saved since it was read,
     waiting for a full rebuild, or not read cleanly. A reader opens these and
@@ -28990,7 +29021,7 @@ def files_newer_than_index(archive_root: str | Path, conn: sqlite3.Connection,
     waiting_for = {entry for entry, _why in waiting}
     if '*' in waiting_for:
         return None
-    return ({rel for rel, mtime in now.items() if stored.get(rel) != mtime}
+    return ({rel for rel, stamp in now.items() if not same_file_stamp(stored.get(rel), stamp)}
             | waiting_for | set(warned))
 
 
@@ -39801,7 +39832,7 @@ def relocate_person_in_index(
         return 'index_absent'
     pid = normalize_id(pid)
     conn = sqlite3.connect(str(db_path))
-    manifest_updates: dict[str, float | None] = {}
+    manifest_updates: dict[str, tuple[float, int] | None] = {}
     try:
         with conn:
             # Hold the write lock from the start, so the notes_fts row ids
@@ -39825,11 +39856,9 @@ def relocate_person_in_index(
                     conn.execute(f'UPDATE OR REPLACE "{table}" SET path=? WHERE path=?',
                                  (new_rel, old_rel))
                 manifest_updates[Path(old).relative_to(archive_root).as_posix()] = None
-                try:
-                    manifest_updates[Path(new).relative_to(archive_root).as_posix()] = (
-                        Path(new).stat().st_mtime)
-                except OSError:
-                    pass   # vanished between the move and here; next full rebuild heals it
+                stamp = file_stamp(new)
+                if stamp is not None:
+                    manifest_updates[Path(new).relative_to(archive_root).as_posix()] = stamp
             if tier is not None:
                 conn.execute('UPDATE persons SET tier=? WHERE id=?', (tier, pid))
             if new_research is not None:
@@ -39849,11 +39878,10 @@ def relocate_person_in_index(
                 # A freshly scaffolded research companion is a new real file
                 # the manifest has never seen either - same treatment as a
                 # move's new path, just with no old key to retire.
-                try:
-                    manifest_updates[Path(new_research).relative_to(archive_root).as_posix()] = (
-                        Path(new_research).stat().st_mtime)
-                except OSError:
-                    pass
+                stamp = file_stamp(new_research)
+                if stamp is not None:
+                    manifest_updates[
+                        Path(new_research).relative_to(archive_root).as_posix()] = stamp
     finally:
         conn.close()
     if manifest_updates:
@@ -40076,7 +40104,7 @@ def resync_person_profile_rows(
     # paths that were actually re-read successfully below, mirroring notes_fts:
     # a path whose read failed keeps its OLD manifest entry too, so both stay
     # honestly stale together until the read error is fixed.
-    resynced_mtimes: dict[str, float] = {}
+    resynced: dict[str, tuple[float, int]] = {}
     try:
         conn = sqlite3.connect(str(db_path))
         try:
@@ -40133,16 +40161,15 @@ def resync_person_profile_rows(
                             (rel, body))
                     conn.execute('UPDATE persons SET draft_waiting=?, body_cites=? WHERE path=?',
                                  (*person_body_facts(body), rel))
-                    try:
-                        resynced_mtimes[Path(rel).as_posix()] = path.stat().st_mtime
-                    except OSError:
-                        pass   # vanished between the read above and here; next full rebuild heals it
+                    stamp = file_stamp(path)
+                    if stamp is not None:   # else gone since the read above; the next update heals it
+                        resynced[Path(rel).as_posix()] = stamp
         finally:
             conn.close()
     except sqlite3.Error:
         return 'index_error'
-    if resynced_mtimes:
-        update_path_manifest(index_manifest_path(archive_root), resynced_mtimes)
+    if resynced:
+        update_path_manifest(index_manifest_path(archive_root), resynced)
     return 'index_error' if had_read_error else 'indexed'
 
 
@@ -40338,7 +40365,7 @@ def resync_place_page_rows(
     if status not in ('fresh', 'stale'):
         return 'index_absent'
     had_error = False
-    mtimes: dict[str, float | None] = {}
+    stamps: dict[str, tuple[float, int] | None] = {}
     try:
         conn = sqlite3.connect(str(db_path))
         try:
@@ -40352,7 +40379,7 @@ def resync_place_page_rows(
                         continue
                     delete_fts_rows(conn, 'notes_fts', rel)
                     resync_file_links(conn, rel, ())
-                    mtimes[Path(rel).as_posix()] = None
+                    stamps[Path(rel).as_posix()] = None
                 for path in paths:
                     try:
                         rel = str(path.relative_to(archive_root))
@@ -40366,22 +40393,21 @@ def resync_place_page_rows(
                     if not page:
                         # No longer a page (its `aliases:` lost the ID): its
                         # rows go, and the manifest forgets it.
-                        mtimes[Path(rel).as_posix()] = None
+                        stamps[Path(rel).as_posix()] = None
                         continue
                     search = place_page_search_text(text)
                     if search:
                         conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, search))
-                    try:
-                        mtimes[Path(rel).as_posix()] = path.stat().st_mtime
-                    except OSError:
-                        pass
+                    stamp = file_stamp(path)
+                    if stamp is not None:
+                        stamps[Path(rel).as_posix()] = stamp
         finally:
             conn.close()
     except sqlite3.Error:
         return 'index_error'
-    if mtimes:
-        update_path_manifest(index_manifest_path(archive_root), mtimes)
+    if stamps:
+        update_path_manifest(index_manifest_path(archive_root), stamps)
     return 'index_error' if had_error else 'indexed'
 
 
@@ -41800,7 +41826,8 @@ class HeldFiles:
             return
         then = read_path_manifest(index_manifest_path(self.archive_root)) or {}
         try:
-            if then.get('fha.yaml') != (self.archive_root / 'fha.yaml').stat().st_mtime:
+            settings = file_stamp(self.archive_root / 'fha.yaml')
+            if settings is None or not same_file_stamp(then.get('fha.yaml'), settings):
                 return                          # its `roots:` may name another documents folder now
             now = source_record_path_manifest(self.archive_root)
             _header, waiting = pending_rebuild_read(pending_rebuild_path(self.archive_root, INDEX_PENDING_TARGET))
@@ -41811,7 +41838,8 @@ class HeldFiles:
         except (OSError, sqlite3.Error):
             return
         waiting = {rel for rel, _why in waiting}
-        changed = {rel for rel in now if now[rel] != then.get(rel)} | {rel for rel in waiting if rel in now}
+        changed = ({rel for rel in now if not same_file_stamp(then.get(rel), now[rel])}
+                   | {rel for rel in waiting if rel in now})
         if '*' in waiting or len(changed) > _HELD_RECORDS_BEHIND:
             return
         roots = {'documents': str(documents), 'photos': self._photos}
