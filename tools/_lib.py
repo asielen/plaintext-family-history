@@ -26002,11 +26002,12 @@ def indexed_claim_verdict(conn: sqlite3.Connection, claim_id: str, claim_type: A
                           withheld: Callable[[str], bool],
                           restricted: Callable[[str], bool]) -> str:
     """`claim_people_verdict` for one indexed claim, its people and roles read
-    from `claim_persons` in the claim's own order (`claim_role_pairs`), with
-    everyone withheld whom a name it leaves open can mean (`open_name_people`)."""
-    rows = [(normalize_id(str(r[0])), r[1]) for r in conn.execute(
-        'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
-        (claim_id,))]
+    from `claim_persons` in the claim's own order (`claim_role_pairs`), then
+    whoever only `roles:` names (lint W133), with everyone withheld whom a name
+    it leaves open can mean (`open_name_people`)."""
+    rows = [(normalize_id(str(r[0])), r[1]) for table, order in (
+        ('claim_persons', 'position'), ('claim_role_people', 'person_id')) for r in conn.execute(
+        f'SELECT person_id, role FROM {table} WHERE claim_id = ? ORDER BY {order}', (claim_id,))]
     rows += [(pid, role) for _sid, _cid, pid, role in open_name_people(conn, claim_id)
              if withheld(pid) or restricted(pid)]
     return claim_people_verdict(claim_type, claim_role_pairs(rows), withheld=withheld,

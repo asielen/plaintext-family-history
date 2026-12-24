@@ -84,7 +84,7 @@ BIRTH, CENSUS, DEATH, PLAIN = 'c-2wq8r5t7a1', 'c-2wq8r5t7a2', 'c-2wq8r5t7a3', 'c
 DEAD_CALVIN = 'p-fa7541e871'
 LINKED, NOBODY = 'c-2wq8r5t7a6', 'c-2wq8r5t7a7'
 JUNIOR, BOTH, TWICE, GROUP = 'c-2wq8r5t7b1', 'c-2wq8r5t7b2', 'c-2wq8r5t7b3', 'c-2wq8r5t7b4'
-TWO_DEAD, HIS_PART = 'c-2wq8r5t7b5', 'c-2wq8r5t7b6'
+TWO_DEAD, HIS_PART, ROLES_ONLY = 'c-2wq8r5t7b5', 'c-2wq8r5t7b6', 'c-2wq8r5t7b7'
 CLAIMS = ''.join((
     _CLAIM.format(id=NOBODY, type='marriage', value='Thomas wed again in Granton',
                   persons=f"{THOMAS}, '?'", roles="{spouse: [%s, '?']}" % THOMAS, date='1899'),
@@ -124,6 +124,9 @@ SONS_CLAIMS = ''.join((
     _CLAIM.format(id=HIS_PART, type='residence', value='The son moved to the brick house',
                   persons=f'{TWIN}, {THOMAS}', roles='{subject: %s, witness: %s}' % (NAME, THOMAS),
                   date='1971-05-02'),
+    # `persons:` leaves him out, and only `roles:` has his number.
+    _CLAIM.format(id=ROLES_ONLY, type='birth', value='Born at the brick house',
+                  persons=THOMAS, roles='{child: %s, parent: %s}' % (TWIN, THOMAS), date='1951-04-21'),
     # Written as a group of fields, which no command reads as a person.
     _CLAIM.format(id=GROUP, type='birth', value='Born over the brick house',
                   persons='{id: %s, role: child}' % TWIN, roles='{}', date='1951-04-19'),
@@ -199,13 +202,15 @@ class OneOfThemIsLivingTests(_Archive):
     def test_a_name_beside_the_dead_one_is_not_always_his(self) -> None:
         conn = self.index_db()
         for cid, kind in ((JUNIOR, 'birth'), (BOTH, 'residence'), (TWICE, 'residence'),
-                          (TWO_DEAD, 'birth'), (HIS_PART, 'residence'), (GROUP, 'birth')):
+                          (TWO_DEAD, 'birth'), (HIS_PART, 'residence'),
+                          (ROLES_ONLY, 'birth'), (GROUP, 'birth')):
             with self.subTest(claim=cid):
                 self.assertEqual(indexed_claim_verdict(
                     conn, cid, kind, withheld=lambda p: p == TWIN,
                     restricted=lambda _p: False), CLAIM_WITHHELD)
         for words in ('brick house', '1951-04-18', 'April 18, 1951', '1951-04-19',
-                      'April 19, 1951', 'April 20, 1951', 'May 2, 1971', JUNIOR, GROUP):
+                      'April 19, 1951', 'April 20, 1951', 'April 21, 1951', 'May 2, 1971',
+                      JUNIOR, GROUP):
             with self.subTest(words=words):
                 self.assertEqual(self.pages_with(words), [])
         self.assertNotIn('18 APR 1951', self.gedcom_text())
