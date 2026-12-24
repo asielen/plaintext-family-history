@@ -29819,7 +29819,8 @@ def source_id_held(archive_root: str | Path, source_id: str) -> bool:
 _LOST_FILES_NAMED = 5
 
 
-def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | None = None) -> str:
+def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | None = None,
+                      command: str | None = None) -> str:
     """What to do about files (as aliases) that carry the id of a source that
     is not there, in the words of `fha lint` (W218), `fha reconcile` and
     `fha process`.
@@ -29829,7 +29830,8 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
     lost one would be empty, so getting the record back comes first. The
     commands can be run as they are printed. They take his words from a notes
     file only when it lies beside the file under its name. `folder` names the
-    folder the files are in now, when that is what is filed.
+    folder the files are in now, when that is what is filed. `command` is the
+    whole command, when he was filing them and it has to keep what he typed.
     """
     sid, files = fmt_id_display(source_id), sorted(files)
     several = len(files) > 1
@@ -29851,8 +29853,16 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
             f'record for {it}, get that back first, from a backup, or from git if you use it: it belongs in '
             f'sources, and its name ends in _{sid}.md. If there never was one, because the filing was '
             f'cut short,{first} file {it} under the same id with '
-            + ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED])
+            + (f'`{command}`' if command else
+               ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED]))
             + (', and the others in the same way' if len(commands) > _LOST_FILES_NAMED else '') + '.')
+
+
+def type_of_filed_document(alias: str) -> str | None:
+    """The type a document was filed under, which the folder of its type says."""
+    at = PurePosixPath(alias)
+    return next((t for t in sorted(SOURCE_TYPES) if at.parts[0] != 'photos' and len(at.parts) > 2
+                 and source_documents_type_folder(t) == at.parts[1]), None)
 
 
 def _file_again_commands(sid: str, files: list[str]) -> tuple[str, list[str]]:
@@ -29863,10 +29873,7 @@ def _file_again_commands(sid: str, files: list[str]) -> tuple[str, list[str]]:
     documents = [f for f in files if not f.startswith('photos/')]
     scans = [f for f in documents if PurePosixPath(f).suffix.lower() in EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES]
     main = select_variation_primary(scans or documents or files, parsed.__getitem__)
-    at = PurePosixPath(main)
-    # The folder a tool filed the document in says its type.
-    stype = next((t for t in sorted(SOURCE_TYPES) if documents and len(at.parts) > 2
-                  and source_documents_type_folder(t) == at.parts[1]), None)
+    at, stype = PurePosixPath(main), type_of_filed_document(main)
     of_one_photo = {f for f in files if f != main and not documents and PurePosixPath(f).parent == at.parent
                     and grouping_stem(parsed[f]) == grouping_stem(parsed[main])}
     return main, [shell_quote(main) + (f' --type {stype}' if stype else '')
