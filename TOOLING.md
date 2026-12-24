@@ -995,7 +995,7 @@ Ranked search for pickers and autocomplete; `/api/find` wraps the same engine.
 - Names, place names and titles are read past marks and accents, as `--text` reads files, whatever the `--kind`; text hits come from the full-text tables, asked as there ("Marks, accents and commas" above).
 - Hit: `{id, type, label, detail}`, plus `"unchecked": true` only when true. stdout is one JSON array, or nothing on zero matches.
 - `--kind`: `person`, `source`, `place`, `hypothesis`, `claim`, `event`, `text` (default all); `photo-source` filters to sources owning photo assets (`source_type: photo` or a photo-extension file), hits still `type: source`, a bare s-id still resolves.
-- `--limit` default 20. Works with a bare query or `--text`.
+- `--limit` default 20. Works with a bare query or `--text`. When more match, a line on stderr says the list stops there and names a larger `--limit` (`run_find_json` carries it as `cut_at`, null when the list is whole). `/api/find` does not say so.
 - Absent/incompatible index: exit 3, plain message. With `--related`: refused, naming supported combinations (exit 2).
 
 ### `--sounds-like NAME [--limit N] [--json]`
