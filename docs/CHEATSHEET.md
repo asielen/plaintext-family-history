@@ -157,7 +157,7 @@ Relationships work the same way: under a person, list who they connect to and ho
 | `people/` | The people in your tree, in numbered family-couple folders. |
 | `places/` | The list of places, with their locations (`places.yaml`), and a page for each place you chose to write about. |
 | `events/` | A record for each wedding, funeral or reunion you chose to gather into one, with its story. Appears once you make the first. |
-| `set-aside/` | People and records you took out because they do not belong (not family after all, or a record filed by mistake), one dated folder each, with a MANIFEST.md saying why. Nothing in it is on your site or in your counts; `fha set-aside --undo` puts a folder back. Appears once you set something aside. |
+| `set-aside/` | People and records you took out because they do not belong (not family after all, or a record filed by mistake), one dated folder each, with a MANIFEST.md saying why. Nothing in it is on your site or in your counts; `fha set-aside --undo` puts a folder back. Keep a folder whose MANIFEST.md lists photos that stay home: without it these photos can show. Appears once you set something aside. |
 | `notes/` | Research in progress and your running questions. `notes/records-to-get.md` is your list of records to order or visit, by where you send for them; it never leaves the archive. |
 | `fha.yaml` | The one settings file: where your photos and documents live. If you point one outside the archive, its empty folder inside the archive is removed. |
 | `.fha/` | The program, its site design and the browser add-on. Hidden; you never edit it. |

@@ -487,10 +487,21 @@ class HeldForHerTests(_Case):
     def test_the_plan_and_the_manifest_list_it(self) -> None:
         self.read_again()
         scan = alone_fixture.apply_fixture.MARRIAGE_JPG
-        line = f'\n  {self.HELD}(2): {scan}, {PHOTO}\n'
-        self.assertIn(line, self.she_goes())
-        self.assertIn(line, self.she_goes('--apply'))
+        # Without the folder nothing keeps them home, so both say to keep it.
+        plan, done, folder = self.she_goes(), self.she_goes('--apply'), self.a.folder()
+        keep = f'Keep the folder set-aside/{folder.name}/: without it these photos can show.\n'
+        for said in (plan, done):
+            self.assertIn(f'\n  {self.HELD}(2): {scan}, {PHOTO}\n  {keep}', said)
         self.assertEqual(self.a.manifest_data()['photos_held'], [scan, PHOTO])
+        self.assertIn(f'\n- {keep}', (folder / 'MANIFEST.md').read_text(encoding='utf-8'))
+        # She is dead, so she keeps no photo home and there is nothing to say.
+        self.a.name = folder.name
+        self.assertEqual(self.a.undo('--apply')[0], EXIT_CLEAN)
+        self.edit(NORA_FILE, 'living: true', 'living: false')
+        self.read_again()
+        for said in (self.she_goes(), self.she_goes('--apply'),
+                     (self.a.folder() / 'MANIFEST.md').read_text(encoding='utf-8')):
+            self.assertNotIn('Keep the folder', said)
 
     def test_a_photo_he_marks_for_the_site_later(self) -> None:
         self.picture(PICNIC, EDWIN, NORA)
