@@ -21416,6 +21416,13 @@ class LinkWriter:
         if self._claim_table is not None:
             self._claim_table.refresh(Path(path))
 
+    def note_claim_sources(self, sources: Mapping[str, str]) -> None:
+        """Tell the writer which source holds each of these claims, for a
+        command that has just found or written them, so that no claim is looked
+        for a second time."""
+        self._claim_sources.update(
+            (normalize_id(cid), normalize_id(sid)) for cid, sid in sources.items())
+
     def find_claims(self, cids: Iterable[str]) -> None:
         """Look up many claims' sources in one pass over sources/ (or in the
         table `keep_claim_table` keeps)."""

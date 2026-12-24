@@ -2941,6 +2941,7 @@ def _apply_relationships(
         # The entries name people and claims as links: in the file-name form
         # when fha.yaml says links: obsidian (SPEC §18).
         links = link_writer(archive_root)
+        links.note_claim_sources(sources or {})
         naming = functools.partial(accepted_claims_naming, archive_root, alias_map=aliases,
                                    read_all=True, written=result.changed)
         if corrected:
