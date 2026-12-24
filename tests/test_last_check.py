@@ -491,6 +491,40 @@ class ChangedSinceTests(ExampleCase):
                 self.assertIn(' lint ', check['next_step'])
                 self.assertNotEqual(self.report().exit_code, _lib.EXIT_CLEAN)
 
+    def test_no_tick_while_a_changed_record_is_not_checked(self) -> None:
+        self.keep()
+        alter(self.root, 'DELETE FROM findings')
+        line, check = self.lint_line()
+        self.assertIn('lint: E:0 W:0  ✓  next: no action needed', line)
+        self.assertEqual(self.report().exit_code, _lib.EXIT_CLEAN)
+
+        self.edit(LODGE, 'status: accepted', 'status: nonsense')
+        words = 'E:0 W:0 at the last whole check; 1 changed record not checked yet'
+        line, check = self.lint_line()
+        self.assertTrue(line.startswith(f'lint: {words}  next: run `'), line)
+        self.assertNotIn('✓', line)
+        self.assertEqual((check['status'], check['detail']), ('warn', words))
+        self.assertIn(' lint ', check['next_step'])
+        self.assertEqual(quietly(doctor.run_doctor, self.root, self.config).exit_code,
+                         _lib.EXIT_WARNINGS)
+        result = self.report()
+        self.assertEqual(result.exit_code, _lib.EXIT_WARNINGS)
+        self.assertIn('1 record has changed since and is not checked yet.', result['markdown'])
+        self.assertEqual(result['last_check']['records_changed_since'], 1)
+
+        # A second one, and a warning to show: still no tick.
+        self.edit(NOTES, '## Claims', 'One more line.\n\n## Claims')
+        self.assertIn('; 2 changed records not checked yet  next: ', self.lint_line()[0])
+        self.assertIn('2 records have changed since and are not checked yet.',
+                      self.report()['markdown'])
+        alter(self.root, "INSERT INTO findings VALUES ('', 'fha.yaml', 'W999', 'W', 'x', '', '')")
+        line, check = self.lint_line()
+        self.assertIn('lint: E:0 W:1 at the last whole check; 2 changed records', line)
+        self.assertEqual(check['status'], 'warn')
+
+        live = quietly(doctor.run_doctor, self.root, self.config, live=True)
+        self.assertEqual(live.exit_code, _lib.EXIT_ERRORS)
+
     def test_an_empty_list_never_promises_none(self) -> None:
         self.keep()
         alter(self.root, 'DELETE FROM findings')

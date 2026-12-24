@@ -2540,16 +2540,27 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
         # What the last check said of records changed since may still be so:
         # neither counted as wrong nor taken for mended.
         left_out = kept.left_out if kept is not None else ()
+        # Nor is a tick right while a record changed since waits for its check:
+        # the error may be in that one.
+        unchecked = kept.changed if kept is not None and not n_errors and not left_out else 0
         symbol = _BAD if n_errors else _WARN if left_out else _OK
         outdated = kept is not None and bool(last_check.out_of_date(kept))
-        clean = n_errors == 0 and n_warnings == 0 and not outdated and not left_out
-        action = 'no action needed' if clean else f'run `{lint_cmd}` for details'
-        lines.append(f'lint: E:{n_errors} W:{n_warnings}  {symbol}  next: {action}')
+        clean = (n_errors == 0 and n_warnings == 0 and not outdated and not left_out
+                 and not unchecked)
+        detail = f'E:{n_errors} W:{n_warnings}'
+        if unchecked:
+            detail += (f' at the last whole check; {unchecked} changed '
+                       f'{"record" if unchecked == 1 else "records"} not checked yet')
+            lines.append(f'lint: {detail}  next: run `{lint_cmd}`')
+        else:
+            action = 'no action needed' if clean else f'run `{lint_cmd}` for details'
+            lines.append(f'lint: {detail}  {symbol}  next: {action}')
         if kept is not None:
             lines.append(f'  {last_check.describe(kept, lint_cmd)}')
         checks.append({'id': 'lint', 'status': ('error' if n_errors else
-                                                'warn' if outdated or left_out else 'ok'),
-                       'detail': f'E:{n_errors} W:{n_warnings}',
+                                                'warn' if outdated or left_out or unchecked
+                                                else 'ok'),
+                       'detail': detail,
                        'next_step': None if clean else lint_cmd})
         if n_errors > 0:
             worst = max(worst, EXIT_ERRORS)

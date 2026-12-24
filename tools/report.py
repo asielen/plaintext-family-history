@@ -2673,7 +2673,7 @@ def run_report(
     report - `--section` narrows what's printed this run, not what's recorded -
     and both written files are listed in `result.changed`.  `result.exit_code`
     follows the check's findings shown here (0/1/2), and is never 0 when some
-    were left out; the index rebuild's own warnings surface as the markdown's archive-notes block and as `result.messages`,
+    were left out or a record changed since is not checked yet; the index rebuild's own warnings surface as the markdown's archive-notes block and as `result.messages`,
     never in the exit code.  `result['markdown']` etc. work because
     Result exposes dict-style read access into `data` (_lib.py).
 
@@ -2859,8 +2859,9 @@ def run_report(
     # still exits 1 on them, per §1's warnings contract.
     if any(f.severity == 'E' for f in check.findings):
         exit_code = EXIT_ERRORS
-    # What is left out may still be wrong, so it is no clean bill either.
-    elif check.left_out or any(f.severity == 'W' for f in check.findings):
+    # What is left out may still be wrong, and so may a record changed since,
+    # so neither is a clean bill.
+    elif check.left_out or check.changed or any(f.severity == 'W' for f in check.findings):
         exit_code = EXIT_WARNINGS
     else:
         exit_code = EXIT_CLEAN

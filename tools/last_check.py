@@ -369,6 +369,8 @@ def describe(check: LastCheck, command: str = 'fha lint') -> str:
     if check.back:
         since.append('1 missing file is back' if check.back == 1
                      else f'{check.back} missing files are back')
+    if check.changed and not check.left_out:
+        since.append('is not checked yet' if check.changed == 1 else 'are not checked yet')
     news = ' and '.join(since)
     if check.left_out:
         news += ((', so ' if news else '') + f'{len(check.left_out)} finding(s) about what '
