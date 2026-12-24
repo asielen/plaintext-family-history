@@ -47,7 +47,7 @@ from _lib import (  # noqa: E402
 from index_equivalence import assert_matches_full_rebuild  # noqa: E402
 from keyword_fixture_files import EXIFTOOL, fixture_bytes  # noqa: E402
 from test_undo_commands import (  # noqa: E402
-    CAESAR, CAESAR_RECORD, CALVIN, CENSUS, CENSUS_RECORD, EDWIN, JAMES_RECORD, LETTER, SET_ASIDE,
+    ALEX, CAESAR, CAESAR_RECORD, CALVIN, CENSUS, CENSUS_RECORD, EDWIN, JAMES_RECORD, LETTER, SET_ASIDE,
     SUGGESTED, THOMAS, THOMAS_RECORD, Keyboard, act, make_archive, run, somebody_new, tree,
 )
 from test_undo_random import Trouble  # noqa: E402
@@ -355,6 +355,30 @@ class TestAfterwards(Undo):
                     self.assertEqual('photoindex` to refresh the photo catalog' in said, back, said)
             self.fha('photoindex')
             self.assertEqual(on_it(), [(EDWIN,)])
+
+    def test_somebody_who_is_private_again(self):
+        """The site he built meanwhile still shows them, and he hears that, as
+        he does from the command that keeps somebody private."""
+        def built(mode: str) -> None:
+            folder = self.path('.cache/site-builds')
+            folder.mkdir(exist_ok=True)
+            (folder / f'journal-{mode}.jsonl').write_text(json.dumps({'mode': mode}) + '\n', encoding='utf-8')
+        commands = (f'person restrict {CAESAR}', f'person set-living {ALEX} true', f'source restrict {CENSUS}')
+        sentence = 'still shows things as they were. Run `fha site --full` before you share it again.'
+        for words in commands:
+            self.fha(words)
+        for mode, hears in (('', False), ('linked', False), ('standalone', True)):
+            if mode:
+                built(mode)
+            for n, words in enumerate(commands, 1):
+                for again in ('', '--redo '):
+                    with self.subTest(words, mode=mode, again=again):
+                        self.assertEqual(sentence in self.fha(f'undo {again}{n} --yes', gives=0), hears)
+        self.fha(SET_ASIDE, 'y\n')
+        for words in ('undo --yes', 'undo --redo --yes'):
+            self.assertIn(sentence, self.fha(words, gives=0))
+        self.fha(f'person set-sex {ALEX} F')
+        self.assertNotIn(sentence, self.fha('undo --yes', gives=0))
 
     def test_a_command_that_only_wrote_lists_points_at_the_change_before_it(self):
         self.fha(SEX)

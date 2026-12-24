@@ -2127,6 +2127,25 @@ def _refuse_unkept(history: _History, undo: _Kept) -> None:
         raise _Refused(f'{history.named(undo.number)} cannot be made again: {why}.')
 
 
+_PRIVACY_RE = re.compile(r'\brestricted:[^,}\n]*|^[ \t-]*living:.*', re.M)
+
+
+def _privacy_in(items: list[_Item]) -> dict[str, list[str]]:
+    """What each record of a change says of who and what is private."""
+    out = {}
+    for item in items:
+        if item.path.endswith(('.md', '.yaml')):
+            with contextlib.suppress(OSError):    # not there, before the undo or after it
+                out[item.path] = _PRIVACY_RE.findall(_text_of(_read(item.path)))
+    return out
+
+
+def _has_shared_site(archive_root: Path) -> bool:
+    """Whether he has built the site that he shares. (The preview is his own.)"""
+    from set_aside import _site_targets       # only now: that is a big file
+    return any(mode in ('standalone', None) for mode in _site_targets(archive_root).values())
+
+
 def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Result:
     """Take change `number` back (or make it again): every file, or none.
 
@@ -2137,6 +2156,7 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
         history = _History(archive_root)
         n = _choose(history, number, redo)
         change = history.change(n)
+        private = _privacy_in(change.changed())
         stayed, nowhere = _carry(history, n, redo)
     except LookupError as e:
         return result_fail(result, 'not-found', e.args[0], exit_code=EXIT_WARNINGS,
@@ -2195,6 +2215,12 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     if (cache / 'photos.sqlite').exists() and (back or any(
             history.places.is_photo(i.path) for i in changed if 'file' in (i.was[0], i.now[0]))):
         result.add('info', f'Next: run `{fha_launcher()} photoindex` to refresh the photo catalog.')
+    now = _privacy_in(changed)
+    if (any(i.rel.startswith('set-aside/') for i in changed)
+            or any(private[path] != now[path] for path in private.keys() & now.keys())
+            ) and _has_shared_site(history.archive_root):
+        result.add('info', 'This changes who or what is kept off the shared site, and the one you built earlier '
+                   'still shows things as they were. Run `fha site --full` before you share it again.')
     return result
 
 
