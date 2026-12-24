@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -25,6 +26,7 @@ import _lib
 import capture
 import index
 import process
+import source
 from _lib import EXIT_CLEAN, EXIT_WARNINGS, HeldFiles, load_fha_yaml, picture_fingerprint
 from index_equivalence import assert_matches_full_rebuild
 from tests.test_loose_files import _png, _retagged
@@ -61,6 +63,24 @@ def _sid(n: int) -> str:
 
 def _pdf(n: int) -> bytes:
     return b'%PDF-1.4\n' + b'%d ' % n * (n + 9) + b'\ntrailer\nstartxref\n9\n%%EOF\n'
+
+
+@contextlib.contextmanager
+def each_picture_takes(seconds: float, also=lambda path: None):
+    """Reading a picture moves the index's clock on by `seconds`, without the
+    wait. Yields the names of the pictures read; `also` runs at each."""
+    now, read = [0.0], []
+    real = index.kept_fingerprint
+
+    def slow(path):
+        also(path)
+        read.append(Path(path).name)
+        now[0] += seconds
+        return real(path)
+    clock = mock.Mock(wraps=time)
+    clock.monotonic = lambda: now[0]
+    with mock.patch.object(index, 'time', clock), mock.patch.object(index, 'kept_fingerprint', slow):
+        yield read
 
 
 class ArchiveBase(unittest.TestCase):
@@ -266,10 +286,45 @@ class TheSameAnswer(ArchiveBase):
                 see()
                 self.assertEqual(self.same_without_index(new, 'better.png'), self.folder(1) / 'scan.png')
 
-    def test_a_file_no_record_lists_is_found_only_when_its_folder_is_opened(self):
-        """The one copy that is missed. `fha lint` names it (E011) when it carries the id."""
-        (self.folder(1) / f'back_{_sid(1)}.txt').write_bytes(b'words on the back, laid here by hand')
-        self.assertIsNone(self.held(b'words on the back, laid here by hand', 'back.txt'))
+    def test_a_file_no_record_lists_is_missed_until_the_next_full_index_or_report(self):
+        """Laid by hand into a source's folder, or moved there from another
+        source. `fha lint` names it too (E011) when it carries the id."""
+        words = b'words on the back, laid here by hand'
+        for n, see in enumerate((lambda: self.build(), lambda: index.refresh_index(self.root, self.config))):
+            with self.subTest(n=n):
+                laid = self.folder(1) / f'back-{n}.txt'
+                laid.write_bytes(words + b'.' * n)
+                self.filed(7 + n, moved__png=_png(50 + n))
+                self.build()
+                laid_later = self.folder(2 + n) / f'later-{n}.txt'
+                laid_later.write_bytes(b'laid here after the index' + b'.' * n)
+                moved = (self.folder(7 + n) / 'moved.png').rename(self.folder(2 + n) / f'moved-{n}.png')
+                self.assertIsNone(self.held(laid_later.read_bytes(), 'back.txt'))
+                self.assertIsNone(self.held(_png(50 + n), 'back.png'))
+                see()
+                self.assertEqual(self.same_without_index(laid.read_bytes(), 'back.txt'), laid)
+                self.assertEqual(self.same_without_index(laid_later.read_bytes(), 'back.txt'), laid_later)
+                self.assertEqual(self.same_without_index(_png(50 + n, b'a caption'), 'back.png'), moved)
+        self.all_found()
+
+    def test_a_folder_with_such_a_file_stays_closed_for_any_other(self):
+        (self.folder(1) / 'back.txt').write_bytes(b'words on the back, laid here by hand')
+        self.build()
+        with opened(self.root) as found:
+            self.assertIsNone(self.held(b'new', 'new.txt'))
+        self.assertFalse([p for p in found if _sid(1) in p])
+        self.record(2, self.folder(2) / 'deed.pdf', self.folder(2) / 'gone.pdf')
+        with opened(self.root) as found:
+            index.update_index(self.root, self.config, changed=True)
+        self.assertFalse([p for p in found if p.startswith('documents') and _sid(1) in p],
+                         'a quick update looked in the folder of another source')
+
+    def test_a_damaged_list_of_such_files_is_no_list(self):
+        for text in ('', '[]', '{"documents/letter": "x"}', '{"documents/letter/a": null}'):
+            _lib.loose_files_path(self.root).write_text(text, encoding='utf-8')
+            self.all_found()
+
+    def test_a_file_in_no_folder_of_a_filed_source_is_always_found(self):
         loose = self.root / 'documents' / 'letter' / 'loose.txt'
         loose.write_bytes(b'in no folder of a source')
         self.assertEqual(self.same_without_index(b'in no folder of a source', 'a.txt'), loose)
@@ -277,6 +332,58 @@ class TheSameAnswer(ArchiveBase):
         nobody.mkdir()
         (nobody / 'page.txt').write_bytes(b'its record was lost')
         self.assertEqual(self.same_without_index(b'its record was lost', 'b.txt'), nobody / 'page.txt')
+
+    def test_pictures_of_nearly_the_same_size_without_a_fingerprint(self):
+        """The index knows only their size, so they are read, as with no index."""
+        for n, shade in ((5, 60), (6, 61), (7, 62)):
+            self.filed(n, scan__png=_png(shade, b'c' * (900 + n)))
+        self.build(fill=False)
+        self.assertEqual(self.same_without_index(_png(61, b'another caption' * 60), 'a.png'),
+                         self.folder(6) / 'scan.png')
+        self.assertIsNone(self.same_without_index(_png(63, b'c' * 905), 'b.png'))
+        # Its caption grew since the index saw it, and the new copy's is longer still.
+        (self.folder(6) / 'scan.png').write_bytes(_png(61, b'c' * 60_000))
+        self.assertEqual(self.same_without_index(_png(61, b'c' * 110_000), 'c.png'), self.folder(6) / 'scan.png')
+
+    def test_a_record_that_waits_for_a_full_rebuild(self):
+        """Two records hold one id, so the index keeps what it had of them,
+        although it has noted both as read."""
+        more = self.folder(1) / 'more.txt'
+        more.write_bytes(b'listed while its record waits')
+        record = self.record(1, self.folder(1) / 'scan.png', self.folder(1) / 'words.txt', more)
+        shutil.copy2(record, record.with_name('copy of it.md'))
+        index.update_index(self.root, self.config, changed=True, allow_full_rebuild=False)
+        self.assertTrue(_lib.index_pending_count(self.root)[0])
+        self.assertNotIn('more.txt', self.rows())
+        self.assertEqual(self.same_without_index(more.read_bytes(), 'again.txt'), more)
+        self.all_found()
+
+    def test_a_damaged_list_of_what_waits_and_every_folder_is_listed(self):
+        _lib.pending_rebuild_path(self.root, _lib.INDEX_PENDING_TARGET).write_text('cut o', encoding='utf-8')
+        with opened(self.root) as found:
+            self.held(b'new', 'new.txt')
+        self.assertIn(os.path.relpath(self.folder(4), self.root), found)
+        self.all_found()
+
+    def test_a_tiff_whose_keyword_was_cleared(self):
+        """Its record stays as it was, but the index reads the new size."""
+        scan, = self.filed(5, **{f'map_{_sid(5)}__tif': self.tiff + b'with a stray name'})
+        self.build()
+
+        def edit(path, **_kw):
+            path.write_bytes(self.tiff + b'without')
+            fields['subject'].clear()
+        fields = {'keywords': [], 'subject': ['Margaret Hartley'], 'hierarchical': []}
+        with mock.patch.object(source, '_run_exiftool_read_keyword_fields',
+                               lambda p: {k: list(v) for k, v in fields.items()}), \
+                mock.patch.object(source, '_run_exiftool_edit_keyword_fields', edit), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+            code = source._standalone_main(['clear-keyword', _sid(5), '--keyword', 'Margaret Hartley',
+                                            '--root', str(self.root)])
+        self.assertEqual(code, EXIT_CLEAN, out.getvalue())
+        self.assertNotIn('index', out.getvalue())
+        self.assertEqual(self.same_without_index(self.tiff + b'without', 'again.tif'), scan)
+        assert_matches_full_rebuild(self, self.root)
 
     def test_the_file_is_gone(self):
         (self.folder(1) / 'scan.png').unlink()
@@ -419,21 +526,136 @@ class WhatTheIndexKeeps(ArchiveBase):
         self.assertEqual(self.rows()['farm.png'][2], picture_fingerprint(self.scan.with_name('farm.png')))
         assert_matches_full_rebuild(self, self.root)
 
-    def test_many_new_pictures_wait_for_the_filling(self):
-        for n in range(2, 6):
-            self.filed(n, **{f'p{n}__png': _png(n)})
-        with mock.patch.object(index, '_PICTURES_PER_UPDATE', 2):
-            self.update()
-        self.assertEqual(len(self.read), 2)
-        assert_matches_full_rebuild(self, self.root)
-        index.fill_fingerprints(self.root, self.config)
-        self.assertEqual(sorted(self.read), ['p2.png', 'p3.png', 'p4.png', 'p5.png', 'scan.png'])
+    def test_a_quick_update_reads_pictures_for_two_seconds_and_the_answer_stays(self):
+        """A tagging program changed all the photos of a source: accepting a
+        fact on it, or a report, does not wait for all of them."""
+        photos = self.filed(2, **{f'p{n}__png': _png(100 + n) for n in range(9)})
+        self.update()
+        record = next((self.root / 'sources').rglob('letter-2_*.md'))
+        for shift, action in enumerate((self.update, lambda: index.refresh_index(self.root, self.config)), 1):
+            with self.subTest(shift=shift):
+                for photo in photos:
+                    os.utime(photo, (shift, shift))
+                record.write_text(record.read_text(encoding='utf-8') + '\nA line.\n', encoding='utf-8')
+                with each_picture_takes(0.5) as read:
+                    action()
+                self.assertEqual(len(read), 4)
+                self.assertEqual(sum(self.rows()[p.name][2] is None for p in photos), 5)
+                for n, photo in enumerate(photos):
+                    self.assertEqual(self.same_without_index(_png(100 + n, b'a caption'), 'again.png'), photo)
+                assert_matches_full_rebuild(self, self.root)
+                index.fill_fingerprints(self.root, self.config)
+                self.assertFalse([p for p in photos if self.rows()[p.name][2] is None])
+
+    def test_two_files_of_one_size_and_time_keep_their_own_fingerprints(self):
+        """As when a program unpacks a folder and gives every file one time."""
+        photos = self.filed(2, **{f'p{n}__png': _png(100 + n) for n in range(3)})
+        self.assertEqual(len({p.stat().st_size for p in photos}), 1)
+        for photo in photos:
+            os.utime(photo, (1, 1))
+        self.build()
+        self.build()
+        self.update()
+        self.assertEqual([self.rows()[p.name][2] for p in photos], [picture_fingerprint(p) for p in photos])
+        self.record(2, *photos[:2], photos[2].rename(photos[2].with_name('farm.png')))
+        self.update()
+        self.assertEqual(self.rows()['farm.png'][2], picture_fingerprint(self.folder(2) / 'farm.png'))
+
+    def test_a_photo_added_later_does_not_get_the_fingerprint_of_the_one_beside_it(self):
+        """Two photos from one zip file have one time, and uncompressed ones
+        of one format have one size too. The second is filed a day later."""
+        first, = self.filed(2, first__png=_png(101))
+        os.utime(first, (1, 1))
+        self.build()
+        second = first.with_name('second.png')
+        second.write_bytes(_png(102))
+        os.utime(second, (1, 1))
+        self.assertEqual(second.stat().st_size, first.stat().st_size)
+        self.record(2, first, second)
+        self.update()
+        self.assertEqual(self.rows()['second.png'][2], picture_fingerprint(second))
+        self.assertEqual(self.same_without_index(_png(102, b'a caption'), 'again.png'), second)
 
     def test_a_report_sees_a_file_changed_by_hand(self):
         self.words.write_bytes(b'other words, typed again')
         self.scan.write_bytes(_png(5, b'better'))
         index.refresh_index(self.root, self.config)
         self.assertEqual(self.rows()['scan.png'][2], picture_fingerprint(self.scan))
+        assert_matches_full_rebuild(self, self.root)
+
+
+class ReadingPicturesAfterwards(ArchiveBase):
+    """`fha index` reads pictures once everything else is done, and nobody waits for it."""
+
+    def setUp(self):
+        super().setUp()
+        self.filed(1, **{f'p{n}__png': _png(n) for n in range(6)})
+        self.out = io.StringIO()
+
+    def run_index(self, *words: str) -> int:
+        with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.out):
+            return index._standalone_main([*words, '--root', str(self.root)])
+
+    def test_another_command_can_save_and_its_result_is_in_the_index(self):
+        self.build(fill=False)
+        for words in ((), ('--catch-up',)):
+            seen = []
+
+            def in_a_second_window(_path):
+                self.assertIn('still to be read', self.out.getvalue())
+                self.assertFalse(_lib.heavy_run_lock_path(self.root).exists())
+                if not seen:
+                    n = 2 + len(words)
+                    self.filed(n, note__txt=b'saved meanwhile')
+                    seen.append(_lib.write_through_index(self.root, 'fha claim', [
+                        self.root / 'sources' / 'letter' / f'letter-{n}_{_sid(n)}.md'])[0])
+                    with contextlib.closing(sqlite3.connect(self.db)) as conn:
+                        seen.append(conn.execute('SELECT COUNT(*) FROM sources').fetchone()[0])
+            with self.subTest(words=words), contextlib.closing(sqlite3.connect(self.db)) as conn:
+                with conn:
+                    conn.execute('UPDATE source_files SET fingerprint = NULL')
+                with each_picture_takes(0.1, in_a_second_window) as read:
+                    self.assertEqual(self.run_index(*words), EXIT_CLEAN)
+                self.assertEqual((seen, len(read)), (['updated', 2 + len(words)], 6))
+                self.assertEqual([name for name, row in self.rows().items() if row[2] is None], ['note.txt'])
+
+    def test_it_says_so_after_every_other_result_and_only_when_there_are_any(self):
+        self.run_index()
+        first, second = self.out.getvalue().strip().splitlines()
+        self.assertTrue(first.startswith('Index rebuilt'))
+        for words in ('6 filed pictures', 'go on working', 'Ctrl+C'):
+            self.assertIn(words, second)
+        self.out.truncate(0)
+        self.run_index()
+        self.assertNotIn('still to be read', self.out.getvalue())
+        self.out.truncate(0)
+        self.run_index('--changed')
+        self.run_index(_sid(1))
+        self.assertNotIn('still to be read', self.out.getvalue())
+
+    def test_what_was_read_is_saved_every_second_with_the_index_closed_between(self):
+        self.build(fill=False)
+        unsaved = []
+
+        def look(_path):
+            with contextlib.closing(sqlite3.connect(self.db, timeout=0)) as conn, conn:
+                conn.execute('BEGIN IMMEDIATE')         # refused while anyone is writing
+                saved = conn.execute("SELECT COUNT(*) FROM source_files WHERE fingerprint != ''").fetchone()[0]
+            unsaved.append(len(unsaved) - saved)
+        with each_picture_takes(0.4, look):
+            index.fill_fingerprints(self.root, self.config)
+        self.assertEqual(unsaved, [0, 1, 2, 0, 1, 2])
+
+    def test_ctrl_c_ends_it_with_the_exit_code_of_the_index(self):
+        def stop(_path):
+            raise KeyboardInterrupt
+        with each_picture_takes(0.1, stop):
+            self.assertEqual(self.run_index(), EXIT_CLEAN)
+            broken = self.root / 'sources' / 'letter' / f'broken_{_sid(8)}.md'
+            broken.write_text(f'---\nid: {_sid(8)}\ntitle: [\n---\n', encoding='utf-8')
+            self.assertEqual(self.run_index(), EXIT_WARNINGS)
+        self.assertNotIn('Traceback', self.out.getvalue())
+        self.assertFalse(_lib.heavy_run_lock_path(self.root).exists())
         assert_matches_full_rebuild(self, self.root)
 
 

@@ -2520,6 +2520,8 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
     lines.append('')
 
     e018_findings: list = []
+    left_out: list | tuple = ()
+    instructions_changed = False
     check_info: dict | None = None
     try:
         import last_check
@@ -2528,6 +2530,7 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
             n_errors = sum(1 for f in kept.findings if f.severity == 'E')
             n_warnings = sum(1 for f in kept.findings if f.severity == 'W')
             e018_findings = [f for f in kept.findings if f.code == 'E018']
+            instructions_changed = kept.instructions_changed
             check_info = kept.as_dict()
         else:
             from lint import run_lint_silent
@@ -2536,16 +2539,30 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
                     raise _LintSkipped(busy)
                 n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
             check_info = last_check.checked_now()
-        symbol = _OK if n_errors == 0 else _BAD
+        # What the last check said of records changed since may still be so:
+        # neither counted as wrong nor taken for mended.
+        left_out = kept.left_out if kept is not None else ()
+        # Nor is a tick right while a record changed since waits for its check:
+        # the error may be in that one.
+        unchecked = kept.changed if kept is not None and not n_errors and not left_out else 0
+        symbol = _BAD if n_errors else _WARN if left_out else _OK
         outdated = kept is not None and bool(last_check.out_of_date(kept))
-        clean = n_errors == 0 and n_warnings == 0 and not outdated
-        action = 'no action needed' if clean else f'run `{lint_cmd}` for details'
-        lines.append(f'lint: E:{n_errors} W:{n_warnings}  {symbol}  next: {action}')
+        clean = (n_errors == 0 and n_warnings == 0 and not outdated and not left_out
+                 and not unchecked)
+        detail = f'E:{n_errors} W:{n_warnings}'
+        if unchecked:
+            detail += (f' at the last whole check; {unchecked} changed '
+                       f'{"record" if unchecked == 1 else "records"} not checked yet')
+            lines.append(f'lint: {detail}  next: run `{lint_cmd}`')
+        else:
+            action = 'no action needed' if clean else f'run `{lint_cmd}` for details'
+            lines.append(f'lint: {detail}  {symbol}  next: {action}')
         if kept is not None:
             lines.append(f'  {last_check.describe(kept, lint_cmd)}')
         checks.append({'id': 'lint', 'status': ('error' if n_errors else
-                                                'warn' if outdated else 'ok'),
-                       'detail': f'E:{n_errors} W:{n_warnings}',
+                                                'warn' if outdated or left_out or unchecked
+                                                else 'ok'),
+                       'detail': detail,
                        'next_step': None if clean else lint_cmd})
         if n_errors > 0:
             worst = max(worst, EXIT_ERRORS)
@@ -2732,6 +2749,11 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
             lines.append(f'  {rel}: {f.message}')
         lines.append(f'  next: run `{lint_cmd}` and repair the listed instruction files')
         checks.append({'id': 'e018', 'status': 'warn', 'detail': f'{len(e018_findings)} finding(s)', 'next_step': lint_cmd})
+    elif instructions_changed:
+        lines.append(f'E018 findings: {_WARN} the instruction files have changed since the last '
+                     f'whole check  next: run `{lint_cmd}` to check them again')
+        checks.append({'id': 'e018', 'status': 'warn', 'detail': 'changed since the last check',
+                       'next_step': lint_cmd})
     else:
         lines.append('E018 findings: none  next: no action needed')
         checks.append({'id': 'e018', 'status': 'ok', 'detail': 'none', 'next_step': None})

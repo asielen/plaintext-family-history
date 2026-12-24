@@ -46,7 +46,7 @@ Never answer a prompt with `echo y`, and never add `--force`, to get past one of
 
 ## When something goes wrong
 
-Exit 2 on an item: leave it, note it, go on. Exit 3, or the same failure twice running: stop the run. Finish with `fha index --changed` and `fha lint`. If lint shows an error that was not there at the start, name it first in the report.
+Exit 2 on an item: leave it, note it, go on. Exit 3, or the same failure twice running: stop the run. Finish, once for the whole run, with `fha index --changed` and `fha lint --changed` (plain `fha lint` in an archive without Git). If lint shows an error that was not there at the start, name it first in the report.
 
 ## The report
 

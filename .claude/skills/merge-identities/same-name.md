@@ -43,6 +43,7 @@ Always one person at a time.
 2. **Find the same-name neighbours, and read their notes first.** Search the **first given name and surname only**, never with a middle name or initial: a middle name shuts out the record that has none. Run the surname-only query as well.
    ```
    fha find --sounds-like "<first given name> <surname>"   # people whose names sound alike, with a birth year when known
+   fha find --json "<first given name> <surname>" --kind person   # people who have the name as a private one, or in another alphabet
    fha find --sounds-like "<surname>"                      # the whole surname, for initials, nicknames and middle names
    fha search "<initial>. <surname>"                       # records that name only the initial
    fha report --section possible-duplicates                # pairs the report already noticed

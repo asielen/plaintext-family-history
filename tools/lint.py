@@ -2941,10 +2941,10 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
                 else:
                     findings.append(Finding('E', 'E011', path,
                         f'status: missing-fixture is only allowed in example-archive/ or tests/fixtures/; '
-                        f'file {file_path_str!r} is missing'))
+                        f'file {file_path_str!r} is missing', missing=resolved))
             elif file_path_str.replace('\\', '/').split('/', 1)[0] == 'photos':
                 findings.append(Finding('E', 'E011', path,
-                    _missing_photo_message(file_path_str, registry)))
+                    _missing_photo_message(file_path_str, registry), missing=resolved))
             else:
                 findings.append(Finding('E', 'E011', path,
                     f'Inventory file not found on disk: {file_path_str!r} - if the '
@@ -2952,7 +2952,7 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
                     're-ties it automatically (preview with --dry-run); if the '
                     'roots: mapping in fha.yaml changed instead, see the W121 '
                     'finding on fha.yaml - reconcile cannot help there, because '
-                    'nothing moved'))
+                    'nothing moved', missing=resolved))
     registry.source_inventory[sid] = inventory_paths
 
     # W102: suggested-claim backlog - drafts nobody has looked at yet. A

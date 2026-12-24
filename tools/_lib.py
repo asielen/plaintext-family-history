@@ -405,6 +405,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    grouping_stem / variant_role / bundle_role / select_variation_primary -
 #                                 the variation-group key, a member's role, a bundle
 #                                 file's role, and the group's main image (#200)
+#    parts_of_one_item         - `front.jpg` and `back.jpg` of one folder, read as its parts
 #    files_entry_is_main / main_files_entry / files_entry_role - read a source's
 #                                 main-file mark (`is_primary: true`, SPEC §14)
 #    scan_order / scan_rank / scan_variant - the order a source's pictures take
@@ -4556,6 +4557,14 @@ CAMERA_RAW_SUFFIXES: frozenset[str] = frozenset({'.cr2', '.nef', '.dng', '.arw',
 PICTURE_SUFFIXES: frozenset[str] = JPEG_SUFFIXES | {
     '.png', '.tif', '.tiff', '.bmp', '.gif', '.webp', '.heic', '.heif'}
 PHOTO_EXTENSIONS: frozenset[str] = PICTURE_SUFFIXES | CAMERA_RAW_SUFFIXES
+
+
+# What `fha capture` writes as the notes of a photo or scan that came with none.
+BARE_FILE_BODY = '*(no notes came with this file)*'
+
+# Why `fha capture` marks an item `needs_info: true` (SPEC §14).
+NEEDS_INFO_BARE = 'filed from a bare file; no title, date or people recorded'
+NEEDS_INFO_NO_TITLE = 'came in without a title, so its file name stands in for one'
 
 
 def jpeg_filing_name(path: str | Path) -> str:
@@ -12977,11 +12986,41 @@ def bundle_role(parsed: ParsedName) -> str | None:
     return parsed.freeform_role
 
 
-def _extends_name(name: str, root: str) -> bool:
+def is_second_version(parsed: ParsedName) -> bool:
+    """Is this a crop, a cleaned copy or a second print of another scan?"""
+    return parsed.is_crop or parsed.is_restored or parsed.variant_id not in (None, 'a')
+
+
+def extends_name(name: str, root: str) -> bool:
     """True when `name` is `root` plus a separator and more ('portrait-
     envelope' extends 'portrait'), compared without regard to case."""
     name, root = name.casefold(), root.casefold()
     return len(name) > len(root) and name.startswith(root) and name[len(root)] in '-_'
+
+
+def parts_of_one_item(members: list, parsed_of) -> dict:
+    """{member: its parsed name} for the files of one item, a folder of them
+    or the photos of one source.
+
+    `front.jpg`, `back.jpg`, `page-1.jpg` say only which part of the item each
+    is (docs/CONTRIBUTING_SOURCES.md asks relatives for such a folder). Each
+    is read as if the item's own name stood before it, but not a `front.jpg`
+    that is the only one named so: among photos of a house it is the front of
+    the house. An `envelope.jpg` or a `note.jpg` beside anything else is what
+    was kept with it. A `cover.jpg` is read as it is, and opens a book."""
+    names = {m: parsed_of(m) for m in members}
+    sides, kept_with = {}, {}
+    for m, name in names.items():
+        if name.part_kind not in ('none', 'front', 'back') or name.base_id.casefold() == 'cover':
+            continue
+        side = '' if name.part_kind == 'none' else f'-{name.part_kind}'
+        whole = parse_media_filename(f'item-{name.base_id}{side}')
+        if whole.base_id == 'item' and whole.part_kind != 'none':
+            (kept_with if whole.part_kind == 'attached' else sides)[m] = dataclasses.replace(
+                whole, variant_id=name.variant_id, is_crop=name.is_crop, is_restored=name.is_restored)
+    only_front = [name.part_kind for name in sides.values()] == ['front']
+    return (names | (kept_with if len(kept_with) < len(names) else {})
+            | (sides if len(names) > 1 and not only_front else {}))
 
 
 def select_variation_primary(members: list, parsed_of) -> object:
@@ -13011,6 +13050,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
     's' reads as a copy letter) is the picture, '...-1950s-back.jpg' is not,
     though '-' sorts first (#209 audit). The lowest copy letter wins.
     """
+    parsed_of = parts_of_one_item(members, parsed_of).__getitem__
     plain = [
         m for m in members
         if parsed_of(m).variant_id is None
@@ -13023,7 +13063,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
     # 'portrait.jpg' (#209 review).
     roots = [
         m for m in plain
-        if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+        if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                    for o in members)
     ]
     if roots:
@@ -13039,7 +13079,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         # Same attachment rule ('portrait-envelope-front' is the envelope's).
         front_roots = [
             m for m in fronts
-            if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+            if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                        for o in members)
         ]
         return min(front_roots or fronts)
@@ -13053,7 +13093,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         # review). Only when every candidate is an attachment does one win.
         picture_roots = [
             m for m in picture_side
-            if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+            if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                        for o in members)
         ]
         # A restored copy is still the picture, but the original scan wins
@@ -13062,9 +13102,11 @@ def select_variation_primary(members: list, parsed_of) -> object:
                    key=lambda m: (parsed_of(m).is_restored, parsed_of(m).variant_id or '', m))
     # Anything of the photo's own - a back, a negative, a page, a crop -
     # beats what was kept with it: a negative stored in its envelope stays
-    # the main image, whatever the names sort to (SPEC §13).
+    # the main image, whatever the names sort to (SPEC §13). Of a document's
+    # pages the first comes first, before its back.
     own = [m for m in members if parsed_of(m).part_kind != 'attached']
-    return min(own or members)
+    return min(own or members, key=lambda m: (
+        is_second_version(parsed_of(m)), parsed_of(m).page_num is None, parsed_of(m).page_num or 0, m))
 
 
 # The family-site photo keywords (SPEC §20 rule 9). A photo that is not a
@@ -13256,6 +13298,11 @@ SOURCE_FOLDER_MIN_FILES = 2
 
 # A documents filename carrying a source id (`{slug}_{s-id}.ext`, SPEC §13).
 _DOCUMENTS_NAME_SID_RE = re.compile(r'_(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
+
+
+def documents_folder_sid(name: str) -> bool:
+    """Whether a folder under `documents/` is one source's own: its name ends in a source id."""
+    return _DOCUMENTS_NAME_SID_RE.search(name) is not None
 
 
 def source_documents_type_folder(source_type: str) -> str:
@@ -23923,9 +23970,18 @@ _RUNNING_FINGERPRINT = fingerprint_of_tools(Path(__file__).resolve().parent)
 def tools_fingerprint() -> str:
     """`fingerprint_of_tools` for the tools that are running, whatever has
     become of their files since. Every stamp and every check uses this, so an
-    index an older program wrote is rebuilt by the next command of the new
-    tools."""
+    index an older program wrote is rebuilt when a command of the new tools
+    next updates it, or when `fha serve` next starts."""
     return _RUNNING_FINGERPRINT
+
+
+def index_has_our_rules(conn: sqlite3.Connection) -> bool:
+    """Whether the index behind `conn` was built by the rules the running
+    tools have. One without a stamp was not made by `fha index`, and is
+    taken as it is."""
+    stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
+                         (TOOLS_FINGERPRINT_KEY,)).fetchone()
+    return stamp is None or stamp[0] == tools_fingerprint()
 
 
 class RecordPrivacyFacts(NamedTuple):
@@ -28360,6 +28416,12 @@ def index_manifest_path(archive_root: str | Path) -> Path:
     for no benefit, since nothing ever queries it with SQL.
     """
     return Path(archive_root) / '.cache' / 'index_manifest.json'
+
+
+def loose_files_path(archive_root: str | Path) -> Path:
+    """Where `fha index` notes the files in filed sources' folders that no
+    record lists: {`documents/...` path: size} (`index._note_loose_files`)."""
+    return Path(archive_root) / '.cache' / 'index_loose_files.json'
 
 
 def photoindex_manifest_path(archive_root: str | Path) -> Path:
@@ -40760,13 +40822,16 @@ VENDOR_DIR = '.fha'
 class Finding:
     """A single lint finding (error or warning)."""
 
-    __slots__ = ('severity', 'code', 'path', 'message')
+    __slots__ = ('severity', 'code', 'path', 'message', 'missing')
 
-    def __init__(self, severity: str, code: str, path: str | Path, message: str):
+    def __init__(self, severity: str, code: str, path: str | Path, message: str,
+                 missing: str | Path = ''):
         self.severity = severity   # 'E' or 'W'
         self.code = code           # e.g. 'E001', 'W101'
         self.path = str(path)
         self.message = message
+        # The file it says is not on the disk: it is over once that is back.
+        self.missing = str(missing)
 
     def __str__(self) -> str:
         return f'{self.severity} {self.code} {self.path}: {self.message}'
@@ -41702,11 +41767,12 @@ class HeldFiles:
     documents folder of its own is not even listed when the index has read its
     record: the index keeps the size, the time and the picture fingerprint of
     each file a record lists, and the folder is opened only when one of them
-    may be the file asked for (`_open_likely`). Those rows only pick where to
-    look; the files as they are now decide. So a file laid by hand into such a
-    folder, which no record lists, is found only when the folder is opened for
-    another file, and a file changed or replaced by hand goes by its old size
-    and picture until `fha index` or `fha report` has seen it. The photo
+    may be the file asked for (`_open_likely`). A file no record lists counts
+    too, as the last full `fha index` or `fha report` found it there. Those
+    rows only pick where to look; the files as they are now decide. So a file
+    laid by hand into such a folder since then, and a filed file edited or
+    replaced by hand, goes by what the index saw until one of those two has
+    run (TOOLING §6 "How a copy is looked for"). The photo
     library may be large and slow, so outside the filing folder only a photo
     the catalog or a record points to is read there. `notes` says what could
     not be checked.
@@ -41844,7 +41910,7 @@ class HeldFiles:
             root, *parts = [part for part in str(alias).replace('\\', '/').split('/') if part not in ('', '.')] or ['']
             if root not in roots or not parts or '..' in parts:
                 return None
-            own = next((n for n, part in enumerate(parts[:-1], 1) if _DOCUMENTS_NAME_SID_RE.search(part)), 0)
+            own = next((n for n, part in enumerate(parts[:-1], 1) if documents_folder_sid(part)), 0)
             return (os.path.normcase(os.path.join(roots[root], *parts)),
                     os.path.normcase(os.path.join(roots[root], *parts[:own])) if own and root == 'documents' else '',
                     os.path.join(*parts[own:]))
@@ -41864,6 +41930,19 @@ class HeldFiles:
             self._filed_folders.setdefault(folder, []).append(name)
         for folder in unsure | {''}:
             self._filed_folders.pop(folder, None)
+        # What lay in those folders at the last full `fha index` and is in no record.
+        for alias, size in self._loose_files().items():
+            found = place(alias)
+            if found and found[1] in self._filed_folders and found[0] not in self._filed and isinstance(size, int):
+                self._filed[found[0]] = (size, 0, None)
+                self._filed_folders[found[1]].append(found[2])
+
+    def _loose_files(self) -> dict[str, int]:
+        try:
+            loose = json.loads(loose_files_path(self.archive_root).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+        return loose if isinstance(loose, dict) else {}
 
     def _from_index(self, folder: Path) -> list[tuple[int, Path]]:
         """What `_list` gives for a source's own folder, from the index, with the folder left unopened."""

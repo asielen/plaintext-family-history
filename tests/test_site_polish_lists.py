@@ -334,10 +334,12 @@ class StartUpTests(lists._Lists):
         # never comes, as on a slow line, so only the reader's touch can start
         # the scripts.
         c = self.chrome_page("window.addEventListener('DOMContentLoaded', function () {"
-                             " var i = new Image(); i.src = 'http://10.255.255.1/never.png'; document.body.appendChild(i); });")
+                             " var i = new Image(); i.src = 'http://10.255.255.1/never.png'; document.body.appendChild(i);"
+                             " window.pageRead = true; });")
         try:
             c.send('Page.navigate', url=(self.out / 'people.html').as_uri())
-            c.wait_for("!!document.querySelector('[data-index-q]')", 20, 'the box')
+            # Read to its end, so fha-site.js is listening for the touch below.
+            c.wait_for("window.pageRead && !!document.querySelector('[data-index-q]')", 20, 'the box')
             self.assertFalse(c.value("document.querySelector('[data-index-q]').readOnly"))
             self.assertFalse(c.value("document.querySelector('.fbar').hasAttribute('inert')"))
             self.assertEqual(c.value("document.querySelectorAll('.sgroup-toggle').length"), 0)

@@ -195,6 +195,7 @@ from _lib import (
     read_records_to_get,
     repository_labels,
     normalize_id,
+    optional_scalar,
     id_type_of,
     open_index_db,
     index_pending_note,
@@ -414,7 +415,11 @@ def _person_label(conn, pid: str) -> str:
 
 # ── Section 0: Discoveries since last session ────────────────────────────────
 
-def _section_discoveries(conn, prev: dict, current: dict) -> list[str]:
+def _section_discoveries(conn, prev: dict, current: dict,
+                         not_checked: str = '') -> list[str]:
+    """What was settled since the last report. `not_checked` is added to
+    "none" when records have changed since the kept check: a gap or a
+    contradiction settled in one of them is news only after the next."""
     lines: list[str] = []
 
     prev_claim_status = prev.get('claim_status_by_id', {})
@@ -508,7 +513,7 @@ def _section_discoveries(conn, prev: dict, current: dict) -> list[str]:
         for msg in resolved_e009:
             lines.append(f'- {msg}')
 
-    return lines or ['No discoveries since last session.']
+    return lines or ['No discoveries since last session.' + not_checked]
 
 
 # ── Section 0b: This week in the family ──────────────────────────────────────
@@ -714,6 +719,9 @@ def _section_new_since_last(prev: dict, current: dict) -> list[str]:
 
 # ── Section 3 / 4: Vitals gaps (W101) / Contradictions (E009) ────────────────
 
+_NOT_CHECKED_YET = 'Records changed since then are not checked yet.'
+
+
 def _lines_of_code(check: last_check.LastCheck, code: str, none_text: str) -> list[str]:
     """The check's findings with this code, one line each. What a kept check
     said about records changed since is counted, never shown: it may be
@@ -723,6 +731,8 @@ def _lines_of_code(check: last_check.LastCheck, code: str, none_text: str) -> li
     if left_out:
         lines.append(f'{left_out} left out: what they are about has changed since the last '
                      'whole check, so they may be settled. The next `fha lint` says.')
+    if check.changed:   # one of those may have a new one
+        none_text = f'None at the last whole check. {_NOT_CHECKED_YET}'
     return lines or [none_text]
 
 
@@ -811,7 +821,7 @@ def _years_label(years) -> str:
     return f'{text}, check the years'
 
 
-def _section_search_log(conn, current: dict) -> list[str]:
+def _section_search_log(conn, current: dict, not_checked: str = '') -> list[str]:
     """
     Annotate leads from the other sections with prior search_log activity,
     then call out recent `fha capture` pages that aren't tied to any lead.
@@ -828,6 +838,11 @@ def _section_search_log(conn, current: dict) -> list[str]:
     recent ones (capped to a short window so this doesn't grow into a
     permanent unread backlog) at least keeps them in view until `fha
     process` resolves the stub into a real record.
+
+    Somebody whose gap the kept check left out is still a lead: logging a
+    search saves their record, and the search must show all the same.
+    `not_checked` is added to "none", as in `_section_discoveries`: a gap that
+    is new in a record changed since the check is no lead here yet.
     """
     lead_pids: set[str] = set(current['vitals_gap_person_ids'])
     lead_pids.update(
@@ -912,7 +927,7 @@ def _section_search_log(conn, current: dict) -> list[str]:
         lines.append('Recently captured (not yet linked to a person):')
         lines.extend(capture_lines)
 
-    return lines or ['No matching search-log entries for current leads.']
+    return lines or ['No matching search-log entries for current leads.' + not_checked]
 
 
 # ── Section 5b: Answerable questions ──────────────────────────────────────────
@@ -1040,24 +1055,28 @@ def _section_answerable_questions(conn, archive_root: Path) -> list[str]:
 
 # ── Section 1c: Sources needing details (SPEC §14 `needs_info:`) ──────────────
 
-def _title_or_blank(title: str) -> str:
+def _title_or_blank(archive_root: Path, title: str, path: str) -> str:
     """A source's title from the index, which writes an empty `title:` as the
-    word None."""
+    word None. A title that says None is therefore looked up in its record."""
     title = title.strip()
-    return '' if title == 'None' else title
+    if title != 'None':
+        return title
+    meta = read_record(archive_root / path, on_decode_error=lambda _p: None)['meta']
+    return optional_scalar(meta.get('title')) or ''
 
 
-def _section_needs_details(conn) -> list[str]:
+def _section_needs_details(conn, archive_root: Path) -> list[str]:
     """Photos and PDFs filed from a bare file and not described yet: the same
     list `fha lint` prints, or nothing. Read from the index the report has
     just brought up to date, so a source described a minute ago is off it."""
     lines = []
-    for sid, title, why in conn.execute(
-            'SELECT id, title, needs_info FROM sources WHERE needs_info IS NOT NULL').fetchall():
-        files = [r[0] for r in conn.execute(
-            'SELECT path FROM source_files WHERE source_id=? ORDER BY rowid', (sid,))
-            if r[0] not in ('', 'None')]
-        lines.append(lint.needs_details_line(_title_or_blank(title), sid, files, why))
+    for sid, title, path, listed, why in conn.execute(
+            'SELECT id, title, path, files, needs_info FROM sources '
+            'WHERE needs_info IS NOT NULL'):
+        files = [str(f['file']) for f in json.loads(listed or '[]')
+                 if isinstance(f, dict) and f.get('file')]
+        lines.append(lint.needs_details_line(
+            _title_or_blank(archive_root, title, path), sid, files, why))
     lines = [f'- {line}' for line in sorted(lines, key=str.casefold)]
     return [*lines, '', lint.NEEDS_DETAILS_HINT] if lines else []
 
@@ -1085,14 +1104,16 @@ def _section_records_to_get(conn, archive_root: Path) -> list[str]:
     waiting. Read-only. The owner's private view, so living people are named."""
     waiting: dict[str, list[tuple[str, str, dict]]] = {}
     shown_name: dict[str, str] = {}
-    for sid, title, original in conn.execute(
-            'SELECT id, title, original FROM sources WHERE original IS NOT NULL ORDER BY id'):
+    for sid, title, path, original in conn.execute(
+            'SELECT id, title, path, original FROM sources '
+            'WHERE original IS NOT NULL ORDER BY id'):
         info = json.loads(original)
         if info['obtained']:
             continue
         key = ' '.join(info['repository'].lower().split())
         shown_name.setdefault(key, info['repository'])
-        waiting.setdefault(key, []).append((sid, _title_or_blank(title), info))
+        waiting.setdefault(key, []).append(
+            (sid, _title_or_blank(archive_root, title, path), info))
 
     lines: list[str] = []
     if waiting:
@@ -2651,8 +2672,8 @@ def run_report(
     The persisted snapshot and `.cache/report_{date}.md` always hold the complete
     report - `--section` narrows what's printed this run, not what's recorded -
     and both written files are listed in `result.changed`.  `result.exit_code`
-    follows the check's findings shown here (0/1/2); the index rebuild's own warnings
-    surface as the markdown's archive-notes block and as `result.messages`,
+    follows the check's findings shown here (0/1/2), and is never 0 when some
+    were left out or a record changed since is not checked yet; the index rebuild's own warnings surface as the markdown's archive-notes block and as `result.messages`,
     never in the exit code.  `result['markdown']` etc. work because
     Result exposes dict-style read access into `data` (_lib.py).
 
@@ -2726,6 +2747,8 @@ def run_report(
     try:
         prev = {} if full else _load_snapshot(archive_root)
         current = _build_snapshot(conn, archive_root, [*check.findings, *check.left_out])
+        not_checked = (' Records changed since the last whole check are not checked yet.'
+                       if check.changed else '')
         # One read of every person and claim, shared by §3b and §4b: on a big
         # imported tree it is the slow part, so the briefing does it once.
         ctx = completeness_context(conn)
@@ -2753,18 +2776,17 @@ def run_report(
         direct_line = _direct_line_positions(conn, fha_config)
 
         bodies = {
-            'discoveries': _section_discoveries(conn, prev, current),
+            'discoveries': _section_discoveries(conn, prev, current, not_checked),
             'on-this-day': _section_on_this_day(conn, datetime.date.today()),
             'review-queue': _section_review_queue(conn),
             'second-look': _section_second_look(conn),
-            'needs-details': _section_needs_details(conn),
+            'needs-details': _section_needs_details(conn, archive_root),
             'new-since-last': _section_new_since_last(prev, current),
             'vitals-gaps': _section_vitals_gaps(check),
             'loose-ends': _section_loose_ends(conn, direct_line, ctx),
             'contradictions': _section_contradictions(check),
             'possible-duplicates': _section_possible_duplicates(duplicates),
-            'search-log': _section_search_log(
-                conn, {'vitals_gap_person_ids': _vitals_gap_pids(check.findings)}),
+            'search-log': _section_search_log(conn, current, not_checked),
             'answerable-questions': _section_answerable_questions(conn, archive_root),
             'records-to-get': _section_records_to_get(conn, archive_root),
             'questions-to-ask': _section_questions_to_ask(conn, archive_root),
@@ -2837,7 +2859,9 @@ def run_report(
     # still exits 1 on them, per §1's warnings contract.
     if any(f.severity == 'E' for f in check.findings):
         exit_code = EXIT_ERRORS
-    elif any(f.severity == 'W' for f in check.findings):
+    # What is left out may still be wrong, and so may a record changed since,
+    # so neither is a clean bill.
+    elif check.left_out or check.changed or any(f.severity == 'W' for f in check.findings):
         exit_code = EXIT_WARNINGS
     else:
         exit_code = EXIT_CLEAN
