@@ -660,12 +660,59 @@ class NewIndexFileTests(unittest.TestCase):
             self.rebuild()
         self.assert_whole()
 
-    def test_no_room_for_two_fills_the_old_file(self):
+    def _run(self, *words: str) -> tuple[int, str, str]:
+        """`fha index` as he types it: (exit code, what it says, its errors)."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = index._standalone_main([*words, '--root', str(self.root)])
+        return code, out.getvalue(), err.getvalue()
+
+    def assert_says_no_room(self, said: tuple[int, str, str]) -> None:
+        code, out, err = said
+        self.assertEqual(code, _lib.EXIT_FAILURE, err)
+        self.assertRegex(err, r'^ERROR: The disk that holds the search index is too full to '
+                              r'rebuild it: that takes about [\d.]+ [KMG]B of free space')
+        self.assertIn('The index as it was is still in use', err)
+        self.assertIn('Make room on that disk', err)
+        self.assertNotIn('ebuilt', out)
+        self.assertNotIn('Traceback', err)
+        self.assertEqual(err.count('\n'), 1)
+
+    def test_a_disk_without_room_is_said_before_the_work_starts(self):
+        self.edit_thomas()
         number = self.number()
-        with mock.patch.object(index.shutil, 'disk_usage', lambda p: _Usage(10, 10, 0)):
-            self.rebuild()
+        with mock.patch.object(index.shutil, 'disk_usage', lambda p: _Usage(10, 10, 0)), \
+                mock.patch.object(index, '_index_places', side_effect=AssertionError):
+            self.assert_says_no_room(self._run())
         self.assertEqual(self.number(), number)
         self.assert_whole()
+
+    def test_a_disk_that_fills_up_meanwhile_is_said_too(self):
+        self.edit_thomas()
+        real = index._index_events
+
+        def full(conn, *args, **kwargs):
+            conn.execute('PRAGMA max_page_count=1')     # SQLite: "database or disk is full"
+            conn.execute('CREATE TABLE filler AS SELECT zeroblob(10000000)')
+            return real(conn, *args, **kwargs)
+        with mock.patch.object(index, '_index_events', full):
+            self.assert_says_no_room(self._run())
+            self.assert_whole()
+            with self.assertRaises(sqlite3.OperationalError), \
+                    mock.patch.object(index, '_index_events',
+                                      side_effect=sqlite3.OperationalError('another fault')):
+                self.rebuild()
+            # Every way to ask for a full rebuild says it.
+            for words in (['--changed'], ['--source', 's-3m7k9n2p4q'], ['--catch-up']):
+                with self.subTest(words=words):
+                    with contextlib.closing(sqlite3.connect(self.db)) as conn, conn:
+                        conn.execute("DELETE FROM meta WHERE key='tools_fingerprint'")
+                    if words == ['--catch-up']:
+                        _lib.pending_rebuild_add(self.root, _lib.INDEX_PENDING_TARGET,
+                                                 [('notes', index.PENDING_UNREADABLE)])
+                    self.assert_says_no_room(self._run(*words))
+        self.assertEqual(self._run()[0], _lib.EXIT_CLEAN)
+        self.assertEqual(self.finds_bees(), 1)
 
     def test_a_linked_index_stays_a_link(self):
         real = self.root.parent / 'other disk.sqlite'

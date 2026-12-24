@@ -77,6 +77,7 @@ from _lib import (
     read_capture_log_lines,
     capture_log_path,
     get_roots,
+    format_size,
     pending_rebuild_add,
     pending_rebuild_clear,
     pending_rebuild_path,
@@ -989,14 +990,28 @@ def _drop_half_made(db_path: Path) -> None:
             pass    # there is none, or a scanner has it: the next run tries again
 
 
-def _room_for_two(db_path: Path) -> bool:
-    """Whether the disk has room for a second index the size of this one."""
+def _room_problem(db_path: Path, was_full: bool = False) -> str | None:
+    """What to tell him when the disk has no room for another index, or None.
+
+    It takes the size of the index as it is and a quarter more, for the
+    archive may have grown. Filling the old file again needs as much, for its
+    `-wal` journal. `was_full`: a rebuild has just found the disk full, so what
+    is free now was too little."""
     try:
-        size = sum(p.stat().st_size for p in (db_path, db_path.with_name(db_path.name + '-wal'))
+        real = db_path.resolve()        # a linked index is filled on its own disk
+        size = sum(p.stat().st_size for p in (real, real.with_name(real.name + '-wal'))
                    if p.exists())
-        return shutil.disk_usage(db_path.parent).free > size + 100 * 1024 * 1024
+        free = shutil.disk_usage(real.parent).free
     except OSError:
-        return False
+        size = free = 0     # it cannot say: then the rebuild finds out
+    need = (max(size, free) if was_full else size) * 5 // 4
+    if free >= need and not was_full:
+        return None
+    return ('The disk that holds the search index is too full to rebuild it: that takes about '
+            f'{format_size(need)} of free space and there is {format_size(free)}. '
+            + ('The index as it was is still in use, without what changed since. ' if size else '')
+            + 'Make room on that disk, for instance by emptying the Recycle Bin or Trash, '
+            'then run `fha index` again.')
 
 
 def _start_new_index(db_path: Path) -> tuple[sqlite3.Connection, sqlite3.Connection]:
@@ -3401,9 +3416,28 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     `fha report`'s refresh) can read what was built without parsing the logs.
 
     The new index is made in a file beside the old one and put in its place at
-    the end. `in_place` fills the old file again instead: when the disk has no
-    room for two, or the old file could not be replaced.
+    the end. `in_place` fills the old file again instead, when it could not be
+    replaced. On a disk without room for either, the Result has EXIT_FAILURE
+    and one message saying how much is needed, and the old index stays as it
+    was.
     """
+    db_path = (archive_root / '.cache' if cache_dir is None else Path(cache_dir)) / 'index.sqlite'
+    problem = _room_problem(db_path)
+    if problem is None:
+        try:
+            return _build_index(archive_root, fha_config, verbose, cache_dir, in_place)
+        except sqlite3.OperationalError as e:
+            if getattr(e, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+                raise
+            problem = _room_problem(db_path, was_full=True)
+    return Result(ok=False, exit_code=EXIT_FAILURE,
+                  data={'mode': 'full', 'db_path': str(db_path), 'no_room': True},
+                  messages=[Message(level='error', text=problem, next_step='fha index')])
+
+
+def _build_index(archive_root: Path, fha_config: dict, verbose: bool,
+                 cache_dir: Path | None, in_place: bool) -> Result:
+    """`build_index`, on a disk that seems to have room."""
     # `cache_dir` builds somewhere else: a dry run's preview of a full
     # rebuild, which writes nothing under the archive (no manifest, no
     # roots stamp) and is thrown away by its caller.
@@ -3474,7 +3508,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     # A link keeps pointing where he made it point, so that file is filled again.
-    in_place = (in_place or preview or db_path.is_symlink() or not _room_for_two(db_path))
+    in_place = in_place or preview or db_path.is_symlink()
     old: sqlite3.Connection | None = None
     finished = False
     if in_place:
@@ -6023,6 +6057,16 @@ def _say_reading_pictures(count: int) -> None:
           'does no harm.', flush=True)
 
 
+def _said_no_room(result: Result) -> bool:
+    """Whether a full rebuild stopped because the disk is too full, after
+    printing what to do about it."""
+    if not result.data.get('no_room'):
+        return False
+    for m in result.messages:
+        print(f'ERROR: {m.text}', file=sys.stderr)
+    return True
+
+
 @heavy_command('fha index')
 def _run_index(args: argparse.Namespace) -> int:
     """argparse → build_index / upsert_source bridge; returns the exit code.
@@ -6055,6 +6099,8 @@ def _run_index(args: argparse.Namespace) -> int:
                 return EXIT_CLEAN
             result = build_index(archive_root, fha_config,
                                  verbose=getattr(args, 'verbose', False))
+            if _said_no_room(result):
+                return result.exit_code
             warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
             for m in result.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
@@ -6116,6 +6162,8 @@ def _run_index(args: argparse.Namespace) -> int:
             )
             return EXIT_FAILURE
         for rebuilt in rebuilds:   # the whole index, so everything it met is said
+            if _said_no_room(rebuilt):
+                return rebuilt.exit_code
             for m in rebuilt.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
             print(f'Rebuilt the whole index, because {rebuilt.data["fallback"]}.')
@@ -6144,6 +6192,8 @@ def _run_index(args: argparse.Namespace) -> int:
                 f'Index cache is out of date or unreadable{suffix}; rebuilding from archive files.'
             )
         result = build_index(archive_root, fha_config, verbose=getattr(args, 'verbose', False))
+        if _said_no_room(result):
+            return result.exit_code
         # Read new or changed saved pages now, so the first search after a
         # capture batch is fast (_lib.warm_page_text_cache).
         warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
@@ -6167,6 +6217,8 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
     result = update_index(archive_root, fha_config, ids=ids,
                           changed=bool(getattr(args, 'changed', False)),
                           dry_run=dry_run)
+    if _said_no_room(result):
+        return result.exit_code
     data = result.data
     for m in result.messages:
         prefix = 'ERROR' if m.level == 'error' else 'WARNING'
