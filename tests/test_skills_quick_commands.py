@@ -6,7 +6,8 @@ In a large archive `fha find "Margaret Cole"` reads every text (minutes) and
 plain `fha xref` prints every pair there is. The skills look a person up with
 `fha find --sounds-like`, a source or place with `fha find --json … --kind …`,
 and compare what was just reviewed with `fha xref --around`. Naming the slow
-form to warn against it ("plain `fha xref`") is allowed.
+form to warn against it ("plain `fha xref`", "Never run `fha find "<name>"`")
+is allowed.
 """
 
 import re
@@ -20,6 +21,8 @@ FILES = sorted((ROOT / '.claude' / 'skills').rglob('*.md')) + [ROOT / 'AGENTS.md
 # placeholder (<p-id>, <the current root_person p-id>) or a flag is fine.
 _FIND = re.compile(r'fha find (?:"|<(?:name|text)\b)')
 _XREF = re.compile(r'fha xref(?! --around)')
+# Words before the opening backtick that warn against the command.
+_WARNING = re.compile(r"\b(?:plain|(?:never|do not|don't) (?:run|use|type)) `$", re.IGNORECASE)
 # Words after the closing backtick that name the tool and ask for no run.
 _NAMED_ONLY = re.compile(r"`(?:'s| uses| belongs)")
 
@@ -30,7 +33,7 @@ def slow_steps(text: str) -> list[str]:
     for pattern in (_FIND, _XREF):
         for m in pattern.finditer(text):
             before, after = text[:m.start()], text[m.end():]
-            if re.search(r'\bplain `$', before, re.IGNORECASE):
+            if _WARNING.search(before):
                 continue
             if pattern is _XREF and _NAMED_ONLY.match(after):
                 continue
@@ -48,7 +51,8 @@ class QuickCommandTests(unittest.TestCase):
     def test_the_slow_forms_are_caught(self) -> None:
         for text in ('```\nfha find "Margaret Cole"   # who is it\n```',
                      'Resolve it (`fha find "<name>"`).', 'with `fha find <text>` first',
-                     '```\nfha xref      # new pairs\n```', 'Then `fha xref`, and lint.'):
+                     '```\nfha xref      # new pairs\n```', 'Then `fha xref`, and lint.',
+                     'Never skip `fha xref`.', 'Never guess. Run `fha find "<name>"`.'):
             with self.subTest(text=text):
                 self.assertEqual(len(slow_steps(text)), 1)
 
@@ -56,7 +60,8 @@ class QuickCommandTests(unittest.TestCase):
         for text in ('`fha find --sounds-like "Margaret Cole"`',
                      '`fha find --json "San Diego" --kind place`', '`fha find <p-id>`',
                      '`fha find --text "Plains Junction"`', '`fha xref --around <s-id>`',
-                     'Never run plain `fha xref` here.', '`fha confirm xref <c-a> <c-b>`'):
+                     'Never run plain `fha xref` here.', '`fha confirm xref <c-a> <c-b>`',
+                     'Never run `fha find "<name>"`.', 'Do not use `fha xref` for one source.'):
             with self.subTest(text=text):
                 self.assertEqual(slow_steps(text), [])
 
