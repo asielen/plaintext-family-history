@@ -27741,6 +27741,9 @@ def update_path_manifest(
 # One writer for `notes/research-log.md`, shared by `fha capture` (a capture is
 # itself a logged search) and `fha confirm search` (the workbench's "nothing
 # found" button), so both write the same entry shape and keep the index in step.
+#    append_research_log_entry - one search into the log, and into the index
+#    ResearchLogSweep          - many searches in one run: the index once, at the end
+#    refresh_research_log_text - the log's row in the full-text table
 
 SEARCH_LOG_DDL = """CREATE TABLE IF NOT EXISTS search_log(
   date TEXT, person_id TEXT, question TEXT, repository TEXT, collection TEXT,
@@ -27809,6 +27812,7 @@ def append_research_log_entry(
     years: str = '',
     person_id: str | None = None,
     require_log: bool = False,
+    sweep: ResearchLogSweep | None = None,
 ) -> str:
     """Record one search in the research log (SPEC §17c).
 
@@ -27829,17 +27833,20 @@ def append_research_log_entry(
     the caller. With `require_log` (a search he files himself), a failed append
     to the file writes no index row either and returns 'none': an index row
     alone would say "logged" and then vanish at the next `fha index`.
+
+    A command that logs many searches passes one `ResearchLogSweep`. Each entry
+    is still in the file when this returns; only the index waits for the end.
     """
     archive_root = Path(archive_root)
     db_path = archive_root / '.cache' / 'index.sqlite'
     log_path = research_log_path(archive_root)
     log_rel = str(log_path.relative_to(archive_root))   # the index's own path form
+    index_later = sweep is not None
+    if sweep is None:
+        sweep = ResearchLogSweep(archive_root)   # one search: a sweep of one, indexed below
 
-    # Was the index up to date with the log BEFORE this write touched it?
-    # Only then may the write mark the log as read afterwards: an entry
-    # typed by hand or synced in from another machine must keep the index
-    # stale until `fha index` replays it (#304 review).
-    log_was_indexed = db_path.exists() and research_log_is_indexed(archive_root, log_path)
+    if db_path.exists():
+        sweep.before_entry()
 
     entry = render_research_log_entry(
         date=date, question=question, repository=repository,
@@ -27882,29 +27889,12 @@ def append_research_log_entry(
             return 'none'
 
     if db_path.exists():
+        row = (date, person_id, question, repository, collection,
+               (years or None), terms, result, None, log_rel)
         try:
-            conn = sqlite3.connect(str(db_path))
-            try:
-                conn.execute(SEARCH_LOG_DDL)
-                conn.execute(
-                    """INSERT INTO search_log
-                       (date, person_id, question, repository, collection, years,
-                        terms, result, source_id, path)
-                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                    (date, person_id, question, repository, collection,
-                     (years or None), terms, result, None, log_rel),
-                )
-                if log_ok:
-                    refresh_research_log_text(conn, log_path, log_rel)
-                conn.commit()
-            finally:
-                conn.close()
-            # The research log is a freshness input (an index that has not
-            # read it is missing searches). This write just put its own row
-            # in the index, so record the log as read - otherwise every
-            # logged search would make `fha doctor` call a correct index stale.
-            if log_ok and log_was_indexed:
-                mark_research_log_indexed(archive_root, log_path)
+            sweep.add(row, log_ok, try_first=index_later)
+            if not index_later:
+                sweep.write_index()
             return 'index'
         except Exception as e:  # noqa: BLE001
             print(f'WARNING: could not write search_log row ({e})'
@@ -27912,6 +27902,125 @@ def append_research_log_entry(
                   file=sys.stderr)
 
     return 'log' if log_ok else 'none'
+
+
+class ResearchLogSweep:
+    """The searches of one run that are in the research log and not yet in the index.
+
+    For the owner: bringing in 500 captured pages takes little longer in a big
+    archive than in a small one. Each search goes into `notes/research-log.md`
+    at once, but bringing the index up to date means putting the whole log
+    into the full-text table again and reading and writing the list of every
+    indexed file, so that is done once, when the `with` block ends:
+
+        with ResearchLogSweep(archive_root) as sweep:
+            append_research_log_entry(archive_root, ..., sweep=sweep)
+
+    The block also ends on an error and on Ctrl+C. When the computer loses
+    power or the window is closed, nothing is lost: the list of indexed files
+    still has the log's old time, so the index reads as stale and the next
+    `fha index` or `fha index --changed` reads the log again, as after an edit
+    by hand.
+    """
+
+    def __init__(self, archive_root: Path) -> None:
+        self.archive_root = Path(archive_root)
+        self.db_path = self.archive_root / '.cache' / 'index.sqlite'
+        self.log_path = research_log_path(self.archive_root)
+        self.rows: list[tuple] = []          # search_log rows still to write
+        self.log_written = False             # an entry reached the file
+        self.log_was_indexed = False         # nothing in the log but ours is new to the index
+        self.log_mtime: float | None = None  # the log's time after our last entry
+        # What the list of indexed files said about the log at our first entry.
+        self.listed_before: tuple[bool, float | None] = (False, None)
+
+    def __enter__(self) -> ResearchLogSweep:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        try:
+            self.write_index()
+        except Exception as e:  # noqa: BLE001 - the searches are safe in the log
+            print(f'WARNING: the searches are in the research log, but the index could not be updated '
+                  f'({e}). Run `fha index --changed` to add them.', file=sys.stderr)
+
+    def before_entry(self) -> None:
+        """Note, before an entry is written, whether the index is up to date
+        with the log. Only then may this run mark the log as read afterwards:
+        an entry typed by hand or synced in from another machine must keep the
+        index stale until `fha index` replays it (#304 review)."""
+        now = db_mtime(self.log_path)
+        if not self.rows:
+            self.listed_before = self._listed(read_path_manifest(index_manifest_path(self.archive_root)))
+            self.log_was_indexed = self.listed_before == (True, now)
+        elif now != self.log_mtime:
+            self.log_was_indexed = False     # someone else wrote in the log since our last entry
+
+    def add(self, row: tuple, log_ok: bool, *, try_first: bool) -> None:
+        """Keep one search for the end. With `try_first` the first one is tried
+        on the index and taken back, so an index that cannot be written
+        (damaged, or locked by another program) raises here, while he can still
+        be told about this search, and not after "Logged the search in the
+        index"."""
+        if try_first and not self.rows:
+            self._write_rows([row], keep=False)
+        self.rows.append(row)
+        self.log_written = self.log_written or log_ok
+        self.log_mtime = db_mtime(self.log_path)
+
+    def write_index(self) -> None:
+        """Put the kept searches in the index and mark the log as read."""
+        rows, self.rows = self.rows, []
+        if not rows or not self.db_path.exists():
+            return
+        manifest_path = index_manifest_path(self.archive_root)
+        listed = read_path_manifest(manifest_path)
+        if self._listed(listed) != self.listed_before:
+            # `fha index` ran meanwhile and read the log itself. Adding our
+            # rows would list searches twice. An entry it came too early for
+            # keeps the index stale, so the next update reads it.
+            return
+        self._write_rows(rows, keep=True)
+        # The research log is a freshness input (an index that has not read it
+        # is missing searches). These rows are in now, so record the log as
+        # read: otherwise every logged search would make `fha doctor` call a
+        # correct index stale. Best effort: a failure here only costs one "run
+        # fha index" suggestion.
+        if self.log_written and self.log_was_indexed and db_mtime(self.log_path) == self.log_mtime:
+            listed[self._rel()] = self.log_mtime
+            try:
+                write_path_manifest(manifest_path, listed)
+            except Exception:  # noqa: BLE001 - never fail a write over cache bookkeeping
+                pass
+
+    def _write_rows(self, rows: list[tuple], *, keep: bool) -> None:
+        """Insert `rows` in `search_log`, and the log's words when it was
+        written; with `keep` False, only try the rows and take them back."""
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute(SEARCH_LOG_DDL)
+            conn.executemany(
+                """INSERT INTO search_log
+                   (date, person_id, question, repository, collection, years,
+                    terms, result, source_id, path)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""", rows)
+            if keep:
+                if self.log_written:
+                    refresh_research_log_text(conn, self.log_path, rows[0][-1])
+                conn.commit()
+            else:
+                conn.rollback()
+        finally:
+            conn.close()
+
+    def _rel(self) -> str:
+        """The log's name in the list of indexed files."""
+        return _manifest_relpath(self.log_path, self.archive_root)
+
+    def _listed(self, manifest: dict[str, float] | None) -> tuple[bool, float | None]:
+        """(is there a list, the log's time in it). No list proves nothing
+        about the log, so it never equals (True, ...)."""
+        return manifest is not None, (manifest or {}).get(self._rel())
 
 
 def refresh_research_log_text(conn: sqlite3.Connection, log_path: Path, log_rel: str) -> None:
@@ -27930,51 +28039,6 @@ def refresh_research_log_text(conn: sqlite3.Connection, log_path: Path, log_rel:
                 conn.execute('DELETE FROM notes_fts WHERE rowid=?', (rowid,))
         conn.execute('INSERT INTO notes_fts(path, content) VALUES (?,?)', (log_rel, content))
     except (sqlite3.Error, OSError, UnicodeDecodeError):
-        pass
-
-
-def _research_log_rel(path: Path, archive_root: Path) -> str:
-    try:
-        return path.resolve().relative_to(Path(archive_root).resolve()).as_posix()
-    except (ValueError, OSError):
-        return path.as_posix()
-
-
-def research_log_is_indexed(archive_root: Path, log_path: Path) -> bool:
-    """True when the index's stored manifest records the research log exactly
-    as it is on disk now (same mtime, or absent on both sides) - i.e. every
-    entry in it is already in `search_log`. A missing or unreadable manifest
-    is False: nothing proves the index read the log."""
-    stored = read_path_manifest(index_manifest_path(archive_root))
-    if stored is None:
-        return False
-    try:
-        current = log_path.stat().st_mtime
-    except OSError:
-        current = None
-    return stored.get(_research_log_rel(log_path, archive_root)) == current
-
-
-def mark_research_log_indexed(archive_root: Path, log_path: Path) -> None:
-    """Patch the index's path manifest for the research log this run just wrote.
-
-    `fha index` lists every notes/ file among the ones it read, so a log
-    changed behind its back reads as stale. A write that also put its row
-    straight into `search_log` has kept the index exactly as current as the
-    file, the same contract `index.upsert_source` keeps for one source.
-    Called only when `research_log_is_indexed` held before the append - so the
-    one new entry is the caller's own, never a hand-typed or synced one the
-    index has not seen. Best effort: a failure here only costs one "run fha
-    index" suggestion.
-    """
-    try:
-        mtime = log_path.stat().st_mtime
-    except OSError:
-        mtime = None
-    try:
-        update_path_manifest(index_manifest_path(archive_root),
-                             {_research_log_rel(log_path, archive_root): mtime})
-    except Exception:  # noqa: BLE001 - never fail a write over cache bookkeeping
         pass
 
 

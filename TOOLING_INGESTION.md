@@ -345,8 +345,10 @@ fha capture --ingest [DIR] [--dry-run]
 1. **Read** `capture.json`, the scrape source if there is one, and the assets (§3).
 2. **Run the engine** (§2.1) with the scrape source as the HTML and the `capture.json` fields as explicit overrides, exactly as if a human had typed them. A bundle with no saved page skips the recipe (§3). The recipe re-detects on the page (overruling a wrong `recipe_hint`), the human's `notes` become the stub body, and `people` carry through as name hints.
 3. **File** the result into the archive `inbox/`: zero or one asset as a lone sidecar (or a pointer-only stub), two or more as a bundle folder whose `notes.md` carries the `files:` role hints and the `is_primary` mark (§1.3).
-4. **Log** the capture in `notes/research-log.md` (§2.1).
+4. **Log** the capture in `notes/research-log.md` (§2.1), before the next bundle is read.
 5. **Park** the staged bundle in `fha-inbox/.ingested/`, never hard-deleted.
+
+**The index comes last.** When the archive has an index, the searches of the whole sweep are added to it once, when the sweep ends, also when it ends with an error or Ctrl+C (`_lib.ResearchLogSweep`). That step reads the whole log and the list of every indexed file, so doing it for each bundle would make a large sweep slow in a large archive. If the computer loses power or the window is closed during a sweep, every capture already logged stays in the log, and the index reads as stale until `fha index --changed` or `fha index` reads the log again. If the index cannot be updated at the end, a warning says so and names that command.
 
 **A photo saved as `.jfif` or `.jpe`** is a JPEG under a name few photo programs look for. When its first bytes say it is one, its copy in the inbox ends in `.jpg`, for a bundle and for a loose file alike. The bytes do not change, the parked original keeps its name, the output says so, and `original_filename:` in the notes carries the old name to the record. When a bundle already has a file of that `.jpg` name, the copy takes `-2`. A `.webp` comes in exactly as saved.
 
