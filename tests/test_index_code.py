@@ -38,7 +38,8 @@ WRITE_IT = ('Run `python tools/scaffold.py write-manifest --repo .` and commit '
 
 def _tools_copy(where: Path) -> Path:
     where.mkdir(parents=True)
-    for name in (*_lib.INDEX_CODE_SOURCES, _lib.INDEX_CODE_FILE):
+    answer = json.loads((TOOLS / _lib.INDEX_CODE_FILE).read_text(encoding='utf-8'))
+    for name in (*answer['files'], _lib.INDEX_CODE_FILE):
         shutil.copy(TOOLS / name, where / name)
     return where
 
@@ -248,6 +249,15 @@ class SmallToolsTests(unittest.TestCase):
         kept = _lib.fingerprint_of_tools(self.tools)
         data.write_text('{"a": 3}', encoding='utf-8')
         self.assertNotEqual(_lib.fingerprint_of_tools(self.tools), kept)
+
+    def test_what_a_tool_the_index_uses_names_counts(self) -> None:
+        self.assertNotIn('other', self._code().names)
+        (self.tools / 'words.py').write_text('from _lib import other\n\ndef keep():\n    other()\n',
+                                             encoding='utf-8')
+        self.assertNotIn('other', self._code().names)      # nothing names words.py
+        code = self._code('from words import keep\nused()\nkeep()\n')
+        self.assertIn('other', code.names)
+        self.assertEqual(code.files, ['_lib.py', 'index.py', 'words.py'])
 
 
 # Runs in a Python of its own, so nothing another test left in memory hides a

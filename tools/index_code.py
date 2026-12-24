@@ -24,7 +24,7 @@ It counts too much rather than too little:
     themselves;
   - a function that changes a counted variable of `_lib.py` counts;
   - a file in tools/ that the counted code names (a JSON list, another tool)
-    counts whole;
+    counts whole, and what another tool names in `_lib.py` counts too;
   - code that looks something up by a name worked out while it runs
     (`globals()`, `getattr` with a computed name) counts all of `_lib.py`.
 Left out are comments, blank lines, docstrings and the help texts of a
@@ -206,6 +206,7 @@ class IndexCode:
             everything = everything or by_text
 
         counted: set[int] = set()
+        followed = set(INDEX_CODE_SOURCES)   # the .py files whose names are in `wanted`
         grew = True
         while grew:
             grew = False
@@ -222,6 +223,14 @@ class IndexCode:
                 wanted |= names
                 texts |= found
                 everything = everything or by_text
+            for name in self._files_named(texts) - followed:
+                followed.add(name)
+                if name.endswith('.py'):
+                    grew = True
+                    for names, found, by_text in map(_used_names, _parse(self._tools_dir / name)):
+                        wanted |= names
+                        texts |= found
+                        everything = everything or by_text
 
         self.files = sorted({*INDEX_CODE_SOURCES, *self._files_named(texts)})
         others = [name for name in self.files if name not in INDEX_CODE_SOURCES]
