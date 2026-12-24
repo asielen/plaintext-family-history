@@ -22,9 +22,8 @@ citations, FTS) built for query efficiency.
 Two modes:
   Full rebuild (build_index):     drop all tables and re-index everything from
     scratch.  Use after any structural change (new person files, moved records).
-  Incremental upsert (upsert_source):  re-index one source and its claims in
-    place, then re-derive relationships.  Use after editing a single source file
-    - completes in under a second on a normal archive.
+  One source (upsert_source):  the older `--source` form of the targeted
+    update below, for one source file.
   Targeted update (update_index):  re-read the named or changed files, plus
     the records that refer to a name, alias, id or merge that changed, then
     recalculate events and relationships once.  Rebuilds everything instead
@@ -1307,18 +1306,18 @@ def _index_research_log_block(
         )
 
 
-def _note_if_taken(conn: sqlite3.Connection, taken: list[tuple[int, str]] | None,
+def _note_if_taken(conn: sqlite3.Connection, taken: list[tuple[int, str, str]] | None,
                    rank: int, reason: str, sql: str, args: tuple) -> None:
-    """Add `(rank, reason)` to `taken` when `sql` finds a row: the row that an
-    id is about to take the place of, read from another file. The index keeps
-    one row per id, so once it is written nothing shows there were two. A quick
-    update passes `taken` and stops for the lowest rank; a full build passes
-    None and keeps the last one, as it always has."""
+    """Add `(rank, reason, id)` to `taken` when `sql` finds a row: the row that
+    an id (the first of `args`) is about to take the place of, read from another
+    file. The index keeps one row per id, so once it is written nothing shows
+    there were two. A quick update stops for the lowest rank; a full build
+    keeps the last file's row and remembers the id (`_SHARED_IDS_KEY`)."""
     if taken is not None and conn.execute(sql, args).fetchone():
-        taken.append((rank, reason))
+        taken.append((rank, reason, args[0]))
 
 
-def _note_person_if_taken(conn: sqlite3.Connection, taken: list[tuple[int, str]] | None,
+def _note_person_if_taken(conn: sqlite3.Connection, taken: list[tuple[int, str, str]] | None,
                           pid: str, kind: str, rel: Path) -> None:
     """`_note_if_taken` for the person file at `rel`: its id, when it is a
     profile, and its (id, kind)."""
@@ -1337,7 +1336,7 @@ def _index_person(
     on_parse_error=None,
     on_decode_error=None,
     texts: dict[Path, str] | None = None,
-    taken: list[tuple[int, str]] | None = None,
+    taken: list[tuple[int, str, str]] | None = None,
 ) -> None:
     """
     Index one person .md file into persons and person_files.
@@ -1704,7 +1703,7 @@ def _index_source(
     on_text_warning=None,
     rec_stat: tuple[int, int] | None = None,
     texts: dict[Path, str] | None = None,
-    taken: list[tuple[int, str]] | None = None,
+    taken: list[tuple[int, str, str]] | None = None,
 ) -> None:
     """Index one source markdown file.
 
@@ -2337,10 +2336,16 @@ def _index_events(
     survivors = _merge_survivors(conn)
     known = _KnownIds(conn)
 
+    # Every event's links are resolved before the first event is written: an
+    # event's own `aliases:` go into the same table of names, and one called
+    # "Susan Cole" must not hide the person from the events after it.
+    events = [(event, resolve_event_links(event, known, alias_map, survivors)
+               if event.readable else None)
+              for event in read_events(archive_root, on_error=on_error,
+                                       on_decode_error=on_decode_error)]
     count = 0
     seen: set[str] = set()
-    for event in read_events(archive_root, on_error=on_error,
-                             on_decode_error=on_decode_error):
+    for event, links in events:
         count += 1
         if not event.readable:
             if on_parse_error is not None and event.reason != 'the file is not saved as UTF-8 text':
@@ -2350,7 +2355,6 @@ def _index_events(
         if id_type_of(eid) != 'E' or eid in seen:
             continue   # no usable e-id, or a second file with the same one: lint W175
         seen.add(eid)
-        links = resolve_event_links(event, known, alias_map, survivors)
         date_edtf = event.date
         dmin, dmax = edtf_bounds_or_blank(date_edtf)
         rel = str(event.path.relative_to(archive_root))
@@ -2995,6 +2999,9 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # same reason (`refresh_index` compares against them).
     outside_before_read = None if preview else _outside_md_snapshot(archive_root)
 
+    # Ids that two files hold (`_SHARED_IDS_KEY`).
+    taken: list[tuple[int, str, str]] = []
+
     conn = _get_db(cache_dir, start_over=True)
     try:
         with conn:
@@ -3023,7 +3030,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
                 for path in read_ahead(
                         walk_files(people_root, suffix='.md', on_error=on_error)):
                     _index_person(conn, path, archive_root, on_parse_error,
-                                  on_decode_error, texts=record_texts)
+                                  on_decode_error, texts=record_texts, taken=taken)
                     person_count += 1
             if verbose:
                 print(f'  indexed {person_count} person files')
@@ -3050,7 +3057,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
                     _index_source(conn, path, archive_root, fha_config,
                                   link_alias_map, on_parse_error, on_decode_error,
                                   survivors=survivors, text_stats=text_stats,
-                                  on_text_warning=text_warning, texts=record_texts)
+                                  on_text_warning=text_warning, texts=record_texts,
+                                  taken=taken)
                     source_count += 1
             if verbose:
                 print(f'  indexed {source_count} source files')
@@ -3089,6 +3097,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             # targeted update after an fha.yaml edit re-reads just the
             # sources whose files moved (`_roots_stamp`).
             _set_meta(conn, _ROOTS_KEY, _roots_stamp(fha_config))
+            _set_meta(conn, _SHARED_IDS_KEY, json.dumps(sorted({rid for *_, rid in taken})))
     finally:
         # Without this, every build_index call leaks one open sqlite3.Connection
         # (the `with conn:` context manager only commits/rolls back - it never
@@ -3286,12 +3295,11 @@ def upsert_source(
       'undecodable'   - the file was found but its bytes are not UTF-8, so
                         nothing could be read from it (#68).
 
-    Deletion order matters: child tables must be deleted before their parent rows.
-    citations references sources.path, so it is deleted before sources.
-
-    Re-derives relationships after the upsert so the relationships table
-    reflects any changed claim statuses.  Does not re-index persons or places
-    - those only change on a full rebuild.
+    The rows are written by `update_index`, handed this one file, so whatever
+    follows from the change (a note using a name the source just gained, the
+    family ties, the link of a fact it cites) is as after a full rebuild. Like
+    every targeted update it rebuilds everything when the index cannot be
+    trusted at all.
 
     `on_parse_error` is the same recorder the full rebuild uses (see
     `_parse_error_recorder`), and it is here because the two paths have to
@@ -3319,164 +3327,28 @@ def upsert_source(
     if found is None:
         return 'not_found'
 
-    # Before any mutation (see the docstring): a file whose bytes will not
-    # decode is a file with nothing to re-insert, and the upsert deletes
-    # first. Read (and parsed) via `read_record` rather than a bare
-    # `read_text_or_report` decode check (audit finding: reading the file
-    # here just to check decodability, discarding the text, then having
-    # `_index_source` read and parse the SAME file again moments later was a
-    # genuine double read+decode of every upserted source) - `undecodable`
-    # answers "do these bytes decode" exactly as before (an `OSError` is a
-    # different, silent answer here, same as `read_text_or_report`; see
-    # `read_record`'s own docstring), and the parsed `rec` is threaded
-    # through to `_index_source` below instead of re-read there.
-    _decode_failed: list[Path] = []
-    rec_stat = privacy_stat_key(found)   # before the read, for `_privacy_row`
-    rec = read_record(found, on_decode_error=_decode_failed.append)
-    if _decode_failed:
+    # Before anything is forgotten: a file whose bytes will not decode is a
+    # file with nothing to put back.
+    try:
+        found.read_bytes().decode('utf-8')
+    except UnicodeDecodeError:
         return 'undecodable'
+    except OSError:
+        pass   # the update's own read meets it
 
     cache_dir = archive_root / '.cache'
     if not _require_existing_index(cache_dir):
         return 'index_absent'
-
-    # A record that would not parse is a warning a full rebuild repeats, so
-    # the index remembers it (`_update_warn_files`) whoever the caller is.
-    warned: list[bool] = []
-
-    def recorder(*args) -> None:
-        warned.append(True)
-        if on_parse_error is not None:
-            on_parse_error(*args)
-
-    conn = _get_db(cache_dir)
+    conn = sqlite3.connect(str(cache_dir / 'index.sqlite'))
     try:
-        with conn:
-            source_row = conn.execute('SELECT path FROM sources WHERE id=?', (sid,)).fetchone()
-            source_path = source_row[0] if source_row else None
-
-            existing_claim_ids = [
-                row[0] for row in
-                conn.execute('SELECT id FROM claims WHERE source_id=?', (sid,)).fetchall()
-            ]
-            if existing_claim_ids:
-                placeholders = ','.join('?' * len(existing_claim_ids))
-                conn.execute(f'DELETE FROM claim_persons WHERE claim_id IN ({placeholders})', existing_claim_ids)
-                conn.execute(f'DELETE FROM claim_role_people WHERE claim_id IN ({placeholders})',
-                             existing_claim_ids)
-                conn.execute(f'DELETE FROM claim_links WHERE claim_id IN ({placeholders})', existing_claim_ids)
-            conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))
-            if source_path:
-                conn.execute('DELETE FROM citations WHERE path=?', (source_path,))
-                replace_link_names(conn, source_path, ())
-                delete_fts_rows(conn, 'notes_fts', source_path)
-                conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?',
-                             (source_path,))
-            conn.execute('DELETE FROM sources WHERE id=?', (sid,))
-            conn.execute('DELETE FROM source_files WHERE source_id=?', (sid,))
-            conn.execute('DELETE FROM source_people WHERE source_id=?', (sid,))
-            conn.execute('DELETE FROM source_places WHERE source_id=?', (sid,))
-            conn.execute('DELETE FROM source_copies WHERE source_id=?', (sid,))
-            conn.execute('DELETE FROM source_named_as WHERE source_id=?', (sid,))
-            conn.execute('DELETE FROM names_in_sources WHERE source_id=?', (sid,))
-            # Drop this source's alias rows (its own id/stems and any on-demand
-            # C-id aliases owned by it) so a renamed stem or removed citation
-            # doesn't leave a stale resolution behind.
-            # What other files can call this source by, before the upsert:
-            # a name added or dropped changes which notes cite it, and this
-            # upsert re-reads only the source's own file (see below).
-            aliases_before = {
-                (row[0], row[1]) for row in conn.execute(
-                    "SELECT alias, kind FROM aliases WHERE canonical_id=? AND kind != 'claim'",
-                    (sid,))
-            }
-            conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
-            # Forward-safety: drop any transcript rows for this source so a future
-            # transcript-indexing pass cannot leave stale FTS content behind.
-            delete_fts_rows(conn, 'transcripts_fts', sid)
-
-            # Resolve map for this source's name-first frontmatter links and
-            # claims. Persons/places are unchanged on an upsert, so the
-            # surviving alias rows already carry their names - but OTHER
-            # sources' aliases survive here too, which the full build's map
-            # never saw (it snapshots before any source is indexed). The
-            # ('P', 'L') filter reduces this table to that same snapshot, so
-            # a clashing alias on another record can't drop the
-            # claim_persons/source_people rows the full build keeps (the
-            # row-for-row equivalence contract, round-2 finding 8).
-            link_alias_map = _resolve_map_from_aliases(conn, record_types=('P', 'L'))
-            _index_source(conn, found, archive_root, fha_config, link_alias_map,
-                          recorder, rec=rec, rec_stat=rec_stat,
-                          survivors=_merge_survivors(conn),
-                          # A transcript warning is one string, not a parse
-                          # error's four arguments: it only marks the index.
-                          on_text_warning=lambda _warning: warned.append(True))
-            # Re-scan citations for the re-indexed source file (resolving stems),
-            # with the map refreshed to include this source's reinserted stems.
-            _index_citations_for_file(
-                conn, found, archive_root, _resolve_map_from_aliases(conn),
-            )
-            # Rebuild this source's on-demand C-id aliases from EVERY citation
-            # site, not just its own file - a `[[C-…]]` to one of its claims may
-            # live in a person profile we didn't rescan, and we just dropped the
-            # alias row above.
-            this_claims = {
-                row[0] for row in conn.execute('SELECT id FROM claims WHERE source_id=?', (sid,))
-            }
-            cited_here = {
-                row[0] for row in conn.execute("SELECT DISTINCT token FROM citations WHERE kind='C'")
-            }
-            _register_cited_claim_aliases(conn, cited_here & this_claims)
-
-            # Events carry the people and source of each member claim, so a
-            # claim this upsert changed must show on its event at once - the
-            # same rows a full rebuild would write.
-            _clear_event_rows(conn)
-            _index_events(conn, archive_root)
-
-            _derive_relationships(conn)
-            aliases_after = {
-                (row[0], row[1]) for row in conn.execute(
-                    "SELECT alias, kind FROM aliases WHERE canonical_id=? AND kind != 'claim'",
-                    (sid,))
-            }
-            # A record that would not read is a warning a full rebuild
-            # repeats, so `fha report` reads this file again next time.
-            rel = _archive_relative(found, archive_root)
-            _update_warn_files(conn, [rel], [rel] if warned else [])
-            names_changed = aliases_after != aliases_before
+        stored = [path for (path,) in
+                  conn.execute('SELECT path FROM sources WHERE id=?', (sid,))]
     finally:
-        # See build_index's matching comment: `with conn:` never closes the
-        # connection, and a leaked handle blocks later deletion/replacement
-        # of the .sqlite file (most visibly on Windows).
         conn.close()
-
-    # #48: patch the manifest for exactly the one file this upsert touched,
-    # instead of a full re-walk of sources/people/notes for a one-source
-    # change - see _lib.py's "Freshness manifests" section and
-    # update_path_manifest's docstring for why an incremental writer patches
-    # rather than replaces. `source_path` (read above, before the deletes) is
-    # the OLD stored path; index.py stores it with whatever slash convention
-    # `str(Path)` gives on this platform, never `.as_posix()`'d, so it is
-    # normalized before use as a manifest key. A rename (same S-id, new
-    # filename or folder) drops the stale old key - left in place, it would
-    # read as a phantom deletion forever, since nothing else ever removes it.
-    new_key = Path(found).relative_to(archive_root).as_posix()
-    updates: dict[str, float | None] = {}
-    try:
-        updates[new_key] = found.stat().st_mtime
-    except OSError:
-        pass   # vanished between the read above and here; next full rebuild heals it
-    if source_path:
-        old_key = source_path.replace('\\', '/')
-        if old_key != new_key:
-            updates[old_key] = None
-    update_path_manifest(index_manifest_path(archive_root), updates)
-    if names_changed:
-        # Notes elsewhere that use a name this source just gained (or lost)
-        # are not read again here (`update_index` would), so the next full
-        # rebuild settles them (#699).
-        pending_rebuild_add(archive_root, INDEX_PENDING_TARGET, [(new_key, PENDING_NAMES)])
+    # Where the index read it from last, too: the file may have moved.
+    update_index(archive_root, fha_config,
+                 paths=[found.relative_to(archive_root), *stored],
+                 on_parse_error=on_parse_error)
     return 'indexed'
 
 
@@ -3529,11 +3401,17 @@ _WARN_FILES_KEY = 'rebuild_warn_files'
 # re-reads the sources whose files sit under a root that changed.
 _ROOTS_KEY = 'roots'
 
+# The ids that two files held when the index was built whole, as a JSON list.
+# The rows of both are in the index then, some of them doubled, and once one
+# file is deleted or renumbered nothing in the tables says which were its own.
+# So a quick update looks at these ids first, and reads the files that remain
+# again when no two of them share an id any more (`_settled_ids`).
+_SHARED_IDS_KEY = 'shared_ids'
+
 # Reasons the index's pending-rebuild log gives (one word each).
 PENDING_DUPLICATE = 'duplicate'     # two files hold one id: the index keeps one
 PENDING_UNREADABLE = 'unreadable'   # a folder would not open
 PENDING_CAPTURE = 'capture'         # the old capture log changed
-PENDING_NAMES = 'names'             # `fha index --source` changed a source's names
 PENDING_UNKNOWN = 'unknown'         # an id of a kind the update cannot place
 
 
@@ -4957,7 +4835,7 @@ def _apply_targeted(
         path = root / rel
         if not path.is_file():
             continue
-        taken: list[tuple[int, str]] = []
+        taken: list[tuple[int, str, str]] = []
         _index_person(conn, path, root, on_parse_error, on_decode_error, taken=taken)
         if taken:
             raise _FullRebuildNeeded(min(taken)[1], paths=[rel])
@@ -5116,6 +4994,36 @@ def _still_shared(archive_root: Path, rel: str) -> bool:
     return False
 
 
+def _settled_ids(conn: sqlite3.Connection, archive_root: Path) -> tuple[list[str], set[str]]:
+    """(the ids two files still share, the files to read again because an id
+    of `_SHARED_IDS_KEY` is one file's alone now). Those are the file that
+    holds the id and the one the index read its row from: forgetting that one
+    drops every row of the id, the other file's included."""
+    raw = _meta_value(conn, _SHARED_IDS_KEY)
+    waiting: list[str] = []
+    files: set[str] = set()
+    for rid in json.loads(raw) if raw else []:
+        top, sql = {
+            'P': ('people', 'SELECT path FROM person_files WHERE person_id = ?'),
+            'S': ('sources', 'SELECT path FROM sources WHERE id = ?'),
+            'C': ('sources', 'SELECT path FROM sources WHERE id IN '
+                             '(SELECT source_id FROM claims WHERE id = ?)'),
+        }[id_type_of(rid)]
+        holders = {_posix(path.relative_to(archive_root))
+                   for path in _files_declaring(archive_root, top, [rid])}
+        stored = {_posix(row[0]) for row in conn.execute(sql, (rid,))}
+        # A file held by another program, or in a folder that will not open,
+        # is not a file that is gone: its rows stay until it can be read.
+        closed: list[Path] = []
+        held = any(not _opens(archive_root / rel, archive_root, closed)
+                   and (archive_root / rel).exists() for rel in sorted(stored)) or closed
+        if held or any(_still_shared(archive_root, rel) for rel in holders):
+            waiting.append(rid)
+        else:
+            files |= holders | stored
+    return waiting, files
+
+
 def _keep_waiting_people_private(conn: sqlite3.Connection, archive_root: Path,
                                  waiting) -> None:
     """FAIL CLOSED for a person file left waiting because another file holds
@@ -5147,13 +5055,14 @@ def _keep_waiting_people_private(conn: sqlite3.Connection, archive_root: Path,
 def update_index(
     archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
     paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
-    citation_paths=(), text_stats: dict | None = None,
+    citation_paths=(), text_stats: dict | None = None, on_parse_error=None,
 ) -> Result:
     """`_update_index`; a `dry_run` saves no cache file in `.cache/` either
     (AGENTS_TOOLING: a dry run writes, moves and deletes nothing)."""
     kwargs = dict(changed=changed, paths=paths, dry_run=dry_run,
                   allow_full_rebuild=allow_full_rebuild,
-                  citation_paths=citation_paths, text_stats=text_stats)
+                  citation_paths=citation_paths, text_stats=text_stats,
+                  on_parse_error=on_parse_error)
     if not dry_run:
         return _update_index(archive_root, fha_config, ids, **kwargs)
     with scan_caches_read_only():
@@ -5163,7 +5072,7 @@ def update_index(
 def _update_index(
     archive_root: Path, fha_config: dict, ids=(), *, changed: bool = False,
     paths=(), dry_run: bool = False, allow_full_rebuild: bool = True,
-    citation_paths=(), text_stats: dict | None = None,
+    citation_paths=(), text_stats: dict | None = None, on_parse_error=None,
 ) -> Result:
     """Bring the index up to date for some records instead of rebuilding it.
 
@@ -5287,7 +5196,15 @@ def _update_index(
         data['nothing'] = True
         return Result(exit_code=EXIT_CLEAN, data=data)
     skip: set[str] = set()
+    still_shared: list[str] = []
     if work:
+        conn = sqlite3.connect(str(db_path))
+        try:
+            still_shared, settled = _settled_ids(conn, archive_root)
+        finally:
+            conn.close()
+        for rel in sorted(settled):
+            work.setdefault(rel, 'it shared an id with another file when last read')
         # Files left out earlier for sharing an id are looked at again
         # whenever something changed: the other copy may be gone or
         # renumbered now, and then this file must be read or its record goes
@@ -5303,12 +5220,18 @@ def _update_index(
                 work.setdefault(entry, 'it shared an id with another file when last read')
 
     parse_warnings: list[tuple[str, str, str]] = []
+    unparsed: list[tuple] = []   # for the caller's own `on_parse_error`
     undecodable: list[Path] = []
     printed: list[str] = []
+
+    def note_parse_error(*args) -> None:
+        unparsed.append(args)
+        _parse_error_recorder(parse_warnings, archive_root)(*args)
+
     unreadable: list[Path] = list(unreadable_records)
     duplicates: list[str] = []
     while True:
-        del parse_warnings[:], undecodable[:], printed[:]
+        del parse_warnings[:], unparsed[:], undecodable[:], printed[:]
         unreadable[:] = list(unreadable_records)
         # A preview opens the file as it is: `_get_db` would first run the
         # schema script, a write the rollback below cannot undo.
@@ -5318,7 +5241,7 @@ def _update_index(
             try:
                 plan = _apply_targeted(
                     conn, archive_root, fha_config, work, stored,
-                    _parse_error_recorder(parse_warnings, archive_root),
+                    note_parse_error,
                     undecodable_file_recorder(undecodable),
                     citation_only={_posix(r) for r in citation_paths},
                     text_stats=text_stats, on_text_warning=printed.append,
@@ -5340,6 +5263,8 @@ def _update_index(
             warned |= {rel for rel, _code, _text in parse_warnings}
             warned |= {_archive_relative(p, archive_root) for p in undecodable}
             _update_warn_files(conn, plan['read'], warned)
+            if work:
+                _set_meta(conn, _SHARED_IDS_KEY, json.dumps(still_shared))
             if dry_run:
                 conn.rollback()
             else:
@@ -5352,6 +5277,9 @@ def _update_index(
             conn.close()
         break
 
+    if on_parse_error is not None:
+        for args in unparsed:
+            on_parse_error(*args)
     data['reread'] = plan['reread']
     data['links_rechecked'] = plan['links_rechecked']
     data['links_reread'] = sorted(_posix(r) for r in citation_paths)
@@ -5642,6 +5570,9 @@ def _run_index(args: argparse.Namespace) -> int:
             )
             return EXIT_FAILURE
         print(f'Upserted source {args.source}')
+        note = index_pending_note(archive_root)
+        if note:   # it shares an id with another file, say
+            print(note)
         warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
         if parse_warnings:
             for _rel, _code, text in parse_warnings:
@@ -5751,7 +5682,6 @@ _DEFERRED_WHY = {
     PENDING_DUPLICATE: 'shares an id with another file; the index kept what it had',
     PENDING_UNREADABLE: 'a folder that would not open; the index kept what it had',
     PENDING_CAPTURE: 'the old capture log changed',
-    PENDING_NAMES: "a source's names changed; notes using them were not read again",
     PENDING_UNKNOWN: 'not something a quick update can read',
 }
 
