@@ -356,7 +356,7 @@ class ServeState:
         )
         site_sections.install(self.env)
         self._memo_lock = threading.Lock()
-        self._mtime_memo: tuple[float, float] | None = None
+        self._mtime_memo: tuple[float, tuple[float, dict]] | None = None   # `_input_times`
         self._inbox_count_memo: tuple[float, int] | None = None
         # #48: the path-set snapshot inputs were built from, captured right
         # after a successful rebuild (see `ensure_snapshot`) so `snapshot_is_
@@ -366,7 +366,6 @@ class ServeState:
         # missing `.built` marker as unconditionally stale before this is
         # ever consulted, so None here never needs its own special case.
         self._snapshot_manifest: dict[str, float] | None = None
-        self._manifest_memo: tuple[float, dict] | None = None
         # Whether this session has built the pages on disk. Kept apart from
         # the `.built` marker, which every save deletes to force a rebuild:
         # while another long command holds the archive, the pages this
@@ -477,117 +476,82 @@ class ServeState:
 _SNAPSHOT_INPUTS = ('sources', 'people', 'events', 'places', 'notes')
 
 
-def _newest_mtime_under(base: Path) -> float:
-    """Newest mtime of every file/dir under `base` (0.0 if `base` is absent).
+def _input_times_under(base: Path, key: str) -> tuple[float, dict[str, float]]:
+    """(newest time of every file and folder under `base`, {path: time} of its
+    files), the paths written from the archive's root, where `base` is `key`.
+    (0.0, {}) when `base` is absent.
 
-    A directory's OWN mtime does not change when a file inside it is edited
-    (only when an entry is added/removed/renamed) - so a single `os.stat` on
-    a folder misses an in-place edit to a file it contains. Walking the small
-    tree and taking the max over every file (and dir, to still catch a rename)
-    is the only cheap way to answer "did anything in here change." Shared by
-    the record-tree walk and the design/ walk in `_newest_input_mtime`."""
-    newest = 0.0
-    if not base.exists():
-        return newest
-    for dirpath, _dirs, files in os.walk(base):
+    One `os.scandir` listing answers both. On Windows it carries each file's
+    time, so no file is asked for by itself: with 163,000 record files those
+    questions took most of a minute. A folder's own time (a file added, removed
+    or swapped in) is still asked for, since the listing above it may hold an
+    old one; there are far fewer folders than files.
+
+    The files are those `os.walk` gives: a linked folder is not entered, a
+    folder that will not open is left out whole, and a file that cannot be read
+    (a link to nothing, one deleted meanwhile) does not count."""
+    newest, times = 0.0, {}
+    folders = [(os.fspath(base), key)]
+    while folders:
+        folder, name = folders.pop()
+        files, inside = [], []
         try:
-            newest = max(newest, os.stat(dirpath).st_mtime)
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        is_dir = False
+                    if not is_dir:
+                        files.append(entry)
+                    elif not entry.is_symlink():
+                        inside.append((entry.path, f'{name}/{entry.name}'))
+        except OSError:
+            continue
+        folders.extend(inside)
+        try:
+            newest = max(newest, os.stat(folder).st_mtime)
         except OSError:
             pass
-        for f in files:
+        for entry in files:
             try:
-                newest = max(newest, os.stat(os.path.join(dirpath, f)).st_mtime)
+                times[f'{name}/{entry.name}'] = entry.stat().st_mtime
             except OSError:
                 pass
-    return newest
+    return max(newest, max(times.values(), default=0.0)), times
 
 
-def _newest_input_mtime(state: ServeState) -> float:
-    """Newest mtime across the record trees + design/ + fha.yaml + the index +
-    the photo catalog. A cheap scandir walk of these small trees only
-    (contract SS2) - the photos/documents ASSET roots themselves are never
-    walked (could be huge; irrelevant to page HTML structure). `.cache/
-    photos.sqlite` is a single stat, not a walk - the workbench renders photo
+def _input_times(state: ServeState) -> tuple[float, dict[str, float]]:
+    """(newest time, {path: time}) of everything the workbench pages are built
+    from: the record trees, design/, fha.yaml, the index and the photo catalog.
+
+    `snapshot_is_stale` needs both. The newest time notices a change in place,
+    and an entry added to a folder. The list notices a DELETED file (#48),
+    which makes nothing else newer; it is kept with the pages built from it
+    (`state._snapshot_manifest`), in memory only.
+
+    Only these small trees are listed (contract SS2); the photos/documents
+    ASSET roots never are (could be huge; irrelevant to page HTML structure).
+    `.cache/photos.sqlite` is a single stat: the workbench renders photo
     strips, portraits, and captions straight from it, so a `fha photoindex
     scan`/`tag-person`/`set-summary` run while serve stays open must mark the
-    snapshot stale exactly like an edited record does; without it those pages
-    would keep serving the pre-update catalog until an unrelated watched file
-    happened to change. `design/` is walked file-by-file like the record
-    trees (see `_newest_mtime_under`), not single-`os.stat`'d on the
-    directory: editing `design/custom.css` must mark the snapshot stale, and a
-    directory-level stat would miss that edit."""
-    newest = 0.0
+    snapshot stale exactly like an edited record does. The design package
+    installs under .fha/design/ (uncluttered archive root) and older flat
+    archives keep it at design/; both are listed file by file, so that editing
+    custom.css marks the snapshot stale either way."""
     root = state.archive_root
-    for name in _SNAPSHOT_INPUTS:
-        newest = max(newest, _newest_mtime_under(root / name))
-    # The design package installs under .fha/design/ (uncluttered archive root);
-    # older flat archives keep it at design/. Watch both - a missing path
-    # contributes 0 - so editing custom.css marks the snapshot stale either way.
-    newest = max(newest, _newest_mtime_under(root / 'design'))
-    newest = max(newest, _newest_mtime_under(root / VENDOR_DIR / 'design'))
-    for extra in (root / 'fha.yaml', root / '.cache' / 'index.sqlite',
-                  root / '.cache' / 'photos.sqlite'):
+    newest, times = 0.0, {}
+    for name in (*_SNAPSHOT_INPUTS, 'design', f'{VENDOR_DIR}/design'):
+        newest_here, times_here = _input_times_under(root / name, name)
+        newest = max(newest, newest_here)
+        times.update(times_here)
+    for name in ('fha.yaml', '.cache/index.sqlite', '.cache/photos.sqlite'):
         try:
-            newest = max(newest, os.stat(extra).st_mtime)
+            times[name] = os.stat(root / name).st_mtime
         except OSError:
-            pass
-    return newest
-
-
-def _path_manifest_under(base: Path, root: Path) -> dict[str, float]:
-    """{path: mtime} for every file under `base`, keyed relative to `root`.
-
-    The #48 path-set counterpart to `_newest_mtime_under`, which reduces the
-    same walk to a single running max - so a DELETED record is detectable
-    even though removing a file raises no other file's mtime (nothing this
-    process's own snapshot-input walk can see, unlike the archive's shared
-    `.cache/index_manifest.json`/`.cache/photos_manifest.json`: serve's
-    snapshot is an in-memory-only third scope, per #48's design, with no
-    cache file of its own to persist a manifest beside).
-    """
-    manifest: dict[str, float] = {}
-    if not base.exists():
-        return manifest
-    for dirpath, _dirs, files in os.walk(base):
-        for f in files:
-            p = Path(dirpath) / f
-            try:
-                mtime = p.stat().st_mtime
-            except OSError:
-                continue
-            try:
-                key = p.relative_to(root).as_posix()
-            except ValueError:
-                key = str(p).replace('\\', '/')
-            manifest[key] = mtime
-    return manifest
-
-
-def _snapshot_input_manifest(state: ServeState) -> dict[str, float]:
-    """The #48 path-set counterpart to `_newest_input_mtime`: the SAME input
-    set (record trees + design/ + fha.yaml + the index + the photo catalog)
-    as {path: mtime} instead of one max. Called both right after a rebuild
-    (to capture what the new snapshot was built from, on `state.
-    _snapshot_manifest`) and on every staleness check (to compare a fresh
-    listing against that capture) - see `snapshot_is_stale`.
-    """
-    root = state.archive_root
-    manifest: dict[str, float] = {}
-    for name in _SNAPSHOT_INPUTS:
-        manifest.update(_path_manifest_under(root / name, root))
-    manifest.update(_path_manifest_under(root / 'design', root))
-    manifest.update(_path_manifest_under(root / VENDOR_DIR / 'design', root))
-    for extra in (root / 'fha.yaml', root / '.cache' / 'index.sqlite',
-                  root / '.cache' / 'photos.sqlite'):
-        try:
-            key = extra.relative_to(root).as_posix()
-        except ValueError:
-            key = str(extra).replace('\\', '/')
-        try:
-            manifest[key] = extra.stat().st_mtime
-        except OSError:
-            pass
-    return manifest
+            continue
+        newest = max(newest, times[name])
+    return newest, times
 
 
 # TTL for the small render-time memos below (staleness probes + the inbox
@@ -605,8 +569,7 @@ _MEMO_TTL = 1.0
 
 def _memoized(state: ServeState, attr: str, compute) -> object:
     """Generic TTL memo shared by the staleness probes and the inbox count
-    (`_newest_input_mtime_cached`, `_snapshot_input_manifest_cached`,
-    `_cached_inbox_count`). `attr` names one of ServeState's `_*_memo` slots
+    (`_input_times_cached`, `_cached_inbox_count`). `attr` names one of ServeState's `_*_memo` slots
     (each `(monotonic_ts, value) | None`); `compute` is called with no
     arguments on a cache miss.
 
@@ -633,24 +596,12 @@ def _memoized(state: ServeState, attr: str, compute) -> object:
     return value
 
 
-def _newest_input_mtime_cached(state: ServeState) -> float:
-    """Memoized `_newest_input_mtime` (see `_memoized`/`_MEMO_TTL`).
-
-    Without this, `snapshot_is_stale` walks the full record tree on EVERY
-    page GET, and TWICE on a stale hit (`ensure_snapshot` calls it once
-    before taking the lock, then again just inside the lock for the
-    double-check). The memo collapses that to at most one real walk per TTL
-    window, shared by every thread and both call sites."""
-    return _memoized(state, '_mtime_memo', lambda: _newest_input_mtime(state))
-
-
-def _snapshot_input_manifest_cached(state: ServeState) -> dict[str, float]:
-    """Memoized `_snapshot_input_manifest` (see `_memoized`/`_MEMO_TTL`) - the
-    #48 counterpart to `_newest_input_mtime_cached`, same TTL-collapsing
-    reason: without it `snapshot_is_stale` would pay for a second full walk
-    of the record trees on every page GET, on top of the one
-    `_newest_input_mtime_cached` already does."""
-    return _memoized(state, '_manifest_memo', lambda: _snapshot_input_manifest(state))
+def _input_times_cached(state: ServeState) -> tuple[float, dict[str, float]]:
+    """Memoized `_input_times` (see `_memoized`/`_MEMO_TTL`): one listing for
+    everything a page request asks, shared by every thread. Without it
+    `ensure_snapshot` would list the record folders again just inside the lock,
+    for its double-check."""
+    return _memoized(state, '_mtime_memo', lambda: _input_times(state))
 
 
 def snapshot_is_stale(state: ServeState) -> bool:
@@ -662,8 +613,8 @@ def snapshot_is_stale(state: ServeState) -> bool:
     Apply until something else invalidated it. The marker records which
     session built it; a marker from another session is always stale.
 
-    #48: the mtime watermark (`_newest_input_mtime_cached`) is ADDITIVE with
-    the manifest check, never replaced by it - a DELETED record never raises
+    #48: the newest time is ADDITIVE with the manifest check (both from one
+    listing, `_input_times`), never replaced by it - a DELETED record never raises
     any remaining file's mtime, so the watermark alone would keep serving a
     snapshot built from a source that no longer exists. `state.
     _snapshot_manifest` is None only before the very first rebuild, when
@@ -688,16 +639,15 @@ def snapshot_is_stale(state: ServeState) -> bool:
         return True
     if datetime.date.fromtimestamp(built) != datetime.date.today():
         return True
-    if _newest_input_mtime_cached(state) > built:
-        return True
-    current_manifest = _snapshot_input_manifest_cached(state)
-    return manifest_has_changed(manifest_diff(state._snapshot_manifest, current_manifest))
+    newest, current_manifest = _input_times_cached(state)
+    return newest > built or manifest_has_changed(
+        manifest_diff(state._snapshot_manifest, current_manifest))
 
 
 def invalidate_snapshot(state: ServeState) -> None:
     """Delete the build marker so the next page GET rebuilds, and drop every
-    render-time memo (the staleness probe, the #48 manifest probe, the review
-    queue and the inbox count), and count the write (`state.write_gen`), so
+    render-time memo (the staleness probe, the review queue, the list of people
+    who appear together and the inbox count), and count the write (`state.write_gen`), so
     a build that was running when it landed is known not to include it.
     Every write path serve has comes through here: /api/run, /api/upload and
     /api/reindex. Caller holds the lock.
@@ -714,7 +664,6 @@ def invalidate_snapshot(state: ServeState) -> None:
     state.write_gen += 1
     with state._memo_lock:
         state._mtime_memo = None
-        state._manifest_memo = None
         state._review_memo = None
         state._inbox_count_memo = None
 
@@ -780,7 +729,7 @@ def ensure_snapshot(state: ServeState, wait: float | None = None, *,
         failed = state._failed_build
         if failed is not None and not state._build_running:
             if (not retry and failed[0] == state.write_gen
-                    and failed[1] == _snapshot_input_manifest_cached(state)):
+                    and failed[1] == _input_times_cached(state)[1]):
                 # The last build failed and nothing has changed since: show
                 # why, rather than start the same build again on every reload.
                 return failed[2]
@@ -845,7 +794,7 @@ def _build_loop(state: ServeState) -> None:
                           file=sys.stderr)
                 inputs = state._build_inputs
                 if inputs is None:
-                    inputs = (state.write_gen, _snapshot_input_manifest(state))
+                    inputs = (state.write_gen, _input_times(state)[1])
                 state._failed_build = (inputs[0], inputs[1], result)
             rounds += 1
             with state._build_cond:
@@ -904,7 +853,7 @@ def _build_once(state: ServeState) -> Result | None:
             # Listed after the build, as it was, the edit was taken in and
             # lost.
             write_gen = state.write_gen
-            manifest = _snapshot_input_manifest(state)
+            manifest = _input_times(state)[1]
             # A record edited outside serve (a text editor save, a git checkout)
             # is exactly what makes `snapshot_is_stale` true in the first place -
             # but `run_site` below only WARNS on a stale `.cache/index.sqlite`
@@ -920,8 +869,11 @@ def _build_once(state: ServeState) -> Result | None:
             if conn is None:
                 _index_catch_up(state)
                 # The index this build just updated is not an outside change.
-                manifest.update({k: v for k, v in _snapshot_input_manifest(state).items()
-                                 if k.startswith('.cache/')})
+                for name in ('.cache/index.sqlite', '.cache/photos.sqlite'):
+                    try:
+                        manifest[name] = os.stat(state.archive_root / name).st_mtime
+                    except OSError:
+                        pass
             else:
                 conn.close()
             # The pages count as built at this moment: anything changed
@@ -982,14 +934,13 @@ def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int,
     state._snapshot_write_gen = write_gen
     # #48: what this rebuild was built from, so the NEXT staleness check
     # can catch a deletion, or an edit made while it ran (see
-    # snapshot_is_stale / _snapshot_input_manifest). In-memory only -
+    # snapshot_is_stale / _input_times). In-memory only -
     # serve's snapshot is a third freshness scope with no cache file of its
     # own to keep a manifest beside (unlike index.sqlite/photos.sqlite), and
     # it is rebuilt from scratch every process start regardless.
     state._snapshot_manifest = manifest
     with state._memo_lock:
         state._mtime_memo = None
-        state._manifest_memo = None
 
 
 def _build_snapshot_pages(state: ServeState, out_dir: Path, ctx: dict) -> Result:
