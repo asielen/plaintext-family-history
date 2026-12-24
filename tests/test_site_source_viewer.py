@@ -1054,6 +1054,9 @@ class RecordOnPaperTests(_Record):
         self.addCleanup(cdp.close)
         cdp.paper()
         cdp.open((self.out / 'sources' / f'{SID}.html').as_uri() + '#page-2-turn-1')
+        # A picture has no size until it is there.
+        cdp.wait_for("""Array.prototype.every.call(document.querySelectorAll('.ws-item img'),
+            function (i) { return i.complete && i.naturalWidth; })""", 20, 'the five pictures')
         got = json.loads(cdp.value("""JSON.stringify(Array.prototype.map.call(document.querySelectorAll('.ws-item'), function (i) {
             var r = i.querySelector('img').getBoundingClientRect();
             return [getComputedStyle(i).display, getComputedStyle(i.querySelector('.ws-frame')).transform, r.width < r.height]; }))"""))

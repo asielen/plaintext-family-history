@@ -18,7 +18,8 @@ Checks (in order):
                   PyAV as ffprobe's fallback for `fha media probe`)
   5. Index freshness    (.cache/index.sqlite vs newest record mtime)
   6. Photoindex freshness  (.cache/photos.sqlite vs photos root mtime)
-  7. Lint summary       (E/W counts, import-and-call, no shell-out)
+  7. Lint summary       (E/W counts of the last whole check, or of one run now;
+                         import-and-call, no shell-out)
   8. Inbox aging        (items older than 14 days)
   8b. Staged captures   (browser-companion bundles waiting for `fha capture --ingest`)
   8c. A filing cut short (`fha process` with many files, ended part way)
@@ -110,11 +111,14 @@ from _lib import (
     is_working_copy,
     jpeg_filing_name,
     load_fha_yaml,
+    files_newer_than_index,
     record_freshness_snapshot,
+    index_rebuild_reminder,
+    sqlite_readonly_uri,
     normalize_id,
     parse_filename,
     parse_media_filename,
-    path_to_alias,
+    path_to_alias_mapper,
     PHOTOINDEX_SCHEMA_VERSION,
     photo_reconcile_route,
     photoindex_status,
@@ -157,6 +161,7 @@ configure_utf8_stdout()
 #  Count helpers
 #    _is_restricted_value      - restricted marker predicate (mirrors index.py)
 #    _counts_from_index        - SQL queries against the fresh index
+#    _index_rows               - the index rows that say what their files say
 #    _counts_from_scan         - quick file walk when index is absent or stale
 #
 #  Git-asked checks (never a hand-rolled parser - precedent commit 0f92e0a)
@@ -167,6 +172,7 @@ configure_utf8_stdout()
 #                               (PR #60 review, finding 1)
 #
 #  Orphaned back-scan check (#113)
+#    _source_records           - every source's file list, from the index where it can
 #    _check_orphaned_back_photos - an unlisted -back/_back sibling on disk
 #                               beside a photo a source DOES list; its local
 #                               _find_back_on_disk scans the directory via
@@ -295,9 +301,10 @@ def _format_unreadable_dirs(unreadable: list[Path], archive_root: Path) -> list[
     return sorted(shown)
 
 
-def _index_freshness(archive_root: Path) -> tuple[str, str, list[str]]:
+def _index_freshness(archive_root: Path, snapshot=None) -> tuple[str, str, list[str]]:
     """
-    Check .cache/index.sqlite against the newest record mtime.
+    Check .cache/index.sqlite against the newest record mtime. `snapshot` is a
+    `record_freshness_snapshot` the caller already has.
 
     Returns (status, detail, unreadable_dirs):
       'fresh'  → detail = '', unreadable_dirs = []
@@ -329,7 +336,7 @@ def _index_freshness(archive_root: Path) -> tuple[str, str, list[str]]:
     if schema_status in {'unreadable', 'old-schema'}:
         return (schema_status, schema_detail, [])
 
-    snapshot = record_freshness_snapshot(archive_root)
+    snapshot = snapshot or record_freshness_snapshot(archive_root)
     record_mtime, unreadable = snapshot.newest, snapshot.unreadable
     unreadable_dirs = _format_unreadable_dirs(unreadable, archive_root)
     if record_mtime != 0.0 and mtime < record_mtime:
@@ -411,9 +418,33 @@ def _counts_from_index(archive_root: Path) -> dict | None:
         return None
 
 
-def _counts_from_scan(archive_root: Path) -> dict:
+def _index_rows(archive_root: Path, now: dict[str, float] | None, sql: str) -> dict[str, tuple]:
+    """{record file: the rest of its row} for the rows `sql` gives, the path
+    first, so that doctor need not open every record of a big archive again.
+    Only rows that say what the file says (`_lib.files_newer_than_index`): a
+    file left out is one to read. `now` is the record files and their times;
+    empty without it, or without an index these tools can use."""
+    if now is None:
+        return {}
+    try:
+        conn = sqlite3.connect(
+            sqlite_readonly_uri(archive_root / '.cache' / 'index.sqlite'), uri=True)
+        try:
+            newer = files_newer_than_index(archive_root, conn, now)
+            if newer is None:
+                return {}
+            rows = {Path(path).as_posix(): tuple(rest) for path, *rest in conn.execute(sql)}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    return {rel: row for rel, row in rows.items() if rel not in newer}
+
+
+def _counts_from_scan(archive_root: Path, now: dict[str, float] | None = None) -> dict:
     """
-    Quick-scan counts when the index is absent or stale.  Parses only
+    Quick-scan counts when the index is absent or stale. With `now`, a file the
+    index has read as it is now is counted from its row (`_index_rows`).  Parses only
     frontmatter of profile files (skips companion files to avoid double-counting
     person records that share a P-id with timeline/research/etc. companions).
 
@@ -433,7 +464,12 @@ def _counts_from_scan(archive_root: Path) -> dict:
 
     sources_dir = archive_root / 'sources'
     if sources_dir.is_dir():
+        rows = _index_rows(archive_root, now, 'SELECT path, restricted FROM sources')
         for p in sources_dir.rglob('*.md'):
+            row = rows.get(p.relative_to(archive_root).as_posix())
+            if row is not None:
+                restricted += row[0]
+                continue
             rec = read_record(p, on_decode_error=note_unread)
             if rec['undecodable']:
                 continue
@@ -445,14 +481,19 @@ def _counts_from_scan(archive_root: Path) -> dict:
 
     people_dir = archive_root / 'people'
     if people_dir.is_dir():
+        rows = _index_rows(archive_root, now, 'SELECT path, living FROM persons')
         for p in people_dir.rglob('*.md'):
             parsed = parse_filename(p)
             if not parsed or parsed.get('kind') != 'profile':
                 continue
-            rec = read_record(p, on_decode_error=note_unread)
-            if rec['undecodable']:
-                continue
-            living_val = str(rec['meta'].get('living', '')).lower()
+            row = rows.get(p.relative_to(archive_root).as_posix())
+            if row is not None:
+                living_val = row[0]
+            else:
+                rec = read_record(p, on_decode_error=note_unread)
+                if rec['undecodable']:
+                    continue
+                living_val = str(rec['meta'].get('living', '')).lower()
             if living_val == 'true':
                 living_true += 1
             elif living_val == 'unknown':
@@ -653,8 +694,27 @@ def _classify_gitignore_source(gi_file: str) -> str:
 
 # ── Orphaned back-scan check (#113) ─────────────────────────────────────────
 
+def _source_records(archive_root: Path, now: dict[str, float] | None = None,
+                    ) -> list[tuple[Path, dict]]:
+    """Every source file with the parts of its record the photo checks read
+    (`id`, `source_type`, `files`), in path order: from the index where its row
+    can be trusted (`_index_rows`), else from the file."""
+    rows = _index_rows(archive_root, now, 'SELECT path, id, source_type, files FROM sources')
+    out = []
+    for path in sorted((archive_root / 'sources').rglob('*.md')):
+        row = rows.get(path.relative_to(archive_root).as_posix())
+        if row is None:
+            out.append((path, read_record(path, on_decode_error=lambda p: None)))
+        else:
+            sid, kind, files = row
+            out.append((path, {'meta': {'id': sid, 'source_type': kind,
+                                        'files': json.loads(files) if files else None}}))
+    return out
+
+
 def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
-                                 lines: list[str], checks: list[dict]) -> int:
+                                 lines: list[str], checks: list[dict],
+                                 records: list[tuple[Path, dict]] | None = None) -> int:
     """#113: flag a `-back`/`_back` photo sibling sitting on disk, unlisted,
     beside a photo a source's `files:` DOES list.
 
@@ -825,19 +885,28 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
         the full list and names every candidate in its finding, and a human
         resolves it by hand from there.
         """
-        base_id_norm = base_id.lower()
+        if parent_dir not in backs_by_folder:
+            backs_by_folder[parent_dir] = _backs_in(parent_dir)
+        return backs_by_folder[parent_dir].get(base_id.lower(), [])
+
+    # Each photo folder is listed once however many sources list a photo in
+    # it: one folder can hold thousands of photos, each with its own source.
+    backs_by_folder: dict[Path, dict[str, list[Path]]] = {}
+
+    def _backs_in(folder: Path) -> dict[str, list[Path]]:
+        """Every back scan in `folder`, by the lowercase name it shares with its front."""
         try:
-            siblings = list(parent_dir.iterdir())
+            siblings = list(folder.iterdir())
         except OSError:
-            return []
-        matches = []
+            return {}
+        backs: dict[str, list[Path]] = {}
         for candidate in siblings:
             # A note beside a scan (`x-back.md`, a Lightroom `x-back.xmp`) is
             # not a scan of the back: the shared rule `process` files by (#276).
-            if not candidate.is_file() or not is_back_scan_candidate(candidate):
+            if not is_back_scan_candidate(candidate):
                 continue
             candidate_parsed = parse_media_filename(candidate.stem)
-            if candidate_parsed.part_kind != 'back':
+            if candidate_parsed.part_kind != 'back' or not candidate.is_file():
                 continue
             # The back of print B ('x-01400b-back') belongs to print B, and a
             # crop of a back is a detail of it, not a second back. Neither is
@@ -847,9 +916,8 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
             if (candidate_parsed.variant_id is not None or candidate_parsed.is_crop
                     or candidate_parsed.is_restored):
                 continue
-            if grouping_stem(candidate_parsed).lower() == base_id_norm:
-                matches.append(candidate)
-        return matches
+            backs.setdefault(grouping_stem(candidate_parsed).lower(), []).append(candidate)
+        return backs
 
     findings: list[str] = []
     # Counted separately from `findings` (issue #169 followup review, finding
@@ -865,8 +933,8 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
     # ALREADY lists a back is not the same situation as a group with no back
     # at all - see `duplicate_back_photos` below.
     n_needs_investigation = 0
-    records = [(rp, read_record(rp, on_decode_error=lambda p: None))
-               for rp in sorted(sources_dir.rglob('*.md'))]
+    if records is None:
+        records = _source_records(archive_root)
     # Every photos-root file ANY source lists. A back already filed on its
     # own record (print B's back on print B's source) is not an orphan of
     # this one, even when the names line up (#209 audit).
@@ -884,6 +952,7 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
         for _item in _files:
             if isinstance(_item, dict) and str(_item.get('file') or '').startswith('photos/'):
                 listed_anywhere.add(str(_item['file']))
+    alias_of = path_to_alias_mapper('photos', fha_config, archive_root)
     route = None   # photo_reconcile_route, worked out on first need (it walks photos/)
     for record_path, rec in records:
         if rec.get('undecodable') or rec.get('parse_errors'):
@@ -945,14 +1014,12 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
             # that needs no attention at all.
             unlisted = [
                 c for c in candidates
-                if path_to_alias(c, 'photos', fha_config, archive_root) not in listed
-                and path_to_alias(c, 'photos', fha_config, archive_root) not in listed_anywhere
+                if alias_of(c) not in listed and alias_of(c) not in listed_anywhere
             ]
             if not unlisted:
                 continue
-            primary_alias = path_to_alias(disk_path, 'photos', fha_config, archive_root)
-            candidate_aliases = sorted(
-                path_to_alias(c, 'photos', fha_config, archive_root) for c in unlisted)
+            primary_alias = alias_of(disk_path)
+            candidate_aliases = sorted(alias_of(c) for c in unlisted)
 
             if not disk_path.is_file():
                 # #145 followup review, finding 5, and issue #169 followup
@@ -1181,8 +1248,8 @@ def _what_the_scan_is(parsed) -> str:
     return 'another scan of the photo'
 
 
-def _check_wrong_main_image(archive_root: Path, lines: list[str],
-                            checks: list[dict]) -> int:
+def _check_wrong_main_image(archive_root: Path, lines: list[str], checks: list[dict],
+                            records: list[tuple[Path, dict]] | None = None) -> int:
     """#200: a source record that names a photo's back (or a copy) as its
     main image, when the front scan is listed right beside it.
 
@@ -1232,8 +1299,7 @@ def _check_wrong_main_image(archive_root: Path, lines: list[str],
     # ID (#210 audit). Also the next step when that is the only finding.
     lint_fix = f'{_LAUNCHER} lint --fix-ids --root "{archive_root}"'
     needs_id = 0
-    for record_path in sorted(sources_dir.rglob('*.md')):
-        rec = read_record(record_path, on_decode_error=lambda p: None)
+    for record_path, rec in _source_records(archive_root) if records is None else records:
         if rec.get('undecodable') or rec.get('parse_errors'):
             continue                # unreadable/malformed - lint's job, not this check's
         entries = (rec.get('meta') or {}).get('files')
@@ -1337,7 +1403,8 @@ _ONCE_TAKEN_FOR_DOCUMENTS = JPEG_ALIAS_SUFFIXES | {'.webp'}
 
 
 def _check_photos_filed_as_documents(archive_root: Path, fha_config: dict, lines: list[str],
-                                     checks: list[dict]) -> int:
+                                     checks: list[dict],
+                                     records: list[tuple[Path, dict]] | None = None) -> int:
     """A photo saved from a website that sits in the documents folder.
 
     `fha process` once took a `.webp`, `.jfif` or `.jpe` for a document, so a
@@ -1349,8 +1416,7 @@ def _check_photos_filed_as_documents(archive_root: Path, fha_config: dict, lines
     """
     findings: list[str] = []
     commands: list[str] = []
-    for record_path in sorted((archive_root / 'sources').rglob('*.md')):
-        rec = read_record(record_path, on_decode_error=lambda p: None)
+    for record_path, rec in _source_records(archive_root) if records is None else records:
         meta = rec.get('meta') or {}
         if (rec.get('undecodable') or rec.get('parse_errors') or not isinstance(meta.get('files'), list)
                 or str(meta.get('source_type') or '').strip().lower() != 'photo'):
@@ -1975,8 +2041,11 @@ def _legacy_doctor_report_before_next_step_audit(archive_root: Path, fha_config:
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
-def run_doctor(archive_root: Path, fha_config: dict) -> Result:
+def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Result:
     """Run all health checks and return a structured `Result` (no printing).
+
+    The lint summary comes from the last whole check when one is kept and a
+    new one would take long (`last_check`); `live` checks every record now.
 
     Per the structured-result contract (_lib.py), this compute layer gathers two
     things and returns them in the Result for `_cmd_doctor` to render:
@@ -1987,6 +2056,8 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
       - data['checks']: each check as {id, status, detail, next_step}, so a
         headless consumer can read the health report as data instead of parsing
         text.
+      - data['last_check']: when that check ended and whether it ran now;
+        None when it could not run.
     The 0/1/2 exit-code ladder (clean / warnings / errors) becomes the Result's
     exit_code. Doctor performs no archive mutations, so `changed` stays empty.
     """
@@ -2124,14 +2195,18 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
 
     # #113: a -back/_back photo sibling sitting on disk but not in its
     # source's files: - see _check_orphaned_back_photos for the full case.
-    worst = max(worst, _check_orphaned_back_photos(archive_root, fha_config, lines, checks))
+    snapshot = record_freshness_snapshot(archive_root)
+    records = _source_records(archive_root, snapshot.manifest)
+    worst = max(worst, _check_orphaned_back_photos(
+        archive_root, fha_config, lines, checks, records))
 
     # #200: a record that names a photo's back as its main image while the
     # front is listed beside it - see _check_wrong_main_image.
-    worst = max(worst, _check_wrong_main_image(archive_root, lines, checks))
+    worst = max(worst, _check_wrong_main_image(archive_root, lines, checks, records))
 
     # A .webp or .jfif photo an earlier fha filed with the documents.
-    worst = max(worst, _check_photos_filed_as_documents(archive_root, fha_config, lines, checks))
+    worst = max(worst, _check_photos_filed_as_documents(
+        archive_root, fha_config, lines, checks, records))
 
     # #193/#179 followup, round 4, finding 4: a mid-graduation research
     # companion whose frontmatter id: resolves to no profile anywhere - a
@@ -2366,7 +2441,7 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     # cannot stand behind), so "run fha index" alone would be an instruction
     # to loop; when the index reads fresh, that same rule guarantees every
     # record folder opened, so `unreadable_dirs` is always `[]` there.
-    idx_status, idx_delta, unreadable_dirs = _index_freshness(archive_root)
+    idx_status, idx_delta, unreadable_dirs = _index_freshness(archive_root, snapshot)
     idx_path = archive_root / '.cache' / 'index.sqlite'
     unreadable_cause = ''
     if unreadable_dirs:
@@ -2411,6 +2486,12 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
         lines.append(f'index: {_WARN} not yet built at {idx_path}  next: run `{index_cmd}`')
         checks.append({'id': 'index', 'status': 'warn', 'detail': 'not yet built', 'next_step': index_cmd})
         worst = max(worst, EXIT_WARNINGS)
+    # Only said, and no warning: the index is in use and right as far as is known.
+    reminder = index_rebuild_reminder(archive_root) if idx_path.is_file() else ''
+    if reminder:
+        lines.append(f'  {reminder.replace("`fha index`", f"`{index_cmd}`")}')
+        checks.append({'id': 'index_rebuild', 'status': 'info', 'detail': reminder,
+                       'next_step': index_cmd})
 
     photo_status, photo_delta = _photoindex_freshness(archive_root, fha_config)
     photo_path = archive_root / '.cache' / 'photos.sqlite'
@@ -2453,21 +2534,53 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     lines.append('')
 
     e018_findings: list = []
+    left_out: list | tuple = ()
+    instructions_changed = False
+    check_info: dict | None = None
     try:
-        from lint import run_lint_silent
-        with heavy_run_lock_or_busy(archive_root, 'fha doctor') as busy:
-            if busy:
-                raise _LintSkipped(busy)
-            n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
-        symbol = _OK if n_errors == 0 else _BAD
-        action = 'no action needed' if n_errors == 0 and n_warnings == 0 else f'run `{lint_cmd}` for details'
-        lines.append(f'lint: E:{n_errors} W:{n_warnings}  {symbol}  next: {action}')
-        checks.append({'id': 'lint', 'status': 'ok' if n_errors == 0 else 'error',
-                       'detail': f'E:{n_errors} W:{n_warnings}',
-                       'next_step': None if (n_errors == 0 and n_warnings == 0) else lint_cmd})
+        import last_check
+        kept = None if live else last_check.kept_for_today(archive_root)
+        if kept is not None:
+            n_errors = sum(1 for f in kept.findings if f.severity == 'E')
+            n_warnings = sum(1 for f in kept.findings if f.severity == 'W')
+            e018_findings = [f for f in kept.findings if f.code == 'E018']
+            instructions_changed = kept.instructions_changed
+            check_info = kept.as_dict()
+        else:
+            from lint import run_lint_silent
+            with heavy_run_lock_or_busy(archive_root, 'fha doctor') as busy:
+                if busy:
+                    raise _LintSkipped(busy)
+                n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
+            check_info = last_check.checked_now()
+        # What the last check said of records changed since may still be so:
+        # neither counted as wrong nor taken for mended.
+        left_out = kept.left_out if kept is not None else ()
+        # Nor is a tick right while a record changed since waits for its check:
+        # the error may be in that one.
+        unchecked = kept.changed if kept is not None and not n_errors and not left_out else 0
+        symbol = _BAD if n_errors else _WARN if left_out else _OK
+        outdated = kept is not None and bool(last_check.out_of_date(kept))
+        clean = (n_errors == 0 and n_warnings == 0 and not outdated and not left_out
+                 and not unchecked)
+        detail = f'E:{n_errors} W:{n_warnings}'
+        if unchecked:
+            detail += (f' at the last whole check; {unchecked} changed '
+                       f'{"record" if unchecked == 1 else "records"} not checked yet')
+            lines.append(f'lint: {detail}  next: run `{lint_cmd}`')
+        else:
+            action = 'no action needed' if clean else f'run `{lint_cmd}` for details'
+            lines.append(f'lint: {detail}  {symbol}  next: {action}')
+        if kept is not None:
+            lines.append(f'  {last_check.describe(kept, lint_cmd)}')
+        checks.append({'id': 'lint', 'status': ('error' if n_errors else
+                                                'warn' if outdated or left_out or unchecked
+                                                else 'ok'),
+                       'detail': detail,
+                       'next_step': None if clean else lint_cmd})
         if n_errors > 0:
             worst = max(worst, EXIT_ERRORS)
-        elif n_warnings > 0:
+        elif not clean:
             worst = max(worst, EXIT_WARNINGS)
     except _LintSkipped as skipped:
         lines.append(f'lint: {_WARN} {_lint_skipped_text(skipped)}  next: run `{lint_cmd}` when it finishes')
@@ -2609,12 +2722,12 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     if idx_status == 'fresh':
         counts = _counts_from_index(archive_root)
         if counts is None:
-            counts = _counts_from_scan(archive_root)
+            counts = _counts_from_scan(archive_root, snapshot.manifest)
             label = 'counts (scanned - index unreadable):'
         else:
             label = 'counts (from index):'
     else:
-        counts = _counts_from_scan(archive_root)
+        counts = _counts_from_scan(archive_root, snapshot.manifest)
         label = 'counts (scanned - index not fresh):'
 
     lines.append(label)
@@ -2650,6 +2763,11 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
             lines.append(f'  {rel}: {f.message}')
         lines.append(f'  next: run `{lint_cmd}` and repair the listed instruction files')
         checks.append({'id': 'e018', 'status': 'warn', 'detail': f'{len(e018_findings)} finding(s)', 'next_step': lint_cmd})
+    elif instructions_changed:
+        lines.append(f'E018 findings: {_WARN} the instruction files have changed since the last '
+                     f'whole check  next: run `{lint_cmd}` to check them again')
+        checks.append({'id': 'e018', 'status': 'warn', 'detail': 'changed since the last check',
+                       'next_step': lint_cmd})
     else:
         lines.append('E018 findings: none  next: no action needed')
         checks.append({'id': 'e018', 'status': 'ok', 'detail': 'none', 'next_step': None})
@@ -2681,7 +2799,7 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     return Result(
         ok=(worst not in (EXIT_ERRORS, EXIT_FAILURE)),
         exit_code=worst,
-        data={'checks': checks, 'lines': lines, 'counts': counts},
+        data={'checks': checks, 'lines': lines, 'counts': counts, 'last_check': check_info},
     )
 
 
@@ -2700,6 +2818,7 @@ _CLI_DESCRIPTION = """\
 Check that the tools, dependencies, and file paths are all wired correctly.
 
   fha doctor
+  fha doctor --live    Check every record now, however long it takes
 
 Run this when something's broken, or when setting up on a new machine. Safe on a
 fresh archive: missing caches are warnings, not errors."""
@@ -2714,6 +2833,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument('--root', metavar='PATH', help='Archive root')
+    p.add_argument('--live', action='store_true',
+                   help='Check every record now instead of showing what the last whole check found')
     p.set_defaults(func=_run_doctor)
 
 
@@ -2734,7 +2855,7 @@ def _run_doctor(args: argparse.Namespace) -> int:
         print(f'ERROR: fha.yaml: {exc}', file=sys.stderr)
         return EXIT_ERRORS
 
-    return _cmd_doctor(run_doctor(archive_root, fha_config))
+    return _cmd_doctor(run_doctor(archive_root, fha_config, live=getattr(args, 'live', False)))
 
 
 def _standalone_main(argv: list[str] | None = None) -> int:
@@ -2744,6 +2865,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument('--root', metavar='PATH', help='Archive root')
+    parser.add_argument('--live', action='store_true')
     args = parser.parse_args(argv)
     return _run_doctor(args)
 

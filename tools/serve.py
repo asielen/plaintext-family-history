@@ -17,7 +17,7 @@ Guardrails restated (plan 17):
   - Human gate: every write is dry-run-preview -> explicit confirm, through the
     Result engines. The server defaults dry_run to true unless a POST explicitly
     says {"dry_run": false} (defense in depth behind the JS two-step). One
-    exception rides in through `gather_review`'s own `cooccur.run_cooccur` call
+    exception rides in through `gather_together`'s `cooccur.run_cooccur` call
     (#48): carrying an older archive's `.cache/cooccur_dismissed.json` forward
     to its durable home needs no confirm (it decides nothing a human has not
     already decided), but it is never silent either - it prints to this
@@ -56,7 +56,12 @@ Code map:
   _cached_review_data       - the review queue, kept until the next write
   _cached_review_count / _cached_inbox_count / _counts - the servebar counts
   _review_page              - one page of /review (next/previous links)
-  _workbench_context        - the bar/CSRF/counts baked into every page
+  _add_other_records        - what other records say, for the facts on one page
+  gather_pairs / gather_pairs_of - /review/pairs: person by person, or one
+                              person's (or one fact's) pairs
+  gather_together / _cached_together - /review/together, kept until the next write
+  _workbench_context        - the bar/CSRF/counts of a page serve draws itself
+  _fill_page                - the same, put into a built page as it is sent
   gather_review / gather_inbox - the two serve-rendered pages' data
   VERBS + _verb_*           - the /api/run parity table (the one mutation door)
   _asked_on_the_page        - a claim refused with a question this page has no
@@ -100,7 +105,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (  # noqa: E402
     scan_caches_read_only,
-    PARKED_CLAIM_SQL,
     configure_utf8_stdout,
     cooccur_dismissed_paths,
     ASSET_ROOT_ALIASES,
@@ -108,6 +112,8 @@ from _lib import (  # noqa: E402
     EXIT_FAILURE,
     FhaConfigError,
     fmt_id_display,
+    index_has_our_rules,
+    index_person_survivor,
     is_working_copy,
     load_fha_yaml,
     load_site_module,
@@ -117,10 +123,12 @@ from _lib import (  # noqa: E402
     LOG_ENTRY_SPANS,
     manifest_diff,
     manifest_has_changed,
+    normalize_id,
     open_index_db,
     pip_command,
     read_text_exact,
     reapply_newline,
+    records_already_checked,
     resolve_path,
     resolve_root_arg,
     Result,
@@ -137,6 +145,7 @@ configure_utf8_stdout()
 # The engines serve drives in-process. Front-door imports (see module docstring).
 import site_home  # noqa: E402 - the home page words, written the same way as `fha site home`
 import site_css  # noqa: E402 - the owner's extra style sheets, linked on its pages too
+import site_journal  # noqa: E402 - copying the pages on show, for a quick build
 import site_sections  # noqa: E402 - page types for the workbench pages
 import capture  # noqa: E402
 import claim  # noqa: E402
@@ -159,6 +168,31 @@ DEFAULT_PORT = 8765
 _ASSET_ALIASES = ASSET_ROOT_ALIASES   # one shared constant with site.py's href writer
 _MAX_UPLOAD_BYTES = 1 * 1024 * 1024 * 1024   # 1 GiB
 _TEMPLATES_DIR = Path(__file__).parent / 'templates'
+
+
+def _tool_files() -> dict[str, tuple[int, int]]:
+    """Every tool file on disk with its time and size."""
+    found = {}
+    for path in Path(__file__).parent.glob('*.py'):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        found[path.name] = (st.st_mtime_ns, st.st_size)
+    return found
+
+
+_TOOL_FILES_AT_START = _tool_files()   # what this program was loaded from
+_TOOLS_UPDATED_TEXT = ('The tools were updated while the workbench was running. '
+                       'Press Ctrl+C in the window where `fha serve` runs, then '
+                       'start `fha serve` again.')
+
+
+def _tools_updated() -> bool:
+    """Whether the tools on disk are other than the ones running here."""
+    return _tool_files() != _TOOL_FILES_AT_START
+
+
 _STREAM_CHUNK_SIZE = 64 * 1024   # 64 KiB - amortizes syscall overhead without
                                  # holding a large per-request buffer in RAM.
 
@@ -231,6 +265,9 @@ def run_serve_preflight(archive_root: Path, *, port: int = DEFAULT_PORT) -> Resu
     # update; only an index that cannot be trusted at all (none, another
     # schema, other tools) is rebuilt whole (#699).
     conn = open_index_db(archive_root, ('persons', 'sources', 'claims'), strict=True)
+    if conn is not None and not index_has_our_rules(conn):
+        conn.close()
+        conn = None
     if conn is None:
         # Starting up in a terminal, like any CLI command: wait its turn.
         with heavy_run_lock_or_refusal(archive_root, 'fha serve') as refused:
@@ -306,6 +343,9 @@ class ServeState:
         self.fha_config = fha_config
         self.port = port
         self.csrf_token = secrets.token_hex(16)
+        # Which session built the pages on disk (`.built`, `.session`). Not
+        # a secret, unlike the token, which is never written to disk.
+        self.session_id = secrets.token_hex(8)
         self.lock = threading.Lock()
         self.site_mod = _load_site_module()
         # Two folders the pages are built into in turn (see `snapshot_dir`):
@@ -327,7 +367,7 @@ class ServeState:
         )
         site_sections.install(self.env)
         self._memo_lock = threading.Lock()
-        self._mtime_memo: tuple[float, float] | None = None
+        self._mtime_memo: tuple[float, tuple[float, dict]] | None = None   # `_input_times`
         self._inbox_count_memo: tuple[float, int] | None = None
         # #48: the path-set snapshot inputs were built from, captured right
         # after a successful rebuild (see `ensure_snapshot`) so `snapshot_is_
@@ -337,7 +377,7 @@ class ServeState:
         # missing `.built` marker as unconditionally stale before this is
         # ever consulted, so None here never needs its own special case.
         self._snapshot_manifest: dict[str, float] | None = None
-        self._manifest_memo: tuple[float, dict] | None = None
+        self._snapshot_newest = 0.0   # the newest time among them, folders included
         # Whether this session has built the pages on disk. Kept apart from
         # the `.built` marker, which every save deletes to force a rebuild:
         # while another long command holds the archive, the pages this
@@ -358,6 +398,9 @@ class ServeState:
         # queue is read from changes (`_cached_review_data`): (key, data).
         self._review_memo: tuple[tuple, dict] | None = None
         self._review_compute_lock = threading.Lock()
+        # The same for the people who keep appearing together (`_cached_together`).
+        self._together_memo: tuple[tuple, dict] | None = None
+        self._together_compute_lock = threading.Lock()
         # Counts every write serve makes (`invalidate_snapshot`), so a cache
         # or a build can tell whether a save landed since it started.
         self.write_gen = 0
@@ -369,6 +412,7 @@ class ServeState:
         self._build_running = False
         self._build_started_at = 0.0
         self._build_started_mono = 0.0
+        self._quick_restarts = 0      # in a row (`_MAX_QUICK_RESTARTS`)
         self._last_build_result: Result | None = None
         self._last_build_seconds: float | None = None
         # A build that failed, with what it was built from: (write count,
@@ -384,11 +428,11 @@ class ServeState:
         self._index_ready = threading.Event()
         self._index_ready.set()
         self.index_lock = threading.RLock()
-        # The security token and port the pages on show were built with.
-        # Pages left by the previous session are shown at once (with this
-        # session's token put in) while fresh ones build; see `_adopt_pages`.
-        self.snapshot_token: str | None = None
-        self.snapshot_port: int | None = None
+        # Pages left by the previous session are shown at once while fresh
+        # ones build (`_adopt_pages`). `snapshot_counts` is the review and
+        # inbox counts of the pages on show, put in as a page is sent.
+        self.pages_adopted = False
+        self.snapshot_counts: tuple[int, int] | None = None
         self.snapshot_built_on = ''
         self._adopt_pages()
 
@@ -411,26 +455,24 @@ class ServeState:
         """Take on the pages an earlier session finished building, if any.
 
         `.session` (written beside the pages by every finished build, and
-        never deleted by a save) records the token and port they carry. With
-        it, those pages can be shown at once, the token swapped for this
-        session's (`_page_for_this_session`), while a fresh build runs: on a
-        large archive the workbench opens in seconds instead of after a
-        full rebuild."""
+        never deleted by a save) says they are whole, with their counts and
+        the day they were built. With it, those pages can be shown at once,
+        this session's values put in as they are sent (`_fill_page`), while a
+        fresh build runs: on a large archive the workbench opens in seconds
+        instead of after a full rebuild."""
         session_file = self.snapshot_dir / '.session'
         try:
-            lines = session_file.read_text(encoding='utf-8').splitlines()
-            token = lines[0].strip()
-            port = int(lines[1].strip())
-            built_on = lines[2].strip() if len(lines) > 2 else ''
-        except (OSError, IndexError, ValueError):
-            return
-        if not re.fullmatch(r'[0-9a-f]{32}', token):
+            _session, counts, built_on = session_file.read_text(encoding='utf-8').splitlines()[:3]
+        except (OSError, ValueError):
             return
         if not (self.snapshot_dir / 'index.html').is_file():
             return
-        self.snapshot_token = token
-        self.snapshot_port = port
-        self.snapshot_built_on = built_on
+        self.pages_adopted = True
+        self.snapshot_built_on = built_on.strip()
+        # Pages from tools that wrote the counts into them name none here.
+        if re.fullmatch(r'\d+ \d+', counts):
+            review, inbox = counts.split()
+            self.snapshot_counts = (int(review), int(inbox))
 
     @property
     def site_title(self) -> str:
@@ -448,117 +490,82 @@ class ServeState:
 _SNAPSHOT_INPUTS = ('sources', 'people', 'events', 'places', 'notes')
 
 
-def _newest_mtime_under(base: Path) -> float:
-    """Newest mtime of every file/dir under `base` (0.0 if `base` is absent).
+def _input_times_under(base: Path, key: str) -> tuple[float, dict[str, float]]:
+    """(newest time of every file and folder under `base`, {path: time} of its
+    files), the paths written from the archive's root, where `base` is `key`.
+    (0.0, {}) when `base` is absent.
 
-    A directory's OWN mtime does not change when a file inside it is edited
-    (only when an entry is added/removed/renamed) - so a single `os.stat` on
-    a folder misses an in-place edit to a file it contains. Walking the small
-    tree and taking the max over every file (and dir, to still catch a rename)
-    is the only cheap way to answer "did anything in here change." Shared by
-    the record-tree walk and the design/ walk in `_newest_input_mtime`."""
-    newest = 0.0
-    if not base.exists():
-        return newest
-    for dirpath, _dirs, files in os.walk(base):
+    One `os.scandir` listing answers both. On Windows it carries each file's
+    time, so no file is asked for by itself: with 163,000 record files those
+    questions took most of a minute. A folder's own time (a file added, removed
+    or swapped in) is still asked for, since the listing above it may hold an
+    old one; there are far fewer folders than files.
+
+    The files are those `os.walk` gives: a linked folder is not entered, a
+    folder that will not open is left out whole, and a file that cannot be read
+    (a link to nothing, one deleted meanwhile) does not count."""
+    newest, times = 0.0, {}
+    folders = [(os.fspath(base), key)]
+    while folders:
+        folder, name = folders.pop()
+        files, inside = [], []
         try:
-            newest = max(newest, os.stat(dirpath).st_mtime)
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        is_dir = False
+                    if not is_dir:
+                        files.append(entry)
+                    elif not entry.is_symlink():
+                        inside.append((entry.path, f'{name}/{entry.name}'))
+        except OSError:
+            continue
+        folders.extend(inside)
+        try:
+            newest = max(newest, os.stat(folder).st_mtime)
         except OSError:
             pass
-        for f in files:
+        for entry in files:
             try:
-                newest = max(newest, os.stat(os.path.join(dirpath, f)).st_mtime)
+                times[f'{name}/{entry.name}'] = entry.stat().st_mtime
             except OSError:
                 pass
-    return newest
+    return max(newest, max(times.values(), default=0.0)), times
 
 
-def _newest_input_mtime(state: ServeState) -> float:
-    """Newest mtime across the record trees + design/ + fha.yaml + the index +
-    the photo catalog. A cheap scandir walk of these small trees only
-    (contract SS2) - the photos/documents ASSET roots themselves are never
-    walked (could be huge; irrelevant to page HTML structure). `.cache/
-    photos.sqlite` is a single stat, not a walk - the workbench renders photo
+def _input_times(state: ServeState) -> tuple[float, dict[str, float]]:
+    """(newest time, {path: time}) of everything the workbench pages are built
+    from: the record trees, design/, fha.yaml, the index and the photo catalog.
+
+    `snapshot_is_stale` needs both. The newest time notices a change in place,
+    and an entry added to a folder. The list notices a DELETED file (#48),
+    which makes nothing else newer; it is kept with the pages built from it
+    (`state._snapshot_manifest`), in memory only.
+
+    Only these small trees are listed (contract SS2); the photos/documents
+    ASSET roots never are (could be huge; irrelevant to page HTML structure).
+    `.cache/photos.sqlite` is a single stat: the workbench renders photo
     strips, portraits, and captions straight from it, so a `fha photoindex
     scan`/`tag-person`/`set-summary` run while serve stays open must mark the
-    snapshot stale exactly like an edited record does; without it those pages
-    would keep serving the pre-update catalog until an unrelated watched file
-    happened to change. `design/` is walked file-by-file like the record
-    trees (see `_newest_mtime_under`), not single-`os.stat`'d on the
-    directory: editing `design/custom.css` must mark the snapshot stale, and a
-    directory-level stat would miss that edit."""
-    newest = 0.0
+    snapshot stale exactly like an edited record does. The design package
+    installs under .fha/design/ (uncluttered archive root) and older flat
+    archives keep it at design/; both are listed file by file, so that editing
+    custom.css marks the snapshot stale either way."""
     root = state.archive_root
-    for name in _SNAPSHOT_INPUTS:
-        newest = max(newest, _newest_mtime_under(root / name))
-    # The design package installs under .fha/design/ (uncluttered archive root);
-    # older flat archives keep it at design/. Watch both - a missing path
-    # contributes 0 - so editing custom.css marks the snapshot stale either way.
-    newest = max(newest, _newest_mtime_under(root / 'design'))
-    newest = max(newest, _newest_mtime_under(root / VENDOR_DIR / 'design'))
-    for extra in (root / 'fha.yaml', root / '.cache' / 'index.sqlite',
-                  root / '.cache' / 'photos.sqlite'):
+    newest, times = 0.0, {}
+    for name in (*_SNAPSHOT_INPUTS, 'design', f'{VENDOR_DIR}/design'):
+        newest_here, times_here = _input_times_under(root / name, name)
+        newest = max(newest, newest_here)
+        times.update(times_here)
+    for name in ('fha.yaml', '.cache/index.sqlite', '.cache/photos.sqlite'):
         try:
-            newest = max(newest, os.stat(extra).st_mtime)
+            times[name] = os.stat(root / name).st_mtime
         except OSError:
-            pass
-    return newest
-
-
-def _path_manifest_under(base: Path, root: Path) -> dict[str, float]:
-    """{path: mtime} for every file under `base`, keyed relative to `root`.
-
-    The #48 path-set counterpart to `_newest_mtime_under`, which reduces the
-    same walk to a single running max - so a DELETED record is detectable
-    even though removing a file raises no other file's mtime (nothing this
-    process's own snapshot-input walk can see, unlike the archive's shared
-    `.cache/index_manifest.json`/`.cache/photos_manifest.json`: serve's
-    snapshot is an in-memory-only third scope, per #48's design, with no
-    cache file of its own to persist a manifest beside).
-    """
-    manifest: dict[str, float] = {}
-    if not base.exists():
-        return manifest
-    for dirpath, _dirs, files in os.walk(base):
-        for f in files:
-            p = Path(dirpath) / f
-            try:
-                mtime = p.stat().st_mtime
-            except OSError:
-                continue
-            try:
-                key = p.relative_to(root).as_posix()
-            except ValueError:
-                key = str(p).replace('\\', '/')
-            manifest[key] = mtime
-    return manifest
-
-
-def _snapshot_input_manifest(state: ServeState) -> dict[str, float]:
-    """The #48 path-set counterpart to `_newest_input_mtime`: the SAME input
-    set (record trees + design/ + fha.yaml + the index + the photo catalog)
-    as {path: mtime} instead of one max. Called both right after a rebuild
-    (to capture what the new snapshot was built from, on `state.
-    _snapshot_manifest`) and on every staleness check (to compare a fresh
-    listing against that capture) - see `snapshot_is_stale`.
-    """
-    root = state.archive_root
-    manifest: dict[str, float] = {}
-    for name in _SNAPSHOT_INPUTS:
-        manifest.update(_path_manifest_under(root / name, root))
-    manifest.update(_path_manifest_under(root / 'design', root))
-    manifest.update(_path_manifest_under(root / VENDOR_DIR / 'design', root))
-    for extra in (root / 'fha.yaml', root / '.cache' / 'index.sqlite',
-                  root / '.cache' / 'photos.sqlite'):
-        try:
-            key = extra.relative_to(root).as_posix()
-        except ValueError:
-            key = str(extra).replace('\\', '/')
-        try:
-            manifest[key] = extra.stat().st_mtime
-        except OSError:
-            pass
-    return manifest
+            continue
+        newest = max(newest, times[name])
+    return newest, times
 
 
 # TTL for the small render-time memos below (staleness probes + the inbox
@@ -576,9 +583,8 @@ _MEMO_TTL = 1.0
 
 def _memoized(state: ServeState, attr: str, compute) -> object:
     """Generic TTL memo shared by the staleness probes and the inbox count
-    (`_newest_input_mtime_cached`, `_snapshot_input_manifest_cached`,
-    `_cached_inbox_count`). `attr` names one of ServeState's `_*_memo` slots
-    (each `(monotonic_ts, value) | None`); `compute` is called with no
+    (`_input_times_cached`, `_cached_inbox_count`). `attr` names one of
+    ServeState's `_*_memo` slots (each `(monotonic_ts, value) | None`); `compute` is called with no
     arguments on a cache miss.
 
     Why `state._memo_lock` and not `state.lock`: `state.lock` is held for an
@@ -604,37 +610,24 @@ def _memoized(state: ServeState, attr: str, compute) -> object:
     return value
 
 
-def _newest_input_mtime_cached(state: ServeState) -> float:
-    """Memoized `_newest_input_mtime` (see `_memoized`/`_MEMO_TTL`).
-
-    Without this, `snapshot_is_stale` walks the full record tree on EVERY
-    page GET, and TWICE on a stale hit (`ensure_snapshot` calls it once
-    before taking the lock, then again just inside the lock for the
-    double-check). The memo collapses that to at most one real walk per TTL
-    window, shared by every thread and both call sites."""
-    return _memoized(state, '_mtime_memo', lambda: _newest_input_mtime(state))
-
-
-def _snapshot_input_manifest_cached(state: ServeState) -> dict[str, float]:
-    """Memoized `_snapshot_input_manifest` (see `_memoized`/`_MEMO_TTL`) - the
-    #48 counterpart to `_newest_input_mtime_cached`, same TTL-collapsing
-    reason: without it `snapshot_is_stale` would pay for a second full walk
-    of the record trees on every page GET, on top of the one
-    `_newest_input_mtime_cached` already does."""
-    return _memoized(state, '_manifest_memo', lambda: _snapshot_input_manifest(state))
+def _input_times_cached(state: ServeState) -> tuple[float, dict[str, float]]:
+    """Memoized `_input_times` (see `_memoized`/`_MEMO_TTL`): one listing for
+    everything a page request asks, shared by every thread. Without it
+    `ensure_snapshot` would list the record folders again just inside the lock,
+    for its double-check."""
+    return _memoized(state, '_mtime_memo', lambda: _input_times(state))
 
 
 def snapshot_is_stale(state: ServeState) -> bool:
     """True when the snapshot is missing, older than the newest record input,
     built by a DIFFERENT serve process, or the #48 path manifest disagrees
-    with a fresh listing. The session check matters because the per-process
-    CSRF token is baked into the snapshot's pages: a restarted serve mints a
-    new token, so a snapshot left by the previous session would 403 every
-    Apply until something else invalidated it. The marker records which
-    session built it; a marker from another session is always stale.
+    with a fresh listing. The session check matters because the path
+    manifest is kept in memory only: a record deleted while serve was closed
+    would otherwise go unseen. The marker records which session built it; a
+    marker from another session is always stale.
 
-    #48: the mtime watermark (`_newest_input_mtime_cached`) is ADDITIVE with
-    the manifest check, never replaced by it - a DELETED record never raises
+    #48: the newest time is ADDITIVE with the manifest check (both from one
+    listing, `_input_times`), never replaced by it - a DELETED record never raises
     any remaining file's mtime, so the watermark alone would keep serving a
     snapshot built from a source that no longer exists. `state.
     _snapshot_manifest` is None only before the very first rebuild, when
@@ -651,7 +644,7 @@ def snapshot_is_stale(state: ServeState) -> bool:
         marker_session = state.marker.read_text(encoding='utf-8').splitlines()[0].strip()
     except (OSError, IndexError):
         return True
-    if marker_session != state.csrf_token:
+    if marker_session != state.session_id:
         return True
     # A save that landed while these pages were being built is not in them
     # (the build runs beside saves - see `ensure_snapshot`).
@@ -659,16 +652,18 @@ def snapshot_is_stale(state: ServeState) -> bool:
         return True
     if datetime.date.fromtimestamp(built) != datetime.date.today():
         return True
-    if _newest_input_mtime_cached(state) > built:
-        return True
-    current_manifest = _snapshot_input_manifest_cached(state)
-    return manifest_has_changed(manifest_diff(state._snapshot_manifest, current_manifest))
+    # Newer than the pages, and than anything they were built from: a record
+    # a wrong clock dated in the future stays newer than every build, and
+    # the listing sees each change to it.
+    newest, current_manifest = _input_times_cached(state)
+    return newest > max(built, state._snapshot_newest) or manifest_has_changed(
+        manifest_diff(state._snapshot_manifest, current_manifest))
 
 
 def invalidate_snapshot(state: ServeState) -> None:
     """Delete the build marker so the next page GET rebuilds, and drop every
-    render-time memo (the staleness probe, the #48 manifest probe, the review
-    queue and the inbox count), and count the write (`state.write_gen`), so
+    render-time memo (the staleness probe, the review queue, the list of people
+    who appear together and the inbox count), and count the write (`state.write_gen`), so
     a build that was running when it landed is known not to include it.
     Every write path serve has comes through here: /api/run, /api/upload and
     /api/reindex. Caller holds the lock.
@@ -685,8 +680,8 @@ def invalidate_snapshot(state: ServeState) -> None:
     state.write_gen += 1
     with state._memo_lock:
         state._mtime_memo = None
-        state._manifest_memo = None
         state._review_memo = None
+        state._together_memo = None
         state._inbox_count_memo = None
 
 
@@ -751,7 +746,7 @@ def ensure_snapshot(state: ServeState, wait: float | None = None, *,
         failed = state._failed_build
         if failed is not None and not state._build_running:
             if (not retry and failed[0] == state.write_gen
-                    and failed[1] == _snapshot_input_manifest_cached(state)):
+                    and failed[1] == _input_times_cached(state)[1]):
                 # The last build failed and nothing has changed since: show
                 # why, rather than start the same build again on every reload.
                 return failed[2]
@@ -806,6 +801,11 @@ def _build_loop(state: ServeState) -> None:
                     'error', f'the workbench pages could not be rebuilt ({e}) - '
                              'see the terminal fha serve runs in.')
             status = result.data.get('status') if result is not None else None
+            if status == 'records-moving':
+                # Nothing was written. Begin again with the index caught up.
+                state._quick_restarts += 1
+                continue
+            state._quick_restarts = 0
             if result is not None and result.ok and status != 'busy':
                 state._last_build_seconds = time.monotonic() - started
             if result is not None and not result.ok and status != 'busy':
@@ -816,7 +816,7 @@ def _build_loop(state: ServeState) -> None:
                           file=sys.stderr)
                 inputs = state._build_inputs
                 if inputs is None:
-                    inputs = (state.write_gen, _snapshot_input_manifest(state))
+                    inputs = (state.write_gen, _input_times(state)[1])
                 state._failed_build = (inputs[0], inputs[1], result)
             rounds += 1
             with state._build_cond:
@@ -875,7 +875,7 @@ def _build_once(state: ServeState) -> Result | None:
             # Listed after the build, as it was, the edit was taken in and
             # lost.
             write_gen = state.write_gen
-            manifest = _snapshot_input_manifest(state)
+            newest, manifest = _input_times(state)
             # A record edited outside serve (a text editor save, a git checkout)
             # is exactly what makes `snapshot_is_stale` true in the first place -
             # but `run_site` below only WARNS on a stale `.cache/index.sqlite`
@@ -891,8 +891,11 @@ def _build_once(state: ServeState) -> Result | None:
             if conn is None:
                 _index_catch_up(state)
                 # The index this build just updated is not an outside change.
-                manifest.update({k: v for k, v in _snapshot_input_manifest(state).items()
-                                 if k.startswith('.cache/')})
+                for name in ('.cache/index.sqlite', '.cache/photos.sqlite'):
+                    try:
+                        manifest[name] = os.stat(state.archive_root / name).st_mtime
+                    except OSError:
+                        pass
             else:
                 conn.close()
             # The pages count as built at this moment: anything changed
@@ -910,93 +913,105 @@ def _build_once(state: ServeState) -> Result | None:
 
     result: Result | None = None
     try:
-        review_count, inbox_count = _counts(state)
-        ctx = {
-            'port': state.port,
-            'csrf_token': state.csrf_token,
-            'review_count': review_count,
-            'inbox_count': inbox_count,
-        }
-        result = _build_snapshot_pages(state, out_dir, ctx)
+        counts = _counts(state)
+        result = _build_snapshot_pages(state, out_dir)
     finally:
         # The heavy-run lock is let go under `state.lock` (see above),
         # however the build ended.
         with state.lock:
             try:
                 if result is not None and result.ok and result.data.get('status') != 'working-copy':
-                    _show_new_pages(state, out_dir, write_gen, manifest, stamp)
+                    _show_new_pages(state, out_dir, write_gen, manifest, stamp, counts)
+                    state._snapshot_newest = newest
             finally:
                 held.close()
     return result
 
 
 def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int,
-                    manifest: dict[str, float], stamp: float) -> None:
+                    manifest: dict[str, float], stamp: float, counts: tuple[int, int]) -> None:
     """Switch to the pages just built in `out_dir` and stamp them current
     as of `stamp`, built from `manifest` (both taken before the build read
-    anything - see `_build_once`). Caller holds `state.lock`."""
+    anything - see `_build_once`), with `counts` in their bar. Caller holds
+    `state.lock`."""
+    # Kept through saves, so the next session can show these pages while it
+    # builds its own (`_adopt_pages`). Written before the switch, so stopping
+    # at any moment leaves a whole folder for that session to start from.
+    today = datetime.date.today().isoformat()
+    (out_dir / '.session').write_text(f'{state.session_id}\n{counts[0]} {counts[1]}\n{today}\n',
+                                      encoding='utf-8')
     _switch_to(state, out_dir)
-    # First line: the building session's token (see snapshot_is_stale);
+    # First line: the building session (see snapshot_is_stale);
     # second: a human-readable build time for anyone poking at .cache. The
     # file's time is the build's start, which `snapshot_is_stale` compares.
-    state.marker.write_text(f'{state.csrf_token}\n{stamp}\n', encoding='utf-8')
+    state.marker.write_text(f'{state.session_id}\n{stamp}\n', encoding='utf-8')
     os.utime(state.marker, (stamp, stamp))
-    # The token and port these pages carry, kept through saves, so the next
-    # session can show them while it builds its own (`_adopt_pages`).
-    today = datetime.date.today().isoformat()
-    (out_dir / '.session').write_text(f'{state.csrf_token}\n{state.port}\n{today}\n',
-                                      encoding='utf-8')
-    state.snapshot_token = state.csrf_token
-    state.snapshot_port = state.port
+    state.snapshot_counts = counts
     state.snapshot_built_on = today
     state.pages_built_this_session = True
     state._snapshot_write_gen = write_gen
     # #48: what this rebuild was built from, so the NEXT staleness check
     # can catch a deletion, or an edit made while it ran (see
-    # snapshot_is_stale / _snapshot_input_manifest). In-memory only -
+    # snapshot_is_stale / _input_times). In-memory only -
     # serve's snapshot is a third freshness scope with no cache file of its
     # own to keep a manifest beside (unlike index.sqlite/photos.sqlite), and
     # it is rebuilt from scratch every process start regardless.
     state._snapshot_manifest = manifest
     with state._memo_lock:
         state._mtime_memo = None
-        state._manifest_memo = None
 
 
-def _build_snapshot_pages(state: ServeState, out_dir: Path, ctx: dict) -> Result:
-    """Write every workbench page into `out_dir`: today a full linked,
+# The notes kept beside the pages in their folder, never part of the site.
+_FOLDER_NOTES = ('.built', '.session')
+# How often in a row a quick build begins again because a record was saved
+# while it worked out what to draw, before every page is built instead.
+_MAX_QUICK_RESTARTS = 3
+
+
+def _build_snapshot_pages(state: ServeState, out_dir: Path) -> Result:
+    """Bring the workbench pages in `out_dir` up to date: a linked,
     workbench-mode `fha site` build.
 
-    THE HOOK for a targeted site build (#679): when `fha site` can rebuild
-    only the pages a change touched, call it here. `out_dir` is the folder
-    NOT on show (see `_build_once`), so a targeted build must start from a
-    copy of the pages on show (`state.snapshot_dir`), not from `out_dir`'s
-    older contents."""
-    return state.site_mod.run_site(
-        state.archive_root, out_dir,
-        linked=True, workbench=True, workbench_context=ctx,
-    )
+    `out_dir` is the folder NOT on show (see `_build_once`). It is first made
+    a copy of the pages on show, and the quick build (`site_changes`) then
+    draws only the pages the changes since reach; it builds every page when
+    it cannot tell. With nothing on show, or when the copy fails (a file held
+    open), every page is built. Status 'records-moving': a record was saved
+    while it worked out what to draw, and `_build_loop` begins again."""
+    for name in _FOLDER_NOTES:
+        (out_dir / name).unlink(missing_ok=True)
+    quick = (out_dir != state.snapshot_dir and _pages_on_show(state)
+             and state._quick_restarts < _MAX_QUICK_RESTARTS)
+    if quick:
+        try:
+            site_journal.copy_site(state.archive_root, state.snapshot_dir, out_dir, _FOLDER_NOTES)
+        except OSError as e:
+            print(f'fha serve: the pages on show could not be copied ({e}), so every page is '
+                  'built again.', file=sys.stderr)
+            quick = False
+    return state.site_mod.run_site(state.archive_root, out_dir, linked=True, workbench=True,
+                                   changed=quick)
 
 
 def _switch_to(state: ServeState, out_dir: Path) -> None:
     """Show the pages in `out_dir` from now on, and remember that for the
     next session. Caller holds `state.lock`."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    index = state._snapshot_dirs.index(out_dir)
-    if index != state._current:
-        # The old folder must never read as current again: its pages are
-        # rebuilt before they are shown next.
-        for name in ('.built', '.session'):
-            try:
-                (state.snapshot_dir / name).unlink()
-            except OSError:
-                pass
-        state._current = index
+    old_dir = state.snapshot_dir
+    state._current = state._snapshot_dirs.index(out_dir)
     try:
         state._current_pointer.parent.mkdir(parents=True, exist_ok=True)
         state._current_pointer.write_text(out_dir.name + '\n', encoding='utf-8')
     except OSError:
         pass   # the next session builds afresh; nothing is lost
+    if old_dir != out_dir:
+        # The old folder must never read as current again: its pages are
+        # rebuilt before they are shown next.
+        for name in _FOLDER_NOTES:
+            try:
+                (old_dir / name).unlink()
+            except OSError:
+                pass
 
 
 def _full_index_rebuild(state: ServeState) -> Result:
@@ -1102,28 +1117,37 @@ def _snapshot_building(rebuild: Result | None) -> bool:
 def _pages_on_show(state: ServeState) -> bool:
     """True when there are built pages fit to serve while a rebuild waits or
     runs: pages this session built, or pages the previous session finished
-    and left with their `.session` note (`ServeState._adopt_pages`), whose
-    security token is swapped for this session's as they are sent
-    (`_page_for_this_session`). Pages with no such note are never served
-    as they are: every Apply on them would be refused.
+    and left with their `.session` note (`ServeState._adopt_pages`). Pages
+    with no such note may be half written and are never served.
 
-    Read from `state.pages_built_this_session` / `state.snapshot_token`,
+    Read from `state.pages_built_this_session` / `state.pages_adopted`,
     never from the `.built` marker: every save deletes the marker to force a
     rebuild, and a save must not hide the pages."""
-    return ((state.pages_built_this_session or state.snapshot_token is not None)
+    return ((state.pages_built_this_session or state.pages_adopted)
             and (state.snapshot_dir / 'index.html').is_file())
 
 
-def _page_for_this_session(state: ServeState, page: bytes) -> bytes:
-    """`page` as this session must send it: pages the previous session built
-    carry its security token and port, swapped here for this session's, so
-    their buttons work. Pages this session built are sent as they are."""
-    token = state.snapshot_token
-    if token and token != state.csrf_token:
-        page = page.replace(token.encode('ascii'), state.csrf_token.encode('ascii'))
-        if state.snapshot_port and state.snapshot_port != state.port:
-            page = page.replace(f'127.0.0.1:{state.snapshot_port}'.encode('ascii'),
-                                f'127.0.0.1:{state.port}'.encode('ascii'))
+# What differs between two sessions, or two builds of the same records, is
+# left empty in the pages on disk (base.html, _servebar.html) and put in as a
+# page is sent. Each place is the first match on the page: the head and the
+# bar come before anything a record says, and a record's own words are
+# escaped, so they can never look like one. Whatever an older page holds
+# there is replaced.
+_TOKEN_PLACE = re.compile(rb'(<meta name="fha-csrf" content=")[^"]*')
+_PORT_PLACE = re.compile(rb'(<span>127\.0\.0\.1:)\d*(?= - this machine only)')
+_REVIEW_PLACE = re.compile(rb'(data-wb-counts="review">)\d*')
+_INBOX_PLACE = re.compile(rb'(data-wb-counts="inbox">)\d*')
+
+
+def _fill_page(state: ServeState, page: bytes) -> bytes:
+    """`page`, as read from disk, with this session's security token, its
+    port and the bar's counts put in. The files on disk never hold the
+    token."""
+    values = [(_TOKEN_PLACE, state.csrf_token), (_PORT_PLACE, state.port)]
+    if state.snapshot_counts is not None:
+        values += zip((_REVIEW_PLACE, _INBOX_PLACE), state.snapshot_counts)
+    for place, value in values:
+        page = place.sub(lambda m, v=value: m[1] + str(v).encode('ascii'), page, count=1)
     return page
 
 
@@ -1198,10 +1222,8 @@ def _cached_review_data(state: ServeState, wait: float | None = None) -> dict:
     """The review queue (`gather_review`), kept until serve writes something
     or what the queue is read from changes (`_review_inputs_key`).
 
-    On a large archive one gather takes tens of seconds (xref and
-    co-occurrence detection over every claim). The old one-second memo meant
-    every page with the servebar count, /inbox included, paid that again;
-    now it is paid once after each change. One gather at a time: a second
+    Every page with the servebar count needs it, /inbox included, so it is read
+    once after each change. One gather at a time: a second
     caller waits for the first and takes its answer rather than starting the
     same work over. The key is read BEFORE the gather, so a change that
     lands during it leaves the stored key behind and the next caller gathers
@@ -1216,25 +1238,40 @@ def _cached_review_data(state: ServeState, wait: float | None = None) -> dict:
     `wait` bounds the wait for the index, in seconds (None: up to
     `_INDEX_WAIT_LONGEST`). When it runs out, `_IndexBusy` is raised: the page says the
     index is being brought up to date instead of hanging for minutes."""
+    return _kept(state, '_review_memo', state._review_compute_lock,
+                 lambda: gather_review(state), wait)
+
+
+def _cached_together(state: ServeState, wait: float | None = None) -> dict:
+    """The people who keep appearing together (`gather_together`), kept as the
+    review queue is: it reads the people of every record. A lock of its own, so
+    that /review never waits for it."""
+    return _kept(state, '_together_memo', state._together_compute_lock,
+                 lambda: gather_together(state), wait)
+
+
+def _kept(state: ServeState, attr: str, lock: threading.Lock, gather, wait: float | None) -> dict:
+    """What `gather` returned last, while nothing it reads has changed; see
+    `_cached_review_data`. `attr` is the slot of ServeState it is kept in."""
     deadline = None if wait is None else time.monotonic() + wait
     if not _wait_for_index(state, deadline):
         raise _IndexBusy()
     key = _review_inputs_key(state)
     with state._memo_lock:
-        memo = state._review_memo
+        memo = getattr(state, attr)
         if memo is not None and memo[0] == key:
             return memo[1]
-    with state._review_compute_lock:
+    with lock:
         if not _wait_for_index(state, deadline):
             raise _IndexBusy()
         key = _review_inputs_key(state)
         with state._memo_lock:
-            memo = state._review_memo
+            memo = getattr(state, attr)
             if memo is not None and memo[0] == key:
                 return memo[1]
-        data = gather_review(state)
+        data = gather()
         with state._memo_lock:
-            state._review_memo = (key, data)
+            setattr(state, attr, (key, data))
         return data
 
 
@@ -1356,7 +1393,7 @@ def _extra_css_or_none() -> list[str]:
 
 def _workbench_context(state: ServeState, *, review_count: int | None = None,
                        inbox_count: int | None = None) -> dict:
-    """The bar/CSRF/counts baked into every rendered page.
+    """The bar/CSRF/counts of a page serve draws itself (/review, /inbox).
 
     `review_count`/`inbox_count` let a caller that already gathered one
     queue's items this request (the /review and /inbox routes themselves,
@@ -1383,282 +1420,408 @@ def _workbench_context(state: ServeState, *, review_count: int | None = None,
 
 # ── Review page data ─────────────────────────────────────────────────────────────
 
-def gather_review(state: ServeState) -> dict:
-    """Freshly query the review queue: suggested claims, xref candidates, and
-    co-occurrence candidates (contract SS9). Reuses the same engines `fha report`
-    reads - xref.run_xref and cooccur.run_cooccur - so detection is never
-    reinvented. Returns {'items': [...], 'sources': [...], 'persons': [...]} where
-    each item is a self-contained dict the template renders and whose action
-    buttons carry the /api/run verb + fixed args. Also carries 'remembered':
-    the not-connected / not-the-same-person pairs, each with its Undo; they
-    are not review items and do not change the count."""
+def gather_review(state: ServeState, *, parked: bool = False) -> dict:
+    """The open facts he has not looked at yet, or (`parked`) those he looked at
+    and left open ("Not sure yet": still suggested, dated, SPEC §8.1), read
+    from the index with the same reader as `fha claim list`.
+
+    Returns {'items': [...], 'sources': [...], 'persons': [...]} where each item
+    is a self-contained dict the template renders and whose action buttons carry
+    the /api/run verb + fixed args. What other records say about a fact is
+    not here: it is worked out for the page being drawn (`_add_other_records`).
+    'parked_count' is how many he left open. 'remembered' holds the
+    not-connected / not-the-same-person pairs, each with its Undo; they are not
+    review items and do not change the count."""
     root = state.archive_root
     items: list[dict] = []
     sources: dict[str, str] = {}
     persons: dict[str, str] = {}
-
-    conn = open_index_db(root, ('persons', 'sources', 'claims'), strict=False)
-    if conn is not None:
-        try:
-            rows = conn.execute(
-                "SELECT c.id, c.type, c.value, c.date_edtf, c.place_text, c.place_id, c.confidence, "
-                "c.evidence, c.anchor, c.notes, "
-                "c.source_id, s.title AS source_title "
-                "FROM claims c LEFT JOIN sources s ON c.source_id = s.id "
-                # Never-reviewed drafts only: one the reviewer parked ("not
-                # sure yet" - still suggested, now dated, SPEC §8.1) leaves
-                # the queue; `fha report` §1b brings it back for a second look.
-                f"WHERE c.status = 'suggested' AND NOT {PARKED_CLAIM_SQL} "
-                "ORDER BY c.source_id, c.id"
-            ).fetchall()
-            for r in rows:
-                cid = r['id']
-                people = [
-                    pr['person_id'] for pr in conn.execute(
-                        'SELECT person_id FROM claim_persons WHERE claim_id = ? '
-                        'ORDER BY rowid', (cid,))
-                ]
-                pnames = []
-                for pid in people:
-                    nm = conn.execute('SELECT name FROM persons WHERE id = ?', (pid,)).fetchone()
-                    label = (nm['name'] if nm and nm['name'] else fmt_id_display(pid))
-                    pnames.append(label)
-                    persons[pid] = label
-                sid = r['source_id']
-                stitle = r['source_title'] or (fmt_id_display(sid) if sid else 'no source')
-                if sid:
-                    sources[sid] = stitle
-                # The evidence excerpt + locator the reviewer judges from
-                # (the wireframe's blockquote.citation on every queue item -
-                # without it the queue demands opening each source by hand).
-                excerpt = (r['evidence'] or '').strip()
-                cite_bits = [stitle]
-                if r['anchor']:
-                    cite_bits.append(str(r['anchor']))
-                # Place display: the as-written text, else the registry name
-                # resolved from place_id (the same fallback the site's
-                # `_place_label` gives the source/person claim editors). A
-                # lookup-backed claim carries ONLY place_id, and without this
-                # the queue row said nothing about WHERE and the editor's
-                # visible Place field opened blank while the hidden L-id
-                # silently posted - the reviewer could not see which place
-                # they were accepting (P2 codex finding, round 6, PR #31).
-                place_label = (r['place_text'] or '').strip()
-                if not place_label and r['place_id']:
-                    prow = conn.execute('SELECT name FROM places WHERE id = ?',
-                                        (r['place_id'],)).fetchone()
-                    place_label = ((prow['name'] if prow and prow['name'] else '')
-                                   or fmt_id_display(r['place_id']))
-                items.append({
-                    'kind': 'suggested claim',
-                    'group_source': sid or 'unsourced',
-                    'group_source_title': stitle,
-                    'group_persons': people,
-                    'claim_id': fmt_id_display(cid),
-                    'headline': r['value'] or f'{r["type"]} claim',
-                    'meta': ' - '.join(x for x in (
-                        r['type'],
-                        f'date {r["date_edtf"]}' if r['date_edtf'] else None,
-                        place_label or None,
-                        ', '.join(pnames) if pnames else None,
-                        f'confidence {r["confidence"]}' if r['confidence'] else None,
-                    ) if x),
-                    'person_labels': pnames,
-                    'actions': 'claim',
-                    'excerpt': excerpt,
-                    'cite': ' - '.join(cite_bits) if excerpt else '',
-                    'note': (r['notes'] or '').strip(),
-                    # Raw (not display-formatted) fields so the "edit & accept"
-                    # modal can prefill with the claim's current data instead
-                    # of opening blank (same gap the biography editor already
-                    # had fixed for it).
-                    'claim_type': r['type'] or '', 'value_raw': r['value'] or '',
-                    'date_raw': r['date_edtf'] or '', 'place_text_raw': place_label,
-                    'place_id_raw': fmt_id_display(r['place_id']) if r['place_id'] else '',
-                    'persons_ids': ','.join(fmt_id_display(pid) for pid in people),
-                })
-        except Exception:
-            pass
-        finally:
-            conn.close()
-
-    # Corroboration / contradiction candidates (xref).
-    try:
-        xr = xref_mod.run_xref(root)
-        if xr.get('status') == 'ok':
-            for grp in xr.get('groups', []):
-                pid = grp.get('person_id')
-                pname = grp.get('person_name') or (fmt_id_display(pid) if pid else '')
-                if pid:
-                    persons[pid] = pname
-                for pair in grp.get('pairs', []):
-                    ca = pair['claim_a']
-                    cb = pair['claim_b']
-                    kind = pair.get('kind', 'corroboration')
-                    ca_src = ca.get('source_id')
-                    if ca_src:
-                        # Register the source so the review page has a slot to
-                        # render this item into (its group_source below).
-                        sources.setdefault(ca_src, ca.get('source_title') or fmt_id_display(ca_src))
-                    # Wireframe: the chip is the noun, the headline names the
-                    # relation, the pair rows are headed by their SOURCE titles
-                    # (corroboration is about independent sources - hiding
-                    # which two defeats the judgment), and the meta says what
-                    # matched.
-                    noun, question = {
-                        'contradicts': ('contradiction', 'Do these two claims contradict each other?'),
-                        xref_mod.MAY_DISAGREE: ('possible contradiction',
-                                                'The dates agree. Can both places be right, such as '
-                                                'a town and the county it is in?'),
-                    }.get(kind, ('corroboration', 'Do these two claims corroborate each other?'))
-                    ca_title = ca.get('source_title') or (fmt_id_display(ca_src) if ca_src else 'no source')
-                    cb_src = cb.get('source_id')
-                    cb_title = cb.get('source_title') or (fmt_id_display(cb_src) if cb_src else 'no source')
-                    # The place, unless the claim's own words already say it.
-                    at_a, at_b = (
-                        f' @ {place}' if (place := c.get('place_shown') or '')
-                        and place not in (c.get('value') or '') else '' for c in (ca, cb))
-                    items.append({
-                        'kind': noun,
-                        'group_source': ca_src or 'unsourced',
-                        'group_source_title': ca.get('source_title') or '',
-                        'group_persons': [pid] if pid else [],
-                        'claim_a': fmt_id_display(ca['id']),
-                        'claim_b': fmt_id_display(cb['id']),
-                        'headline': question,
-                        'pair_a': f'{ca.get("value") or ca.get("type")}{at_a} ({fmt_id_display(ca["id"])})',
-                        'pair_b': f'{cb.get("value") or cb.get("type")}{at_b} ({fmt_id_display(cb["id"])})',
-                        'pair_a_source': ca_title,
-                        'pair_b_source': cb_title,
-                        'pairs_with': cb_title,
-                        'meta': (f'proposed by fha xref - {noun} candidate for {pname}'
-                                 f' - matched on person + {ca.get("type") or "claim"} type + date or place'),
-                        'actions': 'xref',
-                    })
-    except Exception:
-        pass
-
-    # Co-occurrence candidates.
-    try:
-        co = cooccur.run_cooccur(root, threshold=2)
-        if co.get('migrated_legacy_dismissed'):
-            # The one write `fha cooccur` can make on its own (#48) - a
-            # housekeeping carry-forward of a human's earlier dismissal, not
-            # a new one, so it needs no confirm step. But this module's own
-            # "human gate: every write is dry-run-preview -> explicit
-            # confirm" line is about writes serve.py originates, not this -
-            # so the one place left to surface it is the console this
-            # foreground, human-started server already prints its banner to.
-            print(
-                'fha serve: moved this archive\'s earlier dismissed-pairs file from '
-                '.cache/cooccur_dismissed.json to its durable home '
-                '(notes/cooccur_dismissed.json) - a one-time housekeeping move, '
-                'nothing to do.', file=sys.stderr,
-            )
-        if co.get('status') == 'ok':
-            for c in co.get('person_pairs', [])[:25]:
-                pa, pb = c['person_a'], c['person_b']
-                persons[pa] = c.get('name_a') or fmt_id_display(pa)
-                persons[pb] = c.get('name_b') or fmt_id_display(pb)
-                src_ids = c.get('source_ids') or []
-                src_id = src_ids[0] if src_ids else None
-                if src_id:
-                    sources.setdefault(src_id, fmt_id_display(src_id))
-                src_title = sources.get(src_id, '') if src_id else ''
-                headline = f'{persons[pa]} & {persons[pb]} appear together'
-                if src_title and not src_title.upper().startswith('S-'):
-                    headline += f' in {src_title}'
-                items.append({
-                    'kind': 'co-occurrence',
-                    'group_source': src_id or 'unsourced',
-                    'group_source_title': src_title,
-                    # Both people - the by-person view must list the pair under
-                    # each of them (wireframe note: "real serve would list an
-                    # item under every person it touches").
-                    'group_persons': [pa, pb],
-                    'person_a': fmt_id_display(pa),
-                    'person_b': fmt_id_display(pb),
-                    'source_id': fmt_id_display(src_id) if src_id else '',
-                    'headline': headline,
-                    'meta': (f'{c.get("source_count", 0)} source(s) - '
-                             f'{fmt_id_display(pa)} & {fmt_id_display(pb)}'),
-                    'actions': 'cooccur',
-                    'pair_title': f'{persons[pa]} & {persons[pb]}',
-                })
-    except Exception:
-        pass
-
-    # A co-occurrence-only source registered above knows only its S-id; give
-    # its section header the real title (wireframe shows the full source title).
-    # Same pass: whether each by-person header's person has a page to link
-    # ('open person', wireframe) and whether they are a stub.
     person_rows: dict[str, dict] = {}
-    conn2 = open_index_db(root, ('sources', 'persons'), strict=False)
-    if conn2 is not None:
-        try:
-            for sid, t in list(sources.items()):
-                if t != fmt_id_display(sid):
-                    continue
-                row = conn2.execute('SELECT title FROM sources WHERE id = ?', (sid,)).fetchone()
-                if row and row['title']:
-                    sources[sid] = row['title']
-                    # The co-occurrence loop above froze its headline while
-                    # this source was still the S-id placeholder (a
-                    # co-occurrence-only source has no suggested claim to
-                    # register the real title first), which left its intended
-                    # 'in <title>' suffix dead for exactly the case it
-                    # targets - patch those items now that the title exists.
-                    for it in items:
-                        if (it.get('kind') == 'co-occurrence'
-                                and it.get('group_source') == sid):
-                            it['group_source_title'] = row['title']
-                            suffix = f' in {row["title"]}'
-                            if not it['headline'].endswith(suffix):
-                                it['headline'] += suffix
-            for pid in persons:
-                row = conn2.execute('SELECT tier FROM persons WHERE id = ?', (pid,)).fetchone()
-                if row is not None:
-                    person_rows[pid] = {'has_page': True,
-                                        'stub': (row['tier'] or '') == 'stub'}
-        except Exception:
-            pass
-        finally:
-            conn2.close()
+    parked_count = 0
 
-    # The pairs he told the archive to remember (not connected, not the same
-    # person), so a wrong click can be undone. Never part of `items`: the
-    # review count stays what is waiting on his judgment.
-    remembered: dict = {'not_connected': [], 'not_same_person': []}
-    try:
-        remembered = confirm.run_list_dismissed(root).data
-    except Exception:
-        pass
-    # A person deleted since the decision has no page: show the id unlinked
-    # rather than a link that lands on "Not found". Undo still works.
-    known: set[str] = set()
-    conn3 = open_index_db(root, ('persons',), strict=False)
-    if conn3 is not None:
-        try:
-            known = {r[0].lower() for r in conn3.execute('SELECT id FROM persons')}
-        except Exception:
-            pass
-        finally:
-            conn3.close()
-    for entries in remembered.values():
-        for e in entries if isinstance(entries, list) else []:
-            if isinstance(e, dict):
-                e['has_page_a'] = str(e.get('person_a', '')).lower() in known
-                e['has_page_b'] = str(e.get('person_b', '')).lower() in known
+    with records_already_checked():
+        conn = open_index_db(root, ('persons', 'sources', 'claims'), strict=False)
+        if conn is not None:
+            try:
+                parked_count = claim.count_open_facts(conn)[2]
+                for fact in claim.read_open_facts(conn, looked_at=parked):
+                    items.append(_open_fact_item(fact, sources, persons))
+                person_rows = _person_rows(conn, persons)
+            except sqlite3.Error:
+                pass
+            finally:
+                conn.close()
+        remembered = _remembered_decisions(root)
 
     return {
         'items': items,
+        'parked': parked,
+        'parked_count': parked_count,
         'remembered': remembered,
         'sources': [{'id': sid, 'title': t} for sid, t in sources.items()],
-        'persons': [{'id': pid, 'name': n,
-                     'has_page': person_rows.get(pid, {}).get('has_page', False),
-                     'stub': person_rows.get(pid, {}).get('stub', False)}
+        'persons': [{'id': pid, 'name': n, **person_rows.get(pid, _NO_PAGE)}
                     for pid, n in persons.items()],
     }
+
+
+def _open_fact_item(fact: dict, sources: dict[str, str], persons: dict[str, str]) -> dict:
+    """One open fact as review.html draws it. Its record and its people are
+    added to `sources` and `persons`, the page's group headings."""
+    people = [pid for pid, _name in fact['people']]
+    pnames = [name or fmt_id_display(pid) for pid, name in fact['people']]
+    persons.update(zip(people, pnames))
+    sid = fact['source_id']
+    stitle = fact['source_title'] or (fmt_id_display(sid) if sid else 'no source')
+    if sid:
+        sources[sid] = stitle
+    # The evidence excerpt + locator the reviewer judges from (the wireframe's
+    # blockquote.citation on every queue item - without it the queue demands
+    # opening each source by hand).
+    excerpt = (fact['evidence'] or '').strip()
+    cite_bits = [stitle]
+    if fact['anchor']:
+        cite_bits.append(str(fact['anchor']))
+    # Place display: the as-written text, else the registry name resolved from
+    # place_id (the same fallback the site's `_place_label` gives the
+    # source/person claim editors). A lookup-backed claim carries ONLY
+    # place_id, and without this the queue row said nothing about WHERE and the
+    # editor's visible Place field opened blank while the hidden L-id silently
+    # posted - the reviewer could not see which place they were accepting (P2
+    # codex finding, round 6, PR #31).
+    place_label = (fact['place_text'] or '').strip()
+    if not place_label and fact['place_id']:
+        place_label = fact['place_name'] or fmt_id_display(fact['place_id'])
+    return {
+        'kind': 'suggested claim',
+        'group_source': sid or 'unsourced',
+        'group_source_title': stitle,
+        'group_persons': people,
+        'claim_id': fmt_id_display(fact['id']),
+        'headline': _said(fact),
+        'meta': ' - '.join(x for x in (
+            fact['type'],
+            f'date {fact["date_edtf"]}' if fact['date_edtf'] else None,
+            place_label or None,
+            ', '.join(pnames) if pnames else None,
+            f'confidence {fact["confidence"]}' if fact['confidence'] else None,
+        ) if x),
+        'person_labels': pnames,
+        'actions': 'claim',
+        'looked_at': fact['reviewed'] or '',
+        'excerpt': excerpt,
+        'cite': ' - '.join(cite_bits) if excerpt else '',
+        'note': (fact['notes'] or '').strip(),
+        # Raw (not display-formatted) fields so the "edit & accept" modal can
+        # prefill with the claim's current data instead of opening blank (same
+        # gap the biography editor already had fixed for it).
+        'claim_type': fact['type'] or '', 'value_raw': fact['value'] or '',
+        'date_raw': fact['date_edtf'] or '', 'place_text_raw': place_label,
+        'place_id_raw': fmt_id_display(fact['place_id']) if fact['place_id'] else '',
+        'persons_ids': ','.join(fmt_id_display(pid) for pid in people),
+    }
+
+
+# A person the index does not hold: no page to link to.
+_NO_PAGE = {'has_page': False, 'stub': False}
+
+
+def _person_rows(conn: sqlite3.Connection, ids) -> dict[str, dict]:
+    """{p-id: whether they have a page to link to ('open person', wireframe)
+    and whether they are a stub}, for those of `ids` the index holds."""
+    return {pid: {'has_page': True, 'stub': tier == 'stub'} for pid, tier in conn.execute(
+        'SELECT id, tier FROM persons WHERE id IN (SELECT value FROM json_each(?))',
+        (json.dumps(sorted(ids)),))}
+
+
+def _remembered_decisions(root: Path) -> dict:
+    """The pairs he told the archive to remember (not connected, not the same
+    person), so a wrong click can be undone. A person deleted since the decision
+    has no page: the id is shown unlinked rather than a link that lands on
+    "Not found". Undo still works."""
+    try:
+        remembered = confirm.run_list_dismissed(root).data
+    except Exception:  # noqa: BLE001 - the page is worth showing without them
+        return {'not_connected': [], 'not_same_person': []}
+    entries = [e for listed in remembered.values() for e in listed]
+    if not entries:
+        return remembered
+    known: dict[str, dict] = {}
+    conn = open_index_db(root, ('persons',), strict=False)
+    if conn is not None:
+        try:
+            known = _person_rows(conn, {normalize_id(e[side]) for e in entries
+                                        for side in ('person_a', 'person_b')})
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    for e in entries:
+        e['has_page_a'] = normalize_id(e['person_a']) in known
+        e['has_page_b'] = normalize_id(e['person_b']) in known
+    return remembered
+
+
+# How many of the other records' facts are shown beside one open fact; the rest
+# are a link away. Three keeps a page of a hundred facts readable.
+_BESIDE_ONE_FACT = 3
+
+
+def _add_other_records(state: ServeState, items: list[dict]) -> None:
+    """Give each open fact on one page what other records already say about the
+    same thing: `others`, at most `_BESIDE_ONE_FACT` pairs, those that conflict
+    first (the order `run_xref(around=...)` gives), and `others_more`, how many
+    more there are. Only the facts drawn are asked about, so the work does not
+    grow with the queue or the archive."""
+    by_id = {normalize_id(it['claim_id']): it for it in items}
+    if not by_id:
+        return
+    beside: dict[str, dict[frozenset, dict]] = {cid: {} for cid in by_id}
+    for _group, pair in _pairs_around(state, list(by_id)):
+        ids = pair['claim_a']['id'], pair['claim_b']['id']
+        # Two people on both facts make the pair twice; it is shown once.
+        for mine, other in ((ids[0], pair['claim_b']), (ids[1], pair['claim_a'])):
+            if mine in beside:
+                beside[mine].setdefault(frozenset(ids), _other_record(pair, other))
+    for cid, found in beside.items():
+        by_id[cid]['others'] = list(found.values())[:_BESIDE_ONE_FACT]
+        by_id[cid]['others_more'] = max(0, len(found) - _BESIDE_ONE_FACT)
+
+
+def _pairs_around(state: ServeState, ids: list[str]) -> list[tuple[dict, dict]]:
+    """(the group it stands under, the pair) for every pair of records around
+    these people, records or facts, those that conflict first. A fact asked for
+    counts though he has not looked at it yet. Always around something: the
+    whole list is tens of thousands of pairs in a large archive."""
+    with records_already_checked():
+        found = xref_mod.run_xref(state.archive_root, ids, with_drafts=True)
+    return [(group, pair) for group in found['groups'] for pair in group['pairs']]
+
+
+def _other_record(pair: dict, other: dict) -> dict:
+    """One line of what another record says, beside an open fact."""
+    return {
+        'says': {'contradicts': 'Conflicts',
+                 xref_mod.MAY_DISAGREE: 'May conflict: same date, check the places',
+                 }.get(pair['kind'], 'Agrees'),
+        'conflict': pair['kind'] != 'corroborates',
+        'source_id': other['source_id'],
+        'source_title': other.get('source_title') or fmt_id_display(other['source_id']),
+        'text': _fact_words(other),
+        'date': other.get('date_edtf') or '',
+        'claim_a': fmt_id_display(pair['claim_a']['id']),
+        'claim_b': fmt_id_display(pair['claim_b']['id']),
+    }
+
+
+def _said(fact: dict) -> str:
+    """A fact's own words, with a plain note when it says that something was
+    looked for and did not happen (the note `fha claim list` shows)."""
+    said = fact['value'] or f'{fact["type"]} claim'
+    return f'{said} [{claim.DID_NOT_HAPPEN}]' if fact['negated'] else said
+
+
+def _fact_words(fact: dict) -> str:
+    """What a fact says, with its place unless its own words already name it."""
+    place = fact.get('place_shown') or ''
+    at = f' @ {place}' if place and place not in (fact.get('value') or '') else ''
+    return f'{_said(fact)}{at}'
+
+
+def _when_and_id(fact: dict) -> str:
+    """The date, which is often what two records differ in, and the claim id."""
+    return ', '.join(x for x in (fact.get('date_edtf'), fmt_id_display(fact['id'])) if x)
+
+
+# ── The pairs of records ─────────────────────────────────────────────────────
+
+# One page of /review/pairs: people are added until this many pairs are on it.
+_PAIRS_PAGE_SIZE = 100
+# A person with more pairs than this shows the first ones there, and a link to a
+# page of their own with all of them.
+_PAIRS_PER_PERSON = 20
+# People are worked out this many at a time, and one page looks at no more than
+# `_PAIRS_PEOPLE_LOOKED_AT`: where hardly anybody has a pair, the page says how
+# far it got instead of going through everyone.
+_PAIRS_PEOPLE_AT_ONCE = 25
+_PAIRS_PEOPLE_LOOKED_AT = 500
+# The people behind one, in the order of the lookup `idx_persons_by_name`.
+_PEOPLE_AFTER = "COALESCE(merged_into, '') = '' AND (name, id) > (?, ?)"
+
+
+def gather_pairs(state: ServeState, after: str = '') -> dict:
+    """One page of the pairs of records that may agree or conflict, person by
+    person in the order of their names, starting behind the person `after`
+    ('' or an id nobody has: at the first).
+
+    Only as many people as fill the page are worked out, and no total is, so
+    a page costs the same in an archive of any size. 'next_after' is the last
+    person looked at, for the "next" link; '' when that was everybody."""
+    people: list[dict] = []
+    shown = looked_at = 0
+    conn = _open_for_pairs(state)
+    if conn is None:
+        return {'people': [], 'next_after': ''}
+    try:
+        start = conn.execute('SELECT name, id FROM persons WHERE id = ?',
+                             (normalize_id(after),)).fetchone() if after else None
+        at = tuple(start) if start else ('', '')
+        while shown < _PAIRS_PAGE_SIZE and looked_at < _PAIRS_PEOPLE_LOOKED_AT:
+            batch = conn.execute(
+                f'SELECT name, id, tier FROM persons WHERE {_PEOPLE_AFTER} '
+                'ORDER BY name, id LIMIT ?', (*at, _PAIRS_PEOPLE_AT_ONCE)).fetchall()
+            if not batch:
+                return {'people': people, 'next_after': ''}
+            pairs: dict[str, list[dict]] = {}
+            for group, pair in _pairs_around(state, [row['id'] for row in batch]):
+                pairs.setdefault(group['person_id'], []).append(pair)
+            for row in batch:
+                at = (row['name'], row['id'])
+                looked_at += 1
+                if found := pairs.get(row['id']):
+                    here = found[:_PAIRS_PER_PERSON]
+                    people.append({
+                        'id': row['id'], 'name': row['name'], 'stub': row['tier'] == 'stub',
+                        'items': [_pair_item(p, row['name']) for p in here],
+                        'more': len(found) - len(here)})
+                    shown += len(here)
+                    if shown >= _PAIRS_PAGE_SIZE:
+                        break
+        rest = conn.execute(f'SELECT 1 FROM persons WHERE {_PEOPLE_AFTER} LIMIT 1', at).fetchone()
+        return {'people': people, 'next_after': fmt_id_display(at[1]) if rest else ''}
+    finally:
+        conn.close()
+
+
+def gather_pairs_of(state: ServeState, asked: str, page: int) -> dict:
+    """Every pair of one person, or around one fact, a page at a time.
+    'heading' says whose; None when the index holds no such record."""
+    given = normalize_id(asked)
+    conn = _open_for_pairs(state)
+    if conn is None:
+        return {'heading': None}
+    try:
+        record = index_person_survivor(conn, given)
+        person = conn.execute('SELECT name FROM persons WHERE id = ?', (record,)).fetchone()
+        fact = None if person else conn.execute(
+            'SELECT value, type, negated, source_id FROM claims WHERE id = ?', (given,)).fetchone()
+    finally:
+        conn.close()
+    if person is None and fact is None:
+        return {'heading': None}
+    # A pair around one fact stands under each person on both sides: once is enough.
+    found: dict[frozenset, tuple[dict, dict]] = {}
+    for group, pair in _pairs_around(state, [record if person else given]):
+        found.setdefault(frozenset((pair['claim_a']['id'], pair['claim_b']['id'])), (group, pair))
+    pairs = list(found.values())
+    pages = max(1, -(-len(pairs) // _PAIRS_PAGE_SIZE))
+    page = min(max(1, page), pages)
+    first = (page - 1) * _PAIRS_PAGE_SIZE
+    here = pairs[first:first + _PAIRS_PAGE_SIZE]
+    return {
+        'heading': person['name'] if person else _said(fact),
+        'link': f'persons/{record}.html' if person else f'sources/{fact["source_id"]}.html',
+        'asked': f'{"person" if person else "fact"}={fmt_id_display(record if person else given)}',
+        'items': [_pair_item(p, g['person_name']) for g, p in here],
+        'total_items': len(pairs), 'page': page, 'pages': pages,
+        'first': first + 1 if here else 0, 'last': first + len(here),
+    }
+
+
+def _open_for_pairs(state: ServeState) -> sqlite3.Connection | None:
+    with records_already_checked():
+        return open_index_db(state.archive_root, ('persons', 'sources', 'claims'), strict=False)
+
+
+def _pair_item(pair: dict, pname: str) -> dict:
+    """One pair of records as the pages draw it (`queue_item`)."""
+    # Wireframe: the chip is the noun, the headline names the relation, the pair
+    # rows are headed by their SOURCE titles (corroboration is about
+    # independent sources - hiding which two defeats the judgment), and the
+    # meta says what matched.
+    ca, cb = pair['claim_a'], pair['claim_b']
+    noun, question = {
+        'contradicts': ('contradiction', 'Do these two claims contradict each other?'),
+        xref_mod.MAY_DISAGREE: ('possible contradiction',
+                                'The dates agree. Can both places be right, such as '
+                                'a town and the county it is in?'),
+    }.get(pair['kind'], ('corroboration', 'Do these two claims corroborate each other?'))
+    titles = [c.get('source_title') or fmt_id_display(c['source_id']) for c in (ca, cb)]
+    return {
+        'kind': noun,
+        'claim_a': fmt_id_display(ca['id']),
+        'claim_b': fmt_id_display(cb['id']),
+        'headline': question,
+        'pair_a': f'{_fact_words(ca)} ({_when_and_id(ca)})',
+        'pair_b': f'{_fact_words(cb)} ({_when_and_id(cb)})',
+        'pair_a_source': titles[0],
+        'pair_b_source': titles[1],
+        'meta': (f'proposed by fha xref - {noun} candidate for {pname}'
+                 f' - matched on person + {ca.get("type") or "claim"} type + date or place'),
+        'actions': 'xref',
+    }
+
+
+# ── People who keep appearing together ───────────────────────────────────────
+
+# How many pairs of people the page lists: those with the most records together.
+# Each decision brings up the next.
+_TOGETHER_SHOWN = 25
+
+
+def gather_together(state: ServeState) -> dict:
+    """People the records keep naming together, from `cooccur.run_cooccur`, the
+    engine of `fha cooccur`, asked for the pairs of people alone. It goes through
+    the people of every record, so it runs only when the page is opened, and the
+    answer is kept (`_cached_together`).
+    'total' is how many pairs there are."""
+    root = state.archive_root
+    items: list[dict] = []
+    with records_already_checked():
+        found = cooccur.run_cooccur(root, threshold=2, people_only=True)
+        conn = open_index_db(root, ('sources',), strict=False)
+    if found.get('migrated_legacy_dismissed'):
+        # The one write `fha cooccur` can make on its own (#48) - a
+        # housekeeping carry-forward of a human's earlier dismissal, not
+        # a new one, so it needs no confirm step. But this module's own
+        # "human gate: every write is dry-run-preview -> explicit
+        # confirm" line is about writes serve.py originates, not this -
+        # so the one place left to surface it is the console this
+        # foreground, human-started server already prints its banner to.
+        print(
+            'fha serve: moved this archive\'s earlier dismissed-pairs file from '
+            '.cache/cooccur_dismissed.json to its durable home '
+            '(notes/cooccur_dismissed.json) - a one-time housekeeping move, '
+            'nothing to do.', file=sys.stderr,
+        )
+    pairs = found.get('person_pairs') or []
+    titles: dict[str, str] = {}
+    if conn is not None:
+        try:
+            titles = dict(tuple(row) for row in conn.execute(
+                'SELECT id, title FROM sources WHERE id IN (SELECT value FROM json_each(?))',
+                (json.dumps([c['source_ids'][0] for c in pairs[:_TOGETHER_SHOWN]
+                             if c.get('source_ids')]),)))
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    for c in pairs[:_TOGETHER_SHOWN]:
+        pa, pb = c['person_a'], c['person_b']
+        both = f'{c.get("name_a") or fmt_id_display(pa)} & {c.get("name_b") or fmt_id_display(pb)}'
+        src_id = (c.get('source_ids') or [None])[0]
+        title = titles.get(src_id)
+        items.append({
+            'kind': 'co-occurrence',
+            'person_a': fmt_id_display(pa),
+            'person_b': fmt_id_display(pb),
+            'source_id': fmt_id_display(src_id) if src_id else '',
+            'headline': f'{both} appear together' + (f' in {title}' if title else ''),
+            'meta': (f'{c.get("source_count", 0)} source(s) - '
+                     f'{fmt_id_display(pa)} & {fmt_id_display(pb)}'),
+            'actions': 'cooccur',
+            'pair_title': both,
+        })
+    return {'items': items, 'total': len(pairs)}
 
 
 # How many review items one /review page draws. A large archive can have
@@ -1667,10 +1830,9 @@ def gather_review(state: ServeState) -> dict:
 _REVIEW_PAGE_SIZE = 100
 
 
-def _requested_page(query: str) -> int:
+def _requested_page(raw: str) -> int:
     """The `?page=` number of a /review request: 1 when absent or not a
     whole number. A number past the end is brought back by `_review_page`."""
-    raw = (parse_qs(query).get('page') or ['1'])[0]
     try:
         return max(1, int(raw))
     except ValueError:
@@ -1715,6 +1877,8 @@ def _review_page(data: dict, page: int, page_size: int | None = None) -> dict:
     return {
         'items': chunk,
         'remembered': data.get('remembered'),
+        'parked': data.get('parked', False),
+        'parked_count': data.get('parked_count', 0),
         'sources': [s for s in sources if s['id'] in source_ids],
         'persons': [p for p in data.get('persons') or [] if p['id'] in person_ids],
         'total_items': total,
@@ -2595,7 +2759,7 @@ def _verb_process(state, kw, dry_run):
     for line in buf.getvalue().splitlines():
         if line.strip():
             level = _classify_captured_line(line)
-            command = re.search(r'`(fha process [^`]+)`', line) if folder_refused else None
+            command = re.search(r'`(?:\.[\\/])?(fha process [^`]+)`', line) if folder_refused else None
             if level == 'error' and command:
                 out.add(level, line, next_step=command.group(1))
             else:
@@ -3407,6 +3571,10 @@ class _Handler(BaseHTTPRequestHandler):
     # -- response helpers --
 
     def _send(self, code: int, body: bytes, content_type: str) -> None:
+        # Every page with a note goes out here, so an update of the tools under
+        # a running workbench is said on whichever page he opens next.
+        if content_type.startswith('text/html') and _tools_updated():
+            body = _insert_note(body, _note_html(_TOOLS_UPDATED_TEXT))
         self.send_response(code)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
@@ -3438,7 +3606,9 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_text(404, 'Not found.\n\nfha serve serves this archive at:\n'
                         '  /            the home page\n'
                         '  /persons/... /sources/... /places/...   record pages\n'
-                        '  /review      the review queue\n'
+                        '  /review      the open facts waiting for your yes or no\n'
+                        '  /review/pairs      records that agree or conflict\n'
+                        '  /review/together   people who keep appearing together\n'
                         '  /inbox       the inbox\n'
                         '  /root/{photos,documents,inbox}/...   asset files\n')
 
@@ -3462,22 +3632,15 @@ class _Handler(BaseHTTPRequestHandler):
             if path.startswith('/root/'):
                 self._handle_root_asset(path)
                 return
-            if path == '/review':
+            if path in ('/review', '/review/pairs', '/review/together'):
                 rebuild = ensure_snapshot(self.state, retry=retry)
                 if _snapshot_rebuild_failed(rebuild) and not _snapshot_busy(rebuild):
                     self._refuse_failed_rebuild(rebuild, path)
                     return
-                # The whole queue is gathered once per change and kept
-                # (`_cached_review_data`); one page of it is drawn. Its total
-                # IS the servebar's review count - threaded through.
                 try:
-                    review_data = _cached_review_data(self.state, wait=_INDEX_WAIT_SECONDS)
+                    self._handle_review(path, parse_qs(parsed.query))
                 except _IndexBusy:
                     self._refuse_index_busy()
-                    return
-                page = _review_page(review_data, _requested_page(parsed.query))
-                self._render_page('review.html', page, title='Review',
-                                  review_count=page['total_items'])
                 return
             if path == '/inbox':
                 rebuild = ensure_snapshot(self.state, retry=retry)
@@ -3503,7 +3666,14 @@ class _Handler(BaseHTTPRequestHandler):
             if path.startswith('/api/'):
                 self._not_found()
                 return
-            # Static snapshot file.
+            # Static snapshot file. A style sheet, script or picture belongs to
+            # a page that asked for the state of the files a moment ago: it is
+            # sent as it is, without listing every record file again for it.
+            resolved = _resolve_snapshot_request(self.state, path)
+            if (resolved is not None and resolved.suffix.lower() not in ('.html', '.htm')
+                    and _pages_on_show(self.state)):
+                self._send_file(resolved)
+                return
             rebuild = ensure_snapshot(self.state, retry=retry)
             busy = _snapshot_busy(rebuild)
             building = _snapshot_building(rebuild)
@@ -3511,7 +3681,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._refuse_failed_rebuild(rebuild, path)
                 return
             resolved = _resolve_snapshot_request(self.state, path)
-            # Only a page carries a session's security token. Style sheets,
+            # Only a page is filled in for this session. Style sheets,
             # scripts and pictures are served as they are, whoever built
             # them: /review and /inbox are drawn live and need them.
             is_page = resolved is None or resolved.suffix.lower() in ('.html', '.htm')
@@ -3529,17 +3699,15 @@ class _Handler(BaseHTTPRequestHandler):
             if resolved is None:
                 self._not_found()
                 return
-            if is_page and (busy or building
-                            or (self.state.snapshot_token or self.state.csrf_token)
-                            != self.state.csrf_token):
-                # The page as last built, marked as maybe out of date, with
-                # this session's token in it.
+            if is_page:
+                # The page as last built, with this session's values in it and
+                # the note it needs (`_send` adds the one about updated tools).
                 try:
                     page = resolved.read_bytes()
                 except OSError:
                     self._not_found()
                     return
-                page = _page_for_this_session(self.state, page)
+                page = _fill_page(self.state, page)
                 if busy:
                     page = _with_busy_note(page, busy)
                 elif building:
@@ -3550,6 +3718,42 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - never leak a traceback to the browser
             traceback.print_exc()
             self._reject(500, 'fha serve hit an internal error - see the terminal it runs in.')
+
+    def _handle_review(self, path: str, query: dict) -> None:
+        """/review and the two pages behind it. The servebar's number is always
+        the open facts he has not looked at, the length of the queue that is
+        gathered once per change and kept (`_cached_review_data`). Raises
+        `_IndexBusy` when the index is not ready in time."""
+        state = self.state
+        queue = _cached_review_data(state, wait=_INDEX_WAIT_SECONDS)
+        waiting = len(queue['items'])
+
+        def asked(name: str) -> str:
+            return (query.get(name) or [''])[0]
+
+        if path == '/review':
+            parked = asked('show') == 'parked'
+            page = _review_page(gather_review(state, parked=True) if parked else queue,
+                                _requested_page(asked('page')))
+            # A copy: the queue's own items are kept, and what other records
+            # say is worked out afresh for each page drawn.
+            page['items'] = [dict(item) for item in page['items']]
+            _add_other_records(state, page['items'])
+            self._render_page('review.html', page, title='Review', review_count=waiting)
+            return
+        # One folder further down than /review, for the links in the page.
+        deeper = {'root_prefix': '..', 'page_type': 'review'}
+        if path == '/review/together':
+            data = {**_cached_together(state, wait=_INDEX_WAIT_SECONDS),
+                    'remembered': queue['remembered']}
+            self._render_page('workbench/review_together.html', {**data, **deeper},
+                              title='People who keep appearing together', review_count=waiting)
+            return
+        one = asked('person') or asked('fact')
+        data = (gather_pairs_of(state, one, _requested_page(asked('page'))) if one
+                else gather_pairs(state, asked('after')))
+        self._render_page('workbench/review_pairs.html', {**data, **deeper, 'one': one, 'at_start': not asked('after')},
+                          title='Records that agree or conflict', review_count=waiting)
 
     def do_POST(self) -> None:
         if not self._host_ok():
@@ -3928,7 +4132,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     building = _first_snapshot(state)
     # While the pages build in the background the review count may still be
-    # being worked out (tens of seconds on a large archive): the banner does
+    # being worked out (it waits for the index): the banner does
     # not wait for it, the servebar shows it once known.
     review_count = _peek_review_count(state) if building else _cached_review_count(state)
     inbox_count = _cached_inbox_count(state)

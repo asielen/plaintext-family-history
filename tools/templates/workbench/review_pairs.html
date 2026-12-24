@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Records that agree or conflict - {{ site_title }}{% endblock %}
+{% from "workbench/_review_items.html" import queue_item, pager with context %}
+
+{% block content %}
+<article class="review">
+  <h1>Records that agree or conflict</h1>
+  <p class="ids"><a href="{{ root_prefix }}/review">&larr; Review</a>{% if one or not at_start %} &middot; <a href="{{ root_prefix }}/review/pairs">Start with the first person</a>{% endif %}</p>
+  {% if one %}
+    {% if not heading %}
+  <p class="empty">The index holds no person or fact with the id {{ one }}.</p>
+    {% else %}
+  <h2><a href="{{ root_prefix }}/{{ link }}">{{ heading }}</a></h2>
+      {% if items %}
+  {% if pages > 1 %}{{ pager(root_prefix ~ '/review/pairs?' ~ asked ~ '&', first, last, total_items, page, pages) }}{% else %}
+  <p class="ids">{{ total_items }} pair{{ '' if total_items == 1 else 's' }}, those that conflict first.</p>{% endif %}
+  <div>{% for item in items %}{{ queue_item(item) }}{% endfor %}</div>
+  {% if pages > 1 %}{{ pager(root_prefix ~ '/review/pairs?' ~ asked ~ '&', first, last, total_items, page, pages) }}{% endif %}
+      {% else %}
+  <p class="empty">No two records to hold against each other here.</p>
+      {% endif %}
+    {% endif %}
+  {% else %}
+  <p class="ids">Two records say something about the same thing in one person&rsquo;s life. Say whether they
+  back each other up or conflict, or leave them. The people come in the order of their first names,
+  and what conflicts comes first for each.</p>
+  {% for p in people %}
+  <section class="wb-group">
+    <h3>{{ p.name }}{% if p.stub %} <span class="u-muted">&middot; stub</span>{% endif %}
+      <span class="u-muted">&middot; <a href="{{ root_prefix }}/persons/{{ p.id|lower }}.html">open person</a></span></h3>
+    <div>{% for item in p['items'] %}{{ queue_item(item) }}{% endfor %}</div>
+    {% if p.more %}
+    <p class="wb-more">{{ p.more }} more for {{ p.name }}:
+      <a href="{{ root_prefix }}/review/pairs?person={{ p.id|lower }}">see all of them</a></p>
+    {% endif %}
+  </section>
+  {% else %}
+  <p class="empty">{% if next_after %}Nobody among the people looked at so far has two records to hold
+    against each other. Go on with the next people.{% else %}No {{ 'more ' if not at_start }}records to hold against each other.{% endif %}</p>
+  {% endfor %}
+  {% if next_after %}
+  <nav class="wb-pager" aria-label="More people">
+    <p class="ids"><a href="{{ root_prefix }}/review/pairs?after={{ next_after }}" rel="next">Next people &rarr;</a></p>
+  </nav>
+  {% endif %}
+  {% endif %}
+</article>
+{% endblock %}

@@ -137,6 +137,24 @@ class _ServeCase(unittest.TestCase):
         return row
 
 
+class ToolsUpdatedTests(_ServeCase):
+    """`fha update-tools` while the workbench is open: the old program is
+    still at work, so every page says to start it again."""
+
+    def test_every_page_says_so_and_only_then(self) -> None:
+        said = serve._TOOLS_UPDATED_TEXT.encode()
+        pages = ('/', '/review', '/inbox')
+        for path in pages:
+            self.assertNotIn(said, self.req('GET', path)[1], path)
+        with mock.patch.object(serve, '_TOOL_FILES_AT_START', {'index.py': (1, 1)}):
+            for path in pages:
+                status, body, headers = self.req('GET', path)
+                self.assertEqual(status, 200)
+                self.assertEqual(body.count(said), 1, path)
+                self.assertEqual(headers['Content-Length'], str(len(body)))
+            self.assertNotIn(said, self.req('GET', '/api/find?q=hartley')[1])
+
+
 class HomeAndChromeTests(_ServeCase):
     def test_home_ok_with_servebar_and_csrf(self):
         s, d, h = self.req('GET', '/')
@@ -169,8 +187,8 @@ class HomeAndChromeTests(_ServeCase):
         self.assertIn('rel="noopener noreferrer"', txt)
         self.assertIn('q.surname=Hartley', txt)
 
-    def test_review_gathers_migrates_legacy_dismissed_and_logs_it(self) -> None:
-        # #48: `gather_review` calls `cooccur.run_cooccur`, which can migrate
+    def test_people_together_migrates_legacy_dismissed_and_logs_it(self) -> None:
+        # #48: `gather_together` calls `cooccur.run_cooccur`, which can migrate
         # a legacy `.cache/cooccur_dismissed.json` forward on its own - the
         # one write this "human gate: every write is preview -> confirm"
         # module allows without a confirm step. It must never be silent:
@@ -184,7 +202,7 @@ class HomeAndChromeTests(_ServeCase):
 
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            serve.gather_review(self.state)
+            serve.gather_together(self.state)
 
         self.assertTrue(new_path.exists())
         self.assertFalse(legacy_path.exists())
@@ -274,6 +292,53 @@ class SecurityTests(_ServeCase):
                              headers={'Content-Type': 'application/json',
                                       'X-FHA-CSRF': 'deadbeef' * 4})
         self.assertEqual(s, 403)
+
+
+class PagesOnDiskTests(_ServeCase):
+    """The pages on disk hold nothing of one session: serve puts the security
+    token, the port and the counts in as it sends a page."""
+    needs_snapshot = True
+
+    def test_no_file_on_disk_holds_the_token(self):
+        self.req('GET', '/')
+        token = self.state.csrf_token.encode('ascii')
+        files = [p for p in (self.root / '.cache').rglob('*') if p.is_file()]
+        self.assertGreater(len(files), 50)
+        self.assertEqual([str(p) for p in files if token in p.read_bytes()], [])
+        page = (self.state.snapshot_dir / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('<meta name="fha-csrf" content="">', page)
+
+    def test_every_page_is_sent_with_the_token_the_port_and_the_counts(self):
+        review, inbox = serve._counts(self.state)
+        folder = self.state.snapshot_dir
+        pages = [next((folder / sub).glob('*.html')) for sub in ('persons', 'sources', 'places')]
+        for page in [folder / 'index.html', *pages]:
+            path = '/' + page.relative_to(folder).as_posix()
+            s, d, h = self.req('GET', path)
+            self.assertEqual((s, h['Cache-Control']), (200, 'no-store'), path)
+            self.assertEqual(int(h['Content-Length']), len(d))
+            txt = d.decode('utf-8')
+            self.assertEqual(txt.count(self.state.csrf_token), 1, path)
+            self.assertIn(f'<meta name="fha-csrf" content="{self.state.csrf_token}">', txt)
+            self.assertIn(f'127.0.0.1:{self.port} - this machine only', txt)
+            self.assertIn(f'data-wb-counts="review">{review}<', txt)
+            self.assertIn(f'data-wb-counts="inbox">{inbox}<', txt)
+
+    def test_a_records_own_words_never_get_the_token(self):
+        # A record that quotes the place the token goes: only the page's own
+        # head is filled in.
+        page = next((self.root / 'people').rglob('hartley__thomas_edward_p-de957bcda1.md'))
+        text = page.read_text(encoding='utf-8')
+        page.write_text(text.replace(
+            '## Biography\n', '## Biography\n\n<meta name="fha-csrf" content="">\n'
+            '[look](https://example.org/?q=<meta name="fha-csrf" content="">)\n', 1), encoding='utf-8')
+        self.assertNotEqual(page.read_text(encoding='utf-8'), text)
+        time.sleep(serve._MEMO_TTL + 0.1)
+        s, d, _h = self.req('GET', '/persons/p-de957bcda1.html')
+        self.assertEqual(s, 200)
+        self.assertIn(b'&lt;meta name=', d)
+        self.assertEqual(d.count(self.state.csrf_token.encode('ascii')), 1)
+        self.assertLess(d.index(self.state.csrf_token.encode('ascii')), d.index(b'</head>'))
 
 
 class FindTests(_ServeCase):
@@ -1275,6 +1340,17 @@ class DisposabilityTests(_ServeCase):
 
 
 class PreflightTests(_ServeCase):
+    def test_an_index_made_before_an_update_of_the_tools_is_rebuilt_at_the_start(self):
+        db = self.root / '.cache' / 'index.sqlite'
+        key = "SELECT value FROM meta WHERE key='tools_fingerprint'"
+        with contextlib.closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute("UPDATE meta SET value='older' WHERE key='tools_fingerprint'")
+        result = serve.run_serve_preflight(self.root, port=0)
+        self.assertEqual((result.ok, result.data['index_built']), (True, True), result.messages)
+        with contextlib.closing(sqlite3.connect(str(db))) as conn:
+            self.assertNotEqual(conn.execute(key).fetchone()[0], 'older')
+        self.assertFalse(serve.run_serve_preflight(self.root, port=0).data['index_built'])
+
     def test_preflight_ok(self):
         r = serve.run_serve_preflight(self.root, port=0)
         self.assertTrue(r.ok)
@@ -2107,7 +2183,7 @@ class EchoTests(unittest.TestCase):
 class StalenessMemoTests(_ServeCase):
     """Cleanup task 1: `snapshot_is_stale`'s record-tree walk used to run on
     EVERY page GET, and twice on a stale hit (once before `ensure_snapshot`
-    takes the lock, again just inside it). `_newest_input_mtime_cached` memos
+    takes the lock, again just inside it). `_input_times_cached` memos
     the walk for `_MEMO_TTL` seconds; `invalidate_snapshot` drops the memo
     immediately so a serve-side write is never masked by the TTL."""
     needs_snapshot = True
@@ -2118,13 +2194,13 @@ class StalenessMemoTests(_ServeCase):
         with self.state._memo_lock:
             self.state._mtime_memo = None
         calls = {'n': 0}
-        orig = serve._newest_mtime_under
+        orig = serve._input_times_under
 
-        def counting(base):
+        def counting(base, key):
             calls['n'] += 1
-            return orig(base)
+            return orig(base, key)
 
-        serve._newest_mtime_under = counting
+        serve._input_times_under = counting
         try:
             serve.snapshot_is_stale(self.state)
             first = calls['n']
@@ -2132,7 +2208,7 @@ class StalenessMemoTests(_ServeCase):
             serve.snapshot_is_stale(self.state)
             self.assertEqual(calls['n'], first, 'a second call within the TTL must reuse the memo')
         finally:
-            serve._newest_mtime_under = orig
+            serve._input_times_under = orig
 
     def test_staleness_still_detected_after_a_record_edit(self):
         self.assertFalse(serve.snapshot_is_stale(self.state))
@@ -2159,10 +2235,10 @@ class StalenessMemoTests(_ServeCase):
 
 class SnapshotDeletionFreshnessTests(_ServeCase):
     """#48: a DELETED record is invisible to the mtime watermark above -
-    removing a file raises no OTHER file's mtime, so `_newest_input_mtime`
+    removing a file raises no OTHER file's mtime, so the newest time
     alone would keep reading the snapshot as current over a source that no
     longer exists. `snapshot_is_stale` ORs a path-manifest check on top of it
-    (`_snapshot_input_manifest_cached` vs `state._snapshot_manifest`,
+    (`_input_times_cached` vs `state._snapshot_manifest`,
     captured the moment `ensure_snapshot` last rebuilt) to catch exactly
     that, the same additive design as `open_index_db`/`photoindex_status`."""
     needs_snapshot = True
@@ -2177,7 +2253,6 @@ class SnapshotDeletionFreshnessTests(_ServeCase):
         # reload would have, rather than sleep in a test.
         with self.state._memo_lock:
             self.state._mtime_memo = None
-            self.state._manifest_memo = None
         self.assertTrue(serve.snapshot_is_stale(self.state))
 
     def test_a_rebuild_clears_the_staleness(self):
@@ -2185,12 +2260,10 @@ class SnapshotDeletionFreshnessTests(_ServeCase):
         target.unlink()
         with self.state._memo_lock:
             self.state._mtime_memo = None
-            self.state._manifest_memo = None
         self.assertTrue(serve.snapshot_is_stale(self.state))
         serve.ensure_snapshot(self.state)
         with self.state._memo_lock:
             self.state._mtime_memo = None
-            self.state._manifest_memo = None
         self.assertFalse(serve.snapshot_is_stale(self.state))
 
     def test_deleting_fha_yaml_marks_the_snapshot_stale(self):
@@ -2199,18 +2272,17 @@ class SnapshotDeletionFreshnessTests(_ServeCase):
         # directory entry), so the pre-existing mtime-only watermark above
         # already catches that specific case on its own - the manifest fix
         # is untested by it. fha.yaml is one of the three SINGLETON files
-        # `_newest_input_mtime`/`_snapshot_input_manifest` stat directly (no
+        # `_input_times` stats directly (no
         # parent-directory walk at all): deleting it changes no other file's
         # mtime, so only the #48 manifest half can see it go missing.
         self.assertFalse(serve.snapshot_is_stale(self.state))
         (self.root / 'fha.yaml').unlink()
         with self.state._memo_lock:
             self.state._mtime_memo = None
-            self.state._manifest_memo = None
         self.assertTrue(serve.snapshot_is_stale(self.state))
 
     def test_removing_a_whole_tracked_directory_marks_the_snapshot_stale(self):
-        # A directory that vanishes ENTIRELY makes `_newest_mtime_under`
+        # A directory that vanishes ENTIRELY makes `_input_times_under`
         # return 0.0 for it (base.exists() is False) - that can only LOWER
         # the watermark's running max, never raise it, so the mtime-only
         # check structurally cannot flag this. Only the #48 manifest (every
@@ -2219,7 +2291,6 @@ class SnapshotDeletionFreshnessTests(_ServeCase):
         shutil.rmtree(self.root / 'notes')
         with self.state._memo_lock:
             self.state._mtime_memo = None
-            self.state._manifest_memo = None
         self.assertTrue(serve.snapshot_is_stale(self.state))
 
 
@@ -2296,13 +2367,13 @@ class ReviewPairTests(_ServeCase):
         def claim(n: str) -> dict:
             return {'id': f'c-{n * 10}', 'source_id': f's-{n * 10}', 'source_title': f'Record {n}',
                     'type': 'birth', 'value': 'born', 'date_edtf': '1840', 'place_text': None,
-                    'place_shown': 'Fairview' if n == '1' else ''}
+                    'place_shown': 'Fairview' if n == '1' else '', 'negated': 0}
         kinds = ('corroborates', 'contradicts', 'may disagree')
         found = {'status': 'ok', 'unscoped': [], 'groups': [
-            {'person_id': 'p-aaaaaaaaaa', 'person_name': 'Thomas Hartley',
+            {'person_id': 'p-de957bcda1', 'person_name': 'Thomas Edward Hartley',
              'pairs': [{'kind': kind, 'claim_a': claim('1'), 'claim_b': claim('2')} for kind in kinds]}]}
         with mock.patch.object(serve.xref_mod, 'run_xref', return_value=found):
-            items = serve.gather_review(self.state)['items']
+            items = serve.gather_pairs(self.state)['people'][0]['items']
         self.assertEqual(
             [(i['kind'], i['headline']) for i in items if i['actions'] == 'xref'],
             [('corroboration', 'Do these two claims corroborate each other?'),
@@ -2310,7 +2381,7 @@ class ReviewPairTests(_ServeCase):
              ('possible contradiction',
               'The dates agree. Can both places be right, such as a town and the county it is in?')])
         pair = next(i for i in items if i['actions'] == 'xref')
-        self.assertTrue(pair['pair_a'].startswith('born @ Fairview ('), pair['pair_a'])
+        self.assertTrue(pair['pair_a'].startswith('born @ Fairview (1840, '), pair['pair_a'])
         self.assertTrue(pair['pair_b'].startswith('born ('), pair['pair_b'])
 
 
@@ -2321,7 +2392,7 @@ class ReviewPagingTests(_ServeCase):
 
     def setUp(self) -> None:
         super().setUp()
-        # Three things wait in the example, too few to page: six of its facts wait again.
+        # One fact waits in the example, too few to page: six of its facts wait again.
         with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
             conn.execute("UPDATE claims SET status = 'suggested', reviewed = NULL WHERE id IN "
                          "(SELECT id FROM claims WHERE status = 'accepted' ORDER BY id LIMIT 6)")
@@ -2502,11 +2573,11 @@ class BackgroundBuildTests(_ServeCase):
         self.builds = []
         real = serve._build_snapshot_pages
 
-        def slow(state, out_dir, ctx):
+        def slow(state, out_dir):
             self.builds.append(out_dir)
             self.entered.set()
             self.gate.wait(60)
-            return real(state, out_dir, ctx)
+            return real(state, out_dir)
         self.patches = [mock.patch.object(serve, '_build_snapshot_pages', slow),
                         mock.patch.object(serve, '_BUILD_WAIT_SECONDS', 0.3)]
         for p in self.patches:
@@ -2596,7 +2667,7 @@ class BackgroundBuildTests(_ServeCase):
     def test_a_new_session_shows_the_last_sessions_pages_with_its_own_token(self):
         old_token = self.state.csrf_token
         restarted = serve.ServeState(self.root, self.config, self.port)
-        self.assertEqual(restarted.snapshot_token, old_token)
+        self.assertTrue(restarted.pages_adopted)
         self.httpd.state = restarted
         self.state = restarted
         s, d, _h = self.req('GET', '/')
@@ -2608,7 +2679,30 @@ class BackgroundBuildTests(_ServeCase):
         self.wait_for_build()
         s, d, _h = self.req('GET', '/')
         self.assertNotIn('rebuilding its pages', d.decode('utf-8'))
-        self.assertEqual(restarted.snapshot_token, restarted.csrf_token)
+        self.assertIn(f'content="{restarted.csrf_token}"', d.decode('utf-8'))
+
+    def test_pages_written_with_a_token_in_them_never_send_it(self):
+        # Pages from tools that wrote the token, the port and the counts into
+        # every page, and their `.session` note (token, port, day).
+        old_token, folder = 'ab' * 16, self.state.snapshot_dir
+        for page in folder.rglob('*.html'):
+            text = page.read_text(encoding='utf-8')
+            for empty, was in (('name="fha-csrf" content="', old_token),
+                               ('<span>127.0.0.1:', '4321'), ('data-wb-counts="review">', '77')):
+                text = text.replace(empty, empty + was, 1)
+            page.write_text(text, encoding='utf-8')
+        (folder / '.session').write_text(f'{old_token}\n4321\n2026-12-01\n', encoding='utf-8')
+        self.httpd.state = self.state = serve.ServeState(self.root, self.config, self.port)
+        s, d, h = self.req('GET', '/')
+        self.assertEqual((s, h['Cache-Control']), (200, 'no-store'))
+        txt = d.decode('utf-8')
+        self.assertNotIn(old_token, txt)
+        self.assertIn(f'name="fha-csrf" content="{self.state.csrf_token}"', txt)
+        self.assertIn(f'127.0.0.1:{self.port} - this machine only', txt)
+        self.assertIn('data-wb-counts="review">77<', txt)
+        self.assertIn('as it was on 2026-12-01', txt)
+        s, _d, _h = self.req('POST', '/api/run', body=b'{}', headers={'X-FHA-CSRF': old_token})
+        self.assertEqual(s, 403)
 
     def test_no_pages_yet_says_reload_in_a_while(self):
         for name in ('site', 'site-b'):
@@ -2672,7 +2766,7 @@ class SlowArchiveTests(_ServeCase):
     def test_a_failed_build_is_shown_and_not_started_again_until_something_changes(self):
         calls = []
 
-        def failing(state, out_dir, ctx):
+        def failing(state, out_dir):
             calls.append(out_dir)
             time.sleep(0.3)
             return serve.Result(ok=False, exit_code=1).add('error', 'DISK FULL')
@@ -2705,7 +2799,7 @@ class SlowArchiveTests(_ServeCase):
     def test_review_shows_the_whole_queue_while_a_report_rebuilds_the_index(self):
         # A command that is not `fha index` can rebuild it too (`fha report`,
         # `fha site`). The tables used to be empty meanwhile, and /review
-        # could say "the queue is clear".
+        # could say "No open facts".
         expected = len(serve.gather_review(self.state)['items'])
         self.assertGreater(expected, 0)
         real = index_mod._index_places
@@ -2736,6 +2830,13 @@ class SlowArchiveTests(_ServeCase):
 
     def test_review_never_reads_the_index_while_a_build_rebuilds_it(self):
         import claim as claim_mod
+        # The example has one open fact; with a second the queue is not empty after it is accepted.
+        result = claim_mod.run_claim_new(
+            self.root, source_id='s-4f5f215e60', claim_type='occupation', value='Clerk',
+            persons=['p-de957bcda1'], status='suggested')
+        self.assertTrue(result.ok, result.messages)
+        index_mod.build_index(self.root, self.config)
+        self.state._review_memo = None
         expected_before = len(serve.gather_review(self.state)['items'])
         self.assertGreater(expected_before, 0)
         claims = [i for i in serve.gather_review(self.state)['items'] if i.get('actions') == 'claim']
@@ -2756,7 +2857,7 @@ class SlowArchiveTests(_ServeCase):
                 self.assertEqual(s, 200)
                 m = re.search(rb'data-wb-counts="review">(\d+)<', d)
                 counts.append(int(m.group(1)))
-                self.assertNotIn(b'the queue is clear', d)
+                self.assertNotIn(b'No open facts', d)
                 time.sleep(0.5)
             self.wait_for_build()
         expected = len(serve.gather_review(self.state)['items'])
@@ -2805,7 +2906,7 @@ class ReviewGatherDoesNotHoldUpSavesTests(_ServeCase):
         # The gather that overlapped the index rebuild was not kept.
         s, d, _h = review['answer']
         self.assertEqual(s, 200)
-        self.assertNotIn(b'the queue is clear', d)
+        self.assertNotIn(b'No open facts', d)
         expected = len(serve.gather_review(self.state)['items'])
         self.assertIn(f'data-wb-counts="review">{expected}<'.encode(), d)
 
@@ -2960,10 +3061,14 @@ class RangeRequestTests(_ServeCase):
             s, _d, _h = self.get('bytes=0-9', url=p)
             self.assertEqual(s, 404, p)
 
-    def test_snapshot_pages_answer_ranges_too(self):
-        s, d, h = self.get('bytes=0-14', url='/')
+    def test_snapshot_files_answer_ranges_too_and_a_page_comes_whole(self):
+        s, d, h = self.get('bytes=0-14', url='/assets/styles.css')
         self.assertEqual(s, 206)
         self.assertEqual(len(d), 15)
+        # A page is filled in for this session as it is sent, so whole.
+        s, d, h = self.get('bytes=0-14', url='/')
+        self.assertEqual(s, 200)
+        self.assertIn(b'</html>', d)
 
 
 class KeepAliveHygieneTests(_ServeCase):

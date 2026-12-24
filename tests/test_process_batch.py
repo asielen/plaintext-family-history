@@ -31,6 +31,7 @@ from tests.test_process_more_and_people import THOMAS, Base
 
 
 FHA = _lib.fha_launcher()       # a bare `fha` is refused by PowerShell
+QUOTE = '"' if os.name == 'nt' else "'"
 
 
 class BatchBase(Base):
@@ -206,8 +207,8 @@ class OnePreviewOneYes(BatchBase):
         self.file('inbox/ash.txt', b'ash')
         self.file('inbox/elm.txt', b'ash')                  # the same file twice
         _rc, out, _err = self.run_cli('inbox/*')
-        for command in ('process "inbox/farm.png" --type photo --dest', 'process "inbox/loose/*"',
-                        'process "inbox/elm.txt"', 'photoindex`'):
+        for command in ('process inbox/farm.png --type photo --dest', f'process {QUOTE}inbox/loose/*{QUOTE}',
+                        'process inbox/elm.txt', 'photoindex`'):
             self.assertIn(f'`{FHA} {command}', out)
         self.assertNotIn('`fha ', out)
 
@@ -232,8 +233,9 @@ class OnePreviewOneYes(BatchBase):
 
     def test_it_says_what_it_is_doing_before_the_long_look(self):
         said = []
-        with mock.patch.object(process, 'scan_ids_in_tree', side_effect=lambda _root: said.append(
-                sys.stdout.getvalue()) or set()):
+        begin = process._BatchRun
+        with mock.patch.object(process, '_BatchRun', side_effect=lambda *a: said.append(
+                sys.stdout.getvalue()) or begin(*a)):
             self.run_cli(*self.three_letters())
         self.assertEqual(said, ['Looking at 3 files and comparing them with your archive...\n'])
 
@@ -485,13 +487,13 @@ class WhatIsOneItem(BatchBase):
         for extra in ([], ['--type', 'letter']):
             rc, _out, err = self.run_cli('inbox/farm', *extra)
             self.assertEqual(rc, EXIT_ERRORS)
-            self.assertIn('fha process "inbox/farm/*"', err)
+            self.assertIn(f'process {QUOTE}inbox/farm/*{QUOTE}', err)
 
     def test_what_cannot_be_filed_is_named_and_the_rest_goes_in(self):
         self.three_letters()
         rc, out, _err = self.run_cli('inbox/scans/ash.txt', 'inbox/scans', 'inbox/nosuch.txt', 'inbox/*.wav')
         self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1))
-        self.assertIn('fha process "inbox/scans/*"', out)
+        self.assertIn(f'fha process {QUOTE}inbox/scans/*{QUOTE}', out)
         self.assertIn('file not found: inbox/nosuch.txt', out)
         self.assertIn('nothing there matches', out)
 
@@ -548,13 +550,13 @@ class Doubles(BatchBase):
         self.file('inbox/again.txt', b'the lodge letter')
         said = self.advice('inbox/farm.png')
         self.assertIn('which you already have. The copy you have has no source yet', said)
-        self.assertIn(f'`{FHA} process "photos/1880/farm.png"`', said)
-        self.assertNotIn('process "inbox', said)
-        self.assertIn(f'`{FHA} process "documents/letter/lodge.txt"`', self.advice('inbox/again.txt'))
+        self.assertIn(f'`{FHA} process photos/1880/farm.png`', said)
+        self.assertNotIn('process inbox', said)
+        self.assertIn(f'`{FHA} process documents/letter/lodge.txt`', self.advice('inbox/again.txt'))
         rc, _out, err = self.run_cli('photos/1880/farm.png')
         self.assertEqual((rc, self.record()['meta']['files'][0]['file']), (EXIT_CLEAN, 'photos/1880/farm.png'), err)
         # Now that it has one, the only other way is a second source.
-        self.assertIn(f'`{FHA} process "inbox/farm.png"`', self.advice('inbox/farm.png'))
+        self.assertIn(f'`{FHA} process inbox/farm.png`', self.advice('inbox/farm.png'))
 
     def test_the_copies_he_has_are_read_together(self):
         for n in range(1, 4):
@@ -565,7 +567,7 @@ class Doubles(BatchBase):
         self.assertEqual([len(read) for read in self.reads], [3, 3])
         with mock.patch.object(process, '_read_many_keywords', side_effect=process.ExiftoolUnavailableError('gone')), \
                 mock.patch.object(process, '_run_exiftool_read_keywords', REAL_READER):
-            self.assertIn(f'`{FHA} process "inbox/farm1.png"`', self.advice('inbox/farm1.png'))
+            self.assertIn(f'`{FHA} process inbox/farm1.png`', self.advice('inbox/farm1.png'))
 
     def test_a_double_with_notes_of_its_own_says_so(self):
         self.file('documents/letter/lodge.txt', b'the lodge letter')
@@ -645,7 +647,30 @@ class Doubles(BatchBase):
         self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1))
         self.assertEqual((self.archive / 'photos/_from-archive/IMG_1.png').read_bytes(), _png(1))
         self.assertEqual((self.archive / 'inbox/b/IMG_1.png').read_bytes(), _png(2))
-        self.assertIn('fha process "inbox/b/IMG_1.png" --type photo --dest b', out)
+        self.assertIn('fha process inbox/b/IMG_1.png --type photo --dest b', out)
+
+    def test_a_command_for_one_item_keeps_what_he_typed(self):
+        """`--dest` does not fit a copy that lies in the library, nor `--dest` and `--variants` a document."""
+        self.file('photos/1880/barn.png', _png(3, b'a caption'))
+        self.catalog('photos/1880/barn.png')
+        self.file('inbox/barn.png', _png(3))
+        self.file('inbox/loose/ash.txt', b'ash')
+        self.file('inbox/mixed/elm.txt', b'elm')
+        self.file('inbox/mixed/elm.png', _png(7))
+        for number, name in enumerate(('a/farm.png', 'a/farm-back.png', 'b/farm.png', 'b/farm-back.png')):
+            self.file(f'inbox/{name}', _png(100 + number))
+        _rc, out, _err = self.run_cli('inbox/*', 'inbox/a/*', 'inbox/b/*', '--dest', 'Trip', '--date', '1901',
+                                      '--variants', 'one', '--dry-run')
+        for command in ('photos/1880/barn.png --date 1901 --variants one',
+                        f'{QUOTE}inbox/loose/*{QUOTE} --date 1901',
+                        f'{QUOTE}inbox/mixed/*{QUOTE} --date 1901 --dest Trip --variants one',
+                        'inbox/b/farm.png inbox/b/farm-back.png --type photo --date 1901 --dest b --variants one'):
+            self.assertIn(f'`{FHA} process {command}`', out)
+        for name in ('a/will.txt', 'b/will.txt'):
+            self.file(f'inbox/{name}', b'the will')
+        _rc, out, _err = self.run_cli('inbox/a/will.txt', 'inbox/b/will.txt', '--type', 'other', '--date', '1901',
+                                      '--variants', 'one', '--dry-run')
+        self.assertIn(f'`{FHA} process inbox/b/will.txt --type other --date 1901`', out)
 
     def test_two_letters_of_one_name_are_both_filed(self):
         self.file('inbox/a/page.txt', b'one')
@@ -801,7 +826,7 @@ class FoldersThatJoinOneSource(BatchBase):
         rc, out, _err = self.run_cli('inbox/*')
         self.assertEqual((rc, len(self.records())), (EXIT_WARNINGS, 1))
         self.assertIn('File its photos into another folder of your photo library: '
-                      f'`{FHA} process "inbox/reunion 2" --dest 1880s`', out)
+                      f'`{FHA} process {_lib.shell_quote("inbox/reunion 2")} --dest 1880s`', out)
         self.assertEqual(self.run_cli('inbox/reunion 2', '--dest', '1880s')[0], EXIT_CLEAN)
         self.assertEqual((self.archive / 'photos/1880s/table.png').read_bytes(), _png(2))
 
@@ -941,14 +966,14 @@ class OneLook(BatchBase):
         self.file('inbox/will.pdf', b'%PDF-1 will')
         alone = []
         process._run_exiftool_read_keywords = self.kept_reader(alone)
-        with mock.patch.object(process, 'scan_ids_in_tree', wraps=process.scan_ids_in_tree) as scans, \
+        with mock.patch.object(_lib, 'scan_ids_in_tree', wraps=_lib.scan_ids_in_tree) as scans, \
                 mock.patch.object(process, 'mint_ids', wraps=process.mint_ids) as mints:
             rc, _out, err = self.run_cli('inbox/*')
         self.assertEqual((rc, len(self.records())), (EXIT_CLEAN, 7), err)
         self.assertEqual((len(self.reads), len(self.reads[0]), len(self.indexed)), (1, 7, 1))
         self.assertEqual(alone, [])
         self.assertEqual((scans.call_count, mints.call_count), (1, 7))
-        self.assertTrue(all(call.kwargs.get('existing') for call in mints.call_args_list))
+        self.assertTrue(all(call.kwargs.get('used') for call in mints.call_args_list))
 
     def kept_reader(self, alone):
         """The real reader, with the one-file exiftool start under it counted."""

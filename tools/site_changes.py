@@ -39,10 +39,7 @@ ALWAYS A FULL BUILD (`plan_changed_build` returns the reason): no record
 for this folder, a record from other tools or another mode (shared, linked
 preview, workbench), a site folder that is not as the record left it (a
 file added, removed or edited by hand), a linked preview on a stale index,
-the workbench (it bakes per-session values into every page; to use this
-there, serve.py `_build_snapshot_pages` would copy the pages on show into
-the folder being built and first move those values out of the pages), and,
-found after the pages are written, a shared page that went (a family or
+and, found after the pages are written, a shared page that went (a family or
 gallery page, a menu item `site_menu` does not write into the pages, or a
 page with no menu markers) with no privacy change waiting, since a page
 left as it was would still link it. A photo catalog that is out of date
@@ -75,16 +72,32 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     time, of the same event: `source_page_neighbours`);
   - place pages: the places of those claims, before and after, a changed
     place, every place inside it (and their claims' people and sources) and
-    every place above (`within:`); every place page when a story changed;
+    every place above (`within:`), the one it was moved out of too; every
+    place page when a story changed;
+  - what an event says of its records, people and place on other pages: when
+    a record it lists, one of its people or its place changed, its guests'
+    pages and its place's page, with the places above;
+  - for a changed place, the families of everyone born, baptised, married,
+    dead or buried there ("Daughter Ethel born in Easton"), and every record
+    and place that lists one of them ("born in Easton" beside the name);
   - the person and record pages a changed reading of a place reaches
     (`_place_reading_pages`): when a place's name, alternate names,
     hierarchy, `within:` or history changes, everyone on a birth, marriage,
     death, baptism or burial record whose place reads differently now, by
     its id or only in words, and every record of the same event of theirs.
     A person for whom another record leads the fact now is a seed;
-  - pages that link a seed in prose (the index's `citations`), and pages
-    that used an outside file that changed, came or went (each page records
-    the files it used, `_memo` passing them on to the pages that reuse a
+  - pages that link a seed in words (the index's `citations`, and the notes
+    in places.yaml), by an id, a name, an old id of a merged record or the
+    id of one of its facts; the words of a fact are also on the pages of its
+    people and places (`_pages_showing_words`);
+  - when a name gains or loses a holder and two records had it, before or
+    after, every page whose words link by that name, which links nobody
+    while two have it, and both holders' pages (`_pages_of_shared_names`);
+    a record that names its people or places so counts as changed;
+  - the pages of people that cite a record about a changed person ("About
+    Margaret Cole", in the page's list of records);
+  - pages that used an outside file that changed, came or went (each page
+    records the files it used, `_memo` passing them on to the pages that reuse a
     portrait or transcript, and a page that plays a recording counts it), or
     a recording left off for want of ffmpeg, once ffmpeg is installed;
   - after a build that could not read the photo catalog, once it can: the
@@ -128,6 +141,15 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
   - `skipped`: a page a build written in place into a shared folder could
     not build (`skipped_entries`); a record page keeps its last good
     version and the next build tries it again.
+
+THE WORKBENCH (`fha serve`, mode 'workbench') leaves nothing for later: its
+folder must equal a full build. What the others note as `related` it
+rebuilds, and what they note for every page builds every page
+(`_WORKBENCH_FULL`, `workbench_needs_every_page`). It also compares what
+only its pages show (`_SiteBuilder.workbench_decisions`), and when the photo
+catalog goes out of date it draws the pages that show it again without it
+(`photos_gone`).
+
 While the log holds anything, a shared folder carries `NOT_READY_FILE`
 until the full build (`finish_build`). A log that exists but cannot be read reads as a privacy change on every page
 (`_lib.pending_rebuild_read`), and the next quick build is a full one.
@@ -148,8 +170,8 @@ from pathlib import Path
 
 from _lib import (
     PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT,
-    RECORDING_SUFFIXES, db_mtime, normalize_id, pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path,
-    pending_rebuild_read, record_freshness_snapshot, record_manifest_is_stale,
+    RECORDING_SUFFIXES, NotingNames, citation_rows, db_mtime, normalize_id, pending_rebuild_add,
+    pending_rebuild_clear, pending_rebuild_path, pending_rebuild_read, record_freshness_snapshot, record_manifest_is_stale,
 )
 import site_css
 import site_journal
@@ -212,6 +234,9 @@ _SHOWN_ON_PHOTO_PAGES = (
 CATALOG_HELD = 'held:'
 # How far, in family steps, a person's change shows on relatives' pages.
 _KIN_REACH = 3
+# The facts of a relative a person's timeline shows, with their place
+# (`_lib.family_life_events`).
+_FAMILY_FACTS = ('birth', 'baptism', 'marriage', 'death', 'burial')
 
 
 def after_changes(manifest: dict | None, after: dict,
@@ -379,6 +404,15 @@ def index_is_stale(archive_root: Path) -> bool:
     return snapshot.newest > mtime or record_manifest_is_stale(archive_root, snapshot.manifest)
 
 
+def records_moved(archive_root: Path, inputs: dict) -> bool:
+    """Was a record saved since `inputs` was listed, or since the index read
+    it (a save whose index update has not finished)? Each file's time is
+    held against the one the index kept for it, never against the index's
+    own: a record dated in the future by a wrong clock would otherwise look
+    newer than every index."""
+    return scan_inputs(archive_root) != inputs or record_manifest_is_stale(archive_root)
+
+
 def build_mode(linked: bool, workbench: bool) -> str:
     return 'workbench' if workbench else ('linked' if linked else 'standalone')
 
@@ -454,24 +488,105 @@ def record_reach(builder) -> dict:
         event(eid)[2].add(lid)
     events = {eid: [sorted(a), sorted(b), sorted(c)] for eid, (a, b, c) in found.items()}
     # Which record pages link each record in their prose ([[p-…]]).
-    units_of = {}
-    for rel, rid in records.items():
-        units_of[rel] = f'{rid[:1].lower()}:{rid}'
+    pages_of = _pages_showing_words(builder, records)
     cited: dict[str, set[str]] = {}
-    for token, rel in conn.execute(
-            "SELECT DISTINCT token, path FROM citations WHERE kind IN ('P', 'S', 'L', 'E')"):
-        rel = str(rel or '').replace('\\', '/')
-        unit = units_of.get(rel)
-        if unit is None and rel.startswith('places/'):
-            lid = _id_in_name(rel, 'l')
-            unit = f'l:{lid}' if lid else None
-        if unit:
-            cited.setdefault(normalize_id(str(token)), set()).add(unit)
+
+    def cite(token, units: set[str]) -> None:
+        """Kept under the id typed and the record it opens now: a merged
+        person's or record's other half, a fact's record."""
+        rid = normalize_id(str(token))
+        now = {'p': builder._merge_survivor, 's': builder._kept_source,
+               'c': builder._claim_source}.get(rid[:1])
+        for one in {rid, normalize_id(str(now(rid) or '')) if now else rid} - {''}:
+            if units and one[:1] != 'c':
+                cited.setdefault(one, set()).update(units)
+    # Nearly every row is wanted: read in order, not through a lookup.
+    for token, rel in conn.execute('SELECT DISTINCT token, path FROM citations NOT INDEXED'):
+        cite(token, pages_of(rel))
+    for lid, tokens, _asked in _links_in_place_notes(builder):
+        for token in tokens:
+            cite(token, {f'l:{lid}'})
     return {'sources': sources, 'steps': steps, 'records': records, 'attached': attached,
             'generated': sorted(generated), 'events': events,
             'cited_by': {rid: sorted(keys) for rid, keys in cited.items()},
             'questions': {rel: sorted(pids) for rel, pids in builder.question_refs.items()},
             'copies': dict(sorted(builder._source_copy_map().items()))}
+
+
+def _pages_showing_words(builder, records: dict[str, str]):
+    """For a file of the archive (its path in the index), the record pages
+    that show its words: its own record's page, for an open question the page
+    of everyone it is about, and for a record with a link in the words of a
+    fact, the pages of that fact's people and places too. `records` is
+    `record_reach`'s: {path: record id}."""
+    facts: dict[str, set[str]] = {}
+    for sid, pid, lid in builder.conn.execute(
+            'SELECT c.source_id, cp.person_id, c.place_id FROM claims c '
+            "LEFT JOIN claim_persons cp ON cp.claim_id = c.id WHERE c.value LIKE '%[%'"):
+        units = facts.setdefault(normalize_id(str(sid)), set())
+        if pid:
+            units.update(f'p:{one}' for one in _both_ids(builder, pid))
+        units.update(f'l:{one}' for one in _with_larger_places(builder, lid))
+
+    def pages(rel) -> set[str]:
+        rel = str(rel or '').replace('\\', '/')
+        rid = records.get(rel) or (_id_in_name(rel, 'l') if rel.startswith('places/') else None)
+        units = {f'{rid[:1].lower()}:{rid}'} if rid else set()
+        units.update(f'p:{one}' for pid in builder.question_refs.get(rel, ())
+                     for one in _both_ids(builder, pid))
+        return units | facts.get(rid, set())
+    return pages
+
+
+def _links_in_place_notes(builder):
+    """(place id, the records its notes in places.yaml link, the names they
+    link by) for each place. The index keeps no links for that file."""
+    for lid, row in builder.place_meta.items():
+        notes = str(row['notes'] or '')
+        if '[' in notes:
+            asked: set[str] = set()
+            rows = citation_rows(notes.splitlines(), NotingNames(builder.alias_map, asked))
+            yield lid, {normalize_id(str(token)) for token, _kind, _line in rows}, asked
+
+
+def _with_larger_places(builder, lid: str | None) -> list[str]:
+    """A place and every larger place it is in, nearest first."""
+    out: list[str] = []
+    lid = normalize_id(str(lid)) if lid else None
+    while lid and lid not in out:
+        out.append(lid)
+        row = builder.place_meta.get(lid)
+        lid = normalize_id(str(row['within'])) if row is not None and row['within'] else None
+    return out
+
+
+def _pages_of_shared_names(builder, before: dict, now: dict, records: dict[str, str]) -> set[str]:
+    """The pages a name reaches when a second record takes it, or gives it
+    up (`before` and `now`: `site_decisions`' 'alias', {id: [[name, kind]]}).
+    `[[Edwin Pryor]]` links a record only while one record has the name, so
+    this gives every page whose words link by such a name, whoever they
+    meant, and the holders' own pages, which list the stories naming them."""
+    def holders(aliases: dict) -> dict[str, set[str]]:
+        out: dict[str, set[str]] = {}
+        for rid, names in aliases.items():
+            for name, _kind in names:
+                out.setdefault(name, set()).add(rid)
+        return out
+    old, new = holders(before), holders(now)
+    names = {name for name in set(old) | set(new)
+             if old.get(name) != new.get(name)
+             and max(len(old.get(name, ())), len(new.get(name, ()))) > 1}
+    if not names:
+        return set()
+    out = {f'{rid[:1].lower()}:{normalize_id(rid)}'
+           for name in names for rid in old.get(name, set()) | new.get(name, set())}
+    pages_of = _pages_showing_words(builder, records)
+    for name, rel in builder.conn.execute('SELECT name, path FROM names_in_links'):
+        if name in names:
+            out |= pages_of(rel)
+    out |= {f'l:{lid}' for lid, _tokens, asked in _links_in_place_notes(builder)
+            if names & asked}
+    return out
 
 
 @dataclass
@@ -523,6 +638,10 @@ class Plan:
     # rather than noted (`_preview_privacy_seeds`). A shared page that went
     # meanwhile is then noted, as when a privacy change waits.
     privacy_changed: bool = False
+    # The workbench, whose photo catalog went out of date since the last
+    # build: the pages that show anything from it, built again without it
+    # as a full build would (`photos_gone`); None otherwise.
+    photos_gone: set[str] | None = None
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -540,8 +659,6 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     `photos_state`: the photo catalog's size and time and contents now
     (`photo_catalog_state`, the pair the build's journal keeps), worked out
     here when not given."""
-    if mode == 'workbench':
-        return 'the workbench always builds every page'
     if manifest is None:
         return 'there is no record of the last build of this folder'
     if manifest.get('version') != MANIFEST_VERSION:
@@ -563,6 +680,9 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         before, now = old.get(category) or {}, decisions.get(category) or {}
         return {k for k in set(before) | set(now) if before.get(k) != now.get(k)}
 
+    workbench = mode == 'workbench'
+    if workbench and changed_in('row:year'):
+        return 'a new year has begun since the last build'
     units = manifest.get('units') or {}
     deferred: list[tuple[str, str]] = []
     people: set[str] = set()
@@ -590,7 +710,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # page it can place waits for `fha site --linked --full`.
     privacy_extra: set[str] = set()
     private_seen = bool(private)
-    if mode == 'linked':
+    if mode != 'standalone':
         private = _preview_privacy_seeds(builder, private, people, sources, privacy_extra)
     deferred += [(rid, PENDING_REBUILD_PRIVACY) for rid in sorted(private)]
     # The last build could not read the photo catalog for some pages and this
@@ -610,6 +730,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         if ((photos_digest is None or manifest.get('photos_digest') != photos_digest)
                 and not catalog_free):
             deferred.append(('*', PENDING_REBUILD_PRIVACY))
+    gone = photos_gone(builder, units) if workbench else None
 
     # Files outside the records a page read, copied or looked for: rebuild
     # exactly the pages that used one that changed, came or went.
@@ -659,8 +780,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                     "JOIN claim_persons cp ON cp.claim_id = c.id "
                     "WHERE COALESCE(c.place_id, '') = ? AND COALESCE(c.place_text, '') = ?",
                     (lid, text)):
-                if pid in builder.person_pages:
-                    extra.add(f'p:{pid}')
+                extra.update(f'p:{one}' for one in _both_ids(builder, pid))
     # A place whose name, alternate names, hierarchy, `within:` or history
     # changed can read differently beside the other records of a fact, even
     # a record that only writes the place in words: the pages of everyone
@@ -670,6 +790,11 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # its date too, so the person counts as changed.
     people |= changed_in('row:vital_lead')
     extra |= _place_reading_pages(builder, changed_in('row:place_read'))
+    if places or moved:
+        # A place read as another town, or as no home at all, also starts or
+        # ends a stay on the page of every other place those people lived.
+        extra |= _pages_with_people_of(builder, _people_at(
+            builder, places | changed_in('row:within'), {tuple(key) for key in moved}))
     renamed = changed_in('alias')
     for rid in renamed:
         {'p': people, 's': sources, 'l': places, 'e': events}.get(rid[:1].lower(), set()).add(rid)
@@ -680,8 +805,32 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # tree, its family-tree number and charts). No other page says how
     # anyone is related to the home person; the relationship page, which
     # does when asked, is a shared page and always rebuilt.
-    if changed_in('kin:anchor') or changed_in('kin:edge'):
+    # The workbench compares each person's number (below), so there a tie
+    # reaches the two people it joins and their family, like an edit of both.
+    tied = changed_in('kin:edge')
+    if workbench:
+        people |= tied
+    if changed_in('kin:anchor') or (tied and not workbench):
         all_people = True
+
+    # What only the workbench's pages say (`_SiteBuilder.workbench_decisions`).
+    # A family guess names two people; a page shows its family name's own
+    # page above its title, and a place page groups its people by it.
+    guesses = [old.get('row:guess') or {}, decisions.get('row:guess') or {}]
+    for pid in changed_in('row:guess'):
+        people.update(other for ties in guesses for _group, other in ties.get(pid, ()))
+    extra |= {f'p:{one}' for pid in changed_in('row:search_log') | changed_in('row:family_number')
+              for one in _both_ids(builder, pid)}
+    extra |= _pages_with_people_of(builder, changed_in('row:surname_groups'))
+    # A place moved out of a larger one: that one's page, and every place
+    # above it then, no longer counts its people and records.
+    was_in = old.get('row:within') or {}
+    for lid in changed_in('row:within'):
+        above: list[str] = []
+        while lid in was_in and was_in[lid] not in above:
+            lid = was_in[lid]
+            above.append(lid)
+        extra.update(f'l:{up}' for up in above)
 
     old_inputs = manifest.get('inputs') or {}
     changed = sorted(rel for rel in set(inputs) | set(old_inputs)
@@ -691,6 +840,12 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     records = {**old_reach.get('records', {}), **new_reach['records']}
     attached = {**old_reach.get('attached', {}), **new_reach['attached']}
     generated = set(old_reach.get('generated', ())) | set(new_reach['generated'])
+    extra |= _pages_of_shared_names(builder, old.get('alias') or {}, decisions.get('alias') or {},
+                                    new_reach['records'])
+    # A record that names its people or places by name: a second holder of
+    # the name, or one gone, changes whom it is about, not its own file.
+    sources |= {sid for sid in set(old_reach.get('sources') or {}) | set(new_reach['sources'])
+                if (old_reach.get('sources') or {}).get(sid) != new_reach['sources'].get(sid)}
     old_questions = old_reach.get('questions') or {}
     for rel in changed:
         # The linked preview files a research file's open questions on the
@@ -713,7 +868,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
             all_people = all_places = True
             continue
         if rel == _RESEARCH_LOG:
-            all_people = True     # "searched on …" lines on person pages
+            # "searched on …" lines on person pages; the workbench knows whose.
+            all_people = all_people or not workbench
             continue
         if rel.startswith('notes/'):
             # Every other note the site reads feeds a shared page only (the
@@ -750,7 +906,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 known[sid] = trees
 
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
-                      places=places, events=events,
+                      places=places, events=events, guesses=guesses,
                       all_people=all_people, all_places=all_places, units=units)
     # A photo strip's pop-up names the people in each photo it shows and
     # the places it was taken (its `RELATED:` places and its record's), with
@@ -806,16 +962,20 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         restep(sid)
     for sid in sorted(sources):
         restep(sid)
-        gone = (sid not in builder.source_pages
+        left = (sid not in builder.source_pages
                 or (not builder.linked and sid in builder._sources_naming_living))
         for lister in sorted(set(listed_by.get(sid, ())) - {sid}):
             if lister not in builder.source_pages:
                 continue
-            if gone:
+            if left or workbench:
                 rebuild.add(f's:{lister}')
             elif f's:{lister}' not in rebuild:
                 deferred.append((lister, 'related'))
-        if sid in builder.source_pages:
+        if workbench:
+            # Nothing waits here: the pages that listed it (above) and the
+            # ones that would list it now are built again.
+            rebuild.update(f's:{other}' for other in builder.sources_that_would_list(sid))
+        elif sid in builder.source_pages:
             deferred += [(other, 'related') for other in sorted(builder.sources_that_may_list(sid))
                          if f's:{other}' not in rebuild]
     # Prose that links a record by name or ID ([[p-…]]) shows its name, or
@@ -825,14 +985,24 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         cited[rid] = sorted(set(cited.get(rid, ())) | set(keys))
     for rid in people | sources | places | events:
         rebuild.update(cited.get(rid, ()))
+    # A person's page says of a record it cites whom that record is about.
+    for sid in _records_of(builder, people):
+        rebuild.update(key for key in cited.get(sid, ()) if key.startswith('p:'))
     rebuild |= extra | privacy_extra
     # A record page built while the photo catalog was out of date has no row
     # of photos (`site._SiteBuilder._hold_photo_section`): built again once
     # the catalog can be read.
     if builder.photos_conn is not None:
         rebuild |= {key for key, rec in units.items() if rec.get('photos_held')}
-    if back:
-        rebuild |= back
+    rebuild |= (back or set()) | (gone or set())
+    if workbench and tied:
+        rebuild |= {key for key, rec in units.items()
+                    if key not in rebuild and rec.get('swarm') and key[2:] in builder.person_pages
+                    and builder.swarm_ties(key[2:], rec['swarm']) != rec.get('swarm_ties')}
+    if workbench and deferred:
+        # The other sites note these for the next full build. The workbench
+        # has no command of its own to run for one, so it builds it now.
+        return _WORKBENCH_FULL.get(deferred[0][1], 'a file changed that the build cannot place')
     expected = ({f's:{s}' for s in builder.source_pages} | {f'p:{p}' for p in builder.person_pages}
                 | {f'l:{p}' for p in builder.place_pages} | {f'e:{e}' for e in builder.event_views})
     # A page that is new has no record to read back: it is built.
@@ -850,7 +1020,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # or a change that reaches every page, waits (`site_shared`).
     # A privacy decision the preview rebuilt at once counts too: what a photo
     # page or gallery reads includes every privacy decision.
-    privacy_changed = mode == 'linked' and private_seen
+    privacy_changed = mode != 'standalone' and private_seen
     all_shared = privacy_changed or any(entry == '*' or reason in (PENDING_REBUILD_PRIVACY, 'unknown')
                                         for entry, reason in deferred)
     return Plan(rebuild=rebuild, units=units, static_files=manifest.get('static') or [],
@@ -863,7 +1033,90 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 photo_links_changed=(any(changed_in(cat) for cat in _SHOWN_ON_PHOTO_PAGES)
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
-                catalog_free=catalog_free, privacy_changed=privacy_changed)
+                catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone)
+
+
+# Why the workbench builds every page where the other sites leave a note.
+_WORKBENCH_FULL = {PENDING_REBUILD_PRIVACY: 'the settings or the photo catalog changed'}
+
+
+def workbench_needs_every_page(manifest: dict, after: dict, plan: Plan,
+                               patched_menu: frozenset | set) -> bool:
+    """After a quick build of the workbench: may a page it left as it was
+    still show an old menu, or link or miss a photo page? Then every page is
+    built. No other shared page needs asking: whoever links a family,
+    surname, story or gallery page that came or went is rebuilt by the
+    change that made it so (`plan_changed_build`). The same holds for the
+    photo pages when the photo catalog went out of date or came back."""
+    old = manifest.get('decisions') or {}
+
+    def moved(category: str) -> set:
+        return set(old.get(category) or {}) ^ set(after.get(category) or {})
+    return bool(moved('after:menu') - set(patched_menu)
+                or (moved('after:photo') and plan.photos_back is None and plan.photos_gone is None))
+
+
+def _pages_with_people_of(builder, pids: set[str]) -> set[str]:
+    """The people's own pages and the pages of every place their records
+    name, with the larger places those are in."""
+    out = {f'p:{pid}' for pid in pids}
+    if not pids:
+        return out
+    for pid, lid in builder.conn.execute(
+            'SELECT DISTINCT cp.person_id, c.place_id FROM claims c '
+            'JOIN claim_persons cp ON cp.claim_id = c.id WHERE c.place_id IS NOT NULL'):
+        about = bool(pids & _both_ids(builder, pid))
+        while about and lid and f'l:{lid}' not in out:
+            lid = normalize_id(str(lid))
+            out.add(f'l:{lid}')
+            lid = builder.place_meta[lid]['within'] if lid in builder.place_meta else None
+    return out
+
+
+def _both_ids(builder, pid: str) -> set[str]:
+    """A person's id and, merged into another record, that one's: what the
+    old id's facts and ties say is on both their pages."""
+    return {pid, builder._merge_survivor(pid)}
+
+
+def _with_merged(builder, pids: set[str]) -> set[str]:
+    """`pids` and everyone merged into one of them, whose facts still name
+    the old id and show on the survivor's page."""
+    return pids | {pid for pid, row in builder.person_meta.items()
+                   if row['merged_into'] and builder._merge_survivor(pid) in pids}
+
+
+def _records_of(builder, pids: set[str]) -> set[str]:
+    """Every record with a fact about one of `pids`, or that names them in
+    its `people:` or as a speaker."""
+    pids = _with_merged(builder, pids)
+    out = {sid for pid in pids for sid in builder.speaker_sources.get(pid, ())}
+    marks = ','.join('?' * len(pids))
+    for sql in ('SELECT DISTINCT c.source_id FROM claims c JOIN claim_persons cp '
+                'ON cp.claim_id = c.id WHERE cp.person_id',
+                'SELECT DISTINCT source_id FROM source_people WHERE person_id'):
+        out.update(normalize_id(str(sid)) for (sid,) in builder.conn.execute(
+            f'{sql} IN ({marks})', sorted(pids)))
+    return out
+
+
+def _people_at(builder, places: set[str], written: set[tuple[str, str]]) -> set[str]:
+    """Everyone on a claim at one of `places` or a place inside one, or at
+    one written as in `written` ((l-id, words) pairs)."""
+    def inside(lid: str | None) -> bool:
+        seen: set[str] = set()
+        while lid and lid not in seen:
+            if lid in places:
+                return True
+            seen.add(lid)
+            row = builder.place_meta.get(lid)
+            lid = normalize_id(str(row['within'])) if row is not None and row['within'] else None
+        return False
+    return {one for pid, lid, text in builder.conn.execute(
+        "SELECT DISTINCT cp.person_id, COALESCE(c.place_id, ''), COALESCE(c.place_text, '') "
+        'FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id')
+        if (lid, text) in written or inside(normalize_id(str(lid)))
+        for one in _both_ids(builder, pid)}
 
 
 def _place_reading_pages(builder, keys: set[str]) -> set[str]:
@@ -871,20 +1124,22 @@ def _place_reading_pages(builder, keys: set[str]) -> set[str]:
     baptism or burial at one of these places ("l-id|words", as
     `site_decisions` keys 'row:place_read') is held against another record
     of the same person's."""
-    out: set[str] = set()
     facts: set[tuple[str, str]] = set()
     for key in keys:
         lid, text = key.split('|', 1)
-        facts.update((pid, ctype) for pid, ctype in builder.conn.execute(
+        facts.update((one, ctype) for pid, ctype in builder.conn.execute(
             "SELECT DISTINCT cp.person_id, c.type FROM claims c "
             "JOIN claim_persons cp ON cp.claim_id = c.id "
             "WHERE COALESCE(c.place_id, '') = ? AND COALESCE(c.place_text, '') = ? "
-            "AND c.type IN ('birth', 'death', 'marriage', 'baptism', 'burial')", (lid, text)))
-    for pid, ctype in facts:
-        out.add(f'p:{builder._merge_survivor(pid)}')
-        out.update(f's:{normalize_id(str(sid))}' for (sid,) in builder.conn.execute(
-            'SELECT DISTINCT c.source_id FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id '
-            'WHERE cp.person_id = ? AND c.type = ?', (pid, ctype)))
+            "AND c.type IN ('birth', 'death', 'marriage', 'baptism', 'burial')", (lid, text))
+            for one in _both_ids(builder, pid))
+    out = {f'p:{pid}' for pid, _ctype in facts}
+    if facts:
+        out.update(f's:{normalize_id(str(sid))}' for sid, pid, ctype in builder.conn.execute(
+            'SELECT DISTINCT c.source_id, cp.person_id, c.type FROM claims c '
+            'JOIN claim_persons cp ON cp.claim_id = c.id '
+            "WHERE c.type IN ('birth', 'death', 'marriage', 'baptism', 'burial')")
+            if any((one, ctype) in facts for one in _both_ids(builder, pid)))
     return out
 
 
@@ -995,11 +1250,40 @@ def photos_back(builder, units: dict) -> set[str] | None:
     for key, rec in waiting.items():
         asked = rec['no_catalog']
         if (any(str(a).startswith(CATALOG_HELD) for a in asked)
-                or tied.intersection(asked)
-                or any(os.path.normcase(os.path.abspath(p)) in held for p in rec.get('reads') or ())
-                or any(catalog_name_key(ref) in tied for ref in rec.get('walks') or ())):
+                or _uses_catalog(rec, asked, tied, held)):
             out.add(key)
     return out
+
+
+def photos_gone(builder, units: dict) -> set[str] | None:
+    """The other way round (`photos_back`): the last build read the photo
+    catalog and now it is out of date, as after any edit of a person's
+    record until the next `fha photoindex`. A full build of the workbench
+    then shows no photos from it, so every page that shows any is built
+    again: one that asked about a record (`asked`) or read a picture the
+    catalog has something for, or that has a row of photos. The catalog
+    itself has not changed (`plan_changed_build` checks its contents), so it
+    still says which. None when nothing went out of date."""
+    waiting = {key: rec for key, rec in units.items() if 'no_catalog' not in rec}
+    if not waiting or builder.photos_conn is not None:
+        return None
+    if builder.photos_gate_conn is None:
+        return set(waiting)
+    try:
+        tied = builder._catalog_ties()
+        held = builder._catalog_files()
+    except sqlite3.DatabaseError:
+        return set(waiting)
+    return {key for key, rec in waiting.items()
+            if rec.get('seen') or _uses_catalog(rec, rec.get('asked') or (), tied, held)}
+
+
+def _uses_catalog(rec: dict, asked, tied: set[str], held: set[str]) -> bool:
+    """Does the catalog have something for this record page: for what it
+    `asked` about, a picture it read, or a photo it looked for by name?"""
+    return bool(tied.intersection(asked)
+                or any(os.path.normcase(os.path.abspath(p)) in held for p in rec.get('reads') or ())
+                or any(catalog_name_key(ref) in tied for ref in rec.get('walks') or ()))
 
 
 def catalog_name_key(ref: str) -> str:
@@ -1066,7 +1350,7 @@ def _id_in_name(rel: str, kind: str) -> str | None:
 
 def _expand(builder, changed_people: set[str], changed_sources: set[str],
             old_reach: dict, new_reach: dict, *, places: set[str] = frozenset(),
-            events: set[str] = frozenset(), all_people: bool = False,
+            events: set[str] = frozenset(), guesses: list[dict] = (), all_people: bool = False,
             all_places: bool = False, units: dict | None = None) -> set[str]:
     """The unit keys ('s:'/'p:'/'l:'/'e:' + id) of the record pages the
     changed people, sources, places and events reach (see the module
@@ -1112,18 +1396,32 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
 
     parents: dict[str, set[str]] = {}
     neighbours: dict[str, set[str]] = {}
+
+    def tie(a: str, rel: str, b: str) -> None:
+        # A merged person's ties are drawn as the survivor's too.
+        for x in _both_ids(builder, a):
+            for y in _both_ids(builder, b):
+                neighbours.setdefault(x, set()).add(y)
+                neighbours.setdefault(y, set()).add(x)
+                if rel == 'parent':
+                    parents.setdefault(x, set()).add(y)
+                elif rel == 'child':
+                    parents.setdefault(y, set()).add(x)
     for a, rel, b in conn.execute('SELECT person_id, rel, other_id FROM relationships'):
-        neighbours.setdefault(a, set()).add(b)
-        neighbours.setdefault(b, set()).add(a)
-        if rel == 'parent':
-            parents.setdefault(a, set()).add(b)
-        elif rel == 'child':
-            parents.setdefault(b, set()).add(a)
-    persons = set(people)
-    frontier = set(people)
-    for _step in range(_KIN_REACH):
-        frontier = {n for p in frontier for n in neighbours.get(p, ())} - persons
-        persons |= frontier
+        tie(a, rel, b)
+    # The owner's own guesses, which the workbench draws as family too.
+    for ties in guesses:
+        for a, found in ties.items():
+            for group, b in found:
+                tie(a, {'parents': 'parent', 'children': 'child'}.get(group, ''), b)
+
+    def with_family(pids: set[str]) -> set[str]:
+        found = frontier = set(pids)
+        for _step in range(_KIN_REACH):
+            frontier = {n for p in frontier for n in neighbours.get(p, ())} - found
+            found = found | frontier
+        return found
+    persons = with_family(people)
     stack = list(people)
     while stack:
         for parent in parents.get(stack.pop(), ()):
@@ -1178,56 +1476,61 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
         places |= builder.place_pages
 
     sources = set(changed_sources)
+    # An event's line on its guests' pages and on its place's page names its
+    # people, lists its records and counts their facts.
+    told = changed_sources | _records_of(builder, changed_people)
+    event_places: set[str] = set()
+
+    def events_of(reaches) -> None:
+        for guests, _records, held_at in reaches:
+            persons.update(one for p in guests for one in _both_ids(builder, p))
+            event_places.update(held_at)
+    all_events = [*(old_reach.get('events') or {}).values(), *new_reach['events'].values()]
+    events_of([e for e in all_events
+               if changed_people.intersection(e[0]) or told.intersection(e[1])])
     # A place's name shows wherever a claim or record is at it, or at a place
     # inside it, and its page lists the places inside it.
+    born_there: set[str] = set()
     if changed_places:
         inside: dict[str, set[str]] = {}
         for lid, row in builder.place_meta.items():
             if row['within']:
                 inside.setdefault(normalize_id(str(row['within'])), set()).add(lid)
-        stack = list(changed_places)
+        renamed, stack = set(changed_places), list(changed_places)
         while stack:
-            for child in inside.get(stack.pop(), ()):
-                if child not in places:
-                    places.add(child)
-                    stack.append(child)
-        marks = ','.join('?' * len(places))
-        args = sorted(places)
-        for sid, pid in conn.execute(
-                'SELECT c.source_id, cp.person_id FROM claims c LEFT JOIN claim_persons cp '
+            below = inside.get(stack.pop(), set()) - renamed
+            renamed |= below
+            stack.extend(below)
+        places |= renamed
+        marks = ','.join('?' * len(renamed))
+        args = sorted(renamed)
+        for sid, pid, ctype in conn.execute(
+                'SELECT c.source_id, cp.person_id, c.type FROM claims c LEFT JOIN claim_persons cp '
                 f'ON cp.claim_id = c.id WHERE c.place_id IN ({marks})', args):
             sources.add(normalize_id(str(sid)))
             if pid:
-                persons.add(pid)
+                persons |= _both_ids(builder, pid)
+                if ctype in _FAMILY_FACTS:
+                    born_there |= _both_ids(builder, pid)
         for (sid,) in conn.execute(
                 f'SELECT DISTINCT source_id FROM source_places WHERE place_id IN ({marks})', args):
             sources.add(normalize_id(str(sid)))
-    if people:
-        marks = ','.join('?' * len(people))
-        args = sorted(people)
-        for (sid,) in conn.execute(
-                'SELECT DISTINCT c.source_id FROM claims c JOIN claim_persons cp '
-                f'ON cp.claim_id = c.id WHERE cp.person_id IN ({marks})', args):
-            sources.add(normalize_id(str(sid)))
-        for (sid,) in conn.execute(
-                f'SELECT DISTINCT source_id FROM source_people WHERE person_id IN ({marks})', args):
-            sources.add(normalize_id(str(sid)))
-        # Someone heard on a recording may be on none of its record's claims.
-        sources.update(sid for pid in people for sid in builder.speaker_sources.get(pid, ()))
+        # "Daughter Ethel born in Easton", on her parents' pages; a wedding or
+        # reunion there, on its guests'. "Born in Easton" is also beside her
+        # name on every record and place that lists her (`told_of` below).
+        persons |= with_family(born_there)
+        events_of([e for e in all_events if renamed.intersection(e[2])])
+    told_of = _with_merged(builder, people | born_there)
+    if told_of:
+        marks = ','.join('?' * len(told_of))
+        sources |= _records_of(builder, told_of)
         for (lid,) in conn.execute(
                 'SELECT DISTINCT c.place_id FROM claims c JOIN claim_persons cp '
                 f'ON cp.claim_id = c.id WHERE cp.person_id IN ({marks}) '
-                'AND c.place_id IS NOT NULL', args):
+                'AND c.place_id IS NOT NULL', sorted(told_of)):
             places.add(lid)
-    within = {lid: row['within'] for lid, row in builder.place_meta.items()}
-    for lid in list(places):
-        seen = set()
-        up = within.get(lid)
-        while up and up not in seen:
-            seen.add(up)
-            up = normalize_id(str(up))
-            places.add(up)
-            up = within.get(up)
+    # Every larger place counts what the ones inside it hold.
+    places = {up for lid in places | event_places for up in _with_larger_places(builder, lid)}
 
     return ({f's:{s}' for s in sources if s in builder.source_pages}
             | {f'p:{p}' for p in persons if p in builder.person_pages}

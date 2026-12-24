@@ -48,7 +48,7 @@ The family site shows a person's `tags:` under their name, and each tag opens a 
    It keeps his tags as written and in order, adds yours at the end, writes the one `tags:` line and nothing else in the record, and brings the index up to date. If it says a new tag is close to one the archive already uses, read that line to him and offer the swap it prints. It refuses a research-status word. Its last lines give the command that undoes the change. Removing a tag is his edit: run `--remove "Tag"` only when he asks.
 6. **Check.**
    ```
-   fha lint
+   fha lint --changed            # once, after the last person; plain `fha lint` without Git
    fha person tag <p-id> --list
    ```
    Confirm no new warning and that the tags read back exactly as he approved. The family site picks the new tags up the next time it is built (`fha site`); say so in one line.

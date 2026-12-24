@@ -425,7 +425,7 @@ def _org_recurrence(conn: sqlite3.Connection, threshold: int = 2) -> list[dict]:
 
 # ── Top-level query ───────────────────────────────────────────────────────────
 
-def run_cooccur(archive_root: Path, threshold: int = 2) -> Result:
+def run_cooccur(archive_root: Path, threshold: int = 2, *, people_only: bool = False) -> Result:
     """
     Detect connection candidates from the index.
 
@@ -433,6 +433,13 @@ def run_cooccur(archive_root: Path, threshold: int = 2) -> Result:
     [...], 'place_pairs': [...], 'org_groups': [...], 'migrated_legacy_dismissed':
     bool}.  Result exposes dict-style access (_lib.py), so callers keep reading
     `result['person_pairs']` unchanged.
+
+    `people_only` works out the first output alone, for the workbench's page of
+    people who keep appearing together, which shows nothing else. Shared places
+    hold every two claims of one town against each other, which is nearly all of
+    the work where a family lived in one place. 'place_pairs' and 'org_groups'
+    are then left out of `data`, so that "not looked for" cannot be read as
+    "none found".
 
     `migrated_legacy_dismissed` is true exactly when this call carried an older
     archive's `.cache/cooccur_dismissed.json` forward to its durable home
@@ -454,8 +461,10 @@ def run_cooccur(archive_root: Path, threshold: int = 2) -> Result:
     try:
         dismissed, migrated_legacy_dismissed = _load_dismissed(archive_root)
         person_pairs = _person_cooccurrence(conn, threshold, dismissed)
-        place_pairs = _place_cooccurrence(conn, dismissed)
-        org_groups = _org_recurrence(conn, threshold)
+        others = {} if people_only else {
+            'place_pairs': _place_cooccurrence(conn, dismissed),
+            'org_groups': _org_recurrence(conn, threshold),
+        }
     except sqlite3.OperationalError:
         print(
             'ERROR: .cache/index.sqlite is unreadable or has an incompatible schema. '
@@ -472,8 +481,7 @@ def run_cooccur(archive_root: Path, threshold: int = 2) -> Result:
     return Result(exit_code=EXIT_CLEAN, data={
         'status': 'ok',
         'person_pairs': person_pairs,
-        'place_pairs': place_pairs,
-        'org_groups': org_groups,
+        **others,
         'migrated_legacy_dismissed': migrated_legacy_dismissed,
     })
 

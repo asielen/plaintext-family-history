@@ -33,7 +33,9 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import views
 import index as index_mod
-from _lib import EXIT_WARNINGS, load_fha_yaml
+from _lib import (
+    EXIT_WARNINGS, file_stamp, index_manifest_path, load_fha_yaml, update_path_manifest,
+)
 
 PID = 'P-aaaaaaaaaa'
 
@@ -88,6 +90,9 @@ class DraftQueueUndecodableProfileTests(unittest.TestCase):
              'tier: curated\n---\n\n## Biography\n\nBorn in Kraków.\n'
              .format(PID)).encode('cp1252'))
         os.utime(self.profile, (before_stat.st_atime, before_stat.st_mtime))
+        # Its size differs, so the list of read files takes the new one.
+        update_path_manifest(index_manifest_path(self.root), {
+            self.profile.relative_to(self.root).as_posix(): file_stamp(self.profile)})
 
     def tearDown(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)

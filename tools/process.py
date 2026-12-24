@@ -118,10 +118,14 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    process_batch             - many files: one preview, one yes, filed in turn
 #    _BatchRun / _RUN          - what a batch reads once and each item uses
 #    _batch_items              - names and patterns -> items (backs, notes, folders folded in)
+#    _sides_filed_apart        - two files named front and back that would be two records
 #    _preview_and_ask / _read_ahead - the preview, and what it reads first
 #    _look_for_copies / _why_a_double - what he has already, and what to do about it
+#    _notes_it_would_lose / _notes_come_first - a set that cannot be one source yet
 #    _command_to_file / _what_he_saw / _typed_again - the command a preview ends with, which
 #                                files what it showed and nothing else (`--yes --expect LIST`)
+#    _command_for / _that_hold - the command for one item: every option he typed that holds for it
+#    _command_for_all_in / _into_another_folder - the same for a folder's files, and with a free --dest
 #    _run_batch_item           - one item through `_run_process`, its printing held back
 #    _file_batch / _left_half_done / _finish_the_item_first - filing, failure, Ctrl+C
 #    _keeping_a_note / _say_what_was_cut_short / _filed_apart - the item in hand, for when the
@@ -142,6 +146,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _document_keyword_undo      - the undo step that restores those bytes
 #    _refuse_half_written       - a photo an earlier change left half written stays put
 #    _refuse_if_document_belongs_elsewhere - the embedded-ID preflight for companions
+#    _refuse_listed_back       - a back that another record lists stays where it is
 #    _open_backup                - the run's safety-copy policy, announced (TOOLING §13f)
 #    _flush_backup_messages      - print its notices (warnings to stderr)
 #    _read_source_keyword        - the FIRST S-id embedded in a photo, or None
@@ -157,6 +162,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #
 #  Source-stub sidecar (*.notes.md) + bundle notes.md
 #    _find_sidecar             - the {stem}.notes.md beside an asset, if any
+#    _notes_say_something      - whether notes hold more than `fha capture` writes by itself
 #    _find_back_sibling        - an unambiguous {base_id}-back sibling beside a plain
 #                                 scan, pulled in automatically rather than left behind
 #                                 (#113); raises on more than one candidate (#145 finding 4)
@@ -165,7 +171,8 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _report_relocations       - print those lines once the command has succeeded
 #    _relocate_from_inbox      - copy an inbox file into its root, park the original
 #    _remove_empty_dirs        - drop folders a refused relocation created (_lib)
-#    _inbox_shown / _dest_example - an inbox path as typed, a --dest example (#275)
+#    _inbox_shown / _dest_example / _free_dest - an inbox path as typed, a --dest example (#275),
+#                                 and one where the names are free
 #    _read_sidecar             - its hint frontmatter + prose body
 #    _lines_with_no_field      - what he wrote in it that a record has no field for, for its Notes
 #    _read_notes               - the same for an item being filed: what an option replaces is said and kept
@@ -244,6 +251,7 @@ import sys
 import tempfile
 import textwrap
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import yaml
@@ -270,6 +278,9 @@ from _lib import (
     EXIT_FAILURE,
     EXIT_WARNINGS,
     Result,
+    BARE_FILE_BODY,
+    NEEDS_INFO_BARE,
+    NEEDS_INFO_NO_TITLE,
     JPEG_ALIAS_SUFFIXES,
     PHOTO_EXTENSIONS,
     PHOTO_FILING_FOLDER_DEFAULT,
@@ -335,6 +346,8 @@ from _lib import (
     link_field_refs,
     keyword_values_from_row,
     load_fha_yaml,
+    ids_in_use,
+    IdsInUse,
     mint_ids,
     normalize_date,
     normalize_id,
@@ -352,18 +365,23 @@ from _lib import (
     resolve_path,
     resolve_photo_edtf,
     resolve_root_arg,
-    scan_ids_in_tree,
     scan_person_record_ids,
     source_type_list,
     SOURCE_FOLDER_MIN_FILES,
     source_documents_folder,
     source_documents_type_folder,
+    extends_name,
+    is_second_version,
+    parts_of_one_item,
+    TEXT_COMPANION_ROLES,
+    TRANSCRIPT_TEXT_SUFFIXES,
     select_variation_primary,
     shell_quote,
     size_and_time,
     files_entry_is_main,
     files_entry_role,
     is_working_copy,
+    type_of_filed_document,
     variant_role,
     write_embedded_keywords,
     write_text_exact_atomic,
@@ -945,15 +963,14 @@ def _id_to_file_again(archive_root: Path, fha_config: dict, path: Path, sid: str
     """`sid`, which `path` carries, when no source has it: the file's record is
     then made under that id. None when a source has it, so the file is filed.
 
-    Only when he names the file himself (`make_again`). A batch refuses it with
-    what he can do, because there may be a backup of the record it had.
+    Only when he names the file himself (`make_again`). A batch refuses it,
+    because there may be a backup of the record it had, and `_say_why_not` says
+    what he can do.
     """
     if sid is None or source_id_held(archive_root, sid):
         return None
     if not make_again:
-        raise ProcessError(lost_source_words(
-            sid, [_typed_path(path, fha_config, archive_root)],
-            folder=_typed_path(folder, fha_config, archive_root) if folder is not None else None))
+        raise _NoSourceHasItsId(sid, path, folder)
     return sid
 
 
@@ -1225,6 +1242,23 @@ def _refuse_if_document_belongs_elsewhere(path: Path, sid: str | None, *, role: 
         'belongs to that source - another program has probably changed its name. '
         'Filing it here would give one file two sources. Run '
         f'`fha find {shown}` to see the record it belongs to. Nothing was changed.')
+
+
+def _refuse_listed_back(archive_root: Path, fha_config: dict, front: Path, back: Path) -> None:
+    """Refuse to take a back out of the documents folder when a record lists it.
+
+    The other record would point at nothing once the back is renamed. A record
+    typed by hand can list a file that carries no id, in its name or inside it,
+    so the records are asked as well. A back still in the inbox is on no record."""
+    if not _is_under(back, resolve_path('documents', fha_config, archive_root)):
+        return
+    alias = path_to_alias(back, 'documents', fha_config, archive_root)
+    # The front has no record yet, so there is none to leave out of the search.
+    if listed_by_another_record(archive_root, alias, archive_root / 'sources' / 'no-record-yet.md'):
+        raise ProcessError(
+            f'{alias} looks like the back of {front.name}, but a record lists it already and would lose it. '
+            f'To file {front.name} without it, give {front.name} another name first, then file it under '
+            'that name. Nothing was changed.')
 
 
 def _document_keyword_undo(path: Path, undo_copy: Path):
@@ -1551,14 +1585,49 @@ def _find_sidecar(file_path: Path) -> Path | None:
     return sidecar if sidecar.is_file() else None
 
 
+def _notes_say_something(notes: Path, file_path: Path, source_type: str | None = None) -> bool:
+    """Whether a file's notes hold more than `fha capture` writes beside a scan
+    dropped in with nothing else: its file name as the title, `photo` or `other`
+    as its type, and the mark, with its reason, that its details are still to
+    come. The type of the record the file joins (`source_type`) adds nothing
+    either. Notes that cannot be read do say something."""
+    def as_file_name(words: str) -> str:
+        # As `capture._slugify` names the copy: `Grandma's letter back` is
+        # grandma-s-letter-back.jpg, and an accented letter is a hyphen too.
+        return re.sub(r'[^a-z0-9]+', '-', words.lower()).strip('-')
+
+    try:
+        meta, body = _read_sidecar(notes)
+    except ProcessError:
+        return True
+    title = str(meta.get('title') or file_path.stem)
+    return (body not in ('', BARE_FILE_BODY)
+            or bool(meta.keys() - {'title', 'source_type', 'original_filename', 'needs_info', 'needs_info_reason'})
+            or (meta.get('needs_info_reason') or NEEDS_INFO_BARE) not in (NEEDS_INFO_BARE, NEEDS_INFO_NO_TITLE)
+            or (meta.get('source_type') or 'photo') not in ('photo', 'other', source_type)
+            or (_title_from_name(title) != _title_from_name(file_path.stem)
+                and as_file_name(title) != as_file_name(file_path.stem)))
+
+
+_SAYS_NOTHING = 'nothing in it but the file name'         # of notes that go with their file, unread
+
+
 def _is_sidecar_path(file_path: Path) -> bool:
     """True when `file_path` is a source-stub sidecar (`{stem}.notes.md`)."""
     return file_path.name.lower().endswith('.notes.md')
 
 
-def _find_back_sibling(file_path: Path) -> Path | None:
+def _may_have_a_back(file_path: Path) -> bool:
+    """Whether a file's name says it is a plain scan or a front, whose back may
+    lie beside it: no print B, no crop, no restored copy."""
+    parsed = parse_media_filename(file_path.stem)
+    return (parsed.variant_id is None and parsed.part_kind in ('none', 'front')
+            and not parsed.is_crop and not parsed.is_restored)
+
+
+def _find_back_sibling(file_path: Path, source_type: str | None = None) -> Path | None:
     """Return the unambiguous `{base_id}-back`/`_back` sibling beside a plain
-    scan, if one exists on disk - or None (#113).
+    scan or a `{base_id}-front`, if one exists on disk - or None (#113).
 
     A trailing copy letter ('portrait_1880b') names a SEPARATE print of the
     same picture (TOOLING §6) - never a back, and never auto-attached here;
@@ -1578,6 +1647,8 @@ def _find_back_sibling(file_path: Path) -> Path | None:
     `select_variation_primary` uses for its default pick - so processing a
     copy-letter print or a crop on its own never reaches for a shared back
     scan that conceptually belongs with the group's primary, not with it.
+    A front is the one other: the back of `letter-front.jpg` is
+    `letter-back.jpg`, unless a plain `letter.jpg` beside them is the primary.
 
     Finds the sibling by SCANNING the directory and parsing every candidate's
     stem with `parse_media_filename` - the same parser this codebase's own
@@ -1608,11 +1679,14 @@ def _find_back_sibling(file_path: Path) -> Path | None:
     "found more than one, won't guess" case in this module does
     (`_companion_for_sidecar`'s multiple-companion-asset refusal is the twin
     case for a source-stub sidecar).
+
+    A back whose own notes say something is refused too, since the one record
+    would lose them. `source_type` is the type the record gets, when an option
+    or a rule says it; else the front's notes do.
     """
-    parsed = parse_media_filename(file_path.stem)
-    if (parsed.variant_id is not None or parsed.part_kind != 'none' or parsed.is_crop
-            or parsed.is_restored):
+    if not _may_have_a_back(file_path):
         return None
+    parsed = parse_media_filename(file_path.stem)
     base_id = parsed.base_id.lower()
     try:
         siblings = list(file_path.parent.iterdir())
@@ -1628,7 +1702,7 @@ def _find_back_sibling(file_path: Path) -> Path | None:
         if not candidate.is_file() or not is_back_scan_candidate(candidate):
             continue
         candidate_parsed = parse_media_filename(candidate.stem)
-        if candidate_parsed.part_kind != 'back':
+        if candidate_parsed.part_kind not in ('back', 'none'):
             continue
         # The back of print B ('x-01400b-back') is not the back of this
         # print, and a crop of the back is a detail of it, not a second back.
@@ -1638,16 +1712,41 @@ def _find_back_sibling(file_path: Path) -> Path | None:
         if (candidate_parsed.variant_id is not None or candidate_parsed.is_crop
                 or candidate_parsed.is_restored):
             continue
-        if candidate_parsed.base_id.lower() == base_id:
+        if candidate_parsed.base_id.lower() != base_id:
+            continue
+        if candidate_parsed.part_kind == 'back':
             matches.append(candidate)
+        elif parsed.part_kind == 'front':
+            return None
     if len(matches) > 1:
         names = ', '.join(sorted(m.name for m in matches))
-        raise ProcessError(
+        raise _BackNotJoined(
             f'{file_path.name} has more than one possible back scan beside it: '
             f'{names} - which one is "the" back cannot be guessed. Rename or move '
-            'aside all but the intended one, then re-run.'
-        )
+            'aside all but the intended one, then re-run.', matches)
+    if matches and (notes := _find_sidecar(matches[0])) is not None and _notes_say_something(
+            notes, matches[0], source_type or _sidecar_hinted_source_type(_find_sidecar(file_path))):
+        raise _BackNotJoined(
+            f'{matches[0].name} has notes of its own, which the record of {file_path.name} would '
+            f'lose. Copy what they say into {file_path.stem}.notes.md, delete {notes.name}, and run this '
+            f'again. Or file {matches[0].name} by itself first, as a source of its own.', matches)
     return matches[0] if matches else None
+
+
+def _new_names_with_its_back(front: Path) -> str:
+    """What a refusal that asks for another name adds when a back waits beside
+    this front: renamed by itself, the front would leave its back behind."""
+    try:
+        back = _find_back_sibling(front)
+    except ProcessError:
+        return ''
+    if back is None:
+        return ''
+    parsed = parse_media_filename(front.stem)
+    name = f'{parsed.base_id}-2'
+    side = '-front' if parsed.part_kind == 'front' else ''
+    return (f' {back.name} is its back, so give both the same new beginning, such as '
+            f'{name}{side}{front.suffix} and {name}-back{back.suffix}.')
 
 
 def _companion_for_sidecar(sidecar: Path) -> Path | None:
@@ -1706,6 +1805,14 @@ def _sidecar_hinted_source_type(sidecar: Path | None) -> str | None:
     return str(hinted) if hinted else None
 
 
+def _stated_type(path: Path, source_type: str | None, fha_config: dict, archive_root: Path) -> str | None:
+    """The type this file, or folder with a notes.md, is filed under as far as
+    anyone said: he typed it, its notes give it, or a rule for its inbox folder."""
+    notes = path / 'notes.md' if path.is_dir() else _find_sidecar(path)
+    rule = _intake_default(notes if path.is_dir() else path, fha_config, archive_root)
+    return source_type or _sidecar_hinted_source_type(notes) or (rule[0] if rule else None)
+
+
 class _InboxRelocation:
     """A finished inbox relocation: its undo, and the line that reports it.
 
@@ -1747,7 +1854,7 @@ def _relocate_from_inbox(
     name_if_taken: str | None = None,
     kind: str | None = None,
     photo_dest_dir: Path | None = None,
-    offer_dest: bool = False,
+    with_dest: Callable[[], str] | None = None,
     taken_hint: str | None = None,
 ) -> tuple[Path, Path | None, _InboxRelocation | None]:
     """File a COPY of an inbox-staged asset (+ sidecar) into its documents/
@@ -1766,8 +1873,9 @@ def _relocate_from_inbox(
     filing folder (`_photo_filing_folder`: `_from-archive` unless fha.yaml
     names another), and the output names that folder on the live run as
     well as the dry run.
-    `offer_dest` is True on the one path that takes `--dest`, so the output
-    and the name-taken refusal point at it there and nowhere it would be
+    `with_dest` gives the whole command that files the item into another
+    folder. Only the path that takes `--dest` passes it, so the output and the
+    name-taken refusal point at `--dest` there and nowhere it would be
     refused. `taken_hint` is the fix `--more` offers instead when a photo's
     name is already taken where it is going (a copy letter).
 
@@ -1861,7 +1969,7 @@ def _relocate_from_inbox(
     # checked here before anything moves (a bad setting refuses).
     into_filing_folder = kind == 'photo' and photo_dest_dir is None
     if into_filing_folder:
-        photo_dest_dir = _photo_filing_folder(archive_root, fha_config, offer_dest=offer_dest)
+        photo_dest_dir = _photo_filing_folder(archive_root, fha_config, offer_dest=with_dest is not None)
     if kind == 'photo':
         dest_root = photo_dest_dir
     else:
@@ -1876,23 +1984,6 @@ def _relocate_from_inbox(
     rename_note = (jpeg_filing_note(file_path.name, new_path.name)
                    if filing_name != file_path.name else '')
     new_sidecar = dest_root / sidecar.name if sidecar is not None else None
-    for target in (new_path, new_sidecar):
-        if target is not None and target.exists():
-            message = f'destination already exists: {_rel(target, archive_root)}'
-            if rename_note and target == new_path:
-                message = f'{file_path.name} is a JPEG, so it is filed as {new_path.name}, and {message}'
-            if kind == 'photo' and offer_dest:
-                # Two cameras both write IMG_0001.jpg: the second visit's
-                # photo is refused only because both aim at one folder.
-                message += (
-                    ' - your photo library already holds a file of that name there. '
-                    'File this one into a folder of the library with --dest, e.g. '
-                    f'`fha process "{_inbox_shown(file_path, fha_config, archive_root)}" '
-                    f'--type photo --dest {_dest_example(file_path, inbox_root, fha_config)}`, or rename '
-                    'it in the inbox first. Nothing was moved.')
-            elif kind == 'photo' and taken_hint:
-                message += f' - {taken_hint} Nothing was moved.'
-            raise ProcessError(message)
 
     # file_path is already confirmed under inbox_root above, so this relative
     # path always resolves - it is what lets inbox/processed/ mirror whatever
@@ -1917,13 +2008,31 @@ def _relocate_from_inbox(
         # was parked under the shared name already - park this one under its
         # print name too.
         parked_path = parked_path.with_name(new_path.name)
+    # Looked at before the place in the library: another folder there would not help.
     for parked in (parked_path, parked_sidecar):
         if parked is not None and parked.exists():
             raise ProcessError(
                 f'destination already exists: {_rel(parked, archive_root)} - an earlier item '
                 f'with the same name is already kept there, from an earlier filing. Compare '
                 f'the two; then rename this one in the inbox, or remove the earlier kept copy '
-                f'if it is not needed, and run this again. Nothing was moved.')
+                f'if it is not needed, and run this again. Nothing was moved.'
+                + _new_names_with_its_back(file_path))
+
+    for target in (new_path, new_sidecar):
+        if target is not None and target.exists():
+            message = f'destination already exists: {_rel(target, archive_root)}'
+            if rename_note and target == new_path:
+                message = f'{file_path.name} is a JPEG, so it is filed as {new_path.name}, and {message}'
+            if kind == 'photo' and with_dest is not None:
+                # Two cameras both write IMG_0001.jpg: the second visit's
+                # photo is refused only because both aim at one folder.
+                message += (
+                    ' - your photo library already holds a file of that name there. '
+                    f'File this one into a folder of the library with --dest, e.g. `{with_dest()}`, or rename '
+                    'it in the inbox first. Nothing was moved.' + _new_names_with_its_back(file_path))
+            elif kind == 'photo' and taken_hint:
+                message += f' - {taken_hint} Nothing was moved.'
+            raise ProcessError(message)
 
     if _RUN is not None:
         _RUN.moved[file_path] = [parked_path, new_path]
@@ -1937,9 +2046,9 @@ def _relocate_from_inbox(
     if into_filing_folder:
         shown = _filing_folder_shown(dest_root, fha_config, archive_root)
         top_note = f' (filed in {shown} in your photo library'
-        if offer_dest:
+        if with_dest is not None:
             top_note += ('; add --dest FOLDER to file it elsewhere, e.g. '
-                         f'--dest {_dest_example(file_path, inbox_root, fha_config)}')
+                         f'--dest {shell_quote(_dest_example(file_path, inbox_root, fha_config))}')
         top_note += ')'
 
     if dry_run:
@@ -2133,9 +2242,8 @@ def _typed_path(file_path: Path, fha_config: dict, archive_root: Path) -> str:
 
 def _dest_example(file_path: Path, inbox_root: Path, fha_config: dict | None = None) -> str:
     """A `--dest` value to show as an example: the inbox folder the file came
-    from when it has one (often where the human meant it to go), quoted for
-    the shell, else a plain placeholder folder name. A leading
-    `inbox_triage_dirs:` folder is left out (`inbox/review/C/p.jpg` suggests
+    from when it has one (often where the human meant it to go), else a plain
+    placeholder folder name. A leading `inbox_triage_dirs:` folder is left out (`inbox/review/C/p.jpg` suggests
     `--dest C`), the same rule the park path follows (#290)."""
     try:
         rel = file_path.resolve().relative_to(inbox_root.resolve())
@@ -2146,9 +2254,19 @@ def _dest_example(file_path: Path, inbox_root: Path, fha_config: dict | None = N
     if rel is not None and rel.parts and rel.parts[0] == _INBOX_PROCESSED_DIRNAME:
         rel = None  # the kept originals' folder is never a suggestion
     if rel is not None and len(rel.parts) > 1:
-        folder = rel.parent.as_posix()
-        return f'"{folder}"' if re.search(r'[^A-Za-z0-9._/-]', folder) else folder
+        return rel.parent.as_posix()
     return '1880s'
+
+
+def _free_dest(item: Path, files: list[Path], archive_root: Path, fha_config: dict) -> str:
+    """The `--dest` of a command that files these photos of one item where their
+    names are free: `_dest_example`, or that with a number."""
+    photos = resolve_path(_PHOTO_DIR, fha_config, archive_root)
+    example = _dest_example(item, resolve_path('inbox', fha_config, archive_root), fha_config)
+    names = [name for path in files for name in (jpeg_filing_name(path), f'{path.stem}.notes.md')]
+    for dest in itertools.chain([example], (f'{example}-{n}' for n in itertools.count(2))):
+        if not any((at := photos / dest / name).exists() or _taken_in_batch(at) for name in names):
+            return dest
 
 
 # What fha reads at the top of any notes file (TOOLING_INGESTION §1.2), with what it writes there itself: `noted`
@@ -2551,8 +2669,53 @@ def _photo_variation_siblings(file_path: Path) -> list[Path]:
     return sorted(siblings)
 
 
+def _document_opens_with(assets: list[Path], names: dict[Path, ParsedName]) -> Path:
+    """The main file of a folder of documents (`assets`, in the order of
+    their names). The first that stands for itself: no back and no envelope
+    (`letter-back.jpg` sorts before `letter-front.jpg`), none whose name adds a
+    word to a scan's or a recording's (`talk-list.pdf` beside `talk.m4a`), and
+    no typed copy or crop of one (`letter.txt` beside `letter-1.jpg`, or any
+    `transcript.txt`). Of the files with that one's base name, the scan comes
+    before a crop or a second copy of it, and page 2 before page 10. A book
+    opens with its cover."""
+    def is_typed(asset: Path) -> bool:
+        return asset.suffix.lower() in TRANSCRIPT_TEXT_SUFFIXES
+
+    def is_side(name: ParsedName) -> bool:
+        return (name.part_kind in ('back', 'negative')
+                or (name.attached or 'cover').removesuffix('-front') != 'cover')
+
+    # What the other files are compared with. `letter-1.jpg` adds nothing to
+    # `letter-envelope.jpg` or `letter-crop.jpg`, though their base name is `letter`.
+    could_open = [a for a in assets if not is_side(names[a]) and not is_second_version(names[a])]
+    scans = [a for a in could_open if not is_typed(a)]
+
+    def goes_with_another(asset: Path) -> bool:
+        name = names[asset]
+        if is_side(name) or any(extends_name(name.base_id, names[other].base_id)
+                                for other in scans or could_open):
+            return True
+        if not is_typed(asset) and not is_second_version(name):
+            return False
+        base = name.base_id.casefold()
+        items = {base}
+        if is_typed(asset):
+            if scans and base in TEXT_COMPANION_ROLES:
+                return True
+            # `letter-list.txt` is about `letter-one.jpg`: its last word says
+            # what it is, and what stands before that word is the item.
+            items.add(re.sub(r'[-_][^-_]+$', '', base))
+        return any(names[scan].base_id.casefold() in items
+                   or any(extends_name(names[scan].base_id, item) for item in items)
+                   for scan in scans)
+
+    first = names[min(assets, key=goes_with_another)].base_id.casefold()
+    return min((a for a in assets if names[a].base_id.casefold() == first), key=lambda a: (
+        goes_with_another(a), is_second_version(names[a]), names[a].page_num or 1))
+
+
 def _variation_role_copy(
-    file_path: Path, is_primary: bool, *, in_bundle: bool = False,
+    file_path: Path, is_primary: bool, *, in_bundle: ParsedName | None = None,
 ) -> tuple[str, str | None]:
     """Return the (role, copy) `files:` annotation for one variation member.
 
@@ -2560,15 +2723,15 @@ def _variation_role_copy(
     its filename spells, if any (`front` for 'portrait-front.jpg'; None for a
     plain scan) - never `role: primary` (SPEC §14). A non-primary member's role comes
     from `variant_role` (back, front, page-3, negative, bw, or crop) - or, for
-    a file of a capture bundle (`in_bundle`), from `bundle_role`, which also
-    reads the name's last word ('letter-envelope' -> 'envelope'; #200); when
+    a file of a capture bundle (`in_bundle`, its name as read there), from
+    `bundle_role`, which also reads the name's last word ('letter-envelope' -> 'envelope'; #200); when
     the filename encodes only a bare copy letter ('portrait_1880b')
     there is no part-kind, so the role falls back to 'variant' and the letter is
     recorded in `copy:`. A negative is source material for the root image rather
     than an A/B print, so its copy letter (if any) is dropped - mirroring how
     `fha photoindex` files negatives at the stem level.
     """
-    parsed = parse_media_filename(file_path.stem)
+    parsed = in_bundle or parse_media_filename(file_path.stem)
     if is_primary:
         return (bundle_role(parsed) if in_bundle else variant_role(parsed)), None
     role = (bundle_role(parsed) if in_bundle else variant_role(parsed)) or 'variant'
@@ -2781,6 +2944,24 @@ class ProcessError(Exception):
     """A user-facing processing failure (refusal or bad input)."""
 
 
+class _NoSourceHasItsId(ProcessError):
+    """One of many files carries the id of a source that is not there."""
+
+    def __init__(self, sid: str, path: Path, folder: Path | None) -> None:
+        super().__init__(f'{path.name} carries {sid}, but no source has that id.')
+        self.sid, self.path, self.folder = sid, path, folder
+
+
+class _BackNotJoined(ProcessError):
+    """A front that cannot be filed because of the back beside it. `backs` are
+    the files a batch leaves where they are with it: filed without their front,
+    they would be a source of their own."""
+
+    def __init__(self, message: str, backs: list[Path]) -> None:
+        super().__init__(message)
+        self.backs = backs
+
+
 def _parse_people_ids(raw: str | None, archive_root: Path) -> list[str]:
     """Parse `--people` into known person IDs before any photo write.
 
@@ -2831,6 +3012,8 @@ def process_document(
     source_id: str | None = None,
     report: dict | None = None,
     back_sibling: Path | None = None,
+    back_notes: Path | None = None,
+    look_for_back: bool = True,
     backup: OriginalBackup | None = None,
     physical_location: str | None = None,
     ask_physical_location: bool = False,
@@ -2862,11 +3045,14 @@ def process_document(
     `back_sibling` (#113) is an already-resolved `-back`/`_back` companion the
     CALLER found and relocated (`_run_process` runs the same inbox-relocation
     dance on it that it runs on the primary, since the back scan may be
-    sitting in the same inbox folder the primary came from). Left `None`
-    (direct callers, tests, the `--more`/photo paths that never pass it), this
-    function falls back to its own same-folder discovery via
-    `_find_back_sibling` - covering the common case of a back scan already
-    co-located with its primary, just without inbox-awareness.
+    sitting in the same inbox folder the primary came from). It passes
+    `look_for_back=False` too: a front that has just come out of the inbox lies
+    beside whatever is in the documents folder, and a `letter-back.jpg` there
+    is the back of another letter. Without either (direct callers, tests), this
+    function looks for a back beside the file itself. `back_notes` is
+    the notes file that came with that back, if any. They say nothing
+    (`_find_back_sibling`), so they are deleted. A notes file that only lies
+    where the back lands is not among them: it stays.
 
     A renamed file whose format holds embedded metadata (TIFF, JPEG, PNG,
     PDF) also gets the `SOURCE: {S-id}` keyword, through the same writer and
@@ -2949,11 +3135,14 @@ def process_document(
     # automatically rather than left on disk unrecorded (#113) - see
     # `_find_back_sibling`'s docstring for why this is safe without a human
     # prompt (unlike a copy-letter print, a back names no other physical item).
-    # An explicit `back_sibling` (the CLI's own inbox-aware discovery) wins;
-    # otherwise fall back to the same-folder check against wherever this
-    # file's bytes actually are right now.
-    if back_sibling is None:
-        back_sibling = _find_back_sibling(on_disk)
+    # A caller that has looked already, where the file was before it moved,
+    # says so with `look_for_back=False`.
+    if back_sibling is None and look_for_back:
+        back_sibling = _find_back_sibling(
+            on_disk, None if source_type == _DEFAULT_DOCUMENT_TYPE else source_type)
+        back_notes = _find_sidecar(back_sibling) if back_sibling is not None else None
+        if back_sibling is not None:
+            _refuse_listed_back(archive_root, fha_config, on_disk, back_sibling)
     if back_sibling is not None and back_sibling.exists():
         _refuse_if_document_belongs_elsewhere(back_sibling, again, role='the back scan beside it')
 
@@ -3087,6 +3276,8 @@ def process_document(
             print(f'[dry-run] Would record that {_holder_in(holder)} keeps the original')
         if sidecar is not None:
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
+        if back_notes is not None:
+            print(f'[dry-run] Would delete stub {back_notes.name} ({_SAYS_NOTHING})')
         return EXIT_CLEAN
 
     # Each undo carries a plain description so a rollback that cannot finish can
@@ -3129,6 +3320,10 @@ def process_document(
         undo.append((f'delete the half-written record {record_path.name}',
                      lambda: record_path.unlink(missing_ok=True)))
 
+        if back_notes is not None:
+            back_said = back_notes.read_bytes()
+            back_notes.unlink()
+            undo.append((f'bring back {back_notes.name}', lambda: back_notes.write_bytes(back_said)))
         if sidecar is not None:
             sidecar.unlink()
     except (KeyboardInterrupt, SystemExit):
@@ -3170,6 +3365,8 @@ def process_document(
         print(f'Listed people: {", ".join(people)}')
     if sidecar is not None:
         print(f'Consumed stub {sidecar.name} (notes -> ## Notes)')
+    if back_notes is not None:
+        print(f'Deleted stub {back_notes.name} ({_SAYS_NOTHING})')
     return EXIT_CLEAN
 
 
@@ -3550,6 +3747,7 @@ def process_photo_group(
     source_id: str | None = None,
     report: dict | None = None,
     make_again: bool = False,
+    empty_notes: list[Path] | None = None,
 ) -> int:
     """Process a variation set as ONE source sharing a single S-id.
 
@@ -3578,7 +3776,8 @@ def process_photo_group(
     `source_id`/`report` are `process_document`'s mint-override/report-back
     pair, for a batch, which files the set under the id its preview showed.
     With `make_again` a set may hold photos that carry one id no source has
-    (`process_photo`); the others get that id too.
+    (`process_photo`); the others get that id too. `empty_notes` are the notes
+    files of the other members, which say nothing: they are deleted unread.
     """
     members = sorted(members)
     real_paths = real_paths or {}
@@ -3693,10 +3892,13 @@ def process_photo_group(
             print(f'[dry-run] {note}')
         if sidecar is not None:
             print(f'[dry-run] Would delete stub {sidecar.name} (its notes -> ## Notes)')
+        for notes in empty_notes or ():
+            print(f'[dry-run] Would delete stub {notes.name} ({_SAYS_NOTHING})')
         return EXIT_CLEAN
 
     backup = _open_backup(archive_root, fha_config, backup, written)
     embedded: list[Path] = []
+    deleted: dict[Path, bytes] = {}
     try:
         for m in ordered:
             err = _tag_photo(m, to_write[m], per_member_new_people[m], backup=backup)
@@ -3704,6 +3906,10 @@ def process_photo_group(
                 raise RuntimeError(f'exiftool could not embed SOURCE keyword in {m.name}: {err}')
             embedded.append(m)
         _write_new_record(record_path, text)
+        for notes in empty_notes or ():
+            said = notes.read_bytes()
+            notes.unlink()
+            deleted[notes] = said
         if sidecar is not None:
             sidecar.unlink()
     except Exception as e:
@@ -3711,6 +3917,11 @@ def process_photo_group(
         # a SOURCE keyword left on a photo after the record is gone is a real
         # inconsistency, and the owner has to be told when one survives.
         failed: list[str] = []
+        for notes, said in deleted.items():
+            try:
+                notes.write_bytes(said)
+            except Exception as undo_exc:
+                failed.append(f'bring back {notes.name} ({undo_exc})')
         try:
             record_path.unlink(missing_ok=True)
         except Exception as undo_exc:
@@ -3748,6 +3959,8 @@ def process_photo_group(
         print(note)
     if sidecar is not None:
         print(f'Consumed stub {sidecar.name} (notes -> ## Notes)')
+    for notes in empty_notes or ():
+        print(f'Deleted stub {notes.name} ({_SAYS_NOTHING})')
     return EXIT_CLEAN
 
 
@@ -3769,6 +3982,7 @@ def _process_variation_set(
     variants: str | None = None,
     original_names: dict[Path, str] | None = None,
     make_again: bool = False,
+    empty_notes: list[Path] | None = None,
 ) -> int:
     """Surface a variation set and process it per the human's one/separate/skip choice.
 
@@ -3842,7 +4056,8 @@ def _process_variation_set(
                                    people=people,
                                    real_paths=real_paths or None, backup=backup,
                                    original_names=original_names,
-                                   source_id=source_id, report=report, make_again=make_again)
+                                   source_id=source_id, report=report, make_again=make_again,
+                                   empty_notes=empty_notes)
     if answer.startswith('sep'):
         rc = EXIT_CLEAN
         for m in members:
@@ -4464,17 +4679,18 @@ def process_bundle(
         raise ProcessError(f'bundle notes mark multiple primary files: {names}.')
 
     # Primary: honor an explicit stub hint, else prefer the plain photo scan,
-    # otherwise the first asset (sorted). Files joining a source keep its main
-    # file: none of them becomes one.
+    # otherwise what a document opens with. Files joining a source keep its
+    # main file: none of them becomes one.
+    names = parts_of_one_item(assets, lambda p: parse_media_filename(p.stem))
     photo_assets = [a for a in assets if asset_kinds[a] == 'photo']
     if attach is not None:
         primary = None
     elif hinted_primary:
         primary = hinted_primary[0]
     elif photo_assets:
-        primary = select_variation_primary(photo_assets, lambda p: parse_media_filename(p.stem))
+        primary = select_variation_primary(photo_assets, names.__getitem__)
     else:
-        primary = assets[0]
+        primary = _document_opens_with(assets, names)
 
     # The id each file carries inside it already, and the people in each photo.
     # An id that no source has is the one this folder gets.
@@ -4552,7 +4768,7 @@ def process_bundle(
         original_name = hint.get('original_filename') or (
             asset.name if (kind == 'document' and named == asset) or filing_name != asset.name else None)
         if kind == 'photo':
-            role, copy = _variation_role_copy(asset, is_primary, in_bundle=True)
+            role, copy = _variation_role_copy(asset, is_primary, in_bundle=names[asset])
             role = _hint_role(hint) or role
             copy = hint.get('copy') or copy
             # Photos are never renamed; they go where --dest says, else into
@@ -4570,8 +4786,8 @@ def process_bundle(
             # is only what a stub hint says it is (SPEC §14: `is_primary:
             # true` marks it, never `role: primary`).
             role = _hint_role(hint) or (
-                None if is_primary else (bundle_role(parse_media_filename(named.stem))
-                                         or 'attachment')
+                None if is_primary else (bundle_role(names[asset] if named == asset else
+                                                     parse_media_filename(named.stem)) or 'attachment')
             )
             copy = hint.get('copy')
             base = _bundle_file_slug(named.stem, role, final_slug)
@@ -7541,7 +7757,7 @@ def _mint_one_source_id(archive_root: Path, source_id: str | None = None) -> str
     there is one Crockford alphabet and one collision-checking path, while
     still honoring the rule that tools do not import other tools.
 
-    Called in `--dry-run` too: minting is a read-only tree scan (it reserves
+    Called in `--dry-run` too: minting only looks (it reserves
     nothing), so previewing the real S-id a live run would assign is safe.
 
     `source_id` is NOT a CLI flag - `fha process` always mints its own id,
@@ -7561,7 +7777,7 @@ def _mint_one_source_id(archive_root: Path, source_id: str | None = None) -> str
         sid = normalize_id(source_id)
         if _RUN is not None and sid in _RUN.previewed:
             return fmt_id_display(sid)      # given out by this batch's own preview
-        if sid in scan_ids_in_tree(archive_root):
+        if ids_in_use(archive_root, [sid]):
             raise ProcessError(
                 f'{fmt_id_display(sid)} already exists in the archive - the earlier '
                 'preview is stale (something else changed since). Preview again, '
@@ -7571,7 +7787,7 @@ def _mint_one_source_id(archive_root: Path, source_id: str | None = None) -> str
     # prefix) that every on-disk record, filename, and SOURCE keyword uses
     # (SPEC §13, the example archive). Keep it - do not lowercase for writing.
     if _RUN is not None:
-        sid = mint_ids('S', 1, archive_root, existing=_RUN.ids)[0]
+        sid = mint_ids('S', 1, archive_root, used=_RUN.ids)[0]
         _RUN.previewed.add(normalize_id(sid))
         return sid
     return mint_ids('S', 1, archive_root)[0]
@@ -7606,8 +7822,8 @@ def _rel(path: Path, archive_root: Path) -> str:
 # Fifty scans, one preview, one yes. Every item is filed by the same code that
 # files it on its own (`_run_process`): the preview is that code's dry run, and
 # the filing is its live run with the id the preview showed. Only the looking
-# is shared (`_BatchRun`): one exiftool read, one look through the records for
-# ids, one index update at the end. Reading may run side by side; ids, moves
+# is shared (`_BatchRun`): one exiftool read, one list of the ids
+# given out, one index update at the end. Reading may run side by side; ids, moves
 # and records are strictly one item after another.
 
 _BATCH_READERS = 3      # files read side by side: more only slows a spinning disk
@@ -7623,8 +7839,8 @@ class _BatchRun:
 
     `keywords` holds what exiftool read in each file, with the file's size and
     time: an entry counts only while both still match, so a file changed since
-    is read again, by itself. `ids` is every ID in the archive plus the ones
-    this batch has given out (`previewed`).
+    is read again, by itself. `ids` says which IDs are in use, the ones this
+    batch has given out (`previewed`) included.
     """
 
     def __init__(self, archive_root: Path, fha_config: dict, people: list[str]) -> None:
@@ -7632,7 +7848,7 @@ class _BatchRun:
         self.names = record_display_names(archive_root, people)
         self.links = link_writer(archive_root, fha_config)
         self.backup = OriginalBackup(archive_root, fha_config)
-        self.ids = scan_ids_in_tree(archive_root)
+        self.ids = IdsInUse(archive_root)
         self.previewed: set[str] = set()
         self.keywords: dict[str, tuple[int, int, list[str]]] = {}
         self.no_exiftool: str | None = None
@@ -7694,12 +7910,17 @@ class _BatchItem:
     members: list[Path] = dataclasses.field(default_factory=list)   # the rest of a variation set
     files: list[Path] = dataclasses.field(default_factory=list)     # every file it takes, to compare
     others: list[Path] = dataclasses.field(default_factory=list)    # notes that leave with them
+    empty: list[Path] = dataclasses.field(default_factory=list)     # and those of a back that say nothing
     kind: str = ''          # 'folder' (with a notes.md), 'document', or 'set': a photo with its variations
     seen: dict = dataclasses.field(default_factory=dict)            # `state` when it was looked at
     copies: dict = dataclasses.field(default_factory=dict)          # its file -> the copy he has of it
     report: dict = dataclasses.field(default_factory=dict)          # filled by the engine that ran
     moved: dict = dataclasses.field(default_factory=dict)           # `_BatchRun.moved`, from its preview
     why: str = ''                                                   # why it was not filed
+    by_itself: bool = False     # a set, and he named its files and nothing else: as one file named by itself
+    waits: str = ''             # what he has to say or do first, when it is not one he has already
+    noted: bool = False         # and that is about the notes of its back, or of another of the set
+    parts: list[_BatchItem] = dataclasses.field(default_factory=list)   # a photo and its back that is a document
 
     @property
     def name(self) -> str:
@@ -7717,7 +7938,7 @@ class _BatchItem:
     @property
     def places(self) -> dict[Path, list[Path]]:
         """Each file of it, with the other places a filing that is cut short may leave it in."""
-        out = {path: list(self.moved.get(path, ())) for path in [*self.files, *self.others]}
+        out = {path: list(self.moved.get(path, ())) for path in [*self.files, *self.others, *self.empty]}
         for old, dest in self.report['files']:
             for path, at in out.items():
                 if old in (path, *at) and dest not in (path, *at):
@@ -7729,7 +7950,7 @@ class _BatchItem:
     def state(self) -> dict[Path, tuple[int, int] | None]:
         """The size and time of each file of it (None when one is not there),
         notes and all, with whatever has come in since and would go with it."""
-        paths = {*self.files, *self.others}
+        paths = {*self.files, *self.others, *self.empty}
         with contextlib.suppress(OSError, ProcessError):
             if self.kind == 'folder':
                 paths |= set(self.path.iterdir())
@@ -7819,8 +8040,9 @@ def _batch_items(
                 if path.is_dir():
                     if not (path / 'notes.md').is_file():
                         if path.name != _INBOX_PROCESSED_DIRNAME:
+                            command = _command_for_all_in(args, path, archive_root, fha_config)
                             skipped.append((shown(path), 'it is a folder of separate files. To file them, name '
-                                            f'them with a pattern: `fha process "{shown(path)}/*"`'))
+                                            f'them with a pattern: `{command}`'))
                         continue
                 elif (folder := _capture_folder_of(path, fha_config, archive_root)) is not None:
                     path = folder
@@ -7834,6 +8056,7 @@ def _batch_items(
     items: dict[str, _BatchItem] = {}
     backs: set[str] = set()
     sets: dict[tuple[str, str], list[str]] = {}
+    back_documents: dict[tuple[str, str], str] = {}     # the backs that go in as a document
     for key, path in paths.items():
         item = items[key] = _BatchItem(path, shown(path))
         if path.is_dir():
@@ -7847,9 +8070,8 @@ def _batch_items(
             continue
         item.files, item.others = [path], [sidecar] if sidecar is not None else []
         try:
-            stated = source_type or _sidecar_hinted_source_type(sidecar)
-            rule = None if stated else _intake_default(path, fha_config, archive_root)
-            kind = classify_asset(path, fha_config, archive_root, source_type=stated or (rule and rule[0]))
+            stated = _stated_type(path, source_type, fha_config, archive_root)
+            kind = classify_asset(path, fha_config, archive_root, source_type=stated)
             if kind == 'photo' and _is_known_non_image(path):
                 continue                    # a note among his photos: its own preview refuses it
             if kind == 'photo':
@@ -7858,15 +8080,34 @@ def _batch_items(
                 sets.setdefault((os.path.normcase(path.parent), stem), []).append(key)
                 continue
             item.kind = 'document'
-            if (back := _find_back_sibling(path)) is not None:
+            name = parse_media_filename(path.stem)
+            if name.part_kind == 'back' and not is_second_version(name):
+                back_documents[(os.path.normcase(path.parent), grouping_stem(name))] = key
+            if (back := _find_back_sibling(path, stated)) is not None:
                 item.files.append(back)
+                item.empty = [notes for notes in [_find_sidecar(back)] if notes is not None]
                 backs.add(os.path.normcase(back))
+        except _BackNotJoined as e:         # its own preview says why, and the back waits with it
+            item.files += e.backs
+            item.others += [notes for back in e.backs if (notes := _find_sidecar(back)) is not None]
+            backs.update(os.path.normcase(back) for back in e.backs)
         except ProcessError:
             pass                            # its own preview says it again, as the reason
     for key in backs:
         items.pop(key, None)
     if args.variants != 'separate':
-        for keys in sets.values():
+        for (folder, stem), in_set in sets.items():
+            keys = [key for key in in_set if key in items]      # a back may have gone with its document
+            if not keys:
+                continue
+            if (back := back_documents.get((folder, stem))) in items and (front := next(
+                    (items[key] for key in keys if _may_have_a_back(items[key].path)), None)) is not None:
+                waits = _back_of_another_kind(args, front, items[back], archive_root, fha_config)
+                parts = [items.pop(key) for key in [*keys, back]]
+                items[os.path.normcase(front.path)] = _BatchItem(
+                    front.path, front.shown, files=[front.path, *(i.path for i in parts if i is not front)],
+                    waits=waits, parts=parts)
+                continue
             if len(keys) == 1:
                 continue
             group = [items.pop(key) for key in keys]
@@ -7874,29 +8115,107 @@ def _batch_items(
             item = next(i for i in group if i.path == lead)
             item.members = [i.path for i in group if i is not item]
             item.files = [item.path, *item.members]
-            if args.variants is None:
-                skipped.append((', '.join(i.shown for i in group), _variants_question(item.files)))
-                continue
-            noted = [i.shown for i in group if i is not item and i.others]
-            if noted:
-                skipped.append((', '.join(i.shown for i in group), f'{", ".join(noted)} has notes of its own, which '
-                                'one source for the set would lose. File these with --variants separate, or put '
-                                'the notes in the one beside the main photo'))
-                continue
+            item.empty = [notes for i in group if i is not item for notes in i.others]
             items[os.path.normcase(item.path)] = item
+            if noted := _notes_it_would_lose(item.path, item.members, source_type):
+                item.noted, item.waits = True, _notes_come_first(args, item, noted, archive_root, fha_config)
+            elif args.variants is None:
+                item.waits = _variants_question(args, item.files, item.files, archive_root, fha_config)
     # What lies in his library goes first: of a photo there and a copy of it in
     # the inbox, the copy is the one left out.
     inbox = resolve_path('inbox', fha_config, archive_root)
     for item in items.values():
         item.seen = item.state()
+        item.by_itself = (item.kind == 'set' and len(items) == 1 and not skipped
+                          and len(args.file) == len(item.files) > 1)
     return sorted(items.values(), key=lambda i: _is_under(i.path, inbox)), skipped
 
 
-def _variants_question(files: list[Path]) -> str:
-    """Why a set of variations waits for his word, and how to give it."""
+def _notes_it_would_lose(main: Path, others: list[Path], source_type: str | None) -> list[tuple[Path, Path]]:
+    """Each of the `others` of a set, with its notes, when those say something:
+    one source for the set takes its words from the notes of the main photo."""
+    stated = source_type or _sidecar_hinted_source_type(_find_sidecar(main))
+    return [(path, notes) for path in others
+            if (notes := _find_sidecar(path)) is not None and _notes_say_something(notes, path, stated)]
+
+
+def _notes_come_first(args: argparse.Namespace, item: _BatchItem, noted: list[tuple[Path, Path]],
+                      archive_root: Path, fha_config: dict) -> str:
+    """Why a set cannot be one source yet. The only command is the one that
+    would run now."""
+    names = '' if args.variants else (f'the names say {" and ".join(p.name for p in item.files)} may be one photo '
+                                      f'({_batch_type(item.files)[1]}), but ')
+    separate = _command_for(args, item.files, archive_root, fha_config, variants='separate')
+    return (names + '; '.join(f'{_typed_path(path, fha_config, archive_root)} has notes of its own'
+                              for path, _notes in noted)
+            + f', which one source for the set would lose. Copy what they say into {item.path.stem}.notes.md, '
+            f'beside the main photo, delete {" and ".join(notes.name for _path, notes in noted)}, and run this '
+            f'again. Or give them a source each: `{separate}`')
+
+
+def _variants_question(args: argparse.Namespace, files: list[Path], waiting: list[Path],
+                       archive_root: Path, fha_config: dict) -> str:
+    """Why a set of variations waits for his word, and how to give it. The
+    commands name those of its files that are still to be filed, and no other
+    set: `--variants` holds for every set in a pile."""
+    one, separate = (_command_for(args, waiting, archive_root, fha_config, variants=answer)
+                     for answer in ('one', 'separate'))
     return (f'the names say {" and ".join(p.name for p in files)} may be one photo ({_batch_type(files)[1]}). '
-            'Run it again with --variants one to file them as one source, or --variants separate for a '
-            'source each. If one of them is filed already, attach the other to it with --more')
+            f'To file them as one source, run `{one}`. For a source each, run `{separate}`. If one of them is '
+            'filed already, attach the other to it with --more')
+
+
+def _back_of_another_kind(args: argparse.Namespace, front: _BatchItem, back: _BatchItem,
+                          archive_root: Path, fha_config: dict) -> str:
+    """Why a photo waits with the back that would be filed as a document. The
+    command names the front alone, since `--type` holds for every file named.
+    It is not given while something about the back would stop it."""
+    try:
+        _find_back_sibling(front.path, 'letter')
+    except _BackNotJoined as e:
+        return (f'{front.path.name} would be filed as a photo and {back.path.name} as a document, so the two sides '
+                f'would be two sources, and they cannot be filed as one yet: {e}')
+    command = _command_for(args, [front.path], archive_root, fha_config, source_type='letter')
+    return (f'{front.path.name} would be filed as a photo and {back.path.name} as a document, so the two sides '
+            f'would be two sources. To file them as one, run `{command}`, with what it is in place of letter if it '
+            'is something else. To keep them apart, file each by itself')
+
+
+# The last `front` or `back` in a file name that stands as a word of its own.
+_SIDE_WORD_RE = re.compile(r'(.*)(?<![^\W\d_])(front|back)(?![^\W\d_])(.*)', re.IGNORECASE)
+
+
+def _sides_filed_apart(ready: list[_BatchItem]) -> list[str]:
+    """A line for each two files that would be two records though their names
+    differ only in `front` and `back`: `Thomas J front.jpg` and `Thomas J
+    back.jpg`, where the word stands after a space, or `front (1).jpg`, where
+    it is not the end of the name. What they are is for him to say, so nothing
+    is joined. The names in the line are ones that are read as two sides."""
+    sides: dict[tuple[str, ...], dict[str, _BatchItem]] = {}
+    for item in ready:
+        if len(item.files) == 1 and item.path in item.files and (said := _SIDE_WORD_RE.fullmatch(item.path.stem)):
+            before, side, after = (part.casefold() for part in said.groups())
+            sides.setdefault((os.path.normcase(item.path.parent), before, after), {}).setdefault(side, item)
+    lines = []
+    for pair in sides.values():
+        front, back = pair.get('front'), pair.get('back')
+        if front is None or back is None or not is_back_scan_candidate(back.path):
+            continue
+        before, _side, after = _SIDE_WORD_RE.fullmatch(front.path.stem).groups()
+        name = re.sub(r'[\W_]+', '-', f'{before}-{after}').strip('-')
+        as_front = Path(f'{name}-front')
+        if not name or parse_media_filename(as_front.name).base_id != name or not _may_have_a_back(as_front):
+            name = f'{name}-scan'.lstrip('-')      # `Thomas-J-front` is read as the front of print J
+        if front.path.stem.casefold() == f'{name}-front'.casefold():
+            continue                               # it is something else that keeps these two apart
+        lines.append(
+            f'{front.shown} and {back.shown} would be two records. If they are the two sides of one item, name '
+            f'them {name}-front{front.path.suffix} and {name}-back{back.path.suffix}, then look again.'
+            + (f' Give {" and ".join(notes.name for notes in front.others)} the name {name}-front.notes.md.'
+               if front.others else '')
+            + (f' Copy anything you wrote in {" and ".join(notes.name for notes in back.others)} into the notes '
+               'of the front, and delete it.' if back.others else ''))
+    return lines
 
 
 def _run_batch_item(args: argparse.Namespace, item: _BatchItem, *, dry_run: bool,
@@ -7938,7 +8257,7 @@ def _left_half_done(item: _BatchItem) -> bool:
     """Whether an item that failed is not back exactly where it was."""
     if item.report.get('rollback_incomplete'):
         return True
-    if not all(p.is_file() for p in [*item.files, *item.others]):
+    if not all(p.is_file() for p in [*item.files, *item.others, *item.empty]):
         return True
     left = item.moves_to
     record = item.report.get('record')
@@ -7971,26 +8290,62 @@ def _same_as_words(path: Path, copy: Path, going: dict[Path, str], archive_root:
                          else f'{_rel(copy, archive_root)}, which you already have')
 
 
-def _why_a_double(item: _BatchItem, going: dict[Path, str], fha_config: dict, archive_root: Path) -> str:
+def _which_he_has(item: _BatchItem, going: dict[Path, str], archive_root: Path) -> str:
+    """The files of an item that he has already, and where."""
+    return '; '.join(f'{path.name if len(item.files) > 1 else "it"} is '
+                     f'{_same_as_words(path, copy, going, archive_root)}' for path, copy in item.copies.items())
+
+
+def _copies_with_no_source(item: _BatchItem, going: dict[Path, str], fha_config: dict,
+                           archive_root: Path) -> list[Path]:
+    """The copies he has of an item that no source lists yet. When exiftool
+    cannot read one it is not known, and none is named."""
+    with contextlib.suppress(ProcessError, RuntimeError):
+        return [copy for copy in item.copies.values()
+                if copy not in going and _source_id_of(copy, fha_config, archive_root) is None]
+    return []
+
+
+def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, str], fha_config: dict,
+                  archive_root: Path, told: set[str]) -> str:
     """Why an item he has already is left out, and what he can do.
 
     A copy that lies in his library with no source yet is the one to file:
-    filing this one would put a second copy beside it.
+    filing this one would put a second copy beside it. Else he can file this
+    one all the same, or is told what stands in the way of that.
     """
-    said = {path: _same_as_words(path, copy, going, archive_root) for path, copy in item.copies.items()}
-    why = '; '.join(f'{path.name if len(said) > 1 else "it"} is {words}' for path, words in said.items())
+    why = _which_he_has(item, going, archive_root)
     if item.others:
-        why += f'. It has notes of its own, in {item.others[0].name}, so read those before you delete it'
-    for copy in item.copies.values():
+        why += (f'. It has notes of its own, in {" and ".join(notes.name for notes in item.others)}, so read '
+                'those before you delete it')
+    copies = [copy for copy in item.copies.values() if copy not in going]
+    for copy in copies:
         if (photo := photo_of_exiftool_tmp(copy)) is not None:
             return leftover_words(photo, f' and file {photo.name}')
-        if item.kind == 'folder' or copy in going:
-            continue
-        with contextlib.suppress(ProcessError, RuntimeError):       # exiftool cannot read it: not known
-            if _source_id_of(copy, fha_config, archive_root) is None:
-                return (f'{why}. The copy you have has no source yet, so file that one instead: '
-                        f'`fha process "{_typed_path(copy, fha_config, archive_root)}"`')
-    return f'{why}. To file it all the same, name it on its own: `fha process "{item.shown}"`'
+    loose = _copies_with_no_source(item, going, fha_config, archive_root) if item.kind != 'folder' else []
+    if loose and len(loose) == len(copies):
+        command = _command_for(args, copies[:1], archive_root, fha_config,
+                               variants='one' if len(item.files) > 1 else args.variants)
+        return f'{why}. The copy you have has no source yet, so file that one instead: `{command}`'
+    if loose:
+        sid = next(sid for copy in copies if (sid := _source_id_of(copy, fha_config, archive_root)))
+        add = ', then '.join(
+            f'`{fha_launcher()} process {sid} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
+            f'{_variation_role_copy(copy, False)[0]}`' for copy in loose)
+        return (f'{why}. {" and ".join(copy.name for copy in loose)} has no source yet, so add it to the source of '
+                f'the other: {add}')
+    if item.noted:
+        return f'{why}. It cannot be filed as it is: {item.waits}'
+    if item.members:
+        args = argparse.Namespace(**{**vars(args), 'variants': 'one'})
+    held = _that_hold(args, item.path, archive_root, fha_config)
+    if _run_batch_item(held, item, dry_run=True, told=told) != EXIT_CLEAN:
+        return f'{why}. It cannot be filed as it is: {item.why}'
+    if (taken := _taken_by_another(item, _RUN.moved)) is not None:
+        reason = _same_name_in_batch(args, item, *taken, archive_root, fha_config)
+        return f'{why}. It cannot be filed as it is: {reason}'
+    return (f'{why}. To file it all the same, name it on its own: '
+            f'`{_command_for(args, [item.path, *item.members], archive_root, fha_config)}`')
 
 
 def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
@@ -8028,6 +8383,10 @@ def _what_happens_to_his_files(
         if names := [_typed_path(notes, fha_config, archive_root) for i in items for notes in i.others]:
             lines.append(f'{len(names)} notes ' + ('file is read into its record' if len(names) == 1 else
                          'files are read into their records') + f'{then}: {", ".join(names)}.')
+        if names := [_typed_path(notes, fha_config, archive_root) for i in items for notes in i.empty]:
+            lines.append((f'{len(names)} notes file has' if len(names) == 1 else f'{len(names)} notes files have')
+                         + f' nothing in {"it" if len(names) == 1 else "them"} but the file name, so nothing is read '
+                         f'from {"it" if len(names) == 1 else "them"}{then}: {", ".join(names)}.')
     if kept:
         lines.append('The files as they came are kept in inbox/processed/.' + (
             ' Those of a folder are moved instead.' if any(i.kind == 'folder' for i in ready) else ''))
@@ -8157,17 +8516,66 @@ def _command_to_file(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
 
 def _typed_again(args: argparse.Namespace, names: list[str] | None = None) -> str:
     """The command as he typed it, but for --dry-run, --yes and --expect. With
-    `names`, for those files instead, and without --root, a path of this computer."""
+    `names`, for those files instead, and without --root, a path of this computer.
+    For one item it is `_command_for` that leaves out what does not hold for it."""
     words = [*(args.file if names is None else names)]
-    for flag, value in (('--type', args.source_type), ('--date', args.source_date), ('--people', args.people),
-                        ('--physical-location', args.physical_location), ('--dest', args.dest),
-                        ('--variants', args.variants), ('--root', args.root if names is None else None)):
-        if value is not None:
+    for flag, option in (('--type', 'source_type'), ('--title', 'title'), ('--slug', 'slug'),
+                         ('--date', 'source_date'), ('--people', 'people'),
+                         ('--physical-location', 'physical_location'), ('--dest', 'dest'),
+                         ('--variants', 'variants'), ('--root', 'root')):
+        if (value := getattr(args, option, None)) is not None and (names is None or option != 'root'):
             words += [flag, value]
     typed = [shell_quote(word) for word in words]
     # A pattern is for fha to work out, whichever shell this is pasted into.
     typed = [f'"{word}"' if set(word) & set('*?') and word[0] not in '"\'' else word for word in typed]
     return ' '.join([fha_launcher(), 'process', *typed])
+
+
+def _that_hold(args: argparse.Namespace, path: Path, archive_root: Path, fha_config: dict,
+               **instead: str | None) -> argparse.Namespace:
+    """What he typed, less the options that `path` would be refused for when it
+    is filed. `instead` gives an option another value first.
+
+    `--physical-location` is for documents, `--variants` for photos, and
+    `--dest` for photos that leave the inbox. A folder with a notes.md takes
+    neither of the first two, and a folder of separate files keeps an option
+    that holds for any of them. It is the file named that counts: a copy in the
+    photo library is a photo, whatever the one in the inbox is filed as.
+    """
+    held = argparse.Namespace(**{**vars(args), **instead})
+    bundle = (path / 'notes.md').is_file()
+    kinds: set[str] = set()
+    for one in path.iterdir() if path.is_dir() else [path]:
+        if one.is_dir():
+            kinds.add('folder')             # not looked into, so every option is kept
+        elif one.name.lower() != 'notes.md' and not _is_sidecar_path(one):
+            stated = _stated_type(path if bundle else one, held.source_type, fha_config, archive_root)
+            kinds.add(classify_asset(one, fha_config, archive_root, source_type=stated))
+    if bundle or kinds == {'photo'}:
+        held.physical_location = None
+    if bundle or kinds == {'document'}:
+        held.variants = None
+    if kinds == {'document'} or not _is_under(path, resolve_path('inbox', fha_config, archive_root)):
+        held.dest = None
+    return held
+
+
+def _command_for(args: argparse.Namespace, files: list[Path], archive_root: Path, fha_config: dict,
+                 **instead: str | None) -> str:
+    """The command that files one item, by the files or the folder to name for
+    it, the main one first, with every option he typed that holds for it.
+    `--title` and `--slug` are for one file or folder named by itself."""
+    if len(files) > 1:
+        instead |= {'title': None, 'slug': None}
+    return _typed_again(_that_hold(args, files[0], archive_root, fha_config, **instead),
+                        [_typed_path(path, fha_config, archive_root) for path in files])
+
+
+def _command_for_all_in(args: argparse.Namespace, folder: Path, archive_root: Path, fha_config: dict) -> str:
+    """The command that files each file of a folder, which is a pile and takes
+    no `--title` or `--slug`."""
+    held = _that_hold(args, folder, archive_root, fha_config, title=None, slug=None)
+    return _typed_again(held, [f'{_typed_path(folder, fha_config, archive_root)}/*'])
 
 
 def _preview_and_ask(
@@ -8200,26 +8608,29 @@ def _preview_and_ask(
             held.turn_over(item.files)
             # A double only when he has every file of it: a folder that brings
             # one new page beside a scan he has is still filed.
-            if item.files and len(item.copies) == len(item.files):
-                doubles.append(item)
+            if item.files and len(item.copies) == len(item.files) and not (
+                    item.by_itself and not _copies_with_no_source(item, going, fha_config, archive_root)):
+                for part in item.parts:
+                    part.copies = {path: item.copies[path] for path in part.files}
+                doubles += item.parts or [item]
+                continue
+            has = f'{_which_he_has(item, going, archive_root)}; ' if item.copies else ''
+            if item.waits:
+                skipped.append((item.name, has + item.waits))
                 continue
             rc = _run_batch_item(args, item, dry_run=True, told=told)
             if rc == EXIT_CLEAN and _RUN.no_exiftool and any(
                     _is_under(dest, photos) for _old, dest in item.report['files']):
                 item.why, rc = _RUN.no_exiftool, EXIT_FAILURE       # a photo cannot take its id
             if rc != EXIT_CLEAN:
-                skipped.append((item.name, item.why))
+                skipped.append((item.name, has + item.why))
                 continue
-            here = {os.path.normcase(p) for p in item.files}
             item.moved = _RUN.moved
-            places = {os.path.normcase(p): p for p in
-                      [*(dest for _old, dest in item.report['files']), *(kept for kept, _copy in item.moved.values())]}
-            taken = next((key for key in places if key in claimed and key not in here), None)
-            if taken is not None:
-                skipped.append((item.name, _same_name_in_batch(
-                    item, claimed[taken], places[taken], archive_root, fha_config)))
+            if (taken := _taken_by_another(item, item.moved)) is not None:
+                skipped.append((item.name, has + _same_name_in_batch(
+                    args, item, *taken, archive_root, fha_config)))
                 continue
-            claimed.update(dict.fromkeys(places, item))
+            claimed.update(dict.fromkeys(map(os.path.normcase, _places_it_takes(item, item.moved)), item))
             if (first := item.report.get('first_move')) and claimed.setdefault(
                     os.path.normcase(first['dest']), item) is not item:
                 item.report['first_move'] = None        # another folder joins that source, and moves it
@@ -8230,9 +8641,12 @@ def _preview_and_ask(
             ready.append(item)
         _remember_keywords([copy for item in doubles for copy in item.copies.values()
                             if copy not in going and _is_under(copy, photos)])
-        skipped += [(item.name, _why_a_double(item, going, fha_config, archive_root)) for item in doubles]
+        skipped += [(item.name, _why_a_double(args, item, going, fha_config, archive_root, told))
+                    for item in doubles]
         if ready:
             notes += held.notes
+            if args.variants != 'separate':
+                notes += _sides_filed_apart(ready)
     finally:
         held.close()
 
@@ -8309,18 +8723,40 @@ def _read_ahead(items: list[_BatchItem], held: HeldFiles) -> None:
         reading.result()
 
 
-def _same_name_in_batch(item: _BatchItem, first: _BatchItem, place: Path,
+def _places_it_takes(item: _BatchItem, moved: dict) -> list[Path]:
+    """Where the files of an item go, and where their originals are kept."""
+    return [*(dest for _old, dest in item.report['files']), *(kept for kept, _copy in moved.values())]
+
+
+def _taken_by_another(item: _BatchItem, moved: dict) -> tuple[_BatchItem, Path] | None:
+    """The item of this batch that takes one of its places first, and the place."""
+    here = {os.path.normcase(p) for p in item.files}
+    return next(((_RUN.claimed[key], place) for place in _places_it_takes(item, moved)
+                 if (key := os.path.normcase(place)) in _RUN.claimed and key not in here), None)
+
+
+def _same_name_in_batch(args: argparse.Namespace, item: _BatchItem, first: _BatchItem, place: Path,
                         archive_root: Path, fha_config: dict) -> str:
     """Two items of one batch would land on one name: the later one waits."""
     photos = resolve_path(_PHOTO_DIR, fha_config, archive_root)
     inbox = resolve_path('inbox', fha_config, archive_root)
     why = f'{first.shown} is in this batch too and would take the same place, {_rel(place, archive_root)}. '
     if _is_under(place, photos) and not _is_under(place, inbox):
-        folder = item.kind == 'folder'
-        return why + (f'File {"its photos" if folder else "this one"} into another folder of your photo '
-                      f'library: `fha process "{item.shown}" {"" if folder else "--type photo "}--dest '
-                      f'{_dest_example(item.path, inbox, fha_config)}`')
+        what = 'its photos' if item.kind == 'folder' else 'this one'
+        return why + (f'File {what} into another folder of your photo library: '
+                      f'`{_into_another_folder(args, item.path, item, archive_root, fha_config)}`')
     return why + 'Give this one another name in the inbox, then file it'
+
+
+def _into_another_folder(args: argparse.Namespace, path: Path, item: _BatchItem | None,
+                         archive_root: Path, fha_config: dict) -> str:
+    """The command for photos whose name is taken where they were going: the
+    same thing with a `--dest` where it is free."""
+    files = [path, *(item.members if item is not None else ())]
+    folder = item is not None and item.kind == 'folder'
+    return _command_for(args, files, archive_root, fha_config,
+                        source_type=args.source_type if folder else _PHOTO_SOURCE_TYPE,
+                        dest=_free_dest(path, item.files if folder else files, archive_root, fha_config))
 
 
 def _keeping_a_note(args: argparse.Namespace, total: int, archive_root: Path, fha_config: dict):
@@ -8347,7 +8783,8 @@ def _keeping_a_note(args: argparse.Namespace, total: int, archive_root: Path, fh
         # The rest of a set is found beside a photo in the library, not beside one in the inbox.
         names = [item.path, *(member for member in item.members if member in item.moved)]
         note = {**run, 'done': done, 'total': total, 'item': item.shown,
-                'alone': _typed_again(args, [shown(name) for name in names]),
+                'alone': _typed_again(_that_hold(args, item.path, archive_root, fha_config),
+                                      [shown(name) for name in names]),
                 'source_id': item.report['source_id'], 'joins': bool(item.report.get('joins')),
                 'files': {shown(own): [shown(at) for at in places] for own, places in item.places.items()}}
         with contextlib.suppress(OSError):          # filing can go on without it
@@ -8624,7 +9061,7 @@ freely and run `fha reconcile`. Preview with --dry-run first."""
 
 
 def _triage_folder_refusal(
-    archive_root: Path, fha_config: dict, folder: Path, *, dest: str | None,
+    args: argparse.Namespace, archive_root: Path, fha_config: dict, folder: Path, *,
     source_type: str | None = None,
 ) -> str | None:
     """Why a triage folder (no notes.md) cannot be processed as asked, or None.
@@ -8644,32 +9081,45 @@ def _triage_folder_refusal(
         if p.is_file() and _is_photo_ext(p)
         and not _is_sidecar_path(p) and not _filename_has_source_id(p))
     if photos and _is_under(folder, inbox_root):
-        shown = _inbox_shown(photos[0], fha_config, archive_root)
-        at_once = (f'To file everything in it with one yes, run '
-                   f'`fha process "{_inbox_shown(folder, fha_config, archive_root)}/*"`. ')
-        # The suggested command keeps what was said: an explicit --type, or a
-        # stub's own type hint, is never replaced with `--type photo`.
+        at_once = ('To file everything in it with one yes, run '
+                   f'`{_command_for_all_in(args, folder, archive_root, fha_config)}`. ')
+        # The example is a whole item, front and back: a photo with its
+        # variations, or the main scan of a record, which takes its back along.
+        stem = grouping_stem(parse_media_filename(photos[0].stem))
+        files = [p for p in photos if grouping_stem(parse_media_filename(p.stem)) == stem]
+        main = select_variation_primary(files, lambda p: parse_media_filename(p.stem))
+        files = [main, *(p for p in files if p != main)]
+        if classify_asset(main, fha_config, archive_root, source_type=_stated_type(
+                main, source_type, fha_config, archive_root)) == 'document':
+            files = [main]
+        variants = args.variants or ('one' if len(files) > 1 else None)
+        if variants == 'one' and _notes_it_would_lose(main, files[1:], source_type):
+            variants = 'separate'           # as one it would be refused
+        command = _command_for(args, files, archive_root, fha_config, variants=variants)
+        # It keeps what was said: an explicit --type, or a stub's own type
+        # hint, is never replaced with `--type photo`.
         if source_type and source_type != _PHOTO_SOURCE_TYPE:
             return (f'{folder.name} is a folder in your inbox. To file one of its files, '
-                    f'run `fha process "{shown}" --type {source_type}`. {at_once}(A folder '
+                    f'run `{command}`. {at_once}(A folder '
                     'holding a notes.md is filed whole, as one source.) Nothing was changed.')
-        if not source_type and _sidecar_hinted_source_type(_find_sidecar(photos[0])):
+        if not source_type and _sidecar_hinted_source_type(_find_sidecar(main)):
             return (f'{folder.name} is a folder in your inbox. To file one of its files, '
-                    f'run `fha process "{shown}"`, which its notes file types. {at_once}(A '
+                    f'run `{command}`, which its notes file types. {at_once}(A '
                     'folder holding a notes.md is filed whole, as one source.) Nothing was '
                     'changed.')
-        hit = None if source_type else _intake_default(photos[0], fha_config, archive_root)
+        hit = None if source_type else _intake_default(main, fha_config, archive_root)
         if hit is not None and hit[0] != _PHOTO_SOURCE_TYPE:
             return (f'{folder.name} is a folder in your inbox. To file one of its files, '
-                    f'run `fha process "{_inbox_shown(photos[0], fha_config, archive_root)}"`, '
+                    f'run `{command}`, '
                     f"which intake_defaults '{hit[1]}' files as type {hit[0]}. {at_once}(A folder holding "
                     'a notes.md is filed whole, as one source.) Nothing was changed.')
+        command = _command_for(
+            args, files, archive_root, fha_config, variants=variants, source_type=_PHOTO_SOURCE_TYPE,
+            dest=args.dest or _free_dest(main, files, archive_root, fha_config))
         return (f'{folder.name} is a folder in your inbox. To file one photo into the folder of your '
-                'photo library you choose, run '
-                f'`fha process "{_inbox_shown(photos[0], fha_config, archive_root)}" '
-                f'--type photo --dest {_dest_example(photos[0], inbox_root, fha_config)}`. {at_once}'
+                f'photo library you choose, run `{command}`. {at_once}'
                 '(A folder holding a notes.md is filed whole, as one source.) Nothing was changed.')
-    if dest is not None:
+    if args.dest is not None:
         return (f'--dest chooses where a photo goes when it is filed out of the inbox. The '
                 f'photos in {folder.name} are processed where they are and nothing in '
                 'the folder moves, so drop --dest. To move photos within your photo library, '
@@ -8939,12 +9389,28 @@ def run_process(args: argparse.Namespace) -> Result:
     )
 
 
+def _say_why_not(e: ProcessError, args: argparse.Namespace, item: _BatchItem | None,
+                 archive_root: Path, fha_config: dict) -> int:
+    """Print why something was refused. A file that carries a lost id gets the
+    command that files it by itself, with what he typed."""
+    if isinstance(e, _NoSourceHasItsId):
+        files = [item.path, *item.members] if item is not None else [e.path]
+        path, folder = (_typed_path(at, fha_config, archive_root) if at is not None else None
+                        for at in (e.path, e.folder))
+        e = lost_source_words(e.sid, [path], folder=folder, command=_command_for(
+            args, files, archive_root, fha_config, source_type=args.source_type or (
+                None if folder else type_of_filed_document(path))))
+    print(f'ERROR: {e}', file=sys.stderr)
+    return EXIT_ERRORS
+
+
 def _run_process(args: argparse.Namespace) -> int:
     if isinstance(args.file, list):
         args.file = args.file[0]            # one name; several go to `process_batch`
     # Set when this is one item of a batch: what the item is made of, and where
     # the engine's report goes.
     item: _BatchItem | None = getattr(args, 'batch_item', None)
+    by_name = item is None or item.by_itself        # he named it, and not as one of many
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
@@ -9071,7 +9537,7 @@ def _run_process(args: argparse.Namespace) -> int:
               '(holder: and as_of:).', file=sys.stderr)
         return EXIT_ERRORS
 
-    variants = getattr(args, 'variants', None)
+    variants = args.variants = getattr(args, 'variants', None)      # the workbench has no such option
     if variants and args.more:
         print('ERROR: --variants answers the "one source or separate?" question for '
               'a photo with variations beside it. With --more you are attaching one '
@@ -9082,7 +9548,7 @@ def _run_process(args: argparse.Namespace) -> int:
     # --dest names a folder of the photo library for a photo being filed out
     # of the inbox (#275). Checked here, before anything moves, with the
     # same containment rule `fha process refile --dest` uses.
-    dest = getattr(args, 'dest', None)
+    dest = args.dest = getattr(args, 'dest', None)
     photo_dest_dir: Path | None = None
     # Not a CLI flag: `fha serve`'s process.file verb sets it False, because
     # the workbench has no way to send --dest, so advice to add it would be a
@@ -9117,7 +9583,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     source_date=source_date, dry_run=dry_run,
                     source_type=source_type, title=args.title, slug=args.slug,
                     photo_dest_dir=photo_dest_dir, offer_dest=offer_dest, people=people,
-                    source_id=source_id_override, report=mint_report, make_again=item is None,
+                    source_id=source_id_override, report=mint_report, make_again=by_name,
                 )
             if people:
                 raise ProcessError(
@@ -9125,7 +9591,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     'same people in every one. File the photos they are in by name, with --people, '
                     'or tag them afterwards with `fha photoindex tag-person`.')
             refusal = _triage_folder_refusal(
-                archive_root, fha_config, file_path, dest=dest, source_type=source_type)
+                args, archive_root, fha_config, file_path, source_type=source_type)
             if refusal is not None:
                 print(f'ERROR: {refusal}', file=sys.stderr)
                 return EXIT_ERRORS
@@ -9135,8 +9601,7 @@ def _run_process(args: argparse.Namespace) -> int:
                 source_type=source_type, variants=variants,
             )
         except ProcessError as e:
-            print(f'ERROR: {e}', file=sys.stderr)
-            return EXIT_ERRORS
+            return _say_why_not(e, args, item, archive_root, fha_config)
         except RuntimeError as e:
             print(f'ERROR: {e}', file=sys.stderr)
             return EXIT_FAILURE
@@ -9196,10 +9661,12 @@ def _run_process(args: argparse.Namespace) -> int:
         if dest is not None:
             _refuse_dest_for(archive_root, fha_config, file_path, relocate_type, dest,
                              rule=rule_used)
+        with_dest = functools.partial(
+            _into_another_folder, args, pre_move_path, item, archive_root, fha_config) if offer_dest else None
         file_path, sidecar_path, relocate_undo = _relocate_from_inbox(
             archive_root, fha_config, file_path, sidecar_path,
             source_type=relocate_type, dry_run=dry_run,
-            photo_dest_dir=photo_dest_dir, offer_dest=offer_dest,
+            photo_dest_dir=photo_dest_dir, with_dest=with_dest,
         )
     except ProcessError as e:
         print(f'ERROR: {e}', file=sys.stderr)
@@ -9283,25 +9750,37 @@ def _run_process(args: argparse.Namespace) -> int:
                 siblings = _photo_variation_siblings(file_path)
                 real_paths = {file_path: real_path} if real_path is not None else {}
                 original_names = {file_path: original_name} if original_name else {}
+                alone = len(siblings) == 1
+                if variants == 'separate' and (item is not None or file_path != pre_move_path):
+                    siblings = [file_path]      # out of the inbox each photo of a set is filed by its own name
+                empty_notes: list[Path] = []    # of the others in the set, which say nothing (`_batch_items`)
                 if item is not None:
                     # A batch never stops to ask: without his word the set waits.
-                    if variants == 'separate':
-                        siblings = [file_path]
-                    elif variants is None and len(siblings) > 1:
-                        raise ProcessError(_variants_question(siblings))
+                    if variants is None and len(siblings) > 1:
+                        raise ProcessError(_variants_question(
+                            args, siblings, [item.path], archive_root, fha_config))
+                    # Read first: the notes leave the inbox with their photo.
+                    names_before = {member: _attached_original_name(member, member) for member in item.members}
                     for member in item.members:
-                        at, _, undo = _relocate_from_inbox(
-                            archive_root, fha_config, member, None,
+                        at, notes, undo = _relocate_from_inbox(
+                            archive_root, fha_config, member, _find_sidecar(member),
                             source_type=relocate_type, dry_run=dry_run,
-                            photo_dest_dir=photo_dest_dir, offer_dest=offer_dest)
+                            photo_dest_dir=photo_dest_dir, with_dest=with_dest)
                         member_undos.append(undo)
+                        if notes is not None:
+                            empty_notes.append(notes)
                         if at not in siblings:
                             siblings.append(at)
                         if dry_run and at != member:
                             real_paths[at] = member
-                        if before := _name_before_filing(member, at):
+                        if before := names_before[member] or _name_before_filing(member, at):
                             original_names[at] = before
-                if variants and len(siblings) == 1:
+                left = [p.name for p in _photo_variation_siblings(pre_move_path) if p != pre_move_path] if (
+                    variants and item is None and file_path != pre_move_path) else []
+                if left:
+                    print(f'Note: this is {pre_move_path.name} alone. {" and ".join(left)} beside it in the inbox '
+                          f'{"was" if len(left) == 1 else "were"} not filed with it.')
+                elif variants and alone and len(siblings) == 1:
                     print(f'Note: --variants {variants} has nothing to decide - no '
                           f'variations were found beside {file_path.name}, so it is '
                           'processed on its own.')
@@ -9312,7 +9791,8 @@ def _run_process(args: argparse.Namespace) -> int:
                     real_paths=real_paths or None,
                     source_id=source_id_override, report=mint_report,
                     variants=variants,
-                    original_names=original_names or None, make_again=item is None,
+                    original_names=original_names or None, make_again=by_name,
+                    empty_notes=empty_notes,
                 )
             else:
                 if variants and item is None:
@@ -9322,25 +9802,28 @@ def _run_process(args: argparse.Namespace) -> int:
                           file=sys.stderr)
                     rc = EXIT_ERRORS
                 else:
-                    back_src = _find_back_sibling(pre_move_path)
-                    back_original_name = None
+                    back_src = _find_back_sibling(pre_move_path, relocate_type)
+                    back_original_name = back_notes = None
                     if back_src is not None:
+                        _refuse_listed_back(archive_root, fha_config, pre_move_path, back_src)
                         on_disk = real_path or file_path
                         lost = _id_to_file_again(
                             archive_root, fha_config, on_disk, _filename_has_source_id(on_disk)
-                            or _document_source_keyword(on_disk), item is None)
+                            or _document_source_keyword(on_disk), by_name)
                         _refuse_if_document_belongs_elsewhere(back_src, lost, role='the back scan beside it')
                         # Same resolved classification as the primary's own
                         # relocation just above (relocate_type, not the raw
-                        # --type) - see that call's comment. A back sibling
-                        # carries no sidecar of its own to hint from, so
-                        # without this it silently lost the primary's hint
-                        # and could land in the wrong root (#1 above).
-                        back_sibling, _, back_relocate_undo = _relocate_from_inbox(
-                            archive_root, fha_config, back_src, None,
-                            source_type=relocate_type, dry_run=dry_run,
+                        # --type) - see that call's comment. Without this the
+                        # back lost the primary's hint and could land in the
+                        # wrong root (#1 above). The notes `fha capture` wrote
+                        # beside a bare scan leave the inbox with it, so what
+                        # they say it was saved as is read first.
+                        back_original_name = _attached_original_name(
+                            back_src, back_src.with_name(jpeg_filing_name(back_src)))
+                        back_sibling, back_notes, back_relocate_undo = _relocate_from_inbox(
+                            archive_root, fha_config, back_src, _find_sidecar(back_src),
+                            source_type=relocate_type, dry_run=dry_run, kind='document',
                         )
-                        back_original_name = _attached_original_name(back_src, back_sibling)
                     rc = process_document(
                         archive_root, fha_config, file_path,
                         source_type=source_type or _DEFAULT_DOCUMENT_TYPE,
@@ -9348,12 +9831,12 @@ def _run_process(args: argparse.Namespace) -> int:
                         source_date=source_date, dry_run=dry_run,
                         real_path=real_path,
                         source_id=source_id_override, report=mint_report,
-                        back_sibling=back_sibling,
+                        back_sibling=back_sibling, back_notes=back_notes, look_for_back=False,
                         physical_location=physical_location,
                         ask_physical_location=(physical_location is None and item is None
                                                and _stdin_is_interactive()),
                         original_name=original_name, back_original_name=back_original_name,
-                        people=people, make_again=item is None,
+                        people=people, make_again=by_name,
                     )
         if rc != EXIT_CLEAN:
             put_back()
@@ -9371,9 +9854,8 @@ def _run_process(args: argparse.Namespace) -> int:
         args.result_source_id = mint_report.get('source_id')
         return rc
     except ProcessError as e:
-        print(f'ERROR: {e}', file=sys.stderr)
         put_back()
-        return EXIT_ERRORS
+        return _say_why_not(e, args, item, archive_root, fha_config)
     except RuntimeError as e:
         print(f'ERROR: {e}', file=sys.stderr)
         put_back()

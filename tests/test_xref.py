@@ -2083,6 +2083,29 @@ class AroundTests(unittest.TestCase):
         self.assertGreater(counts['contradicts'], 5, counts)
         self.assertGreater(counts['corroborates'], 30, counts)
 
+    def test_a_drafted_fact_is_held_against_the_accepted_ones_when_asked(self) -> None:
+        # The Review page asks what other records say about a fact nobody has
+        # looked at. The list itself never has such a fact on either side.
+        conn = _make_index(self.root)
+        self.addCleanup(conn.close)
+        conn.execute("INSERT INTO persons(id, name, path) VALUES ('p-1','Thomas Hartley','x.md')")
+        for n, (date, status) in enumerate([('1840', 'accepted'), ('1851', 'suggested'),
+                                            ('1862', 'suggested'), ('1873', 'suggested')]):
+            conn.execute("INSERT INTO sources(id, title, path) VALUES (?,?,'a.md')", (f's-{n}', f'Record {n}'))
+            _insert_claim(conn, f'c-{n}', f's-{n}', 'birth', 'born', date_edtf=date, persons=['p-1'],
+                          status=status)
+        conn.commit()
+
+        def pairs(around, **kw):
+            found = xref.run_xref(self.root, around, **kw)
+            return [(p['kind'], p['claim_a']['id'], p['claim_b']['id'])
+                    for g in found['groups'] for p in g['pairs']]
+        self.assertEqual(pairs(['c-1', 'c-2']), [])
+        # Two drafts are not a pair, and the draft nobody asked about (c-3) is not read.
+        self.assertEqual(pairs(['c-1', 'c-2'], with_drafts=True),
+                         [('contradicts', 'c-0', 'c-1'), ('contradicts', 'c-0', 'c-2')])
+        self.assertEqual(pairs(['c-0'], with_drafts=True), [])
+
     def test_the_work_does_not_grow_with_the_archive(self) -> None:
         # Counted in the database's own steps, never in seconds. `claim_links`
         # has no lookup by claim, so it is read whole; with one it is not.

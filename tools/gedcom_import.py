@@ -3750,8 +3750,9 @@ def build_plan(archive_root: Path, fha_config: dict, ged_path: Path, *,
     Guard order matters: file-exists → encoding → looks-like-GEDCOM →
     self-import → no-individuals → duplicate-xref → already-imported sentinel,
     all BEFORE any minting, so every refusal is cheap and stateless. Minting
-    is exactly three `mint_ids` calls (S, P, C) - one tree scan each, never
-    one per record - which is what keeps a 2,000-person import tractable.
+    is exactly three `mint_ids` calls (S, P, C), never one per record: without
+    an index each is a walk of the whole tree. That is what keeps a
+    2,000-person import tractable.
 
     A file that is a newer download of a tree already imported gets an update
     plan instead (`mode='update'`, see `_plan_update`): only the new people and

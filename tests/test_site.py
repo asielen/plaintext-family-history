@@ -10724,14 +10724,12 @@ class WorkbenchModeTests(_Base):
     and NONE of it may leak into a standalone or plain-linked build (the plan-17
     symmetry rule). Also: workbench requires linked."""
 
-    _CTX = {'port': 8765, 'csrf_token': 'abc123', 'review_count': 2, 'inbox_count': 1}
-
     def _run_wb(self, *, workbench=True, linked=True):
         self.conn.commit()
         future = time.time() + 5
         os.utime(self.archive_root / '.cache' / 'index.sqlite', (future, future))
         return site.run_site(self.archive_root, self.out_dir, linked=linked,
-                             workbench=workbench, workbench_context=self._CTX)
+                             workbench=workbench)
 
     def test_workbench_requires_linked(self):
         self.conn.commit()
@@ -11315,7 +11313,6 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
     is never named, and the shared site never carries any of it."""
 
     THOMAS = 'p-de957bcda1'
-    CTX = {'port': 8765, 'csrf_token': 'abc123', 'review_count': 0, 'inbox_count': 0}
     HOSTS = ('familysearch.org/search', 'sse.dll', 'findagrave.com/memorial/search',
              'geneteka', 'myheritage.com/research', 'findmypast', 'billiongraves',
              'loc.gov/collections/chronicling-america', 'newspapers.com/search',
@@ -11344,7 +11341,7 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
         """The shared build of the unchanged example (tests/example_site.py),
         in the mode asked for: read only."""
         from example_site import example_site
-        out, res = example_site(site, linked=linked, workbench=self.CTX if workbench else None)
+        out, res = example_site(site, linked=linked, workbench=workbench)
         self.assertEqual(res['status'], 'ok', res['messages'])
         return out
 
@@ -11360,8 +11357,7 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             index_mod.build_index(self.root, {})
         out = self.tmp / ('out-' + '-'.join(sorted(mode)) + str(len(list(self.tmp.iterdir()))))
-        extra = {'workbench_context': self.CTX} if mode.get('workbench') else {}
-        res = site.run_site(self.root, out, **mode, **extra)
+        res = site.run_site(self.root, out, **mode)
         self.assertEqual(res['status'], 'ok', res['messages'])
         return out
 
@@ -14139,7 +14135,7 @@ A postcard kept in the family album.
                     (self._REORDER_SID.lower(),))]
             finally:
                 conn.close()
-            self.assertEqual(len(lookup), 8, lookup)
+            self.assertEqual(len(lookup), 34, lookup)
             self.assertEqual(len(files), 3)
             self.assertNotEqual(files, sorted(files))
 
@@ -14177,15 +14173,18 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
 
     A photo is tagged to Frances, the site is built, and then Frances's record
     is changed to `living: true` and `fha index` is run - but not
-    `fha photoindex`. Changing her record makes the photo catalog out of date
-    (#48), and the shareable site used to publish her photos anyway as the
-    homepage hero, a homepage `![[…]]` embed, and someone else's profile
+    `fha photoindex`. The shareable site used to publish her photos anyway as
+    the homepage hero, a homepage `![[…]]` embed, and someone else's profile
     photo, without a word.
+
+    The catalog still says who is in each photo, so her record alone does not
+    leave it out of date. A photo saved since the last scan does (#48). The
+    site is built in both states.
 
     The real tools run end to end: `fha index`, an `fha photoindex` scan
     (only exiftool is stood in for, reporting the P-id keyword
-    `fha photoindex tag-person` writes), and `fha site` twice into the same
-    folder, as a person rebuilding their site would."""
+    `fha photoindex tag-person` writes), and `fha site` again and again into
+    the same folder, as a person rebuilding their site would."""
 
     FRANCES = 'p-83e768cacb'
     # Each kind of picture, by the photo the example archive shows that way.
@@ -14225,12 +14224,16 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
             assert 'living: false' in text, 'the example archive changed shape'
             record.write_text(text.replace('living: false', 'living: true'), encoding='utf-8')
             index_mod.build_index(root, cfg)
-            cls.catalog_status = site.photoindex_status(root, cfg)[0]
-            cls.after = site.run_site(root, out, linked=False)
-        cls.media_after = cls._media(out)
-        cls.pages_after = '\n'.join(
-            p.read_text(encoding='utf-8', errors='replace') for p in out.rglob('*')
-            if p.is_file() and p.suffix in ('.html', '.json', '.js'))
+            cls.builds = {}
+            for state in ('fresh', 'stale'):
+                if state == 'stale':
+                    shutil.copy2(root / 'photos' / 'bradford-home-1954.jpg',
+                                 root / 'photos' / 'saved-since-the-scan.jpg')
+                status = site.photoindex_status(root, cfg)[0]
+                result = site.run_site(root, out, linked=False)
+                cls.builds[state] = status, result, '\n'.join(
+                    p.read_text(encoding='utf-8', errors='replace') for p in out.rglob('*')
+                    if p.is_file() and p.suffix in ('.html', '.json', '.js'))
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -14244,20 +14247,25 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
         # Before: the picture was published.
         self.assertEqual(self.before['status'], 'ok', self.before['messages'])
         self.assertIn(site.media_file_name(f'{stem}.jpg'), self.media_before)
-        # The state the bug needs: the catalog is out of date, not absent.
-        self.assertEqual(self.catalog_status, 'stale')
-        # After: the owner placed it by hand, so it ships where it was put
-        # (owner decision on #622), and the build says it shows someone
-        # living - which proves the out-of-date catalog was read. Every
-        # automatic use (a strip, a source page's own image) still drops it.
-        self.assertEqual(self.after['status'], 'ok', self.after['messages'])
-        self.assertTrue(hand_picked_warnings(self.after, f'{stem}.jpg', 'shows someone living'),
-                        self.after['messages'])
-        self.assertIn(f'media/{subdir}/' + site.media_file_name(f'{stem}.jpg'), self.pages_after)
-        self.assertNotIn(f'media/people/' + site.media_file_name(f'photos/{stem}.jpg'),
-                         self.pages_after)
-        self.assertNotIn(self.FRANCES, '\n'.join(
-            m for m in self.after['messages'] if HAND_PICKED_WARNING in m))
+        for state, (status, after, pages) in self.builds.items():
+            with self.subTest(catalog=state):
+                # The state the bug needs: the catalog is there, and in the
+                # second build it is out of date.
+                self.assertEqual(status, state)
+                # After: the owner placed it by hand, so it ships where it was
+                # put (owner decision on #622), and the build says it shows
+                # someone living - which proves the catalog was read, also when
+                # it is out of date. Every automatic use (a strip, a source
+                # page's own image) still drops it.
+                self.assertEqual(after['status'], 'ok', after['messages'])
+                self.assertTrue(
+                    hand_picked_warnings(after, f'{stem}.jpg', 'shows someone living'),
+                    after['messages'])
+                self.assertIn(f'media/{subdir}/' + site.media_file_name(f'{stem}.jpg'), pages)
+                self.assertNotIn('media/people/' + site.media_file_name(f'photos/{stem}.jpg'),
+                                 pages)
+                self.assertNotIn(self.FRANCES, '\n'.join(
+                    m for m in after['messages'] if HAND_PICKED_WARNING in m))
 
     def test_the_homepage_hero_ships_with_a_warning(self):
         self._assert_ships_where_placed_after_marking_living(self.HERO, 'hero')
@@ -14274,14 +14282,17 @@ class MarkedLivingAfterTaggingTests(unittest.TestCase):
         # once. A record's scan filed under documents/ (the example's newspaper
         # clipping) is one the catalog never holds, so it is checked as with a
         # fresh catalog and never makes the build say the catalog missed it.
-        warnings = [m for m in self.after['messages']
-                    if 'checked for tags naming living people only against' in m]
-        self.assertEqual(len(warnings), 1, self.after['messages'])
-        self.assertFalse([m for m in self.after['messages'] if 'never seen' in m], self.after['messages'])
+        old_check = 'checked for tags naming living people only against'
+        _status, after, _pages = self.builds['stale']
+        warnings = [m for m in after['messages'] if old_check in m]
+        self.assertEqual(len(warnings), 1, after['messages'])
+        self.assertFalse([m for m in after['messages'] if 'never seen' in m], after['messages'])
         self.assertIn('out of date', warnings[0])
         self.assertIn('fha photoindex', warnings[0])
         self.assertIn('home page', warnings[0])
         self.assertIn('person pages', warnings[0])
+        # With no photo saved since the scan there is nothing to say.
+        self.assertFalse([m for m in self.builds['fresh'][1]['messages'] if old_check in m])
 
 
 # Every picture these classes check is a derivative fha site makes with
@@ -14348,10 +14359,9 @@ class WithheldSourcePictureTests(unittest.TestCase):
             index_mod.build_index(root, cfg)
             photoindex.run_scan(root, cfg)
             cls._build(root, cfg, tmp, 'fresh')
-            # Any record edit leaves the catalog out of date (#48).
-            frances = next(root.glob('people/**/hartley__frances_p-83e768cacb.md'))
-            frances.write_text(frances.read_text(encoding='utf-8') + '\n', encoding='utf-8')
-            index_mod.build_index(root, cfg)
+            # A photo saved since the scan leaves the catalog out of date (#48).
+            shutil.copy2(root / 'photos' / 'bradford-home-1954.jpg',
+                         root / 'photos' / 'saved-since-the-scan.jpg')
             cls._build(root, cfg, tmp, 'stale')
             (root / '.cache' / 'photos.sqlite').unlink()
             cls._build(root, cfg, tmp, 'absent')

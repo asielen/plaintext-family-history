@@ -10,7 +10,8 @@ and re-read only files whose size or time changed.
 These tests hold the cached answer to a full read after every kind of change
 (an edit, an add, a delete, a rename, a file copied in with an old time, a
 same-size edit), and check the guarantee that matters most: a new ID never
-collides with one already written, even in a record no index has seen yet.
+collides with one already written. There is no index here, so the scan answers
+for a new ID; tests/test_quick_ids.py covers the archive that has one.
 """
 
 import json
