@@ -44,6 +44,7 @@ fha process "inbox/Trip/IMG_0001.jpg" --type photo --dest "Trip"   # a photo, in
 fha process "inbox/scans/*"   # many at once: one preview, one question, then every file is filed
 fha report                    # the review queue and research leads
 fha report --section questions-to-ask   # before a call or visit: your open questions, by who to ask (their ask: line), most important first
+fha claim list                # every drafted fact still waiting for your yes or no
 fha find --text "Rose Hartley"   # search everything
 fha find --sounds-like "Hartley"   # names that sound alike, every spelling
 fha find --spelling-groups         # surnames that probably belong together

@@ -1493,6 +1493,7 @@ stops the whole batch before anything is written; field corrections take
 exactly one claim. Preview any change first with --dry-run.
 
 To mint a brand-new claim onto a source, use `fha claim new` (`fha claim new --help`).
+To see every fact still waiting for your verdict, use `fha claim list`.
 ```
 
 | Argument | What it does |
@@ -1562,6 +1563,28 @@ hand-edit right after minting. Preview any change first with --dry-run.
 | `--reviewed-by` `NAME` | Who accepted the claim, written as reviewed_by: (SPEC §8.4). Defaults to "human" on an accepted claim; give a name when several researchers share the archive. Refused with --status suggested. |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 | `--dry-run` | Preview the claim block that would be appended, without writing. |
+
+### `fha claim list`
+
+```text
+Show every open fact: drafted for you, and not yet answered with a yes or a no.
+
+  fha claim list                   All of them, record by record
+  fha claim list --around p-...    Only those that name one person
+  fha claim list --around s-...    Only those from one record
+
+Each fact comes with its id, what it says, the date, the place and the people, how
+sure the draft is, and its note. One you looked at and left open says so, with the
+date. It reads the search index, opens no record and changes nothing. Answer with
+`fha claim <c-id> --status accepted` (or rejected, or disputed).
+```
+
+| Argument | What it does |
+|---|---|
+| `--around` `ID [ID ...]` | Show only the open facts that name these people (p-...) or are on these sources (s-...). |
+| `--limit` `N` | Show only the first N, and say how many more there are (default: all of them). |
+| `--json` | Machine-readable: one object with the counts and the same facts, every field. "more" is how many a --limit left off. |
+| `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha confirm`
 

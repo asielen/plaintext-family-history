@@ -205,6 +205,8 @@ fha claim new --source s-id --type … --value …    mint a brand-new claim ont
                             --role PART:p-id,… says who is who, and a relationship needs it;
                             --negated mints a SPEC §8.6 confirmed absence, "researched, did
                             not happen", writing negated: true + evidence: negative)
+fha claim list [--around ID] what is still open? every drafted fact he has not said yes or no to,
+                            record by record (--limit N, --json); reads only the index
 fha confirm <verb> …         act on a detection candidate, report prompt, or confirmed
                             decision (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge/event);
                             `confirm discovery --list|--edit N "…"|--remove N` fixes a logged win

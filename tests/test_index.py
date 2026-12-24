@@ -1988,6 +1988,8 @@ _LOOKUP_INDEXES = {
     'idx_source_people_source_id': ('source_people', 'source_id'),
     'idx_source_people_person_id': ('source_people', 'person_id'),
     'idx_search_log_person_id': ('search_log', 'person_id'),
+    'idx_claims_open': ('claims', 'source_id', 'id', 'reviewed'),
+    'idx_persons_by_name': ('persons', 'name', 'id'),
     'idx_persons_path': ('persons', 'path'),
     'idx_persons_merged_into': ('persons', 'merged_into'),
     'idx_person_files_path': ('person_files', 'path'),
@@ -2151,9 +2153,9 @@ class LookupIndexUpgradeTests(unittest.TestCase):
         self.assertEqual(_lookup_index_names(self.db_path), set(_LOOKUP_INDEXES))
         conn = sqlite3.connect(str(self.db_path))
         try:
-            for name, (table, column) in _LOOKUP_INDEXES.items():
+            for name, (table, *columns) in _LOOKUP_INDEXES.items():
                 cols = [r[2] for r in conn.execute(f'PRAGMA index_info({name})')]
-                self.assertEqual(cols, [column], name)
+                self.assertEqual(cols, columns, name)
                 owner = conn.execute(
                     "SELECT tbl_name FROM sqlite_master WHERE name=?", (name,)).fetchone()
                 self.assertEqual(owner[0], table, name)
