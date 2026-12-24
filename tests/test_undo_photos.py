@@ -19,6 +19,7 @@ import io
 import itertools
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -140,7 +141,7 @@ class Photos(SmallArchive):
 
     def earlier_copy(self, said: str) -> Path:
         """The photo as it was before the command, that he is told of."""
-        copy = self.root / said.partition('as it was before the command: ')[2].splitlines()[0]
+        copy = self.root / said.partition('the earlier one, from before the command: ')[2].splitlines()[0]
         self.assertEqual(copy.read_bytes(), self.PHOTO)
         return copy
 
@@ -163,7 +164,7 @@ class Photos(SmallArchive):
         self.assertEqual([said for said in undo.plan_undo(self.root).data['cut'] if 'damaged' in said],
                          [] if photo.name == 'filed.jpg' else [kept])     # (that is a copy, and goes)
         self.assert_undone()
-        self.assertEqual(self.take_back(redo=True), f'This change cannot be put back again: {damaged}.')
+        self.assertRegex(self.take_back(redo=True), rf'^Change 1 .+ cannot be made again: {re.escape(damaged)}\.$')
         self.assertEqual(self.look(), self.before)
         self.assertEqual(list((self.root / '.cache' / 'undo').glob('*.aside')), [])
 
@@ -181,7 +182,7 @@ class Photos(SmallArchive):
         said = self.assert_refused(f'\n  {self.name(photo)}  (the command was cut off while writing '
                                    'this, and it may have been changed since)')
         if photo.name == 'filed.jpg':
-            self.assertIn(f'move {self.name(photo)} ', said)
+            self.assertIn(f'  1. Move {self.name(photo)} out of the archive', said)
             photo.unlink()
         else:
             shutil.copy2(self.earlier_copy(said), photo)
@@ -480,7 +481,7 @@ class TestTheFileBesideIt(Photos):
         copies = set()
         for his in (b'cropped', self.PHOTO[:200_000]):
             self.photo.write_bytes(his)
-            copies.add(self.earlier_copy(self.assert_refused('photos/1962/wedding.jpg back yourself')))
+            copies.add(self.earlier_copy(self.assert_refused('Keep a copy of photos/1962/wedding.jpg outside')))
         self.assertEqual(len(copies), 1)
         shutil.copy2(copies.pop(), self.photo)
         self.assert_undone_and_redone()
@@ -875,15 +876,18 @@ To take it back, this will:
         return self.take_back()
 
     def test_a_photo_that_is_whole_nowhere(self):
-        self.assertEqual(self.cut_off_and_whole_nowhere(), """\
-This change cannot be taken back yet. It stopped while words were being written into a photo, and \
-the photo may be damaged. The second of these may be the only whole copy:
+        said = self.cut_off_and_whole_nowhere()
+        self.assertRegex(said, r'^Change 1 \(`fha process inbox`, today at \d\d:\d\d\) cannot be taken back yet\.')
+        self.assertEqual(said.partition(' yet. ')[2], """\
+It stopped while words were being written into a photo, and the photo may be damaged. The second of \
+these may be the only whole copy:
   photos/1962/wedding.jpg
   photos/1962/wedding.jpg_exiftool_tmp
-To settle it, copy the second file to another folder, give the copy the photo's own ending (.jpg), \
-and look at it and the photo side by side. Both may open, so look at the lower part of each: grey, \
-smeared or missing means that one is damaged. If the photo is the damaged one, put the good copy in \
-its place. Then move the second file to another folder and run this again.
+To settle it, copy the second file out of the archive, to your desktop for instance, give the copy \
+the photo's own ending (.jpg), and look at it and the photo side by side. Both may open, so look at \
+the lower part of each: grey, smeared or missing means that one is damaged. If the photo is the \
+damaged one, put the good copy in its place. Then move the second file out of the archive too, and \
+run this again.
 Nothing was changed.""")
 
     def test_a_document_that_is_whole_nowhere(self):

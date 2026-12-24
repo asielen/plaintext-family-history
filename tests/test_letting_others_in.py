@@ -372,7 +372,7 @@ class TestTakingBackWhatTwoChanged(Letters):
             self.assert_refused(n, f'undo {newer} ')
         self.assertEqual(self.take_back(newer), '')
         said = self.assert_refused(filing, f'{self.LIST}  (change {other} changed it too')
-        earlier = self.root / said.partition('as it was before the command: ')[2].splitlines()[0]
+        earlier = self.root / said.partition('the earlier one, from before the command: ')[2].splitlines()[0]
         (self.root / self.LIST).write_bytes(earlier.read_bytes())
         self.assertEqual(self.take_back(filing), '')
         self.assert_as_before()
@@ -386,7 +386,7 @@ class TestTakingBackWhatTwoChanged(Letters):
                 (self.root / old).rename(self.root / new)
             long, other = self.numbers()
             moved = self.LIST.replace(old, new)
-            self.assert_refused(long, moved, 'as it was before the command: ')
+            self.assert_refused(long, moved, 'the earlier one, from before the command: ')
             self.assert_refused(other, self.LIST)
             self.assertIn(NOTE, (self.root / moved).read_text(encoding='utf-8'))
             self.doCleanups()

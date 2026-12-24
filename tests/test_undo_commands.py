@@ -4,7 +4,7 @@ What the owner gets: he runs any fha command, sees it was the wrong one, types
 `fha undo`, and the archive is byte for byte what it was. An undo that misses
 one file is worse than none, so `CHANGES` below lists every command, and every
 action in the workbench, that changes the archive. Each one is run on a copy of
-example-archive, taken back, and put back again with `--redo` (and taken back
+example-archive, taken back, and made again with `--redo` (and taken back
 once more, where the next row uses the same copy). Every time the whole tree is
 compared, folders included.
 

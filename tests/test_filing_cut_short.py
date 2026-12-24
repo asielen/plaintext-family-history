@@ -536,7 +536,7 @@ class BothDied(CutShortBase):
                 self.assertRegex(said, r' at inbox/farm\.png\. Run `.*undo 1 .*` to see what you have to do first\.')
                 code, said = self.undo()
                 self.assertEqual((code, self.held()), (EXIT_ERRORS, now))
-                self.assertIn(f'move {photo.relative_to(self.archive).as_posix()} to another folder', said)
+                self.assertIn(f'  1. Move {photo.relative_to(self.archive).as_posix()} out of the archive', said)
                 photo.rename(self.archive.parent / 'farm.png')
                 code, said = self.undo()
                 self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), said)

@@ -3202,10 +3202,11 @@ Take back the last change an fha command made.
 Take back the last change an fha command made. Shows when it was made, the
 command, and what happens to each file, then asks.
 
-  fha undo           Take back the last change
-  fha undo --list    The last 20 changes, with their numbers
-  fha undo 412       Take back change 412
-  fha undo --redo    Put back the change you last took back
+  fha undo              Take back the last change
+  fha undo --list       The last 20 changes, with their numbers
+  fha undo 412          Take back change 412
+  fha undo --redo       Make the change again that you last took back
+  fha undo --redo 412   Make change 412 again
 
 Run it twice and it goes back two steps. Every file goes back, or none does.
 A file you have changed by hand since is never touched: the undo is refused,
@@ -3222,7 +3223,7 @@ fha install, fha update-tools and fha capture --ingest.
 |---|---|
 | `[NUMBER]` | Which change (its number in --list); the last one if left out |
 | `--list` | Show the last 20 changes, with their numbers |
-| `--redo` | Put back the change you last took back |
+| `--redo` | Make the change again that you last took back, or the one with that number |
 | `--yes` | Do it without asking |
 | `--dry-run` | Only show what it would do |
 | `--root` `PATH` | Archive root (overrides auto-detection) |

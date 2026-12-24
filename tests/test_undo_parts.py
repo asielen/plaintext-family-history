@@ -103,7 +103,7 @@ class TestKilled(Letters):
     @mock.patch.object(os, 'fsync', new=lambda _fd: None)     # which takes most of the time
     def test_at_any_moment(self):
         """The unfinished letter goes back first, then the finished ones, and
-        everything is exactly as it was then. Both can be put back again, but
+        everything is exactly as it was then. Both can be made again, but
         for a photo that was half written."""
         seen = set()
         for early, in_the_log in ((False, False), (True, False), (True, True)):

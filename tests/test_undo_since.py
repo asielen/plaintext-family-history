@@ -84,7 +84,7 @@ class TestTheFileItWasWriting(Since):
                     self.assert_undone_and_redone()
                 else:
                     said = self.assert_refused('sources/census.md' + CUT_OFF)
-                    copy = self.root / said.partition('as it was before the command: ')[2].splitlines()[0]
+                    copy = self.root / said.partition('the earlier one, from before the command: ')[2].splitlines()[0]
                     shutil.copyfile(copy, self.census)       # he does as he was told
                     self.assertEqual(self.take_back(), '')
                     self.assertEqual(self.look(), self.before)
@@ -336,7 +336,7 @@ class TestHeWroteTheRecordHimself(Since):
                 f'id: {self.sid}\nfiles:\n- file: photos/1962/letter.jpg\n', encoding='utf-8')
 
     def assert_it_waits_for(self, *names: str) -> None:
-        self.assert_refused('This change cannot be taken back, because other records name what it made:'
+        self.assert_refused(' cannot be taken back, because other records name what it made:'
                             f'\n  sources/letter.md names {", ".join(names)}\n'
                             'Take those mentions out first, then run this again.')
         self.his.unlink()
@@ -421,7 +421,7 @@ class TestInACopyOfTheArchive(Since):
             self.photo.rename(self.photos / 'wedding.jpg')
         self.copy_it()
         self.assert_refused(
-            f'This change was made in another copy of this archive, which is still there: {self.first}.',
+            f' was made in another copy of this archive, which is still there: {self.first}.',
             'It changed files that lie outside both (photos/1962/wedding.jpg, photos/wedding.jpg), so '
             'taking it back here would change them for that copy too. Do it there instead.')
         self.first.rename(self.top / 'not used any more')
@@ -433,7 +433,7 @@ class TestInACopyOfTheArchive(Since):
         self.assertEqual(self.take_back(), '')
         self.copy_it()
         now = self.look()
-        self.assertIn('so putting it back again here would change them', self.take_back(redo=True))
+        self.assertIn('so making it again here would change them', self.take_back(redo=True))
         self.assertEqual(self.look(), now)
 
     def test_so_does_an_undo_that_was_cut_off_in_the_first(self):

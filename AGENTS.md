@@ -394,7 +394,7 @@ fha backup                   dated zip of the records, written outside the archi
                             (--include-assets adds the photo/document roots; restore = unzip)
 fha undo [N]                 take back the last change an fha command or a workbench action made,
                             or change N of `fha undo --list`: every file or none, and never over
-                            a later edit. --redo puts it back again. Show him --dry-run first;
+                            a later edit. --redo makes it again. Show him --dry-run first;
                             --yes only after his yes
 ```
 

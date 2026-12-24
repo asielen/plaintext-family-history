@@ -907,7 +907,7 @@ class _Recorder(_Change):
         self.line = line
         self.covered = covered
         self.undo_of = undo_of                # the number of the change this takes back, or
-        self.ending = ending                  # with '.redo' puts back again
+        self.ending = ending                  # with '.redo' makes a change again
         self.is_undo = undo_of is not None
         self.started = time.time()
         self.notice: str | None = None
@@ -1318,7 +1318,7 @@ class _Recorder(_Change):
 
     def open_log(self, spoiled: str) -> None:
         """Start the log now: its being there, unfinished, is what says that an
-        undo was under way. `spoiled` is why it cannot be put back again."""
+        undo was under way. `spoiled` is why that change cannot be made again."""
         with self._ours():
             self.places = _Places(self._root)
             self._note({'undo': self.undo_of, **({'stub': spoiled} if spoiled else {})}, sync=True)
@@ -2449,16 +2449,28 @@ class _History:
             out['state'] = 'cut short'
         return out
 
+    def named(self, n: int) -> str:
+        """A change as he knows it: its number, what he typed and when."""
+        entry = self.glance(n)
+        return f'Change {n} (`{_cut(entry["line"], 80)}`, {_when(entry["at"])})'
+
     def undone(self, n: int) -> bool:
         """Whether change `n` has been taken back: its undo is finished, and
-        it has not been put back again since."""
+        it has not been made again since."""
         return _finished(self.path(n, '.undo')) and not _finished(self.path(n, '.redo'))
 
     def cut_off(self, n: int) -> str | None:
-        """The ending of the log of an undo of `n`, or of putting it back
-        again, that was cut off part way."""
+        """The ending of the log of an undo of `n`, or of a --redo of it, that
+        was cut off part way."""
         return next((ending for ending in ('.redo', '.undo')
                      if (path := self.path(n, ending)).exists() and not _finished(path)), None)
+
+    def can_redo(self, n: int) -> bool:
+        """Whether change `n`, which was taken back, can be made again."""
+        try:
+            return not _unkept(self.change(n, '.undo'))
+        except _Refused:                      # that log is damaged
+            return False
 
     def last_cut_off(self) -> tuple[int, float] | tuple[None, float]:
         """The change whose undo was cut off part way, and when that undo was
@@ -2482,7 +2494,7 @@ class _History:
                      if n < before and not self.undone(n) and self.glance(n)), None)
 
     def last_undone(self) -> int | None:
-        """The change `fha undo --redo` puts back: the last one taken back."""
+        """The change `fha undo --redo` makes again: the last one taken back."""
         return max((n for n in self.touched if self.undone(n) and self.glance(n)), default=None,
                    key=lambda n: _began(self.path(n, '.undo')))
 
@@ -2568,7 +2580,7 @@ def _began(path: Path) -> float:
 
 
 # What happens to a file, as he reads it before he says yes: for an undo, and
-# for putting an undone change back.
+# for making the change again.
 _WORDS = {
     'text': ('Put back the earlier text of', 'Change the text again of'),
     'photo': ('Put back the earlier keywords and caption of',
@@ -2620,7 +2632,7 @@ def _before_that(history: _History, change: _Kept) -> int | None:
 
 
 def _describe(change: _Change, redo: bool = False, staying=()) -> list[tuple[str, list[str]]]:
-    """What taking a change back (or putting it back again) does to each file:
+    """What taking a change back (or making it again) does to each file:
     [(a heading, the files)]. Told from the change alone, so it reads the same
     however often it is started. Of the files that the command made, those
     `staying` (their numbers) are left out."""
@@ -3238,7 +3250,7 @@ class _Refused(Exception):
 
 
 class _Nothing(_Refused):
-    """There is nothing to take back, or to put back again."""
+    """There is nothing to take back, or to make again."""
 
 
 _UNREADABLE = (LookupError, TypeError, ValueError, AttributeError)    # what reading a damaged log may raise
@@ -3263,10 +3275,6 @@ def _unread(e: OSError) -> _Refused:
                     'open, close it there, then run this again. Nothing was changed.')
 
 
-def _number(entry: dict) -> str:
-    return f'{fha_launcher()} undo {entry["n"]}'
-
-
 def _refuse_shared(history: _History, log: _Kept) -> None:
     """Stop in a copy of the archive when the change was made in the first one,
     that is still there, and files outside both are part of it. A photo folder
@@ -3281,9 +3289,9 @@ def _refuse_shared(history: _History, log: _Kept) -> None:
                          if base and _is_same_folder(then[base], places.path_of(base, '')))}
     shared = [i.shown for i in log.changed() if i.base in both]
     if shared:
-        what = 'putting it back again' if log.is_undo else 'taking it back'
+        what = 'making it again' if log.is_undo else 'taking it back'
         raise _Refused(
-            f'This change was made in another copy of this archive, which is still there: {first}. It '
+            f'{history.named(log.number)} was made in another copy of this archive, which is still there: {first}. It '
             f'changed files that lie outside both ({_some(shared)}), so {what} here would change them '
             'for that copy too. Do it there instead. If you do not use that copy any more, rename its '
             'folder and run this again. Nothing was changed.')
@@ -3296,7 +3304,7 @@ def _is_same_folder(one: str, other: str) -> bool:
         return os.path.normcase(one) == os.path.normcase(other)
 
 
-def _refuse_torn(change: _Kept) -> None:
+def _refuse_torn(history: _History, change: _Kept) -> None:
     """Stop when a photo may be damaged and the file beside it may be the only
     whole copy. Which of the two is good is for him to see."""
     if not (torn := change.torn_photos()):
@@ -3304,16 +3312,16 @@ def _refuse_torn(change: _Kept) -> None:
     ending = Path(torn[0][0].path).suffix
     what, part = (('document', 'the last pages') if ending.lower() == '.pdf'
                   else ('photo', 'the lower part'))
-    out = [f'This change cannot be taken back yet. It stopped while words were being written into a '
+    out = [f'{history.named(change.number)} cannot be taken back yet. It stopped while words were being written into a '
            f'{what}, and the {what} may be damaged. The second of these may be the only whole copy:']
     for photo, beside in torn:
         out += [f'  {photo.shown}', f'  {beside.shown}']
     # Half a picture still opens, so "does it open?" is the wrong question.
-    out.append(f'To settle it, copy the second file to another folder, give the copy the {what}\'s own '
-               f'ending ({ending}), and look at it and the {what} side by side. Both may open, so look '
-               f'at {part} of each: grey, smeared or missing means that one is damaged. If the {what} '
-               'is the damaged one, put the good copy in its place. Then move the second file to '
-               'another folder and run this again.\nNothing was changed.')
+    out.append(f'To settle it, copy the second file out of the archive, to your desktop for instance, give '
+               f'the copy the {what}\'s own ending ({ending}), and look at it and the {what} side by side. '
+               f'Both may open, so look at {part} of each: grey, smeared or missing means that one is '
+               f'damaged. If the {what} is the damaged one, put the good copy in its place. Then move the '
+               'second file out of the archive too, and run this again.\nNothing was changed.')
     raise _Refused('\n'.join(out))
 
 
@@ -3325,10 +3333,10 @@ def _damage(change: _Kept) -> dict[int, str]:
 def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
                       copies: bool = False) -> None:
     """Stop when a file is not as the command left it, saying which newer
-    change to take back first, or that somebody changed it by hand."""
-    word = 'put back again' if redo else 'taken back'
+    changes to take back first, or that somebody changed it by hand."""
+    word, this = 'made again' if redo else 'taken back', history.named(plan.change.number)
     if plan.missing:
-        raise _Refused(f'This change cannot be {word} now, because this folder is not there: '
+        raise _Refused(f'{this} cannot be {word} now, because this folder is not there: '
                        + ', '.join(plan.missing) + '. Is its drive plugged in?')
     made = [i for i in plan.change.changed() if i.was == _NONE and i.now[0] == 'file' and _look(i.path) == _NONE]
     newer = history.newer_than(plan.change) if made else []
@@ -3360,17 +3368,14 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
         else:
             by_hand.append((item, there))
             by_turns |= {item.shown: newest.number} if newest else {}
-    out = [f'This change cannot be {word}, because files it touched have been changed since.']
+    out = [f'{this} cannot be {word}, because files it touched have been changed since.']
     if by_change:
-        out.append('A newer fha command changed them. Take that back first'
-                   + (', the newest first:' if len(by_change) > 1 else ':'))
-        for n in sorted(by_change, reverse=True):
-            entry = history.glance(n)
-            out.append(f'  {_number(entry)}    ({_cut(entry["line"], 60)}: {_some(by_change[n])})')
+        out += _those_first(history, plan.change, by_change, 'changed them',
+                            {plan.change.key(i.base, i.rel) for i, _there in plan.conflicts})
     if by_hand:
         out.append('Somebody changed these by hand or with another program'
                    + ', or two fha commands did by turns' * bool(by_turns) + ', and that is left alone:')
-        copied, new = [], []
+        words, others, gone, new = [], [], [], []    # what he can do about each of them
         for item, there in by_hand:
             out.append(f'  {item.shown}' + (
                 f'  (change {n} changed it too, by turns with this one: {_cut(history.glance(n)["line"], 60)})'
@@ -3379,24 +3384,54 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
             did = ['moved it'] * ((item.holds or item.edits) not in (None, item.n)) + (
                 ['wrote words into it'] * bool(item.edits))
             if copy:
-                out.append(f'    as it was before the command: {copy}')
+                out.append(f'    the earlier one, from before the command: {copy}')
             elif did and copies and not redo:
                 out.append('    no earlier copy of it is kept, because that command only '
                            + ' and '.join(did))
             if there[0] == 'file' and _NONE in (item.was, item.now) and not (item.holds or item.edits):
                 new.append(item.shown)
             elif copy:
-                copied.append(item.shown)
-        if len(copied) + len(new) == len(plan.conflicts):
-            ways = [f'put the earlier {_some(copied)} back yourself'] * bool(copied) + [
-                f'move {_some(new)} to another folder'] * bool(new)
-            out.append(f'To have the rest {word} all the same, {" and ".join(ways)}, then run this again.')
+                (gone if there == _NONE else words if item.now != _CHANGED_SINCE and
+                 item.rel.lower().endswith(_TEXT_SUFFIXES) else others).append(item.shown)
+        rest = {i.n for i in plan.change.changed()} - {i.n for i, _there in plan.conflicts}
+        earlier = len(words + others + gone)
+        if words and not rest and len(by_hand) == 1:
+            out.append('Your own words are only in that file. To undo it by hand, open both files and copy '
+                       'what you want from the earlier one.')
+        elif earlier + len(new) == len(plan.conflicts):
+            steps = [f'Copy your own words out of {_some(words)}.'] * bool(words) + [
+                f'Keep a copy of {_some(others)} outside the archive, on your desktop for instance.'
+            ] * bool(others) + [
+                f'Put the earlier {"file in its place" if earlier == 1 else "files in their places"}.'
+            ] * bool(earlier) + [
+                f'Move {_some(new)} out of the archive, to your desktop for instance.'] * bool(new) + [
+                'Run this again.'] + ['Type your words back in.'] * bool(words)
+            out += [f'To have {"the rest" if rest else "it"} {word} all the same:',
+                    *(f'  {n}. {step}' for n, step in enumerate(steps, 1))]
     if not redo and (folder := _set_aside_folder(plan.change)):
         out.append('Or put this set-aside back around those changes, which leaves them as they are '
                    'and lists what is left to do by hand:\n'
                    f'  {fha_launcher()} set-aside --undo {folder}')
     out.append('Nothing was changed.')
     raise _Refused('\n'.join(out))
+
+
+def _those_first(history: _History, change: _Kept, files: dict[int, list[str]], did: str,
+                 keys: set = frozenset()) -> list[str]:
+    """What to type before `change` can be taken back, the newest first: for
+    the changes in the way (`files`: their numbers, and what to name of each),
+    those that changed the same files (`keys`) before them, and each later one
+    that is in the way of these."""
+    keys, out = set(keys), []
+    for c in sorted(history.newer_than(change), key=lambda c: history._ended(history.glance(c.number))):
+        its = {c.key(i.base, i.rel): i.shown for i in c.changed()}
+        if c.number in files or keys & its.keys():
+            named = files.get(c.number) or [its[key] for key in its if key in keys]
+            out.insert(0, f'  {fha_launcher()} undo {c.number}    ({_cut(c.head["line"], 60)}: {_some(named)})')
+            keys |= its.keys()
+    return [f'A newer fha command {did}. Take that back first:' if len(out) == 1 else
+            f'Newer fha commands {did}. Take these back first, from the top down:', *out[:_LONG_LIST],
+            *[f'  and {len(out) - _LONG_LIST:,} more after those'] * (len(out) > _LONG_LIST)]
 
 
 def _in_the_way(history: _History, plan: _Plan):
@@ -3524,18 +3559,17 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
         named.append((rel, sorted(found), max((c.number for c, _other in since), default=None)))
     if not named:
         return
-    out = ['This change cannot be taken back, because other records name what it made:']
+    out = [f'{history.named(change.number)} cannot be taken back, because other records name what it made:']
     for rel, names, _n in named[:_LONG_LIST]:
         out.append(f'  {rel} names {", ".join(names)}')
     if len(named) > _LONG_LIST:
         out.append(f'  and {_count(len(named) - _LONG_LIST, "more record")}')
-    numbers = sorted({n for _rel, _names, n in named if n}, reverse=True)
+    numbers: dict[int, list[str]] = {}
+    for rel, _names, n in named:
+        if n:
+            numbers.setdefault(n, []).append(rel)
     if numbers:
-        out.append('Take back the newer changes that did that first'
-                   + (', the newest first:' if len(numbers) > 1 else ':'))
-        for n in numbers:
-            entry = history.glance(n)
-            out.append(f'  {_number(entry)}    ({_cut(entry["line"], 60)})')
+        out += _those_first(history, change, numbers, 'did that')
     else:
         out.append('Take those mentions out first, then run this again.')
     out.append('Nothing was changed.')
@@ -3758,7 +3792,7 @@ def cut_off_now(archive_root: str | Path, *, filings: bool = False,
 def _cut_filing(history: _History, entry: dict, cut: _Kept) -> dict:
     """What `cut_off_now` says of a filing."""
     _refuse_shared(history, cut)
-    _refuse_unkept(cut)
+    _refuse_unkept(history, cut)
     torn = cut.torn_photos()
     _refuse_named_since(history, cut)         # he has put it on record himself
     plan, name, done = _plan(cut), cut.at['name'], cut.at['parts']
@@ -3807,12 +3841,13 @@ def _choose(history: _History, number: int | None, redo: bool) -> int:
     if redo:
         n = number or partly or history.last_undone()
         if n is None:
-            raise _Nothing('Nothing has been taken back, so there is nothing to put back again.')
+            raise _Nothing('Nothing has been taken back, so there is nothing to make again.')
     else:
         n = number or partly or history.last()
-        if n is None and history.last_undone():
-            raise _Nothing('There is nothing more to take back. To put back again what you took back '
-                           f'last: {fha_launcher()} undo --redo')
+        if n is None and (gone := history.last_undone()):
+            raise _Nothing('There is nothing more to take back.' + (
+                f' To make the change again that you took back last: {fha_launcher()} undo --redo'
+                if history.can_redo(gone) else ''))
         if n is None:
             raise _Nothing('There is nothing to take back: no fha command has changed this '
                            'archive since its undo history began.')
@@ -3824,12 +3859,12 @@ def _choose(history: _History, number: int | None, redo: bool) -> int:
     if partly not in (None, n) and (redo or entry['at'] < begun):
         raise _Refused(f'An undo of change {partly} was cut off part way. Finish that first: '
                        f'{fha_launcher()} undo {partly}')
-    said = f'Change {n} (`{_cut(entry["line"], 80)}`, {_when(entry["at"])})'
+    said = history.named(n)
     if redo and state not in ('taken back', 'partly taken back'):
         raise _Refused(f'{said} has not been taken back.')
     if not redo and state == 'taken back':
-        raise _Refused(f'{said} has already been taken back. To put it back again: '
-                       f'{fha_launcher()} undo --redo {n}')
+        raise _Refused(f'{said} has already been taken back.' + (
+            f' To make it again: {fha_launcher()} undo --redo {n}' if history.can_redo(n) else ''))
     if state == 'still running':
         raise _Refused(f'{said} is still running. Wait until it has finished.')
     if state == 'cannot be taken back':
@@ -3861,8 +3896,8 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         else:
             log = history.change(n, '.undo') if redo else change
             _refuse_shared(history, log)
-            _refuse_unkept(log)
-            _refuse_torn(log)
+            _refuse_unkept(history, log)
+            _refuse_torn(history, log)
             plan = _plan(log)
             _refuse_conflicts(history, plan, redo=redo, copies=copies)
             staying = [n for _path, n in plan.staying]
@@ -3898,18 +3933,18 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
 
 
 def _unkept(undo: _Kept) -> str | None:
-    """Why putting back again would miss a file: one that was too big to keep."""
+    """Why making it again would miss a file: one that was too big to keep."""
     here = undo.carriers()
     return undo.stub or next((i.lost for i in undo.changed() if i.lost and i.n not in here), None)
 
 
-def _refuse_unkept(undo: _Kept) -> None:
+def _refuse_unkept(history: _History, undo: _Kept) -> None:
     if why := _unkept(undo):
-        raise _Refused(f'This change cannot be put back again: {why}.')
+        raise _Refused(f'{history.named(undo.number)} cannot be made again: {why}.')
 
 
 def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Result:
-    """Take change `number` back (or put it back again): every file, or none.
+    """Take change `number` back (or make it again): every file, or none.
 
     The caller holds the heavy-run lock and has his yes. Everything is looked
     at again here, because he may have taken a while to answer."""
@@ -3937,7 +3972,7 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     part = change.head.get('part') or {}
     left = [i.shown for i in changed if i.was == _NONE and _look(i.path)[0] == 'file']
     if redo:
-        result.add('info', 'Put back again. Every file is as it was before you took it back.')
+        result.add('info', 'Made again. Every file is as it was before you took it back.')
     elif after := _after_the_log(history, change):
         result.exit_code = EXIT_WARNINGS
         result.add('warning', 'Taken back, as far as fha had noted what that command did. It was cut off, '
@@ -3954,8 +3989,7 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
         result.add('info', f'To take back {_the_ones(part["parts"])} before that as well: '
                    f'{fha_launcher()} undo {whole}')
     result.add('info', f'To take it back again: {fha_launcher()} undo {n}' if redo else
-               f'To put it back again: {fha_launcher()} undo --redo'
-               if not _unkept(history.change(n, '.undo')) else
+               f'To make the change again: {fha_launcher()} undo --redo' if history.can_redo(n) else
                'To file it again, run the filing again.' if _is_filing(change.head['words']) else
                'To do it again, run that command again.')
     cache = history.archive_root / '.cache'
@@ -3974,7 +4008,7 @@ def _why(e: BaseException) -> str:
 
 
 def _carry(history: _History, n: int, redo: bool) -> list[str]:
-    """Take change `n` back, or put it back again (`redo`). Returns what to say
+    """Take change `n` back, or make it again (`redo`). Returns what to say
     about the folders that had to stay.
 
     Both keep a log of their own while they work, the same way a command does:
@@ -3986,8 +4020,8 @@ def _carry(history: _History, n: int, redo: bool) -> list[str]:
     try:
         log = history.change(n, '.undo' if redo else '.change')
         _refuse_shared(history, log)
-        _refuse_unkept(log)
-        _refuse_torn(log)
+        _refuse_unkept(history, log)
+        _refuse_torn(history, log)
         plan = _plan(log, careful=True)
         _refuse_conflicts(history, plan, redo=redo, copies=True)
         _refuse_no_room(plan)
@@ -4026,7 +4060,7 @@ def _put_right(recorder: _Recorder, e: BaseException) -> str:
     """An undo stopped part way: put its files back as they were before it
     started. Returns what to tell him."""
     redo = recorder.ending == '.redo'
-    word = 'put back again' if redo else 'taken back'
+    word = 'made again' if redo else 'taken back'
     also = ''
     with _no_ctrl_c(forget=True):
         try:
@@ -4103,7 +4137,7 @@ def _settle_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
                           f'right just now. {_why(e)} Run this again to finish: '
                           f'{fha_launcher()} undo {n}') from e
     if history.path(n, '.redo').exists():
-        _forget_undo(history, n)              # it was put back again, but for this
+        _forget_undo(history, n)              # it was made again, but for this
     return said, stayed
 
 
@@ -4147,7 +4181,7 @@ def _print_plan(data: dict) -> None:
         print('  It only wrote lists that fha makes from your records. The change before it is '
               f'{data["before"]["n"]}, `{_cut(data["before"]["line"], 80)}`.')
     print()
-    print('To put it back again, this will:' if data['redo'] else 'To take it back, this will:')
+    print('To make it again, this will:' if data['redo'] else 'To take it back, this will:')
     for heading, names in data['what']:
         print(f'  {heading}:')
         for name in names[:_LONG_LIST]:
@@ -4210,7 +4244,7 @@ def _cmd_undo(args: argparse.Namespace) -> int:
             answer = None
             if _stdin_is_interactive():
                 with contextlib.suppress(EOFError):
-                    answer = _prompt('\nPut this change back again? [y/N] ' if redo else
+                    answer = _prompt('\nMake this change again? [y/N] ' if redo else
                                      f'\nPut {plan.data["part"]} back? [y/N] ' if plan.data['part']
                                      else '\nTake this change back? [y/N] ')
             if answer is None:
@@ -4243,10 +4277,11 @@ _CLI_DESCRIPTION = """\
 Take back the last change an fha command made. Shows when it was made, the
 command, and what happens to each file, then asks.
 
-  fha undo           Take back the last change
-  fha undo --list    The last 20 changes, with their numbers
-  fha undo 412       Take back change 412
-  fha undo --redo    Put back the change you last took back
+  fha undo              Take back the last change
+  fha undo --list       The last 20 changes, with their numbers
+  fha undo 412          Take back change 412
+  fha undo --redo       Make the change again that you last took back
+  fha undo --redo 412   Make change 412 again
 
 Run it twice and it goes back two steps. Every file goes back, or none does.
 A file you have changed by hand since is never touched: the undo is refused,
@@ -4265,7 +4300,7 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--list', action='store_true', dest='list_changes',
                    help='Show the last 20 changes, with their numbers')
     p.add_argument('--redo', action='store_true',
-                   help='Put back the change you last took back')
+                   help='Make the change again that you last took back, or the one with that number')
     p.add_argument('--yes', action='store_true', help='Do it without asking')
     p.add_argument('--dry-run', action='store_true', help='Only show what it would do')
     p.add_argument('--root', metavar='PATH', help='Archive root (overrides auto-detection)')

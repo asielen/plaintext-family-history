@@ -1,4 +1,4 @@
-"""Random commands on a small archive, taken back and put back again.
+"""Random commands on a small archive, taken back and made again.
 
 tests/test_undo_commands.py shows that every command there is can be undone.
 This shows it for whatever a command may do to files tomorrow. Each round makes
@@ -128,7 +128,7 @@ def settle_the_photo(root: Path) -> str:
             did.append('puts the new one in its place')
             photo.write_bytes(beside.read_bytes())
             beside.unlink()
-        elif earlier := re.search('as it was before the command: (.+)', said):
+        elif earlier := re.search('the earlier one, from before the command: (.+)', said):
             did.append('puts the earlier one back')
             shutil.copy2(root / earlier[1], photo)
         else:
@@ -872,7 +872,7 @@ class Round:
 
 
 class _NoRedo(Exception):
-    """This change cannot be put back again, as it said it could not."""
+    """This change cannot be made again, as it said it could not."""
 
 
 def play(seed: int, trouble: str, folder: Path) -> None:

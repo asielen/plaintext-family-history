@@ -2871,7 +2871,7 @@
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "60189260ec84468f54abfd2e1c1f8551d7c88e685eabfa2382421086e25ea257",
+      "sha256": "c7ad51c4fefffa5f330bee6eb3e4fe65024b17bd537ddc366f090ebc7b8d4017",
       "spec_version": "2.97",
       "src": "tools/undo.py"
     },
@@ -2927,7 +2927,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "0f2fe036f1ffd0ea21d2d0237fa274bde2e7db2195f427388a3214b81d18d029",
+      "sha256": "926bcc515a9431177f8b2d417e36f2af9250abff1a637d8dd9c81638707bb600",
       "spec_version": "2.97"
     },
     {
@@ -2946,13 +2946,13 @@
     {
       "path": "docs/CHEATSHEET.md",
       "category": "operating",
-      "sha256": "721ff2bacfc7d50c31bfa77ad848f7af7f628c2ff51962fc07d6b9243060693d",
+      "sha256": "17622349aad8fff0c8ce59924a0ccfbaf430764efb7bcba5d10de8f384d26bfb",
       "spec_version": "2.97"
     },
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "7eb9455bf3dfb3ff0159c49ba9c099b1fb6e4de5dc9e6789d616eb0632dc5a6c",
+      "sha256": "7a8981ffe1d9ed2f3a46dc872e0adfbe6770cdf07232bc1f814b67252fb33ee4",
       "spec_version": "2.97"
     },
     {
@@ -3012,21 +3012,21 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "f346eb476312cd01b69d330648670fd143f6b4116277d39a6d5d32637279b33a",
+      "sha256": "06b5d44206de429df0387c3f6d0a33c757803d8af110f70097aad21670f227cc",
       "spec_version": "2.97",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "27a45bfbcd444c8b189e16a04d6bb7d3ca6dbd5d9416c1e6709796268c9a76c6",
+      "sha256": "c72ad35a4a898b40b11db87ef74cdf10d1a785aae1f95aed001c1ecaf92481d3",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "1776fc19955a4b49158ab1c3eed250a5b29aa8042c0ffe3c3b0496499527eaee",
+      "sha256": "24a06b1f2f298ed692e7d0ab59d43466f3aae4bc194875dc58cafd344d2440f6",
       "spec_version": "2.97"
     },
     {

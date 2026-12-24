@@ -420,6 +420,23 @@ class TestMoves(SmallArchive):
             undo._move(str(self.photo), str(moved), None)      # at the end of an undo that was cut off
             self.assertEqual(seen[4:], [('moved.jpg', True)])
 
+    def test_all_the_newer_ones_in_the_way_are_named_at_once(self):
+        """Also one that did nothing to the files of this change, and is only
+        in the way of another that did."""
+        for number, names in enumerate(('a', 'b', 'a c', 'a', 'c', 'b'), 1):
+            with self.command(f'command {number}'):
+                for name in names.split():
+                    (self.root / 'people' / f'{name}.md').write_text(f'{number}\n', encoding='utf-8')
+        said = self.take_back(1)
+        self.assertIn(f"""Newer fha commands changed them. Take these back first, from the top down:
+  {_lib.fha_launcher()} undo 5    (fha 'command 5': people/c.md)
+  {_lib.fha_launcher()} undo 4    (fha 'command 4': people/a.md)
+  {_lib.fha_launcher()} undo 3    (fha 'command 3': people/a.md)
+Nothing was changed.""", said.replace('"', "'"))
+        for number in (5, 4, 3, 1, 6, 2):
+            self.assertEqual(self.take_back(number), '')
+        self.assertEqual(self.look(), self.before)
+
     def test_a_newer_command_wrote_the_same_in_it_again(self):
         """A big file that has only moved is known by its size and date, and
         that one gave it another date."""
@@ -1122,7 +1139,7 @@ class TestAnUndoThatWasCutOff(SmallArchive):
                 said = self.take_back(n)
                 his, = self.root.glob('*/new.md')
                 self.assertEqual(his.read_text(encoding='utf-8'), 'his\n')
-                self.assertIn(f'move {his.parent.name}/new.md to another folder', said)
+                self.assertIn(f'  1. Move {his.parent.name}/new.md out of the archive', said)
                 his.unlink()
                 self.assertEqual(self.take_back(n), '')
                 self.assertEqual(self.look(), self.before)
@@ -1149,7 +1166,7 @@ class TestAnUndoThatWasCutOff(SmallArchive):
             with self.subTest(size=size, caption=caption):
                 said = self.take_back(n)
                 self.assertIn('photos/letters/letter.jpg  (there is a new file with that name)', said)
-                self.assertIn('move photos/letters/letter.jpg to another folder', said)
+                self.assertIn('  1. Move photos/letters/letter.jpg out of the archive', said)
                 self.assertEqual(filed.read_bytes(), b'another picture')
                 filed.unlink()
                 self.assertEqual(self.take_back(n), '')
