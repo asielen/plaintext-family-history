@@ -561,6 +561,21 @@ class WhatTheIndexKeeps(ArchiveBase):
         self.update()
         self.assertEqual(self.rows()['farm.png'][2], picture_fingerprint(self.folder(2) / 'farm.png'))
 
+    def test_a_photo_added_later_does_not_get_the_fingerprint_of_the_one_beside_it(self):
+        """Two photos from one zip file have one time, and uncompressed ones
+        of one format have one size too. The second is filed a day later."""
+        first, = self.filed(2, first__png=_png(101))
+        os.utime(first, (1, 1))
+        self.build()
+        second = first.with_name('second.png')
+        second.write_bytes(_png(102))
+        os.utime(second, (1, 1))
+        self.assertEqual(second.stat().st_size, first.stat().st_size)
+        self.record(2, first, second)
+        self.update()
+        self.assertEqual(self.rows()['second.png'][2], picture_fingerprint(second))
+        self.assertEqual(self.same_without_index(_png(102, b'a caption'), 'again.png'), second)
+
     def test_a_report_sees_a_file_changed_by_hand(self):
         self.words.write_bytes(b'other words, typed again')
         self.scan.write_bytes(_png(5, b'better'))

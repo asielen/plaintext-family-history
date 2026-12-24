@@ -1720,11 +1720,13 @@ class _FiledFiles:
 
     `_lib.HeldFiles` picks by them where to look for a copy. A fingerprint
     means reading the whole picture, so it is taken over from the row the index
-    had for that source's file while size and time are the same, also when the
-    file is called something else now, unless two of its files were alike in both. A quick update reads the pictures that are new or
-    changed, while there is time (`seconds_left`, a list of one number that an
-    update starting over hands in again). A full rebuild reads none: with no
-    index to take from, it would open every picture there is."""
+    had for that source's file while size and time are the same. A file called
+    something else now takes over the one of a file its record no longer
+    lists, unless two such files were alike in both. A quick update reads the
+    pictures that are new or changed, while there is time (`seconds_left`, a
+    list of one number that an update starting over hands in again). A full
+    rebuild reads none: with no index to take from, it would open every
+    picture there is."""
 
     def __init__(self, conn: sqlite3.Connection | None = None, sids=None, *,
                  seconds_left: list[float] | None = None) -> None:
@@ -1752,12 +1754,15 @@ class _FiledFiles:
                 pass
         return cls()
 
-    def facts(self, sid: str, alias: str, path: Path, seen: os.stat_result | None) -> tuple:
-        """(size, mtime_ns, fingerprint) for the file's row (`alias`: its path in the record)."""
+    def facts(self, sid: str, alias: str, path: Path, seen: os.stat_result | None,
+              listed: set[str]) -> tuple:
+        """(size, mtime_ns, fingerprint) for the file's row (`alias`: its path in
+        the record, `listed`: the paths of all files the record has now)."""
         if seen is None or not stat.S_ISREG(seen.st_mode):
             return None, None, None
         had = self._had.get((sid, seen.st_size, seen.st_mtime_ns), {})
-        known = [had[alias]] if alias in had else list(had.values())
+        known = ([had[alias]] if alias in had
+                 else [kept for was, kept in had.items() if was not in listed])
         fingerprint = known[0] if len(known) == 1 else None
         if len(known) != 1 and self._seconds_left[0] > 0 and path.suffix.lower() in PICTURE_SUFFIXES:
             began = time.monotonic()
@@ -2058,6 +2063,7 @@ def _index_source(
     # so the site and the workbench open it first.
     files_list = meta.get('files') if isinstance(meta.get('files'), list) else []
     main_entry = main_files_entry(files_list)
+    listed = {str(f.get('file', '')) for f in files_list if isinstance(f, dict)}
     for f in files_list:
         if not isinstance(f, dict):
             continue
@@ -2116,7 +2122,7 @@ def _index_source(
                VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?)''',
             (sid, file_path, role, copy_letter, derived, orig_name,
              file_date_edtf, exists, is_main,
-             *(filed or _FiledFiles()).facts(sid, file_path, resolved, seen)),
+             *(filed or _FiledFiles()).facts(sid, file_path, resolved, seen, listed)),
         )
 
         # Text companion (role: transcript / transcription / extracted-text):
