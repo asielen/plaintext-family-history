@@ -3504,7 +3504,7 @@ class EventClaimSaysWhoseEventE021Tests(unittest.TestCase):
         right = birth.replace('subject:', 'child:')
         self.assertEqual([f for f in self._lint_all(right) if f.code == 'W198'], [])
         # Any other word outside SPEC §8.3's list in the child's place too.
-        for word in ('newborn', 'infant', 'principal', 'self', 'person'):
+        for word in ('newborn', 'infant', 'principal', 'self', 'person', 'brother'):
             found = [f for f in self._lint_all(birth.replace('subject:', f'{word}:'))
                      if f.code == 'W198']
             self.assertEqual(len(found), 1, word)
@@ -3748,7 +3748,7 @@ class BirthClaimWithoutParentageW126Tests(unittest.TestCase):
     def test_descriptive_roles_place_the_person(self) -> None:
         # A grandparent named on the certificate is placed; nothing derives
         # from her, and nothing asks the owner to call her a parent.
-        for word in ('grandparent', 'sibling', 'godparent', 'Registrant', 'named_for'):
+        for word in ('grandparent', 'sibling', 'brother', 'godparent', 'Registrant', 'named_for'):
             with self.subTest(role=word):
                 roles = (f'  roles:\n    child: [{self.CHILD}]\n'
                          f'    {word}: [{self.MOTHER}]\n')
@@ -3781,7 +3781,8 @@ class BirthClaimWithoutParentageW126Tests(unittest.TestCase):
         # parent out of the tree, and the roles: map is present so E015 is
         # quiet - without this the loss is silent.
         for word, meant in (('parents', 'parent'), ('parnet', 'parent'),
-                            ('chlid', 'child'), ('Mothers', 'parent')):
+                            ('chlid', 'child'), ('Mothers', 'parent'),
+                            ('sibbling', 'sibling'), ('Brother', 'sibling'), ('sisters', 'sibling')):
             with self.subTest(role=word):
                 roles = (f'  roles:\n    child: [{self.CHILD}]\n'
                          f'    {word}: [{self.FATHER}]\n')
