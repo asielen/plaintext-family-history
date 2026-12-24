@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "a0eb171e46de154d52a7af8249399a86d6c8931c1ef15720161d754ee89b8f9b",
+      "sha256": "24d9d116a4deda60d81342af334e97c22aa32ae01ce8cee6a6c87e07c7b8cd40",
       "spec_version": "2.98",
       "src": "tools/_lib.py"
     },
@@ -1970,7 +1970,7 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "b9eaa3b6bd00f4296756b6132cc0fb7105b00f6a519a01aef2e5327707607216",
+      "sha256": "5fb946947896f52d967eb07e42430be755a30d1b294eac192adbc2fc326a49c1",
       "spec_version": "2.98",
       "src": "tools/find.py"
     },
@@ -1998,14 +1998,14 @@
     {
       "path": ".fha/tools/index.py",
       "category": "operating",
-      "sha256": "c236a078a4a8c22cb26e4e0fc036580b913ad94719e9e0e64a3d611b6e86159e",
+      "sha256": "697ca5ce8d8b42f954b2e20855404e981d0b37ec07d1ec66280e9e3b6cb39fcd",
       "spec_version": "2.98",
       "src": "tools/index.py"
     },
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "eab2f4ddb28cfade0792b2cd8e2de16db6ce5e4674b11291d697fd1546887caf",
+      "sha256": "1fceb68dce29546fadec529b375fbc4bad7a4d47195a107a8ddb369bae168518",
       "spec_version": "2.98",
       "src": "tools/index_code.json"
     },
@@ -3153,7 +3153,7 @@
     {
       "path": ".fha/tools/word_list.py",
       "category": "operating",
-      "sha256": "054a9d5fc75131d97d67c45c46310a8b45b84d91d0d051c55546181ab5b64a0c",
+      "sha256": "2b7a3837633b0fdce4425922ac4b5ff1cf994c4f0c3daae2ddb033e6aea5d392",
       "spec_version": "2.98",
       "src": "tools/word_list.py"
     },
@@ -3231,7 +3231,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "ba85b773733ead8bdd9f5be95ad3f57b23418b1247f2217bb3549c224edaddac",
+      "sha256": "ec453f7532c06dd59f397e441217eecd0c3267349568b99aa11eaa75910f0ca5",
       "spec_version": "2.98"
     },
     {
@@ -3280,7 +3280,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "4753579088c09b4e0930619d5d7bf348290b9faaebed5f0ad3b108779349bb60",
+      "sha256": "8d09bb8320a49b8394e52abaa47bad9ac2dc18ab18c3f7bc4310815cadba6885",
       "spec_version": "2.98",
       "src": "TOOLING.md"
     },
