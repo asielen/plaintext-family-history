@@ -322,8 +322,9 @@ class HeldForHerTests(_Case):
         self.assertEqual(self.shown(), set())       # the photo catalog is out of date now
         self.scan()
         self.assertEqual(self.shown(), set())
-        code, _out, err = self.a.undo('--apply')
+        code, out, err = self.a.undo('--apply')
         self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn('\nRun `fha photoindex` before the next `fha site`: until then ', out)
         self.scan()
         self.assertEqual(self.shown(), set())
         # Her own record decides again.
@@ -381,7 +382,9 @@ class HeldForHerTests(_Case):
     def test_nothing_is_said_when_nothing_is_held(self) -> None:
         self.edit(NORA_FILE, 'living: true', 'living: false')
         self.read_again()
-        self.assertNotIn('the shared site', self.she_goes())
+        self.assertNotIn('the shared site', self.she_goes('--apply'))
+        self.a.name = self.a.folder().name
+        self.assertNotIn('photoindex', self.a.undo('--apply')[1])
 
     def test_the_plan_says_when_the_photos_were_last_read(self) -> None:
         # A photo tagged since then is not listed, and would come out later.

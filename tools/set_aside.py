@@ -4746,7 +4746,7 @@ def run_undo(archive_root: Path, fha_config: dict, folder: str, *,
         'already_back': plan['already_back'], 'notes': plan['notes'],
         'lines_back': plan['lines_back'], 'claims_back': plan['claims_back'],
         'hand': [dict(r) for r in plan['hand']],
-        'views_people': plan['views_people'],
+        'views_people': plan['views_people'], 'photos_held': plan['photos_held'],
         'alone': plan['alone'], 'generated_views': plan['generated_views'],
     })
     if apply:
@@ -5007,6 +5007,9 @@ def _print_undo(data: dict) -> None:
                           'sure.'))
         else:
             out.append(f"Done. {data['folder']}/ and its documents folder are removed.")
+        if data.get('photos_held'):
+            out.append('Run `fha photoindex` before the next `fha site`: until then the photo catalog '
+                       'does not say which photos show the people put back.')
         if data.get('site_folders'):
             back = 'shows it again' if data.get('alone') else 'brings their pages back'
             out.append(f'The family site {back} at its next build (`fha site`); a full build '
