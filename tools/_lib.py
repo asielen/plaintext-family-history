@@ -18873,6 +18873,16 @@ def make_folder_for(folder: Path, undo: list) -> None:
                      lambda dirs=created: remove_empty_dirs(dirs)))
 
 
+def _path_spelling(text: str) -> str:
+    return posixpath.normpath(text.replace('\\', '/')).lower()
+
+
+def same_spelling(one: str, other: str) -> bool:
+    """Whether two paths of a `files:` list are one, but for letter case, `./`,
+    and doubled or back slashes."""
+    return _path_spelling(one) == _path_spelling(other)
+
+
 def records_listing(archive_root: Path, aliases: Iterable[str],
                     but_not: Path | None = None, *, tell: Callable[[int], None] | None = None,
                     ) -> Iterator[tuple[Path, str, list[str] | None]]:
@@ -18897,9 +18907,7 @@ def records_listing(archive_root: Path, aliases: Iterable[str],
     Windows and macOS. On a case-sensitive drive it can be another file, so
     whoever changes the record looks at that too.
     """
-    def spelling(text: str) -> str:
-        return posixpath.normpath(text.replace('\\', '/')).lower()
-
+    spelling = _path_spelling
     wanted: dict[str, list[str]] = {}
     for alias in aliases:
         wanted.setdefault(spelling(alias), []).append(alias)

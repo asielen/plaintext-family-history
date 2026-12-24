@@ -407,6 +407,21 @@ class TypedByHand(SharedBase):
                 for then in (one_more, before):
                     self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, then))
 
+    def test_a_file_that_is_on_it_already(self):
+        self.by_hand('documents/T/a.txt', 'documents/T/b.txt', 'photos/Trip/farm.png')
+        text = self.records()[0].read_text(encoding='utf-8')
+        for file in ('documents/T/b.txt', 'documents/T/a.txt', 'photos/Trip/farm.png'):
+            # (The first one is the main file, which is found where the record says it is.)
+            for spelled in (file, *([] if file.endswith('a.txt') else [
+                    file.replace('/', '\\'), './' + file.replace('T', 't', 1)])):
+                for more in ([], ['--dry-run']):
+                    with self.subTest(file=file, spelled=spelled, more=more):
+                        self.records()[0].write_text(text.replace(file, spelled), encoding='utf-8')
+                        before = photograph(self.archive)
+                        code, out, err = self.run_cli(ONE, '--more', file, 'page-2', *more)
+                        self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, before), out + err)
+                        self.assertIn(f'{file} is on this source already: sources/census/hartley_{ONE}.md', err)
+
     def test_one_with_several_files(self):
         """Any of them names the source, and a new page lies beside the one he named."""
         record = self.by_hand('documents/T/one.txt', 'documents/U/two.txt')
@@ -488,6 +503,41 @@ class TypedByHand(SharedBase):
                 code, out, err = self.run_cli('photos/T/*', '--variants', 'one', '--yes')
                 self.assertEqual((code, len(self.records())), (EXIT_WARNINGS, 2), out + err)
                 self.assertIn('photos/T/p-back.png has a source already', out.split('Left where')[1])
+
+    def test_a_pile_does_not_ask_what_a_set_is_that_cannot_be_filed(self):
+        self.by_hand('photos/T/p-back.png')
+        self.file('photos/T/p.png', _png(1))
+        for names in (['photos/T/*'], ['photos/T/p.png', 'photos/T/p-back.png']):
+            _code, out, _err = self.run_cli(*names)
+            self.assertIn(f'photos/T/p-back.png has a source already: it is listed in sources/census/hartley_{ONE}.md',
+                          out)
+            self.assertIn('To add p.png to that source, attach it with --more.', out)
+            self.assertNotIn('--variants', out)
+        # What it says to do works, and so does a source of its own in a pile.
+        self.assertEqual(self.run_cli('photos/T/*', '--variants', 'separate', '--dry-run')[0], EXIT_WARNINGS)
+        self.assertEqual(self.run_cli(ONE, '--more', 'photos/T/p.png', 'front')[0], EXIT_CLEAN)
+
+    def test_a_copy_that_he_put_on_a_record_by_hand_is_not_offered(self):
+        """Nor one with a photo beside it that is on record."""
+        for listed, others in ((['photos/T/p.png'], []), (['photos/T/p-back.png'], ['photos/T/p.png'])):
+            for names in (['inbox/x/p.png'], ['inbox/x/*']):
+                with self.subTest(listed=listed, names=names):
+                    self.start_again()
+                    self.by_hand(*listed)
+                    for name in others or listed:
+                        self.file(name, _png(1))
+                    self.file('inbox/x/p.png', _png(1))
+                    self.catalog(*listed, *others)
+                    _code, out, err = self.run_cli(*names, '--dry-run')
+                    self.assertIn('which you already have', out)
+                    self.assertNotIn('process photos/T', out + err)
+
+    def test_a_folder_with_another_photo_of_the_set_is_not_offered(self):
+        self.by_hand('photos/x/p-back.png')
+        self.file('photos/_from-archive/p.png', _png(5))
+        self.file('inbox/x/p.png', _png(1))
+        _code, _out, err = self.run_cli('inbox/x/p.png')
+        self.assertIn('--dest x-2 ', err)
 
     def test_a_photo_chosen_in_a_folder(self):
         self.by_hand('photos/T/p-back.png')
@@ -599,8 +649,14 @@ class WhoListsIt(SharedBase):
                 self.assertIn('Would', out)
         self.assertRegex(self.refile(ONE, '--to', 'photos', '--dest', 'Trip', '--dry-run')[1],
                          r'(?m)^Looking through 20\d source records .*fha index')
-        _code, out, err = self.run_cli('documents/Trip/five.txt', 'documents/four.txt', '--dry-run')
-        self.assertEqual(out.count('Looking through 20'), 1, out + err)
+        # In a pile too: for what lies in the documents folder, and for the copies he has.
+        for name in ('six', 'seven'):
+            self.file(f'documents/Trip/{name}.txt', name.encode())
+            self.file(f'inbox/{name}.txt', name.encode())
+        for names in (['documents/Trip/s*.txt'], ['inbox/s*.txt']):
+            with self.subTest(names=names):
+                _code, out, err = self.run_cli(*names, '--dry-run')
+                self.assertEqual(out.count('Looking through 20'), 1, out + err)
         self.make_index()
         self.assertNotIn('Looking through', self.refile(ONE, '--to', 'photos', '--dest', 'Trip', '--dry-run')[1])
 
