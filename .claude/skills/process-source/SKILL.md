@@ -25,7 +25,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 
 ### Stage A: deterministic (`fha process`)
 
-0. **Look before you file: does the archive hold this already?** One quick search by who and what it is (`fha find "Thomas Hartley"`, `fha find --text "<a phrase printed on it>"`). When something close turns up, or the item is a photo, a screenshot or a clipping **of** a record (a newspaper piece, a certificate, a census page, a gravestone), read [`already-held.md`](already-held.md) before filing. One paper filed as two sources looks like two records that agree.
+0. **Look before you file: does the archive hold this already?** One quick search by who and what it is: look the person up as in step 5, and `fha find <p-id>` lists the records that name them; `fha find --json "Hartley household" --kind source` looks for words in a record's title. When that leaves a doubt, `fha find --text "<a phrase printed on it>"` looks for its words; it reads every text and takes minutes in a large archive. When something close turns up, or the item is a photo, a screenshot or a clipping **of** a record (a newspaper piece, a certificate, a census page, a gravestone), read [`already-held.md`](already-held.md) before filing. One paper filed as two sources looks like two records that agree.
 
 1. **Confirm the item's location, then process it.**
    ```
@@ -67,15 +67,16 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
 
 5. **Resolve every named person and place against the index. Propose; don't guess.**
    ```
-   fha find "Margaret Cole"          # does this name already resolve to a p-id?
-   fha find --related <p-id>         # the person's neighborhood, to disambiguate two same-named people
+   fha find --json "Margaret Cole" --kind person   # does this name, just as typed, already resolve to a p-id?
+   fha find --sounds-like "Margaret Cole"          # run this too: it finds Margaret A. Cole, whom the first misses
+   fha find --related <p-id>                       # the person's neighborhood, to disambiguate two same-named people
    ```
    - A single match on the name **and at least two independent facts beyond the name** that agree (a parent's or spouse's name, a birth year within a few years, the same place, a child's name, the same occupation) → link that `p-id`. An age and the birth year worked out from it are one fact. A name on its own never identifies a person, however unusual the name: one match with nothing else to compare is a candidate, shown to the human with the record that would confirm it.
    - **A different name is not a different person by itself.** A married name, a later spelling, a nickname, a name translated or anglicized after emigrating and a clerk's misspelling are all normal in one life. A name that differs is a reason to compare the other facts, never a conflict on its own.
    - **When the record prints a person by less than a full name** (initials, a surname, a title) and you link them, draft a `named_as:` entry on the source's frontmatter (SPEC §14): `person:` (the link), `as_written:` (the record's own words, "T. E. Hartley, Clerk"), `identified_by:` (the words for what tied it, from `full-name`, `initials`, `surname-only`, `place`, `date`, `age`, `occupation`, `relative`, `household`, `handwriting`, `face`, `family`; another word is valid). It is the basis of the match, not how sure you are: a doubtful tie is still low confidence and a working answer. Show it with the person he is picking and write it only on his yes. A census needs none; its `## Household` rows keep the names as written.
    - An ambiguous name (two candidates, or a shared name) → present the candidates plainly and let the human pick; pin the choice to its ID.
    - **Before you attach a death, burial or marriage, look for a same-name neighbour.** Run the neighbour check of `merge-identities` ([`same-name.md`](../merge-identities/same-name.md), step 2): search the first given name and surname only, `fha find --sounds-like "<first given name> <surname>"` (a middle name shuts out the record that has none), and also the surname alone, `fha find --sounds-like "<surname>"`. For anyone of that name whose years and region overlap, read their research notes and open questions, then `fha find --related` on each. If there is one, name that person to the human, say what separates the two people and which one this record fits, and let him pick before you draft the claim. Online trees often join two same-name people, so a tree that gives this death to the person you matched is not a reason to.
-   - A new person → mint the stub *record* on his confirmation, **by name and before you draft any claim about him**. Use the name-based path. Plain `fha stubs` only scans claims already written (there are none for him yet, so it creates nothing), and a bare `fha id mint p` returns an ID with no record. Either way the claim you draft in step 6 would reference a p-id with no stub and trip lint **E005**.
+   - A new person (neither search finds them) → mint the stub *record* on his confirmation, **by name and before you draft any claim about him**. Use the name-based path. Plain `fha stubs` only scans claims already written (there are none for him yet, so it creates nothing), and a bare `fha id mint p` returns an ID with no record. Either way the claim you draft in step 6 would reference a p-id with no stub and trip lint **E005**.
      ```
      fha stubs --from-names "Margaret Cole" --dry-run   # preview what will be created (does NOT reserve an ID)
      fha stubs --from-names "Margaret Cole"             # apply

@@ -25,7 +25,7 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 
 ## Flow
 
-1. **Read the transcript source.** Locate it (`fha find <s-id>` or `fha find <text>`), open the source `.md` and its transcript file. Read the whole thing before drafting, because the substantive assertions are scattered.
+1. **Read the transcript source.** Locate it (`fha find <s-id>`, or `fha find --json "<words of its title>" --kind source`), open the source `.md` and its transcript file. Read the whole thing before drafting, because the substantive assertions are scattered.
 
    **If the source carries more than one transcript of the same recording, read them side by side and mine from the comparison.** An app/phone transcript and a local whisper pass (roles `transcript` and `whisper-transcript`) are each right about something the other gets wrong: the app knows the turn structure and who spoke, and whisper is far better on proper names, places and numbers, which is what genealogy needs most. `fha find <s-id>` lists every attached transcript; mine the whisper text for content and consult the app transcript for speaker turns.
 
@@ -56,10 +56,11 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 
 3. **Resolve each named person against the index. Propose; don't guess.**
    ```
-   fha find "Ethel"                  # resolve the name to a p-id
-   fha find --related <p-id>         # disambiguate when a name is shared
+   fha find --json "Ethel Hartley" --kind person   # resolve the name to a p-id
+   fha find --sounds-like "Ethel Hartley"          # run this too: past a middle name or another spelling
+   fha find --related <p-id>                       # disambiguate when a name is shared
    ```
-   An ambiguous name gets a candidate list for the human. For a new person, create the stub *record* on confirmation with `fha stubs --from-names "Name"` (dry-run, then apply). This mints the p-id **and** the `people/stubs/` record together, so a drafted claim's `persons:` never dangles. `fha stubs` mints a **fresh random** `p-…` each run, so the dry-run's ID is illustrative only: use the `p-…` the **apply** command prints when you set the claim's `persons:`. A bare `fha id mint p` only returns an ID with no record, so a claim using it would trip lint **E005**. Never write a silent guess as a claim's `persons:`. If `fha stubs` refuses because the name **already has a record** (`REFUSED: … already has a record: p-… (people/…)`, exit 3, nothing written), treat that record as the candidate: show it to the human (`fha find <p-id>`) or hand off to **merge-identities**, and use its `p-…` if he says it is the same person. Add `--force` only after he says it is a different person who shares the name. The refusal naming the flag is not permission to use it.
+   An ambiguous name gets a candidate list for the human. For a new person (neither search finds them), create the stub *record* on confirmation with `fha stubs --from-names "Name"` (dry-run, then apply). This mints the p-id **and** the `people/stubs/` record together, so a drafted claim's `persons:` never dangles. `fha stubs` mints a **fresh random** `p-…` each run, so the dry-run's ID is illustrative only: use the `p-…` the **apply** command prints when you set the claim's `persons:`. A bare `fha id mint p` only returns an ID with no record, so a claim using it would trip lint **E005**. Never write a silent guess as a claim's `persons:`. If `fha stubs` refuses because the name **already has a record** (`REFUSED: … already has a record: p-… (people/…)`, exit 3, nothing written), treat that record as the candidate: show it to the human (`fha find <p-id>`) or hand off to **merge-identities**, and use its `p-…` if he says it is the same person. Add `--force` only after he says it is a different person who shares the name. The refusal naming the flag is not permission to use it.
 
 4. **Route narrative to `## Stories`; leave the rest in the transcript.** Story-shaped passages (an anecdote about the railroad job, a description of the family home) go to the source's `## Stories` section as narrative chunks tagged with `[[p-…]]` refs, as material for a future biography. Everything else **stays in the transcript**, unchanged and searchable: `fha index` loads every `role: transcript` / `transcription` / `extracted-text` companion into `transcripts_fts`, so `fha find --text` reaches inside it.
 

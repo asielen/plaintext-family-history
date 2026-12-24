@@ -24,7 +24,7 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    ```
    fha find <s-id>        # record path, asset files, claim counts by status
    ```
-   (If the human named the source in words, such as "the 1880 census", resolve it with `fha find <text>` first, then confirm you've got the right one.) Then **relay the paths** so he can look at the actual evidence while you talk: the source record's path and each asset file's on-disk path, as clickable paths in plain words: "The census scan is at `documents/census/1880-census-hartley.jpg`. Open it alongside and we'll go through what it says." He should never have to review a claim about a document he can't see. Open the source `.md` and read its `## Claims` block; the ones with `status: suggested` are the backlog. A suggested claim that already carries a `reviewed:` date was parked in an earlier session ("checked, still open", SPEC §8.1). Say so when you reach it, so he knows he has seen it before.
+   (If the human named the source in words, such as "the 1880 census", resolve it first with `fha find --json "1880 U.S. Census" --kind source`, which looks for words that stand together in its title, or with `fha find <p-id>` on a person it names, then confirm you've got the right one.) Then **relay the paths** so he can look at the actual evidence while you talk: the source record's path and each asset file's on-disk path, as clickable paths in plain words: "The census scan is at `documents/census/1880-census-hartley.jpg`. Open it alongside and we'll go through what it says." He should never have to review a claim about a document he can't see. Open the source `.md` and read its `## Claims` block; the ones with `status: suggested` are the backlog. A suggested claim that already carries a `reviewed:` date was parked in an earlier session ("checked, still open", SPEC §8.1). Say so when you reach it, so he knows he has seen it before.
 
 2. **Offer the three review styles, let him choose** (AGENTS.md §"Review claims with the human"):
    - **Guided, one-by-one**: you walk each claim in turn (the default; best for a handful, or when he wants your read on the evidence).
@@ -132,7 +132,7 @@ fha compare <p-id> --fact birth
 - **Another record says 1849.** Never rewrite a claim to say what its record does not say. Accept the better record's claim, and mark the other `disputed` or leave it standing beside it, as he decides. If he is not sure which is right, go to `weigh-evidence`.
 - **He knows it himself, or someone told him.** That is evidence too, and it has no record yet. Offer to save it as a source of its own through `process-source` ("your own recollection, written down today"), and draft the claim there.
 
-Afterwards close out as in steps 5 to 8, and tell him if his written biography still gives the old date: `fha find --text "1848"` shows where, and his own prose changes only on his yes.
+Afterwards close out as in steps 5 to 8, and tell him if his written biography still gives the old date: `fha find --text "1848"` shows where (it reads every text, which takes minutes in a large archive), and his own prose changes only on his yes.
 
 ## Guardrails
 

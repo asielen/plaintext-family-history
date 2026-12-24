@@ -24,8 +24,9 @@ A record he finds online can vanish, move behind a subscription or change. This 
 
 1. **Is it here already?** Search by who and what it is before he saves it twice:
    ```
-   fha find "Thomas Hartley"
-   fha find --text "Plains Junction"
+   fha find --json "Thomas Hartley" --kind person   # when it prints []: fha find --sounds-like "Thomas Hartley"
+   fha find <p-id>                                 # the records that name him
+   fha find --text "Plains Junction"               # when those leave a doubt: reads every text, minutes in a large archive
    ```
    If the archive holds the record, say so and show him. A better picture of it is still worth saving: say in the note which record it belongs to.
 
