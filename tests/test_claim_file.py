@@ -278,6 +278,40 @@ class SameAsTheSingleCommandsTests(_Case):
         self.assertIn('is recorded as a parent of', said)
         self.assertEqual(self.files(), before)
 
+    def test_what_another_record_of_the_file_says_counts_too(self) -> None:
+        """One record has a birth with its father, another a marriage that only
+        lists the two. Which comes first in the file makes no difference, nor
+        does it that the birth went in with an earlier run."""
+        people = f'  new_people:\n    father: {{name: Ellis Reed}}\n    girl: {{name: Nell Reed}}\n'
+        birth = '    - {type: birth, value: Born, role: {child: CHILD, parent: PARENT}}\n'
+        married = '    - {type: marriage, value: Married, persons: [CHILD, PARENT]}\n'
+        orders = {
+            'the marriage first': [(BIBLE, people, married, 'girl', 'father'),
+                                   (CENSUS, '', birth, f'{BIBLE}/girl', f'{BIBLE}/father')],
+            'both on one record': [(BIBLE, people, married + birth, 'girl', 'father')],
+            'the birth first': [(BIBLE, people, birth, 'girl', 'father'),
+                                (CENSUS, '', married, f'{BIBLE}/girl', f'{BIBLE}/father')],
+        }
+        before = self.files()
+        for order, records in orders.items():
+            text = ''.join(f'- source: {sid}\n{new}  facts:\n' + facts.replace('CHILD', child).replace(
+                'PARENT', parent) for sid, new, facts, child, parent in records)
+            for more in (['--dry-run'], []):
+                with self.subTest(order, more=more):
+                    path = self.drafts(text)
+                    rc, said = self.run_file(path, *more)
+                    self.assertIn('is recorded as a parent of', said)
+                    self.assertFalse(any('Married' in self.values(sid) for sid in (BIBLE, CENSUS)))
+                    if order == 'the birth first':
+                        self.assertEqual(rc, 1, said)
+                        if not more:                    # and now that the birth is in
+                            rc, said = self.run_file(path)
+                            self.assertEqual(rc, 1, said)
+                            self.assertIn('is recorded as a parent of', said)
+                            self.assertNotIn('Married', self.values(CENSUS))
+                    else:                               # the birth names people who wait with the marriage
+                        self.assertEqual((rc, self.files()), (3, before), said)
+
     def test_people_files_that_do_not_read_are_named(self) -> None:
         """Nobody can say that Nell Penrose is new when a file that may be
         hers does not read."""
@@ -1135,6 +1169,20 @@ class WhatItSaysTests(_Case):
                         passes = _lib.read_record(source)['meta']['ai_passes']
                         self.assertEqual((passes[:-1], passes[-1]['note']), (was, 'read twice'))
                         self.assertIn('Thomas Hartley kept bees', self.values(CENSUS))
+
+    def test_a_pass_with_a_note_typed_inside_it_is_not_split(self) -> None:
+        source = self.source(CENSUS)
+        text = _lib.read_text_exact(source)
+        first = re.search(r'^  - date: .*\n', text, re.M)
+        for dash in ('  - ', '- '):
+            with self.subTest(dash):
+                before = text[:first.start()] + f"{dash}date: 2026-01-01\n# Ada checked this one\n{' ' * len(dash)}by: his-own\n" \
+                    + re.sub(r'\A(?:  .*\n)+', '', text[first.start():])
+                _lib.write_text_exact_atomic(source, before)
+                self.assertEqual(len(_lib.read_record(source)['meta']['ai_passes']), 1)
+                rc, said = self.run_file(self.drafts(CENSUS_RECORD + '  ai_pass: {by: a-model}\n'))
+                self.assertEqual((rc, _lib.read_text_exact(source)), (3, before), said)
+                self.assertIn('would not read as it does now', said)
 
 
 # ── One look, one index update ───────────────────────────────────────────────

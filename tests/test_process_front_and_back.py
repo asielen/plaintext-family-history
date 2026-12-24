@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
 import process
-from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_WARNINGS, fha_launcher, read_record, shell_quote
+from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS, fha_launcher, read_record, shell_quote
 from tests.test_webp_jfif_photos import JPEG, PhotoKindBase
 
 
@@ -195,6 +195,38 @@ class FrontAndBack(PhotoKindBase):
         self.assertEqual(len(list((self.inbox / 'processed').iterdir())), 4)
         self.assertEqual(list((self.archive / 'photos').rglob('*.md')), [])
 
+    def test_a_filing_that_is_undone_brings_the_notes_of_the_back_back(self) -> None:
+        """They can hold the only word of what the scan was once called."""
+        unlink = Path.unlink
+        for folder in ('documents', 'photos/1880', 'inbox'):
+            for options in (['--type', 'letter'], ['--variants', 'one']):
+                if (folder, options[0]) in (('documents', '--variants'), ('photos/1880', '--type')):
+                    continue
+                with self.subTest(folder=folder, options=options):
+                    self.setUp()
+                    names = [f'{folder}/letter-{side}.jpg' for side in ('front', 'back')]
+                    for name in names:
+                        photo = self.put(name, picture(name))
+                        photo.with_suffix('.notes.md').write_bytes(b'---\noriginal_filename: scan-002.jpg\n---\n')
+                    before = self.contents()
+                    gone = []
+
+                    def held(path, *args, **kwargs):
+                        if path.name == 'letter-front.notes.md' and len(gone) == 1:
+                            gone.append('the front could not')
+                            raise PermissionError(13, 'another program has it open', str(path))
+                        unlink(path, *args, **kwargs)
+                        gone.extend(['the back'] if path.name == 'letter-back.notes.md' and not gone else [])
+
+                    with mock.patch.object(Path, 'unlink', held):
+                        rc, out, err = self.run_process(*names, *options, '--yes')
+                    self.assertEqual((rc, len(gone)), (EXIT_FAILURE, 2), out + err)
+                    self.assertEqual(self.contents(), before)
+
+    def contents(self) -> dict[str, bytes]:
+        return {p.relative_to(self.archive).as_posix(): p.read_bytes() for p in self.archive.rglob('*')
+                if p.is_file() and '.cache' not in p.parts}
+
     def test_a_notes_file_lying_where_the_back_lands_stays(self) -> None:
         his = self.put('documents/letter-back.notes.md', b'Ask Thomas Hartley about this one.\n')
         self.put('inbox/letter.jpg', JPEG)
@@ -244,7 +276,7 @@ class FrontAndBack(PhotoKindBase):
 
     def run_printed(self, said: str, ending: str, naming: str = '') -> tuple[int, str]:
         """Run the one command in the output that ends so (and names that file), as he would paste it."""
-        [command] = [c for c in re.findall(r'`([^`]+)`', said) if c.endswith(ending) and naming in c]
+        [command] = [c for c in re.findall(r'`([^`]+)`', said) if c.endswith(ending) and naming in f' {c} ']
         self.assertTrue(command.startswith(f'{fha_launcher()} process '), command)
         words = shlex.split(command.removeprefix(f'{fha_launcher()} process '))
         rc, out, err = self.run_process(*words, *(['--yes'] if len([w for w in words if '/' in w]) > 1 else []))
@@ -268,9 +300,30 @@ class FrontAndBack(PhotoKindBase):
                 self.setUp()
                 self.bring_in('farm.jpg', 'farm-back.jpg', 'house.jpg', 'house-b.jpg')
                 _rc, said, _err = self.run_process('inbox/*', '--dry-run')
-                rc, said = self.run_printed(said, f'--variants {answer}', 'farm.jpg')
+                rc, said = self.run_printed(said, f'--variants {answer}', ' inbox/farm.jpg ')
                 self.assertEqual((rc, self.filed()), (EXIT_CLEAN, records), said)
                 self.assertTrue((self.inbox / 'house-b.jpg').is_file())
+
+    def test_a_printed_command_keeps_what_he_typed(self) -> None:
+        self.put('inbox/farm.jpg', picture('farm'))
+        self.put('inbox/farm-back.jpg', picture('back'))
+        _rc, said, _err = self.run_process('inbox/*', '--date', '1901', '--dest', 'Farm visit', '--dry-run')
+        rc, said = self.run_printed(said, '--variants one')
+        self.assertEqual(rc, EXIT_CLEAN, said)
+        self.assertEqual(self.record()['source_date'], '1901')
+        self.assertEqual([f['file'] for f in self.record()['files']],
+                         ['photos/Farm visit/farm.jpg', 'photos/Farm visit/farm-back.jpg'])
+
+    def test_the_command_for_a_letter_keeps_what_fits_a_letter(self) -> None:
+        self.put('inbox/letter-front.jpg', picture('front'))
+        self.put('inbox/letter-back.pdf', b'%PDF-1.4 back')
+        _rc, said, _err = self.run_process('inbox/*', '--date', '1901', '--physical-location', 'Aunt Ruth',
+                                           '--dest', 'Farm visit', '--dry-run')
+        rc, said = self.run_printed(said, f'--physical-location {shell_quote("Aunt Ruth")}')
+        self.assertEqual(rc, EXIT_CLEAN, said)
+        record = self.record()
+        self.assertEqual((record['source_type'], record['source_date'], len(record['files'])), ('letter', '1901', 2))
+        self.assertEqual(record['physical_location']['holder'], 'Aunt Ruth')
 
     def test_a_set_with_notes_of_its_own_gets_a_command_for_that_set(self) -> None:
         self.bring_in('farm.jpg', 'farm-back.jpg', 'house.jpg')
