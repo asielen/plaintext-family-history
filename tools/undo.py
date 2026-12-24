@@ -2152,7 +2152,7 @@ def _put_right(recorder: _Recorder, e: BaseException) -> str:
             also = f', and that could not be put right just now ({second})'
         finally:
             recorder.close()
-    how = (f'Every file has been {word}, but what was moved aside for that is still there' if recorder.finishing
+    how = (f'The files have been {word}, but what was moved aside for that is still there' if recorder.finishing
            else f'Some of the files have been {word} and some have not{also}')
     return (f'{_why(e)} {how}. Run this again to finish: '
             f'{fha_launcher()} undo {"--redo " if redo else ""}{recorder.undo_of}')

@@ -1130,7 +1130,7 @@ class TestAnUndoThatWasCutOff(SmallArchive):
             self.assertTrue(all(came.values()), came)
             n = one_more()
             with mock.patch.object(os, 'remove', side_effect=OSError(errno.EIO, 'the drive did not answer')):
-                self.assertIn('Every file has been taken back, but what was moved aside for that is still '
+                self.assertIn('The files have been taken back, but what was moved aside for that is still '
                               'there. Run this again to finish: ', self.take_back(n))
             self.assertEqual(self.take_back(n), '')
         self.assertEqual(self.look(), self.before)
