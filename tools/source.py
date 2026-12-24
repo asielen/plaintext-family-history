@@ -2530,10 +2530,12 @@ def _plan_merge_files(
 def _pictures_by_id(archive_root: Path, records: tuple, plans: list[dict],
                     first_move: dict | None) -> dict[str, str]:
     """`pictures:` of the merge note (SPEC §14): the picture a portrait or a
-    picture in a story placed by each of the two ids shows while each still
-    has its own record (`_lib.picture_shown`), by its path after the merge. The
+    picture in a story placed by each id of the two records shows while each
+    still has its own (`_lib.picture_shown`), by its path after the merge. The
     kept record then has the pictures of both, and nothing else in it would say
-    which one his caption was under. {} when there is only one picture."""
+    which one his caption was under. The ids of records joined to either before
+    are noted again, so this note is the only one to read. {} when there is
+    only one picture."""
     now = {p['alias'].casefold(): p['new_alias'] for p in plans}
     if first_move is not None:
         now[first_move['old_alias'].casefold()] = first_move['new_alias']
@@ -2542,8 +2544,9 @@ def _pictures_by_id(archive_root: Path, records: tuple, plans: list[dict],
         return now.get(path.casefold(), path)
     conn = open_photo_catalog(archive_root)
     try:
-        shown = {fmt_id_display(sid): after(path) for sid, meta in records
-                 if (path := picture_shown(meta, sid, conn))}
+        shown = {fmt_id_display(code): after(path) for sid, meta in records
+                 for code in [sid, *map(normalize_id, map(str, _as_list(meta.get('aliases'))))]
+                 if id_type_of(code) == 'S' and (path := picture_shown(meta, code, conn))}
     finally:
         if conn is not None:
             conn.close()

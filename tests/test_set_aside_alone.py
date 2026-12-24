@@ -1498,8 +1498,10 @@ class PortraitTests(_Base):
 
     def test_a_records_code_means_the_photo_her_page_shows(self) -> None:
         # Of two photos in the notes that is the one the catalog has under
-        # their code, or without the catalog the first by its name.
+        # their code, or without the catalog the one their page opens with.
         self.a.write(self.PICNIC_PHOTO, 'jpg')
+        self.a.write(NOTES, self.a.read(NOTES).replace(
+            f'  - file: {self.PHOTO}\n', f'  - file: {self.PHOTO}\n    is_primary: true\n'))
         self.lists(NOTES, self.PICNIC_PHOTO)
         self.lists(HARTLEY, self.PICNIC_PHOTO)
         self.portrait(NOTES_SRC)

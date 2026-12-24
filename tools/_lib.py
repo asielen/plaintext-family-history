@@ -407,6 +407,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 file's role, and the group's main image (#200)
 #    files_entry_is_main / main_files_entry / files_entry_role - read a source's
 #                                 main-file mark (`is_primary: true`, SPEC §14)
+#    scan_order / scan_rank / scan_variant - the order a source's pictures take
+#                                 on its page; the first is the one its code shows
 #
 #  EDTF handling
 #    is_valid_edtf             - validate an EDTF string against this project's subset
@@ -6872,8 +6874,8 @@ def noted_picture(meta: dict, sid: str) -> str | None:
     noted one, or the record no longer lists it.
 
     He put a photo under its caption by the code of one record, and the record
-    he kept lists the pictures of both now. A file that a later join renamed
-    is followed, and one moved since is known by its file name."""
+    he kept lists the pictures of both now. Each join notes every code, so the
+    last note holds. A photo moved since is known by its file name."""
     def entries(value: object) -> list:
         return value if isinstance(value, list) else []
 
@@ -6882,37 +6884,22 @@ def noted_picture(meta: dict, sid: str) -> str | None:
 
     def name(path: str) -> str:
         return key(path).rsplit('/', 1)[-1]
-    shown: dict[str, str] = {}          # what each code stood for
-    for merge in entries(meta.get('merged_from')):
-        if not isinstance(merge, dict):
-            continue
-        moved = {key(f['from']): str(f['to']) for f in entries(merge.get('files'))
-                 if isinstance(f, dict) and f.get('from') and f.get('to')}
-        shown = {code: moved.get(key(path), path) for code, path in shown.items()}
-        if isinstance(merge.get('pictures'), dict):
-            shown |= {normalize_id(str(code)): str(path) for code, path in merge['pictures'].items()}
-    if sid not in shown:
+    notes = [merge['pictures'] for merge in entries(meta.get('merged_from'))
+             if isinstance(merge, dict) and isinstance(merge.get('pictures'), dict)]
+    shown = {normalize_id(str(code)): key(path) for code, path in notes[-1].items()} if notes else {}
+    path = shown.pop(sid, None)
+    if path is None:
         return None
-    path = shown.pop(sid)
-    others = {key(p) for p in shown.values()}
     listed = [str(f.get('file') if isinstance(f, dict) else f) for f in entries(meta.get('files'))]
-    return next((p for p in listed if key(p) == key(path)),
-                next((p for p in listed if name(p) == name(path) and key(p) not in others), None))
-
-
-def picture_order(path: str, derived: bool = False) -> tuple[bool, bool, str]:
-    """Sorts a record's pictures, the one to show first: an original before a
-    copy made from it, a picture before a back, a negative or an envelope
-    (`rose-back.jpg` sorts before `rose.jpg`), then by name."""
-    side = parse_media_filename(PurePosixPath(path).stem).part_kind
-    return derived, side in ('back', 'negative', 'attached'), path
+    return next((p for p in listed if key(p) == path),
+                next((p for p in listed if name(p) == name(path) and key(p) not in shown.values()), None))
 
 
 def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str | None:
     """The picture `fha site` shows for a source's code, given for a portrait
     or for a picture in a story: the one noted when two records were joined
     (`noted_picture`), else the one the photo catalog (`conn`) has under the
-    code, else the record's first picture (`picture_order`)."""
+    code, else the one the record's own page opens with (`scan_order`)."""
     noted = noted_picture(meta, sid)
     if noted:
         return noted
@@ -6921,9 +6908,10 @@ def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str 
         return path.removeprefix('MISSING:')
     files = [f if isinstance(f, dict) else {'file': f}
              for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])]
-    return min((picture_order(str(f.get('file')).replace('\\', '/'), flag_true(f.get('derived')))
-                for f in files if PurePosixPath(str(f.get('file'))).suffix.lower() in PICTURE_SUFFIXES),
-               default=(None,))[-1]
+    main = main_files_entry(files)
+    pictures = [f for f in files if PurePosixPath(str(f.get('file'))).suffix.lower() in PICTURE_SUFFIXES]
+    first = scan_order([(f is main, files_entry_role(f)) for f in pictures])[:1]
+    return str(pictures[first[0]]['file']).replace('\\', '/') if first else None
 
 
 def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,
@@ -6941,9 +6929,8 @@ def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,
     ref = ref.strip().replace('\\', '/')
     tail = '/' + ref.rsplit('/', 1)[-1]     # literal: a `_` in the name is not a wildcard
     lookups = [('path = ?', (ref,)),
-               ('(path = ? OR lower(substr(path, -?)) = lower(?)) AND lower(source_id) = lower(?)' if source
-                else 'path = ? OR lower(substr(path, -?)) = lower(?)',
-                (tail[1:], len(tail), tail) + ((source,) if source else ()))]
+               ('(path = ? OR lower(substr(path, -?)) = lower(?)) AND (? IS NULL OR lower(source_id) = lower(?))',
+                (tail[1:], len(tail), tail, source, source))]
     if re.match(r'(?i)^s-[0-9a-z]+$', ref):
         lookups.insert(0, ('lower(source_id) = lower(?)', (ref,)))
     for where, params in lookups:
@@ -13160,6 +13147,53 @@ def files_entry_role(entry) -> str:
     if not isinstance(entry, dict):
         return ''
     return str(entry.get('role') or '').strip()
+
+
+# A role's tail that says "another scan of this one, not another page":
+# `-rescan-a`, `-jpg-copy`, `-copy-b-jpg-copy`.
+_SCAN_VARIANT_RE = re.compile(
+    r'(?:-(?:rescan|rescanned|copy|jpg|jpeg|tif|tiff|png|pdf)(?:-[a-z0-9](?=-|$))?)+$')
+
+
+def scan_variant(role) -> tuple[str, int]:
+    """(the role without a rescan or copy tail, how far down it ranks among
+    scans of the same page): `page-3-rescan-a` is ('page-3', 1), a format
+    or numbered copy such as `page-3-jpg-copy` ('page-3', 10), a role with
+    no such tail (the page itself) (role, 0)."""
+    text = re.sub(r'[\s_]+', '-', str(role or '').strip().lower())
+    m = _SCAN_VARIANT_RE.search(text)
+    if not m or m.start() == 0:
+        return text, 0
+    tail = m.group(0)
+    return text[:m.start()], 1 if re.fullmatch(r'-rescan(?:ned)?(?:-[a-z0-9])?', tail) else 10
+
+
+def scan_rank(is_primary, role) -> int:
+    """Where one of a record's pictures comes in its scans: a newspaper
+    clipping first (a capture lists the annotated composite, the clipping
+    pasted over a thumbnail of the page, as the main image, but the item
+    is small there and the clipping is what the reader came for), then the
+    image the record names as its main one (`is_primary`), then its front,
+    then the rest in the record's order (the caller keeps that order)."""
+    base = scan_variant(role)[0]
+    return (0 if base == 'clipping' else 1 if is_primary
+            else 2 if base == 'front' else 3)
+
+
+def scan_order(files) -> list[int]:
+    """The order a record's pictures take in its viewer, as indexes into
+    `files` (pairs of `is_primary` and `role`): by `scan_rank`, so a clipping
+    first, then the main image the owner chose, then the front; and among
+    the rest, when every role carries a page number (`page-10`), by that
+    number, a page before its rescans and copies, else the record's order.
+    The viewer's pages, the picture a list shows for the record, the one its
+    code shows (`picture_shown`) and the one the site makes full size all take
+    the first of these, so they agree."""
+    ranks = [scan_rank(p, r) for p, r in files]
+    pages = [re.fullmatch(r'page-?(\d+)', scan_variant(r)[0]) for _p, r in files]
+    by_page = bool(files) and all(pages) and min(ranks) >= 3
+    return sorted(range(len(files)), key=lambda i: (
+        ranks[i], (int(pages[i].group(1)), scan_variant(files[i][1])[1]) if by_page else (0, 0), i))
 
 
 # ── Where a source's documents belong (SPEC §12.1) ────────────────────────────

@@ -219,9 +219,10 @@ class PlacedPictureTests(unittest.TestCase):
         self.assertEqual(code, EXIT_CLEAN)
         self.carried = {p: kept if code == gone else code for p, code in self.carried.items()}
 
-    def shown(self, *, catalog: bool, withheld: str | None = None) -> dict[str, str]:
-        """{code: what is in the picture it shows}, on the owner's own copy,
-        or on the shared one, which leaves out the photo `withheld`."""
+    @contextlib.contextmanager
+    def builder(self, *, catalog: bool, withheld: str | None = None):
+        """The builder of the owner's own copy, or of the shared one, which
+        leaves out the photo `withheld`."""
         config = load_fha_yaml(self.root)
         _quiet(index_mod.build_index, self.root, config)
         with contextlib.closing(sqlite3.connect(self.root / '.cache/index.sqlite')) as conn:
@@ -232,8 +233,15 @@ class PlacedPictureTests(unittest.TestCase):
                 if catalog:
                     builder.photos_conn = sqlite3.connect(self.root / '.cache/photos.sqlite')
                     builder.photos_conn.row_factory = sqlite3.Row
+                public = builder._photo_is_public
+                builder._photo_is_public = lambda path: path != withheld and public(path)
                 builder._is_living_tagged_photo = lambda path: path == withheld
-                found = {sid: builder._find_image_source(sid) for sid in self.codes}
+                yield builder
+
+    def shown(self, **how) -> dict[str, str]:
+        """{code: what is in the picture it shows}."""
+        with self.builder(**how) as builder:
+            found = {sid: builder._find_image_source(sid) for sid in self.codes}
         return {sid: path.read_text(encoding='utf-8') if path else '' for sid, path in found.items()}
 
     def check(self, records: dict[str, list[str]], carried: dict[str, str], *merges: tuple[str, str]) -> None:
@@ -336,18 +344,41 @@ class PlacedPictureTests(unittest.TestCase):
                 with self.subTest(listed=listed, catalog=catalog):
                     self.assertEqual(self.shown(catalog=catalog), {self.A: self.PORCH, self.B: self.PORCH})
 
-    def test_the_front_of_a_photo_before_the_photos_were_scanned(self) -> None:
-        """Its back has the name that sorts first. The join keeps the front,
-        which is what shows after `fha photoindex` too."""
-        front, back = 'photos/rose.jpg', 'photos/rose-back.jpg'
-        self.archive({self.A: [back, front], self.B: [self.HOUSE]},
-                     {back: self.A, front: self.A, self.HOUSE: self.B}, scanned=False)
-        then = {self.A: front, self.B: self.HOUSE}
-        self.assertEqual(self.shown(catalog=False), then)
-        self.merge(self.A, self.B)
-        self.assertEqual(self.shown(catalog=False), then)
-        self.scan()
-        self.assertEqual(self.shown(catalog=True), then)
+    def test_the_picture_its_page_opens_with(self) -> None:
+        """That is the photo itself, before `fha photoindex` has run too,
+        though its back, a second print and a crop have names that sort first."""
+        rose = [f'photos/rose{tail}.jpg' for tail in ('-back', '-b', '-crop', '')]
+        for files in (rose, rose[::-1]):
+            with self.subTest(files=files):
+                self.archive({self.A: files, self.B: [self.HOUSE]},
+                             {**dict.fromkeys(rose, self.A), self.HOUSE: self.B}, scanned=False)
+                self.edit('  - file: photos/rose.jpg\n', '  - file: photos/rose.jpg\n    is_primary: true\n')
+                then = {self.A: rose[-1], self.B: self.HOUSE}
+                self.assertEqual(self.shown(catalog=False), then)
+                self.merge(self.A, self.B)
+                self.assertEqual(self.shown(catalog=False), then)
+                self.scan()
+                self.assertEqual(self.shown(catalog=True), then)
+
+    def test_a_picture_joined_to_typed_notes_first(self) -> None:
+        """The record of Thomas's photo is joined to typed notes, which have
+        no picture, and later so is the record of a barn. His code never comes
+        to show the barn."""
+        notes, thomas, barn = 'documents/other/notes.md', 'photos/thomas.jpg', 'photos/barn.jpg'
+        self.archive({self.A: [notes], self.B: [thomas], self.C: [barn]}, {thomas: self.B, barn: self.C})
+        for gone in (self.B, self.C):
+            self.merge(self.A, gone)
+            self.scan()
+        for catalog in (False, True):
+            self.assertEqual(self.shown(catalog=catalog), {self.A: thomas, self.B: thomas, self.C: barn})
+
+    def test_no_false_warning_until_the_photos_are_read_again(self) -> None:
+        """The catalog still gives the photo the code of the record that went."""
+        self.joined()
+        with self.builder(catalog=True, withheld='none') as builder:
+            for sid in self.codes:
+                self.assertIsNotNone(builder._resolve_image_source(sid, 'a portrait'))
+            self.assertEqual([m for m in builder.messages if 'because you placed it there' in m], [])
 
 
 if __name__ == '__main__':
