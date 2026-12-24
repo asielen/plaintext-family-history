@@ -22,6 +22,7 @@ import contextlib
 import copy
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -551,6 +552,22 @@ class WhatStopsABuildTests(unittest.TestCase):
         self.assertEqual(self.look_after_two_saves(
             append(BIBLE, private('Ask cousin')),
             edits(BIBLE, 'Ask cousin', 'Ask cousin about the money.')), [])
+
+    def test_a_restricted_draft_stops_it_only_if_it_was_accepted_meanwhile(self):
+        """No shared page shows a draft fact. One he accepts while the site is
+        built may be on a page by the time he restricts it."""
+        def becomes(status, restricted=True):
+            more = ', restricted: true' if restricted else ''
+            return lambda root: (root / BIBLE).write_text(re.sub(
+                r'(id: c-zz11111102, .*status: )[^}]*', rf'\g<1>{status}{more}',
+                (root / BIBLE).read_text(encoding='utf-8')), encoding='utf-8', newline='\n')
+        new = edits(BIBLE, '```yaml\n', '```yaml\n- {id: c-zz11111103, value: He sang, status: suggested}\n')
+        self.assertEqual(self.look(becomes('suggested')), [])
+        self.assertEqual(self.look_after_two_saves(new, edits(
+            BIBLE, 'He sang, status: suggested', 'He sang, status: suggested, restricted: true')), [])
+        self.assertEqual(len(self.look(becomes('accepted'))), 1)
+        self.assertEqual(len(self.look_after_two_saves(
+            becomes('accepted', False), becomes('suggested'))), 1)
 
     def test_a_restricted_name_or_fact_stops_it_only_if_it_was_public(self):
         def name(value, others='Wally, '):

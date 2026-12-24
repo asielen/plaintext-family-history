@@ -157,7 +157,7 @@ from pathlib import Path
 
 from _lib import (
     PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT,
-    RECORDING_SUFFIXES, TEXT_READ, _PRIVATE_MARK_RE, alias_key_text, db_mtime,
+    RECORDING_SUFFIXES, TEXT_READ, _PRIVATE_MARK_RE, alias_key_text, claim_status, db_mtime,
     fmt_id_display, merge_pointer, narrative_is_restricted, normalize_id,
     person_other_name_entries, place_page_search_text, same_name_key,
     pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path, pending_rebuild_read,
@@ -460,6 +460,12 @@ def _claim_ids(rec: dict, *, restricted: bool) -> set[str]:
             if isinstance(claim, dict) and place_marker_withholds(claim.get('restricted')) == restricted}
 
 
+def _drafts(rec: dict) -> set[str]:
+    """The IDs of a source record's claims that are drafts (`suggested`)."""
+    return {normalize_id(str(claim.get('id') or '')) for claim in rec['claims']
+            if isinstance(claim, dict) and claim_status(claim) == 'suggested'}
+
+
 def privacy_start(conn) -> dict:
     """What `privacy_changes` cannot ask the builder later, read from the
     index as a shared build begins, before the owner's edits can update it.
@@ -467,7 +473,8 @@ def privacy_start(conn) -> dict:
     copied to a table of this connection's own, which sqlite keeps in a
     temporary file: an archive of 100,000 records takes no memory for it.
 
-    {'events': {file: id}, 'claims': {source id: its claims' ids}, 'names': {person id: the names on
+    {'events': {file: id}, 'claims': {source id: its claims' ids}, 'drafts':
+    the ids of the claims that are drafts, 'names': {person id: the names on
     the record}} and, kept while the build runs, 'versions' {file: its text
     each time the build or a look read it after a save}, 'saved' {file: the
     save last looked at} and 'look_at', when to look next."""
@@ -476,8 +483,11 @@ def privacy_start(conn) -> dict:
                  "SELECT replace(path, '\\', '/') AS path, content FROM notes_fts")
     conn.execute('CREATE INDEX temp.prose_at_start_path ON prose_at_start(path)')
     claims: dict[str, set[str]] = {}
-    for cid, sid in conn.execute('SELECT id, source_id FROM claims'):
+    drafts: set[str] = set()
+    for cid, sid, status in conn.execute('SELECT id, source_id, status FROM claims'):
         claims.setdefault(sid, set()).add(normalize_id(str(cid)))
+        if status == 'suggested':
+            drafts.add(normalize_id(str(cid)))
     names: dict[str, set[str]] = {}
     for name, pid in conn.execute(
             # A name that also stands in `aliases:` is a 'stem' here.
@@ -486,7 +496,7 @@ def privacy_start(conn) -> dict:
         names.setdefault(pid, set()).add(same_name_key(name))
     return {'events': {str(rel).replace('\\', '/'): eid
                        for rel, eid in conn.execute('SELECT path, id FROM events')},
-            'claims': claims, 'names': names, 'versions': {}, 'saved': {},
+            'claims': claims, 'drafts': drafts, 'names': names, 'versions': {}, 'saved': {},
             'look_at': time.monotonic() + LOOK_EVERY}
 
 
@@ -538,7 +548,11 @@ def note_saves(archive_root: Path, began: dict, start: dict) -> None:
         if rec is not None:
             rid = normalize_id(str(rec['meta'].get('id') or ''))
             if rel.startswith('sources/'):
-                start['claims'].setdefault(rid, set()).update(_claim_ids(rec, restricted=False))
+                known = start['claims'].setdefault(rid, set())
+                shown, drafts = _claim_ids(rec, restricted=False), _drafts(rec)
+                start['drafts'] -= shown - drafts
+                start['drafts'] |= (shown & drafts) - known
+                known |= shown
             else:
                 start['names'].setdefault(rid, set()).update(_names_now(rec['meta']))
     now = time.monotonic()
@@ -709,9 +723,11 @@ def _source_now_private(builder, sid: str, path: Path | None, start: dict) -> st
     if (builder.recordings.get(sid) or {}).get('public') and not recording_ok_marked(meta):
         return 'has a recording that may no longer be shared'
     # A restricted claim that was never public is no reason to stop, unless a
-    # public claim went (it may be that one, given a new ID).
-    new = _claim_ids(rec, restricted=True) - builder.restricted_claims
-    public = start['claims'].get(sid, set())
+    # public claim went (it may be that one, given a new ID). No shared page
+    # shows a draft; one accepted meanwhile may be on a page.
+    drafts = start['drafts'] & _drafts(rec)
+    new = _claim_ids(rec, restricted=True) - builder.restricted_claims - drafts
+    public = start['claims'].get(sid, set()) - drafts
     if new & public:
         return f'has a fact that is now restricted ({", ".join(sorted(new & public))})'
     if new and public - _claim_ids(rec, restricted=False) - builder.restricted_claims:
