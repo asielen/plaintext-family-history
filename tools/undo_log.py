@@ -1718,14 +1718,20 @@ class _Recorder(_Change):
                 inner.drop()                  # it is one change
             if cut and self.failed and not self.notice:
                 self.notice = ('To put that one back as it was: '
-                               f'{fha_launcher()} undo {(inner if alone else self).log.number}')
+                               + self._undo_it((inner if alone else self).log.number))
             self.close()
+
+    def _undo_it(self, number: int) -> str:
+        """The command that takes this back, with the `--root` that he typed."""
+        typed = [root for root in turns.typed_after('--root', self.words) if root]
+        return f'{fha_launcher()} undo {number}' + (
+            f' --root {_lib.shell_quote(os.path.abspath(typed[-1]))}' if typed else '')
 
     @property
     def way_back(self) -> str:
         """What he types to undo this, once it is done; `''` when it changed
         nothing, or `notice` says what there is to say."""
-        return f'{fha_launcher()} undo {self.log.number}' if self.ended and not (self.failed or self.notice) else ''
+        return self._undo_it(self.log.number) if self.ended and not (self.failed or self.notice) else ''
 
     def close(self) -> None:
         """Let go of the log."""
@@ -1808,7 +1814,7 @@ class _Recorder(_Change):
             self.ended = True
             if self.failed and not (self._at or self._mark):    # (or `finish` says it of the part that failed)
                 self.notice = ('Not all of this was done. To put back what was changed: '
-                               f'{fha_launcher()} undo {self.log.number}')
+                               + self._undo_it(self.log.number))
         if not cut or up_to:
             self.log.ended()
         self._forget_cut_filings()

@@ -1022,7 +1022,8 @@ class TestTheCommandItselfFailed(Undo):
             with self.subTest(how=how):
                 said = self.ended(how)
                 self.assertIn(self.SAID, said)
-                self.fha(f'undo {said.split()[-1]} --yes', gives=0)
+                number = re.search(r'fha undo (\d+) --root ', said)[1]
+                self.fha(f'undo {number} --yes', gives=0)
                 self.assert_as_it_was()
 
     def test_only_when_there_is_something(self):

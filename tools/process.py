@@ -469,7 +469,7 @@ _make_folder_for = make_folder_for
 _documents_home_for_existing_source = documents_home_for_existing_source
 
 
-# The `--root` he typed, or None. The command line sets it; the workbench,
+# The `--root` he typed, as a whole path, or None. The command line sets it; the workbench,
 # which always passes one, does not.
 _TYPED_ROOT: str | None = None
 
@@ -8641,8 +8641,10 @@ def _what_happens_to_his_files(
 
 def _to_paste(text: str) -> str:
     """One line, with every command in it as it has to be typed: a reason is
-    worded for one file by itself, and PowerShell refuses a bare `fha`."""
-    return ' '.join(text.split()).replace('`fha ', f'`{fha_launcher()} ')
+    worded for one file by itself, and PowerShell refuses a bare `fha`. One
+    that _lib worded has no `--root` yet."""
+    return re.sub('`fha ([^`]*)`', lambda said: '`' + (
+        _fha(said[1]) if _TYPED_ROOT else f'{fha_launcher()} {said[1]}') + '`', ' '.join(text.split()))
 
 
 def _list_with_reasons(rows: list[tuple[str, str]]) -> None:
@@ -8777,7 +8779,7 @@ def _typed_again(args: argparse.Namespace, names: list[str] | None = None) -> st
                          ('--date', 'source_date'), ('--people', 'people'),
                          ('--physical-location', 'physical_location'), ('--dest', 'dest'),
                          ('--variants', 'variants'), ('--root', 'root')):
-        value = getattr(args, option, None) if names is None or option != 'root' else _TYPED_ROOT
+        value = getattr(args, option, None) if option != 'root' else _TYPED_ROOT
         if value is not None:
             words += [flag, value]
     typed = [shell_quote(word) for word in words]
@@ -9450,7 +9452,7 @@ def build_process_refile_parser() -> argparse.ArgumentParser:
 def _root_as_typed(args: argparse.Namespace):
     """While this command runs, the commands it prints carry its `--root`."""
     global _TYPED_ROOT
-    before, _TYPED_ROOT = _TYPED_ROOT, args.root or None
+    before, _TYPED_ROOT = _TYPED_ROOT, os.path.abspath(args.root) if args.root else None
     try:
         yield
     finally:

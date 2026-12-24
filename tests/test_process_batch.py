@@ -213,7 +213,7 @@ class OnePreviewOneYes(BatchBase):
         self.file('inbox/elm.txt', b'ash')                  # the same file twice
         _rc, out, _err = self.run_cli('inbox/*')
         for command in ('process inbox/farm.png --type photo --dest', f'process {QUOTE}inbox/loose/*{QUOTE}',
-                        'process inbox/elm.txt', 'photoindex`'):
+                        'process inbox/elm.txt', 'photoindex' + self.root):
             self.assertIn(f'`{FHA} {command}', out)
         self.assertNotIn('`fha ', out)
 

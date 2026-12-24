@@ -517,7 +517,7 @@ class SourceFolderTests(InboxFilingTestCase):
             self.assertEqual(fha.main(['process', str(primary), '--more', str(page), 'page-3', '--root',
                                        str(self.archive)]), EXIT_FAILURE)
         self.assertIn('To put that back, use the `fha undo` command below. If it cannot, ', said.getvalue())
-        self.assertRegex(said.getvalue(), r'\nTo put that one back as it was: \S+fha undo \d+\n$')
+        self.assertRegex(said.getvalue(), r'\nTo put that one back as it was: \S+fha undo \d+ --root .+\n$')
 
     def test_a_bundle_with_one_document_files_it_flat(self) -> None:
         bundle = self.inbox / 'wedding'

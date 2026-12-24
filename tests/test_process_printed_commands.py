@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
 import _lib
+import fha
 import process
 from _lib import EXIT_CLEAN, EXIT_ERRORS, fha_launcher, read_record, shell_quote
 from tests.test_loose_files import _png
@@ -509,6 +510,20 @@ class FromAnotherFolder(PrintedBase):
         for words in ([LOST, '--more', 'inbox/x.png', 'back'], ['refile', LOST, '--to', 'photos']):
             _code, _out, err = self.as_it_stands([*words, '--root', str(self.archive)])
             self.assertIn(f'`{fha_launcher()} find {LOST} {root}', err)
+
+    def test_a_root_typed_from_where_he_is(self):
+        """It is printed as a whole path, for whichever folder he pastes it in, also
+        in what _lib words and in the line that ends the command."""
+        self.lay('inbox', LETTER | {'farm.png': FRONT})
+        out, err = io.StringIO(), io.StringIO()
+        with (contextlib.chdir(self.archive.parent), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+            fha.main(['process', 'inbox/*', '--dry-run', '--root', self.archive.name])
+            fha.main(['process', 'inbox/will.txt', '--type', 'letter', '--root', self.archive.name])
+        whole = f'--root {shell_quote(str(self.archive))}'
+        said = out.getvalue()
+        self.assertIn(f'`{fha_launcher()} photoindex {whole}`', said)
+        self.assertIn(f'{whole} --yes --expect', said)
+        self.assertRegex(said, rf'\nTo undo: {re.escape(fha_launcher())} undo 1 {re.escape(whole)}\n$')
 
     def test_without_it_nothing_is_added(self):
         with contextlib.chdir(self.archive):
