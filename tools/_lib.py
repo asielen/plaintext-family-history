@@ -15424,7 +15424,11 @@ def _entry_order(item: tuple[str, os.DirEntry]) -> list[str]:
     """A sort key for the pairs `_scan_entries` and `_scan_md_entries` yield:
     the order `sorted` puts their paths in as Path objects (folder by folder,
     letter case ignored on Windows), at a third of the time."""
-    path = item[1].path
+    return _path_order(item[1].path)
+
+
+def _path_order(path: str) -> list[str]:
+    """The same key (`_entry_order`) for one path as text."""
     return (path.lower() if os.name == 'nt' else path).split(os.sep)
 
 
@@ -21246,7 +21250,7 @@ class LinkWriter:
             {normalize_id(k): _usable_link_name(v) for k, v in place_names.items()}
             if place_names is not None else None)
         self._survivors = survivors
-        self._paths: dict[str, Path] = {}
+        self._paths: dict[str, str] = {}
         self._claim_sources: dict[str, str | None] = dict(claim_sources or {})
         self._claims_complete = claim_sources is not None
         self._claim_table: ClaimTable | None = None
@@ -21281,33 +21285,42 @@ class LinkWriter:
         is its file in events/ (SPEC §15a), so a wedding's people, sources and
         claims show as edges in Obsidian's graph and a link to it opens it."""
         stems: dict[str, str] = {}
+        self._paths = {}
         if self.archive_root is None:
             return stems
         for sub, kind in (('people', 'P'), ('sources', 'S'), (EVENTS_DIR, 'E')):
             base = self.archive_root / sub
             if not base.is_dir():
                 continue
-            for _folder, entry in sorted(_scan_md_entries(base), key=_entry_order):
-                path = Path(entry.path)
-                if is_template_file(path):
-                    continue
+            # The file that comes first in path order counts. Only files with
+            # one id are compared, since sorting every name takes longer than
+            # reading them.
+            named_like_a_view: list[tuple[str, os.DirEntry]] = []
+            for _folder, entry in _scan_md_entries(base):
                 parsed = parse_filename(entry.name)
-                if not parsed or parsed.get('id_type') != kind:
+                if not parsed or parsed['id_type'] != kind or is_template_file(entry.name):
                     continue
                 rid = parsed['id_str']
-                if rid in stems:
+                if parsed['is_companion']:
+                    named_like_a_view.append((rid, entry))
+                elif rid not in self._paths or (
+                        _path_order(entry.path) < _path_order(self._paths[rid])):
+                    self._paths[rid] = entry.path
+            # A name that ends like a view's may be a person's own (Marie
+            # Timeline Hartley). The file says which, and is read only when no
+            # earlier file has the id.
+            for rid, entry in sorted(named_like_a_view, key=_entry_order):
+                if rid in self._paths and (
+                        _path_order(self._paths[rid]) < _path_order(entry.path)):
                     continue
-                if kind == 'P' and parsed.get('kind') != 'profile':
-                    if not parsed.get('kind_ambiguous'):
-                        continue
-                    try:
-                        meta = read_record(path)['meta']
-                    except Exception:  # noqa: BLE001 - unreadable: not this record
-                        continue
-                    if person_file_kind(path, meta) != 'profile':
-                        continue
-                stems[rid] = os.path.splitext(entry.name)[0]
-                self._paths[rid] = path
+                try:
+                    meta = read_record(Path(entry.path))['meta']
+                except Exception:  # noqa: BLE001 - unreadable: not this record
+                    continue
+                if person_file_kind(entry.path, meta) == 'profile':
+                    self._paths[rid] = entry.path
+        for rid, path in self._paths.items():
+            stems[rid] = os.path.splitext(_file_name(path))[0]
         return stems
 
     def stem_of(self, rid: str | None) -> str | None:
@@ -21433,7 +21446,7 @@ class LinkWriter:
             name = None
             if self.stem_of(pid) is not None and pid in self._paths:
                 try:
-                    name = read_record(self._paths[pid])['meta'].get('name')
+                    name = read_record(Path(self._paths[pid]))['meta'].get('name')
                 except Exception:  # noqa: BLE001 - no name to show
                     name = None
             self._names[pid] = _usable_link_name(name)
