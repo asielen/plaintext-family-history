@@ -173,7 +173,7 @@ import urllib.request
 import zipfile
 import zlib
 from dataclasses import dataclass
-from math import atan2, cos, radians, sin, sqrt
+from math import atan2, cos, floor, radians, sin, sqrt
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -570,17 +570,50 @@ def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> flo
     return 2 * _EARTH_RADIUS_M * atan2(sqrt(a), sqrt(1 - a))
 
 
+# Two points further apart than this in latitude alone are more than
+# `_GPS_CLUSTER_RADIUS_M` apart (0.002 of a degree is 222 metres).
+_LAT_BAND_DEGREES = 0.002
+
+
+def _lat_band(lat: float) -> int | None:
+    """The strip of latitude a point lies in. None for a latitude that does
+    not exist: the rule above does not hold there, so such a point is measured
+    against every other."""
+    return floor(lat / _LAT_BAND_DEGREES) if -90 <= lat <= 90 else None
+
+
+def _by_lat_band(lats: list[float]) -> dict[int | None, list[int]]:
+    """The positions in `lats`, by the strip each lies in."""
+    bands: dict[int | None, list[int]] = {}
+    for i, lat in enumerate(lats):
+        bands.setdefault(_lat_band(lat), []).append(i)
+    return bands
+
+
+def _could_be_near(bands: dict[int | None, list[int]], lat: float) -> list[int]:
+    """The positions that can lie within the cluster radius of `lat`, in their
+    order: its own strip, the one on each side, and the latitudes that do not
+    exist. Measuring only these keeps a library of tens of thousands of photos
+    from being measured against every place and every other photo."""
+    band = _lat_band(lat)
+    keys = list(bands) if band is None else [band - 1, band, band + 1, None]
+    return sorted(i for key in keys for i in bands.get(key, ()))
+
+
 def _gps_clusters(
     archive_root: Path, fha_config: dict, known_coords: list[tuple[float, float]], threshold: int,
+    photo_status: str | None = None,
 ) -> list[dict]:
     """
     Cluster geotagged photos (>= threshold within ~150m of each other) that
     have no known place within that same radius. Returns [] when the photo
     index is absent/unreadable/corrupt - this is an optional, best-effort
     detector, not a hard dependency (mirrors `fha packet --no-photos`'s
-    treatment of an unusable photoindex as "skip", not "fail").
+    treatment of an unusable photoindex as "skip", not "fail"). `photo_status`
+    is `photoindex_status`'s answer when the caller already has it: finding it
+    walks the whole photo library.
     """
-    status, _lag = photoindex_status(archive_root, fha_config)
+    status = photo_status or photoindex_status(archive_root, fha_config)[0]
     if status in ('absent', 'unreadable'):
         return []
     if status == 'stale':
@@ -614,25 +647,29 @@ def _gps_clusters(
     # Drop points already near a known place - only "no known L-id coords
     # nearby" photos are candidates for a *new* place.
     far_points = []
+    known_bands = _by_lat_band([lat for lat, _lon in known_coords])
     for path, lat, lon in points:
-        if any(_haversine_meters(lat, lon, klat, klon) <= _GPS_CLUSTER_RADIUS_M for klat, klon in known_coords):
+        if any(_haversine_meters(lat, lon, *known_coords[i]) <= _GPS_CLUSTER_RADIUS_M
+               for i in _could_be_near(known_bands, lat)):
             continue
         far_points.append((path, lat, lon))
 
     # Simple greedy clustering: each unclustered point seeds a cluster that
     # absorbs every remaining point within the radius of the seed.
-    remaining = list(far_points)
+    bands = _by_lat_band([lat for _path, lat, _lon in far_points])
+    clustered: set[int] = set()
     clusters: list[list[tuple[str, float, float]]] = []
-    while remaining:
-        seed = remaining.pop(0)
+    for i, seed in enumerate(far_points):
+        if i in clustered:
+            continue
         cluster = [seed]
-        rest = []
-        for point in remaining:
+        for j in _could_be_near(bands, seed[1]):
+            if j <= i or j in clustered:
+                continue
+            point = far_points[j]
             if _haversine_meters(seed[1], seed[2], point[1], point[2]) <= _GPS_CLUSTER_RADIUS_M:
                 cluster.append(point)
-            else:
-                rest.append(point)
-        remaining = rest
+                clustered.add(j)
         clusters.append(cluster)
 
     out = []
@@ -655,6 +692,7 @@ def _gps_clusters(
 
 def run_candidates(
     archive_root: Path, fha_config: dict, threshold: int = 3, *, include_suggested: bool = False,
+    photo_status: str | None = None,
 ) -> Result:
     """
     Cluster unlinked place-text and GPS candidates; return a Result.
@@ -673,6 +711,9 @@ def run_candidates(
     backlog scan, which runs right after a `fha gedcom import` that mints
     everything as `suggested`). GPS clustering is untouched either way - it
     has no claim `status:` to filter on.
+
+    `photo_status` is `photoindex_status`'s answer when the caller already
+    has it (`fha report` asks once for this and for its photo triage).
     """
     conn = open_index_db(archive_root, _CANDIDATES_REQUIRED_TABLES)
     if conn is None:
@@ -698,7 +739,8 @@ def run_candidates(
     finally:
         conn.close()
 
-    gps_clusters = _gps_clusters(archive_root, fha_config, known_coords, threshold)
+    gps_clusters = _gps_clusters(
+        archive_root, fha_config, known_coords, threshold, photo_status)
 
     groups = []
     for g in place_text_groups:
