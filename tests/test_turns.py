@@ -472,6 +472,7 @@ class InABrowser(WithRecords):
     def setUp(self) -> None:
         super().setUp()
         state = serve.ServeState(self.archive, load_fha_yaml(self.archive), 0)
+        serve.ensure_snapshot(state, wait=120)    # (a slow computer would show that they are being built)
         server = ThreadingHTTPServer(('127.0.0.1', 0), serve._Handler)
         server.state, state.port = state, server.server_address[1]
         server.handle_error = lambda *_: None     # the browser drops its connections at the end
