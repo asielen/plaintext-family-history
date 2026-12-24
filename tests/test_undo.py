@@ -47,8 +47,8 @@ from _lib import (  # noqa: E402
 from index_equivalence import assert_matches_full_rebuild  # noqa: E402
 from keyword_fixture_files import EXIFTOOL, fixture_bytes  # noqa: E402
 from test_undo_commands import (  # noqa: E402
-    CAESAR, CAESAR_RECORD, CALVIN, CENSUS, CENSUS_RECORD, JAMES_RECORD, LETTER, SET_ASIDE, SUGGESTED,
-    THOMAS, THOMAS_RECORD, Keyboard, act, make_archive, run, somebody_new, tree,
+    CAESAR, CAESAR_RECORD, CALVIN, CENSUS, CENSUS_RECORD, EDWIN, JAMES_RECORD, LETTER, SET_ASIDE,
+    SUGGESTED, THOMAS, THOMAS_RECORD, Keyboard, act, make_archive, run, somebody_new, tree,
 )
 from test_undo_random import Trouble  # noqa: E402
 
@@ -329,6 +329,32 @@ class TestAfterwards(Undo):
             for words in ('undo --redo --yes', 'undo --yes', 'undo --redo --yes'):
                 self.fha(words, gives=0)
             assert_marked(True)
+
+    def test_somebody_who_is_back_from_a_set_aside(self):
+        """When he has read the photos again meanwhile, the photo catalog does
+        not know that they are in one. So he hears that it is time to do that
+        once more, as he does from `fha set-aside --undo`."""
+        self.path('photos/lake.jpg').write_bytes(b'a picture')
+
+        def read(paths, _fields=None) -> list[dict]:         # in place of exiftool
+            return [{'SourceFile': str(p), 'Keywords': [EDWIN] * (p.name == 'lake.jpg')} for p in paths]
+
+        def on_it() -> list[tuple]:
+            with contextlib.closing(sqlite3.connect(self.path('.cache/photos.sqlite'))) as catalog:
+                return catalog.execute('SELECT DISTINCT person_ref FROM photo_people WHERE path=?',
+                                       ('photos/lake.jpg',)).fetchall()
+        with mock.patch.object(photoindex, '_run_exiftool', read):
+            self.fha('photoindex')
+            self.assertEqual(on_it(), [(EDWIN,)])
+            self.fha(SET_ASIDE, 'y\n')
+            self.fha('photoindex')
+            self.assertEqual(on_it(), [])
+            for words, back in (('undo --yes', True), ('undo --redo --yes', False), ('undo --yes', True)):
+                with self.subTest(words):
+                    said = self.fha(words, gives=0)
+                    self.assertEqual('photoindex` to refresh the photo catalog' in said, back, said)
+            self.fha('photoindex')
+            self.assertEqual(on_it(), [(EDWIN,)])
 
     def test_a_command_that_only_wrote_lists_points_at_the_change_before_it(self):
         self.fha(SEX)

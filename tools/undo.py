@@ -2076,8 +2076,11 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     cache = history.archive_root / '.cache'
     if not (cache / 'index.sqlite').exists():     # some commands drop it, and ask for a new one
         result.add('info', f'Next: run `{fha_launcher()} index` to make the search index again.')
-    if (cache / 'photos.sqlite').exists() and any(
-            history.places.is_photo(i.path) for i in changed if 'file' in (i.was[0], i.now[0])):
+    # (The catalog ties no photo to somebody set aside, and he may have made it before they were back.)
+    back = any(i.rel.startswith('set-aside/') and i.rel.endswith('/MANIFEST.md') and _look(i.path) == _NONE
+               for i in changed)
+    if (cache / 'photos.sqlite').exists() and (back or any(
+            history.places.is_photo(i.path) for i in changed if 'file' in (i.was[0], i.now[0]))):
         result.add('info', f'Next: run `{fha_launcher()} photoindex` to refresh the photo catalog.')
     return result
 
