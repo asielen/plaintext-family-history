@@ -189,6 +189,15 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(_lib.FhaConfigError, 'fha.yaml.*roots'):
                 self.load(text)
 
+    def test_a_folder_with_a_hidden_character_is_refused_by_name(self) -> None:
+        # "D:\\0412" in double quotes: YAML reads \\0 as a character.
+        for text, name in (('roots:\n  photos: "D:\\0412"\n', 'roots: photos'),
+                           ('backup:\n  path: "D:\\0412"\n', 'backup: path'),
+                           ('photos_ignore: ["a\\0b"]\n', 'photos_ignore')):
+            with self.subTest(text=text), self.assertRaisesRegex(
+                    _lib.FhaConfigError, f'fha.yaml: `{name}:`'):
+                self.load(text)
+
     def test_a_blank_folder_is_one_not_set(self) -> None:
         for text in ('roots:\n', 'roots:\n  photos:\n'):
             with self.subTest(text=text):

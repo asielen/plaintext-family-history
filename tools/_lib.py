@@ -6020,6 +6020,20 @@ def format_record_yaml_error(path: str | Path, detail: object, *, section: str) 
     )
 
 
+def _setting_with_hidden_character(value: Any, name: str = '') -> str | None:
+    """The first setting in fha.yaml holding the character `\\0`, as `roots:
+    photos`. `"D:\\0412"` in double quotes reads that way, and asking a computer
+    for such a folder raises an error that names neither the file nor the
+    setting, in every command that looks at one."""
+    if isinstance(value, str):
+        return name if '\0' in value else None
+    items = (value.items() if isinstance(value, dict) else
+             ((None, item) for item in value) if isinstance(value, list) else ())
+    return next(filter(None, (
+        _setting_with_hidden_character(item, name if key is None else f'{name}: {key}'.lstrip(': '))
+        for key, item in items)), None)
+
+
 def load_fha_yaml(archive_root: str | Path, *, strict: bool = False) -> dict:
     """Load fha.yaml and return the parsed dict.
 
@@ -6051,6 +6065,12 @@ def load_fha_yaml(archive_root: str | Path, *, strict: bool = False) -> dict:
                 '  documents: documents\n'
                 '  photos: photos'
             )
+        hidden = _setting_with_hidden_character(data) if strict else None
+        if hidden:
+            raise FhaConfigError(
+                f'{path.name}: `{hidden}:` holds a hidden character that no folder or file name '
+                'can have. In double quotes a backslash starts a code, so write a path with / '
+                'and no quotes, for example `photos: D:/Photos`.')
         roots = data.get('roots')
         if strict and roots is not None and not (isinstance(roots, dict) and not any(
                 isinstance(folder, (list, dict)) for folder in roots.values())):
@@ -10387,7 +10407,7 @@ def _name_problems(fields: dict, names: Iterable[str], what: str = '') -> list[t
     nobody can read as a name (`unreadable_names`). The value stays in the
     record: who it might mean is the privacy readers' question."""
     return [(name, (f'{what}`{name}:` holds something that is no name and no link '
-                    f'({unreadable_names(fields[name])[0]!r}), so nobody can tell who or what '
+                    f'(`{unreadable_names(fields[name])[0]}`), so nobody can tell who or what '
                     'it means. Write the name, or a link such as `"[[p-…|Name]]"`.'))
             for name in names if name in fields and unreadable_names(fields[name])]
 
