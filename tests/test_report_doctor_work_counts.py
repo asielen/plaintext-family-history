@@ -379,6 +379,20 @@ class PhotoTimesFromTheListingTests(_Archives):
         with mock.patch('os.scandir', _denying({os.path.normcase(str(photos / 'Skipped 1'))})):
             self.assertEqual(self._status(root), 'fresh')
 
+    def test_a_change_to_an_ignored_file_does_not_count(self) -> None:
+        # `photos_ignore:` can name files too, such as a scanner's raw `.tif`.
+        root = self.archive('raw', photos=2)
+        self.cfg = {**CFG, 'photos_ignore': ['*.tif']}
+        raw = root / 'photos' / 'album' / 'hartley-00000.tif'
+        raw.write_bytes(b'x')
+        _quiet(index_mod.build_index, root, self.cfg)
+        _quiet(photoindex.run_scan, root, self.cfg)
+        later = time.time() + 60
+        os.utime(raw, (later, later))
+        self.assertEqual(self._status(root), 'fresh')
+        os.utime(raw.with_suffix('.jpg'), (later, later))
+        self.assertEqual(self._status(root), 'stale')
+
     def test_a_photo_whose_time_went_back(self) -> None:
         root, photos = self._library()
         os.utime(photos / 'album' / 'hartley-00001.jpg', (1, 1))
@@ -433,7 +447,7 @@ def _plain_clusters(points, known, threshold):
 
 
 class PhotoClusterTests(_Archives):
-    def _clusters(self, points, known, threshold=3):
+    def _clusters(self, points, known, threshold=3, status='fresh'):
         root = self.base / 'gps'
         shutil.rmtree(root, ignore_errors=True)
         (root / '.cache').mkdir(parents=True)
@@ -444,7 +458,7 @@ class PhotoClusterTests(_Archives):
                          [(p, p, lat, lon) for p, lat, lon in points])
         conn.commit()
         conn.close()
-        return places._gps_clusters(root, CFG, known, threshold, 'fresh')
+        return places._gps_clusters(root, CFG, known, threshold, status)
 
     def _measured(self, towns: int) -> int:
         points = [(f'photos/{t:04d}-{i}.jpg', 30 + t * .01, -95.6)
@@ -457,6 +471,14 @@ class PhotoClusterTests(_Archives):
 
     def test_ten_times_the_photos_and_places_is_ten_times_the_measuring(self) -> None:
         self.assertEqual(self._measured(100), 10 * self._measured(10))
+
+    def test_a_photo_catalog_that_is_out_of_date_is_not_used(self) -> None:
+        points = [(f'photos/{i}.jpg', 40.0, -95.6) for i in range(3)]
+        self.assertEqual(len(self._clusters(points, [])), 1)
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.assertEqual(self._clusters(points, [], status='stale'), [])
+        self.assertIn('Run `fha photoindex`', said.getvalue())
 
     def test_a_latitude_that_does_not_exist_is_measured_against_everything(self) -> None:
         # A mistyped 400 comes out, once measured, as the same spot as 40.
@@ -520,6 +542,17 @@ class BackScanFolderTests(_Archives):
         large_listed, large_asked = self._work('large', 80)
         self.assertEqual(large_listed, small_listed)
         self.assertLessEqual(large_asked, 10 * small_asked)
+
+    def test_the_back_of_a_photo_listed_with_capitals_is_found(self) -> None:
+        root = self.archive('capitals', photos=1, sources=1)
+        album = root / 'photos' / 'album'
+        (album / 'hartley-00000.jpg').rename(album / 'Hartley-00000.JPG')
+        record, = (root / 'sources' / 'photos').glob('*.md')
+        record.write_text(record.read_text(encoding='utf-8').replace(
+            'hartley-00000.jpg', 'Hartley-00000.JPG'), encoding='utf-8')
+        (album / 'hartley-00000-back.jpg').write_bytes(b'x')
+        self.assertIn('orphaned back scan: photos/album/hartley-00000-back.jpg',
+                      '\n'.join(self._check(root)))
 
     def test_every_kind_of_back_is_still_found(self) -> None:
         root = self.archive('kinds', photos=6, sources=6)

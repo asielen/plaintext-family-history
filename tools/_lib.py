@@ -7380,10 +7380,10 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
         # or rename - which bumps the parent directory's mtime but touches no
         # remaining file - still makes the index look stale instead of silently
         # staying 'fresh' with photo_fts rows pointing at files that no longer exist.
-        # os.walk (not rglob) because an ignored folder must be pruned rather
-        # than walked and discarded - pruning is the whole point on a root
-        # holding a 60,000-file export. It also yields the root itself as the
-        # first dirpath, so the root's own mtime needs no separate stat.
+        # A walk by folders (not rglob) because an ignored folder must be pruned
+        # rather than walked and discarded: pruning is the whole point on a
+        # root holding a 60,000-file export. It also yields the root itself as
+        # the first dirpath, so the root's own mtime needs no separate stat.
         #
         # The `onerror` recorder is the freshness half of the rule in "Walking
         # a tree that might not open": without it, a folder this walk cannot
