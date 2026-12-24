@@ -112,6 +112,7 @@ from _lib import (
     link_field_refs,
     load_fha_yaml,
     normalize_id,
+    note_unsaved_images,
     parse_question_blocks,
     optional_scalar,
     source_copy_of,
@@ -244,6 +245,7 @@ configure_utf8_stdout()
 #
 #  CLI
 #    register                - attach 'index' to the main fha parser
+#    _ready_searches         - after a full rebuild: what the first search would read
 #    _run_index              - argparse → build_index / upsert_source bridge
 #    _run_targeted           - argparse → update_index, in words
 #    _standalone_main        - for `python tools/index.py` direct invocation
@@ -5395,6 +5397,16 @@ def _say_reading_pages(count: int) -> None:
           'this takes a moment once.', flush=True)
 
 
+def _ready_searches(archive_root: Path, fha_config: dict) -> None:
+    """After a full rebuild, read what is new or changed for the searches, so
+    that the first one is as fast as the next: the words of saved pages, which
+    of them stand in for a record image that was not saved, and the list of
+    which words are in which file."""
+    warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+    note_unsaved_images(archive_root, fha_config)
+    fill_word_list(archive_root, fha_config)
+
+
 @heavy_command('fha index')
 def _run_index(args: argparse.Namespace) -> int:
     """argparse → build_index / upsert_source bridge; returns the exit code.
@@ -5427,8 +5439,7 @@ def _run_index(args: argparse.Namespace) -> int:
                 return EXIT_CLEAN
             result = build_index(archive_root, fha_config,
                                  verbose=getattr(args, 'verbose', False))
-            warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
-            fill_word_list(archive_root, fha_config)
+            _ready_searches(archive_root, fha_config)
             for m in result.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
             what = ('the list of what was waiting was damaged' if damaged else
@@ -5502,11 +5513,7 @@ def _run_index(args: argparse.Namespace) -> int:
                 f'Index cache is out of date or unreadable{suffix}; rebuilding from archive files.'
             )
         result = build_index(archive_root, fha_config, verbose=getattr(args, 'verbose', False))
-        # Read new or changed saved pages now, so the first search after a
-        # capture batch is fast (_lib.warm_page_text_cache), and list which
-        # words are in which file, so it opens only the files it needs.
-        warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
-        fill_word_list(archive_root, fha_config)
+        _ready_searches(archive_root, fha_config)
         # Render the Result's warnings (the _cmd layer's job): each already
         # names the record and the fix, per the next-step rule.
         for m in result.messages:
@@ -5539,8 +5546,7 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
                   'changed; run `fha index` to rebuild everything.')
             return result.exit_code
         print(f'Rebuilt the whole index, because {reason}.')
-        warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
-        fill_word_list(archive_root, fha_config)
+        _ready_searches(archive_root, fha_config)
         return result.exit_code
     if data.get('nothing'):
         print('No record file has changed since the last update. Files outside the '

@@ -125,7 +125,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    file_entry_is_searched_copy - a page copy or site data: searched, not the words
 #    file_entry_is_page_copy   - a saved .html/.htm/.xhtml page copy
 #    site_data_says_image_unsaved - a capture's data: the record image was not saved
-#    unsaved_image_checker(_for_index) - that check, for files_carry_searchable_text
+#    unsaved_image_checker     - that check, for files_carry_searchable_text
+#    sources_with_searchable_text - which of an index's sources hold text (find, metrics)
+#    note_unsaved_images       - `fha index` reads new or changed site data for it
 #    PageTextParser            - one stdlib pass over HTML: title / h1 / meta / visible text
 #    read_searchable_text      - a file's words as the text search reads them
 #    PageTextCache             - each saved page's visible text, parsed once (.cache/)
@@ -15934,8 +15936,16 @@ def site_data_says_image_unsaved(path: Path) -> bool:
     reported.
     """
     try:
-        data = json.loads(_decode_text_file(Path(path).read_bytes()))
-    except (OSError, ValueError):
+        return _site_data_bytes_say_image_unsaved(Path(path).read_bytes())
+    except (OSError, ValueError):   # ValueError: a mistyped path no system can open
+        return False
+
+
+def _site_data_bytes_say_image_unsaved(raw: bytes) -> bool:
+    """`site_data_says_image_unsaved` for a file already read."""
+    try:
+        data = json.loads(_decode_text_file(raw))
+    except ValueError:
         return False
     return _parsed_site_data_says_image_unsaved(data)
 
@@ -15957,12 +15967,15 @@ def _parsed_site_data_says_image_unsaved(data: Any) -> bool:
 
 
 def unsaved_image_checker(archive_root: Path, fha_config: dict,
-                          known: dict[str, bool] | None = None):
+                          known: dict[str, bool] | None = None,
+                          answer=site_data_says_image_unsaved):
     """An `image_unsaved(role, path)` for files_carry_searchable_text.
 
     Reads a `.json` entry (resolved through the archive's roots) only when
     asked, and only once. `known` holds the answers a `site_data_reader`
     noted while it had the files open, so those are not opened again.
+    `answer(path)` reads one file; `sources_with_searchable_text` gives one
+    that keeps its answers from one run to the next.
     """
     seen: dict[str, bool] = {} if known is None else known
 
@@ -15970,7 +15983,7 @@ def unsaved_image_checker(archive_root: Path, fha_config: dict,
         if _entry_suffix(path) != '.json':
             return False
         if path not in seen:
-            seen[path] = site_data_says_image_unsaved(
+            seen[path] = answer(
                 resolve_path(path, fha_config, archive_root))
         return seen[path]
 
@@ -16618,12 +16631,45 @@ def site_data_reader(archive_root: Path, fha_config: dict,
     return read
 
 
-def unsaved_image_checker_for_index(conn: sqlite3.Connection):
-    """The same checker for a caller that holds only the index connection.
+def sources_with_searchable_text(
+    conn: sqlite3.Connection, files: dict[str, list[tuple[str, str]]],
+) -> set[str]:
+    """The sources of `files` ({id: its (role, path) entries}) that hold text a
+    search can read: `files_carry_searchable_text`, for a caller that holds
+    only the index connection (`fha find`, `fha metrics`).
 
-    The archive is the folder above the index's `.cache/`. Returns None for an
-    index that is not an archive's (an in-memory or test database).
+    A saved page counts unless its site data says that the record's image was
+    not saved. That answer is kept beside the page texts (`PageTextCache`), so
+    the data is opened once and again only when its size or time changes.
+    Otherwise every search opens a file for each captured page.
+
+    An index that is not in an archive's `.cache/` (an in-memory or test
+    database) has no site data to look at, and its pages all count.
     """
+    archive_root = _archive_of_index(conn)
+    if archive_root is None:
+        return {sid for sid, entries in files.items()
+                if files_carry_searchable_text(entries)}
+    return _sources_with_text(archive_root, load_fha_yaml(archive_root), files)
+
+
+def _sources_with_text(archive_root: Path, fha_config: dict,
+                       files: dict[str, list[tuple[str, str]]],
+                       forget_others: bool = False) -> set[str]:
+    kept = _KeptUnsavedImages(archive_root)
+    image_unsaved = unsaved_image_checker(archive_root, fha_config, answer=kept.answer)
+    try:
+        found = {sid for sid, entries in files.items()
+                 if files_carry_searchable_text(entries, image_unsaved)}
+        if forget_others:
+            kept.forget_others()
+        return found
+    finally:
+        kept.close()
+
+
+def _archive_of_index(conn: sqlite3.Connection) -> Path | None:
+    """The archive an index belongs to: the folder above its `.cache/`."""
     try:
         rows = conn.execute('PRAGMA database_list').fetchall()
     except sqlite3.Error:
@@ -16631,8 +16677,28 @@ def unsaved_image_checker_for_index(conn: sqlite3.Connection):
     main = next((r[2] for r in rows if r[1] == 'main' and r[2]), None)
     if not main or Path(main).parent.name != '.cache':
         return None
-    archive_root = Path(main).parent.parent
-    return unsaved_image_checker(archive_root, load_fha_yaml(archive_root))
+    return Path(main).parent.parent
+
+
+def note_unsaved_images(archive_root: Path, fha_config: dict) -> None:
+    """Read the new or changed site data a search's coverage note asks about,
+    for a full `fha index`, so that the first search afterwards opens none.
+
+    Never a failure: what cannot be read or kept is left to the search. With
+    the documents drive not connected nothing is looked at, so no answer is
+    dropped."""
+    db_path = Path(archive_root) / '.cache' / 'index.sqlite'
+    if not db_path.is_file() or not resolve_path('documents', fha_config, archive_root).is_dir():
+        return
+    files: dict[str, list[tuple[str, str]]] = {}
+    try:
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+            for sid, role, path in conn.execute(
+                    'SELECT source_id, role, path FROM source_files WHERE exists_on_disk IS NOT 0'):
+                files.setdefault(sid, []).append((role or '', path or ''))
+        _sources_with_text(archive_root, fha_config, files, forget_others=True)
+    except Exception:
+        return   # the search meets the same file, and answers for it
 
 
 class PageTextParser(HTMLParser):
@@ -16810,7 +16876,8 @@ def is_markup_text_file(path: Path) -> bool:
 
 
 # Bump when PageTextParser or read_searchable_text changes what a page reads
-# as, so every cached page is read afresh by the new code.
+# as, or `site_data_says_image_unsaved` what it answers, so that every kept
+# file is read afresh by the new code.
 _PAGE_TEXT_CACHE_VERSION = 1
 
 
@@ -16823,6 +16890,9 @@ class PageTextCache:
     minute. The text is kept in `.cache/page-text.sqlite`, keyed by the page's
     full path with its modification time and size, so an edited or replaced
     page is read again and an unchanged one never is.
+
+    The same file holds one answer for each saved page's site data: did the
+    capture fail to save the record's image (`_KeptUnsavedImages`)?
 
     Disposable like everything in `.cache/`: delete it and the next search
     rebuilds it. A missing, read-only or damaged cache only costs speed - the
@@ -16877,10 +16947,16 @@ class PageTextCache:
             raise sqlite3.DatabaseError('page-text cache is damaged')
         if conn.execute('PRAGMA user_version').fetchone()[0] != _PAGE_TEXT_CACHE_VERSION:
             conn.execute('DROP TABLE IF EXISTS page_text')
+            conn.execute('DROP TABLE IF EXISTS unsaved_images')
             conn.execute(f'PRAGMA user_version = {_PAGE_TEXT_CACHE_VERSION}')
         conn.execute(
             'CREATE TABLE IF NOT EXISTS page_text ('
             'path TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, text TEXT)')
+        # A cache made without this table, and now read-only, still has its pages.
+        with contextlib.suppress(sqlite3.OperationalError):
+            conn.execute(
+                'CREATE TABLE IF NOT EXISTS unsaved_images ('
+                'path TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, unsaved INTEGER)')
 
     def _start_afresh(self) -> None:
         """Delete a cache file found damaged while in use and begin a new one.
@@ -16934,6 +17010,34 @@ class PageTextCache:
                       (key, st.st_mtime_ns, st.st_size, text))
         return text
 
+    def unsaved_images(self) -> dict[str, tuple[int, int, int]]:
+        """Every kept answer about site data: {full path: (time, size, 1 or 0)}."""
+        if self.conn is None:
+            return {}
+        try:
+            return {path: tuple(row) for path, *row in self.conn.execute(
+                'SELECT path, mtime_ns, size, unsaved FROM unsaved_images')}
+        except sqlite3.OperationalError:
+            return {}
+        except sqlite3.DatabaseError:
+            self._start_afresh()
+            return {}
+
+    def keep_unsaved_images(self, new: dict[str, tuple[int, int, int]],
+                            gone: Iterable[str]) -> None:
+        """Keep the `new` answers and drop the `gone` ones."""
+        if self.conn is None:
+            return
+        try:
+            self.conn.executemany('DELETE FROM unsaved_images WHERE path = ?',
+                                  [(path,) for path in gone])
+            self.conn.executemany('INSERT OR REPLACE INTO unsaved_images VALUES (?, ?, ?, ?)',
+                                  [(path, *row) for path, row in new.items()])
+        except sqlite3.Error:
+            # Locked, read-only or full: the files are read again next time.
+            with contextlib.suppress(sqlite3.Error):
+                self.conn.rollback()
+
     def forget_all_but(self, keep: set[str]) -> None:
         """Drop the kept text of every page not in `keep` (absolute paths)."""
         if self.conn is None:
@@ -16956,6 +17060,61 @@ class PageTextCache:
         finally:
             self.conn.close()
             self.conn = None
+
+
+class _KeptUnsavedImages:
+    """`site_data_says_image_unsaved`, with its answers kept between runs.
+
+    An answer counts while the file has the size and time it had when it was
+    read. All of them are taken from the cache in one question, at the first
+    file asked about: an archive with no saved pages makes no cache file, and
+    a cache another program has locked is waited for once and not once a file.
+    """
+
+    def __init__(self, archive_root: Path) -> None:
+        self._root = archive_root
+        self._cache: PageTextCache | None = None
+        self._kept: dict[str, tuple[int, int, int]] = {}
+        self._new: dict[str, tuple[int, int, int]] = {}
+        self._asked: set[str] = set()
+        self._gone: set[str] = set()
+
+    def answer(self, path: Path) -> bool:
+        if self._cache is None:
+            self._cache = PageTextCache(self._root)
+            self._kept = self._cache.unsaved_images()
+        try:
+            st = Path(path).stat()   # before reading: a save in between reads as changed
+        except (OSError, ValueError):
+            return False   # a file that cannot be read proves nothing
+        key = os.path.abspath(path)
+        try:
+            key.encode()
+        except UnicodeEncodeError:
+            return site_data_says_image_unsaved(path)   # a name the cache cannot hold
+        self._asked.add(key)
+        kept = self._kept.get(key)
+        if kept and kept[:2] == (st.st_mtime_ns, st.st_size) and kept[2] in (0, 1):
+            return bool(kept[2])
+        try:
+            raw = Path(path).read_bytes()
+        except OSError:
+            return False   # not kept: another program may hold it only for now
+        unsaved = _site_data_bytes_say_image_unsaved(raw)
+        self._new[key] = (st.st_mtime_ns, st.st_size, int(unsaved))
+        return unsaved
+
+    def forget_others(self) -> None:
+        """Drop the answers nobody asked for, for a caller that asked for all."""
+        self._gone = set(self._kept) - self._asked
+
+    def close(self) -> None:
+        """Keep the new answers for the next run."""
+        if self._cache is None:
+            return
+        if self._new or self._gone:
+            self._cache.keep_unsaved_images(self._new, self._gone)
+        self._cache.close()
 
 
 def warm_page_text_cache(
@@ -35877,9 +36036,7 @@ def archive_metrics(conn: sqlite3.Connection, ctx: dict, *,
     for r in conn.execute('SELECT source_id, role, path FROM source_files'):
         files.setdefault(r['source_id'], []).append((r['role'] or '', r['path'] or ''))
     with_files = [sid for sid in ctx['source_types'] if files.get(sid)]
-    image_unsaved = unsaved_image_checker_for_index(conn)
-    with_text = [sid for sid in with_files
-                 if files_carry_searchable_text(files[sid], image_unsaved)]
+    with_text = sources_with_searchable_text(conn, {sid: files[sid] for sid in with_files})
 
     thinnest: list[dict] = []
     if direct_line:

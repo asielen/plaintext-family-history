@@ -115,7 +115,6 @@ from _lib import (
     read_text_exact,
     safe_load_yaml,
     file_entry_carries_text,
-    files_carry_searchable_text,
     format_edtf_error,
     id_type_of,
     is_valid_edtf,
@@ -143,8 +142,8 @@ from _lib import (
     resolve_path,
     resolve_root_arg,
     source_copy_groups,
+    sources_with_searchable_text,
     transcript_text_is_unchecked,
-    unsaved_image_checker_for_index,
     unreadable_dir_recorder,
     walk_files,
     read_set_aside,
@@ -1064,8 +1063,9 @@ def _count_sources_without_text(
     answer. `unreadable` is for the CLI text search, which also reads the
     documents folder and so sees a family tree export (`.ged`); `not_in_index`
     is for a search that reads only the index (`fha find --json`, the
-    workbench), which never holds a tree export (#316). Both come from one pass
-    so neither surface pays twice.
+    workbench), which never holds a tree export (#316). Both come from one
+    pass, and an index-only search needs both: its note says how many of the
+    sources it counts another search would read, which is the difference.
 
     A source whose files are all scans, photographs, PDFs or recordings puts
     nothing into the archive as text. A text search over it returns nothing and
@@ -1074,10 +1074,13 @@ def _count_sources_without_text(
     about the corpus (#46). Counting them is what lets the search say which of
     the two it just did.
 
-    Answered entirely from the index, because this runs on EVERY text search:
-    one pass over `source_files` (a handful of rows per source) and one over
+    No file is opened for it, because this runs on EVERY text search: one pass
+    over `source_files` (a handful of rows per source) and one over
     `transcripts_fts`'s key column (one row per transcript companion), never a
-    walk of the photo or document roots. The transcripts_fts pass is belt and
+    walk of the photo or document roots. One question is not in the index: did
+    the capture of a saved page fail to save the record's image? Its site data
+    says so, and `_lib.sources_with_searchable_text` keeps the answer, so that
+    only new or changed data is opened. The transcripts_fts pass is belt and
     braces - `fha index` only ever fills that table from the same roles the
     first pass reads - but it means a source the index found text in is never
     reported as mute, whatever wrote the row.
@@ -1107,9 +1110,7 @@ def _count_sources_without_text(
                 with_index_text.add(sid)
         # The source-level rule lint and metrics share: a .ged counts, and so
         # does a source whose files are only saved web pages.
-        image_unsaved = unsaved_image_checker_for_index(conn)
-        with_text = {sid for sid, entries in on_disk.items()
-                     if files_carry_searchable_text(entries, image_unsaved)}
+        with_text = sources_with_searchable_text(conn, on_disk)
         for row in conn.execute('SELECT DISTINCT source_id FROM transcripts_fts'):
             if row[0]:
                 with_text.add(row[0])
