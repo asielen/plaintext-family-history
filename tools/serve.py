@@ -2624,7 +2624,7 @@ def _verb_process(state, kw, dry_run):
     for line in buf.getvalue().splitlines():
         if line.strip():
             level = _classify_captured_line(line)
-            command = re.search(r'`(fha process [^`]+)`', line) if folder_refused else None
+            command = re.search(r'`(?:\.[\\/])?(fha process [^`]+)`', line) if folder_refused else None
             if level == 'error' and command:
                 out.add(level, line, next_step=command.group(1))
             else:

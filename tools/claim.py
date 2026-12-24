@@ -566,13 +566,13 @@ def _checked_roles(
     hyphen (`Mother` -> `mother`, `household member` -> `household_member`). A
     near miss (`parents`, `parnet`) is refused with the word it was meant to
     be: written, it would keep the parents out of the tree (SPEC §8.3). Any
-    other word outside the list is a descriptive role, valid and kept, with a
-    line saying it makes no family tie. The people pass the same checks as
+    other word outside the list is a descriptive role, valid and kept
+    (`_say_what_makes_no_tie`). So is `brother`, except on a relationship
+    (`_relationship_problem`). The people pass the same checks as
     `--persons`."""
     if roles is None:
         return None, None
     out: RoleMap = {}
-    descriptive: list[str] = []
     for raw_word, people in roles.items():
         word = _role_word(raw_word)
         if not word.isidentifier() or safe_load_yaml(word) != word:
@@ -580,13 +580,11 @@ def _checked_roles(
                          f'--role {raw_word!r} is not a word a part can have. The parts are: '
                          f'{_role_words()}.'), None
         meant = role_near_miss(word)
-        if meant is not None:
+        if meant not in (None, 'sibling'):
             return _fail(result, 'failed',
                          f'--role {raw_word} is not a part the tools read, and left that way '
                          f'it would record no tie. Use --role {meant}:… instead. '
                          'Nothing was changed.'), None
-        if word not in CLAIM_ROLE_WORDS | set(CLAIM_ROLE_SYNONYMS) | {'subject'}:
-            descriptive.append(word)
         out.setdefault(word, []).extend(people)
     refusal, _date, _ids = _validate_field_args(
         result, archive_root, place=None, place_text=None, persons=_role_people(out),
@@ -605,12 +603,17 @@ def _checked_roles(
                      f'{fmt_id_display(both[0])} is given as both the child and a parent. '
                      'Nobody is their own parent; keep the one the record says. '
                      'Nothing was changed.'), None
-    for word in descriptive:
-        result.add('info', f'`{word}` is not one of the parts that make a family tie, so it '
-                           'only says what part they had in this record. The parts that do '
-                           'are child, parent and spouse (son, daughter, mother, father, '
-                           'husband and wife are read as those).')
     return None, out
+
+
+def _say_what_makes_no_tie(result: Result, typed: RoleMap | None) -> None:
+    """A line for each word he typed that places people and makes no family tie."""
+    for word in typed or ():
+        if word not in CLAIM_ROLE_WORDS | set(CLAIM_ROLE_SYNONYMS) | {'subject'}:
+            result.add('info', f'`{word}` is not one of the parts that make a family tie, so it '
+                               'only says what part they had in this record. The parts that do '
+                               'are child, parent and spouse (son, daughter, mother, father, '
+                               'husband and wife are read as those).')
 
 
 def _role_words() -> str:
@@ -784,15 +787,6 @@ def _already_kin(
     if kin is None:
         return known, None
     who = _naming(record_display_names(archive_root, [a, b, *kin.parents]))
-    claims = ', '.join(fmt_id_display(c) for c in kin.claims)
-    if kin.child:
-        says = f'{who(kin.parents[0])} is recorded as a parent of {who(kin.child)} ({claims})'
-    elif kin.parents:
-        says = (f'{who(a)} and {who(b)} are both recorded as children of '
-                f'{_and(map(who, kin.parents))} ({claims})')
-    else:
-        says = (f'{claims} {"records" if len(kin.claims) == 1 else "record"} {who(a)} and '
-                f'{who(b)} as siblings')
     # Whoever the claim already calls a spouse married; else the child, not the parent.
     written = _written_roles(claim)
     one = next(iter(_role_people(written)), None) or kin.child or a
@@ -802,7 +796,7 @@ def _already_kin(
                             'since, run `fha index` and try again.')
     swap = '' if kin.child else ' (swap the two if it was the other way round)'
     return known, _Ask(
-        f'Two people on a {claim_type} are taken as the couple, but {says}, so say who married. '
+        f'Two people on a {claim_type} are taken as the couple, but {kin.said(a, b, who)}, so say who married. '
         f'Nothing was written.{old}',
         offer({**(written or {'spouse': [one]}), part: [other]}, when=(
             f'If this is the {claim_type} of {who(one)}, with {who(other)} on it as a {part}{swap}:'))
@@ -1250,7 +1244,11 @@ def _relationship_problem(archive_root: Path, claim: dict, people: list[str], of
     """Why this claim cannot be a `relationship` claim yet, or None.
 
     SPEC §8.3 requires its roles: map (lint E015), and a map naming one side
-    of a tie only records nothing (lint W159)."""
+    of a tie only records nothing (lint W159). Neither does `brother:`, since
+    the tie of brothers and sisters is read from `sibling:` alone."""
+    if slip := next((word for word in claim.get('roles') or () if role_near_miss(word) == 'sibling'), None):
+        return _Ask(f'--role {slip} is not a part that makes a tie between two people. Use --role sibling:… '
+                    'instead, with both of them. Nothing was changed.')
     if not claim.get('roles'):
         why = ('A relationship claim has to say who is who, and this one does not '
                '(SPEC §8.3).')
@@ -3477,6 +3475,7 @@ def run_claim(
         problem = _relationship_problem(archive_root, final, _claim_people(final)[0], offer, find)
         if problem is not None:
             return _refuse(result, problem)
+    _say_what_makes_no_tie(result, typed_roles)
 
     # Names for the list and for what is said about it, looked up once and only
     # when who is on the claim changes: a big batch of accepts never needs them.
@@ -4419,7 +4418,7 @@ class SourceInHand:
     ids: set[str]                                   # every id in the archive, and those drawn since
     index: Callable[[], tuple]                      # `open_index_quietly`, for `recorded_kin_between`
     places: Callable[[], dict]                      # the arguments of `match_place_text_to_registry`
-    said: Callable[[str, str], list[dict]]          # the facts of the whole file that name either of two people
+    kin_facts: Callable[[str, str], list[dict]]     # what the whole file says of who is a child of whom, for two people
 
 
 @listing_people_once()
@@ -4636,7 +4635,7 @@ def run_claim_new(
         archive_root, {'negated': negated}, claim_type, persons_norm, roles_norm, fill_couple=True,
         retyped=False, offer=offer, find=find,
         kin=lambda a, b: recorded_kin_between(
-            archive_root, a, b, [*(claims_in_text(before) or []), *(_in_hand.said(a, b) if _in_hand else ())],
+            archive_root, a, b, [*(claims_in_text(before) or []), *(_in_hand.kin_facts(a, b) if _in_hand else ())],
             index=_in_hand.index() if _in_hand else None))
     if settled.problem is not None:
         return _refuse(result, settled.problem)
@@ -4647,6 +4646,7 @@ def run_claim_new(
                            'roles': roles_norm}, persons_norm, offer, find)
         if problem is not None:
             return _refuse(result, problem)
+    _say_what_makes_no_tie(result, typed_roles)
 
     # Issue #79 point 3 - "resolve at write time": a brand-new claim has no
     # place: yet by definition, so this is the primary case the feature
