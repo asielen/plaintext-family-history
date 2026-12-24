@@ -117,13 +117,13 @@ class TestSetResetList(_Base):
         run('text-size', 'larger')
         _c, out, _e = run('text-size', 'largest')
         self.assertIn('Changed text-size from 1.15 to 1.3.', out)
-        self.assertIn('To undo: fha site look text-size 1.15', out)
+        self.assertIn(f'To undo: {sl.fha_launcher()} site look text-size 1.15', out)
 
     def test_the_first_set_says_it_was_not_set_and_how_to_undo(self) -> None:
         self.write(OWNERS)
         _c, out, _e = run('spacing', 'roomier')
         self.assertIn('Set spacing to 1.2. It was not set before', out)
-        self.assertIn('To undo: fha site look --reset spacing', out)
+        self.assertIn(f'To undo: {sl.fha_launcher()} site look --reset spacing', out)
 
     def test_the_same_value_changes_nothing(self) -> None:
         self.write(OWNERS)

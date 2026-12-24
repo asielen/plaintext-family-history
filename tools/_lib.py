@@ -305,6 +305,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    _write_in_place / _after_failed_write - every write into an original: safety copy, argument
 #                                 file, report, and what exiftool left when it failed
 #    write_embedded_keywords   - THE keyword writer: add/remove in every field, one call
+#    outside_write / one_part  - what `fha undo` has to be told: another program
+#                                 writes into this file; this is one of many parts
+#    where_whole               - and what it can tell: where a photo that exiftool
+#                                 stopped in is whole
+#    to_undo                   - "To undo: ...", for a command that another one takes back
 #    read_photo_comment / write_photo_comment - the comment a photo's summary is kept in
 #
 #  Record parsing
@@ -314,7 +319,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    write_text_exact           - its non-atomic mirror; NOT for archive records
 #    _refuse_unwritable_target  - the read-only-record refusal os.replace skips
 #    _carry_ownership           - give the temp the record's owner/group before it lands
-#    replace_with_retry         - os.replace that waits out a Windows scanner holding the file
+#    replace_with_retry / patiently - os.replace, or any one thing done to a file, that waits out
+#                                 a Windows scanner holding the file
 #    read_text_waiting          - a small state file's read that waits out a swap in progress
 #    write_text_exact_atomic    - the record writer: temp + fsync + os.replace
 #    reapply_newline           - restore a record's CRLF/LF convention after a text edit
@@ -485,8 +491,6 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    source_id_held / lost_source_words - does any source have this id; what to do about
 #                                files that carry one no source has (W218)
-#    filing_note_path / filings_cut_short / half_filed - the item `fha process` had in hand when
-#                                it was cut short: where its files are now, and how to file it
 #    ACCENT_FOLD, fold_accents - fold accented letters to base letters for slugs and
 #                                 comparison keys (Wiśniewska -> Wisniewska, issue #279)
 #    fold_typed, TYPED_MARKS    - text as every search compares it with what was typed
@@ -5047,6 +5051,44 @@ _HEAVY_RUN_DEPTH: dict[str, int] = {}
 _HEAVY_RUN_MINE: set[str] = set()
 _HEAVY_RUN_GUARD = threading.Lock()
 
+# One command at a time writes in an archive (turns.py). This thread's turn is
+# `.now`. A command that has none, because it only reads, lets nobody in and
+# waits for nobody: for that one these do nothing.
+_this_turn = threading.local()
+
+
+def let_others_in() -> bool:
+    """Let other commands write from here on, because this one is going to
+    look, ask, wait or bring the index up to date for a while. It writes no
+    record until it has its `have_turn_back`. Returns whether it had its turn."""
+    turn = getattr(_this_turn, 'now', None)
+    return turn is not None and turn.let_others_in()
+
+
+def have_turn_back() -> str | None:
+    """Wait for the turn again, before the next write. What was read before
+    that may be another by now. Returns None, or what to tell him when this
+    command is not to go on: then it ends here, and leaves the rest undone."""
+    turn = getattr(_this_turn, 'now', None)
+    return turn.have_it_back() if turn is not None else None
+
+
+def between_two_parts(stopping: Callable[[], bool] = lambda: False) -> str | None:
+    """A long command calls this between two of the many things it does (a
+    scan, a person), when the one is finished and the next not looked at yet.
+    Every few seconds whoever waits has a turn first. `stopping` says whether
+    he wants the command to end, where that has its own way with Ctrl+C.
+    Returns as `have_turn_back` does."""
+    turn = getattr(_this_turn, 'now', None)
+    return turn.between_two_parts(stopping) if turn is not None else None
+
+
+def turns_had() -> int:
+    """How many turns this command has had so far. What it read from the
+    records in an earlier one may be another by now."""
+    turn = getattr(_this_turn, 'now', None)
+    return turn.count if turn is not None else 0
+
 
 class HeavyRunBusy(Exception):
     """Another process holds the heavy-run lock and the caller chose not to wait.
@@ -5242,22 +5284,17 @@ def _heavy_run_stale_reason(path: Path, holder: dict | None) -> str | None:
     return None
 
 
-def run_info(command: str) -> dict:
-    """Which run this is, for a file that outlives it: `_heavy_run_stale_reason`
-    tells from it whether that run has ended."""
+def _heavy_run_try_create(path: Path, command: str, helper: bool = False) -> bool | None:
+    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
     import socket
-    return {
+    info = {
         'pid': os.getpid(),
         'command': command,
         'started': datetime.datetime.now().isoformat(timespec='seconds'),
         'started_at': time.time(),
         'host': socket.gethostname(),
+        **({'helper': True} if helper else {}),
     }
-
-
-def _heavy_run_try_create(path: Path, command: str, helper: bool = False) -> bool | None:
-    """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
-    info = run_info(command) | ({'helper': True} if helper else {})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with _HEAVY_RUN_GUARD:
@@ -5328,29 +5365,31 @@ def ask_helper_to_step_aside(archive_root: str | Path) -> bool:
 
 
 def _heavy_run_acquire(path: Path, command: str, wait: bool, out,
-                       helper: bool = False) -> bool:
-    """Take the lock, waiting while another live run holds it. The helper
-    (`helper`) is asked to stop instead, but not by another round of its own.
+                       helper: bool = False) -> tuple[bool, bool]:
+    """Take the lock, waiting while another live run holds it. A command that
+    writes lets others write meanwhile. The helper (`helper`) is asked to stop
+    instead, but not by another round of its own.
 
-    Returns False when .cache/ cannot hold a lock at all (a read-only folder),
-    so the command runs as it always did rather than not at all.
+    Returns whether it has the lock (not when .cache/ cannot hold one at all, a
+    read-only folder: the command then runs as it always did rather than not at
+    all), and whether it has to have its turn back first.
     """
-    announced = False
+    announced = let_in = False
     vanished = 0
     helper_until = None
     while True:
         created = _heavy_run_try_create(path, command, helper)
         if created:
-            return True
+            return True, let_in
         if created is None:
-            return False
+            return False, let_in
         raw, holder = _heavy_run_read(path)
         if raw is None:
             # Let go between our two looks: try again, briefly, a bounded
             # number of times (a file that can be neither made nor read).
             vanished += 1
             if vanished > 50:
-                return False
+                return False, let_in
             time.sleep(0.1)
             continue
         vanished = 0
@@ -5389,6 +5428,7 @@ def _heavy_run_acquire(path: Path, command: str, wait: bool, out,
             print(f'{busy} Waiting for it to finish; this command starts on its '
                   'own when it does. Press Ctrl+C to stop waiting.',
                   file=out, flush=True)
+            let_in = let_others_in()
             announced = True
         time.sleep(HEAVY_RUN_POLL_SECONDS)
 
@@ -5427,7 +5467,16 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     # not leave an empty .cache/ behind just for the lock.
     made_cache = not path.parent.exists()
     try:
-        locked = _heavy_run_acquire(path, command, wait, out, helper)
+        while True:
+            locked, let_in = _heavy_run_acquire(path, command, wait, out, helper)
+            if not let_in:
+                break
+            # Its turn first. If it had this lock while it waits for that, no
+            # other command could bring the index up to date.
+            if locked:
+                _heavy_run_release(path)
+            if refused := have_turn_back():
+                raise HeavyRunBusy(refused)
     except BaseException:
         # Ctrl+C landing just after the file was made: do not leave it.
         with _HEAVY_RUN_GUARD:
@@ -5548,171 +5597,6 @@ def heavy_run_busy_text(holder: str) -> str:
     """What the workbench shows when a long command holds the archive."""
     return (f'Another fha command is working on this archive ({holder}); '
             'try again when it finishes.')
-
-
-# ── A filing cut short (.cache/filing-*.json) ─────────────────────────────────
-#
-# The window is closed, or the power goes, while fifty scans are being filed.
-# One of them is then half done: its original put aside, and a copy in the
-# library that no record knows. So `fha process` keeps a note of the item it
-# has in hand, and deletes it at the end, unless that item could not be put
-# back. A note that is still there only says where to look: what he is told is
-# what is found there now, and nothing is moved, changed or deleted because of it.
-
-_SOURCE_KEYWORD_RE = re.compile(r'^SOURCE:\s*(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
-
-
-def filing_note_path(archive_root: str | Path) -> Path:
-    """The note this run of `fha process` keeps of the item it has in hand."""
-    return Path(archive_root) / '.cache' / f'filing-{os.getpid()}.json'
-
-
-def filings_cut_short(archive_root: str | Path, fha_config: dict, *, typed_root: str | None = None,
-                      tidy: bool = False) -> list[dict]:
-    """What to say of each filing that was cut short and left an item half
-    done: `said`, `files` (a line for each) and `how` to file it, with the
-    `--root` he gave; and, for who files another thing now, the `item`, its
-    `note` and the `apart` of `half_filed`. With `tidy`, the note of one whose
-    item is settled is deleted.
-
-    A note that is damaged is passed over, and so is one whose run is still
-    going. This only tells him something, so nothing in it may stop a command.
-    """
-    found: list[dict] = []
-    if is_working_copy(archive_root):       # his photos and documents are on another computer
-        return found
-    for path in sorted((Path(archive_root) / '.cache').glob('filing-*.json')):
-        note = _heavy_run_read(path)[1]
-        if note is None or _heavy_run_stale_reason(path, note) is None:
-            continue
-        with contextlib.suppress(Exception):
-            half = half_filed(archive_root, fha_config, note, typed_root)
-            if half is None:
-                if tidy:
-                    path.unlink()
-                continue
-            said = (f'A filing that started {_heavy_run_started_text(note["started"])} was cut short at '
-                    f'{note["item"]}, with {note["done"]} of {note["total"]} filed. That one was not put back, and '
-                    + (f'{note["source_id"]} does not list its files' if note['joins'] else 'it has no record')
-                    + ' yet. This is where its files are now:')
-            how = half['how']
-            if note['done'] + 1 < note['total']:
-                how += ('\nFor the others that still wait, run the whole command again:\n  '
-                        + _with_root(note['command'], typed_root))
-            found.append(half | {'said': said, 'item': note['item'], 'note': f'.cache/{path.name}', 'how': how + (
-                f'\nIf you have dealt with it another way, delete .cache/{path.name}, and this is not said again.')})
-    return found
-
-
-def _with_root(command: str, typed_root: str | None) -> str:
-    return command + (f' --root {shell_quote(str(typed_root))}' if typed_root else '')
-
-
-def half_filed(archive_root: str | Path, fha_config: dict, note: dict,
-               typed_root: str | None = None) -> dict | None:
-    """Where the files of the item in `note` are now, and how to file it. None
-    when it is settled: it is on record, it is back as it was, or he has filed
-    it some other way. While one is not where it was, `apart` has a set for each
-    of them that is not on record: the places it is in.
-
-    `note['files']` has each file of it, with the other places the filing puts
-    it: the original kept in the inbox, the first copy, the name it is filed
-    under. An original that came from the inbox is never written into.
-    """
-    root, sid = Path(archive_root), note['source_id'].lower()
-    listed: set[str] = set()                # what the record of a source he had already lists by now
-    if note['joins']:
-        record = find_source_record_path(root, sid)
-        meta = read_record(record, on_decode_error=lambda _p: None).get('meta') or {} if record else {}
-        listed = {str(entry.get('file')) for entry in meta.get('files') or [] if isinstance(entry, dict)}
-    elif source_id_held(root, sid):
-        return None
-
-    is_notes = re.compile(r'(^|[./])notes\.md$', re.I).search
-    files: dict[str, dict[str, Path]] = {}  # each file of it -> where it is now, and where copies of it are
-    for own, places in note['files'].items():
-        at = files[own] = {alias: path for alias in (own, *places)
-                           if (path := resolve_path(alias, fha_config, root)).is_file()}
-        if own not in at and len(at) == 1 and not is_notes(own):
-            alias, path = next(iter(at.items()))
-            if alias.startswith('inbox/'):  # only the original is left: he may have moved the copy
-                at |= _copy_in_library(root, fha_config, path)
-    # A file that is back where it was joins that source again as it is, with its id in it or not.
-    carries = _source_ids_in(path for own, at in files.items() if not is_notes(own) for alias, path in at.items()
-                             if (not note['joins'] if alias == own else not alias.startswith('inbox/')))
-
-    lines: list[str] = []
-    waiting = dict(files)                   # those not on record
-    damaged: list[Path] = []                # half written, perhaps, with no whole original known
-    back = filed = left = 0                 # its files that are back, that are on record, and the others
-    move_back = move_out = False
-    for own, at in files.items():
-        original = own if own in at else next((alias for alias in at if alias.startswith('inbox/')), None)
-        half = {alias for alias, path in at.items() if half_written(path)}
-        if list(at) == [own] and sid not in carries.get(at[own], ()) and not half:
-            back += 1
-            continue
-        if listed & {*at, *note['files'][own]} or any(
-                source_id_held(root, other) for alias, path in at.items() if alias != own
-                for other in carries.get(path, set()) - {sid}):
-            filed += 1
-            del waiting[own]
-            continue
-        left += not is_notes(own)
-        for alias, path in at.items():
-            copy = original not in (None, alias)
-            tagged = sid in carries.get(path, ())
-            lines.append(f'{alias}: ' + (
-                'where it was' + (f', and it carries {sid}' if tagged else '') if alias == own else
-                f'a copy of {own}' if copy and (tagged or same_file_bytes(path, at[original])) else
-                f'where the copy of {own} was going, but not the same file, so look at it before you move it' if copy else
-                f'the original of {own}' if alias == original else f'this is {own}'))
-            if exiftool_tmp_of(path).exists():
-                lines.append(f'{alias}{EXIFTOOL_TMP_SUFFIX}: ' + (
-                    'left from writing into that copy, so move the two together' if copy else
-                    'it may be the only whole one, so do not delete it' if alias in half else
-                    'the same as the file above it, so delete it'))
-                damaged += [path] if alias in half and not copy else []
-            move_out |= copy
-            move_back |= not copy and alias != own
-        if not at:
-            lines.append(f'{own}: not there, and not where it was going')
-    if not lines or (filed and not left):
-        return None
-    if back:
-        lines.append(f'The other {"file" if back == 1 else f"{back} files"} of it: where '
-                     f'{"it was" if back == 1 else "they were"}')
-    how = [f'First find out whether {path.name} is whole. {_settle_words(path, then="")}' for path in damaged]
-    if move_back:
-        how.append('Move each file back to where it was, under the name it had'
-                   + (', and the copies to a folder outside your archive.' if move_out else '.'))
-    elif move_out:
-        how.append('Move the copies to a folder outside your archive.')
-    how.append(f'{"Then file" if how else "File"} it with:\n  {_with_root(note["alone"], typed_root)}')
-    return {'files': lines, 'how': ' '.join(how), 'apart': [set(at.values()) for at in waiting.values()]
-            if any(own not in at for own, at in waiting.items()) else []}
-
-
-def _source_ids_in(paths: Iterable[Path]) -> dict[Path, set[str]]:
-    """The source ids each file carries, in its name or inside it. What cannot
-    be read shows none."""
-    out = {path: {m.group(1).lower() for m in [_DOCUMENTS_NAME_SID_RE.search(path.stem)] if m} for path in paths}
-    words: dict[Path, list[str]] = {}
-    with contextlib.suppress(RuntimeError):
-        words = read_many_keywords([path for path, named in out.items() if not named], command='fha process')
-    for path, found in words.items():
-        out[path] |= {m.group(1).lower() for word in found if (m := _SOURCE_KEYWORD_RE.match(str(word).strip()))}
-    return out
-
-
-def _copy_in_library(archive_root: Path, fha_config: dict, original: Path) -> dict[str, Path]:
-    """The copy he has of a kept original, wherever it is now, by the name it is shown under."""
-    held = HeldFiles(archive_root, fha_config, resolve_path('inbox', fha_config, archive_root),
-                     inbox=False, every_kind=True)
-    with contextlib.closing(held):
-        size = original.stat().st_size
-        copy = held.find(original, size) or held.filed_by_name(original, size)
-    return {} if copy is None else {_shown_in_archive(copy, archive_root): copy}
 
 
 class FhaConfigError(Exception):
@@ -6310,8 +6194,8 @@ def external_asset_roots(fha_config: dict, archive_root: str | Path) -> set[str]
 
 
 # The last `roots:` mapping the tools ran against, remembered so a change can
-# be judged BEFORE it does damage. Disposable cache, like everything under
-# .cache/: absent means "nothing to compare", never an error.
+# be judged BEFORE it does damage. A cache: absent means "nothing to compare",
+# never an error.
 ROOTS_STAMP_NAME = 'roots.json'
 
 
@@ -9134,8 +9018,8 @@ class OriginalBackup:
         self._pending.append((
             'warning',
             'No safety copies are being kept. fha is about to write keywords or '
-            f'captions into your {what}, and there is no copy to '
-            'fall back on if a write is interrupted. Add one line to fha.yaml to '
+            f'captions into your {what}. `fha undo` can take that back for about a month, '
+            f'but after that no copy of the {unit} as they were is left. Add one line to fha.yaml to '
             f'keep one pristine copy of each {each} before it is first written to:\n'
             '  originals_backup: D:/PhotoOriginals\n'
             f'(any folder outside your archive; copies are made once per {each}, '
@@ -9396,6 +9280,69 @@ def read_embedded_keywords(path: str | Path, *, command: str) -> list[str]:
     return keyword_values_from_row(read_keyword_row(path, command=command))
 
 
+# Set by undo_log.py while a command runs. `fha undo` sees every other write because
+# Python announces it; a program outside Python has to be announced.
+outside_write_watcher: Callable[[str | Path], Any] | None = None
+
+
+def outside_write(path: str | Path):
+    """Goes around starting a program that writes into `path` (`with
+    outside_write(photo): subprocess.run(['exiftool', ..., photo])`), so that
+    `fha undo` can put the file back. Anything new that has another program
+    write into the archive uses this too."""
+    return contextlib.nullcontext() if outside_write_watcher is None else outside_write_watcher(path)
+
+
+# Set by undo_log.py as well, for a command that does many separate things in a row,
+# and for the IDs a command mints.
+part_watcher: Callable[[str, int, Iterable], Any] | None = None
+minted_watcher: Callable[[list[str]], Any] | None = None
+# And that others may write from here on, while this command is at work (`let_others_in`).
+others_watcher: Callable[[], Any] | None = None
+# And where a photo that exiftool stopped in is whole: 'scan' for a copy of one that
+# is, 'kept' when `fha undo` has it as it was before, else '' (`_after_failed_write`).
+where_whole: Callable[[Path], str] | None = None
+# And what keeps a write out of the change (`not_for_undo`).
+look_away: Callable[[], Any] | None = None
+
+
+def not_for_undo():
+    """Goes around writing a file that `fha undo` is to leave as it is, because
+    it is no part of the archive but what the command works from: the file of
+    drafts, say, in which `fha claim new --from-file` notes how far it is."""
+    return contextlib.nullcontext() if look_away is None else look_away()
+
+
+def one_part(name: str, of: int, files: Iterable[str | Path] = ()):
+    """Goes around one of the `of` separate things a command does in a row,
+    such as filing one scan of fifty (`with one_part(scan.name, 50): ...`).
+    When the command is killed in the twelfth, `fha undo` puts that one back
+    and leaves the eleven that were finished. A command that ends by itself
+    is one change, whatever parts it had. A part closes every file it writes
+    before it ends.
+
+    `files` is what the thing is made of, each file where it lies before this.
+    The block is given a function to call last when it failed. It returns
+    whether something was left that `fha undo` can put back, as if the command
+    had been killed in this one, and what the command still does belongs to
+    that then."""
+    if part_watcher is None:
+        return contextlib.nullcontext(lambda: False)
+    return part_watcher(name, of, files)
+
+
+way_back_named = False                        # whether this command has said how to undo it (`to_undo`)
+
+
+def to_undo(command: str, lead: str = 'To undo') -> str:
+    """`To undo: .\\fha person tag ...`, for a command that another one takes
+    back whole. (Every other one ends with `To undo: .\\fha undo 412`, which
+    undo_log.py adds.) `command` is as he types it, so `fha_launcher()` begins it."""
+    global way_back_named
+    way_back_named = True
+    return f'{lead}: {command}'
+
+
 # How many files one exiftool run reads: enough that its start-up no longer
 # matters, few enough that its answer stays small.
 _KEYWORDS_READ_AT_ONCE = 500
@@ -9491,7 +9438,7 @@ def photo_of_exiftool_tmp(path: Path) -> Path | None:
     return path.with_name(name) if name != path.name else None
 
 
-def _settle_words(path: Path, then: str = ' and run this again') -> str:
+def settle_words(path: Path, then: str = ' and run this again') -> str:
     """How he finds out which of the two is the whole picture, and what then.
 
     Only he can: a JPEG that holds half of itself still opens without an error,
@@ -9499,11 +9446,11 @@ def _settle_words(path: Path, then: str = ' and run this again') -> str:
     """
     tmp = exiftool_tmp_of(path)
     part = 'the last pages' if path.suffix.lower() == '.pdf' else 'the lower part of the picture'
-    return (f'{tmp} may be the only whole copy, so do not delete it. Copy it to another folder, '
-            f'rename that copy to {path.name}, and look at it and at {path} side by side. Both may '
-            f'open, so look at {part}: grey, smeared or missing means that one is damaged. If '
+    return (f'{tmp} may be the only whole copy, so do not delete it. Copy it out of the archive, to your '
+            f'desktop for instance, rename that copy to {path.name}, and look at it and at {path} side by '
+            f'side. Both may open, so look at {part}: grey, smeared or missing means that one is damaged. If '
             f'{path.name} is damaged or gone, put the good copy in its place. Then move '
-            f'{tmp.name} to another folder{then}.')
+            f'{tmp.name} out of the archive too{then}.')
 
 
 def half_written(path: Path, *, tidy: bool = False, then: str = ' and run this again') -> str | None:
@@ -9523,7 +9470,8 @@ def half_written(path: Path, *, tidy: bool = False, then: str = ' and run this a
                 tmp.unlink()
         return None
     return (f'{path} was left alone, because an earlier change to it was cut off half way and it '
-            f'may be damaged. ' + _settle_words(path, then))
+            f'may be damaged. If `{fha_launcher()} undo --list` still has the change that was cut off, '
+            f'`fha undo` with its number puts {path.name} back as it was. If not: ' + settle_words(path, then))
 
 
 def leftover_words(photo: Path, then: str = ' and run this again') -> str:
@@ -9535,19 +9483,31 @@ def leftover_words(photo: Path, then: str = ' and run this again') -> str:
         f'Delete {left}{then}.')
 
 
+# The document `take_undo_copy` was asked for last, and the copy it made of that.
+_undo_copy: tuple[Path, Path] | None = None
+
+
 def _after_failed_write(path: Path, failure: str, before: tuple[int, int] | None) -> str:
     """What to say when exiftool could not change `path`, and what becomes of the
-    file it wrote first. That goes only when the photo is still the one it was
-    `before` exiftool started; else it stays, for it may be the only whole picture.
+    file it wrote first. That stays when it may be the only whole picture. It goes
+    when the photo is still the one it was `before` exiftool started, or is a
+    document that is put back here from its undo copy, or a copy of a scan that is
+    whole (`where_whole`): the caller deletes such a copy, and the scan goes
+    back to the inbox, so there is nothing to tell him of.
     """
     tmp = exiftool_tmp_of(path)
     if _EXIFTOOL_TMP_EXISTS_RE.search(failure):     # it was not there when we looked, a moment ago
         return (f'Another program is changing {path} now, or was stopped while it did. Do not '
                 f'delete {tmp}, which may be the only whole copy. Wait a minute, then run this again.')
     if tmp.exists():
-        if before is None or size_and_time(path) != before:
-            return (f'{failure}. The change to {path} was cut off half way and it may be damaged. '
-                    + _settle_words(path))
+        if _undo_copy is not None and _undo_copy[0] == path and size_and_time(_undo_copy[1]) == before:
+            with contextlib.suppress(OSError):
+                shutil.copy2(_undo_copy[1], path)
+        whole = where_whole(path) if where_whole is not None else ''
+        if (before is None or size_and_time(path) != before) and whole != 'scan':
+            return (f'{failure}. The change to {path} was cut off half way and it may be damaged. ' + (
+                f'fha kept it as it was before, and `{fha_launcher()} undo` puts that one back.'
+                if whole else settle_words(path)))
         with contextlib.suppress(OSError):
             tmp.unlink()
     return format_exiftool_webp_error(failure, path)
@@ -9588,6 +9548,15 @@ def exiftool_write_failure(proc, *, expect_change: bool) -> str | None:
         return (f'exiftool reported the file unchanged ({said}) - nothing was written'
                 + (f'; {err}' if err else ''))
     return None
+
+
+def _ended_when_done(proc, path: Path, before: tuple[int, int] | None) -> bool:
+    """Whether something ended exiftool when it had changed the photo already. The
+    file it wrote first is the same as the photo then, or gone, because it deletes
+    that last. (When it could not change the photo itself, it says `Error`.)"""
+    return (proc.returncode != 0 and not re.search(r'^Error\b', proc.stderr or '', re.M)
+            and before is not None and size_and_time(path) not in (before, None)
+            and half_written(path, tidy=True) is None)
 
 
 @contextlib.contextmanager
@@ -9733,9 +9702,12 @@ def _write_in_place(path: Path, args: list[str], *, backup: 'OriginalBackup', co
     lines = ['-charset', 'UTF8', *args, '-overwrite_original_in_place']
     with _file_for_exiftool(''.join(map(_argfile_line, lines)), '.args') as argfile:
         before = size_and_time(path)
-        proc = _run_exiftool(['-@', argfile], path, command=command)
+        with outside_write(path):
+            proc = _run_exiftool(['-@', argfile], path, command=command)
     failure = exiftool_write_failure(proc, expect_change=expect_change)
-    return None if failure is None else _after_failed_write(path, failure, before)
+    if failure is None or _ended_when_done(proc, path, before):
+        return None
+    return _after_failed_write(path, failure, before)
 
 
 def read_photo_comment(path: str | Path, *, command: str) -> str | None:
@@ -10118,10 +10090,16 @@ def replace_with_retry(src: str | Path, dst: str | Path) -> None:
     COPIED in seen-it/host/seenit_host.py `_replace_with_retry` (the Seen It
     helper is standalone and imports nothing from tools/): change both together.
     """
+    patiently(os.replace, src, dst)
+
+
+def patiently(do: Callable, *paths: str | Path) -> None:
+    """Do one thing to a file, such as deleting it, and try again while Windows
+    says that another program has it (`replace_with_retry` says why)."""
     retry = _replace_retries_permission_errors()
     for attempt in range(1, REPLACE_RETRY_ATTEMPTS + 1):
         try:
-            os.replace(src, dst)
+            do(*paths)
             return
         except PermissionError:
             if not retry or attempt == REPLACE_RETRY_ATTEMPTS:
@@ -11717,7 +11695,7 @@ def edit_frontmatter_field(
     result.note_changed(path)
     result.add('info', f'{label} {noun} changed: {edit.old} -> {edit.new}.', path=path)
     if edit.undo:
-        result.add('info', f'To undo: {edit.undo}')
+        result.add('info', to_undo(edit.undo))
     return result
 
 
@@ -15051,6 +15029,8 @@ def mint_ids(prefix: str, count: int, archive_root: str | Path,
                 result.append(candidate)
                 taken.add(candidate)    # the same id drawn twice in one go
                 used.given.add(candidate)
+    if minted_watcher is not None:
+        minted_watcher(result)
     return result
 
 
@@ -18075,9 +18055,9 @@ class PageTextCache:
     The same file holds one answer for each saved page's site data: did the
     capture fail to save the record's image (`_KeptUnsavedImages`)?
 
-    Disposable like everything in `.cache/`: delete it and the next search
-    rebuilds it. A missing, read-only or damaged cache only costs speed - the
-    page is parsed as before and the search answers the same.
+    Disposable: delete it and the next search rebuilds it. A missing,
+    read-only or damaged cache only costs speed - the page is parsed as before
+    and the search answers the same.
 
     A damaged cache is noticed where the bad part is read, and started afresh
     then. `check_whole=True` reads the whole file through once to look for
@@ -19808,6 +19788,7 @@ def take_undo_copy(path: Path) -> Path:
     edits a PDF by appending an update), so a run that writes a keyword into
     a document keeps this copy and puts it back on rollback.
     """
+    global _undo_copy
     fd, name = tempfile.mkstemp(prefix='fha-undo-', suffix=path.suffix)
     os.close(fd)
     try:
@@ -19815,6 +19796,7 @@ def take_undo_copy(path: Path) -> Path:
     except OSError:
         Path(name).unlink(missing_ok=True)
         raise
+    _undo_copy = path, Path(name)
     return Path(name)
 
 
@@ -19855,6 +19837,13 @@ def run_undo_steps(undo: list) -> list[str]:
         except Exception as undo_exc:
             failed.append(f'{desc} ({undo_exc})')
     return failed
+
+
+def could_not_undo(failed: list[str], otherwise: str) -> str:
+    """What a command that failed says when it could not put everything back
+    either. The way back comes below it, as the last line (`undo_log.recording`)."""
+    return ('Could not undo: ' + '; '.join(failed) + '. To put that back, use the `fha undo` command below. '
+            f'If it cannot, {otherwise}')
 
 
 def is_working_copy(archive_root: str | Path) -> bool:
@@ -28332,13 +28321,12 @@ def write_marker_region(
 # which file and which list he changed, and where the change belongs instead.
 #
 # "What the tools last wrote" is a fingerprint of each region's lines, kept in
-# .cache/generated-regions.json - disposable, like everything under .cache/.
-# Recomputing the region from today's records cannot tell a hand edit from a
-# record that changed since the last refresh, so the fingerprint is the one
-# honest comparison. A missing or wiped cache means nothing to compare: no
-# warning, never an error. Fingerprints are stamped every time a writer
-# writes a region or finds it already current, so an archive from before this
-# check is covered from its first refresh on.
+# .cache/generated-regions.json. Recomputing the region from today's records
+# cannot tell a hand edit from a record that changed since the last refresh, so
+# the fingerprint is the one honest comparison. A missing or wiped cache means
+# nothing to compare: no warning, never an error. Fingerprints are stamped every
+# time a writer writes a region or finds it already current, so an archive from
+# before this check is covered from its first refresh on.
 
 GENERATED_REGION_STAMPS_NAME = 'generated-regions.json'
 
@@ -28455,12 +28443,14 @@ class GeneratedRegionStamps:
     def __init__(self, archive_root: Path) -> None:
         self.archive_root = Path(archive_root)
         self.path = self.archive_root / '.cache' / GENERATED_REGION_STAMPS_NAME
-        self._stamps = self._load()
+        self._stamps = self.read(self.path)
         self._updates: dict[str, dict[str, str]] = {}
 
-    def _load(self) -> dict[str, dict[str, str]]:
+    @staticmethod
+    def read(path: str | Path) -> dict[str, dict[str, str]]:
+        """What such a cache file says; nothing when it cannot be read."""
         try:
-            data = json.loads(self.path.read_text(encoding='utf-8'))
+            data = json.loads(Path(path).read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return {}
         files = data.get('files') if isinstance(data, dict) else None
@@ -28524,14 +28514,23 @@ class GeneratedRegionStamps:
                 self._stamps.setdefault(key, {})[name] = fp
                 self._updates.setdefault(key, {})[name] = fp
 
+    def put_back(self, earlier: dict[str, dict[str, str]]) -> None:
+        """Know again what the tools had written in these files before:
+        `fha undo` has put their earlier lines back."""
+        if earlier:
+            self._write({k: v for k, v in (self.read(self.path) | earlier).items() if v})
+
     def save(self) -> None:
         """Write this run's stamps into the cache file, on top of whatever
         another run wrote there meanwhile."""
         if not self._updates:
             return
-        merged = self._load()
+        merged = self.read(self.path)
         for key, regions in self._updates.items():
             merged.setdefault(key, {}).update(regions)
+        self._write(merged)
+
+    def _write(self, merged: dict[str, dict[str, str]]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             write_text_exact_atomic(self.path, json.dumps(
@@ -31612,17 +31611,17 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
     is not there, in the words of `fha lint` (W218), `fha reconcile` and
     `fha process`.
 
-    A filing that was cut short leaves such files, and so does a record that got
-    lost. Nobody but he can tell which it was, and a new record in place of a
-    lost one would be empty, so getting the record back comes first. The
-    commands can be run as they are printed. They take his words from a notes
-    file only when it lies beside the file under its name. `folder` names the
-    folder the files are in now, when that is what is filed. `command` is the
-    whole command, when he was filing them and it has to keep what he typed.
+    A filing that was cut short leaves such files, and `fha undo` settles that
+    while it remembers it. So does a record that got lost: a new one in its
+    place would be empty, so getting the record back comes next. The commands
+    can be run as they are printed. They take his words from a notes file only
+    when it lies beside the file under its name. `folder` names the folder the
+    files are in now, when that is what is filed. `command` is the whole
+    command, when he was filing them and it has to keep what he typed.
     """
     sid, files = fmt_id_display(source_id), sorted(files)
     several = len(files) > 1
-    it, they, name = ('them', 'they', 'names') if several else ('it', 'it', 'name')
+    it, they, their, name = ('them', 'they', 'their', 'names') if several else ('it', 'it', 'its', 'name')
     main, commands = (folder, [shell_quote(folder)]) if folder else _file_again_commands(sid, files)
     first = '' if folder else (
         f' look in your inbox first. If the rest of the folder {they} came from is still there, '
@@ -31636,10 +31635,11 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
     more = len(files) - _LOST_FILES_NAMED
     return (', '.join(named[:_LOST_FILES_NAMED]) + (f' and {more} more' if more > 0 else '')
             + (f' in {at}' if together else '')
-            + f' {"carry" if several else "carries"} {sid}, but no source has that id. If there was a '
-            f'record for {it}, get that back first, from a backup, or from git if you use it: it belongs in '
-            f'sources, and its name ends in _{sid}.md. If there never was one, because the filing was '
-            f'cut short,{first} file {it} under the same id with '
+            + f' {"carry" if several else "carries"} {sid}, but no source has that id. If {their} filing was '
+            f'cut short, `fha doctor` says so and gives the `fha undo` that puts {it} back. If that says '
+            f'nothing, and there was a record for {it}, get that back first, from a backup, or from git if you '
+            f'use it: it belongs in sources, and its name ends in _{sid}.md. If there never was one,{first} '
+            f'file {it} under the same id with '
             + (f'`{command}`' if command else
                ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED]))
             + (', and the others in the same way' if len(commands) > _LOST_FILES_NAMED else '') + '.')

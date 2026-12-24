@@ -15,8 +15,8 @@ the `pairs` list of `notes/cooccur_dismissed.json` (the file also holds the
 ignored here); it never adds or removes a dismissal.
 
 One narrow exception (#48): the dismissal tombstone used to live at
-`.cache/cooccur_dismissed.json`, which is disposable by design, and a human's
-"stop suggesting this" decisions cannot be. `_load_dismissed` calls
+`.cache/cooccur_dismissed.json`, among files that may be lost, and a human's
+"stop suggesting this" decisions may not. `_load_dismissed` calls
 `_lib.load_cooccur_dismissed`, which carries an older archive's legacy file
 forward to the durable location the first time anything reads or writes it -
 a one-time, idempotent housekeeping move, not a judgment this tool is making

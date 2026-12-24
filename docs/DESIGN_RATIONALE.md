@@ -299,7 +299,7 @@ Its rules:
 
 - **Every button is a documented command.** The page calls the same engine the terminal command calls, and shows the command it ran. It holds no logic of its own.
 - **Preview, then confirm.** Every change is shown before it is written.
-- **It owns nothing.** Its only state is a cache folder. Stop it, delete it, and nothing is lost. The static site never depends on it.
+- **It owns nothing.** Its only state is the folder `.cache/serve/`. Stop it, delete that folder, and nothing is lost. The static site never depends on it.
 - **Local only, started by hand.** It listens only on the computer it runs on, and runs only while the owner has it open. It never starts itself, never watches files, never sweeps.
 - **It is the owner's private view.** It shows what his own terminal shows: the completeness ring on every person page with what would fill each gap, and this week's family events with living relatives named, as `fha report` does. The `site:` switches are for pages other people read, so they do not apply here. A living person still gets no ring, as on every page.
 
@@ -386,13 +386,13 @@ Other limits:
 
 **The rule.** When two source records prove to be one piece of evidence, `fha source merge` folds one into the other. The kept record takes the other's files, claims (ids unchanged), notes and links, keeps its id in `aliases:`, and records what moved in `merged_from:`; the other record file is removed. The merge is refused when both records hold accepted claims and no person is named in both.
 
-**Why.** An index entry and the document it indexes are one source, and so are two captures of one record, so a merge is a routine step. By hand it means clearing embedded keywords and staging files under neutral names, which loses the original filename. The `merged_from:` entry exists because a merge with no record of what moved cannot be undone. The people check uses the claims a human has already accepted: two records whose confirmed facts share no one are almost always two records, and a wrong merge is far harder to see than a refusal.
+**Why.** An index entry and the document it indexes are one source, and so are two captures of one record, so a merge is a routine step. By hand it means clearing embedded keywords and staging files under neutral names, which loses the original filename. The `merged_from:` entry exists because `fha undo` reaches recent changes only, and an older merge with no record of what moved could not be undone. The people check uses the claims a human has already accepted: two records whose confirmed facts share no one are almost always two records, and a wrong merge is far harder to see than a refusal.
 
 **Rejected.**
 
 - **A tombstone record for the merged source**, as persons have. A merged source's files all move to the survivor, so nothing would be left for the tombstone to describe; the alias and `merged_from:` carry what it would.
 - **Guessing "different people" from names or dates in the text.** The accepted claims already say who each record is about; anything looser would grow exceptions.
-- **An `unmerge` verb now.** `merged_from:` makes an undo possible by hand; a verb waits until one is needed.
+- **An `unmerge` verb now.** `fha undo` takes back a recent merge, and `merged_from:` makes it possible by hand for an older one; a verb waits until one is needed.
 
 **Finding one record saved from two sites (W162).** The same record set often sits on Ancestry and FamilySearch under different collection numbers, and the batch downloads save a person's sources from both. `fha lint` reports two sources from different sites whose collections are one set in `tools/record_collections.json` (WikiTree Sourcer's map, MIT), that are the same person's entry (the subject each site's saved data names), that name a person in common and whose dates agree. It reports and never merges: which copy to keep is the owner's call. A source's collection comes from the structured data it carries (Ancestry's record address, FamilySearch's saved site data), never from its title.
 
@@ -413,7 +413,7 @@ Other limits:
 
 - **Only the claim ids.** They say whose a claim was, and cannot put back a claim that named both, a name filed into another field, or two relationship entries folded into one.
 - **A copy of each file as it was.** The old record would carry whole census pages, and putting a copy back would lose whatever was added to the file since the merge.
-- **A note kept outside the record.** `.cache/` is deleted freely, and the person who opens the old record is the one asking what happened to it.
+- **A note kept outside the record.** Nothing in `.cache/` is kept for good, and the person who opens the old record is the one asking what happened to it.
 
 **One record taken out by itself (`fha set-aside --alone`).** The plan calls a fact safe only when another record says at least as much: the same date, as exact, and the same place or one inside it. Agreeing is not enough. A census that says "about 1849" agrees with a register that says 12 March 1849 at Fairview, and with the register gone the page says "about 1849". Everything else counts as lost, with what the nearest other record says beneath it. Told wrongly that a fact is safe, he would take the page out and lose the only evidence without hearing of it; told wrongly that it is lost, he reads one line more. A private record that says the same does not make a fact safe: his own page keeps it, and the page his cousins read loses it. The record goes whole and no claim moves to another record, because a claim is what one record says. The people stay even when no other record names them: whether someone is family is a ruling of its own, with its own checks. A citation comes out of its sentence instead of turning into the record's title: on the page it was a small number, and a title in its place reads "their daughters Ethel and Frances 1880 U.S. Census - Hartley household". What the sentence loses is a record, not a word, so the plan shows it as it will read and says how many records are still behind it. When a record that stays lists the same photo or document the plan says so first and gives the command that joins the two, since a merge keeps the links and captions that setting one aside takes off. It does not refuse: only he can say whether two records that share a photo are records of one thing. A portrait stays when a record that stays lists the same photo: taking out one of two records of a photo is the everyday case, the photo still has a record that says it is of him, and he chose it. The shared site goes by the same rule: the photo still carries the code of the record that went, and that code alone does not take it off the page of the record that stays. With no other record the photo leaves the shared site with the record. A photo that record kept off stays off, since taking a record out must never be what publishes a photo, and so does one with the code of a record found nowhere, which may be a private one. A record that names anyone who may be living, or anyone with no record here any more, counts as one that kept its photos home. That is sometimes too careful, and he sees the photo missing from a page; the other mistake would put a living person's photo on the site and tell nobody.
 
@@ -1029,3 +1029,34 @@ Because nothing depends on it, a helper that stopped working weeks ago is no dan
 
 - **Choosing by the dates.** A birth in 1951 looks like the younger man's, until a register was typed with the wrong year. The rule would be right most of the time and wrong without a word.
 - **Keeping the possible people in the index.** The list would be out of date as soon as somebody of that name was added, renamed or marked living. The index keeps the name, and who goes by it is asked each time.
+
+## 54. An undo is kept by watching the files, and stops at a later edit
+
+**The rule.** `fha undo` puts back every file a command changed, or none (SPEC §5 rule 6). No tool reports what it writes. While a command runs, Python announces each file that is about to be written, copied, renamed or deleted, and the undo history keeps what was there. When a file has been changed since, the undo stops before its first write, names the file and says where the earlier text is.
+
+**Why.** An undo that misses one file is worse than none: the record goes back and the photo stays renamed, and he finds out months later. About sixty places in the tools write, and the next one will be added by somebody who isn't thinking about undo. A report can be forgotten and an announcement can't. A test runs every command, takes it back and compares the whole archive, so the promise is checked and not only made. Stopping at a later edit costs him a minute of copying; writing over it would cost him words that nothing else holds.
+
+**Rejected.**
+
+- **Git.** Many archives have none, the photos and documents are never in it, and it goes back to a commit, not to the moment before one command.
+- **Each tool lists what it wrote.** Several do, to clean up after a failure halfway. Each list knows its own writes and not those of the helpers, the index or the next feature.
+- **A copy of the archive before every command.** Complete and simple, but copying thousands of records takes longer than most commands do, and the photos wouldn't fit.
+- **Taking back the files that are unchanged and leaving the rest.** Half of a merge or a rename taken back is a worse archive than either whole.
+- **Working around the later edit.** `fha set-aside --undo` does that for the one change whose files are known. For any change at all it would have to guess which lines are his.
+
+---
+
+## 55. A long command lets others in between two things, and a file that two changed by turns is settled by hand
+
+**The rule.** One command at a time changes the archive. A long one (a filing of many scans, an ingest, a refresh of every page) gives whoever waits a turn every five seconds, when one thing is finished and the next is not looked at yet, and also while it only looks, asks or updates the index. When the long one changed a file, the other changed it too and then the long one again, `fha undo` takes neither of the two back, and names the file.
+
+**Why.** Forty scans would keep a note of one line waiting for most of a minute, and three hundred for ten, while the workbench refuses every save. He would think that the archive hangs, or do the same thing twice. Between two scans nothing is half done, so somebody else can write there. The price is that two changes can meet in one file, and there an undo of the long one would take the other one's words with it, which nothing else holds. That is rare, and settling it by hand takes a minute.
+
+**Rejected.**
+
+- **Letting others write at any moment.** The long one reads a record, somebody changes it, and the long one writes the old text back. The turn is there to prevent that.
+- **A turn after every scan.** Whoever waits needs a fifth of a second to notice that the archive is free. After every scan that makes a filing a quarter longer, and once in five seconds it is hardly felt.
+- **A change of its own for every scan.** He filed them with one yes, and would have to take them back forty times.
+- **An undo that takes the two apart, line by line.** It would have to guess which lines are whose, as with an edit made later (§54).
+
+---

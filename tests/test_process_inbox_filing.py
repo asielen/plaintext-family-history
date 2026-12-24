@@ -27,13 +27,17 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
+import fha
 import process
-from _lib import EXIT_CLEAN, EXIT_ERRORS, is_back_scan_candidate, read_record, shell_quote
+from _lib import (
+    EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, is_back_scan_candidate, read_record, shell_quote,
+)
 from test_process import FakePhotoStore
 
 JPEG = b'\xff\xd8\xff\xe0 synthetic'
@@ -503,6 +507,17 @@ class SourceFolderTests(InboxFilingTestCase):
         self.assertTrue(primary.is_file(), 'the first file is back where it was')
         self.assertFalse(self._letter_folder(record).exists(), 'no empty folder is left')
         self.assertEqual(record.read_bytes(), before)
+
+        # And when that cannot be put back either, he is told what can.
+        page = self._put(self.inbox / 'p3.tif', TIFF)
+        said = io.StringIO()
+        with (mock.patch.object(process, 'write_text_exact_atomic', side_effect=OSError('disk full')),
+              mock.patch.object(process, '_run_undo', return_value=['put p3.tif back (it is in use)']),
+              contextlib.redirect_stdout(said), contextlib.redirect_stderr(said)):
+            self.assertEqual(fha.main(['process', str(primary), '--more', str(page), 'page-3', '--root',
+                                       str(self.archive)]), EXIT_FAILURE)
+        self.assertIn('To put that back, use the `fha undo` command below. If it cannot, ', said.getvalue())
+        self.assertRegex(said.getvalue(), r'\nTo put that one back as it was: \S+fha undo \d+\n$')
 
     def test_a_bundle_with_one_document_files_it_flat(self) -> None:
         bundle = self.inbox / 'wedding'

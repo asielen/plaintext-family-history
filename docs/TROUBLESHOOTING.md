@@ -77,27 +77,30 @@ Moving files around within the documents or photos folder is a different thing: 
 
 ## The computer went off while my scans were being filed
 
-**What happened.** The scans filed before that are in the archive, and the ones after it are still in your inbox. Only the one that was being filed can be half done: the scan itself in `inbox/processed/`, a copy of it in your library, and no record yet. Nothing puts it back by itself, so that no file of yours is ever moved or deleted behind your back.
+**What happened.** The scans filed before that are in the archive, and the ones after it are still in your inbox. Only the one that was being filed can be half done: the scan itself in `inbox/processed/`, a copy of it in your library, and no record yet.
 
-**Fix.** Run `fha doctor`, or `fha process` for whatever you file next. Either one names the scan it was at, says where its files are now and which of them is the original, and gives the command that files it once you have moved them back. It says so until that scan is filed or back in your inbox. For the rest, run your first command again. It leaves out what belongs to that scan, its back for instance, so the two never become two sources.
+**Fix.** Run `fha doctor`. It names that scan and the command that puts it back, such as `fha undo 412`. Run that one, and on your yes the scan is in your inbox again as it was, with its notes and its back. The scans filed before it stay filed. Then run your first command again, and it files the rest. It's the same for one scan or one folder that you filed by itself, and when you closed the window in the middle.
 
-**If it was one scan, or one folder, that you filed by itself,** neither command names it. `fha lint` does (W218), but only once a file of it has its new id. So look yourself:
+The answer may name a copy of the photo in `.cache/undo/earlier`. You need that only if you had already written something into the photo in your library, a caption for instance.
 
-- **A scan from the inbox.** The scan, its back and your notes may be in `inbox/processed/` by now, with a copy of each in your library. Put them back in the inbox, move the copies to a folder outside your archive (and the file beside one that ends in `_exiftool_tmp`, if there is one), and file the scan again.
-- **A folder.** Some of its pages may be in your library by now: a document with the new id at the end of its name, a photo under its own name. Put them back in the folder before you file it again, or the rest becomes a source without them.
+You don't have to remember any of this: `fha process` names the scan and the command too, until you have done it. Until then nothing of that scan is filed, so its back never becomes a source of its own.
+
+If `fha undo` says that a photo may be damaged, see the next section.
 
 ---
 
 ## A file beside my photo ends in `_exiftool_tmp`
 
-**What happened.** The computer went off, or a window was closed, while fha was writing a keyword or a caption into the photo. The new photo is written to a second file first (`farm.jpg_exiftool_tmp`) and then copied over the old one. Cut off during that copy, the photo itself is damaged and the second file is the only whole one. So fha changes neither, and says so when you next use that photo.
+**What happened.** The computer went off, or a window was closed, while a keyword or a caption was being written into the photo. The new photo is written to a second file first (`farm.jpg_exiftool_tmp`) and then copied over the old one. Cut off during that copy, the photo itself is damaged. So fha changes neither, and says so when you next use that photo.
 
-**Fix.** If fha says that the two are the same, the copy was finished: delete the file that ends in `_exiftool_tmp`. Otherwise don't delete it before you have looked at both:
+**Fix.** fha keeps each photo as it was until the writing into it is over. Run `fha undo --list` and look for the change that was cut off (it's marked "cut short"). `fha undo` with its number puts the photo back as it was, and then you can do again what you were doing.
 
-1. Copy it to another folder, your desktop for instance, and rename that copy to the photo's own name, `farm.jpg`.
+If there is no such change, another program may have been writing into the photo, or it was too long ago. Then look at the two files yourself. If fha says that they are the same, the copy was finished: delete the file that ends in `_exiftool_tmp`. Otherwise don't delete it before you have looked at both:
+
+1. Copy it out of the archive, to your desktop for instance, and rename that copy to the photo's own name, `farm.jpg`.
 2. Look at the copy and the photo side by side. Both may open, so look at the lower part of the picture (in a PDF, the last pages). Grey, smeared or missing means that one is damaged.
 3. If the photo is the damaged one, put the good copy in its place.
-4. Move the file that ends in `_exiftool_tmp` out of the folder, and do again what you were doing.
+4. Move the file that ends in `_exiftool_tmp` out of the archive too, and do again what you were doing.
 
 If neither is whole, take the photo from your backup, or from the folder `originals_backup:` names in `fha.yaml` if you set one: it holds each photo as it was before fha first wrote into it.
 
@@ -249,17 +252,31 @@ Look at the photos it lists, then edit that `file:` line to point at the right o
 
 ## A change I made (or the assistant made) has vanished
 
-**What happened.** The tools don't lock files, so they assume one editor at a time: you, or an assistant working for you, never both at once. If your archive folder syncs continuously (Dropbox, iCloud Drive, OneDrive) and a sync happened in the middle of a save, or an assistant was working while you hand-edited the same files, whichever save came last replaced the other without warning. Nothing is damaged (it's still plain text you can open), but the earlier edit is gone. With one person at one keyboard this is unlikely; with a syncing folder or a second editor working at the same time it's much more likely.
+**What happened.** Two editors saved the same file. The `fha` commands wait for each other, but they can't see a file you have open in an editor, or another computer. If your archive folder syncs continuously (Dropbox, iCloud Drive, OneDrive) and a sync happened in the middle of a save, or an assistant was working while you hand-edited the same files, whichever save came last replaced the other without warning. Nothing is damaged (it's still plain text you can open), but the earlier edit is gone. With one person at one keyboard this is unlikely; with a syncing folder or a second editor working at the same time it's much more likely.
 
-**Fix.** Restore the missing edit from your latest `fha backup` zip or from git (see [Undoing a change](#undoing-a-change)), then make it again. To prevent it, finish one session, yours or the assistant's, before starting the next, and if the folder is in Dropbox, iCloud or OneDrive, pause syncing (or don't open the folder on a second device) while you work. Nothing watches for this in the background, so the habit is the protection.
+**Fix.** If an `fha` command wrote over it, `fha undo` puts the file back. Otherwise restore the missing edit from your latest `fha backup` zip or from git (see [Undoing a change](#undoing-a-change)), then make it again. To prevent it, finish one session, yours or the assistant's, before starting the next, and if the folder is in Dropbox, iCloud or OneDrive, pause syncing (or don't open the folder on a second device) while you work. Nothing watches for this in the background, so the habit is the protection.
+
+---
+
+## A command says another fha command is still working
+
+**What happened.** Only one command at a time may change your records, so that no edit is lost. The one that waits says which one is at work and since when, and starts by itself when that is done. In a big archive that can take minutes, so it says once a minute that it still waits. A long one, such as filing hundreds of scans, lets the others in between two scans, so yours has to wait only a few seconds for that. Yours stops, without having changed anything, only when the other one has been waiting for an answer for over a minute, because nobody may be there to give it. A button in the workbench always answers after a minute.
+
+**Fix.** Usually nothing: let it wait, or press Ctrl+C and run it again later. In the workbench, press "Try again" later: what you typed is still there. If the message says that the other command is waiting for an answer, find the window where it asks and answer it there, then run yours again. If you can't find that window, close the ones you don't need: a command that is closed lets go at once. If the other command hangs (it started long ago, and nothing happens in its window), press Ctrl+C there. When it has no window, use the command that the message gives you to end it. After that, `fha undo` puts back what it left half done.
 
 ---
 
 ## Undoing a change
 
+**What a command just did.** A command that changed something ends with the line that takes it back, such as `To undo: .\fha undo 412`. Copy what comes after the colon and run it, or tell the assistant *"undo that"*. In the workbench that line is at the foot of the page after each change. `fha undo` by itself takes back the last change. It shows what that change did and what happens to each file, and asks before it does anything. Run it again to go back one more. `fha undo --list` shows the last 20 changes with their numbers, `fha undo 412` takes back number 412, and `fha undo --redo` makes the change again that you just took back. What you did in the workbench counts too, and so does a command that was cut off half way, by a power cut or a closed window (`fha doctor` tells you when the last one was). After a power cut it may not know what a record said before the last two seconds: that record is whole, and `fha undo` names it for you to look at. A command that stops half way with an error tells you itself which `fha undo` puts back what it had changed.
+
+Every file goes back, or none does. If you've changed one of them since, `fha undo` leaves everything alone, names that file and says where its earlier text is, so you can copy from it. If a newer command changed it, `fha undo` lists what to take back first. What you wrote with those commands goes too, so copy the words you want to keep out of the records that it names before you start. If you've moved or renamed one, it says where that one is now: move it back, then run the undo again. If you've deleted one that the command had made, it names that one and puts the rest back. If you've deleted a scan from `inbox/processed/` since it was filed, it says where you may get that back from. It only knows what `fha` commands did, not what you typed in an editor, and only the recent ones: the last 50, and any from the last 30 days. For anything else, use one of these.
+
 **Without git.** Restore the file (or the whole folder) from your latest backup zip, the one `fha backup` writes into the folder beside your archive (and that [SETUP_FROM_ZIP](SETUP_FROM_ZIP.md#backups) suggests you also copy to a separate drive or cloud folder). Unzip it somewhere handy and copy the good version over the broken one. Run `fha backup` before any big editing session and you'll always have a version to go back to; `fha doctor` tells you how long it's been.
 
 **With git.** Ask the assistant to "show me what changed and undo my last edit," or run `git restore <file>` to drop changes you haven't committed (or `git revert` a bad commit). Git keeps the full history, so any earlier version can be recovered.
+
+**A text you don't want kept.** So that a change can be taken back, fha keeps the text that a record had before it, also of a record you've deleted since, for as long as that change is among the last 50 or less than 30 days old. No command removes a single one. To be rid of them all, run `fha doctor` and settle anything it says was cut off, then delete the folder `.cache/undo` in your archive. Your records stay as they are, but `fha undo` can't take back anything from before that. Your backups and git may still hold the text too.
 
 ---
 

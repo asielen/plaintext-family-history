@@ -140,4 +140,5 @@ Photos may have been kept on a separate drive; if one is missing, that drive is 
 - `AGENTS.md`, `CLAUDE.md`, `fha`, `fha.cmd`, `serve.cmd`, and the hidden `.fha/` folder: the
   tools and their instructions. The archive does not need them to be read.
 - `generated/` and `.cache/`: made by the tools from the files above, and can be made again.
-  Nothing in them is the only copy of anything.
+  Nothing in them is the only copy of anything, except that `.cache/undo/` keeps earlier
+  versions of files changed in recent weeks, so that a mistake could be taken back.

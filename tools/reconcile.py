@@ -1401,7 +1401,7 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
 def register(subparsers: argparse._SubParsersAction) -> None:
     p = subparsers.add_parser(
         'reconcile',
-        help='Re-tie moved documents (and photos) to their records',
+        help='Find documents and photos you have moved, and correct their place in the records',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

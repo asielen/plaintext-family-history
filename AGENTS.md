@@ -137,7 +137,9 @@ notes/                  general research; notes/questions.md = questions and wor
                         people, places or events (§17e)
 .fha/                   vendored machinery in an installed archive (tools/, design/):
                         run it, never hand-edit it; refreshed by `fha update-tools`
-.cache/                 disposable tool caches (index.sqlite, photos.sqlite), never truth
+.cache/                 tool caches (index.sqlite, photos.sqlite), rebuilt from the
+                        records, never truth; and .cache/undo, what `fha undo` takes
+                        back, which nothing rebuilds: never delete the whole folder
 generated/              built deliverables, regenerable (generated/site = fha site output)
 .claude/skills/{name}/  workflow playbooks: portable SKILL.md procedures (see Playbooks)
 ```
@@ -414,6 +416,10 @@ fha gedcom import <f.ged>    file a foreign GEDCOM (Ancestry etc.) as one source
                             --confirm-matches asks the human about likely matches
 fha backup                   dated zip of the records, written outside the archive
                             (--include-assets adds the photo/document roots; restore = unzip)
+fha undo [N]                 take back the last change an fha command or a workbench action made,
+                            or change N of `fha undo --list`: every file or none, and never over
+                            a later edit. --redo makes it again. Show him --dry-run first;
+                            --yes only after his yes
 fha helper                   is the optional background helper on, and what did it do last?
                             It works ahead and never changes a record. `fha helper on` and
                             `off` change the human's computer: only when he asks
@@ -468,6 +474,8 @@ If your harness loads skills natively, prefer the matching skill over improvisin
 - **Log searches:** when you search an external collection for the human (or execute a research-next plan), append one entry to `notes/research-log.md`, the archive's one search log (SPEC §17c: date, question, repository, collection, the years searched when limited, terms, and result: nil, found, partial, requested, or unavailable when it could not be searched at all; `fha capture` appends there too). Check the log before proposing any search.
 - **Records to get:** a record known to exist and not yet in hand (a certificate to order, a courthouse file, a film shown only at a FamilySearch Center, a page behind a subscription) goes on `notes/records-to-get.md`, one `- Person: record (date, place). Where and how. Cost. Refs: …` line under the heading for where it goes, stamped `REQUESTED yyyy-mm-dd` when sent and `DONE yyyy-mm-dd (s-…)` when it arrives, never deleted (SPEC §17d). An index entry whose original is elsewhere says so on its source with `original:` (SPEC A.6) instead, and `fha report` lists those. Write either only on the human's yes, with one exception: an unattended run may add a new line to the list without asking (a capture batch, a processing sweep or a research run that finds a record to get), after checking that no line for that record is already there, and names what it added when it reports back. Stamping a line, removing or rewriting one, adding `original:` to a source, and anything that orders, pays for or sends still wait for his yes. The `records-to-get` skill does both. The file is private and may name living people.
 - **AI passes:** record every extraction pass as one entry in the source's `ai_passes:` frontmatter list: `{date, by, task}` plus an optional `note` (SPEC §14). `ai_pass:` in a drafts file writes it with the facts; a pass that drafted none is written by hand. Who accepted a claim is recorded on the claim (`reviewed:`), never on the pass. Draft prose you write into profiles, proof arguments, event stories, place pages and stories in `notes/narratives/` goes inside `<!-- AI-DRAFT ... -->` markers until the human accepts it; on acceptance, `fha confirm draft <p-id|s-id|e-id|l-id|story>` (a story named by its file) flips the marker to `<!-- AI-ACCEPTED ... -->` (provenance kept).
+- **Undo something:** when he says "undo that" or "put that back", run `fha undo --list` and pick out the changes you made for that request (one request often takes several commands, and each is a change of its own). Tell him in plain words what each one did and what goes back (`fha undo N --dry-run` names the files), and after his yes take them back newest first, `fha undo N --yes` for each. When it refuses, tell him why and what it suggests; never get around a refusal by editing the files or with git. If it says that what a newer change wrote goes too, tell him that, copy those words first, and write them again when the undo is done. A file you or he edited without an `fha` command is not in that list: say so, and put your own edit back by hand.
+- **A command that waits for another one:** only one command at a time changes the archive, and he may have several assistants at work in it. When yours says that another fha command is still working, let it wait, however long that takes: it starts by itself when the other one is done. Don't run it again meanwhile, or the work is done twice, and don't stop the other command, not even in the way the message gives for one that hangs: tell him which one it is and since when, and let him decide. A question that you leave without an answer holds up everybody else.
 - **Mine a transcript:** be selective. Substantive assertions become `suggested` claims with anchors; narrative chunks go to `## Stories`; the rest stays in the transcript, where it is preserved and searchable (extraction is indexing, not preservation). Record your pass in the source's `ai_passes:` list.
 
 ### When you cannot answer a research question (log it)
@@ -499,7 +507,7 @@ The same reasoning covers every "does this exist" question as well as full-text 
 - No bulk renames.
 - NEVER rename or move anything under the photos root. The one exception: `fha process refile --to documents` moves a photo OUT of the photos root, renaming it at the crossing (human-confirmed, record updated in the same transaction).
 - No editing `places.yaml` coordinates without human confirmation.
-- No writing to `.cache/` by hand.
+- No writing to `.cache/` by hand, and no deleting the whole folder: `.cache/undo` is what `fha undo` takes back, and nothing rebuilds it. For a search index that will not open, delete `.cache/index.sqlite` and run `fha index`.
 - No hand-editing `.fha/` (it is vendored: log the defect in `TOOL_ISSUES.md`; a human-requested local patch is marked `LOCAL PATCH` line by line), and no filing an upstream issue without an explicit yes and a scrubbed body.
 - No deleting anything without explicit instruction. Prefer `status: rejected`/`superseded` and `closed` questions, which preserve the research trail.
 - Clean up your own scratch as you go: temporary files, scripts, logs, copies of the archive and throwaway worktrees you made for a task go as soon as they have served it, so the owner's disk does not fill. Delete only what you created, by exact path, and unlink any junction or symlink inside a folder before deleting the folder. This is never the archive's own data, which the rule above protects.

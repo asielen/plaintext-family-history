@@ -813,7 +813,7 @@ ID form."""
 def register(subparsers: argparse._SubParsersAction) -> None:
     p = subparsers.add_parser(
         'normalize-links',
-        help='Settle prose citations to the canonical [[ID]] / [[ID|name]] form',
+        help='Write every link to a person or source in your records in the same form, [[ID|name]]',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

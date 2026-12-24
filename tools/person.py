@@ -247,7 +247,6 @@ CODE MAP
   _relationship_item_lines    - the new entry's YAML lines, unindented
   _insert_relationship_entry  - surgical append/create of the relationships: block
   run_relate                  - validate both ends, dedupe, write (+ mirror), Result
-  _tie_undo                   - the commands that write removed guesses back, and what they cannot
   run_unrelate                - take the ties no accepted claim makes off both records, Result
   -- estimate --
   _edtf_gloss                  - plain-language gloss for a normalized EDTF value
@@ -4770,64 +4769,6 @@ def run_relate(
     return result
 
 
-# What `run_relate` writes on a guess; anything else in one is the owner's.
-_GUESS_KEYS = frozenset({'to', 'type', 'subtype', 'status', 'hypothesis'})
-
-
-def _tie_undo(archive_root: Path, sides: list[dict]) -> tuple[list[str], bool]:
-    """The commands that write the removed guesses back, and whether they put
-    back everything. `sides` is one dict per record: its person, the other
-    person, the guesses taken off, their lines and the header left behind.
-
-    A guess on both records alike is one command with `--reciprocal`. A guess
-    `run_relate` could not write again (an entry of the same role is still
-    there, a role it does not record, a question entry that is gone), one
-    holding the owner's own note or comment, or an entry that was never a
-    guess (`run_relate` writes nothing else) is not claimed as undone."""
-    def fact(entry: dict) -> tuple:
-        return (str(entry.get('type') or '').strip().lower(),
-                str(entry.get('subtype') or '').strip(),
-                relationship_entry_hypothesis(entry) or '')
-
-    defined = {normalize_id(str(info['id'])) for info in parse_questions(archive_root).values()
-               if info.get('id')}
-    whole = True
-    todo: list[tuple[dict, tuple]] = []
-    for side in sides:
-        written: set[str] = set()
-        for entry, lines in zip(side['entries'], side['lines']):
-            role, nature, answer = fact(entry)
-            if not relationship_entry_is_guess(entry):
-                whole = False
-                continue
-            if set(entry) - _GUESS_KEYS or any('#' in ln for ln in lines):
-                whole = False
-            if (role not in RELATION_TYPES or role in written
-                    or _relationship_entry_exists(side['after'], side['other'], role)):
-                whole = False
-                continue
-            if answer and answer not in defined:
-                whole, answer = False, ''
-            written.add(role)
-            todo.append((side, (role, nature, answer)))
-    commands: list[str] = []
-    while todo:
-        side, (role, nature, answer) = todo.pop(0)
-        parts = ['person', 'relate', fmt_id_display(side['pid']), f'--{role}',
-                 fmt_id_display(side['other'])]
-        if nature:
-            parts += ['--subtype', nature]
-        if answer:
-            parts += ['--working-answer', fmt_id_display(answer)]
-        mirror = next((t for t in todo if t[0] is not side
-                       and t[1] == (_RECIPROCAL_RELATION[role], nature, answer)), None)
-        if mirror is not None:
-            todo.remove(mirror)
-            parts.append('--reciprocal')
-        commands.append(_launcher_cmd(*parts))
-    return commands, whole
-
-
 def run_unrelate(
     archive_root: Path, person_id: str, target_id: str, dry_run: bool = False,
 ) -> Result:
@@ -4843,9 +4784,8 @@ def run_unrelate(
     corrected.
 
     `data` is {'status': 'ok'|'dry-run'|'none'|'not-found'|'merged'|'refused',
-    'person_id', 'target_id', 'removed': [{'person_id', 'type'}], 'undo'}."""
-    result = Result(data={'status': None, 'person_id': None, 'target_id': None,
-                          'removed': [], 'undo': []})
+    'person_id', 'target_id', 'removed': [{'person_id', 'type'}]}."""
+    result = Result(data={'status': None, 'person_id': None, 'target_id': None, 'removed': []})
     owner = _locate_person(archive_root, person_id, result)
     if owner is None:
         return result
@@ -4890,9 +4830,8 @@ def run_unrelate(
                 result, 'refused',
                 f'{path.name} cannot be changed safely: {problem}. Open {path}, take the entry '
                 'out by hand, then run `fha lint`. Nothing was written.')
-        after = safe_load_yaml(FRONT_RE.match(dropped[0]).group(1))
         sides.append({'pid': me, 'other': other, 'path': path, 'old': text, 'new': dropped[0],
-                      'lines': dropped[1], 'entries': [e for _n, e in going], 'after': after})
+                      'lines': dropped[1], 'entries': [e for _n, e in going]})
 
     # The claims that tie the two, whether or not a record lists the tie.
     ties = [{'to': tid, 'type': role} for role in (*RELATIONSHIP_ENTRY_ROLES, 'sibling')]
@@ -4917,8 +4856,6 @@ def run_unrelate(
                            'remove.')
         return result
 
-    undo, whole = _tie_undo(archive_root, sides)
-    result.data['undo'] = undo
     result.data['removed'] = [
         {'person_id': fmt_id_display(s['pid']), 'type': str(e.get('type') or '')}
         for s in sides for e in s['entries']]
@@ -4950,18 +4887,10 @@ def run_unrelate(
                                f"{role or 'a relative'}"
                                + ('.' if guess else ', which no accepted claim says.'),
                        path=side['path'])
-            if not whole:
-                for line in lines:
-                    result.add('info', f'  {line}')
+            for line in lines if dry_run else ():
+                result.add('info', f'  {line}')
     if proof:
         result.add('info', f'What {", ".join(proof)} says about the two stays: it is accepted.')
-    if undo:
-        result.add('info', 'To put it back: ' + ' then '.join(f'`{c}`' for c in undo))
-    if not whole:
-        result.add('info', 'That does not bring back everything. The lines above are what was '
-                           'written; copy them if you want to keep them.' if undo else
-                           'No command writes this back. The lines above are what was written; '
-                           'copy them if you want to keep them.')
     answers = sorted({a for s in sides for e in s['entries']
                       for a in [relationship_entry_hypothesis(e)] if a})
     if answers:
@@ -6128,7 +6057,7 @@ def _add_new_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the new verb on a group subparser (shared by both mains)."""
     nw = sub.add_parser(
         'new',
-        help='Mint a brand-new person and write their stub record.',
+        help='Start a record for a new person.',
         description=_NEW_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6437,7 +6366,7 @@ def _add_promote_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the promote verb on a group subparser (shared by both mains)."""
     pr = sub.add_parser(
         'promote',
-        help='Graduate a stub to curated: tier flip and filing (couple folder or connections/).',
+        help='Make a full record of a placeholder, in the folder where that person belongs.',
         description=_PROMOTE_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6483,7 +6412,7 @@ def _add_rename_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the rename verb on a group subparser (shared by both mains)."""
     rn = sub.add_parser(
         'rename',
-        help="Correct a person's name: frontmatter, files, and (when safe) the couple folder.",
+        help="Correct a person's name, in their record and in the names of their files.",
         description=_RENAME_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6534,7 +6463,7 @@ def _add_relate_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the relate verb on a group subparser (shared by both mains)."""
     rl = sub.add_parser(
         'relate',
-        help='Jot an unsourced family-tie belief (parent/child/sibling/spouse), or remove one.',
+        help='Write down a family tie that no source shows yet (parent, child, sibling or spouse), or remove one.',
         description=_RELATE_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6590,7 +6519,7 @@ def _add_estimate_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the estimate verb on a group subparser (shared by both mains)."""
     es = sub.add_parser(
         'estimate',
-        help='Write a provisional, unsourced birth/death date and/or place estimate.',
+        help='Write down your own estimate of when or where a person was born or died.',
         description=_ESTIMATE_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -6629,7 +6558,7 @@ def _add_edit_arguments(sub: argparse._SubParsersAction) -> None:
     """Register the edit verb on a group subparser (shared by both mains)."""
     ed = sub.add_parser(
         'edit',
-        help='Replace or append to a curated profile section (Biography/Stories/Research Notes).',
+        help="Replace or add to a section of a person's record (Biography, Stories or Research Notes).",
         description=_EDIT_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

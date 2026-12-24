@@ -66,6 +66,8 @@ Code map:
   VERBS + _verb_*           - the /api/run parity table (the one mutation door)
   _asked_on_the_page        - a claim refused with a question this page has no
                               field for: the whole command to run instead
+  _turn_for                 - the archive and the mutation lock for one action,
+                              and the line that says what it waits for
   run_api_pickfile          - /api/pickfile: native OS file-picker, returns the
                               chosen path only (a browser page cannot read one)
   _reindex_after            - post-write reindex policy (upsert vs full)
@@ -157,6 +159,8 @@ import person  # noqa: E402
 import places as places_mod  # noqa: E402
 import process as process_mod  # noqa: E402
 import source as source_mod  # noqa: E402
+import turns  # noqa: E402 - an action waits its turn, like a command that writes
+import undo_log  # noqa: E402 - keeps what each action changes, for `fha undo`
 import xref as xref_mod  # noqa: E402
 
 try:
@@ -347,6 +351,9 @@ class ServeState:
         # a secret, unlike the token, which is never written to disk.
         self.session_id = secrets.token_hex(8)
         self.lock = threading.Lock()
+        # What each thread that he waits for is itself kept waiting by, for
+        # the page to say (`_turn_for`, /api/waiting).
+        self.waiting: dict[int, str] = {}
         self.site_mod = _load_site_module()
         # Two folders the pages are built into in turn (see `snapshot_dir`):
         # a rebuild writes into the one not being shown, so the pages already
@@ -2888,7 +2895,8 @@ def _echo_home_edit(kw):
 
 # key -> (schema, run, echo, reindex-policy). reindex: 'source' or 'full' (a
 # targeted index update of what the save wrote, `_index_catch_up`; the two
-# names are kept for what the save touches), or 'none'.
+# names are kept for what the save touches), or 'none'. line: the command
+# `fha undo` shows for it, where the echo is not one.
 VERBS: dict[str, dict] = {
     'claim.review': {'schema': {'claim_id': 'str', 'claim_ids': 'list', 'status': 'str',
                                'value': 'str', 'date': 'str', 'claim_type': 'str',
@@ -2977,7 +2985,7 @@ VERBS: dict[str, dict] = {
     'site.publish': {'schema': {}, 'run': _verb_publish, 'echo': _echo_publish, 'reindex': 'none'},
     'index.rebuild': {'schema': {}, 'run': _verb_index, 'echo': _echo_index, 'reindex': 'none'},
     'home.edit': {'schema': {'text': 'str'}, 'run': _verb_home_edit, 'echo': _echo_home_edit,
-                  'reindex': 'full'},
+                  'line': 'fha site home', 'reindex': 'full'},
 }
 
 
@@ -3019,6 +3027,24 @@ def _reindex_after_locked(state: ServeState, policy: str, result) -> None:
     _index_catch_up(state, getattr(result, 'changed', None) or [])
 
 
+@contextlib.contextmanager
+def _turn_for(state: ServeState, words: list[str], line: str):
+    """The archive and `state.lock` for one thing he asks for on a page. Yields
+    as `turns.my_turn` does: None, or what to tell him when another command
+    has the archive for too long. While it waits he can look at pages, and
+    `state.waiting` has a line for him that says what for."""
+    me, then = threading.get_ident(), 'What you asked for is done right after that.'
+    state.waiting[me] = f'The workbench is still bringing the search index up to date. {then}'
+    try:
+        with turns.my_turn(words, archive_root=state.archive_root, command=line, at_most=turns.A_MINUTE,
+                           along_with=state.lock,
+                           tell=lambda who: state.waiting.update({me: f'{who} {then}'})) as refused:
+            del state.waiting[me]
+            yield refused
+    finally:
+        state.waiting.pop(me, None)
+
+
 def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tuple[int, dict]:
     """Execute one /api/run request. Returns (http_status, payload). The whole
     mutate -> reindex -> invalidate sequence is under the global lock so a
@@ -3037,20 +3063,28 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
                      'messages': [{'level': 'error', 'text': err, 'next_step': None}],
                      'changed': [], 'data': {}, 'cli_echo': ''}
 
-    with state.lock:
+    with _turn_for(state, [verb, '--dry-run'] if dry_run else [verb],
+                   spec.get('line') or spec['echo'](kw)) as refused:
+        if refused:
+            return 200, {**_msg_payload(False, refused), 'cli_echo': spec['echo'](kw)}
+        kept = None
         try:
             if dry_run:
                 # A preview writes nothing, the scan caches in .cache/ included.
                 with scan_caches_read_only():
                     result = spec['run'](state, kw, dry_run)
             else:
-                result = spec['run'](state, kw, dry_run)
+                with undo_log.recording([verb], archive_root=state.archive_root, quiet=True,
+                                        line=lambda: spec.get('line') or spec['echo'](kw)) as kept:
+                    result = spec['run'](state, kw, dry_run)
+                    kept.failed = result.exit_code == EXIT_FAILURE
+                if kept.notice:
+                    result.add('warning', kept.notice)
         except Exception as e:  # noqa: BLE001 - never leak a traceback to the browser
             traceback.print_exc()
+            said = [f'the {verb} engine failed: {e}'] + ([kept.notice] if kept and kept.notice else [])
             return 500, {'ok': False, 'exit_code': EXIT_FAILURE,
-                         'messages': [{'level': 'error',
-                                       'text': f'the {verb} engine failed: {e}',
-                                       'next_step': None}],
+                         'messages': [{'level': 'error', 'text': text, 'next_step': None} for text in said],
                          'changed': [], 'data': {}, 'cli_echo': spec['echo'](kw)}
         if not dry_run and result.ok:
             try:
@@ -3077,6 +3111,7 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
 
     payload = result.as_dict()
     payload['cli_echo'] = spec['echo'](kw)
+    payload['undo'] = kept.way_back if kept else ''
     return 200, payload
 
 
@@ -3273,7 +3308,12 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
     def _sidecar_name(dest_name: str) -> str:
         return os.path.splitext(dest_name)[0] + '.notes.md'
 
-    with state.lock:
+    line = f'Put {base} in the inbox (in the workbench)'
+    with (_turn_for(state, ['upload'], line) as refused,
+          contextlib.nullcontext() if refused else
+          undo_log.recording(['upload'], archive_root=state.archive_root, line=line) as kept):
+        if refused:
+            return 200, _msg_payload(False, refused)
         inbox.mkdir(parents=True, exist_ok=True)
         dest = inbox / base
         stem, ext = os.path.splitext(base)
@@ -3369,6 +3409,7 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
             'next_step': None,
         })
     payload['changed'] = written
+    payload['undo'] = kept.way_back
     return 200, payload
 
 
@@ -3631,6 +3672,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if path == '/api/find':
                 self._handle_find(parse_qs(parsed.query))
+                return
+            if path == '/api/waiting':
+                self._send_json(200, {'text': (list(self.state.waiting.values()) or [''])[-1]})
                 return
             if path.startswith('/root/'):
                 self._handle_root_asset(path)

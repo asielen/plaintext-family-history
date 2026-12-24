@@ -15,6 +15,7 @@ Run: py -3.14 -m pytest tests/test_photo_write_cut_off.py
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 import signal
 import struct
@@ -96,7 +97,7 @@ class FoundBesideThePhotoTests(PlaceBase):
                                  (b'half new, half old', b'the whole new photo'))
                 self.assertFalse(self.safe.exists())        # half a picture is not kept as the good one
                 for needed in (str(photo), str(tmp_of(photo)), 'only whole copy', 'do not delete it',
-                               'Copy it to another folder', 'rename that copy to farm.jpg', 'side by side',
+                               'Copy it out of the archive', 'rename that copy to farm.jpg', 'side by side',
                                'Both may open', 'the lower part of the picture: grey, smeared or missing'):
                     self.assertIn(needed, why)
 
@@ -150,6 +151,56 @@ class OurOwnFailedWriteTests(PlaceBase):
                 for needed in ('Error writing', str(photo), str(tmp_of(photo)), 'do not delete it'):
                     self.assertIn(needed, why)
                 tmp_of(photo).unlink()
+
+    def test_one_that_was_ended_when_it_was_done_did_not_fail(self) -> None:
+        # What it wrote first is the same as the photo then, or gone. (It says `Error` when it fails itself.)
+        new, minor = b'the whole new photo', 'Warning: [minor] Entries in IFD0 were out of sequence. Fixed. - farm.jpg'
+        for (what, write), (now, left, says, done) in itertools.product(self.writers(), (
+                (new, new, '', True), (new, None, '', True), (new, None, minor, True), (None, None, '', False),
+                (b'he cropped it', None, 'Error opening farm.jpg for writing', False))):
+            photo = self.photo()
+
+            def ended(photo=photo, now=now, left=left):
+                for path, data in ((photo, now), (tmp_of(photo), left)):
+                    if data:
+                        path.write_bytes(data)
+            with self.subTest(what, now=now, left=left, says=says), self.run_exiftool(rc=9, says=says, does=ended):
+                self.assertEqual(write(photo) is None, done)
+                self.assertFalse(tmp_of(photo).exists())
+
+    def test_a_document_goes_back_from_the_copy_made_for_that(self) -> None:
+        # So he has nothing to settle, whatever program did not finish.
+        for what, write in self.writers():
+            letter = self.photo('letter.pdf', b'a letter')
+            copy = self.undo_copy(letter)
+
+            def stops_half_way(p=letter):
+                tmp_of(p).write_bytes(b'the whole new letter')
+                p.write_bytes(b'the wter')
+
+            with self.subTest(what), self.run_exiftool(rc=1, says='Error writing letter.pdf', does=stops_half_way):
+                why = write(letter)
+                self.assertIn('Error writing', why)
+                self.assertNotIn('damaged', why)
+                self.assertEqual((letter.read_bytes(), _lib.size_and_time(letter)),
+                                 (b'a letter', _lib.size_and_time(copy)))
+                self.assertFalse(tmp_of(letter).exists())
+
+    def test_an_older_copy_of_a_document_is_not_put_back(self) -> None:
+        letter = self.photo('letter.pdf', b'a letter')
+        self.undo_copy(letter)
+        letter.write_bytes(b'his copy')         # as long as that one
+        os.utime(letter, (10 ** 9, 10 ** 9))
+        with self.run_exiftool(rc=1, does=lambda: [tmp_of(letter).write_bytes(b'the whole new letter'),
+                                                   letter.write_bytes(b'the copy')]):
+            why = self.writers()[0][1](letter)
+        self.assertIn('do not delete it', why)
+        self.assertEqual((letter.read_bytes(), tmp_of(letter).read_bytes()), (b'the copy', b'the whole new letter'))
+
+    def undo_copy(self, path: Path) -> Path:
+        copy = _lib.take_undo_copy(path)
+        self.addCleanup(copy.unlink, missing_ok=True)
+        return copy
 
     def test_what_another_program_is_writing_now_stays(self) -> None:
         # It was not there a moment ago, so another exiftool has this photo in hand.
@@ -390,31 +441,55 @@ class RealExiftoolCutOffTests(unittest.TestCase):
             self.setUp()
         self.fail('that moment never came: a larger scan is needed')
 
-    def assert_nothing_touches_them(self, *commands) -> None:
+    def assert_nothing_touches_them(self, *commands, says='was cut short, and has to be put back first') -> None:
         both = (self.photo, tmp_of(self.photo))
         before = [p.read_bytes() for p in both]
         for argv in commands:
             with self.subTest(argv):
                 rc, said = self.said('process', *map(str, argv))
                 self.assertNotEqual(rc, EXIT_CLEAN, said)
-                self.assertIn('may be the only whole copy, so do not delete it', said)
+                self.assertIn(says, said)
                 self.assertTrue([p.read_bytes() for p in both] == before)       # (big, so not assertEqual)
         backup = OriginalBackup(self.archive, {})
         for why in (_lib.write_embedded_keywords(self.photo, add=[SOURCE], backup=backup, command='t'),
                     _lib.write_photo_comment(self.photo, 'AI: the farm', backup=backup, command='t')):
             self.assertIn('do not delete it', why)
+            self.assertIn('undo --list` still has the change that was cut off, `fha undo` with its number', why)
         self.assertTrue([p.read_bytes() for p in both] == before)
 
-    def test_while_it_copies_the_new_photo_over_the_old_one(self) -> None:
+    def put_back(self) -> None:
+        """`fha undo` does that, and then it can be filed."""
+        rc, said = self.said('undo', '--yes')
+        self.assertEqual(rc, EXIT_CLEAN, said)
+        self.assert_as_it_was()
+
+    def assert_as_it_was(self) -> None:
+        self.assertEqual([p.name for p in self.photo.parent.iterdir()], ['farm.tif'])
+        self.assertTrue(self.photo.read_bytes() == self.old)
+        rc, said = self.said('process', str(self.photo))
+        self.assertEqual(rc, EXIT_CLEAN, said)
+        self.assertIn('SOURCE', str(read_fields(self.photo)))
+
+    def half_copied(self) -> None:
         _photo, whole = self.cut_off(lambda _tmp, was: self.photo.stat().st_mtime_ns != was,
                                      lambda photo, whole: photo not in (self.old, whole))
         self.assertTrue(self.old[-2 ** 20:] in whole)           # the picture itself is all there
-        self.assert_nothing_touches_them([self.photo], [self.photo, '--dry-run'], ['photos/Trip/*', '--yes'],
-                                         [tmp_of(self.photo)])
-        # He has looked at both, and puts the whole one in its place.
+
+    def test_while_it_copies_the_new_photo_over_the_old_one(self) -> None:
+        self.half_copied()
+        self.assert_nothing_touches_them([self.photo], [self.photo, '--dry-run'], ['photos/Trip/*', '--yes'])
+        self.assert_nothing_touches_them([tmp_of(self.photo)], says='may be the only whole copy, so do not delete it')
+        self.put_back()
+
+        # Or he has looked at both, and puts the whole one in its place. In the first two
+        # minutes that could be exiftool too, which goes on by itself in a closed window.
+        self.setUp()
+        self.half_copied()
         tmp_of(self.photo).replace(self.photo)
         self.assertIsNone(_lib.write_embedded_keywords(
             self.photo, add=['farm'], backup=OriginalBackup(self.archive, {}), command='t'))
+        self.assertIn('was cut short, and has to be put back first', self.said('process', str(self.photo))[1])
+        os.utime(self.photo, (time.time() + 200,) * 2)
         # It carries the id of a record that was never written, and is filed under it.
         rc, said = self.said('process', str(self.photo))
         self.assertEqual(rc, EXIT_CLEAN, said)
@@ -426,13 +501,17 @@ class RealExiftoolCutOffTests(unittest.TestCase):
                 return tmp.stat().st_size > 2 ** 20
             return False
 
-        self.cut_off(begun, lambda photo, part: photo == self.old and len(part) < len(photo))
-        self.assert_nothing_touches_them([self.photo])
-        # The photo is the good one: the other goes to a folder of his.
-        tmp_of(self.photo).rename(self.archive.parent / 'half.tif')
-        rc, said = self.said('process', str(self.photo))
-        self.assertEqual(rc, EXIT_CLEAN, said)
-        self.assertIn('SOURCE', str(read_fields(self.photo)))
+        for what in ('fha undo', 'by hand'):
+            with self.subTest(what):
+                self.setUp()
+                self.cut_off(begun, lambda photo, part: photo == self.old and len(part) < len(photo))
+                self.assert_nothing_touches_them([self.photo])
+                # The photo is the good one, and the log of that command says so.
+                if what == 'fha undo':
+                    self.put_back()
+                else:
+                    tmp_of(self.photo).rename(self.archive.parent / 'half.tif')
+                    self.assert_as_it_was()
 
 
 if __name__ == '__main__':

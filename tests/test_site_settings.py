@@ -108,7 +108,7 @@ class SettingTests(_Base):
         self.assertEqual(code, 0)
         self.assertIn('  archive_name: The Bradford Family   # shown on every page\n', self.text())
         self.assertIn('from The Hartley Family Archive to The Bradford Family', out)
-        self.assertIn('To undo: fha site set archive_name '
+        self.assertIn(f'To undo: {ss.fha_launcher()} site set archive_name '
                       + shell_quote('The Hartley Family Archive'), out)
 
     def test_a_dotted_key_writes_inside_the_banner(self) -> None:
@@ -264,7 +264,7 @@ class ReviewFixTests(_Base):
         code, out, _err = run(self.root, 'unset', 'hero')
         self.assertEqual(code, 0)
         self.assertNotIn('hero', self.site_cfg())
-        undo = [ln.split('To put it back: fha site ', 1)[1] for ln in out.splitlines()
+        undo = [ln.split('fha site ', 1)[1] for ln in out.splitlines()
                 if ln.startswith('To put it back: ')]
         self.assertEqual(len(undo), 2, out)
         import shlex

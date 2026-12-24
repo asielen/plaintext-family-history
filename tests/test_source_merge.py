@@ -680,6 +680,7 @@ class RollbackTests(MergeTestCase):
             source.restore_undo_copy = saved
         text = err.getvalue()
         self.assertIn('could not finish', text)
+        self.assertIn('use the `fha undo` command below', text)
         self.assertIn('original bytes are kept at', text)
         self.assertIn('fha doctor', text)
 

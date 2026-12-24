@@ -137,6 +137,7 @@ import shutil
 import sqlite3
 import sys
 from collections import deque
+from collections.abc import Iterator
 from html import escape as html_escape
 from pathlib import Path
 
@@ -180,6 +181,9 @@ from _lib import (
     PlaceReader,
     KinshipGraph,
     kin_graph,            # everyone and how they are tied, read once for a batch,
+    between_two_parts,                  # others may write while a long refresh is at work (turns.py)
+    let_others_in,
+    size_and_time,
     spouse_parties,       # which couple a marriage record is of,
     couple_folder_dirs,   # digit-prefixed dirs under people/ (not stubs/connections),
     couple_folder_for_prefix,   # canonical on-disk couple folder for a number, or None,
@@ -410,6 +414,7 @@ def _views_result(
 #    _registered_places           - places + alt names + history from the index
 #    _place_note_text             - one note: frontmatter aliases, header, registry facts
 #    _owned_place_note            - views marker on the first line after the frontmatter
+#    _texts_with_links            - the records whose file-name place links follow a rename
 #    _place_notes_pass            - remove stale notes, write notes, re-point links
 #                                   (Obsidian mode; a place with a page gets no note)
 #    _place_pages_pass            - rewrite each page's frontmatter keys and regions (both modes)
@@ -605,11 +610,15 @@ def _region_stamps(archive_root: Path) -> GeneratedRegionStamps:
 
 def _saves_region_stamps(fn):
     """Save the run's region stamps when `fn` returns or raises, then forget
-    them, so a long-lived front door (fha serve) reads them fresh next run."""
+    them, so a long-lived front door (fha serve) reads them fresh next run.
+    Also when the run is to stop half way (`_others_first`), which it says."""
     @functools.wraps(fn)
     def run(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
+        except _Stopped as stopped:
+            print(f'WARNING: {stopped}', file=sys.stderr)
+            return _views_result(EXIT_WARNINGS)
         finally:
             stamps = list(_REGION_STAMPS.values())
             _REGION_STAMPS.clear()
@@ -5494,6 +5503,34 @@ def _owned_place_note(path: Path) -> bool:
     return is_owned_place_note(path)
 
 
+class _Stopped(Exception):
+    """Another command had a turn, and this one is not to wait for it any longer."""
+
+
+def _others_first() -> None:
+    """Every few seconds other commands have a turn between two of the many
+    files a run looks at and may write. Each is read after that."""
+    if refused := between_two_parts():
+        raise _Stopped(f'It stopped half way. {refused} Then run the same command again.')
+
+
+def _texts_with_links(archive_root: Path, places: dict) -> Iterator[tuple[Path, str]]:
+    """The records and place pages that name one of these places, so a
+    wedding's `place:` and the story on the family home's page follow the
+    town's new name too (`_lib.link_record_texts`). Finding them can take a
+    minute, and other commands write meanwhile, so each is read when it is
+    this one's turn again."""
+    if not places:
+        return
+    let_others_in()
+    paths = [path for path, _text in link_record_texts(archive_root, places)]
+    for path in [None, *paths]:               # its turn back before anything else, also when there are none
+        _others_first()
+        if path is not None:
+            with contextlib.suppress(OSError, UnicodeDecodeError):    # lint names a record it cannot read
+                yield path, read_text_exact(path)
+
+
 def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
                            dry_run: bool = False) -> dict | None:
     """Carry each place page to its place's new name after a rename in
@@ -5573,9 +5610,7 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
         keep = existing_md_stems(archive_root) - {
             p.stem.strip().lower() for p in stats['moved_from'].values()}
     stats['keep'] = keep
-    for path, text in link_record_texts(archive_root, targets):
-        if text is None:
-            continue    # lint names a record it cannot read
+    for path, text in _texts_with_links(archive_root, targets):
         new_text, count = rewrite_stale_stem_links(text, targets, keep_stems=keep)
         if not count:
             continue
@@ -5710,6 +5745,7 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
         stats['removed'].append(path)
 
     for place in places:
+        _others_first()
         path = places_dir / f'{planned[place["id"]]}.md'
         content = rewrite_record_links_to_stems(_place_note_text(place, names), links)[0]
         rel = _rel_display(path, archive_root)
@@ -5771,9 +5807,7 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
     if stale:
         keep = existing_md_stems(archive_root) - {
             p.stem.strip().lower() for p in stats['removed']}
-    for path, text in link_record_texts(archive_root, stale):
-        if text is None:
-            continue    # lint names a record it cannot read
+    for path, text in _texts_with_links(archive_root, stale):
         if path in pending:
             text = rewrite_stale_stem_links(text, page_moves['targets'],
                                             keep_stems=page_moves['keep'])[0]
@@ -5824,6 +5858,7 @@ def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
     stats = {'written': [], 'unchanged': 0, 'skipped': 0}
     would = 'would ' if dry_run else ''
     for place in places:
+        _others_first()
         path = archive_root / 'places' / f'{place_note_stem(place["id"], place["name"])}.md'
         source = path
         if dry_run and moved_from and place['id'] in moved_from:
@@ -6718,6 +6753,11 @@ def _cmd_clean(args: argparse.Namespace) -> int:
     return run_clean(archive_root, dry_run=getattr(args, 'dry_run', False)).exit_code
 
 
+def _index_version(conn: sqlite3.Connection) -> int:
+    """Another number as soon as another command has changed the index."""
+    return conn.execute('PRAGMA data_version').fetchone()[0]
+
+
 def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
                          people: list[str], companion_ids: set[str],
                          fmt_passes: tuple[str, ...], records,
@@ -6725,7 +6765,8 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
     """Write every per-person view `fha views refresh` keeps for `people`, in
     that order: timeline and draft-queue for those in `companion_ids` (curated
     and filed), and every one's `## Sources` and summary regions. Prints a
-    line per file and returns the tally the index sync needs.
+    line per file and returns the tally the index sync needs. Other commands
+    have a turn between two people.
 
     With `plan` (a dict), nothing is written: `plan[pid]` lists the views each
     person would get, in the order they would be written."""
@@ -6733,9 +6774,9 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
         (_generate_timeline,             'timeline      '),
         (_generate_draft_queue,          'draft-queue   '),
     ]
-    # One reading of the places and of the whole family for everybody. Both are
-    # right for this pass only: it changes no row they were read from.
-    places = PlaceReader(conn)
+    # One reading of the places and of the whole family for everybody. This pass
+    # changes no row they were read from; another command may, between two people.
+    version, places = _index_version(conn), PlaceReader(conn)
     kin = kin_graph(conn) if companion_ids else None
     count = 0
     skipped = 0
@@ -6772,7 +6813,20 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
                         skipped += 1
         return {'count': count, 'skipped': skipped, 'changed': [], 'profiles_touched': [],
                 'profiles_written': set()}
-    for pid in people:
+    # Each profile as the index has read it, and then as this run leaves it. The
+    # index has yet to read one that another command changes meanwhile.
+    seen = {p: size_and_time(p) for pid in people if (p := _profile_path_for(conn, pid, archive_root))}
+    for reached, pid in enumerate(people):
+        if refused := between_two_parts():
+            print(f'WARNING: the refresh stopped there, with {len(people) - reached} people to go. {refused} '
+                  'Then run the same command again.', file=sys.stderr)
+            skipped += 1
+            break
+        if (now := _index_version(conn)) != version:
+            version, places = now, PlaceReader(conn)
+            kin = kin_graph(conn) if companion_ids else None
+        profile = _profile_path_for(conn, pid, archive_root)
+        as_read = profile is not None and size_and_time(profile) == seen.get(profile)
         for fn, label in (_per_person if pid in companion_ids else ()):
             for fmt_pass in fmt_passes:
                 out = _generate_or_warn(
@@ -6818,8 +6872,10 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
                 count += 1
             else:
                 skipped += 1
-    return {'count': count, 'skipped': skipped, 'changed': changed,
-            'profiles_touched': profiles_touched, 'profiles_written': profiles_written}
+        if as_read:
+            seen[profile] = size_and_time(profile)
+    return {'count': count, 'skipped': skipped, 'changed': changed, 'profiles_touched': profiles_touched,
+            'profiles_written': {p for p in profiles_written if size_and_time(p) == seen.get(p)}}
 
 
 def _refresh_people_sync(archive_root: Path, conn: sqlite3.Connection, tally: dict,
@@ -9613,7 +9669,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── timeline ──────────────────────────────────────────────────────────────
     tl = vsubs.add_parser(
         'timeline',
-        help='Generate per-person timeline view.',
+        help="Write a person's timeline.",
         description=(
             'Generate {name}_timeline_{p-id}.md in the person\'s folder.\n'
             'Requires a fresh .cache/index.sqlite (run `fha index` first).'
@@ -9682,7 +9738,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── draft-queue ───────────────────────────────────────────────────────────
     dq = vsubs.add_parser(
         'draft-queue',
-        help='Generate per-person draft-queue (uncited-claim backlog) view.',
+        help="List the accepted claims that a person's biography does not cite yet.",
         description=(
             'Generate {name}_draft-queue_{p-id}.md in the person\'s folder.\n'
             'Requires a fresh .cache/index.sqlite (run `fha index` first).'
@@ -9754,8 +9810,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── brackets ──────────────────────────────────────────────────────────────
     br = vsubs.add_parser(
         'brackets',
-        help='Check couple-folder bracket lists, Ahnentafel placement, and '
-             'direct-line stubs (W103/W110/W119/W120).',
+        help='Check who is in the couple folders and the names on those folders, and put '
+             'that right with --fix.',
     )
     br.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
     br.add_argument('--fix', action='store_true', help='Apply renames/moves after preview.')
@@ -9911,8 +9967,8 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── clean ─────────────────────────────────────────────────────────────────
     cl = vsubs.add_parser(
         'clean',
-        help='Delete every generated view file (companion .md + generated/views/ HTML); '
-             'they regenerate with `fha views refresh`.',
+        help='Delete every list fha wrote (timelines, draft queues, the HTML in generated/views/); '
+             '`fha views refresh` writes them again.',
         description=(
             'Delete all GENERATED-headed view files: companion .md files (timeline,\n'
             'draft-queue, and any old couple-folder sources-index.md) from the\n'
@@ -9935,7 +9991,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     # ── refresh ───────────────────────────────────────────────────────────────
     rf = vsubs.add_parser(
         'refresh',
-        help='Regenerate all content views for every curated person, or just for '
+        help='Write the lists fha makes again for every curated person, or just for '
              'one family with --around.',
         description=(
             'Regenerate timeline and draft-queue for every curated person, and\n'

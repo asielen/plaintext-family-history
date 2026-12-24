@@ -252,6 +252,7 @@ from _lib import (
     safe_load_yaml,
     shell_quote,
     fha_launcher,
+    to_undo,
     place_kind_key,
     place_kind_text,
     place_kind_words,
@@ -927,8 +928,8 @@ def _print_unsettled(groups: list[dict], show_all: bool = False) -> None:
 # dump is read once, filtered while streaming to towns and divisions (classes
 # P and A) plus churches and cemeteries (class S, codes CH, CMTY, SYG), and stored
 # in `.cache/geonames/gazetteer.sqlite`, so later runs look names up instead of
-# re-reading a 300 MB text file. Everything in `.cache/` is disposable: delete
-# the folder and the next run fetches it again.
+# re-reading a 300 MB text file. Delete `.cache/geonames` and the next run
+# fetches it again.
 
 _GEONAMES_BASE_URL = 'https://download.geonames.org/export/dump/'
 _GEONAMES_NAME_FILES = ('countryInfo.txt', 'admin1CodesASCII.txt', 'admin2Codes.txt')
@@ -3869,9 +3870,9 @@ def run_place_set(
                                  summary, dry_run, changes)
     if kind_value is not None and result.data.get('status') == 'ok':
         result.data['old_kind'] = old_kind
-        back = (shell_quote(old_kind) if old_kind else '-')
-        result.add('info', f'To undo the kind: {fha_launcher()} places set '
-                   f'{result.data["place_id"]} --kind {back}')
+        if list(changes) == ['kind']:
+            result.add('info', to_undo(f'{fha_launcher()} places set {result.data["place_id"]} --kind '
+                                       + (shell_quote(old_kind) if old_kind else '-'), 'To undo the kind'))
     return result
 
 
@@ -4395,7 +4396,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     add_no_wait_argument(lint_p)
     lint_p.set_defaults(func=_cmd_places_lint)
 
-    candidates_p = deferred.add_parser('candidates', help='Detect recurring unlinked place_text and GPS clusters')
+    candidates_p = deferred.add_parser('candidates', help='Find the places that claims name often and your list of places does not have yet')
     candidates_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (auto-detected if omitted).')
     candidates_p.add_argument('--threshold', type=int, default=None, metavar='N',
                                help='Minimum occurrences for a candidate cluster '
@@ -4451,7 +4452,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     geocode_p.set_defaults(func=_cmd_places_geocode)
 
     set_p = deferred.add_parser(
-        'set', help="Set a place's coordinates, kind, alt-names, or names-over-time (full replace per field)")
+        'set', help="Set a place's coordinates, kind, other names or names over time (each replaces what was there)")
     set_p.add_argument('place_id', metavar='l-id', help='The place to update.')
     set_p.add_argument('--coords', metavar='"LAT, LON"',
                        help='New coordinates, latitude first, e.g. "39.8000, -95.6000"; '

@@ -94,6 +94,21 @@ class FamilyOnceTests(_Case):
         self.assertIn(person_id(0, 3), text)
         self.assertNotIn(person_id(0, 2), text)
 
+    def test_it_is_read_again_when_another_command_has_changed_the_index(self) -> None:
+        # A long refresh gives other commands a turn between two people.
+        root = make_archive(self.tmp / 'a', 3, 6)
+        self.index(root)
+
+        def another_command() -> None:
+            if read.call_count == 1:
+                with contextlib.closing(sqlite3.connect(root / '.cache' / 'index.sqlite')) as conn, conn:
+                    conn.execute("UPDATE persons SET name = 'Ida Hartley' WHERE id = ?", (person_id(0, 0),))
+
+        with mock.patch.object(views, 'kin_graph', wraps=views.kin_graph) as read, \
+                mock.patch.object(views, 'between_two_parts', another_command):
+            self.quiet(views.run_refresh, root)
+        self.assertEqual(read.call_count, 2)
+
 
 class OpenedOnceTests(_Case):
     def test_a_derivatives_original_is_looked_up_once(self) -> None:

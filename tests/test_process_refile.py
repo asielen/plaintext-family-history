@@ -1215,7 +1215,7 @@ class ProcessRefileTestCase(unittest.TestCase):
         # original text ALSO fails. The move-back succeeded, yet the record on
         # disk is now truncated - the command must NOT call this a clean
         # rollback. It names the damaged record and the recovery (restore from
-        # git or a backup, then `fha lint`), and exits non-zero.
+        # `fha undo` or a backup, then `fha lint`), and exits non-zero.
         store = self._install_photo_store()
         asset, record = self._write_doc_source()
 
@@ -1239,8 +1239,8 @@ class ProcessRefileTestCase(unittest.TestCase):
         moved = self.archive / 'photos' / '1880s' / 'campaign-card.jpg'
         self.assertFalse(moved.exists())
         self.assertNotIn(f'SOURCE: {SID}', store.keywords.get(str(moved), []))
-        # The recovery is spelled out: restore from git/backup, then lint.
-        self.assertIn('git', err)
+        # The recovery is spelled out: undo or a backup, then lint.
+        self.assertIn('with `fha undo`, or from a backup', err)
         self.assertIn('fha lint', err)
         self.assertNotIn('Traceback', err)
 

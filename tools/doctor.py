@@ -22,7 +22,6 @@ Checks (in order):
                          import-and-call, no shell-out)
   8. Inbox aging        (items older than 14 days)
   8b. Staged captures   (browser-companion bundles waiting for `fha capture --ingest`)
-  8c. A filing cut short (`fha process` with many files, ended part way)
   9. Counts             (restricted sources, living/unknown persons)
  10. E018 findings      (agent-instruction drift details)
  11. Tools version      (.plaintext-version + pending update backups)
@@ -87,7 +86,6 @@ from _lib import (
     OriginalBackup,
     carries_person_record_fields,
     files_entry_is_main,
-    filings_cut_short,
     COMPANION_KINDS,
     configure_utf8_stdout,
     db_mtime,
@@ -197,6 +195,10 @@ configure_utf8_stdout()
 #                               to succeed on the FILENAME first), so lint
 #                               misreports it as a profile missing required
 #                               fields instead of the real problem
+#
+#  What was cut off part way
+#    _check_cut_off            - an undo, a filing or the last command that a power
+#                               cut stopped; `fha undo` settles it
 #
 #  Top-level
 #    run_doctor                - orchestrate all checks; return a Result (no printing)
@@ -1564,6 +1566,32 @@ def _check_unresolved_companion_owners(archive_root: Path, lines: list[str],
     return EXIT_WARNINGS
 
 
+# ── What was cut off part way (fha undo, TOOLING §3h) ─────────────────────────
+
+def _check_cut_off(archive_root: Path, lines: list[str], checks: list[dict]) -> int:
+    """After a power cut or a closed window, say what was left half done: an
+    undo, a filing, or the last command. `fha undo` settles them all. Guarded
+    like the lint import below: a broken undo.py must not take the whole
+    report with it."""
+    worst = EXIT_CLEAN
+    try:
+        from undo import cut_off_now
+        found = [cut for cut in cut_off_now(archive_root, typed_root=archive_root) if 'text' in cut]
+    except Exception as exc:
+        lines.append(f'undo: {_WARN} check skipped ({exc})  '
+                     f'next: run `{_LAUNCHER} undo --list --root "{archive_root}"`')
+        checks.append({'id': 'undo', 'status': 'warn', 'detail': f'check skipped: {exc}',
+                       'next_step': 'fha undo --list'})
+        return EXIT_WARNINGS
+    for cut in found:
+        bad = cut['level'] == 'error'
+        lines.append(f'undo: {_BAD if bad else _WARN} {cut["text"]}  next: run `{cut["command"]}` {cut["how"]}')
+        checks.append({'id': 'undo_cut_off' if bad else 'command_cut_off', 'status': cut['level'],
+                       'detail': cut['text'], 'next_step': cut['command']})
+        worst = max(worst, EXIT_ERRORS if bad else EXIT_WARNINGS)
+    return worst
+
+
 # ── Tools-version check (fha install / fha update-tools, TOOLING §13c) ───────────
 
 def _check_tools_version(archive_root: Path, lines: list[str], checks: list[dict]) -> int:
@@ -1868,7 +1896,8 @@ def _check_originals_backup(archive_root: Path, fha_config: dict, lines: list[st
                else 'D:/PhotoOriginals')
     lines.append(
         'safety copies: not set up - fha writes ID keywords into your photos and '
-        'scans, and right now no copy of a file is kept before it does  next: add '
+        'scans. `fha undo` can take that back for about a month, but after that no '
+        'copy of a file as it was is left  next: add '
         f'this line to {archive_root / "fha.yaml"}:\n'
         f'    originals_backup: {example}\n'
         '  (any folder outside your archive and your photo and document folders '
@@ -2089,6 +2118,7 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
                        'detail': ', '.join(f.name for f in cut_off),
                        'next_step': 'fha set-aside --resume-undo'})
         worst = max(worst, EXIT_ERRORS)
+    worst = max(worst, _check_cut_off(archive_root, lines, checks))
     is_fixture = is_fixture_path(archive_root)
     wc_mode = is_working_copy(archive_root)
     # Spelled with the launcher (see _LAUNCHER): every one of these is printed
@@ -2651,13 +2681,6 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
             lines.append(f'inbox: {_OK} no items older than 14 days  next: no action needed')
             checks.append({'id': 'inbox', 'status': 'ok', 'detail': 'no aged items', 'next_step': None})
         lines.append('')
-
-    # `fha process` ended part way: the item it was at, until that is settled.
-    for cut in filings_cut_short(archive_root, fha_config, typed_root=root_arg):
-        lines += [f'filing: {_WARN} {cut["said"]}', *(f'  {line}' for line in cut['files']),
-                  f'  next: {cut["how"]}', '']
-        checks.append({'id': 'filing', 'status': 'warn', 'detail': cut['said'], 'next_step': cut['how']})
-        worst = max(worst, EXIT_WARNINGS)
 
     # `inbox_triage_dirs:` (#290) - only reported when it needs fixing: a
     # malformed value does not stop `fha process` (it parks as before), so

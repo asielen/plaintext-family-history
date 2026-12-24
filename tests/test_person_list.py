@@ -20,6 +20,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -508,7 +509,9 @@ class SameResultsTests(TempArchiveTest):
                 drawn = iter(f'{n:05d}{k:05d}' for k in range(1, 50))
                 with mock.patch.object(_lib, '_mint_candidate',
                                        lambda prefix: f'{prefix.lower()}-{next(drawn)}'):
-                    said.append(_run(root, *argv))
+                    code, words = _run(root, *argv)
+                # The changes that `fha undo` takes back are numbered afresh without that folder.
+                said.append((code, re.sub(r'(?<=fha undo )[0-9]+', 'N', words)))
             with self.subTest(command=' '.join(argv)):
                 self.assertEqual(said[0], said[1])
                 self.assertEqual(self._files(copies[0]), self._files(copies[1]))

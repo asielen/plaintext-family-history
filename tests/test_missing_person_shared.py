@@ -202,6 +202,7 @@ def archive_naming_amy(folder: Path, *, missing: bool) -> Path:
     for rel in ('AGENTS.md', 'docs/SPEC.md', '.claude/skills/today/SKILL.md',
                 '.plaintext-backup/2026-12-01/docs/SPEC.md'):
         write(root, rel, 'roles:\n  parent: [p-zz88888888]   # an example\n')
+    write(root, 'notes/research/who-was-she.md', 'Ask Ruth who [[p-zz77777777]] was.\n')
     joan = (root / JOAN_FILE).read_text(encoding='utf-8')
     write(root, JOAN_FILE, joan.replace(
         '## Biography\n', f'## Biography\nJoan wrote often to [[{AMY}|Amy Tillman]].\n\n', 1))
@@ -269,7 +270,7 @@ class SharedSiteTests(unittest.TestCase):
 
     def test_the_build_ends_with_a_line_that_lists_the_numbers(self):
         last = self.result['messages'][-1]
-        self.assertTrue(last.startswith('WARNING: 2 person numbers have no record'), last)
+        self.assertTrue(last.startswith('WARNING: 3 person numbers have no record'), last)
         self.assertIn(AMY, last)
         self.assertIn(f'{AMY} (in supper-on-elm-street_e-zz11111111.md)', last)
         self.assertIn('p-zz99999999 (in fairview-directory-1960_s-zz22222222.md)', last)
@@ -277,6 +278,9 @@ class SharedSiteTests(unittest.TestCase):
 
     def test_an_example_number_in_the_manual_or_a_skill_is_nobody(self):
         self.assertNotIn('p-zz88888888', '\n'.join(self.result['messages']))
+
+    def test_a_number_in_his_own_notes_is_somebody(self):
+        self.assertIn('p-zz77777777 (in who-was-she.md)', self.result['messages'][-1])
 
     def test_the_line_names_three_numbers_with_a_file_each_and_counts_the_rest(self):
         builder = site._SiteBuilder.__new__(site._SiteBuilder)

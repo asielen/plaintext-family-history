@@ -355,6 +355,7 @@ from _lib import (
     IdsInUse,
     ids_in_use,
     index_after_write,    # the index catches up with each write in the same run (#658)
+    let_others_in,        # and after many of them other commands write meanwhile (turns.py)
     event_role_gaps,     # an event claim naming several people says whose event it is (SPEC §8.3)
     SEX_IMPLYING_ROLES,
     VITAL_SUBJECT_ROLES,
@@ -4937,6 +4938,7 @@ def _cmd_claim_new_from_file(args: argparse.Namespace) -> int:
         else:
             result = run_claims_from_file(archive_root, args.from_file, new_claim=run_claim_new,
                                           in_hand=SourceInHand, dry_run=args.dry_run)
+            let_others_in()                     # the index takes a while, and no record is written any more
             result = index_after_write(result, archive_root, command='fha claim new', dry_run=args.dry_run,
                                        also=result.data.get('index_behind') or ())
     if args.json:
@@ -5490,8 +5492,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     pattern `fha gedcom import` uses (TOOLING §13a2)."""
     p = subs.add_parser(
         'claim',
-        help='Review claims: move status (one c-id or several) and/or correct fields '
-             '(your decision, written to the record)',
+        help='Accept, dispute or correct one or more claims (your decision, written to the record)',
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

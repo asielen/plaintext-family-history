@@ -325,6 +325,7 @@ from _lib import (
     select_variation_primary,
     sqlite_cache_schema_status,
     sqlite_readonly_uri,
+    to_undo,
     unreadable_dir_hold_mtimes,
     update_path_manifest,
     variant_role as _variant_role,
@@ -5526,7 +5527,7 @@ def _add_photoindex_args(p: argparse.ArgumentParser) -> None:
     add_no_wait_argument(reconcile_p, under_parent=True)
     reconcile_p.set_defaults(func=_cmd_reconcile)
 
-    tag_p = deferred.add_parser('tag-person', help='Write a bare p-id keyword onto matched or explicit photos')
+    tag_p = deferred.add_parser('tag-person', help='Say who is in photos: write their p-id into them as a keyword')
     tag_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (overrides auto-detection)')
     tag_p.add_argument('person_id', metavar='p-id', help='Person to tag')
     tag_p.add_argument('--from-face-tag', metavar='TAG', help='Tag every photo whose cached face region carries this name')
@@ -5535,7 +5536,7 @@ def _add_photoindex_args(p: argparse.ArgumentParser) -> None:
     tag_p.set_defaults(func=_cmd_tag_person)
 
     untag_p = deferred.add_parser(
-        'untag-person', help='Take a wrong p-id keyword back off a photo (the inverse of tag-person)')
+        'untag-person', help='Take the p-id keyword of somebody who is not in a photo off it again')
     untag_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (overrides auto-detection)')
     untag_p.add_argument('photo', metavar='PHOTO', help='The photo, as fha photoindex find prints it (or its file path)')
     untag_p.add_argument('person_id', metavar='p-id', help='Person whose tag to remove')
@@ -5554,7 +5555,7 @@ def _add_photoindex_args(p: argparse.ArgumentParser) -> None:
     publish_p.set_defaults(func=_cmd_publish)
 
     summary_p = deferred.add_parser(
-        'set-summary', help='Write an AI summary into a photo\'s embedded comment, preserving human text'
+        'set-summary', help='Write an AI summary into a photo\'s comment, keeping what a person wrote there'
     )
     summary_p.add_argument('--root', metavar='PATH', default=argparse.SUPPRESS, help='Archive root (overrides auto-detection)')
     summary_p.add_argument('path', nargs='?', metavar='PATH', help='One catalog photo path to write (as printed by fha photoindex find)')
@@ -6336,8 +6337,8 @@ def _cmd_untag_person(args: argparse.Namespace) -> int:
         print(f"  {path} is still found for {plan['person_id']}: a face name on the photo, "
               "the person's face_tags: line, or another copy of the same photo still "
               'ties them. Those are not changed by this command.')
-    print(f"To undo: {fha_launcher()} photoindex tag-person {plan['person_id']} --paths "
-          + ' '.join(shell_quote(p) for p in result['untagged']))
+    print(to_undo(f"{fha_launcher()} photoindex tag-person {plan['person_id']} --paths "
+                  + ' '.join(shell_quote(p) for p in result['untagged'])))
     print("Lightroom's own catalog may write the keyword back on its next metadata save, "
           'so take it off there too.')
     print('The shared site you built earlier still shows the tag. Run `fha site --full` before '

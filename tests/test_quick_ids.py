@@ -148,7 +148,9 @@ class _Watch:
         _Watch.active = None
 
     def walks(self, folder: str) -> list[set[str]]:
-        return [callers for rel, callers in self.listed if rel == folder]
+        # (On Windows and on a Mac the log for `fha undo` lists the one folder of a file that changes,
+        # to learn how its name is spelled. That is no walk.)
+        return [callers for rel, callers in self.listed if rel == folder and '_as_spelled' not in callers]
 
     def counts(self) -> dict[str, int]:
         return {'listed': sum(not callers & STAYS for _rel, callers in self.listed),

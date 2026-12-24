@@ -198,6 +198,10 @@
   rule: a place name he declined is never linked by `fha places link --apply`, which writes the whole list
   phrase: "never run `fha places link --apply` while a name he declined is on its list"
   files: [.claude/skills/normalize-places/SKILL.md, .claude/skills/review-claims/SKILL.md, .claude/skills/review-claims/offers.md, .claude/skills/process-source/SKILL.md, .claude/skills/process-source/questions.md]
+- id: UN-01
+  rule: '"Undo that" is shown to him first and taken back with fha undo only on his yes, never by editing the files'
+  phrase: "after his yes take them back newest first, `fha undo N --yes` for each"
+  files: [AGENTS.md, .claude/skills/_STANDARD.md]
 - id: PS-01
   rule: A run with no one watching files things and drafts facts; it accepts, merges, deletes and sends nothing
   phrase: "It is his yes to nothing else: no fact is accepted, nothing is merged, deleted, moved out of its folder or sent"
