@@ -445,7 +445,7 @@ class ServeState:
 # Record trees whose mtimes decide snapshot staleness. Never the photos/documents
 # roots (those can be huge and never change the rendered HTML structure enough to
 # matter for a private preview).
-_SNAPSHOT_INPUTS = ('sources', 'people', 'places', 'notes')
+_SNAPSHOT_INPUTS = ('sources', 'people', 'events', 'places', 'notes')
 
 
 def _newest_mtime_under(base: Path) -> float:

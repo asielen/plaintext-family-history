@@ -929,6 +929,17 @@ class SnapshotIndexFreshnessTests(_ServeCase):
         self.assertIsNotNone(
             found, 'ensure_snapshot must rebuild the index before rendering the snapshot')
 
+    def test_an_event_changed_by_hand_is_noticed(self):
+        serve.ensure_snapshot(self.state)
+        self.assertFalse(serve.snapshot_is_stale(self.state))
+        event = next((self.root / 'events').glob('hartley-cole-wedding_*.md'))
+        event.write_text(event.read_text(encoding='utf-8').replace(
+            'title: Hartley-Cole wedding', 'title: The Hartley wedding'), encoding='utf-8')
+        later = time.time() + 5
+        os.utime(event, (later, later))
+        self.state._mtime_memo = None
+        self.assertTrue(serve.snapshot_is_stale(self.state))
+
 
 class PhotoIndexStalenessTests(_ServeCase):
     """P2 codex finding (round 3, PR #30): photo strips/portraits/captions

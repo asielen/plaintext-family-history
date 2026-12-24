@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "6dabbb843a122a3b8f67f661666f065bc9ba0f92974f7e3c7260642d92e2c6d1",
+      "sha256": "e61fef45907cd8e964d7821e768a8b7284f539dc8d1585f463d3a7fd1abd2ff0",
       "spec_version": "2.96",
       "src": "tools/_lib.py"
     },
@@ -2059,7 +2059,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "dc1a297a3ad521ed137ff7611591bcf2563971ecbb157d22442a01460eb635b7",
+      "sha256": "52fa7307f1c6bb0bb90cfd401350c6cdd467b0b268f4d76cc03560268ba781bc",
       "spec_version": "2.96",
       "src": "tools/serve.py"
     },

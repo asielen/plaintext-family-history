@@ -1820,8 +1820,9 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # places.restricted bumped 18 -> 19; claims.value_org bumped 19 -> 20;
         # places.kind bumped 20 -> 21; record_privacy bumped 21 -> 22;
         # claim_role_people bumped 22 -> 23; claims.reviewed_by bumped 23 -> 24; the
-        # reader fields, copies and names as written (SPEC §14, A.6) bumped 24 -> 25.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 25)
+        # reader fields, copies and names as written (SPEC §14, A.6) bumped 24 -> 25;
+        # an index left empty by a rebuild that was cut short bumped 25 -> 26.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 26)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(
