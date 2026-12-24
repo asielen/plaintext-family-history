@@ -48,6 +48,7 @@ the index as it was.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -215,7 +216,8 @@ configure_utf8_stdout()
 #                              (composes _lib.optional_scalar + normalize_id)
 #    _merge_survivors        - persons table → {merged P-id: survivor} (SPEC §9)
 #    _FiledFiles             - size, time and picture fingerprint kept of a filed file
-#    fill_fingerprints       - reads the pictures that have none yet, a minute at a time
+#    fill_fingerprints       - reads the pictures that have none yet, a minute at a time,
+#                              after the heavy-run lock is given back
 #    _index_source           - one source .md → sources + claims + claim_persons
 #                              + claim_links + source_files + source_people
 #                              (a merged person's refs land on the survivor)
@@ -1700,13 +1702,14 @@ def _merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
     return index_merge_survivors(conn)
 
 
-# The pictures one quick update reads for their fingerprint. A batch filed or a
-# record saved is far below it; a thousand records copied in at once are not
-# read here, but later (`fill_fingerprints`).
-_PICTURES_PER_UPDATE = 200
+# How long one quick update reads pictures for their fingerprint, so that saving
+# one fact stays quick when a program changed all photos of its source. The
+# rest are read later (`fill_fingerprints`).
+_UPDATE_READ_SECONDS = 2.0
 # How long a full `fha index`, or the nightly one, goes on reading pictures
-# that have no fingerprint yet, once the index is done.
+# that have no fingerprint yet, once the index is done, and how often it saves.
 _FILL_SECONDS = 60.0
+_FILL_SAVE_SECONDS = 1.0
 
 
 class _FiledFiles:
@@ -1714,23 +1717,23 @@ class _FiledFiles:
 
     `_lib.HeldFiles` picks by them where to look for a copy. A fingerprint
     means reading the whole picture, so it is taken over from the row the index
-    had for that source's file while size and time are the same, whatever the
-    file is called now. A quick update reads the pictures that are new or
-    changed (`read`: how many at most). A full rebuild reads none: with no
+    had for that source's file while size and time are the same, also when the
+    file is called something else now, unless two of its files were alike in both. A quick update reads the pictures that are new or
+    changed, while there is time (`seconds_left`, a list of one number that an
+    update starting over hands in again). A full rebuild reads none: with no
     index to take from, it would open every picture there is."""
 
-    def __init__(self, conn: sqlite3.Connection | None = None, sids=None, *, read: int = 0) -> None:
-        self._read = read
-        self._had: dict[tuple, str | None] = {}
+    def __init__(self, conn: sqlite3.Connection | None = None, sids=None, *,
+                 seconds_left: list[float] | None = None) -> None:
+        self._seconds_left = seconds_left or [0.0]
+        self._had: dict[tuple, dict[str, str | None]] = {}      # -> {path: fingerprint}
         if conn is None:
             return
-        columns = 'SELECT source_id, size, mtime_ns, fingerprint FROM source_files'
+        columns = 'SELECT source_id, path, size, mtime_ns, fingerprint FROM source_files'
         rows = conn.execute(columns) if sids is None else _in_chunks(
             conn, columns + ' WHERE source_id IN ({})', set(sids))
-        for sid, size, mtime_ns, fingerprint in rows:
-            fingerprint = fingerprint_of_today(fingerprint)
-            if fingerprint is not None or (sid, size, mtime_ns) not in self._had:
-                self._had[sid, size, mtime_ns] = fingerprint
+        for sid, path, size, mtime_ns, fingerprint in rows:
+            self._had.setdefault((sid, size, mtime_ns), {})[path] = fingerprint_of_today(fingerprint)
 
     @classmethod
     def of_index(cls, db_path: Path) -> _FiledFiles:
@@ -1746,60 +1749,68 @@ class _FiledFiles:
                 pass
         return cls()
 
-    def facts(self, sid: str, path: Path, seen: os.stat_result | None) -> tuple:
-        """(size, mtime_ns, fingerprint) for the file's row."""
+    def facts(self, sid: str, alias: str, path: Path, seen: os.stat_result | None) -> tuple:
+        """(size, mtime_ns, fingerprint) for the file's row (`alias`: its path in the record)."""
         if seen is None or not stat.S_ISREG(seen.st_mode):
             return None, None, None
-        key = sid, seen.st_size, seen.st_mtime_ns
-        fingerprint = self._had.get(key)
-        if key not in self._had and self._read and path.suffix.lower() in PICTURE_SUFFIXES:
-            self._read -= 1
+        had = self._had.get((sid, seen.st_size, seen.st_mtime_ns), {})
+        known = [had[alias]] if alias in had else list(had.values())
+        fingerprint = known[0] if len(known) == 1 else None
+        if len(known) != 1 and self._seconds_left[0] > 0 and path.suffix.lower() in PICTURE_SUFFIXES:
+            began = time.monotonic()
             fingerprint = kept_fingerprint(path)
+            self._seconds_left[0] -= time.monotonic() - began
         return seen.st_size, seen.st_mtime_ns, fingerprint
 
 
-def fill_fingerprints(archive_root: Path, fha_config: dict) -> int:
+def fill_fingerprints(archive_root: Path, fha_config: dict, on_start=None) -> int:
     """Read filed pictures that have no fingerprint in the index yet, for
     `_FILL_SECONDS` at most, and return how many. What is left waits for the
     next run; meanwhile `_lib.HeldFiles` reads such a picture when its size
-    fits. Run after the index is done, never inside a build or an update. What
-    was read is saved every few seconds, so stopping it loses next to nothing,
-    and no other command waits on the index meanwhile."""
-    until = time.monotonic() + _FILL_SECONDS
+    fits. `on_start(how many are still to read)` is called first, if any are.
+
+    Run after the index is done and the heavy-run lock is given back, so that
+    he can go on working in another window. The index is opened only to save
+    what was read, about once a second, and no other command waits longer.
+    Ctrl+C ends it like a finished run: the index is complete without these."""
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    read: list[tuple] = []
     done = 0
+
+    def save() -> None:
+        if read and db_path.is_file():
+            with contextlib.closing(sqlite3.connect(str(db_path))) as conn, conn:
+                conn.executemany('UPDATE source_files SET fingerprint = ? WHERE rowid = ? AND path = ? '
+                                 'AND size = ? AND mtime_ns = ?', read)
+        read.clear()
+
     try:
-        conn = sqlite3.connect(str(archive_root / '.cache' / 'index.sqlite'))
-        try:
+        if not db_path.is_file():
+            return 0
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
             rows = [row for row in conn.execute(
                 'SELECT rowid, path, size, mtime_ns FROM source_files '
                 'WHERE fingerprint IS NULL AND size IS NOT NULL ORDER BY path')
                 if os.path.splitext(row[1])[1].lower() in PICTURE_SUFFIXES]
-            read: list[tuple] = []
-
-            def save() -> None:
-                with conn:
-                    conn.executemany('UPDATE source_files SET fingerprint = ? WHERE rowid = ? AND path = ? '
-                                     'AND size = ? AND mtime_ns = ?', read)
-                read.clear()
-
-            save_at = time.monotonic() + 5
-            for rowid, alias, size, mtime_ns in rows:
-                if time.monotonic() > until:
-                    break
-                path = resolve_path(alias, fha_config, archive_root)
-                if _stat_key(path) != [mtime_ns, size]:
-                    continue            # not the file the index saw: the next update's to read
-                fingerprint = kept_fingerprint(path)
-                if fingerprint is None:
-                    continue
-                read.append((fingerprint, rowid, alias, size, mtime_ns))
-                done += 1
-                if time.monotonic() > save_at:
-                    save()
-                    save_at = time.monotonic() + 5
-            save()
-        finally:
-            conn.close()
+        if rows and on_start is not None:
+            on_start(len(rows))
+        now = time.monotonic()
+        until, save_at = now + _FILL_SECONDS, now + _FILL_SAVE_SECONDS
+        for rowid, alias, size, mtime_ns in rows:
+            if time.monotonic() > until:
+                break
+            path = resolve_path(alias, fha_config, archive_root)
+            if _stat_key(path) != [mtime_ns, size]:
+                continue            # not the file the index saw: the next update's to read
+            fingerprint = kept_fingerprint(path)
+            if fingerprint is None:
+                continue
+            read.append((fingerprint, rowid, alias, size, mtime_ns))
+            done += 1
+            if time.monotonic() > save_at:
+                save()
+                save_at = time.monotonic() + _FILL_SAVE_SECONDS
+        save()
     except (sqlite3.Error, KeyboardInterrupt):
         pass        # the index itself is done, and works without these
     return done
@@ -2067,7 +2078,7 @@ def _index_source(
                VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?)''',
             (sid, file_path, role, copy_letter, derived, orig_name,
              file_date_edtf, exists, is_main,
-             *(filed or _FiledFiles()).facts(sid, resolved, seen)),
+             *(filed or _FiledFiles()).facts(sid, file_path, resolved, seen)),
         )
 
         # Text companion (role: transcript / transcription / extracted-text):
@@ -4798,6 +4809,7 @@ def _apply_targeted(
     on_parse_error=None, on_decode_error=None, citation_only=(),
     text_stats: dict | None = None, on_text_warning=None,
     skip=frozenset(), unreadable: list[Path] | None = None,
+    seconds_left: list[float] | None = None,
 ) -> dict:
     """Bring the index up to date for the files in `work` inside the caller's
     open transaction. Returns what was read and why, and the path-manifest
@@ -4808,7 +4820,8 @@ def _apply_targeted(
     `skip` holds files (forward slashes) left as the index has them; they
     still count as read in the manifest, since the caller notes them for the
     next full rebuild. A folder that would not open is added to `unreadable`
-    rather than stopping the update."""
+    rather than stopping the update. `seconds_left` is the time there is for
+    reading pictures (`_FiledFiles`)."""
     root = archive_root
     if unreadable is None:
         unreadable = []
@@ -4996,7 +5009,7 @@ def _apply_targeted(
     kin_people = _kin_people(conn, by_kind['source'] + referrers)
     source_ids = _record_ids(conn, 'sources', by_kind['source'] + referrers)
     names_before.update(_names_of(conn, source_ids))
-    filed = _FiledFiles(conn, source_ids, read=_PICTURES_PER_UPDATE)
+    filed = _FiledFiles(conn, source_ids, seconds_left=seconds_left)
     for rel in by_kind['source'] + referrers:
         _forget_source_file(conn, _native(rel))
         citation_paths.add(rel)
@@ -5359,6 +5372,7 @@ def _update_index(
 
     unreadable: list[Path] = list(unreadable_records)
     duplicates: list[str] = []
+    seconds_left = [_UPDATE_READ_SECONDS]       # for pictures, all turns together
     while True:
         del parse_warnings[:], unparsed[:], undecodable[:], printed[:]
         unreadable[:] = list(unreadable_records)
@@ -5374,7 +5388,7 @@ def _update_index(
                     undecodable_file_recorder(undecodable),
                     citation_only={_posix(r) for r in citation_paths},
                     text_stats=text_stats, on_text_warning=printed.append,
-                    skip=frozenset(skip), unreadable=unreadable)
+                    skip=frozenset(skip), unreadable=unreadable, seconds_left=seconds_left)
             except _FullRebuildNeeded as need:
                 conn.rollback()
                 fresh = [p for p in need.paths if p not in skip]
@@ -5595,9 +5609,14 @@ def schedule_help_text(archive_root: Path, *, windows: bool,
 
 
 def _run_index_or_schedule_help(args: argparse.Namespace) -> int:
-    """`--schedule-help` only prints, so it never waits on the heavy-run lock."""
+    """The two parts of `fha index` that need no heavy-run lock: `--schedule-help`,
+    which only prints, and reading pictures once the index is done, so that no
+    other command waits for that (`_run_index` says when, in `pictures_of`)."""
     if not getattr(args, 'schedule_help', False):
-        return _run_index(args)
+        code = _run_index(args)
+        if getattr(args, 'pictures_of', None):
+            fill_fingerprints(*args.pictures_of, on_start=_say_reading_pictures)
+        return code
     archive_root = resolve_root_arg(args, command='fha index')
     if archive_root is None:
         return EXIT_FAILURE
@@ -5625,6 +5644,14 @@ def _say_reading_pages(count: int) -> None:
     """One line before a long read of new saved pages, so it is not taken for a hang."""
     print(f'Reading {count} new saved web pages so searches of them are fast; '
           'this takes a moment once.', flush=True)
+
+
+def _say_reading_pictures(count: int) -> None:
+    """One line before the pictures are read, so he knows the index is done."""
+    print(f'The index is done. {count} filed picture{"s are" if count != 1 else " is"} still to be read, so that '
+          'a second copy of one is noticed quickly. This stops by itself within about a minute, and the next '
+          '`fha index` goes on from there. You can go on working in another window, and pressing Ctrl+C here '
+          'does no harm.', flush=True)
 
 
 @heavy_command('fha index')
@@ -5665,13 +5692,12 @@ def _run_index(args: argparse.Namespace) -> int:
             what = ('the list of what was waiting was damaged' if damaged else
                     f'{waiting} record{plural} or file{plural} waited for one')
             print(f'Rebuilt the whole index, because {what}.')
-            fill_fingerprints(archive_root, fha_config)
+            args.pictures_of = archive_root, fha_config
             return result.exit_code
         args.changed = True
-        code = _run_targeted(args, archive_root, fha_config)
         if not getattr(args, 'dry_run', False):
-            fill_fingerprints(archive_root, fha_config)
-        return code
+            args.pictures_of = archive_root, fha_config
+        return _run_targeted(args, archive_root, fha_config)
     if (getattr(args, 'ids', None) or getattr(args, 'changed', False)
             or (getattr(args, 'source', None) and getattr(args, 'dry_run', False))):
         return _run_targeted(args, archive_root, fha_config)
@@ -5749,8 +5775,8 @@ def _run_index(args: argparse.Namespace) -> int:
         for m in result.messages:
             print(f'WARNING: {m.text}', file=sys.stderr)
         if not getattr(args, 'verbose', False):
-            print(f'Index rebuilt: {archive_root / ".cache" / "index.sqlite"}', flush=True)
-        fill_fingerprints(archive_root, fha_config)
+            print(f'Index rebuilt: {archive_root / ".cache" / "index.sqlite"}')
+        args.pictures_of = archive_root, fha_config
         return result.exit_code
 
     return EXIT_CLEAN
