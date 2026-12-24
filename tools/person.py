@@ -366,6 +366,7 @@ from _lib import (
     frontmatter_value_end,
     humanize_edtf,
     id_type_of,
+    IdsInUse,
     is_generated_file,
     is_merged_meta,
     is_valid_edtf,
@@ -2699,7 +2700,7 @@ def _normalize_sex_input(value: str | None) -> str | None:
 class NewPeople:
     """What `fha claim new --from-file` looks up once for all its new people,
     and where their records go until their facts are checked too."""
-    ids: set[str]                                   # every id in the archive, and those drawn since
+    ids: IdsInUse                                   # every id in the archive, and those drawn since
     same_name: Callable[[str], list[dict]]          # who has this name (`find_people_by_name`)
     keep: Callable[[Path, str], None]               # takes the record instead of writing it
 
@@ -2860,7 +2861,7 @@ def run_new(
                 duplicate_person_name_message(clean_name, duplicates)
                 + ' Nothing was minted.')
     if not person_id:
-        pid = mint_ids('P', 1, archive_root, existing=_together and _together.ids)[0].lower()
+        pid = mint_ids('P', 1, archive_root, used=_together and _together.ids)[0].lower()
     filename = stub_filename(clean_name, pid, surname=surname)
     path = stubs_dir / filename
     result.data['person_id'] = fmt_id_display(pid)

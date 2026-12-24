@@ -131,9 +131,9 @@ already perform by hand (issue #81) - a claim minted straight from
 The edit is **surgical**: only the one named claim's entry inside its source
 `.md` `## Claims` block is touched - its sibling claims, the block's key order,
 and any hand comments are preserved - mirroring `places geocode`'s surgical
-`places.yaml` edit and `process --more`'s frontmatter edit. The claim is located
-by scanning the `sources/` records directly (the `.md` files are the truth), so
-the command works even when `.cache/index.sqlite` is stale or absent. After a
+`places.yaml` edit and `process --more`'s frontmatter edit. The claim is read
+in its source file, which the index may name but never decides (the `.md` files
+are the truth, `_lib.locate_claim_records`), so the command works even when `.cache/index.sqlite` is stale or absent. After a
 write the command line brings the index up to date itself
 (`_lib.index_after_write`, #658); the engine's "run `fha index`" reminder is
 what shows when it cannot (no index yet, another fha command busy).
@@ -345,6 +345,8 @@ from _lib import (
     shell_flag,
     add_no_wait_argument,          # one run of `--from-file` at a time
     heavy_run_lock_or_refusal,
+    IdsInUse,
+    ids_in_use,
     index_after_write,    # the index catches up with each write in the same run (#658)
     event_role_gaps,     # an event claim naming several people says whose event it is (SPEC §8.3)
     SEX_IMPLYING_ROLES,
@@ -385,7 +387,7 @@ from _lib import (
     claims_in_text,
     find_person_record_path,
     listing_people_once,
-    find_source_record_path,
+    locate_source_record,
     fmt_id_display,
     convert_written_links,
     yaml_list_link_text,
@@ -430,7 +432,6 @@ from _lib import (
     reapply_newline,
     resolve_root_arg,
     result_fail,
-    scan_ids_in_tree,
     set_person_living,
     sqlite_cache_schema_status,
     write_text_exact_atomic,
@@ -1614,15 +1615,17 @@ _locate_claims = locate_claim_records
 
 def _find_claim_record(archive_root: Path, claim_id: str, *,
                        hint: Path | None = None) -> tuple[Path, dict] | None:
-    """Scan `sources/` for the record whose `## Claims` block holds `claim_id`.
+    """The source record whose `## Claims` block holds `claim_id`, as
+    `(path, claim_dict)`, or None.
 
-    Returns `(path, claim_dict)` for the first match, or None. The `.md` files
-    are archive truth, so this never consults `.cache/index.sqlite` - the write
-    must work even when the index is stale or has never been built.
+    The `.md` files are archive truth. The index may name the file, but the
+    claim counts only when it is read there, and sources/ is searched when it
+    is not, so the write goes to the right file even when the index is stale
+    or has never been built (`_lib.locate_claim_records`).
 
     `hint` is a record a caller already located the claim in (a batch's
     existence gate, #225): that one file is re-read - so the claim dict is
-    fresh even after an earlier write in the same batch - and the full scan
+    fresh even after an earlier write in the same batch - and the search
     runs only if the claim is no longer there.
     """
     target = normalize_id(claim_id)
@@ -3371,7 +3374,7 @@ def run_claim(
     # which source to refresh. Derived from the record's `_{S-id}.md` filename
     # suffix (`parse_filename`) rather than a second `read_record` parse of the
     # frontmatter: the suffix is the same identity convention
-    # `find_source_record_path` locates the file by, so it is both cheaper (pure
+    # `locate_source_record` locates the file by, so it is both cheaper (pure
     # string work, no re-parse) and reliable for any file that lives under
     # `sources/` at all. A record with no S-id suffix leaves the field None.
     parsed_name = parse_filename(record_path)
@@ -4415,7 +4418,7 @@ class SourceInHand:
     the run writes the record when all of them are in it."""
     path: Path
     text: str
-    ids: set[str]                                   # every id in the archive, and those drawn since
+    ids: IdsInUse                                   # every id in the archive, and those drawn since
     index: Callable[[], tuple]                      # `open_index_quietly`, for `recorded_kin_between`
     places: Callable[[], dict]                      # the arguments of `match_place_text_to_registry`
     kin_facts: Callable[[str, str], list[dict]]     # what the whole file says of who is a child of whom, for two people
@@ -4592,7 +4595,7 @@ def run_claim_new(
     if refusal is not None:
         return refusal
 
-    source_path = _in_hand.path if _in_hand else find_source_record_path(archive_root, sid)
+    source_path = _in_hand.path if _in_hand else locate_source_record(archive_root, sid)
     if source_path is None:
         return _notfound(
             result, _no_source(archive_root, sid),
@@ -4661,7 +4664,7 @@ def run_claim_new(
         if not (is_valid_id(claim_id) and id_type_of(claim_id) == 'C'):
             return _fail(result, 'invalid-id', f'{claim_id!r} is not a valid c-id. c-ids look like c-fd0000001a.')
         cid = normalize_id(claim_id)
-        if not _in_hand and cid in scan_ids_in_tree(archive_root):
+        if not _in_hand and ids_in_use(archive_root, [cid]):
             return _fail(
                 result, 'refused',
                 f'{fmt_id_display(cid)} already exists in the archive - the earlier '
@@ -4669,7 +4672,7 @@ def run_claim_new(
                 'then apply.')
     else:
         cid = 'c-0000000000' if _trial else mint_ids(
-            'C', 1, archive_root, existing=_in_hand and _in_hand.ids)[0]
+            'C', 1, archive_root, used=_in_hand and _in_hand.ids)[0]
     result.data['claim_id'] = fmt_id_display(cid)
 
     # Confidence is required on every claim (SPEC §8.5) and the same section

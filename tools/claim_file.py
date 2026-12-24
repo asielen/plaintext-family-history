@@ -60,8 +60,8 @@ from pathlib import Path
 import yaml
 
 from _lib import (
-    EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, FRONT_RE, KIN_INDEX_TABLES, Result, SOURCE_FRONTMATTER_KEY_ORDER,
-    VITAL_SUBJECT_ROLES, RecordedKin, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
+    EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, FRONT_RE, KIN_INDEX_TABLES, SOURCE_FRONTMATTER_KEY_ORDER,
+    VITAL_SUBJECT_ROLES, IdsInUse, RecordedKin, Result, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
     claim_pids_in_role, claim_role_pairs, claim_spouse_pids, claims_in_text, clean_role_word, fha_launcher,
     find_people_by_name, find_person_record_path, format_edtf_error, frontmatter_edit_problem, id_type_of,
     index_manifest_path, is_placeholder_name, is_valid_id, link_field_refs, list_person_file, listing_people_once,
@@ -228,8 +228,8 @@ class _Drafts:
         self.root, self.text, self.records, self.staging = root, text, records, staging
         self.new_claim, self.in_hand, self.dry_run = new_claim, in_hand, dry_run
         self.wrong: list[_Mistake] = []                 # the mistakes of the record in hand
-        self.ids = scan_ids_in_tree(root, but=drafts)
-        self.ids_before = set(self.ids)
+        self.ids_before = scan_ids_in_tree(root, but=drafts)
+        self.ids = IdsInUse(root, walked=self.ids_before)
         self.sources: dict[str, Path] = {}
         for path in sorted(walk_files(root / 'sources', suffix='.md')):
             parsed = parse_filename(path)
