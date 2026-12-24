@@ -39062,6 +39062,32 @@ def resolve_map_from_aliases(
     return {a: next(iter(ids)) for a, ids in idx.items() if len(ids) == 1}
 
 
+class AliasLookup:
+    """What a name or id means, asked of the index one name at a time.
+
+    `.get` answers as `resolve_map_from_aliases(conn, record_types)` would,
+    clashes and all, for a caller that needs the few names one file uses and
+    not the hundred thousand of the archive. The on-demand claim aliases are
+    left out: they hold bare claim ids, which no reader looks up by name, and a
+    full build registers them after everything else is read. An answer is kept,
+    so ask again with a new one after the names have changed."""
+
+    def __init__(self, conn: sqlite3.Connection,
+                 record_types: tuple[str, ...] | None = None) -> None:
+        self._conn = conn
+        self._record_types = record_types
+        self._answers: dict[str, str | None] = {}
+
+    def get(self, alias: str, default: str | None = None) -> str | None:
+        if alias not in self._answers:
+            ids = {row[0] for row in self._conn.execute(
+                "SELECT canonical_id FROM aliases WHERE alias = ? AND kind != 'claim'", (alias,))
+                if self._record_types is None or id_type_of(row[0]) in self._record_types}
+            self._answers[alias] = ids.pop() if len(ids) == 1 else None
+        found = self._answers[alias]
+        return default if found is None else found
+
+
 def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
                   ) -> list[tuple[str, str, int]]:
     """(canonical id, kind letter, line number) for every citation in `lines`,
@@ -39130,7 +39156,7 @@ def resync_place_page_rows(
         try:
             with conn:
                 conn.execute('BEGIN IMMEDIATE')
-                alias_map = resolve_map_from_aliases(conn)
+                alias_map = AliasLookup(conn)
                 for path in removed:
                     try:
                         rel = str(path.relative_to(archive_root))

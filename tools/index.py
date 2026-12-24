@@ -63,6 +63,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    AliasLookup,
     scan_caches_read_only,
     sqlite_readonly_uri,
     scan_caches_writable,
@@ -1284,6 +1285,29 @@ def _index_research_log_block(
         )
 
 
+def _note_if_taken(conn: sqlite3.Connection, taken: list[tuple[int, str]] | None,
+                   rank: int, reason: str, sql: str, args: tuple) -> None:
+    """Add `(rank, reason)` to `taken` when `sql` finds a row: the row that an
+    id is about to take the place of, read from another file. The index keeps
+    one row per id, so once it is written nothing shows there were two. A quick
+    update passes `taken` and stops for the lowest rank; a full build passes
+    None and keeps the last one, as it always has."""
+    if taken is not None and conn.execute(sql, args).fetchone():
+        taken.append((rank, reason))
+
+
+def _note_person_if_taken(conn: sqlite3.Connection, taken: list[tuple[int, str]] | None,
+                          pid: str, kind: str, rel: Path) -> None:
+    """`_note_if_taken` for the person file at `rel`: its id, when it is a
+    profile, and its (id, kind)."""
+    if kind == 'profile':
+        _note_if_taken(conn, taken, 0, f'two person records share the id {pid}',
+                       'SELECT 1 FROM persons WHERE id=? AND path != ?', (pid, str(rel)))
+    _note_if_taken(conn, taken, 1, f'two {kind} files share the id {pid}',
+                   'SELECT 1 FROM person_files WHERE person_id=? AND kind=? AND path != ?',
+                   (pid, kind, str(rel)))
+
+
 def _index_person(
     conn: sqlite3.Connection,
     path: Path,
@@ -1291,6 +1315,7 @@ def _index_person(
     on_parse_error=None,
     on_decode_error=None,
     texts: dict[Path, str] | None = None,
+    taken: list[tuple[int, str]] | None = None,
 ) -> None:
     """
     Index one person .md file into persons and person_files.
@@ -1339,6 +1364,8 @@ def _index_person(
     person it never saw. With the row there, every exporter's fail-closed
     read of the file (`_lib.read_restriction_marker` cannot decode it)
     withholds them, and `unknown` reads as living everywhere.
+
+    `taken` is a quick update's: see `_note_if_taken`.
     """
     if path.suffix.lower() != '.md':
         # SPEC §13 spells every person record `.md`, and the walker only ever
@@ -1363,6 +1390,7 @@ def _index_person(
             stem = path.stem
             surname = (stem.split('__')[0].replace('_', ' ').title()
                        if '__' in stem else None)
+            _note_person_if_taken(conn, taken, pid, 'profile', path.relative_to(archive_root))
             conn.execute(
                 '''INSERT OR REPLACE INTO persons
                    (id, name, surname, sex, living, tier, status, merged_into,
@@ -1433,6 +1461,7 @@ def _index_person(
     # just `id:`) stays a profile, which is what it is.
     is_person_record = carries_person_record_fields(meta)
     kind = person_file_kind(path, meta)
+    _note_person_if_taken(conn, taken, pid, kind, path.relative_to(archive_root))
 
     is_companion = kind != 'profile'
 
@@ -1653,8 +1682,11 @@ def _index_source(
     on_text_warning=None,
     rec_stat: tuple[int, int] | None = None,
     texts: dict[Path, str] | None = None,
+    taken: list[tuple[int, str]] | None = None,
 ) -> None:
     """Index one source markdown file.
+
+    `taken` is a quick update's: see `_note_if_taken`.
 
     `texts`, when given, keeps the file's text for the full build's citation
     scan (`_index_citations`), so it is not opened a second time.
@@ -1751,6 +1783,9 @@ def _index_source(
     else:
         pub_ok = None
 
+    _note_if_taken(conn, taken, 0, f'two source records share the id {sid}',
+                   'SELECT 1 FROM sources WHERE id=? AND path != ?',
+                   (sid, str(path.relative_to(archive_root))))
     conn.execute(
         '''INSERT OR REPLACE INTO sources
            (id, title, source_type, date_edtf, date_min, date_max,
@@ -1984,6 +2019,8 @@ def _index_source(
         value_org = optional_scalar(claim.get('value_org'))
         reviewed_by = optional_scalar(claim.get('reviewed_by'))
 
+        _note_if_taken(conn, taken, 1, f'two source records hold the claim id {cid}',
+                       'SELECT 1 FROM claims WHERE id=? AND source_id != ?', (cid, sid))
         conn.execute(
             '''INSERT OR REPLACE INTO claims
                (id, source_id, type, subtype, date_edtf, date_min, date_max,
@@ -2233,6 +2270,18 @@ _LOST_EVENT = (
 )
 
 
+class _KnownIds:
+    """`rid in known`: whether the index holds a person, source, claim or
+    place with that id, asked one id at a time."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def __contains__(self, rid: str) -> bool:
+        return any(self._conn.execute(f'SELECT 1 FROM {table} WHERE id=?', (rid,)).fetchone()
+                   for table in ('persons', 'sources', 'claims', 'places'))
+
+
 def _index_events(
     conn: sqlite3.Connection,
     archive_root: Path,
@@ -2254,13 +2303,9 @@ def _index_events(
     Returns the number of event files read. A file that will not read is
     reported through `on_parse_error` (or `on_decode_error`) and gets no row.
     """
-    # Without the claim aliases: a full build registers those after this, so
-    # an update that finds them already there must not see them either.
-    alias_map = _alias_map_without_claims(conn)
+    alias_map = AliasLookup(conn)
     survivors = _merge_survivors(conn)
-    known: set[str] = set()
-    for table in ('persons', 'sources', 'claims', 'places'):
-        known |= {r[0] for r in conn.execute(f'SELECT id FROM {table}')}
+    known = _KnownIds(conn)
 
     count = 0
     seen: set[str] = set()
@@ -3408,7 +3453,8 @@ def upsert_source(
 # What keeps it equal to a full rebuild: a record's rows come from its own file
 # plus two shared maps, the name map (`aliases`: which record a name, alias or
 # id means) and the merge map (which person a merged record now counts as). So
-# the update re-reads the changed files, compares both maps before and after,
+# the update re-reads the changed files, compares their names (and the merge
+# map) before and after,
 # and re-reads every other source that mentions a name or id whose meaning
 # changed (and re-checks the links of any other file that does). Re-reading a
 # referring source leaves both maps as they were, so the ripple stops after one
@@ -3922,25 +3968,57 @@ def _targeted_kind(rel: str) -> tuple[str | None, str]:
     return 'links', ''
 
 
-def _alias_map_without_claims(
-    conn: sqlite3.Connection, record_types: tuple[str, ...] | None = None,
-) -> dict[str, str]:
-    """`resolve_map_from_aliases` over every alias row except the on-demand
-    claim aliases: the map a full rebuild resolves with, since it registers
-    claim aliases only after its citation scan (`_register_cited_claim_aliases`)."""
-    idx: dict[str, set[str]] = {}
-    for alias, cid in conn.execute(
-            "SELECT alias, canonical_id FROM aliases WHERE kind != 'claim'"):
-        if record_types is not None and id_type_of(cid) not in record_types:
-            continue
-        idx.setdefault(alias, set()).add(cid)
-    return {a: next(iter(ids)) for a, ids in idx.items() if len(ids) == 1}
+def _record_ids(conn: sqlite3.Connection, table: str, rels) -> set[str]:
+    """The ids of the persons or sources the index reads from these files
+    (forward-slash paths) now."""
+    return {row[0] for row in _in_chunks(
+        conn, f'SELECT id FROM {table} WHERE path IN ({{}})', {_native(rel) for rel in rels})}
 
 
-def _changed_keys(old: dict[str, str], new: dict[str, str]) -> set[str]:
-    """Names and ids whose meaning differs between two alias maps: added,
-    gone (deleted, or now shared by two records) or pointing elsewhere."""
-    return {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
+def _names_of(conn: sqlite3.Connection, ids) -> dict[str, set[str]]:
+    """{record: every name and id that leads to it}, for these records, as the
+    index holds them now. Claim aliases are left out, as in `AliasLookup`."""
+    names: dict[str, set[str]] = {rid: set() for rid in ids}
+    for rid, alias in _in_chunks(
+            conn, "SELECT canonical_id, alias FROM aliases "
+            "WHERE kind != 'claim' AND canonical_id IN ({})", names):
+        names[rid].add(alias)
+    return names
+
+
+def _changed_meanings(conn: sqlite3.Connection, before: dict[str, set[str]],
+                      after: dict[str, set[str]],
+                      record_types: tuple[str, ...] | None = None) -> set[str]:
+    """Names and ids that mean another record than they did, or one where they
+    meant none or several, or the other way round.
+
+    `before` and `after` are `_names_of` for every record this update read
+    again, taken before the first was forgotten and now. No other record's
+    names moved, so who else holds a name now also held it then, and the old
+    meaning is known without keeping a copy of every name in the archive."""
+    def holders(names: dict[str, set[str]]) -> dict[str, set[str]]:
+        out: dict[str, set[str]] = {}
+        for rid, aliases in names.items():
+            if record_types is None or id_type_of(rid) in record_types:
+                for alias in aliases:
+                    out.setdefault(alias, set()).add(rid)
+        return out
+
+    was, now = holders(before), holders(after)
+    moved = {alias for alias in was.keys() | now.keys() if was.get(alias) != now.get(alias)}
+    others: dict[str, set[str]] = {}
+    for alias, rid in _in_chunks(
+            conn, "SELECT alias, canonical_id FROM aliases "
+            "WHERE kind != 'claim' AND alias IN ({})", moved):
+        if rid not in before and rid not in after and (
+                record_types is None or id_type_of(rid) in record_types):
+            others.setdefault(alias, set()).add(rid)
+
+    def meaning(held: dict[str, set[str]], alias: str) -> str | None:
+        ids = held.get(alias, set()) | others.get(alias, set())
+        return next(iter(ids)) if len(ids) == 1 else None
+
+    return {alias for alias in moved if meaning(was, alias) != meaning(now, alias)}
 
 
 def _probe_for(key: str) -> str:
@@ -4770,8 +4848,15 @@ def _apply_targeted(
             manifest[rel] = _mtime_or_none(root / rel)
         _set_meta(conn, _ROOTS_KEY, roots_now)
 
-    old_pl = _alias_map_without_claims(conn, ('P', 'L'))
-    old_links = _alias_map_without_claims(conn)
+    def people_and_places() -> set[str]:
+        ids = _record_ids(conn, 'persons', by_kind['person'])
+        if by_kind['places']:
+            ids |= {row[0] for row in conn.execute('SELECT id FROM places')}
+        return ids
+
+    # Every name of the records read again below, as it stands before each is
+    # forgotten (`_changed_meanings`).
+    names_before = _names_of(conn, people_and_places())
     old_survivors = _merge_survivors(conn)
 
     # 0. Places: the whole list, read again as a rebuild reads it. A name or
@@ -4828,36 +4913,26 @@ def _apply_targeted(
     for rel in by_kind['person']:
         _forget_person_file(conn, _native(rel))
         citation_paths.add(rel)
-    known_people = dict(conn.execute('SELECT id, path FROM persons'))
-    known_files = {(p, k): path for p, k, path in conn.execute(
-        'SELECT person_id, kind, path FROM person_files')}
     for rel in by_kind['person']:
         path = root / rel
         if not path.is_file():
             continue
-        native = _native(rel)
-        _index_person(conn, path, root, on_parse_error, on_decode_error)
-        for (pid,) in conn.execute('SELECT id FROM persons WHERE path=?', (native,)):
-            if known_people.get(pid, native) != native:
-                raise _FullRebuildNeeded(f'two person records share the id {pid}',
-                                         paths=[rel])
-            known_people[pid] = native
-        for pid, kind in conn.execute(
-                'SELECT person_id, kind FROM person_files WHERE path=?', (native,)):
-            if known_files.get((pid, kind), native) != native:
-                raise _FullRebuildNeeded(f'two {kind} files share the id {pid}',
-                                         paths=[rel])
-            known_files[(pid, kind)] = native
+        taken: list[tuple[int, str]] = []
+        _index_person(conn, path, root, on_parse_error, on_decode_error, taken=taken)
+        if taken:
+            raise _FullRebuildNeeded(min(taken)[1], paths=[rel])
 
     # 2. Sources: the changed ones, plus every source that mentions a name or
     # id whose meaning the people and places above changed (a rename, a new
     # namesake, an alias, a merge, a deletion).
-    new_pl = _alias_map_without_claims(conn, ('P', 'L'))
     new_survivors = _merge_survivors(conn)
     moved = {p for p in old_survivors.keys() | new_survivors.keys()
              if old_survivors.get(p) != new_survivors.get(p)}
     probe_keys: dict[str, str] = {}
-    for key in sorted(_changed_keys(old_pl, new_pl) | moved):
+    changed = _changed_meanings(
+        conn, names_before, _names_of(conn, names_before.keys() | people_and_places()),
+        ('P', 'L'))
+    for key in sorted(changed | moved):
         probe_keys.setdefault(_probe_for(key), key)
     matched = _scan_md_for(root, set(probe_keys), unreadable) if probe_keys else {}
     sources_root = root / 'sources'
@@ -4879,32 +4954,23 @@ def _apply_targeted(
         manifest[rel] = _mtime_or_none(root / rel)
         referrers.append(rel)
     kin_people = _kin_people(conn, by_kind['source'] + referrers)
+    names_before.update(_names_of(
+        conn, _record_ids(conn, 'sources', by_kind['source'] + referrers)))
     for rel in by_kind['source'] + referrers:
         _forget_source_file(conn, _native(rel))
         citation_paths.add(rel)
-    known_sources = dict(conn.execute('SELECT id, path FROM sources'))
-    known_claims = {r[0] for r in conn.execute('SELECT id FROM claims')}
+    links = AliasLookup(conn, ('P', 'L'))
     for rel in by_kind['source'] + referrers:
         path = root / rel
         if not path.is_file():
             continue
-        native = _native(rel)
-        _index_source(conn, path, root, fha_config, new_pl, on_parse_error,
+        taken = []
+        _index_source(conn, path, root, fha_config, links, on_parse_error,
                       on_decode_error, survivors=new_survivors,
-                      text_stats=text_stats, on_text_warning=text_warning_for(rel))
-        for (sid,) in conn.execute('SELECT id FROM sources WHERE path=?', (native,)):
-            if known_sources.get(sid, native) != native:
-                raise _FullRebuildNeeded(f'two source records share the id {sid}',
-                                         paths=[rel])
-            known_sources[sid] = native
-            claim_ids = {r[0] for r in conn.execute(
-                'SELECT id FROM claims WHERE source_id=?', (sid,))}
-            shared = claim_ids & known_claims
-            if shared:
-                raise _FullRebuildNeeded(
-                    f'two source records hold the claim id {sorted(shared)[0]}',
-                    paths=[rel])
-            known_claims |= claim_ids
+                      text_stats=text_stats, on_text_warning=text_warning_for(rel),
+                      taken=taken)
+        if taken:
+            raise _FullRebuildNeeded(min(taken)[1], paths=[rel])
     kin_people |= _kin_people(conn, by_kind['source'] + referrers)
 
     # 3. Notes: each changed note's search text; the questions file and the
@@ -4936,15 +5002,21 @@ def _apply_targeted(
         manifest[rel] = None
     citation_paths |= set(event_rels) | gone
     read |= set(event_rels) | gone
+    names_before.update(_names_of(
+        conn, {row[0] for row in conn.execute('SELECT id FROM events')}))
     _clear_event_rows(conn)
     _index_events(conn, root, unreadable_dir_recorder(events_unreadable),
                   on_parse_error, on_decode_error)
     unreadable.extend(events_unreadable)
 
     # 5. Links: every file whose `[[…]]` links may now resolve differently.
-    links_map = _alias_map_without_claims(conn)
+    reread_now = (people_and_places()
+                  | _record_ids(conn, 'sources', by_kind['source'] + referrers)
+                  | {row[0] for row in conn.execute('SELECT id FROM events')})
+    changed = _changed_meanings(
+        conn, names_before, _names_of(conn, names_before.keys() | reread_now))
     link_probes: dict[str, str] = {}
-    for key in sorted(_changed_keys(old_links, links_map)):
+    for key in sorted(changed):
         link_probes.setdefault(_probe_for(key), key)
     extra = set(link_probes) - set(probe_keys)
     if extra:
@@ -4964,7 +5036,7 @@ def _apply_targeted(
     # A claim's on-demand alias can change when a file here cites it, before or
     # after, or when a source read again holds it.
     claims = _cited_claims(conn, citation_paths)
-    _rescan_citations(conn, root, citation_paths, links_map)
+    _rescan_citations(conn, root, citation_paths, AliasLookup(conn))
     claims |= _cited_claims(conn, citation_paths)
     claims |= {row[0] for row in _in_chunks(
         conn, 'SELECT id FROM claims WHERE source_id IN '

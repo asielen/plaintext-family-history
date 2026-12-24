@@ -315,6 +315,84 @@ class UpdateCostTests(unittest.TestCase):
             self.assertEqual([call.args[1] for call in register.call_args_list],
                              [{_rid('c', 12)}])
 
+    # ── A whole update ───────────────────────────────────────────────────────
+
+    def test_accepting_an_ordinary_fact(self) -> None:
+        cost = self.cost(lambda root: self.edit(
+            root, _source_rel(3), 'status: suggested', 'status: accepted'))
+        self.assert_flat(cost, 'steps')
+        self.assert_flat(cost, 'files')
+
+    def test_taking_back_a_birth(self) -> None:
+        cost = self.cost(lambda root: self.edit(
+            root, _source_rel(3), 'type: birth', 'type: birth\n  negated: true'))
+        self.assert_flat(cost, 'steps')
+        self.assert_flat(cost, 'files')
+
+    def test_editing_a_profile(self) -> None:
+        cost = self.cost(lambda root: self.edit(
+            root, _person_rel(3), 'A made-up person', 'An invented person'))
+        self.assert_flat(cost, 'steps')
+        self.assert_flat(cost, 'files')
+
+    def test_a_second_record_with_the_same_id_is_noticed(self) -> None:
+        # Both files are read in one update, so neither is there beforehand.
+        def change(root: Path) -> list[Path]:
+            _write(root, _source_rel(900), _source_text(900))
+            _write(root, 'sources/other/copy.md', _source_text(900))
+            _write(root, _person_rel(4000), f'---\nid: {_rid("p", 4000)}\nname: Ann\n---\n')
+            _write(root, 'people/copy.md', f'---\nid: {_rid("p", 4000)}\nname: Ann\n---\n')
+            return [root / _source_rel(900), root / 'sources/other/copy.md',
+                    root / _person_rel(4000), root / 'people/copy.md']
+        root = Path(self._own.name) / 'twice'
+        shutil.copytree(self.template[SMALL], root)
+        result = index.update_index(root, {}, paths=change(root))
+        # Each pair takes two passes: one copy is left waiting, then the other.
+        self.assertEqual(sorted(result.data['duplicates']),
+                         [f'two person records share the id {_rid("p", 4000)}'] * 2
+                         + [f'two source records share the id {_rid("s", 900)}'] * 2)
+
+
+class ChangedNamesTests(unittest.TestCase):
+    """`_changed_meanings` and `AliasLookup` against the map of every name."""
+
+    def test_the_answers_are_the_whole_maps(self) -> None:
+        import random
+        rng = random.Random(7)
+        names = ['ann', 'bob', 'cara', 'dan', 'fairview', 'eve']
+        records = [_rid(kind, n) for kind in 'pls' for n in range(4)]
+        for _round in range(300):
+            conn = sqlite3.connect(':memory:')
+            conn.executescript(index._DDL)
+
+            def give_names(ids) -> None:
+                conn.executemany(
+                    'INSERT INTO aliases VALUES (?,?,?)',
+                    [(name, rid, 'name') for rid in ids
+                     for name in rng.sample(names, rng.randint(0, 3))])
+
+            give_names(records)
+            conn.execute("INSERT INTO aliases VALUES ('ann', ?, 'claim')", (records[0],))
+            touched = rng.sample(records, rng.randint(1, 6))
+            kinds = rng.choice([None, ('P', 'L')])
+            before = index._names_of(conn, touched[1:])   # the first one is new
+            conn.execute('DELETE FROM aliases WHERE canonical_id = ?', (touched[0],))
+            maps = []
+            for step in range(2):
+                conn.execute("DELETE FROM aliases WHERE kind = 'claim'")
+                maps.append(_lib.resolve_map_from_aliases(conn, kinds))
+                if step == 0:
+                    conn.executemany('DELETE FROM aliases WHERE canonical_id = ?',
+                                     [(rid,) for rid in touched])
+                    give_names(touched)
+            want = {name for name in names if maps[0].get(name) != maps[1].get(name)}
+            self.assertEqual(index._changed_meanings(
+                conn, before, index._names_of(conn, touched), kinds), want)
+            lookup = _lib.AliasLookup(conn, kinds)
+            self.assertEqual({n: lookup.get(n) for n in names},
+                             {n: maps[1].get(n) for n in names})
+            conn.close()
+
 
 class MixedChangesTests(unittest.TestCase):
     """One change after another on the same index, each one read by the quick
@@ -428,6 +506,48 @@ class MixedChangesTests(unittest.TestCase):
         self.check('the record put back')
         (self.root / _source_rel(4)).unlink()
         self.check('a deleted record')
+
+    def test_names_change_hands(self) -> None:
+        anna = _person_rel(8)   # named in record 2, by name and by id
+        self.edit(anna, ('name: Test8 Hartley', 'name: Anna Hartley'))
+        self.check('a person renamed: record 2 still has the old name')
+        self.edit(anna, ('tier: stub', 'tier: stub\nalso_known_as: [Test8 Hartley, Nan]'))
+        self.check('the old name added as another name')
+        self.edit(_person_rel(10), ('name: Test10 Hartley', 'name: Thomas Hartley'))
+        self.check('a name written without brackets no longer leads anywhere')
+        self.edit(_source_rel(2), ('Test10 Hartley', 'Thomas Hartley'))
+        self.check('the record follows, still without brackets')
+        self.write(_person_rel(70), f'---\nid: {_rid("p", 70)}\nname: Thomas Hartley\n'
+                                    'living: false\n---\n')
+        self.check('two people with one name')
+        self.edit(_person_rel(70), ('living: false', 'living: false\nstatus: merged\n'
+                                    f'merged_into: {_rid("p", 10)}'))
+        self.check('one merged into the other')
+        self.edit(_person_rel(9), ('living: false', 'living: false\nstatus: merged\n'
+                                   f'merged_into: {_rid("p", 10)}'))
+        self.check('a person named by id alone merged into another')
+        (self.root / _person_rel(10)).unlink()
+        self.check('the person they were merged into deleted')
+
+    def test_a_name_in_a_note_a_place_and_another_record(self) -> None:
+        self.write('places/places.yaml', f'- {{id: {_rid("l", 1)}, name: Fairview}}\n')
+        self.edit(_source_rel(2), ('type: residence', 'type: residence\n  place: Fairview'),
+                  ('created:', 'places: ["[[Fairview]]"]\ncreated:'))
+        self.write('notes/walk.md', 'From [[Fairview]] with [[test8 hartley|Anna]] and '
+                                    '[[record-3]] to [[Test\u00e9 Hartley]].\n')
+        self.check('a place, and a note')
+        self.write('places/places.yaml',
+                   f'- {{id: {_rid("l", 1)}, name: Fair View, alt_names: [Old Fairview]}}\n')
+        self.check('the place renamed')
+        self.write('places/places.yaml',
+                   f'- {{id: {_rid("l", 1)}, name: Fair View, alt_names: [Fairview]}}\n')
+        self.check('its old name kept as another name')
+        self.edit(_source_rel(3), ('record-3]\n', 'letter-3]\n'))
+        self.check("a record's own name changed")
+        self.edit(_person_rel(8), ('name: Test8 Hartley', 'name: Test\u00e9 Hartley'))
+        self.check('a person takes the name the note already used')
+        os.replace(self.root / _person_rel(8), self.root / _person_rel(8).replace('test8', 'teste'))
+        self.check('and their file is renamed')
 
     def test_an_event_and_a_transcript(self) -> None:
         event = f'events/wedding_{_rid("e", 1)}.md'
