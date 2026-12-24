@@ -1560,14 +1560,18 @@ class PortraitTests(_Base):
                     self.assertEqual(self.off(), [])
 
     def test_two_photos_of_one_name_in_two_folders(self) -> None:
-        # The one in the folder he wrote, whichever the catalog read first, and
+        # The one at the place he wrote, whichever the catalog read first, and
         # also when it came after the catalog's last look.
         there, short = 'photos/1910/edwin-and-nora.jpg', '1910/edwin-and-nora.jpg'
-        for order in ((self.PHOTO, there), (there, self.PHOTO)):
-            with contextlib.closing(sqlite3.connect(':memory:')) as conn:
-                conn.execute('CREATE TABLE photos (path, is_primary, source_id)')
-                conn.executemany('INSERT INTO photos VALUES (?, 1, NULL)', [(path,) for path in order])
-                self.assertEqual(_lib.catalog_photo_named(conn, short), there)
+        for written, meant, other in (
+                (short, there, self.PHOTO),
+                ('nora.jpg', 'photos/nora.jpg', 'photos/1910/nora.jpg'),
+                ('rose/nora.jpg', 'photos/rose/nora.jpg', 'photos/albums/rose/nora.jpg')):
+            for order in ((meant, other), (other, meant)):
+                with self.subTest(written=written), contextlib.closing(sqlite3.connect(':memory:')) as conn:
+                    conn.execute('CREATE TABLE photos (path, is_primary, source_id)')
+                    conn.executemany('INSERT INTO photos VALUES (?, 1, NULL)', [(path,) for path in order])
+                    self.assertEqual(_lib.catalog_photo_named(conn, written), meant)
         scan_photos(self.a.root)
         self.a.write(there, 'jpg')
         for way in (there, short):
