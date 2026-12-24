@@ -85,6 +85,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `stubs.py` | fha stubs: mint person stubs for unresolved P-id references |
 | `views.py` | fha views: generate view files from the index |
 | `wikitree.py` | fha wikitree: render a curated profile to the WikiTree dialect |
+| `word_list.py` | Which files can hold what was typed, so that `fha find --text` opens only those; `fha index` fills the list, `.cache/word-list.sqlite` (TOOLING §4a) |
 | `working_copy.py` | fha working-copy: working-copy mode for a synced records core |
 | `xref.py` | fha xref: cross-reference pass over the claim index |
 

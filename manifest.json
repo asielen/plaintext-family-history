@@ -1739,14 +1739,14 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "61165065cabd4ef0fd1a099aed75494e7b2657aa3a40b3085c18b61fcb52ade7",
+      "sha256": "ce9dc62d507e2e1618062521a3514648d41e71a5a38bcaefddc10de5b0d2d934",
       "spec_version": "2.98",
       "src": "tools/README.md"
     },
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "e0ed2741cab7a7bf952da6e54bd41f094c55980033ef46054c009213f0b0e837",
+      "sha256": "74d146c7645a4b18ff92d0b849d593c682b99f65515006a40e1cf6e182adc1c3",
       "spec_version": "2.98",
       "src": "tools/_lib.py"
     },
@@ -1984,7 +1984,7 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "aa1accedca2298a84e4dcf6455895e7a71892fa8880186881efe147db1feeaf5",
+      "sha256": "199281bebde2a1edb7b0bcea1ba591a9cc8a47e122f64c0a369c30550e34370d",
       "spec_version": "2.98",
       "src": "tools/find.py"
     },
@@ -2012,21 +2012,21 @@
     {
       "path": ".fha/tools/index.py",
       "category": "operating",
-      "sha256": "b985e8efc72815720154206907d6ec09e5b8aeff0df24b79de139bba91ed78a1",
+      "sha256": "697ca5ce8d8b42f954b2e20855404e981d0b37ec07d1ec66280e9e3b6cb39fcd",
       "spec_version": "2.98",
       "src": "tools/index.py"
     },
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "a31175484e30c4798e7508a988ae1829cc0fac15f2715a0f043cbc4d52eec95a",
+      "sha256": "5e0875ea43f2869020c4081cadcd401bc634bbab1ecddc93d2de18757668ac1a",
       "spec_version": "2.98",
       "src": "tools/index_code.json"
     },
     {
       "path": ".fha/tools/index_code.py",
       "category": "operating",
-      "sha256": "a7efee736d7bd3b60b69e5c5203cf570052ee90387a8b8090b095ca09df3a899",
+      "sha256": "03dc122c2fa317d3e7c53fd165aa51b04b0a226d1e87027a92c0aadcefd54edb",
       "spec_version": "2.98",
       "src": "tools/index_code.py"
     },
@@ -3165,6 +3165,13 @@
       "src": "tools/wikitree_templates.yaml"
     },
     {
+      "path": ".fha/tools/word_list.py",
+      "category": "operating",
+      "sha256": "2b7a3837633b0fdce4425922ac4b5ff1cf994c4f0c3daae2ddb033e6aea5d392",
+      "spec_version": "2.98",
+      "src": "tools/word_list.py"
+    },
+    {
       "path": ".fha/tools/working_copy.py",
       "category": "operating",
       "sha256": "9dbce589df584d075027fed89a0670e8036c67b1c86d7852ebe0a017998469b1",
@@ -3238,7 +3245,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "ba85b773733ead8bdd9f5be95ad3f57b23418b1247f2217bb3549c224edaddac",
+      "sha256": "ec453f7532c06dd59f397e441217eecd0c3267349568b99aa11eaa75910f0ca5",
       "spec_version": "2.98"
     },
     {
@@ -3287,7 +3294,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "b130703fa678707c2ea148db1a2b67090774e124822e846759880140e82a17f0",
+      "sha256": "9a325cbff76788d92b4aa16477dfeb348e5d052cf11344e6c9746655cc409d99",
       "spec_version": "2.98",
       "src": "TOOLING.md"
     },
