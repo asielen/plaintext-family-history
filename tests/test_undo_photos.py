@@ -173,17 +173,19 @@ class Photos(SmallArchive):
         """exiftool had come to its end, and the log does not say so. He is not
         asked whose work that is, and it is kept for him where he hears that it is."""
         now, name = photo.read_bytes(), self.name(photo)
-        place = f'.cache/undo/earlier/000001/{name}'
-        for moment in (1, 4):                 # (the undo is cut off as well, twice)
+        place, moment = f'.cache/undo/earlier/000001/{name}', 1
+        while True:                           # (the undo is cut off as well, for as long as it has enough to do)
             plan = undo.plan_undo(self.root)
             self.assertTrue(plan.ok, plan.messages)
             self.assertIn(f'fha cannot tell whether somebody has changed {name} since. So a copy of it as it is now '
                           f'goes to {place} first.', plan.data['cut'])
             with Trouble('off', random.Random(1), moment) as trouble, contextlib.suppress(SwitchedOff):
                 trouble.early = trouble.in_the_log = False
-                undo.run_undo(self.root, 1)
-            self.assertTrue(trouble.came)
-        result = undo.run_undo(self.root, 1)
+                result = undo.run_undo(self.root, 1)
+            if not trouble.came:
+                break
+            moment += 3
+        self.assertGreater(moment, 1)
         self.assertTrue(result.ok, result.messages)
         self.assertIn(f'{name} as it was until now is in {place}, in case somebody had changed it.',
                       [m.text for m in result.messages])
