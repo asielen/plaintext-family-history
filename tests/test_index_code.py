@@ -63,8 +63,9 @@ def _add_line_to(path: Path, function: str) -> None:
 
 
 def _running_from(tools: Path):
-    """As if the tools in this folder were the ones running."""
-    return mock.patch.object(_lib, '__file__', str(tools / '_lib.py'))
+    """As if the tools in this folder, as they are now, were the ones that
+    had just been started."""
+    return mock.patch.object(_lib, '_RUNNING_FINGERPRINT', _lib.fingerprint_of_tools(tools))
 
 
 class CommittedAnswerTests(unittest.TestCase):
@@ -92,8 +93,7 @@ class RealToolsEditedTests(unittest.TestCase):
     def _fingerprint(self) -> str:
         """What the edited tools answer once write-manifest has run."""
         index_code.write_index_code(self.tools)
-        with _running_from(self.tools):
-            return _lib.tools_fingerprint()
+        return _lib.fingerprint_of_tools(self.tools)
 
     def _assert_each_is_seen(self, functions: list[str]) -> None:
         before = _lib.tools_fingerprint()
@@ -153,8 +153,7 @@ class DoubtMeansRebuildTests(unittest.TestCase):
         self.good = self._now()
 
     def _now(self) -> str:
-        with _running_from(self.tools):
-            return _lib.tools_fingerprint()
+        return _lib.fingerprint_of_tools(self.tools)
 
     def test_a_hand_edit_or_half_an_update(self) -> None:
         # Either file from another version than the answer: even a comment.
@@ -246,10 +245,9 @@ class SmallToolsTests(unittest.TestCase):
         self.assertNotEqual(self._code('towns()\n', lib).fingerprint, first.fingerprint)
         # ... and the running tools notice a hand edit of it.
         index_code.write_index_code(self.tools)
-        with _running_from(self.tools):
-            kept = _lib.tools_fingerprint()
-            data.write_text('{"a": 3}', encoding='utf-8')
-            self.assertNotEqual(_lib.tools_fingerprint(), kept)
+        kept = _lib.fingerprint_of_tools(self.tools)
+        data.write_text('{"a": 3}', encoding='utf-8')
+        self.assertNotEqual(_lib.fingerprint_of_tools(self.tools), kept)
 
 
 # Runs in a Python of its own, so nothing another test left in memory hides a
@@ -352,10 +350,13 @@ class IndexKeptOrRebuiltTests(unittest.TestCase):
                         ignore=shutil.ignore_patterns('.cache'))
         self.config = _lib.load_fha_yaml(self.root)
         self.tools = _tools_copy(Path(tmp.name) / 'tools')
+        self._start_the_tools()
+        index.build_index(self.root, self.config)
+
+    def _start_the_tools(self) -> None:
         running = _running_from(self.tools)
         running.start()
         self.addCleanup(running.stop)
-        index.build_index(self.root, self.config)
 
     def _update(self) -> dict:
         return index.update_index(self.root, self.config, changed=True).data
@@ -380,6 +381,7 @@ class IndexKeptOrRebuiltTests(unittest.TestCase):
     def test_new_tools_for_the_site_keep_the_index(self) -> None:
         _add_line_to(self.tools / '_lib.py', 'load_site_module')
         index_code.write_index_code(self.tools)
+        self._start_the_tools()
         self.assertGreater(self._privacy_answers(), 0)
         self.assertIsNone(self._update()['fallback'])
         kept = index_table_rows(self.root / '.cache' / 'index.sqlite')
@@ -389,8 +391,45 @@ class IndexKeptOrRebuiltTests(unittest.TestCase):
     def test_a_new_privacy_rule_trusts_no_row_and_rebuilds(self) -> None:
         _add_line_to(self.tools / '_lib.py', 'person_restricted_names')
         index_code.write_index_code(self.tools)
+        self._start_the_tools()
         self.assertEqual(self._privacy_answers(), 0)
         self.assertIn('tools have changed', self._update()['fallback'])
+
+
+# A program that goes on after its files were replaced: it loads the tools, an
+# update puts new ones in their place, and then it writes the index.
+_UPDATED_UNDER_IT = r'''
+import os, sys
+from pathlib import Path
+root, tools, new = map(Path, sys.argv[1:4])
+sys.path.insert(0, str(tools))
+import _lib, index
+for path in new.iterdir():
+    os.replace(path, tools / path.name)
+index.build_index(root, _lib.load_fha_yaml(root))
+'''
+
+
+class UpdatedWhileRunningTests(unittest.TestCase):
+    def test_rows_of_an_older_program_never_pass_for_new_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, tools, new = (Path(td) / name for name in ('archive', 'tools', 'new'))
+            shutil.copytree(ROOT / 'example-archive', root,
+                            ignore=shutil.ignore_patterns('.cache'))
+            _tools_copy(tools)
+            _tools_copy(new)
+            _add_line_to(new / '_lib.py', 'read_record')
+            index_code.write_index_code(new)
+
+            def run(*args) -> str:
+                done = subprocess.run([sys.executable, '-X', 'utf8', *map(str, args)],
+                                      capture_output=True, text=True, encoding='utf-8')
+                self.assertIn(done.returncode, (0, 1), done.stderr[-2000:])
+                return done.stdout
+            run('-c', _UPDATED_UNDER_IT, root, tools, new)
+            update = (tools / 'index.py', '--root', root, '--changed')
+            self.assertIn('tools have changed', run(*update))
+            self.assertNotIn('tools have changed', run(*update))
 
 
 if __name__ == '__main__':

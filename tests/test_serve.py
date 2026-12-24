@@ -137,6 +137,24 @@ class _ServeCase(unittest.TestCase):
         return row
 
 
+class ToolsUpdatedTests(_ServeCase):
+    """`fha update-tools` while the workbench is open: the old program is
+    still at work, so every page says to start it again."""
+
+    def test_every_page_says_so_and_only_then(self) -> None:
+        said = serve._TOOLS_UPDATED_TEXT.encode()
+        pages = ('/', '/review', '/inbox')
+        for path in pages:
+            self.assertNotIn(said, self.req('GET', path)[1], path)
+        with mock.patch.object(serve, '_TOOL_FILES_AT_START', {'index.py': (1, 1)}):
+            for path in pages:
+                status, body, headers = self.req('GET', path)
+                self.assertEqual(status, 200)
+                self.assertEqual(body.count(said), 1, path)
+                self.assertEqual(headers['Content-Length'], str(len(body)))
+            self.assertNotIn(said, self.req('GET', '/api/find?q=hartley')[1])
+
+
 class HomeAndChromeTests(_ServeCase):
     def test_home_ok_with_servebar_and_csrf(self):
         s, d, h = self.req('GET', '/')

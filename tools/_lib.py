@@ -23695,10 +23695,10 @@ def code_file_hash(paths: Iterable[Path]) -> str:
     return digest.hexdigest()[:16]
 
 
-def tools_fingerprint() -> str:
-    """A short hash of the code that decides what is in the index. A full
-    rebuild stores it in `meta`. A targeted update run by tools with another
-    fingerprint rebuilds everything, because they may read the same file into
+def fingerprint_of_tools(here: Path) -> str:
+    """A short hash of the code in a tools folder that decides what is in the
+    index. A full rebuild stores it in `meta`. A targeted update run by tools
+    with another fingerprint rebuilds everything, because they may read the same file into
     different rows (`fha update-tools`), and `IndexedPrivacyFacts` trusts no
     `record_privacy` row made under another fingerprint: a row holds values
     worked out by the code of its day (`person_restricted_names`,
@@ -23712,7 +23712,6 @@ def tools_fingerprint() -> str:
     one is not (a tool edited by hand, an update cut short), or the answer is
     missing, the fingerprint is the hash of the whole files: a doubt means a
     rebuild, never a kept index."""
-    here = Path(__file__).resolve().parent
     files = set(INDEX_CODE_SOURCES)
     try:
         stored = json.loads((here / INDEX_CODE_FILE).read_text(encoding='utf-8'))
@@ -23724,6 +23723,20 @@ def tools_fingerprint() -> str:
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass   # no answer to go by: the whole files
     return code_file_hash(here / name for name in sorted(files))
+
+
+# Taken once, as this file loads. `fha update-tools` can put new files on the
+# disk while an older program is still at work (`fha serve` left open, a long
+# `fha index`), and that program goes on making rows by the old rules.
+_RUNNING_FINGERPRINT = fingerprint_of_tools(Path(__file__).resolve().parent)
+
+
+def tools_fingerprint() -> str:
+    """`fingerprint_of_tools` for the tools that are running, whatever has
+    become of their files since. Every stamp and every check uses this, so an
+    index an older program wrote is rebuilt by the next command of the new
+    tools."""
+    return _RUNNING_FINGERPRINT
 
 
 class RecordPrivacyFacts(NamedTuple):
