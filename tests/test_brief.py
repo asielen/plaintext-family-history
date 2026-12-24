@@ -744,6 +744,28 @@ class NearNamesTests(unittest.TestCase):
             who = self.ask(who=['Anne Tolley'], year='1889', kind='burial')['who'][0]
         self.assertEqual((_ids(who['alike']), who['rest']['alike']), ([ANN], [ANNA]))
 
+    def test_of_many_near_deaths_the_nearest_are_listed_and_the_rest_counted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _near_names(tmp)
+            years = {f'p-b00000000{n}': year for n, year in enumerate((1891, 1890, 1887, 1889, 1888), start=1)}
+            for pid in years:
+                _person(root, pid, 'Ann Tolley')
+            _source(root, 3, 'Tolley burials', '', [
+                _claim(30 + n, 'death', 'Ann died', f'deceased: {pid}', str(year))
+                for n, (pid, year) in enumerate(years.items())])
+            _index(root)
+            with mock.patch.dict(brief.SHOWN, alike=1, near=2):
+                who = _ask(root, {'who': ['Anne Tolley'], 'year': '1889', 'kind': 'death'})[0]['who'][0]
+                code, out, _err = _quietly(fha.main, ['brief', '--root', str(root), '--who', 'Anne Tolley',
+                                                      '--year', '1889', '--kind', 'death'])
+        # A year alone may be one off and still fit (1888, 1889, 1890). Of the others the nearest comes first.
+        self.assertEqual(_ids(who['alike']), ['p-b000000002', 'p-b000000004', 'p-b000000005'])
+        self.assertEqual(who['rest']['alike'], [ANN, 'p-b000000001', 'p-b000000003'])
+        self.assertEqual((who['more_alike'], who['more_near']), (4, 3))      # and Anna, thirty years off
+        self.assertEqual(code, 0)
+        self.assertIn('  and 4 more who sound alike, 3 of them with a birth or a death within 2 years of that date: '
+                      'fha find --sounds-like "Anne Tolley"', out)
+
     def test_equals_is_not_said_while_a_namesake_fits(self) -> None:
         a = self.ask(who=['John Smithers'], year='1885', kind='census', place='Fairview')
         carry = a['who'][0]['carry']

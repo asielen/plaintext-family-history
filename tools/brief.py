@@ -121,7 +121,7 @@ _TABLES = find._SEARCH_REQUIRED_TABLES + (
 _KEYS = ('who', 'place', 'year', 'date', 'kind', 'page')
 MAX_RECORDS = 100
 # How many of each the brief shows; the rest are counted, with the command that lists them.
-SHOWN = {'people': 4, 'alike': 3, 'places': 3, 'said': 4, 'here': 3, 'open': 3, 'clashes': 4}
+SHOWN = {'people': 4, 'alike': 3, 'near': 8, 'places': 3, 'said': 4, 'here': 3, 'open': 3, 'clashes': 4}
 # The facts of everyone who fits are looked at. Research files are opened one by
 # one, so for a very common name only this many are, and the answer says so.
 _RESEARCH_READ = 50
@@ -134,7 +134,8 @@ _PAGES_READ, _NEAR_READ = 200, 10
 _SAME_KIND = {'census': ('census', 'residence'), 'residence': ('residence', 'census')}
 _ONCE = ('birth', 'baptism', 'death', 'burial')      # these happen once in a life
 _COUPLE = ('marriage', 'divorce')
-# A sound-alike with a birth, baptism, death or burial this many years off or fewer is always shown.
+# A sound-alike with a birth, baptism, death or burial this many years off or fewer is shown beside
+# the first ones, SHOWN['near'] of them at most.
 _NEAR_YEARS = 2
 _LEFT_OUT = ('rejected', 'superseded')
 _NEW, _GUESS, _PARTNER = 'new-record', 'estimate', 'p-zzzzzzzzzz'   # stand-ins in the date rules
@@ -689,14 +690,14 @@ class _Brief:
             c['type'] in _ONCE and claim_has_dates(*_bounds(c)) and compare.claim_about_fact(
                 pid, c['type'], c['type'], c['people']) for c in claims)
 
-    def _near_in_years(self, pid: str, record: dict, part: str) -> bool:
-        """Does a birth, baptism, death or burial of this person's own, or an
-        estimate of one, lie within `_NEAR_YEARS` of the date asked about? For
-        somebody's own birth or death only that fact counts, a baptism for a
-        birth and a burial for a death: being born in the year another person
-        died tells nothing."""
+    def _near_in_years(self, pid: str, record: dict, part: str) -> int | None:
+        """How many years a birth, baptism, death or burial of this person's
+        own, or an estimate of one, lies from the date asked about; None when
+        that is more than `_NEAR_YEARS`. For somebody's own birth or death only
+        that fact counts, a baptism for a birth and a burial for a death: being
+        born in the year another person died tells nothing."""
         if not record['date']:
-            return False
+            return None
         facts = ('birth', 'death')
         if part == 'own' and record['kind'] in _ONCE:
             facts = (compare._fact_of_type(record['kind']),)
@@ -705,7 +706,8 @@ class _Brief:
                  if c['type'] in compare._FACT_TYPES[fact] and not c['negated']
                  and compare.claim_about_fact(pid, fact, c['type'], c['people'])]
         dates += [edtf_bounds(str(row[f])) for f in facts if row[f] and is_valid_edtf(str(row[f]))]
-        return any(_years_off(d, asked) <= _NEAR_YEARS for d in dates)
+        off = min((_years_off(d, asked) for d in dates), default=9999)
+        return off if off <= _NEAR_YEARS else None
 
     def _entry(self, pid: str, record: dict, part: str, place: dict | None, match: str, written: str = '') -> dict:
         why, because = self._misfit(pid, record, part)
@@ -795,7 +797,7 @@ class _Brief:
         kept = []
         for e in sounding:
             e['near'] = self._near_in_years(e['id'], record, part)
-            if e['fits'] or e['near'] or (e['another_date'] and not carry and not by_marriage):
+            if e['fits'] or e['near'] is not None or (e['another_date'] and not carry and not by_marriage):
                 kept.append(e)
         out = {'asked': name, 'part': part, 'carry': carry, 'by_marriage': by_marriage, 'alike': kept,
                'alike_misfits': len(sounding) - len(kept), 'named_in': self.named_in(name, short),
@@ -1134,12 +1136,17 @@ class _Brief:
         for w in who:
             w['rest'] = {}
             for group, limit in (('carry', 'people'), ('by_marriage', 'people'), ('alike', 'alike')):
-                # A near birth or death is never cut.
-                rest = w['rest'][group] = [e['id'] for e in w[group][SHOWN[limit]:] if not e.get('near')]
+                beyond = w[group][SHOWN[limit]:]
+                # A birth or a death near the date is shown too. Of a common name those can be a
+                # hundred, so the nearest are, and the others come first among the rest.
+                near = sorted((e for e in beyond if e.get('near') is not None), key=lambda e: e['near'])
+                rest = w['rest'][group] = [e['id'] for e in near[SHOWN['near']:]
+                                           + [e for e in beyond if e.get('near') is None]]
                 cut = set(rest)
                 w[f'more_{group}'] = len(rest)
                 if group == 'alike':
                     w['more_alike'] += w.pop('alike_misfits')
+                    w['more_near'] = len(near[SHOWN['near']:])
                 w[group] = [{**e, **self.card(e['id'])} for e in w[group] if e['id'] not in cut]
         shown = [e['id'] for w in who for group in ('carry', 'by_marriage', 'alike') for e in w[group]]
         followed = list(dict.fromkeys(p for w in who for p in w['followed']))
@@ -1274,7 +1281,9 @@ def _who_lines(w: dict, place: str) -> list[str]:
         lines.append(f'  sounds not compared: {w["cannot_compare"]}')
     if w['more_alike']:
         lines.append(f'  and {w["more_alike"]} more who sound alike'
-                     + ('' if w['alike'] else ' but do not fit') + f': {w["show_all"]["alike"]}')
+                     + ('' if w['alike'] else ' but do not fit')
+                     + (f', {w["more_near"]} of them with a birth or a death within {_NEAR_YEARS} years of that date'
+                        if w['more_near'] else '') + f': {w["show_all"]["alike"]}')
     return lines
 
 
