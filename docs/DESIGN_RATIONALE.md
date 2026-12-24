@@ -916,3 +916,15 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Searching the archive's full text.** The search table holds the prose, not the fields and claims where most names are, and indexing the whole of every file a second time would add far more to the index than the names do.
 - **One list for both uses.** A source must be read again whole, while a note only has its links checked. Two small tables say which is which without a column to explain.
 - **A fallback that opens every file when the list is missing.** The list is part of the index's schema, so an index without it is an old one, and the full rebuild it gets reads every file anyway.
+
+## 47. A new id is checked against the index, a given id against the files
+
+**The rule.** A random new id is checked against the search index alone. An id somebody hands over, and the file a fact stands in, are settled by a file: the index says which one to open, and when the id is not in it every folder is looked through.
+
+**Why.** On a hard disk with 100,000 sources, looking through every folder keeps the owner waiting for each new person and each accepted fact. There are 32 to the power of ten ids, about 1.1 x 10^15. With 600,000 facts one new fact in about two billion draws an id in use, and the index knows nearly all of those, so an index that is a little behind changes nothing the owner could ever meet. `fha lint` reports two records with one id. A handed-over id has no such odds: it may have been filed a moment ago from the same preview. The place of a fact steers a write, and a claim can be moved to another source by hand at any time, so the file has the last word.
+
+**Rejected.**
+
+- **The walk for every id.** It is exact, and it makes each new record slower as the archive grows, to rule out something that does not happen.
+- **A second list of ids on disk.** It would have to be kept right beside the index, and the index already holds the ids.
+- **Believing a current index that a given id is free.** The index does not read a record that was set aside, a note in the inbox, a text file among the documents or fha.yaml, and an id in any of them is in use. Finding out that the index is current also lists every record folder, as the walk does.
