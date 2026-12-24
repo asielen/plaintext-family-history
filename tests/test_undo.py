@@ -709,10 +709,23 @@ class TestHeMovedAFileSince(Undo):
     def test_a_scan(self):
         self.fha(FILING)
         scan = self.made('documents/*.txt')
-        for now in (f'documents/census/{Path(scan).name}', 'documents/letter/the mill.txt'):
-            self.assert_he_moves_it_back(scan, now)
-            self.assert_as_it_was()
-            self.fha('undo --redo --yes', gives=0)
+        self.assert_he_moves_it_back(scan, f'documents/census/{Path(scan).name}')
+        self.assert_as_it_was()
+
+    def test_a_scan_with_a_name_of_his_own(self):
+        """It may as well be a copy that he has, and the scan itself goes back
+        in any case. So it stays, and he hears where it is."""
+        self.fha(FILING)
+        scan, his = self.made('documents/*.txt'), 'documents/letter/the mill.txt'
+        self.path(scan).rename(self.path(his))
+        self.assertIn('  Leave these out, because fha does not find them any more (one that you moved stays where it is '
+                      f'now):\n    {scan} ({his} is the same)\n', self.fha('undo --dry-run', gives=0))
+        self.assertIn(f'Taken back. fha does not find {scan} ({his} is the same) any more: if you moved it, it stays '
+                      'where it is now. Every other file is as it was before that command.', self.fha('undo --yes', gives=0))
+        self.assertEqual(self.text(his), LETTER)
+        self.path(his).unlink()
+        self.path(his).parent.rmdir()
+        self.assert_as_it_was()
 
     def test_a_new_person(self):
         self.fha(ROSE)
@@ -842,6 +855,31 @@ class TestTheFileAsItCameIsGone(Undo):
             shutil.copy2(self.path(scan), original)
             self.assertIn('Every file is as it was before that command.', self.fha('undo --yes', gives=0))
             self.assert_as_it_was()
+
+    def test_another_record_has_that_scan_as_well(self):
+        """He filed a scan that he had already. The older one is not the one he
+        has moved: it stays where its record says that it is."""
+        his = self.text(CENSUS_RECORD)
+        for name in ('his-own.txt', 'mill-letter.txt'):
+            with self.subTest(name=name):
+                older = f'documents/letter/{name}'
+                self.path('documents/letter').mkdir(exist_ok=True)
+                self.write(older, LETTER)
+                self.write(CENSUS_RECORD, his.replace('\nfiles:\n', f'\nfiles:\n  - file: {older}\n    role: other\n'))
+                self.assertIn(older, self.text(CENSUS_RECORD))
+                before = tree(self.archive)
+                self.fha(FILING)
+                original = self.path('inbox/processed/mill-letter.txt')
+                original.unlink()
+                said = self.refused(original.name)
+                self.assertIn('  inbox/processed/mill-letter.txt  (deleted, or moved out of the archive)\n'
+                              f'    the same file is also at {older}\n', said)
+                self.assertIn(f'  1. Copy {older} to inbox/processed/mill-letter.txt.\n  2. Run this again.\n', said)
+                self.assertNotIn('Move', said)
+                shutil.copy2(self.path(older), original)
+                self.assertIn('Every file is as it was before that command.', self.fha('undo --yes', gives=0))
+                self.assertEqual(tree(self.archive), before)
+                self.path(older).unlink()
 
     def test_he_has_written_in_that_one_too(self):
         """It is in the recycle bin, or the record has to go some other way.

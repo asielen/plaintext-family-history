@@ -750,6 +750,7 @@ class _Plan:
     tidy: list = dataclasses.field(default_factory=list)
     conflicts: list = dataclasses.field(default_factory=list) # (item, what is there now)
     nowhere: list = dataclasses.field(default_factory=list)   # files the change left that are not found now
+    same: dict = dataclasses.field(default_factory=dict)      # and where another is that is the same, by number
     missing: list = dataclasses.field(default_factory=list)   # folders on a drive that is not there
     # (a folder that holds other files now, 0) or (the only copy of a file, its number)
     staying: list = dataclasses.field(default_factory=list)
@@ -1265,17 +1266,23 @@ def _by_hand(history: _History, plan: _Plan, by_hand: list, by_turns: dict[str, 
     is the matter with each, where the earlier one is, and what he can do."""
     change, lines = plan.change, []
     back, lost, words, others, gone, new = [], [], [], [], [], []      # what he can do about each of them
+    loose = []                                # those of `back` of which a copy will do as well
     for item, there in by_hand:
         now, untouched = moved.get(item.n, (None, False))
+        own, copy = change.original(item), None
         lines.append(f'  {item.shown}' + (
             f'  (change {n} changed it too, by turns with this one: {shorten(history.glance(n)["line"], 60)})'
             if (n := by_turns.get(item.shown)) else f'  (it is {now} now)' if now else _since(item, there)))
         if now:                               # (one that it made, and he wrote in, has to go in any case)
-            (back if untouched or item.was != _NONE or item.holds or item.edits else new).append(now)
+            (back if untouched or item.was != _NONE or own else new).append(now)
+            loose += [now] * (untouched and own not in (None, item))
             continue
-        own, copy = change.original(item), _earlier_copy(history, change, item) if copies else None
+        if copies:
+            copy = _earlier_copy(history, change, item)
         if own and any(i.holds == own.n and i is not item and change.as_left(i, _look(i.path)) for i in change.items):
             own = None                        # this is a copy of a scan, and that is whole
+        if item.n in plan.same:
+            lines[-1] += f'\n    the same file is also at {plan.same[item.n]}'
         if copy:
             lines[-1] += f'\n    the earlier one, from before the command: {copy}'
         if there[0] == 'file' and _NONE in (item.was, item.now) and not own:
@@ -1305,8 +1312,9 @@ def _by_hand(history: _History, plan: _Plan, by_hand: list, by_turns: dict[str, 
     def they(names: list, one: str, more: str) -> str:
         return one if len(names) == 1 else more
     keep = others + [item.shown for item, there in lost if there[0] == 'file']
-    first, or_else = _get_back(change, [item for item, _there in lost]) if lost else ([], [])
-    steps = [f'Move {_some(back)} back to where {they(back, "it was", "they were")}.'] * bool(back) + [
+    first, or_else = _get_back(change, [item for item, _there in lost], plan.same) if lost else ([], [])
+    steps = [f'Move {_some(names)} back to where {they(names, "it was", "they were")}{also}.' for names, also in (
+        ([name for name in back if name not in loose], ''), (loose, ', or put a copy there')) if names] + [
         f'Copy your own words out of {_some(words)}.'] * bool(words) + [
         f'Keep a copy of {_some(keep)} outside the archive, on your desktop for instance.'] * bool(keep) + first + [
         f'Put the earlier {"file in its place" if earlier == 1 else "files in their places"}.'] * bool(earlier) + [
@@ -1318,15 +1326,16 @@ def _by_hand(history: _History, plan: _Plan, by_hand: list, by_turns: dict[str, 
     return out
 
 
-def _get_back(change: _Kept, lost: list[_Item]) -> tuple[list[str], list[str]]:
+def _get_back(change: _Kept, lost: list[_Item], same_as: dict[int, str]) -> tuple[list[str], list[str]]:
     """How he gets files back that a command only moved, and that have been
     deleted or changed since: what to do, and what else if that fails. (The scan
-    of a document is the same as the copy of it that was filed. A photo has a
-    keyword in it then.)"""
+    of a document is the same as the copy of it that was filed, and he may have
+    another: `same_as`. A photo has a keyword in it then.)"""
     filed = [(item, i) for item in lost if (own := change.original(item))
              for i in change.places_of(own.base, own.rel) if i is not item and i.now[0] == 'file']
     same = {item.shown: i.shown for item, i in filed
-            if i.now[:2] == item.now[:2] and not i.edits and change.as_left(i, _look(i.path))}
+            if i.now[:2] == item.now[:2] and not i.edits and change.as_left(i, _look(i.path))} | {
+                item.shown: same_as[item.n] for item in lost if item.n in same_as}
     if len(same) == len(lost) <= 3:
         return [f'Copy {copy} to {name}.' for name, copy in same.items()], []
     names = {_fold(i.shown) for _item, i in filed}
@@ -1364,20 +1373,46 @@ def _look_for_gone(history: _History, plan: _Plan,
             his[item.n] = item
         elif at.path != item.path and _look(at.path)[0] == 'file':
             here[item.n] = at.shown
-    moved = {} if mending else _moved_to(history, change, newer, his.values())
+    moved, plan.same = ({}, {}) if mending else _moved_to(history, change, newer, his.values())
     known = {i.n for i, _there in plan.conflicts}
     plan.nowhere = [i for i in his.values() if i.n not in moved.keys() | known and i.was == _NONE]
     plan.conflicts += [(i, _NONE) for i in gone if i.n not in known and (i.n not in his or i.n in moved)]
     return here, moved
 
 
-def _moved_to(history: _History, change: _Kept, newer: list[_Kept], gone) -> dict[int, tuple[str, bool]]:
+def _not_found(plan: _Plan) -> list[str]:
+    """The files that fha does not find, as he reads it."""
+    return [i.shown + (f' ({plan.same[i.n]} is the same)' if i.n in plan.same else '') for i in plan.nowhere]
+
+
+def _there_before(history: _History, change: _Kept, names: set[str]) -> set[str]:
+    """Which of these files a record named before the change: they were there
+    by then, so none of them is one that he has moved since."""
+    out = set()
+    for rel, path in _records_since(history.archive_root, 0, []) if names else ():
+        item = change.by_key.get(change.key('', rel))
+        if item is None or not change.is_changed(item):
+            text = _text_of(_read(path))
+        elif item.kept and 'pieces' not in item.kept:
+            text = _text_of(change.earlier(item))
+        else:
+            continue
+        out |= {name for name in names if _fold(name) in _fold(text)}
+    return out
+
+
+def _moved_to(history: _History, change: _Kept, newer: list[_Kept],
+              gone) -> tuple[dict[int, tuple[str, bool]], dict[int, str]]:
     """Where he has put files that are not where a change left them: {the
-    number of each: (its name now, whether that is all he did to it)}.
+    number of each: (its name now, whether that is all he did to it)}. And, for
+    others of them, where there is one that is the same.
 
     A file is known by what is in it. One that he has written in as well is
-    known by an ID: a record by its own, any other by one in its name, or by one
-    in it that the command has made."""
+    known by an ID: a record by its own, any other by one in its name or in it.
+    But of a scan that the command only moved or copied he may have had another
+    before, for another record, say, and that must not lose it. So without an ID
+    that the command has made it is the one he has moved only with the name it
+    had, and where no record named one before."""
     names, sizes, records = {}, {}, {}        # its name, size or own ID -> the files that it may be
     for item in gone:
         name = _fold(os.path.basename(item.path))
@@ -1397,7 +1432,8 @@ def _moved_to(history: _History, change: _Kept, newer: list[_Kept], gone) -> dic
             own = _ID_LINE_RE.search(text := _text_of(_read(path)))
             # (A person's research file has the same ID, but no name.)
             out += records.get(own.group(1).lower(), []) if own and _NAME_LINE_RE.search(text) else []
-        if name in names and (_ids_in(name) or change.ids and change.ids & _ids_in(_text_of(_read(path)))):
+        if name in names and change.ids and (
+                change.ids & _ids_in(name) or change.ids & _ids_in(_text_of(_read(path)))):
             out += names[name]
         return out
 
@@ -1409,22 +1445,42 @@ def _moved_to(history: _History, change: _Kept, newer: list[_Kept], gone) -> dic
         return own is not None and (change.as_left(own, there) or change.as_before(own, there)) or any(
             (made := c.by_key.get(c.key(*name))) and made.was == _NONE and c.original(made) is None
             for c in newer)
+
+    def is_older(item: _Item) -> bool:
+        """Whether what the command left there is what somebody else had made."""
+        own = change.by_key.get(change.first_at(item))
+        return bool(item.holds) or own not in (None, item) and not item.edits and own.was[:2] == ('file', item.now[1])
     found: dict[int, tuple[str, bool]] = {}
+    others: dict[int, list[tuple[bool, bool, str]]] = {}      # (written in, with another name, where it is)
     for base, top in history.places.tops.items() if names else ():
         for path, st in _files_in(top, frozenset() if base else _NOT_KEPT):
             name = _fold(os.path.basename(path))
-            known = by_id(path, name, st)
-            for item in {i.n: i for i in [*known, *sizes.get(st.st_size, ())]}.values():
-                named, same = name == _fold(os.path.basename(item.path)), False
-                if st.st_size == item.now[1]:
-                    same = (_sha_of(path, sys.maxsize) == item.sha if item.sha else
-                            named or st.st_mtime_ns == item.now[2])
+            known, named = by_id(path, name, st), names.get(name, ())
+            maybe = named if _ids_in(name) else ()      # (an ID from before)
+            for item in {i.n: i for i in [*known, *maybe, *sizes.get(st.st_size, ())]}.values():
+                same = st.st_size == item.now[1] and (_sha_of(path, sys.maxsize) == item.sha if item.sha else
+                                                      item in named or st.st_mtime_ns == item.now[2])
                 # (A copy that he had before is older than what the command made.)
-                if (item in known or same and (named or item.was != _NONE or change.original(item)
-                                               or _since_then(st.st_ctime_ns, change.head['at']))
-                        ) and (same or item.n not in found) and not is_another(path):
-                    found[item.n] = history.places.shown(path), same
-    return found
+                same_one = same and (item in named or item.was != _NONE or change.original(item)
+                                     or _since_then(st.st_ctime_ns, change.head['at']))
+                if not (item in known or item in maybe or same_one) or is_another(path):
+                    continue
+                if item in known or same_one and not is_older(item):
+                    if same or item.n not in found:
+                        found[item.n] = history.places.shown(path), same
+                else:
+                    others.setdefault(item.n, []).append((not same, item not in named, history.places.shown(path)))
+    before = _there_before(history, change, {
+        now for its in others.values() for _changed, renamed, now in its if not renamed})
+    same_as = {}
+    for n, its in others.items():
+        for changed, renamed, now in sorted(its) if n not in found else ():
+            if not renamed and now not in before:
+                found[n] = now, not changed
+                break
+            if not changed:
+                same_as.setdefault(n, now)
+    return found, {n: now for n, now in same_as.items() if n not in found}
 
 
 def _ids_in(text: str) -> set[str]:
@@ -1995,7 +2051,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
             _refuse_torn(history, log)
             plan = _plan(log)
             _refuse_conflicts(history, plan, redo=redo, copies=copies)
-            nowhere = [i.shown for i in plan.nowhere]
+            nowhere = _not_found(plan)
             staying = [n for _path, n in plan.staying] + [i.n for i in plan.nowhere]
             if redo:                          # what that undo has not touched is there already
                 undone = {log.key(i.base, i.rel) for i in log.changed() if i not in plan.nowhere}
@@ -2178,7 +2234,7 @@ def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]
         if not recorder.ended:
             raise _StoppedPartWay('\n'.join([_put_right(recorder, e), *stayed_then])) from e
     # (The other folders were wanted again, and are in use.)
-    return stayed + more + also, [i.shown for i in plan.nowhere]
+    return stayed + more + also, _not_found(plan)
 
 
 def _put_right(recorder: _Recorder, e: BaseException) -> str:

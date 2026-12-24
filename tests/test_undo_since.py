@@ -429,15 +429,54 @@ class TestHeMovedThePhotoHeFiled(Since):
                             f'  1. {step}\n  2. Run this again.\n')
 
     def test_to_another_folder_or_with_another_name(self):
-        for words in (True, False):
-            for name in ('1962/porch.jpg', 'the porch.jpg'):
-                with self.subTest(name, words=words):
-                    self.file_it(words=words)
-                    there = self.he_moves_it(name)
-                    self.said_of_it(name, f'Move photos/{name} back to where it was.')
-                    there.rename(self.filed)
-                    self.assert_undone_and_redone()
-                self.start_again()
+        for words, name in ((True, '1962/porch.jpg'), (True, 'the porch.jpg'), (False, '1962/porch.jpg')):
+            with self.subTest(name, words=words):
+                self.file_it(words=words)
+                there = self.he_moves_it(name)
+                self.said_of_it(name, f'Move photos/{name} back to where it was.')
+                there.rename(self.filed)
+                self.assert_undone_and_redone()
+            self.start_again()
+
+    def test_nothing_says_that_it_is_the_one(self):
+        """No ID is in it, and it has a name of his own, or a record has named
+        that place all along. He may have had it before, so it stays, and he
+        hears that it is the same."""
+        for name in ('the porch.jpg', '1962/porch.jpg'):
+            with self.subTest(name):
+                if '/' in name:
+                    (self.root / 'sources' / 'older.md').write_text(f'files:\n- file: photos/{name}\n', encoding='utf-8')
+                    self.before = self.look()
+                self.file_it(words=False)
+                there = self.he_moves_it(name)
+                said = f'photos/_from-archive/porch.jpg (photos/{name} is the same)'
+                self.assertIn(said, str(undo.plan_undo(self.root, 1).data['what']))
+                done = undo.run_undo(self.root, 1)
+                self.assertTrue(done.ok, done.messages)
+                self.assertIn(f'fha does not find {said} any more: if you moved it, it stays where it is now. Every other ',
+                              done.messages[0].text)
+                there.unlink()
+                self.assertEqual(self.look(), self.before)
+            self.start_again()
+
+    def test_a_scan_that_he_had_filed_before(self):
+        """With the ID of that record in its name. The one that is filed there
+        stays, and a copy of it takes the place of the one that is gone."""
+        older = self.root / 'documents' / 'letter_s-7k2m9q4w1e.pdf'
+        older.parent.mkdir()
+        shutil.copy2(self.photo, older)
+        (self.root / 'sources' / 'letter.md').write_text(f'files:\n- file: documents/{older.name}\n', encoding='utf-8')
+        shutil.copy2(self.photo, self.root / 'inbox' / older.name)
+        self.before = self.look()
+        with self.command('process', f'inbox/{older.name}'):
+            (self.root / 'inbox' / older.name).rename(parked := self.parked.with_name(older.name))
+        parked.unlink()
+        self.assert_refused(f'  inbox/processed/{older.name}  (deleted, or moved out of the archive)\n    the same file '
+                            f'is also at documents/{older.name}\n',
+                            f'\n  1. Copy documents/{older.name} to inbox/processed/{older.name}.\n  2. Run this again.\n')
+        shutil.copy2(older, parked)
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.look(), self.before)
 
     def test_a_whole_folder_of_them(self):
         """He reads thirty names, and then how many more there are."""
@@ -454,12 +493,18 @@ class TestHeMovedThePhotoHeFiled(Since):
 
     def test_a_big_scan_that_only_moved(self):
         """That is known by its size and date (`_COMPARE_MOVED_BYTES`)."""
+        self.scan.unlink()
+        self.before = self.look()
         with self.command():
             self.photo.rename(self.photos / 'moved.jpg')
-        for name in ('1962/moved.jpg', '1962/the wedding.jpg'):
+        for name, said, step in (
+                ('1962/moved.jpg', '  (it is photos/1962/moved.jpg now)\n',
+                 'Move photos/1962/moved.jpg back to where it was, or put a copy there.'),
+                ('1962/the wedding.jpg', '  (deleted, or moved out of the archive)\n    the same file is also at '
+                                         'photos/1962/the wedding.jpg\n    no earlier copy of it is kept, ',
+                 'Copy photos/1962/the wedding.jpg to photos/moved.jpg.')):
             (self.photos / 'moved.jpg').rename(self.photos / name)
-            self.assert_refused(f'  photos/moved.jpg  (it is photos/{name} now)\n',
-                                f'  1. Move photos/{name} back to where it was.\n')
+            self.assert_refused(f'  photos/moved.jpg{said}', f'  1. {step}\n  2. Run this again.\n')
             (self.photos / name).rename(self.photos / 'moved.jpg')
         self.assert_undone_and_redone()
 
