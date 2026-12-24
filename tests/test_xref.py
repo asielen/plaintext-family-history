@@ -724,6 +724,90 @@ class XrefTests(unittest.TestCase):
         result = xref.run_xref(self.archive_root)
         self.assertEqual(result['groups'], [])
 
+    def _two_ties(self, first: dict, second: dict, subtype: str | None = 'biological',
+                  second_subtype: str | None = 'as the first') -> list[tuple[str, str]]:
+        """Two records' relationship claims, each `{name: role}`: whose page
+        lists the pair, and what it is called."""
+        ids = {'Thomas': 'p-aaaaaaaaaa', 'Margaret': 'p-bbbbbbbbbb', 'Calvin': 'p-cccccccccc',
+               'Frances': 'p-dddddddddd', 'Rose': 'p-eeeeeeeeee'}
+        for table in ('claim_persons', 'claims', 'sources', 'persons'):
+            self.conn.execute(f'DELETE FROM {table}')
+        self._seed_persons_sources()
+        self.conn.execute('DELETE FROM persons')
+        self.conn.executemany("INSERT INTO persons(id, name, living, tier, path) VALUES (?,?,'false','curated','x.md')",
+                              [(pid, name) for name, pid in ids.items()])
+        for cid, sid, people, nature in (
+                ('c-aaaaaaaaaa', 's-1111111111', first, subtype),
+                ('c-bbbbbbbbbb', 's-2222222222', second, subtype if second_subtype == 'as the first' else second_subtype)):
+            _insert_claim(self.conn, cid, sid, 'relationship', 'as the record says', subtype=nature,
+                          persons=[ids[name] for name in people], roles={ids[name]: role for name, role in people.items()})
+        self.conn.commit()
+        return [(group['person_name'], pair['kind']) for group in xref.run_xref(self.archive_root)['groups']
+                for pair in group['pairs']]
+
+    def test_two_children_of_one_couple_do_not_back_each_other_up(self) -> None:
+        # Frances's record was offered as proof that Calvin is a child of
+        # Thomas and Margaret, because each parent stood on both.
+        parents = {'Thomas': 'parent', 'Margaret': 'parent'}
+        self.assertEqual(self._two_ties({'Calvin': 'child', **parents}, {'Frances': 'child', **parents}), [])
+        self.assertEqual(self._two_ties({'Calvin': 'child', **parents}, {'Calvin': 'child', **parents}),
+                         [('Calvin', 'corroborates'), ('Margaret', 'corroborates'), ('Thomas', 'corroborates')])
+        self.assertEqual(self._two_ties({'Calvin': 'child', **parents}, {'Calvin': 'child', 'Thomas': 'father'}),
+                         [('Calvin', 'corroborates'), ('Thomas', 'corroborates')])
+
+    def test_a_tie_with_no_nature_written_is_a_biological_one(self) -> None:
+        tie = {'Calvin': 'child', 'Thomas': 'parent'}
+        self.assertEqual(self._two_ties(tie, tie, 'biological', None), [('Calvin', 'corroborates'), ('Thomas', 'corroborates')])
+        self.assertEqual(self._two_ties(tie, tie, 'biological', 'adoptive'), [])
+        # "Rose, stepmother of Calvin" is no proof that she bore him.
+        self.assertEqual(self._two_ties({'Calvin': 'child', 'Rose': 'stepmother'}, {'Calvin': 'child', 'Rose': 'parent'},
+                                        None, 'biological'), [])
+
+    def test_a_wedding_beside_an_adoption_is_not_an_adoptive_one(self) -> None:
+        # "Frances, adopted daughter of Margaret, married Calvin."
+        self.assertEqual(self._two_ties({'Frances': 'child\x1fspouse', 'Margaret': 'parent', 'Calvin': 'spouse'},
+                                        {'Frances': 'spouse', 'Calvin': 'spouse'}, 'adoptive', None),
+                         [('Calvin', 'corroborates'), ('Frances', 'corroborates')])
+
+    def test_a_brother_and_a_grandparent_keep_their_tie_whoever_else_is_named(self) -> None:
+        # The family tree draws neither, so their ties are read by themselves.
+        pair = {'Calvin': 'sibling', 'Frances': 'sibling'}
+        for also in ({'Rose': 'parent'}, {'Rose': None}):
+            with self.subTest(also=also):
+                self.assertEqual(self._two_ties(pair, {**pair, **also}, None),
+                                 [('Calvin', 'corroborates'), ('Frances', 'corroborates')])
+        family = {'Thomas': 'parent', 'Rose': 'grandparent'}
+        self.assertEqual(self._two_ties({'Calvin': 'child', **family}, {'Calvin': 'child', 'Rose': 'grandparent'}, None),
+                         [('Rose', 'corroborates')])
+        self.assertEqual(self._two_ties({'Calvin': 'child', **family}, {'Frances': 'child', **family}, None), [])
+        # The child a record is about is one of the brothers and sisters it names.
+        both = [('Calvin', 'corroborates'), ('Frances', 'corroborates')]
+        for more in ({}, {'Rose': 'sibling'}):
+            with self.subTest(more=more):
+                calvins = {'Calvin': 'child', 'Thomas': 'parent', 'Frances': 'sibling', **more}
+                self.assertEqual(self._two_ties(calvins, pair, None), both)
+                self.assertEqual(self._two_ties(calvins, {'Frances': 'child', 'Margaret': 'parent', 'Calvin': 'sibling'}, None), both)
+        # Whose record it is, and a wife beside the head of a household.
+        for others, found in (({'Thomas': 'subject', 'Margaret': 'parent'}, []),
+                              ({'Thomas': 'head', 'Margaret': 'wife'}, [('Margaret', 'corroborates')])):
+            with self.subTest(others=others):
+                self.assertEqual(self._two_ties({'Calvin': 'child', **others}, {'Frances': 'child', **others}, None), found)
+
+    def test_who_told_it_is_no_tie(self) -> None:
+        told = {'Rose': 'informant'}
+        self.assertEqual(self._two_ties({'Calvin': 'child', 'Thomas': 'parent', **told},
+                                        {'Calvin': 'child', 'Margaret': 'parent', **told}), [])
+        self.assertEqual(self._two_ties({'Calvin': 'sibling', 'Frances': 'sibling', **told},
+                                        {'Calvin': 'sibling', 'Margaret': 'sibling', **told}, None), [])
+
+    def test_every_kind_of_tie_still_pairs_with_its_like(self) -> None:
+        for subtype, a, b in (('employer', 'employee', 'employer'), (None, 'sibling', 'sibling'), ('friend', 'friend', 'friend'),
+                              (None, 'grandparent', 'grandchild'), (None, 'spouse', 'spouse'), ('adoptive', 'child', 'parent')):
+            with self.subTest(subtype=subtype, roles=(a, b)):
+                tie = {'Calvin': a, 'Rose': b}
+                self.assertEqual(self._two_ties(tie, tie, subtype), [('Calvin', 'corroborates'), ('Rose', 'corroborates')])
+                self.assertEqual(self._two_ties(tie, {'Calvin': a, 'Frances': b}, subtype), [])
+
     def test_absent_index_returns_failed_status(self) -> None:
         self.conn.close()
         empty_root = Path(tempfile.mkdtemp())

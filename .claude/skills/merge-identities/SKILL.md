@@ -27,6 +27,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
 
 1. **Pull both persons' neighborhoods.**
    ```
+   fha compare <p-a> <p-b>            # the two side by side: what cannot both be true, what agrees, what only one has
    fha find --related <p-a>          # A's world: sources, vitals, co-occurring people, places, edges
    fha find --related <p-b>          # B's world
    fha cooccur                        # shared-source signal (do they keep appearing together?)
@@ -36,7 +37,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
    fha lint                           # dates that cannot all be true (W163 to W170)
    ```
    **Check that joining them would not make an impossible person, and stop if it would.** Put each record's birth, death and marriages beside the other's and beside the births of each one's children: one dying before the other married, had a child, or turns up in a later record means two people (a widower's two wives of one name look exactly like this). `fha report` already keeps such pairs off its list and counts them as "cannot be one person", and `fha lint` names any such date already on either record. If the report or lint says merging would make an impossible person, or the dates side by side show it, say so and do not propose the merge.
-   Read both records directly for their vitals, `name_variants`, and existing claims. A name that only sounds alike is a reason to look, never evidence for the merge.
+   Start with `fha compare <p-a> <p-b>`: it sets the two side by side, what cannot both be true of one person first, then what agrees, then what only one of them has, and says when there is too little to tell. Open the two records only for what it does not show (notes, stories, `named_as:`). A name that only sounds alike is a reason to look, never evidence for the merge.
 
 2. **Lay out the evidence for and against, plainly.** Give the human a two-column read he can judge:
    - **For same-person:** at least two independent facts beyond the name that agree (the same birth year and place, the same parents, spouse or children, shared sources naming both, the same associates), and no relationship path that would make them distinct (you don't merge a father into his son). A matching name alone never makes the case. Count each fact by where it came from: an index and the record it indexes, or two online trees, agree because one copied the other, and that is one fact.
@@ -61,7 +62,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
    fha confirm merge <p-old> --into <p-survivor> --reason "<the human's stated reason>"
    ```
    The verb performs the full SPEC §9 write in one pass:
-   - the four tombstone fields (`status: merged`, `merged_into:`, `merge_reason:`, `merged_date:`);
+   - the tombstone fields (`status: merged`, `merged_into:`, `merge_reason:`, `merged_date:`), and `merge_moved:`, the note of every claim, list and line the merge changed. If he later finds the merge was wrong, that note says what to put back where (SPEC §9);
    - the `MERGED-INTO-p-survivor__` rename (the file **persists forever** and is never deleted);
    - the folds: names by kind (a birth or married name fills the survivor's empty field, and goes into `name_variants` when the survivor already has a different one; the preview says which, so walk those lines with him), other names, name variants (restricted mapping forms preserved), external IDs, and `relationships:` entries, deduped, with the tombstone's frontmatter stripped of what folded and its `aliases:` reduced to the bare p-id;
    - the relinks: every claim naming `p-old` *whatever its status* (W107 lists claims of every status), other profiles' `relationships:` edges (stale ones trip W115), source `people:` lists, and event records' `subjects:` and `people:` lists (a wedding the duplicate was on now names the survivor).

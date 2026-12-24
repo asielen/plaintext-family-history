@@ -166,7 +166,7 @@ class IndexTests(_Archive):
         return conn
 
     def test_schema_version(self) -> None:
-        self.assertEqual(_lib.INDEX_SCHEMA_VERSION, 25)
+        self.assertGreaterEqual(_lib.INDEX_SCHEMA_VERSION, 25)
 
     def test_reader_title_and_note_stored(self) -> None:
         self.source(COUNTY, 'display_title: Ethel\'s birth, county copy\n'

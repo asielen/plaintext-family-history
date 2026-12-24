@@ -366,6 +366,12 @@ class Cdp(_Ws):
                   deviceScaleFactor=3, mobile=True)
         self.send('Emulation.setTouchEmulationEnabled', enabled=True)
 
+    def text_size(self, px):
+        """The reader's own text size, as Chrome's settings give it (16 is the
+        usual one). Every rem follows, and so does every rule that asks how many
+        rem the screen is, which a style put on the page would not reach."""
+        self.send('Page.setFontSizes', fontSizes={'standard': px})
+
     def paper(self):
         self.send('Emulation.setEmulatedMedia', media='print')
 

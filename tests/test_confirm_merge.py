@@ -794,8 +794,10 @@ class MergeArchiveTests(unittest.TestCase):
             for root in (self.root, flush):
                 self.assertEqual(run_merge(root)['status'], 'ok')
             for path in (self.survivor_path, self.other_path, self.tombstone_path):
-                self.assertEqual(read_record(flush / path.relative_to(self.root))['meta'],
-                                 read_record(path)['meta'])
+                metas = [read_record(p)['meta'] for p in (flush / path.relative_to(self.root), path)]
+                for meta in metas:      # its note quotes the lines as each file spaces them
+                    meta.pop('merge_moved', None)
+                self.assertEqual(*metas)
 
     # One entry per person and role (SPEC §9) -----------------------------------
 

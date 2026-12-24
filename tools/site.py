@@ -196,7 +196,6 @@ CODE MAP
 
   Photo-catalog keys
     _live_alias                - the real path under a reconcile 'MISSING:' key
-    _is_missing_key            - is this catalog key a photo that is not on disk?
     _under_ignored_path        - does a photos-root path fall under photos_ignore:?
     _under_ignored_dir         - the same, for an absolute folder (sifts the
                                  unreadable list before it can spoil a count)
@@ -385,7 +384,8 @@ CODE MAP
           journey on the map, stop by stop in date order
       ._photo_strip_keep: which photos any automatic surface shows, one per
           physical photo (._group_may_ship, ._group_withheld,
-          ._group_related_redacted, ._group_face_names_redacted)
+          ._set_aside_code, ._group_related_redacted,
+          ._group_face_names_redacted)
       ._photo_page_groups / .build_photo_page: photos/photo-*.html, one
           page per photo with a home: versions, face boxes (._photo_faces),
           people, evidence, the back, details, where it appears
@@ -557,12 +557,14 @@ from _lib import (
     research_search_links,
     research_search_terms,
     vital_pick_order,
+    record_says_more,          # does a record's sentence say more than its line?
     configure_utf8_stdout,
     EXIT_CLEAN,
     EXIT_FAILURE,
     EXIT_WARNINGS,
     extract_bare_ids,
     build_ahnentafel_map,
+    catalog_photo_named,
     FhaConfigError,
     place_history_context, place_history_phrase, place_visits_from_rows, insert_context_rows,
     fmt_id_display,
@@ -599,6 +601,7 @@ from _lib import (
     merge_pointer,
     merge_survivor,
     normalize_id,
+    noted_picture,
     person_other_name_entries,
     open_index_db,
     parse_filename,
@@ -628,6 +631,7 @@ from _lib import (
     TYPED_MARKS,
     read_record,
     read_restriction_marker,
+    read_set_aside,
     read_text_or_report,
     replace_with_retry,
     resolve_path,
@@ -642,6 +646,8 @@ from _lib import (
     yaml_list_link_text,
     strip_link_wrapper,
     same_name_key,
+    same_photo_key,
+    scan_order, scan_rank, scan_variant,
     strip_unaccepted_drafts,
     unreadable_dir_recorder,
     walk_files,)
@@ -768,7 +774,7 @@ _RECORDING_KEPT_LABEL = 'a recording, kept in the archive'
 # synthetic key 'MISSING:' + its last known path, so the caption, keywords and
 # person tags it carried outlive the file. photoindex.py owns the rule; it is
 # restated here because tools never import tools (TOOLING §15). The site is a
-# page of pictures: anything that ends in an <img> must ask _is_missing_key
+# page of pictures: anything that ends in an <img> leaves such a row out
 # first, while anything that asks WHERE a photo lived (or WHO is in it) reads
 # through _live_alias instead.
 _MISSING_PREFIX = 'MISSING:'
@@ -788,17 +794,6 @@ def _sql_lower(text) -> str:
 def _live_alias(path: str) -> str:
     """The alias a cached photo key names, with any 'MISSING:' prefix off."""
     return path[len(_MISSING_PREFIX):] if path.startswith(_MISSING_PREFIX) else path
-
-
-def _is_missing_key(path: str) -> bool:
-    """True when a cached photo path is reconcile's synthetic missing-file key.
-
-    Such a row can never produce an image: there is no file to copy, resize, or
-    link to. Filtering on it early also keeps a vanished variant from being
-    chosen as its group's representative and taking a still-present sibling
-    down with it.
-    """
-    return path.startswith(_MISSING_PREFIX)
 
 
 def _under_ignored_path(rel: str, is_ignored) -> bool:
@@ -5181,7 +5176,7 @@ def _wanted_kwargs(archive_root: Path, fha_config: dict, conn: sqlite3.Connectio
         resolve=lambda rel: resolve_path(rel, fha_config, archive_root),
         image_suffixes=_IMAGE_SUFFIXES, photo_suffixes=_PHOTO_SUFFIXES,
         full_px=_DERIVATIVE_MAX_PX, thumb_px=_THUMB_MAX_PX,
-        scan_order=_scan_order, hero_ref=ref,
+        scan_order=scan_order, hero_ref=ref,
         hero_find=lambda r: _find_hero_picture(archive_root, fha_config, r),
         hero_edge=hero_edge,
         chosen_refs=lambda: _hand_placed_picture_refs(conn, archive_root),
@@ -8075,43 +8070,6 @@ _AT_PLACE_NAME_RE = re.compile(
     r"plantation|asylum)(?:'s)?\.?\s*$", re.IGNORECASE)
 
 
-# Words a record's sentence may hold that the short line already says (its
-# date, its place, the people), so a sentence of only these, and the words
-# for its own kind of happening, says nothing more.
-_SAID_ANYWAY = frozenset((
-    'was', 'were', 'is', 'and', 'in', 'at', 'on', 'to', 'of', 'the', 'a', 'an', 'he', 'she',
-    'his', 'her', 'with', 'about', 'abt', 'circa', 'ca', 'around', 'before', 'after',
-    'between', 'or', 'by', 'est', 'estimated', 'from', 'since',
-    'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
-    'october', 'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug',
-    'sep', 'sept', 'oct', 'nov', 'dec', 'co', 'county', 'township', 'twp', 'state', 'usa',
-))
-_KIND_WORDS = {
-    'birth': ('born', 'birth'), 'baptism': ('baptized', 'baptised', 'baptism'),
-    'christening': ('christened', 'christening'), 'death': ('died', 'death'),
-    'burial': ('buried', 'burial', 'interred'), 'cremation': ('cremated', 'cremation'),
-    'marriage': ('married', 'marriage', 'wed'),
-    'residence': ('lived', 'living', 'lives', 'resided', 'residing', 'resident', 'residence'),
-    'relationship': ('child', 'son', 'daughter', 'parent', 'parents', 'father', 'mother',
-                     'husband', 'wife', 'spouse', 'brother', 'sister', 'sibling', 'stepson',
-                     'stepdaughter', 'stepchild', 'stepfather', 'stepmother', 'biological',
-                     'relationship', 'relation', 'related'),
-}
-
-
-def record_says_more(value: str | None, kind: str, *, names=(), place: str = '') -> bool:
-    """Does a record's sentence say more than its short line would ("died
-    of pneumonia at his home", "moved to Millbrook")? Then the timeline
-    keeps the sentence, so two records that tell it differently still read
-    differently. `kind` is the claim type, `names` the people the line
-    names and `place` the place it names, as plain text."""
-    known = set(_SAID_ANYWAY) | set(_KIND_WORDS.get(kind, ()))
-    for text in (*names, place):
-        known.update(re.findall(r"[a-z]+", str(text or '').lower()))
-    words = re.findall(r"[a-z]+", str(value or '').lower())
-    return any(len(w) > 1 and w not in known for w in words)
-
-
 # "Thomas Hartley and Charley Layng were fellow lodge members (associates)":
 # the words between "were" and the closing note say how two people knew each
 # other, which a social tie's subtype ("associate") cannot.
@@ -9322,33 +9280,6 @@ def _index_range_text(first: int, last: int, total: int, everything: int,
     return text
 
 
-def _scan_rank(is_primary, role) -> int:
-    """Where one of a record's pictures comes in its scans: a newspaper
-    clipping first (a capture lists the annotated composite, the clipping
-    pasted over a thumbnail of the page, as the main image, but the item
-    is small there and the clipping is what the reader came for), then the
-    image the record names as its main one (`is_primary`), then its front,
-    then the rest in the record's order (the caller keeps that order)."""
-    base = _scan_variant(role)[0]
-    return (0 if base == 'clipping' else 1 if is_primary
-            else 2 if base == 'front' else 3)
-
-
-def _scan_order(files) -> list[int]:
-    """The order a record's pictures take in its viewer, as indexes into
-    `files` (pairs of `is_primary` and `role`): by `_scan_rank`, so a clipping
-    first, then the main image the owner chose, then the front; and among
-    the rest, when every role carries a page number (`page-10`), by that
-    number, a page before its rescans and copies, else the record's order.
-    The viewer's pages, the picture a list shows for the record and the one
-    the site makes full size all take the first of these, so they agree."""
-    ranks = [_scan_rank(p, r) for p, r in files]
-    pages = [re.fullmatch(r'page-?(\d+)', _scan_variant(r)[0]) for _p, r in files]
-    by_page = bool(files) and all(pages) and min(ranks) >= 3
-    return sorted(range(len(files)), key=lambda i: (
-        ranks[i], (int(pages[i].group(1)), _scan_variant(files[i][1])[1]) if by_page else (0, 0), i))
-
-
 # What a capture's three newspaper pictures are, in the viewer's words, for a
 # record that has a clipping (the page's "Page 2" would suggest a document of
 # pages). Keyed by the role.
@@ -9358,25 +9289,6 @@ _SCAN_ROLE_NAMES = {'clipping': 'The clipping', 'annotated': 'Where it sits on t
 _SCAN_ROLE_LINKS = {'The clipping': 'See the clipping',
                     'Where it sits on the page': 'See where it sits on the page',
                     'Full page': 'See the full page'}
-
-# A role's tail that says "another scan of this one, not another page":
-# `-rescan-a`, `-jpg-copy`, `-copy-b-jpg-copy`.
-_SCAN_VARIANT_RE = re.compile(
-    r'(?:-(?:rescan|rescanned|copy|jpg|jpeg|tif|tiff|png|pdf)(?:-[a-z0-9](?=-|$))?)+$')
-
-
-def _scan_variant(role) -> tuple[str, int]:
-    """(the role without a rescan or copy tail, how far down it ranks among
-    scans of the same page): `page-3-rescan-a` is ('page-3', 1), a format
-    or numbered copy such as `page-3-jpg-copy` ('page-3', 10), a role with
-    no such tail (the page itself) (role, 0)."""
-    text = re.sub(r'[\s_]+', '-', str(role or '').strip().lower())
-    m = _SCAN_VARIANT_RE.search(text)
-    if not m or m.start() == 0:
-        return text, 0
-    tail = m.group(0)
-    return text[:m.start()], 1 if re.fullmatch(r'-rescan(?:ned)?(?:-[a-z0-9])?', tail) else 10
-
 
 # Claim types that are their own subject's dated happening, never a date
 # borrowed from the record (`_year_only_facts`).
@@ -11353,8 +11265,16 @@ class _SiteBuilder:
         # files' keys (`_group_is_filed`, `_source_file_keys`).
         self._filed_groups: dict[str, bool] = {}
         # Photo groups held back because a version belongs to a withheld
-        # source (`_group_withheld`).
-        self._withheld_groups: dict[str, bool] = {}
+        # source (`_group_withheld`), and what is read to tell when a photo
+        # is one of a record that was set aside: those records, the photos
+        # they list, and the photos the records with pages here list.
+        self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
+        self._set_aside_ids: dict = {}
+        self._set_aside_photos: dict[str, list[str]] | None = None
+        self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
+        self._listed_photos: set[str] | None = None
+        # The records another was merged into (`_noted_picture`).
+        self._joined_sources: set[str] | None = None
         # The published source ids, lowercased, for `_group_withheld`: built
         # on first use, after `prepare()` has settled `source_pages`.
         self._published_lower: set[str] | None = None
@@ -12755,6 +12675,30 @@ class _SiteBuilder:
             seen.add(nxt)
             pid = nxt
 
+    def _kept_source(self, sid: str) -> str:
+        """The record a source ID means now: a merge (SPEC §9) removes one
+        record and keeps its ID in the other's `aliases:`, so a citation or a
+        picture written with it is the kept record's. Any other ID is itself."""
+        return sid if sid in self.source_meta else self.alias_map.get(sid, sid)
+
+    def _noted_picture(self, ref: str) -> str | None:
+        """So a picture placed by the ID of either of two records that were
+        merged (SPEC §9) stays the picture it was (`_lib.noted_picture`).
+        None for an ID no merge touched."""
+        if self._joined_sources is None:
+            self._joined_sources = {kept for alias, kept in self.alias_map.items()
+                                    if alias != kept and id_type_of(alias) == 'S'}
+        sid = normalize_id(ref.strip())
+        row = self.source_meta.get(self._kept_source(sid))
+        if row is None or row['id'] not in self._joined_sources:
+            return None
+        record = self.archive_root / row['path']
+        self._note_external(record)
+        try:
+            return noted_picture(read_record(record)['meta'], sid)
+        except Exception:  # noqa: BLE001 - a record that will not read noted nothing
+            return None
+
     def _source_quotes(self, value, speakers: list[str]) -> list[dict]:
         """A source's `quotes:` (SPEC A.10) as {'speaker', 'text', 'anchor'},
         in the order written, keeping only quotes whose speaker is on the
@@ -13119,9 +13063,10 @@ class _SiteBuilder:
         except sqlite3.DatabaseError:
             return
         claims = [(cid, t, sid, people[cid]) for cid, (t, sid) in facts.items()]
-        self._identity_open = identity_open_vitals(questions, claims)
+        merged = {**self.alias_map, **self._index_survivors()}
+        self._identity_open = identity_open_vitals(questions, claims, merged)
         as_if_open = {k: {**v, 'status': 'open'} for k, v in questions.items()}
-        for by_person in identity_open_vitals(as_if_open, claims).values():
+        for by_person in identity_open_vitals(as_if_open, claims, merged).values():
             for pid, infos in by_person.items():
                 for info in infos:
                     self.question_refs.setdefault(info.get('file') or '', set()).add(pid)
@@ -13919,6 +13864,8 @@ class _SiteBuilder:
                     return f'<span class="redacted">{_LIVING_LABEL}</span>'
                 return _escape(in_display or token)
 
+        if kind == 'S':
+            pid = self._kept_source(pid)
         display = fmt_id_display(pid)
         in_display = (in_display or '').strip() or None
 
@@ -16308,9 +16255,9 @@ class _SiteBuilder:
                  for k, s in zip(kinds, scans)]
         # A captured clipping names its pictures for what they are, not as
         # pages of a document (#859).
-        by_role = ({n: _SCAN_ROLE_NAMES[_scan_variant(s.get('role'))[0]]
-                    for n, s in enumerate(scans, 1) if _scan_variant(s.get('role'))[0] in _SCAN_ROLE_NAMES}
-                   if any(_scan_variant(s.get('role'))[0] == 'clipping' for s in scans) else {})
+        by_role = ({n: _SCAN_ROLE_NAMES[scan_variant(s.get('role'))[0]]
+                    for n, s in enumerate(scans, 1) if scan_variant(s.get('role'))[0] in _SCAN_ROLE_NAMES}
+                   if any(scan_variant(s.get('role'))[0] == 'clipping' for s in scans) else {})
         # Two pictures of one kind are told apart, never given one name.
         kind_count = {name: list(by_role.values()).count(name) for name in by_role.values()}
         kind_seen: dict[str, int] = {}
@@ -16647,14 +16594,14 @@ class _SiteBuilder:
                 # as the portrait, because the back was listed first (#210
                 # review).
                 entry['_primary'] = bool(f['is_primary'])
-                candidates.append((_scan_rank(f['is_primary'], f['role']), entry))
+                candidates.append((scan_rank(f['is_primary'], f['role']), entry))
                 # An image is going into a shareable snapshot, past the
                 # living-person gate at the top of this loop.
                 self._warn_if_published_photo_went_unchecked()
         _name_files(entries, shared=not self._for_preview())
         picked = [entry for _rank, entry in candidates]
         scans = self._one_scan_per_page(
-            [picked[i] for i in _scan_order([(e.get('_primary'), e.get('role')) for e in picked])])
+            [picked[i] for i in scan_order([(e.get('_primary'), e.get('role')) for e in picked])])
         # Players are numbered in file order, so a link from another page
         # (`#play-rec-1-872`) always finds the same recording.
         n = 0
@@ -16680,10 +16627,10 @@ class _SiteBuilder:
         slots: list[list[dict]] = []
         by_base: dict[str, list[dict]] = {}
         for entry in ordered:
-            base, weight = _scan_variant(entry.get('role'))
+            base, weight = scan_variant(entry.get('role'))
             slot = by_base.get(base) if base else None
             if slot is not None and (weight or not any(
-                    not _scan_variant(m.get('role'))[1] for m in slot)):
+                    not scan_variant(m.get('role'))[1] for m in slot)):
                 slot.append(entry)
                 continue
             slot = [entry]
@@ -16691,20 +16638,20 @@ class _SiteBuilder:
             if base and base not in by_base:
                 by_base[base] = slot
         # Pages whose roles all carry a page number are named by it ("Page
-        # 10" is page 10, wherever it stands; `_scan_order` ordered them).
-        numbers = [re.fullmatch(r'page-?(\d+)', _scan_variant(m.get('role'))[0])
+        # 10" is page 10, wherever it stands; `scan_order` ordered them).
+        numbers = [re.fullmatch(r'page-?(\d+)', scan_variant(m.get('role'))[0])
                    for slot in slots for m in slot[:1]]
         numbered = bool(numbers) and all(numbers) and \
             len({int(x.group(1)) for x in numbers}) == len(numbers)
         scans = []
         for slot in slots:
             best = min(enumerate(slot), key=lambda m: (not m[1].get('_primary'),
-                                                       _scan_variant(m[1].get('role'))[1], m[0]))[1]
+                                                       scan_variant(m[1].get('role'))[1], m[0]))[1]
             if numbered:
-                best['page_no'] = int(re.fullmatch(r'page-?(\d+)', _scan_variant(slot[0].get('role'))[0]).group(1))
+                best['page_no'] = int(re.fullmatch(r'page-?(\d+)', scan_variant(slot[0].get('role'))[0]).group(1))
             rest = [m for m in slot if m is not best]
             if rest:
-                best['others'] = sorted(rest, key=lambda m: _scan_variant(m.get('role'))[1])
+                best['others'] = sorted(rest, key=lambda m: scan_variant(m.get('role'))[1])
             scans.append(best)
         return scans
 
@@ -16723,7 +16670,7 @@ class _SiteBuilder:
         or None when its page shows no scan.
 
         The picture is the one the record's page opens on (its main image,
-        then its front, then the rest in order: `_scan_rank`), past the same
+        then its front, then the rest in order: `scan_rank`), past the same
         gate (`_source_file_withheld`) and only for a record with a page.
         It is made and cached as a photo's gallery tile is (`_photo_thumb`):
         one stripped copy at most `_THUMB_MAX_PX` in `media/thumbs/`, made
@@ -16807,7 +16754,7 @@ class _SiteBuilder:
             self._note_external(resolved)
             if resolved.is_file():
                 showable.append((f, resolved))
-        for i in _scan_order([(f['is_primary'], f['role']) for f, _r in showable]):
+        for i in scan_order([(f['is_primary'], f['role']) for f, _r in showable]):
             f, resolved = showable[i]
             path = f['path']
             if linked:
@@ -26196,7 +26143,7 @@ class _SiteBuilder:
         group in the catalog when the catalog knows it. Held back while the
         catalog cannot answer in full, the page notes it
         (`_note_held_picture`)."""
-        held = self._group_withheld(self._path_group_key(alias_path))
+        held = self._group_withheld(self._path_group_key(alias_path), alias_path)
         if held:
             self._note_held_picture(alias_path)
         return held
@@ -26215,20 +26162,42 @@ class _SiteBuilder:
                 return row[0]
         return alias_path
 
-    def _group_withheld(self, key: str) -> bool:
+    def _group_withheld(self, key: str, photo: str | None = None) -> bool:
         """`_group_withheld_here`, checked against the preview's answer
         (`_twin_checked`)."""
-        return self._twin_checked('_group_withheld_here', key)
+        return self._twin_checked('_group_withheld_here', key, photo)
 
-    def _group_withheld_here(self, key: str) -> bool:
+    def _group_withheld_here(self, key: str, photo: str | None = None) -> bool:
         """Does any version of this physical photo belong to a source the
         shared site withholds: a `SOURCE:` keyword naming one, or a file one
         lists in `files:`? Then every version is held back - a restored copy
         or a crop of a sealed photo is the sealed photo. `key` is a group id,
         or the path of a photo with none. Read once per group, from the fresh
-        or the out-of-date catalog; with neither, only the path itself."""
-        if key in self._withheld_groups:
-            return self._withheld_groups[key]
+        or the out-of-date catalog; with neither, only the path itself.
+
+        A photo keeps the code of a record he set aside, since `fha set-aside`
+        writes to no photo. That code holds back only a photo no record with a
+        page here lists, so a record that stays keeps its picture
+        (`_set_aside_code`), but not one the record that went kept home,
+        whether the photo carries its code or it lists the photo. The catalog
+        keeps the photos of one record as one group, so a photo with a record
+        left can share a group with one that has none. Such a group is held
+        back whole, since a photo's page shows every version, unless the
+        question is about one `photo` of it: a record's own scan, or a
+        picture placed by hand."""
+        if key not in self._withheld_groups:
+            self._withheld_groups[key] = self._judge_group(key)
+        held, no_record, read = self._withheld_groups[key]
+        for path in read:
+            self._note_external(path)
+        if photo is None:
+            return held or bool(no_record)
+        return held or same_photo_key(_live_alias(photo)) in no_record
+
+    def _judge_group(self, key: str) -> tuple[bool, set[str], set[Path]]:
+        """`_group_withheld_here`'s reading of one group: (is it held back
+        whole, the photos in it (`_lib.same_photo_key`) whose record was set
+        aside and that no other lists, the set-aside records read to tell)."""
         conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
         rows: list = []
         if conn is not None:
@@ -26244,21 +26213,101 @@ class _SiteBuilder:
         if self._published_lower is None:
             self._published_lower = {s.lower() for s in self.source_pages}
         published = self._published_lower
-        held = False
+        aside = self._photos_listed_aside()
+        no_record: set[str] = set()
+        read: set[Path] = set()
         for path, sid in rows:
-            if sid and str(sid).lower() not in published:
-                held = True
-                break
+            # Until `fha photoindex` runs, a photo has the code of a record since joined to another.
+            code = self._kept_source(normalize_id(str(sid))) if sid else ''
+            code = '' if code in published else code
+            photo = same_photo_key(_live_alias(path)) if code or aside else ''
+            for gone in aside.get(photo, []) + ([code] if code else []):
+                was_open, record = self._set_aside_code(gone)
+                if record is not None:
+                    read.add(record)
+                if not was_open:
+                    return True, no_record, read
+            if code and photo not in self._photos_listed_here():
+                no_record.add(photo)
             # The SOURCE: keyword or the file itself, never a name alone.
             try:
                 disk = resolve_path(_live_alias(path), self.fha_config, self.archive_root)
             except Exception:  # noqa: BLE001 - an unresolvable row is held on its own
                 continue
             if self._file_has_withheld_source(disk):
-                held = True
-                break
-        self._withheld_groups[key] = held
-        return held
+                return True, no_record, read
+        return False, no_record, read
+
+    def _photos_listed_here(self) -> set[str]:
+        """The photos (`_lib.same_photo_key`) that the records with a page on
+        this site list. Read once per build."""
+        if self._listed_photos is None:
+            self._listed_photos = {same_photo_key(str(path)) for sid, path
+                                   in self._source_file_rows() if sid in self.source_pages}
+        return self._listed_photos
+
+    def _photos_listed_aside(self) -> dict[str, list[str]]:
+        """{photo (`_lib.same_photo_key`): the records in `set-aside/` that
+        list it}. Read once per build, with what was set aside."""
+        if self._set_aside_photos is None:
+            self._set_aside_photos = {}
+            self._set_aside_ids = read_set_aside(self.archive_root)
+            for sid, entry in self._set_aside_ids.items():
+                if not sid.startswith('s-') or not entry.path:
+                    continue
+                try:
+                    files = read_record(self.archive_root / entry.folder / entry.path)[
+                        'meta'].get('files')
+                except Exception:  # noqa: BLE001 - the photos with its code are held all the same
+                    continue
+                for item in files if isinstance(files, list) else []:
+                    if isinstance(item, dict) and item.get('file'):
+                        self._set_aside_photos.setdefault(
+                            same_photo_key(str(item['file'])), []).append(sid)
+        return self._set_aside_photos
+
+    def _set_aside_code(self, sid: str) -> tuple[bool, Path | None]:
+        """(may a photo of the record `sid`, which has no page here, be
+        judged by its other records, the record in `set-aside/` read to tell).
+
+        Yes for a record he set aside that left its photos open to the shared
+        site (`_set_aside_was_open`). No for one that cannot be read, and for
+        the code of no record at all, which may be a private record this
+        build cannot see. Read once per record."""
+        if sid not in self._set_aside_codes:
+            entry = self._set_aside_ids.get(sid) if sid not in self.source_meta else None
+            path = self.archive_root / entry.folder / entry.path if entry and entry.path else None
+            self._set_aside_codes[sid] = (path is not None and self._set_aside_was_open(path), path)
+        return self._set_aside_codes[sid]
+
+    def _set_aside_was_open(self, path: Path) -> bool:
+        """Were the photos of the set-aside record at `path` free to be on
+        the shared site (SPEC §21)? Taking something out never puts a photo
+        there that was not there before, so not when the record is marked
+        `restricted:`, is DNA or is not for publication, and not when it
+        names someone the site withholds, or someone with no record here,
+        who may have been set aside too."""
+        marker, trouble = read_restriction_marker(path)
+        if trouble is not None or _is_restricted_value(marker):
+            return False
+        try:
+            rec = read_record(path, on_decode_error=_raise_friendly_decode_error)
+        except Exception:  # noqa: BLE001 - a record that will not read keeps its photos home
+            return False
+        meta = rec['meta']
+        kind = str(meta.get('source_type') or '').strip().lower()
+        rights = meta.get('rights')
+        if (rec['parse_errors'] or kind == 'dna' or isinstance(rights, dict)
+                and rights.get('publication_ok', True) not in (True, 'true')):
+            return False
+        named = link_field_refs(meta.get('people')) + link_field_refs(meta.get('speakers'))
+        for claim in rec['claims']:
+            if isinstance(claim, dict):
+                roles = claim.get('roles') if isinstance(claim.get('roles'), dict) else {}
+                for who in (claim.get('persons'), *roles.values()):
+                    named += link_field_refs(who)
+        found, no_record = self._resolve_person_refs(named)
+        return not no_record and not any(self._pid_is_redacted(pid) for pid in found)
 
     def _path_may_ship(self, path: str) -> bool:
         """`_group_may_ship` for one catalog path. An automatic face-crop
@@ -28322,6 +28371,18 @@ class _SiteBuilder:
         found = _photo_name_matches(self.archive_root, self.fha_config, [ref])
         return None if found is None else found[ref]
 
+    def _listed_pictures(self, sid: str) -> list[str]:
+        """The pictures the record `sid` lists, on disk or not, the one its
+        page opens with first (`_lib.scan_order`)."""
+        try:
+            rows = self.conn.execute(
+                'SELECT path, role, is_primary FROM source_files WHERE source_id = ? ORDER BY rowid',
+                (sid,)).fetchall()
+        except sqlite3.DatabaseError:
+            return []
+        pictures = [r for r in rows if Path(r['path'] or '').suffix.lower() in _IMAGE_SUFFIXES]
+        return [pictures[i]['path'] for i in scan_order([(r['is_primary'], r['role']) for r in pictures])]
+
     def _resolve_sid_image(self, ref: str) -> Path | None:
         """Resolve an `S-id` photo reference through the main index's
         `source_files` table (no photo catalog needed). The source page and the
@@ -28337,25 +28398,12 @@ class _SiteBuilder:
         can never show a picture the source's own page leaves out (#235)."""
         if not re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
             return None
-        sid = normalize_id(ref.strip())
+        sid = self._kept_source(normalize_id(ref.strip()))
         if (self._withholds(lambda: sid not in self.source_pages
                 and not self._hand_pick_allows(ref.strip(), self._source_reason([sid])))):
             return None
-        try:
-            rows = self.conn.execute(
-                'SELECT path FROM source_files WHERE source_id = ? '
-                'AND COALESCE(exists_on_disk,1) = 1 '
-                'ORDER BY COALESCE(derived,0), path',
-                (sid,),
-            ).fetchall()
-        except sqlite3.DatabaseError:
-            return None
-        for r in rows:
-            p = r['path']
-            if not p:
-                continue
-            if Path(p).suffix.lower() not in _IMAGE_SUFFIXES:
-                continue
+        noted = self._noted_picture(ref)
+        for p in sorted(self._listed_pictures(sid), key=lambda p: p != noted):
             try:
                 cand = resolve_path(p, self.fha_config, self.archive_root)
             except Exception:  # noqa: BLE001
@@ -28368,6 +28416,8 @@ class _SiteBuilder:
             except OSError:
                 continue
             if self._withholds(lambda: self._is_living_tagged_photo(p)):
+                if p == noted:
+                    return None     # not another picture under its caption
                 continue
             return Path(cand)
         return None
@@ -28400,7 +28450,7 @@ class _SiteBuilder:
             # sealed photo is the sealed photo, out-of-date catalog or not.
             alias = self._display_path(found)
             group = self._path_group_key(alias)
-            if ((self._file_has_withheld_source(found) or self._group_withheld(group))
+            if ((self._file_has_withheld_source(found) or self._group_withheld(group, alias))
                     and not self._hand_pick_allows(
                         alias, self._source_reason(self._sources_listing(alias)
                                                    + self._group_sources(group)))):
@@ -28748,50 +28798,36 @@ class _SiteBuilder:
         return None
 
     def _resolve_photo_ref(self, ref: str) -> str | None:
-        """Map a `profile_photo:` value to a stored photo path via the catalog.
-        Tries, in order: an S-id (the source's primary photo), the exact stored
-        path, then a basename match (so a moved file still resolves). Prefers a
-        photo that is still on disk, then the group's primary variant: the
-        answer here is going to be opened, and a vanished variant's row keeps
-        its `is_primary` flag, so ranking on primary alone would hand back a
-        file that cannot be read while a good sibling sat behind it."""
+        """Map a `profile_photo:` value to a stored photo path via the catalog
+        (`_lib.catalog_photo_named`): an S-id, the stored path, then the file
+        name. An S-id means the picture its record's page opens with
+        (`_lib.picture_shown` tells `fha set-aside` and a merge the same)."""
+        source = listed = None
+        if id_type_of(ref) == 'S':
+            source = self._kept_source(normalize_id(ref))
+            noted = self._noted_picture(ref)
+            listed = None if noted else next(iter(self._listed_pictures(source)), None)
+            ref = noted or listed or source
         if self.photos_conn is None:
-            # A record's photo by its S-id: the catalog may pick another of
-            # its files than the record's own list does. Any other reference
-            # by its file name, which is how the catalog finds a moved file.
+            # By its file name, which is how the catalog finds a moved file, or
+            # by the S-id of a record that lists no picture.
             if re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
                 self._ask_catalog(ref.strip())
             elif ref.strip():
                 self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
-        r = ref.strip().replace('\\', '/')
+        found = catalog_photo_named(self.photos_conn, ref, source=source)
+        if listed and (found or _MISSING_PREFIX).startswith(_MISSING_PREFIX) \
+                and not self._is_on_disk(listed):
+            # Renamed in a photo program: the code in the file still finds it.
+            found = catalog_photo_named(self.photos_conn, source) or found
+        return found
 
-        def pick(sql: str, params: tuple) -> str | None:
-            try:
-                rows = self.photos_conn.execute(sql, params).fetchall()
-            except sqlite3.DatabaseError:
-                return None
-            if not rows:
-                return None
-            rows = sorted(
-                rows,
-                key=lambda x: (1 if _is_missing_key(x['path']) else 0,
-                               0 if x['is_primary'] else 1),
-            )
-            return rows[0]['path']
-
-        if re.match(r'(?i)^s-[0-9a-z]+$', r):
-            hit = pick('SELECT path, is_primary FROM photos WHERE lower(source_id) = lower(?)', (r,))
-            if hit:
-                return hit
-        hit = pick('SELECT path, is_primary FROM photos WHERE path = ?', (r,))
-        if hit:
-            return hit
-        base = r.rsplit('/', 1)[-1]
-        tail = '/' + base   # literal: a `_` in the name is not a wildcard; case folded
-        return pick('SELECT path, is_primary FROM photos WHERE path = ? '
-                    'OR lower(substr(path, -?)) = lower(?)',
-                    (base, len(tail), tail))
+    def _is_on_disk(self, path: str) -> bool:
+        try:
+            return resolve_path(path, self.fha_config, self.archive_root).is_file()
+        except Exception:  # noqa: BLE001 - a path under no known folder is not there
+            return False
 
     def _photo_is_public(self, path: str) -> bool:
         """Standalone gate for a single photo: its source (if any) must be
@@ -28806,7 +28842,7 @@ class _SiteBuilder:
             return False
         if row is None:
             return False
-        if self._group_withheld(row['group_id'] or path) or \
+        if self._group_withheld(row['group_id'] or path, path) or \
                 self._photo_row_has_withheld_source(path):
             if not self._hand_pick_allows(
                     path, self._source_reason(self._group_sources(row['group_id'] or path))):
@@ -30457,7 +30493,7 @@ class _SiteBuilder:
                 ref_ids.extend(ids)
             if ref_ids is None:
                 continue
-            refs = list(dict.fromkeys(ref_ids))
+            refs = list(dict.fromkeys(map(self._kept_source, ref_ids)))
             people = [r for r in refs if r.startswith('p-')]
             sources = [r for r in refs if r.startswith('s-')]
             why = next((w for w in (self._question_person_withheld(p, home) for p in people)
@@ -30479,7 +30515,8 @@ class _SiteBuilder:
             # Anyone or anything the shared site may not name keeps it home,
             # and so does a rendered "Living Person" or "Restricted" label:
             # even the label tells relatives something private exists.
-            heading_ids = {normalize_id(m) for m in _BARE_ID_RE.findall(info['heading'])}
+            heading_ids = {self._kept_source(normalize_id(m))
+                           for m in _BARE_ID_RE.findall(info['heading'])}
             why = next((w for w in (self._question_person_withheld(h, home)
                                     for h in sorted(heading_ids) if h.startswith('p-')) if w), '')
             if why or any((h.startswith('s-') and h not in self.source_pages)
@@ -33564,7 +33601,7 @@ class _SiteBuilder:
         target = strip_link_wrapper(ref)
         rid = normalize_id(target)
         if id_type_of(rid):
-            return rid
+            return self._kept_source(rid) if id_type_of(rid) == 'S' else rid
         return self.alias_map.get(target.strip().lower())
 
     def _story_mentions(self, story: dict, text: str) -> dict[str, list[str]]:
@@ -33657,7 +33694,7 @@ class _SiteBuilder:
             key = self._path_group_key(path)
             if key in self._photo_page_groups():
                 return _rel_href(self.photos_dir / photo_page_name(key), page_dir)
-        sid = normalize_id(ref)
+        sid = self._kept_source(normalize_id(ref))
         if id_type_of(sid) == 'S' and sid in self.source_pages:
             return _rel_href(self.sources_dir / _page_filename(sid), page_dir)
         return None

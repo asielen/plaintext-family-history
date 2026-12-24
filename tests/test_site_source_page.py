@@ -973,7 +973,7 @@ class ReadAlongsideTests(_SourcePage):
         css = (ROOT / 'design' / 'styles.css').read_text(encoding='utf-8')
         self.assertRegex(css, r'article\.source h2 \{ font-size: var\(--text-lg\)')
         self.assertRegex(css, r'\nul\.rrows, ul\.prows \{[^}]*max-width: none; \}')
-        self.assertIn('.mark-legend .legend-item { white-space: nowrap; }', css)
+        self.assertIn('.mark-legend .legend-item { display: inline-block; }', css)   # a mark stays beside its meaning
 
     def test_a_heading_finds_its_page_by_the_label_the_record_gives_it(self):
         page = self.seed_pages(['p2056', 'p2055'], '## p. 2055\nDear sister\n\n## p. 2056\nYour Margaret\n')

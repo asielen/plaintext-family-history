@@ -4287,6 +4287,19 @@ class PlausibilityPlanTestCase(_ArchiveCase):
         self.assertIn(f'comes from line {fam_line}', message)
         self.assertIn(message, out)
 
+    def test_a_home_just_before_a_birth_known_only_as_about(self) -> None:
+        # An 1860 census age of 8 gives "about 1852", and the same boy is
+        # often in the 1850 census aged 1.
+        ged = Path(self._tmp.name) / 'hartley.ged'
+        for born, lived, named in (('ABT 1852', '1850', 0), ('ABT 1852', '1845', 1), ('1852', '1850', 1)):
+            with self.subTest(born=born, lived=lived):
+                ged.write_text('\n'.join((
+                    '0 HEAD', '1 SOUR AncestryTree', '1 GEDC', '2 VERS 5.5.1', '1 CHAR UTF-8',
+                    '0 @I1@ INDI', '1 NAME Thomas /Hartley/', '1 SEX M', '1 BIRT', f'2 DATE {born}',
+                    '1 RESI', f'2 DATE {lived}', '2 PLAC Lakeside, Ohio', '0 TRLR')) + '\n', encoding='utf-8')
+                result, _out, _err = self._run(ged)
+                self.assertEqual(len(result.data['plausibility']), named)
+
     def test_no_conflict_no_section(self) -> None:
         result, out, _err = self._run(self._ged('cole.ged', [('1869', '1866')]))
         self.assertEqual(result.data['plausibility'], [])

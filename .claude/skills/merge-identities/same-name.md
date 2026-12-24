@@ -52,6 +52,7 @@ Always one person at a time.
    ```
    fha find --related <other-p-id>      # where and when the other person lived, and with whom
    fha relate <p-id> <other-p-id>       # is there already a family tie between them?
+   fha compare <p-id> <other-p-id>      # the two side by side: what cannot both be true comes first
    ```
    Keep those who lived in the same region at the same time. For each, say plainly what separates the two people: a different spouse, a different father, a death before one of the person's records, a different county.
 
@@ -68,6 +69,7 @@ Always one person at a time.
 4. **Wait for his decision, then hand each one to the skill that owns it.**
    - **Keep:** nothing to do.
    - **Move to another person:** the split step (4b of `SKILL.md`) moves the claim's `persons:` to the right person, one claim at a time, with his yes on each. When the other person has no record yet, it mints one.
+   - **Not family at all** (the whole record is someone else's, and nothing in it is about anyone here): show `fha set-aside <s-id> --alone --reason "<the reason given>"`, which lists what each page would lose. Add `--apply` on a yes.
    - **Two different people:** step 3b records his ruling with `fha confirm dismiss --not-same-person`, so the report stops pairing them.
    - **The same person after all:** the merge, step 4a.
    - **A case worth writing down** (a death that turns on which of two people it was, a fact many trees copy): `weigh-evidence` drafts a proof argument for him to read and rule on.

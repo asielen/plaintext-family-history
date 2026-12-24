@@ -250,6 +250,25 @@ class HandEditTests(_Base):
         self.assertEqual(_lib.read_set_aside(self.a.root), {})
 
 
+class RecordGivenItsRightTypeTests(_Base):
+    """The census page the Pryors were taken off turned out to be a directory
+    page, and `fha source set --type` moved its record to that folder."""
+
+    def test_its_lines_and_claims_come_back_where_it_is_now(self) -> None:
+        now = CENSUS.replace('sources/census/', 'sources/book/')
+        text = self.a.read(CENSUS)
+        self.a.write(now, text)
+        (self.a.root / CENSUS).unlink()
+        self.a.reindex()
+        code, out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertNotIn('put back by hand', out)
+        self.assertIn(f'    {now} line 6\n', out)
+        kept = self.a.kept()
+        self.assertEqual(kept.pop(now), self.original[CENSUS])
+        self.assertEqual(kept, {rel: h for rel, h in self.original.items() if rel != CENSUS})
+
+
 class RefusalTests(_Base):
 
     def test_an_old_place_taken_again_is_refused_and_nothing_moves(self) -> None:
