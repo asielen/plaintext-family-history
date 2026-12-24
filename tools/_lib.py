@@ -9640,9 +9640,14 @@ def yaml_edtf(value: str) -> str:
 
 
 def _coerce_yaml(obj: Any) -> Any:
-    """Recursively coerce YAML scalars to types the index expects."""
+    """Recursively coerce YAML scalars to types the index expects.
+
+    The field names (`value`, `persons`, ...) are the same few words in every
+    record, so all records share one copy of each: `fha lint` holds every
+    claim of the archive at once."""
     if isinstance(obj, dict):
-        return {k: _coerce_yaml(v) for k, v in obj.items()}
+        return {sys.intern(k) if type(k) is str else k: _coerce_yaml(v)
+                for k, v in obj.items()}
     if isinstance(obj, list):
         return [_coerce_yaml(v) for v in obj]
     if isinstance(obj, bool):
@@ -15547,6 +15552,11 @@ def site_data_says_image_unsaved(path: Path) -> bool:
         data = json.loads(_decode_text_file(Path(path).read_bytes()))
     except (OSError, ValueError):
         return False
+    return _parsed_site_data_says_image_unsaved(data)
+
+
+def _parsed_site_data_says_image_unsaved(data: Any) -> bool:
+    """`site_data_says_image_unsaved` for a file already read and parsed."""
     if not isinstance(data, dict):
         return False
     rec = data.get('record')
@@ -15561,13 +15571,15 @@ def site_data_says_image_unsaved(path: Path) -> bool:
         for p in photos)
 
 
-def unsaved_image_checker(archive_root: Path, fha_config: dict):
+def unsaved_image_checker(archive_root: Path, fha_config: dict,
+                          known: dict[str, bool] | None = None):
     """An `image_unsaved(role, path)` for files_carry_searchable_text.
 
     Reads a `.json` entry (resolved through the archive's roots) only when
-    asked, and only once.
+    asked, and only once. `known` holds the answers a `site_data_reader`
+    noted while it had the files open, so those are not opened again.
     """
-    seen: dict[str, bool] = {}
+    seen: dict[str, bool] = {} if known is None else known
 
     def image_unsaved(role: str, path: str) -> bool:
         if _entry_suffix(path) != '.json':
@@ -16186,19 +16198,36 @@ def source_site_collection(meta: dict, read_site_data) -> tuple[str, str] | None
     return next(iter(found)) if len(found) == 1 else None
 
 
-def site_data_reader(archive_root: Path, fha_config: dict):
+def site_data_reader(archive_root: Path, fha_config: dict,
+                     image_unsaved: dict[str, bool] | None = None):
     """A `read_site_data(path)` for source_site_collection: a `.json` entry,
-    resolved through the archive's roots, read once; None when unreadable."""
+    resolved through the archive's roots, read once; None when unreadable.
+
+    It keeps the data of every file it read, about 50 KB each, so make a new
+    one for each source: kept for a whole archive they fill the memory.
+    `image_unsaved` collects, for each file read, what
+    `site_data_says_image_unsaved` answers for it."""
     seen: dict[str, dict | None] = {}
 
     def read(path: str):
         if _entry_suffix(path) != '.json':
             return None
         if path not in seen:
+            seen[path] = None
             try:
-                seen[path] = json.loads(resolve_path(path, fha_config, archive_root).read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                seen[path] = None
+                raw = resolve_path(path, fha_config, archive_root).read_bytes()
+            except OSError:
+                return None
+            loose = None
+            try:
+                seen[path] = loose = json.loads(raw.decode('utf-8'))
+            except ValueError:
+                # Not UTF-8: no data for this reader. The other question also
+                # reads a file saved in an older encoding.
+                with contextlib.suppress(ValueError):
+                    loose = json.loads(_decode_text_file(raw))
+            if image_unsaved is not None:
+                image_unsaved[path] = _parsed_site_data_says_image_unsaved(loose)
         return seen[path]
 
     return read
