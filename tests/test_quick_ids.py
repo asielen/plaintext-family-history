@@ -449,23 +449,71 @@ class WhereAFactStandsTests(ArchiveCase):
                old=False)
         self.assertEqual(locate_claim_records(self.root, [_rid('c', 1)]), {})
 
-    def test_a_fact_in_two_files_gives_the_first(self) -> None:
-        """Whether a full rebuild or a quick update met the second file. The
-        index keeps the last one it read."""
-        cid, first = _rid('c', 3), self.root / _source_rel(0)
+    def named(self, cid: str) -> Path:
+        """The source file the index names for a fact."""
+        with contextlib.closing(sqlite3.connect(self.db)) as conn:
+            return self.root / conn.execute(
+                'SELECT s.path FROM claims c JOIN sources s ON s.id = c.source_id '
+                'WHERE c.id = ?', (cid,)).fetchone()[0]
+
+    def test_a_fact_in_two_files_gives_the_one_the_index_names(self) -> None:
+        """Pasted into another source, which stands first by path."""
+        cid, pasted = _rid('c', 3), self.root / _source_rel(0)
         self.build()
         _write(self.root, _source_rel(0), _source_text(0, 0, 3), old=False)
-        index.update_index(self.root, {}, paths=[first], allow_full_rebuild=False)
-        self.assertEqual(locate_claim_records(self.root, [cid])[cid][0], first)
+        index.update_index(self.root, {}, paths=[pasted], allow_full_rebuild=False)
+        self.assertEqual(self.named(cid), self.root / _source_rel(3))
+        self.assertEqual(locate_claim_records(self.root, [cid])[cid][0], self.named(cid))
         self.build()
-        self.assertEqual(locate_claim_records(self.root, [cid])[cid][0], first)
+        self.assertEqual(locate_claim_records(self.root, [cid])[cid][0], self.named(cid))
 
-    def test_a_source_copied_with_its_id_gives_the_first(self) -> None:
-        first = self.root / _source_rel(3, 'a-copy')
-        _write(self.root, _source_rel(3, 'a-copy'), _source_text(3, 3))
+    def test_all_decisions_about_a_copied_source_go_into_one_file(self) -> None:
+        """Whichever file name comes first, and after a full rebuild too."""
+        for n, name in ((1, 'record-1_{} - Copy.md'), (2, 'a copy of record-2_{}.md')):
+            with self.subTest(name):
+                a, b = _rid('c', n), _rid('c', n + 10)
+                original = _write(self.root, _source_rel(n), _source_text(n, n, n + 10))
+                self.build()
+                copy = original.with_name(name.format(_rid('s', n)))
+                shutil.copy2(original, copy)
+                as_copied = copy.read_bytes()
+                for cid, status, was in ((a, 'rejected', 'suggested'),
+                                         (b, 'rejected', 'suggested'),
+                                         (a, 'disputed', 'rejected')):
+                    rc, out = _run(self.root, 'claim', cid, '--status', status)
+                    self.assertIn(rc, (0, 1), out)
+                    self.assertIn(f'{was} -> {status}', out)
+                self.build()
+                self.accept(b)
+                self.assertEqual(copy.read_bytes(), as_copied)
+                self.assertEqual((self.status(_source_rel(n), a), self.status(_source_rel(n), b)),
+                                 ('disputed', 'accepted'))
+                self.assertEqual(_lib.locate_source_record(self.root, _rid('s', n)), original)
+
+    def test_a_full_rebuild_reads_a_new_copy_before_the_original(self) -> None:
+        """In whichever order the disk lists the two."""
         self.build()
-        self.assertEqual(locate_claim_records(self.root, [_rid('c', 3)])[_rid('c', 3)][0], first)
-        self.assertEqual(_lib.locate_source_record(self.root, _rid('s', 3)), first)
+        original = self.root / _source_rel(3)
+        copy = original.with_name('copy.md')
+        shutil.copy2(original, copy)
+        real = index.walk_files
+        for last in (original, copy):
+            def walk(*args, last=last, **kwargs):
+                return iter(sorted(real(*args, **kwargs), key=lambda p: p == last))
+            with self.subTest(last.name), mock.patch.object(index, 'walk_files', walk):
+                self.build()
+                self.assertEqual(self.named(_rid('c', 3)), original)
+
+    def test_a_waiting_copy_costs_other_facts_nothing(self) -> None:
+        self.build()
+        original = self.root / _source_rel(3)
+        shutil.copy2(original, original.with_name('copy.md'))
+        self.accept(_rid('c', 3))
+        with _Watch(self.root) as watch:
+            found = locate_claim_records(self.root, [_rid('c', n) for n in range(4)])
+            source = _lib.locate_source_record(self.root, _rid('s', 1))
+        self.assertEqual((len(found), source, watch.listed),
+                         (4, self.root / _source_rel(1), []))
 
     def test_found_in_the_order_of_the_files(self) -> None:
         self.build()

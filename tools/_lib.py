@@ -29658,8 +29658,9 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     without a usable index, are looked for in one pass over `sources/`.
 
     Returns {normalized id: (path, claim)} for each id found, in sorted path
-    order. An id written in two files gives the first of them, when the index
-    has read both or the pass looks.
+    order. An id written in two files gives the one the index names, for as long
+    as the id is in there, so every decision about one source goes into one file.
+    Without a usable index it gives the first of them.
 
     The rest of this is about that pass.
 
@@ -29758,43 +29759,26 @@ def _in_path_order(found: dict[str, tuple[Path, dict]]) -> dict[str, tuple[Path,
     return dict(sorted(found.items(), key=key))
 
 
-def _source_ids_shared(conn: sqlite3.Connection, archive_root: str | Path) -> set[str] | None:
-    """The ids the index knows two files hold, of which it keeps one file: those
-    the last full rebuild noted (`INDEX_SHARED_IDS_KEY`). None when it cannot
-    say, or while a source waits for a rebuild because it shares some id with
-    another file: then no source or claim should be looked up in it."""
-    row = conn.execute('SELECT value FROM meta WHERE key = ?', (INDEX_SHARED_IDS_KEY,)).fetchone()
-    header, waiting = pending_rebuild_read(
-        pending_rebuild_path(archive_root, INDEX_PENDING_TARGET))
-    if row is None or header.get(PENDING_REBUILD_DAMAGED) or any(
-            why == PENDING_DUPLICATE and entry.startswith('sources') for entry, why in waiting):
-        return None
-    return set(json.loads(row[0]))
-
-
 def _claims_in_the_files_indexed(
     archive_root: Path, targets: Collection[str],
 ) -> dict[str, tuple[Path, dict]]:
     """{claim id: (path, claim)} for each of `targets` that stands in the file
     the index names for it, in path order. One open per file, and no folder is
     listed. This suits a long list too: the pass over sources/ opens the same
-    files, and lists every folder besides. An id two files hold is left out, so
-    that the pass picks the first as it always does (`_source_ids_shared`)."""
+    files, and lists every folder besides. When two files hold an id, the index
+    keeps naming one of them, so the copy is never written to by turns."""
     conn = _open_index_for_lookup(archive_root, ('sources', 'claims'))
     if conn is None:
         return {}
     by_file: dict[str, list[str]] = {}
     try:
         with contextlib.closing(conn):
-            shared = _source_ids_shared(conn, archive_root)
-            if shared is None:
-                return {}
             for cid in targets:
                 hit = conn.execute(
-                    'SELECT s.id, s.path FROM claims c JOIN sources s ON s.id = c.source_id '
+                    'SELECT s.path FROM claims c JOIN sources s ON s.id = c.source_id '
                     'WHERE c.id = ?', (cid,)).fetchone()
-                if hit and cid not in shared and hit[0] not in shared:
-                    by_file.setdefault(str(hit[1]), []).append(cid)
+                if hit:
+                    by_file.setdefault(str(hit[0]), []).append(cid)
     except (sqlite3.Error, ValueError, TypeError):
         return {}
     found: dict[str, tuple[Path, dict]] = {}
@@ -29835,8 +29819,9 @@ class ClaimTable:
     `fha normalize-links` asks once per record file it converts; on an archive
     of 7,400 sources each `locate_claim_records` walk took most of a second,
     so a read-only run took 20 minutes (#658). The table gives the same answer
-    a fresh `locate_claim_records` call would: for each id, the first file in
-    the same sorted order whose raw text names the id and whose claims hold it.
+    a `locate_claim_records` call without an index would: for each id, the first
+    file in the same sorted order whose raw text names the id and whose claims
+    hold it.
     A run that writes a source file calls `refresh` for it, so later answers
     read what the file now says. An id that is not a plain `c-…` claim id
     (never one a link carries) is still looked up by a walk."""
@@ -29973,9 +29958,7 @@ def locate_source_record(archive_root: str | Path, source_id: str) -> Path | Non
     if conn is not None:
         row = None
         with contextlib.closing(conn), contextlib.suppress(sqlite3.Error, ValueError, TypeError):
-            shared = _source_ids_shared(conn, archive_root)
-            if shared is not None and sid not in shared:
-                row = conn.execute('SELECT path FROM sources WHERE id = ?', (sid,)).fetchone()
+            row = conn.execute('SELECT path FROM sources WHERE id = ?', (sid,)).fetchone()
         if row is not None and Path(row[0]).parts[:1] == ('sources',):
             path = Path(archive_root) / row[0]
             parsed = parse_filename(path)
@@ -43849,10 +43832,6 @@ def pending_rebuild_logs(archive_root: str | Path, kind: str) -> list[Path]:
 # catch-up, `fha report`, the workbench) could not settle on its own, for the
 # next full `fha index`, which clears it. Lint W205 reads it.
 INDEX_PENDING_TARGET = 'index'
-# In that log: two files hold one id, and the index kept the one it had.
-PENDING_DUPLICATE = 'duplicate'
-# The index's `meta` key for the ids two files held at the last full rebuild.
-INDEX_SHARED_IDS_KEY = 'shared_ids'
 
 _INDEX_PENDING_NOTED = False
 

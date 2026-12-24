@@ -93,8 +93,6 @@ from _lib import (
     EXIT_WARNINGS,
     ID_RE,
     INDEX_SCHEMA_VERSION,
-    INDEX_SHARED_IDS_KEY,
-    PENDING_DUPLICATE,
     PICTURE_SUFFIXES,
     person_public_variants,
     TEXT_COMPANION_ROLES,
@@ -3140,6 +3138,16 @@ def _derive_relationships(conn: sqlite3.Connection, people: set[str] | None = No
 
 # ── Full build ────────────────────────────────────────────────────────────────
 
+def _source_files_named(db_path: Path) -> set[str]:
+    """The source files the index at `db_path` keeps rows of, by stored path;
+    none when it cannot be read."""
+    if db_path.is_file():
+        with contextlib.suppress(sqlite3.Error):
+            with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+                return {row[0] for row in conn.execute('SELECT path FROM sources')}
+    return set()
+
+
 def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
                 *, cache_dir: Path | None = None) -> Result:
     """Rebuild the index from scratch; return a Result summarizing the build.
@@ -3216,6 +3224,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     outside_before_read = None if preview else _outside_md_snapshot(archive_root)
 
     filed = _FiledFiles.of_index(db_path)      # before the tables are emptied
+    named_before = _source_files_named(db_path)
     # Ids that two files hold (`_SHARED_IDS_KEY`).
     taken: list[tuple[int, str, str]] = []
 
@@ -3266,8 +3275,13 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             sources_root = archive_root / 'sources'
             source_count = 0
             if sources_root.exists():
-                for path in read_ahead(
-                        walk_files(sources_root, suffix='.md', on_error=on_error)):
+                # Of two files with one id the last one read is kept. So a file
+                # the index did not name before, such as a copy made by hand,
+                # goes first, and the record his decisions went into stays.
+                files = sorted(
+                    walk_files(sources_root, suffix='.md', on_error=on_error),
+                    key=lambda p: str(p.relative_to(archive_root)) in named_before)
+                for path in read_ahead(files):
                     def text_warning(text: str, path: Path = path) -> None:
                         printed_warnings.append(text)
                         warned_files.add(_archive_relative(path, archive_root))
@@ -3631,10 +3645,10 @@ _ROOTS_KEY = 'roots'
 # file is deleted or renumbered nothing in the tables says which were its own.
 # So a quick update looks at these ids first, and reads the files that remain
 # again when no two of them share an id any more (`_settled_ids`).
-_SHARED_IDS_KEY = INDEX_SHARED_IDS_KEY
+_SHARED_IDS_KEY = 'shared_ids'
 
 # Reasons the index's pending-rebuild log gives (one word each).
-# (`_lib.PENDING_DUPLICATE`: two files hold one id, and the index keeps one)
+PENDING_DUPLICATE = 'duplicate'     # two files hold one id: the index keeps one
 PENDING_UNREADABLE = 'unreadable'   # a folder would not open
 PENDING_CAPTURE = 'capture'         # the old capture log changed
 PENDING_UNKNOWN = 'unknown'         # an id of a kind the update cannot place
