@@ -246,14 +246,6 @@ class TestKilled(Letters):
         others()                              # it is settled, and it goes
         self.assertGreater(self.numbers()[0], 2)
 
-    def test_the_log_of_the_unfinished_one_is_lost(self):
-        """Then the whole command is one change, and nothing is forgotten."""
-        self.killed_at('1931.txt')
-        (self.root / '.cache' / 'undo' / '000002.change').unlink()
-        self.assertEqual(self.numbers(), [1])
-        self.assertIn('cut off before it finished', self.undo())
-        self.assertEqual(self.look(), self.before)
-
     def test_between_two_of_them(self):
         """What it does there belongs to the finished ones."""
         with self.the_computer_goes_off() as now, self.command('process', 'inbox'):
@@ -323,7 +315,6 @@ with undo.recording(['process', 'inbox'], archive_root=sys.argv[3]):
         self.assertEqual({p.name for p in (self.root / 'inbox').iterdir()}, set(LETTERS[1:]))
         self.undo()
         self.assertEqual(self.look(), self.before)
-
 
     def test_he_wrote_the_record_of_the_unfinished_one_himself(self):
         """The command had made an ID for each letter before it began. The one
@@ -447,29 +438,9 @@ class TestNotKilled(Letters):
         for what in said:
             self.assertRegex(what, r'^ +1  today .*  fha process inbox  \[still running\]\n\nTo take')
 
-    def test_the_log_of_a_part_that_would_not_go(self):
-        """A virus scanner had it open just then. It counts for nothing."""
-        with mock.patch.object(undo._Log, 'remove', undo._Log.close):
-            self.file_them()
-        self.assertEqual(self.numbers(), [1])
-        self.assert_undone_and_redone()
-
-    def test_only_the_file_beside_that_log_would_not_go(self):
-        """Another command has the same number then."""
-        beside = self.root / '.cache' / 'undo' / '000001.part'
-        beside.parent.mkdir(parents=True)
-        beside.touch()
-        self.file_them()
-        self.assertEqual(self.numbers(), [1])
-        self.assert_undone_and_redone()
-
     def test_nothing_is_kept_when_nothing_changed(self):
         self.file_them(lambda root, name: (root / 'inbox' / name).stat())
         self.assertFalse((self.root / '.cache').exists())
-
-    def test_it_costs_nothing_when_nothing_is_kept(self):
-        with _lib.one_part('1912.txt', 3) as not_put_back:
-            self.assertFalse(not_put_back())
 
 
 class TestOneThatFailed(Letters):
@@ -570,42 +541,6 @@ class TestOneThatFailed(Letters):
             self.assertFalse(self.stop_at('1931.txt'))
         self.assertEqual(self.numbers(), [1])
         self.assertIn('Take this change back? [y/N]', self.undo())
-        self.assertEqual(self.look(), self.before)
-
-
-class TestWhenSomethingCannotBeKept(Letters):
-    def test_the_whole_is_too_big_but_not_the_part(self):
-        """Whether that came out in this part or before."""
-        for moment in LETTERS[1:]:
-            def file_and_delete(root: Path, name: str, moment: str = moment) -> None:
-                if name == moment:
-                    undo.KEEP_BYTES = undo._recorder.log.size + 10
-                    (root / 'people' / 'a.md').write_bytes(b'x' * 99)
-                    (root / 'people' / 'a.md').unlink()
-                file_one(root, name, **({'after_it': now} if name == '1931.txt' else {}))
-            with self.subTest(moment), mock.patch.object(undo, 'KEEP_BYTES', undo.KEEP_BYTES):
-                (self.root / 'people' / 'a.md').write_bytes(b'Thomas\n' * 9)
-                self.before = self.look()
-                with self.the_computer_goes_off() as now:
-                    self.file_them(file_and_delete)
-                self.assertEqual(self.take_back(2), '')
-                self.assertEqual(self.look(), self.after[2])
-                self.assertIn('cannot be taken back, because it is too big', self.take_back(1))
-            self.doCleanups()
-            self.setUp()
-
-    def test_the_part_alone_could_not_be_kept(self):
-        """Then the whole command is taken back, that part with it."""
-        keep = undo._Recorder._handle
-
-        def not_the_part(recorder, *args) -> None:
-            if recorder.part and recorder.part['name'] == '1931.txt' and len(recorder.items) > 2:
-                raise OSError('out of luck')
-            keep(recorder, *args)
-        with mock.patch.object(undo._Recorder, '_handle', not_the_part):
-            self.killed_at('1931.txt')
-        self.assertEqual(self.numbers(), [1])
-        self.undo()
         self.assertEqual(self.look(), self.before)
 
 

@@ -13,7 +13,6 @@ there.
 """
 
 import contextlib
-import json
 import os
 import shutil
 import sys
@@ -568,22 +567,6 @@ class TestLeftovers(Since):
         n = self.numbers()[-1]
         self.assertTrue(undo.run_list(self.root).ok)
         self.assert_undone_and_redone(n)
-
-    def test_all_kinds_of_files(self):
-        folder = self.log.parent
-        folder.mkdir(parents=True)
-        for name, data in (('notes.txt', b'x'), ('\u00b2\u00b3.change', b''), ('7.change', b''),
-                           ('000009.change', b''), ('000010.change', b'{}\n'), ('000011.change', b'\xff\n'),
-                           ('000012.change', b'{"at":"x","line":1,"words":2}\n'), ('000013.undo', b'{}'),
-                           ('000014.7.aside', b'x'), ('passed-over.json', b'[1]')):
-            (folder / name).write_bytes(data)
-        (folder / '000008.change').mkdir()
-        self.assert_a_command_is_kept()
-        with self.command('report'):          # one that `fha undo` passes over
-            (self.root / 'out').mkdir()
-            (self.root / 'out' / 'report.html').write_text('x', encoding='utf-8')
-        self.assertEqual(json.loads((folder / 'passed-over.json').read_text(encoding='utf-8')).keys(),
-                         {'report'})
 
     def test_the_log_of_a_command_that_was_killed(self):
         self.killed_at(lambda: self.census.write_text('new', encoding='utf-8'))

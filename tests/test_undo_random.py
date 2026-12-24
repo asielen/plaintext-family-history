@@ -20,9 +20,8 @@ that is switched off leaves two changes: the parts that were finished, and what
 it had begun after them. So does one that says a part failed and is not put
 back.
 
-Now and then he changes, makes or deletes a file himself just before an undo,
-also before one that has to go on where another was cut off. It is then refused
-and names his file, or it is done and his file is still there.
+What he changes himself in between is in tests/test_undo.py and, for an undo
+that was cut off, in tests/test_undo_recorder.py (`TestAnUndoThatWasCutOff`).
 
 The suite plays a few rounds of each. To play more:
 
@@ -493,75 +492,6 @@ class MadeUpCommand:
             made_up_exiftool([*args, str(path)])
 
 
-class HisEdit:
-    """He changes, makes or deletes a file himself, without fha."""
-
-    def __init__(self, root: Path, rng: random.Random, kinds: tuple[str, ...], later: bool) -> None:
-        self.root, self.kind = root, rng.choice(kinds)
-        hat = MadeUpCommand(root, rng)
-        self.path = hat.a_new_file() if self.kind == 'make' else hat.a_file()
-        if undo._SPARE_RE.search(self.path.name) or self.path.name.endswith('_exiftool_tmp'):
-            raise StopIteration               # not a file anybody would write in
-        self.new = b'his own words %d\n' % rng.randrange(10 ** 9) * 37      # no other file is this long
-        self.old = self.st = None
-        self.later = later
-        if self.kind != 'make':
-            self.old, self.st = self.path.read_bytes(), self.path.stat()
-            self.path.chmod(0o666)
-        if self.kind == 'delete':
-            self.path.unlink()
-        else:
-            self.path.write_bytes(self.new)
-            if later:                         # or an older file that he has put there
-                os.utime(self.path, (time.time() + rng.choice((3, 60, -30, -10 ** 8)),) * 2)
-
-    def __str__(self) -> str:
-        return f'he does this himself: {self.kind} {self.path.relative_to(self.root).as_posix()}'
-
-    def take_out(self, done: bool, state: dict, half_way: bool) -> bool:
-        """Undo it by hand, wherever his file is now. `done` says whether the
-        undo went ahead, and `state` is how everything should be without his
-        edit, but for an undo that is still `half_way`. Returns whether putting
-        it back again can still give the same as before: not when he deleted a
-        file of the command's own, or changed one that it was just about to
-        delete, when a file of his has moved along in a folder, or when the
-        date or the mark had to be set here."""
-        now, path = photograph(self.root), self.path
-        if self.kind == 'delete' and done:
-            missing = [name for name in state.keys() - now.keys()
-                       if state[name] != 'folder' and state[name][0] == self.old]
-            if not missing:
-                return False
-            path = self.root / missing[0]
-        if self.kind != 'delete':
-            here = [self.root / name for name, what in now.items() if what[0] == self.new]
-            if len(here) != 1:
-                raise AssertionError(f'his own file is gone, or there {len(here)} times')
-            path, came_from = here[0], self.path
-            self.path = path
-            if self.kind == 'make' or not half_way and undo._fold(
-                    path.relative_to(self.root).as_posix()) not in {
-                    undo._fold(name.removeprefix('./')) for name in state}:
-                path.unlink()                 # (the other: only there because the undo was cut off)
-                return self.kind == 'make' and path == came_from
-        # As it is in that state: it may have another date and mark there than
-        # when he came to it, in the middle of an undo that has been put right
-        # since. After an undo that went ahead only the date may be another, of
-        # a file that a command has only touched. (And the mark, if the power
-        # went just when the command was at that: he has changed the file since,
-        # so nothing tells any more whether it had done it.)
-        date, mode = found = self.st.st_mtime_ns, self.st.st_mode
-        was = None if half_way else state.get(path.relative_to(self.root).as_posix())
-        if was and was[0] == self.old:
-            date = was[2]
-            if (self.later or not done) and was[1] != bool(mode & stat.S_IWUSR):
-                mode ^= stat.S_IWUSR
-        path.write_bytes(self.old)
-        os.utime(path, ns=(date, date))
-        path.chmod(mode)
-        return found == (date, mode)
-
-
 class Round:
     """One small archive, a few random commands, and the undoing of them."""
 
@@ -678,8 +608,6 @@ class Round:
                     self.compare(after, photograph(self.root), f'{what}, which was done', before)
                     return                    # it went off after the last file
                 self.settled = self.settled or bool(history.cut_off(n))
-            if not looks and self.rng.random() < .3 and self.after_his_edit(n, redo, before, after, what):
-                return
             plan = undo.plan_undo(self.root, n, redo=redo)
             if redo and not plan.ok and re.search('too big to keep|was damaged when', plan.messages[0].text):
                 self.story.append(f'{what} is not possible any more')
@@ -758,79 +686,6 @@ class Round:
         for name, it in want.items():
             if isinstance(it, tuple) and (path := self.root / name).is_file() and path.read_bytes() == it[0]:
                 path.chmod(0o666 if it[1] else 0o444)
-
-    def after_his_edit(self, n: int, redo: bool, before: dict, after: dict, what: str) -> bool:
-        """The same, just after he changed a file himself. Returns whether it
-        was done; if not, everything is as if this had not been tried."""
-        was = photograph(self.root)
-        off, begun = self.trouble == 'off', undo._History(self.root).cut_off(n)
-        try:
-            edit = HisEdit(self.root, self.rng, ('change', 'change', 'make') if off or begun
-                           else ('change', 'change', 'make', 'delete'),
-                           # A file that a command was writing just as the power went is
-                           # taken for the command's when it changes within two seconds.
-                           later=off and not begun)
-        except StopIteration:
-            return False
-        self.story.append(f'before {what}, {edit}')
-        with_it = photograph(self.root)
-        result = undo.run_undo(self.root, n, redo=redo)
-        said = result.messages[0].text
-        half_way = bool(undo._History(self.root).cut_off(n))
-        try:
-            if not edit.take_out(result.ok, after if result.ok else before, half_way) or (
-                    begun and edit.kind == 'make'):
-                self.over = True
-        except AssertionError as e:
-            self.fail(f'{what}: "{said}", and {e}')
-        now = photograph(self.root)
-        if result.ok:
-            self.compare(after, now, f'{what} after his edit', before,
-                         stays=[m.text for m in result.messages if ' stays' in m.text])
-            return True
-        self.story.append(f'{what}: {said}')
-        if 'too big to keep' in said or 'was damaged when' in said:
-            return False
-        his = edit.path.relative_to(self.root).as_posix()
-        if his.lower() not in said.replace('\\', '/').lower() and (
-                # (That is a copy of his file.)
-                'cut off while writing this' not in said and 'may be the only whole copy' not in said):
-            self.fail(f'{what} does not name his file, {his}')
-        finished = 'has been finished' in said
-        if begun and not half_way and his in now and edit.old is not None and edit.old not in [
-                state[name][0] for state in (before, after) for name in state
-                if undo._fold(name) == undo._fold(his)]:
-            # He found it in a folder that had moved already, with a text that
-            # had not changed yet, say. It stays like that, and in the way,
-            # unless that is what this has to put in another place.
-            plan = undo.plan_undo(self.root, n, redo=redo)
-            if not plan.ok and his.lower() in plan.messages[0].text.lower():
-                raise _NoRedo
-            if not plan.ok or edit.old not in [it[0] for state in (before, after) for it in state.values()]:
-                self.fail(f'{what} does not mind {his} any more')
-        if finished or 'has been put right' in said:
-            # His file was left out of that, so it is as the undo that was cut
-            # off had it, or had not reached it yet, and so are its folders.
-            self.over = True
-            want, other = (after, before) if finished else (before, after)
-            want = {k: v for k, v in want.items() if undo._fold(k) != undo._fold(his)}
-            want |= {k: v for k, v in now.items() if v == 'folder' and his.startswith(k)}
-            self.compare(want, {k: v for k, v in now.items() if k != his},
-                         f'{what} after "{said}"', other, stays=said.splitlines())
-            if finished:
-                raise _NoRedo
-            before.clear()
-            before.update(want, **({his: now[his]} if his in now else {}))
-        elif 'could not be put right' not in said and now != was:
-            self.fail(f'{what} was refused, but {with_it.keys() ^ now.keys()} changed')
-        if half_way and his in now:
-            # The undo had been about to delete that file, and it has another
-            # one's text now, so it counts as a new one. He does as he is told.
-            plan = undo.plan_undo(self.root, n, redo=redo)
-            if not plan.ok and f'{his}  (there is a new file with that name)' in plan.messages[0].text:
-                self.story.append(f'he moves {his} away')
-                edit.path.unlink()
-        return False
 
     def compare(self, want: dict, have: dict, what: str, other: dict | None = None, *,
                 dates: bool = True, stays=()) -> None:

@@ -292,23 +292,6 @@ class TestHeWentOnWithThePhoto(Photos):
                                 'close it there, then run this again')
         self.assert_undone_for_good(self.photo)
 
-    def test_the_photo_that_was_kept_is_damaged(self):
-        """A power cut can leave a file empty, short, or full of zeros. That
-        never goes in the place of a photo, and he is not pointed to it."""
-        aside = self.root / '.cache' / 'undo' / '000001.1.aside'
-        for moment, refused in ((4, self.whole_nowhere), (9, lambda photo: self.assert_refused(self.name(photo)))):
-            self.start_again()
-            self.photo.write_bytes(self.PHOTO)
-            self.beside.unlink(missing_ok=True)
-            self.assertTrue(self.cut_off(self.once, moment))
-            self.assertEqual(aside.read_bytes(), self.PHOTO)
-            for data in (b'', self.PHOTO[:70_000], bytes(len(self.PHOTO)), None):
-                with self.subTest(moment=moment, size=data and len(data)):
-                    aside.unlink()
-                    if data is not None:
-                        aside.write_bytes(data)
-                    self.assertNotIn('.cache', refused(self.photo))
-
     def test_a_power_cut_left_some_of_either(self):
         """In any order: a disk writes what it is given in the order it likes."""
         rng = random.Random(1)

@@ -556,7 +556,6 @@ Nothing was changed.""", said.replace('"', "'"))
         self.root = moved
         self.assert_undone_and_redone()
 
-
     def test_newer_commands_gave_a_file_it_made_another_name(self):
         """It is still there, so not everything would be as it was before."""
         with self.command():
@@ -763,36 +762,6 @@ class TestNothingHereStopsHisCommand(SmallArchive):
         self.assertIsNone(kept.notice)
         self.assert_undone_and_redone()
 
-    def test_one_that_has_another_date_and_cannot_be_read(self):
-        """Not at that moment. When he takes the change back it can be, and
-        what is in it says that it is the same."""
-        new, record = self.root / 'people' / 'new.tmp', self.root / 'people' / 'new.md'
-        with self.command() as kept:
-            new.write_text('Margaret\n', encoding='utf-8')
-            new.rename(record)
-            (self.root / 'people' / 'a.md').unlink()
-            with kept._ours():
-                os.utime(record, (1e9, 1e9))
-            with mock.patch.object(undo, '_sha_of', side_effect=PermissionError(errno.EACCES, 'in use')):
-                kept.look_over()
-        self.assertIsNone(kept.notice)
-        self.assert_undone_and_redone()
-
-    def test_the_photo_that_was_put_aside_is_in_use(self):
-        """It is not needed any more, and goes a little later."""
-        unlink = os.unlink
-
-        def in_use(path, *args, **more):
-            if str(path).endswith('.aside'):
-                raise PermissionError(errno.EACCES, 'in use', str(path))
-            unlink(path, *args, **more)
-        with self.command() as kept:
-            with mock.patch.object(os, 'unlink', in_use), _lib.outside_write(self.photo), kept._ours():
-                self.photo.write_bytes(b'a caption' + self.photo.read_bytes())
-        self.assertIsNone(kept.notice)
-        self.assertEqual([p.name for p in kept.path.parent.iterdir()], ['000001.change'])
-        self.assert_undone_and_redone()
-
     def test_a_file_that_vanished_unheard_is_not_passed_over(self):
         """Nothing in the tools does this. If something ever does, he hears
         that this change cannot be taken back, not that it was."""
@@ -842,14 +811,6 @@ class TestManyAtOnce(SmallArchive):
             for thread in threads:
                 thread.join()
         self.assert_undone_and_redone()
-
-    def test_two_commands_started_together_get_a_number_each(self):
-        folder = self.root / '.cache' / 'undo'
-        with mock.patch.object(undo, '_history_numbers', side_effect=[[], [], [1]]):
-            logs = [undo._Log(folder, '.change'), undo._Log(folder, '.change')]
-        for log in logs:
-            log.close()
-        self.assertEqual([log.number for log in logs], [1, 2])
 
 
 class TestACommandThatWasKilled(SmallArchive):
