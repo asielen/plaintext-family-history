@@ -209,6 +209,20 @@ class SharedSiteTests(_Case):
         self.stays()
         self.assertEqual(self.where(PICNIC), set())
 
+    def test_somebody_living_named_beside_the_dead(self) -> None:
+        # As in a census or an obituary: in `people:`, and with him in a claim.
+        scan = 'documents/census/fairview.jpg'
+        self.picture(scan)
+        self.a.write(NOTES, alone_fixture.plan_fixture._source(
+            NOTES_SRC, 'Pryor family notes', [EDWIN, CALVIN], [alone_fixture.plan_fixture._claim(
+                'c-h0m3000001', 'residence', 'Edwin and Calvin in Fairview', [EDWIN, CALVIN],
+                {'household_member': [EDWIN, CALVIN]})], files=[(PHOTO, 'original'), (scan, 'original')]))
+        self.lists(MARRIAGE, scan)
+        self.words[Path(PHOTO).name] = [f'SOURCE: {MARRIAGE_SRC}', EDWIN]
+        self.edit(CALVIN_FILE, 'living: false', 'living: true')
+        self.stays()
+        self.assertIn(MARRIAGE_SRC, self.where(scan))
+
     def test_one_that_carries_the_code_of_the_record_that_stays(self) -> None:
         # That record does not list it, but its code is in the photo.
         self.words[Path(PHOTO).name] = [f'SOURCE: {MARRIAGE_SRC}', EDWIN]
@@ -288,6 +302,29 @@ class NothingComesOutTests(_Case):
 
     def test_a_typed_page_that_named_somebody_living(self) -> None:
         self.edit(NORA_FILE, 'living: false', 'living: true')
+        self.nowhere()
+
+    def of_her(self, what: str, persons: list, roles: dict) -> None:
+        """She is living, and the notes are a record with this one claim."""
+        self.a.write(NOTES, alone_fixture.plan_fixture._source(
+            NOTES_SRC, 'Pryor family notes', [EDWIN, NORA], [alone_fixture.plan_fixture._claim(
+                'c-h0m3000001', what, 'As the record says', persons, roles)], files=[(PHOTO, 'original')]))
+        self.edit(NORA_FILE, 'living: false', 'living: true')
+
+    def test_a_photo_with_the_code_of_a_record_that_names_her(self) -> None:
+        # The notes have a page, for what they say of Edwin. But the photo
+        # catalog takes everyone in a record's `people:` to be in its photos.
+        self.of_her('occupation', [EDWIN], {'subject': [EDWIN]})
+        self.nowhere()
+
+    def test_the_record_of_her_own_birth(self) -> None:
+        self.of_her('birth', [NORA, EDWIN], {'child': [NORA], 'father': [EDWIN]})
+        self.words[Path(PHOTO).name] = [EDWIN]
+        self.nowhere()
+
+    def test_the_record_of_her_own_birth_where_only_roles_name_her(self) -> None:
+        self.of_her('birth', [EDWIN], {'child': [NORA], 'father': [EDWIN]})
+        self.words[Path(PHOTO).name] = [EDWIN]
         self.nowhere()
 
     # The notes are private, and nothing in the file says it is their photo.
@@ -1017,8 +1054,9 @@ class WhichRecordsTests(_Case):
         without_her = self.kept.replace(NORA, EDWIN)
         self.a.write(self.gone, without_her)
         self.assertFalse(self.kept_off())
-        # She is only heard on its recording.
-        self.a.write(self.gone, without_her.replace('\n---\n', f'\nspeakers: [{NORA}]\n---\n', 1))
+        # She is only heard on its recording, and no claim gives it a page.
+        self.a.write(self.gone, without_her.replace('status: accepted', 'status: suggested').replace(
+            '\n---\n', f'\nspeakers: [{NORA}]\n---\n', 1))
         self.assertTrue(self.kept_off())
 
     def test_one_naming_somebody_with_no_record_here_opens_nothing(self) -> None:

@@ -490,7 +490,7 @@ from _lib import (
     read_events,
     unlink_event_links,
     claim_people_verdict,
-    claim_persons_with_roles,
+    claim_people_with_roles,
     claim_status,
     creative_form_is_plural,
     creative_work_is_picture,
@@ -11217,7 +11217,7 @@ class _SiteBuilder:
         self._set_aside_photos: dict[str, list[str]] | None = None
         self._held_lists: dict = {}
         self._held_by_name: dict[str, list[tuple[str, str, Path, bool]]] = {}
-        self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
+        self._set_aside_codes: dict[tuple[str, bool], tuple[bool, Path | None]] = {}
         self._listed_photos: set[str] | None = None
         # The records another was merged into (`_noted_picture`).
         self._joined_sources: set[str] | None = None
@@ -26062,7 +26062,7 @@ class _SiteBuilder:
             photo = same_photo_key(_live_alias(path)) if code or aside else ''
             gone = (self._aside_with(_live_alias(path), read) if aside else []) + ([code] if code else [])
             for source in gone:
-                was_open, record = self._set_aside_code(source)
+                was_open, record = self._set_aside_code(source, source == code)
                 if record is not None:
                     read.add(record)
                 if not was_open:
@@ -26102,7 +26102,7 @@ class _SiteBuilder:
             for path in (SET_ASIDE_DIR, *self._held_lists):
                 self._note_external(self.archive_root / path)
             for manifest, held in self._held_lists.items():
-                self._set_aside_codes[manifest] = False, self.archive_root / manifest
+                self._set_aside_codes[manifest, False] = False, self.archive_root / manifest
                 for photo in held.photos or ():
                     was = resolve_path(photo, self.fha_config, self.archive_root)
                     self._held_by_name.setdefault(was.name.casefold(), []).append(
@@ -26219,32 +26219,34 @@ class _SiteBuilder:
                     f'path, or take out its line if you deleted it: {lines(lost, "and")}. Then build again before '
                     'you share the site.')
 
-    def _set_aside_code(self, sid: str) -> tuple[bool, Path | None]:
+    def _set_aside_code(self, sid: str, own: bool) -> tuple[bool, Path | None]:
         """(may a photo of the record `sid`, which has no page here, be
         judged by its other records, the record in `set-aside/` read to tell).
 
         Yes for a record he set aside that left its photos open to the shared
-        site (`_set_aside_was_open`). No for one that cannot be read, and for
-        the code of no record at all, which may be a private record this
-        build cannot see. Read once per record."""
-        if sid not in self._set_aside_codes:
+        site (`_set_aside_was_open`; `own` for a photo with its code). No for
+        one that cannot be read, and for the code of no record at all, which
+        may be a private record this build cannot see. Read once per record."""
+        if (sid, own) not in self._set_aside_codes:
             entry = self._set_aside_ids.get(sid) if sid not in self.source_meta else None
             path = self.archive_root / entry.folder / entry.path if entry and entry.path else None
-            self._set_aside_codes[sid] = (path is not None and self._set_aside_was_open(path), path)
-        return self._set_aside_codes[sid]
+            self._set_aside_codes[sid, own] = (path is not None and self._set_aside_was_open(path, own), path)
+        return self._set_aside_codes[sid, own]
 
-    def _set_aside_was_open(self, path: Path) -> bool:
+    def _set_aside_was_open(self, path: Path, own: bool) -> bool:
         """Were the photos of the set-aside record at `path` free to be on
         the shared site (SPEC §21)? Taking something out never puts a photo
         there that was not there before, so not when the record is marked
         `restricted:`, is DNA or is not for publication, and not when it
-        names someone the site withholds, or someone with no record here,
-        who may have been set aside too.
+        names someone with no record here, who may have been set aside too.
 
-        Somebody only tagged on one of its pictures kept that picture home.
-        The others stayed home with it when the record had no page for their
-        sake: always for somebody private, and for somebody living unless it
-        is a written record with an accepted claim (`_decide_privacy`)."""
+        Nor when it had no page for the sake of somebody the site withholds,
+        whom it names or who is tagged on one of its pictures: always for
+        somebody private, and for somebody living unless it tells of the dead
+        as well (`_lib.record_keeps_its_page`, asked as `_decide_privacy`
+        does). And even then a photo with the record's `own` code stayed home
+        for anyone withheld in its `people:`, since the photo catalog takes
+        them to be in it."""
         marker, trouble = read_restriction_marker(path)
         if trouble is not None or _is_restricted_value(marker):
             return False
@@ -26258,8 +26260,10 @@ class _SiteBuilder:
         if (rec['parse_errors'] or kind == 'dna' or isinstance(rights, dict)
                 and rights.get('publication_ok', True) not in (True, 'true')):
             return False
-        named = [*link_field_refs(meta.get('people')), *link_field_refs(meta.get('speakers'))]
-        verdicts = []
+        files = [str(f['file']) for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])
+                 if isinstance(f, dict) and f.get('file')]
+        people = link_field_refs(meta.get('people'))
+        named, verdicts = [*people, *link_field_refs(meta.get('speakers'))], []
         for claim in rec['claims']:
             if isinstance(claim, dict):
                 roles = claim.get('roles') if isinstance(claim.get('roles'), dict) else {}
@@ -26270,19 +26274,19 @@ class _SiteBuilder:
                 if (who and normalize_id(str(claim.get('id'))).startswith('c-') and claim_status(claim) == 'accepted'
                         and not _is_restricted_value(claim.get('restricted'))):
                     verdicts.append(claim_people_verdict(
-                        claim.get('type'), claim_persons_with_roles(claim, self.alias_map),
+                        claim.get('type'), claim_people_with_roles(claim, self.alias_map),
                         withheld=self._pid_is_redacted, restricted=self._pid_is_restricted,
                         negated=claim.get('negated') in (True, 'true')))
         found, no_record = self._resolve_person_refs(named)
-        if no_record or any(self._pid_is_redacted(pid) for pid in found):
+        tagged, unknown = self._resolve_person_refs(self._tagged_on(files))
+        found += tagged
+        if (no_record or any(self._pid_is_restricted(pid) for pid in found)
+                or own and any(self._pid_is_redacted(pid) for pid in self._resolve_person_refs(people)[0])):
             return False
-        files = [str(f['file']) for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])
-                 if isinstance(f, dict) and f.get('file')]
-        had_page = record_keeps_its_page(kind, verdicts, lambda: (
+        if not unknown and not any(self._pid_is_redacted(pid) for pid in found):
+            return True
+        return record_keeps_its_page(kind, verdicts, lambda: (
             creative_work_is_picture(meta.get('subtype'), files)))
-        found, no_record = self._resolve_person_refs(self._tagged_on(files))
-        return not any(self._pid_is_restricted(pid) for pid in found) and (
-            had_page or not no_record and not any(self._pid_is_redacted(pid) for pid in found))
 
     def _tagged_on(self, files: list[str]) -> list[str]:
         """Everyone the photo catalog ties to the pictures a record lists,
