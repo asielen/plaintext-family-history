@@ -358,6 +358,8 @@ from _lib import (
     SOURCE_FOLDER_MIN_FILES,
     source_documents_folder,
     source_documents_type_folder,
+    extends_name,
+    is_second_version,
     parts_of_one_item,
     select_variation_primary,
     shell_quote,
@@ -1654,6 +1656,11 @@ def _find_back_sibling(file_path: Path) -> Path | None:
             f'{names} - which one is "the" back cannot be guessed. Rename or move '
             'aside all but the intended one, then re-run.'
         )
+    if matches and _find_sidecar(matches[0]) is not None:
+        raise ProcessError(
+            f'{matches[0].name} has notes of its own, which the record of {file_path.name} would '
+            f'lose. Put them in {file_path.stem}.notes.md, or file {matches[0].name} by itself first.'
+        )
     return matches[0] if matches else None
 
 
@@ -2559,17 +2566,20 @@ def _photo_variation_siblings(file_path: Path) -> list[Path]:
 
 
 def _document_opens_with(assets: list[Path], names: dict[Path, ParsedName]) -> Path:
-    """The main file of a folder of documents: the first by name, but a back
-    or an envelope only when there is nothing else (`letter-back.jpg` sorts
-    before `letter-front.jpg`), a crop or a second copy after the scan it is
-    of, and page 2 before page 10. A book opens with its cover."""
-    def place(asset: Path) -> tuple[bool, bool, int]:
+    """The main file of a folder of documents (`assets`, in the order of
+    their names). The first that stands for itself: no back and no envelope
+    (`letter-back.jpg` sorts before `letter-front.jpg`), and none whose name
+    adds a word to another's (`talk-transcript.txt` beside `talk.m4a`). Of the
+    files with that one's base name, the scan comes before a crop or a second
+    copy of it, and page 2 before page 10. A book opens with its cover."""
+    def goes_with_another(asset: Path) -> bool:
         name = names[asset]
         return (name.part_kind in ('back', 'negative')
-                or (name.attached or 'cover').removesuffix('-front') != 'cover',
-                name.is_crop or name.is_restored or name.variant_id not in (None, 'a'),
-                name.page_num or 1)
-    return min(assets, key=place)
+                or (name.attached or 'cover').removesuffix('-front') != 'cover'
+                or any(extends_name(name.base_id, other.base_id) for other in names.values()))
+    first = names[min(assets, key=goes_with_another)].base_id.casefold()
+    return min((a for a in assets if names[a].base_id.casefold() == first), key=lambda a: (
+        goes_with_another(a), is_second_version(names[a]), names[a].page_num or 1))
 
 
 def _variation_role_copy(

@@ -395,6 +395,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    grouping_stem / variant_role / bundle_role / select_variation_primary -
 #                                 the variation-group key, a member's role, a bundle
 #                                 file's role, and the group's main image (#200)
+#    parts_of_one_item         - `front.jpg` and `back.jpg` of one folder, read as its parts
 #    files_entry_is_main / main_files_entry / files_entry_role - read a source's
 #                                 main-file mark (`is_primary: true`, SPEC §14)
 #
@@ -12696,7 +12697,12 @@ def bundle_role(parsed: ParsedName) -> str | None:
     return parsed.freeform_role
 
 
-def _extends_name(name: str, root: str) -> bool:
+def is_second_version(parsed: ParsedName) -> bool:
+    """Is this a crop, a cleaned copy or a second print of another scan?"""
+    return parsed.is_crop or parsed.is_restored or parsed.variant_id not in (None, 'a')
+
+
+def extends_name(name: str, root: str) -> bool:
     """True when `name` is `root` plus a separator and more ('portrait-
     envelope' extends 'portrait'), compared without regard to case."""
     name, root = name.casefold(), root.casefold()
@@ -12708,15 +12714,22 @@ def parts_of_one_item(members: list, parsed_of) -> dict:
     or the photos of one source.
 
     `front.jpg`, `back.jpg`, `page-1.jpg` say only which part of the item each
-    is (docs/CONTRIBUTING_SOURCES.md asks relatives for such a folder). Where
-    one of the files is named so, each is read as if the item's own name stood
-    before it, an `envelope.jpg` beside them too."""
+    is (docs/CONTRIBUTING_SOURCES.md asks relatives for such a folder). Each
+    is read as if the item's own name stood before it, where two files or more
+    are named so: one `front.jpg` among photos of a house is the front of the
+    house. An `envelope.jpg` or a `note.jpg` beside anything else is what was
+    kept with it. A `cover.jpg` is read as it is, and opens a book."""
     names = {m: parsed_of(m) for m in members}
-    alone = {m: whole for m, name in names.items() if name.part_kind == 'none'
-             and (whole := parse_media_filename(f'item-{name.base_id}')).part_kind != 'none'}
-    if any(whole.part_kind != 'attached' for whole in alone.values()):
-        names |= alone
-    return names
+    sides, kept_with = {}, {}
+    for m, name in names.items():
+        if name.part_kind not in ('none', 'front', 'back') or name.base_id.casefold() == 'cover':
+            continue
+        side = '' if name.part_kind == 'none' else f'-{name.part_kind}'
+        whole = parse_media_filename(f'item-{name.base_id}{side}')
+        if whole.base_id == 'item' and whole.part_kind != 'none':
+            (kept_with if whole.part_kind == 'attached' else sides)[m] = dataclasses.replace(
+                whole, variant_id=name.variant_id, is_crop=name.is_crop, is_restored=name.is_restored)
+    return names | (kept_with if len(kept_with) < len(names) else {}) | (sides if len(sides) > 1 else {})
 
 
 def select_variation_primary(members: list, parsed_of) -> object:
@@ -12759,7 +12772,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
     # 'portrait.jpg' (#209 review).
     roots = [
         m for m in plain
-        if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+        if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                    for o in members)
     ]
     if roots:
@@ -12775,7 +12788,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         # Same attachment rule ('portrait-envelope-front' is the envelope's).
         front_roots = [
             m for m in fronts
-            if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+            if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                        for o in members)
         ]
         return min(front_roots or fronts)
@@ -12789,7 +12802,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         # review). Only when every candidate is an attachment does one win.
         picture_roots = [
             m for m in picture_side
-            if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+            if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                        for o in members)
         ]
         # A restored copy is still the picture, but the original scan wins
@@ -12801,7 +12814,8 @@ def select_variation_primary(members: list, parsed_of) -> object:
     # the main image, whatever the names sort to (SPEC §13). Of a document's
     # pages the first comes first, before its back.
     own = [m for m in members if parsed_of(m).part_kind != 'attached']
-    return min(own or members, key=lambda m: (parsed_of(m).page_num is None, parsed_of(m).page_num or 0, m))
+    return min(own or members, key=lambda m: (
+        is_second_version(parsed_of(m)), parsed_of(m).page_num is None, parsed_of(m).page_num or 0, m))
 
 
 # The family-site photo keywords (SPEC §20 rule 9). A photo that is not a
