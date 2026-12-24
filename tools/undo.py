@@ -1364,17 +1364,12 @@ class _Recorder(_Change):
             self._like = self._ready = None
 
     def past_return(self, plan: '_Plan') -> None:
-        """Only files too big to keep a second time are left to do: from here
-        on an undo that is cut off is finished, not put back."""
+        """Every file is in its place, and what was moved aside is about to be
+        deleted: from here on an undo that is cut off is finished, not put back."""
         with self._ours():
-            self._note({'finishing': {'last': plan.last, 'tidy': plan.tidy, 'staying': plan.staying,
-                                      'done': 0}}, sync=True)
+            self._note({'finishing': {'aside': plan.aside, 'tidy': plan.tidy, 'staying': plan.staying}},
+                       sync=True)
             self.finishing = True
-
-    def at_step(self, n: int) -> None:
-        """All of the last steps before number `n` are done."""
-        with self._ours():
-            self._note({'step': n}, sync=True)
 
     # -- Keeping it ------------------------------------------------------------
 
@@ -2131,7 +2126,7 @@ class _Kept(_Change):
         self.head: dict = {}
         self.end: dict | None = None
         self.stub: str | None = None
-        self.finishing: dict | None = None    # an undo: the steps left past the point of return
+        self.finishing: dict | None = None    # an undo that had only `_finish_up` to do
         self.good = 0                         # how far the log is whole
         self.since: float | None = None       # of one that was cut off: when it says something last
         self.last_step = 0
@@ -2166,12 +2161,12 @@ class _Kept(_Change):
             if item.kept and 'aside' in item.kept and not os.path.exists(self.aside(item)):
                 item.kept = None
 
-    def finish(self, log: _Log | None = None, **more) -> None:
+    def finish(self, **more) -> None:
         """Write down how something that was cut off stands now, so that it is
         not judged by the disk again when that has changed."""
         end = {'end': self.end['end'] if self.end else self.path.stat().st_mtime,
                'files': self.count_files(), 'since': self.since, **more}
-        log = log or self.go_on()
+        log = self.go_on()
         try:
             for item in self.items:
                 log.add(item.final())
@@ -2274,8 +2269,6 @@ class _Kept(_Change):
             self.stamps = entry['stamps'] | self.stamps
         elif 'finishing' in entry:
             self.finishing = entry['finishing']
-        elif 'step' in entry:
-            self.finishing['done'] = entry['step']
         elif 'end' in entry:
             self.end, self.stub = entry, entry.get('stub', self.stub)
         elif 'stub' in entry:
@@ -2721,15 +2714,14 @@ class _Plan:
     what is there)."""
     change: _Change
     steps: list = dataclasses.field(default_factory=list)
-    last: list = dataclasses.field(default_factory=list)      # after these there is no way back
-    done: int = 0                                             # how many of those are done already
+    aside: list = dataclasses.field(default_factory=list)     # (a file too big to keep twice that a step
+                                                              # has moved out of the way, what is there)
     tidy: list = dataclasses.field(default_factory=list)      # ('as', file, as it was, as it is now)
                                                               # or ('empty', folder)
     conflicts: list = dataclasses.field(default_factory=list) # (item, what is there now)
     missing: list = dataclasses.field(default_factory=list)   # folders on a drive that is not there
     staying: list = dataclasses.field(default_factory=list)   # (a folder that holds other files now, 0)
                                                               # or (the only copy of a file, its number)
-    left: list = dataclasses.field(default_factory=list)      # of files changed after it was cut off
     need: int = 0                                             # bytes that must be free on the drive
 
 
@@ -2932,7 +2924,6 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
             plan.conflicts.append((_Item(0, base, rel, here, _NONE, _NONE), there))
     if plan.conflicts:
         return plan
-    late: set[str] = set()                    # places that are only free after the last steps
     plan.need = _SPARE_BYTES + sum(i.was[1] for i in changed if i.was[0] == 'file' and (
         i.n not in where or found[where[i.n].n][2]))
     room = min(KEEP_BYTES, _free_at(change.places.archive_root) - plan.need)
@@ -2940,22 +2931,20 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
     def is_big(size: int) -> bool:
         return size > max(0, min(room, _UNDO_KEEPS_BYTES))
 
-    def add(step: tuple, path: str) -> bool:
-        """Add a step that writes over or deletes what is at a path. A file
-        too big to be kept a second time goes last, when nothing that can
-        fail comes after it; so does whatever has to wait for one of those."""
+    def is_at(path: str) -> tuple:
+        """What will be at a path when a step writes over it or deletes it.
+        One too big to be kept a second time is moved aside before that, and
+        deleted when all else is done."""
         nonlocal room
         gone = None if _fold(path) in leaving else files.get(_fold(path))
-        size = found[gone.n][0][1] if gone is not None and found[gone.n][1] is None else 0
-        big = is_big(size)
-        room -= 0 if big else size
-        (plan.last if big or _fold(path) in late else plan.steps).append(step)
-        return big or _fold(path) in late
-
-    def is_at(path: str) -> tuple:
-        """What will be at a path when a file is put there."""
-        gone = None if _fold(path) in leaving else files.get(_fold(path))
-        return _NONE if gone is None else found[gone.n][0]
+        there, whose, _edited = (_NONE, None, False) if gone is None else found[gone.n]
+        size = there[1] if there[0] == 'file' and whose is None and not mending else 0
+        if is_big(size):
+            plan.aside.append((_spare_beside(path), there))
+            plan.steps.append(('move', path, plan.aside[-1][0], there, _NONE))
+            return _NONE
+        room -= size
+        return there
 
     # No file may land on another that has yet to go home; two that swapped
     # places go by way of a spare name.
@@ -2965,18 +2954,18 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
         for src, dst, there in moves:
             if _fold(dst) in taken and _fold(dst) != _fold(src):
                 waiting.append((src, dst, there))
-            elif add(('move', src, dst, there, is_at(dst)), dst):
-                late.add(_fold(src))
+            else:
+                plan.steps.append(('move', src, dst, there, is_at(dst)))
         if len(waiting) == len(moves):
             src, dst, there = moves[0]
             spare = _spare_beside(src)
             plan.steps.append(('move', src, spare, there, _NONE))
             waiting[0] = (spare, dst, there)
         moves = waiting
-    filled = {_fold(step[2]) for step in plan.steps + plan.last if step[0] == 'move'}
+    filled = {_fold(step[2]) for step in plan.steps if step[0] == 'move'}
     for item in changed:
         if item.was[0] == 'file' and item.n not in where and item not in lost:
-            add(('write', item.path, is_at(item.path), item.n, None), item.path)
+            plan.steps.append(('write', item.path, is_at(item.path), item.n, None))
             filled.add(_fold(item.path))
     only = set()                              # it cannot be kept, and nobody has another
     for path, item in files.items():          # what the command made, wherever that is now
@@ -2987,8 +2976,8 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
         if is_big(there[1]) and not (change.is_undo or change.has_original(item)):
             only.add(item.n)
             plan.staying.append((at(item), item.n))
-        else:
-            add(('delete', at(item), there), at(item))
+        elif (there := is_at(at(item))) != _NONE:
+            plan.steps.append(('delete', at(item), there))
 
     going = {_fold(i.path) for i in changed if i.was == _NONE and found[i.n][0] != _NONE and i.n not in only}
     were_there = {_fold(i.path) for i in changed if i.was == ('folder',)}
@@ -3043,11 +3032,7 @@ def _count(n: int, what: str) -> str:
 # ── Doing it ──────────────────────────────────────────────────────────────────
 
 class _Changed(Exception):
-    """A file (`path`) is not as it was a moment ago."""
-
-    def __init__(self, why: str, path: str = '') -> None:
-        super().__init__(why)
-        self.path = path
+    """A file is not as it was a moment ago."""
 
 
 def _patiently(func, *paths: str) -> None:
@@ -3084,37 +3069,26 @@ def _unlock(path: str) -> None:
         os.chmod(_long(path), st[3] | stat.S_IWUSR)
 
 
-def _carry_out(plan: _Plan, recorder: '_Recorder | None', log: _Log | None = None) -> list[str]:
+def _carry_out(plan: _Plan, recorder: '_Recorder') -> list[str]:
     """Do what the plan says, looking at each file again just before it is
-    touched. Returns what to say about the folders that had to stay. With a
-    `log` and no recorder, this does the last steps of an undo that was cut
-    off in the middle of them, and goes on noting how far it is in that log;
-    a file that was changed since stays as it is, and is put in `plan.left`."""
-    waiting = []                              # files that had to go in the place of one of those
+    touched. Returns what to say about the files and folders that had to stay."""
     for step in plan.steps:
         _do(plan.change, step, recorder)
-    if plan.last and recorder not in (None, plan.change):
+    if plan.aside:
         recorder.past_return(plan)
-    for n, step in enumerate(plan.last):
-        if n < plan.done:
-            continue
-        if log is not None:
-            log.add({'step': n}, sync=True)
-            if n == plan.done and _is_done(plan.change, step):
-                continue                      # the one it was cut off in, or just after
-        elif recorder is not plan.change:
-            recorder.at_step(n)
-        try:
-            _do(plan.change, step, recorder)
-        except _Changed as e:
-            if log is None:
-                raise
-            path = e.path or step[1]
-            if path not in waiting:
-                plan.left.append(path)
-            if step[0] == 'move' and path != step[1]:
-                waiting.append(step[1])
+    return _finish_up(plan)
+
+
+def _finish_up(plan: _Plan) -> list[str]:
+    """What is still to be done when every file is in its place: delete what
+    was moved aside, set the dates, delete the folders that are empty now."""
     stayed = [_stays(plan.change, *it) for it in plan.staying]
+    for path, there in plan.aside:            # (it is gone already when this was cut off before)
+        if _same(tuple(there), now := _look(path), path, None):
+            _unlock(path)
+            _patiently(os.remove, path)
+        elif now != _NONE:
+            stayed.append(f'{plan.change.places.shown(path)} stays, because it has changed.')
     for what, path, *states in plan.tidy:
         if what == 'as':
             there, was = _look(path), states[0]
@@ -3122,10 +3096,8 @@ def _carry_out(plan: _Plan, recorder: '_Recorder | None', log: _Log | None = Non
                 _unlock(path)
                 os.utime(_long(path), ns=(was[2], was[2]))
                 os.chmod(_long(path), was[3])
-            elif log is None:
-                raise _Changed(f'{path} has just changed', path)
-            else:
-                plan.left.append(path)
+            elif not plan.aside:              # (else it is too late to put everything back)
+                raise _Changed(f'{path} has just changed')
         else:
             try:
                 _patiently(os.rmdir, path)
@@ -3133,11 +3105,7 @@ def _carry_out(plan: _Plan, recorder: '_Recorder | None', log: _Log | None = Non
                 if _look(path) != _NONE:
                     stayed.append(_stays(plan.change, path, e=None if _names_in(path) else e))
     GeneratedRegionStamps(plan.change.places.archive_root).put_back(plan.change.stamps)
-    name = plan.change.places.shown
-    return [f'{name(path)} is left as it is, because it was '
-            f'{"changed" if _look(path) != _NONE else "deleted"} after the undo was cut off.'
-            for path in plan.left] + [
-        f'{name(path)} stays where it is, because of that.' for path in waiting] + stayed
+    return stayed
 
 
 def _stays(change: _Change, path: str, n: int = 0, e: OSError | None = None) -> str:
@@ -3151,17 +3119,7 @@ def _stays(change: _Change, path: str, n: int = 0, e: OSError | None = None) -> 
         f'though it is empty now ({e.strerror or e}).' if e else 'because it holds other files now.')
 
 
-def _is_done(change: _Change, step: tuple) -> bool:
-    """Whether the step an undo was cut off in had been done."""
-    what, path, *rest = step
-    there = _look(path)
-    if what == 'write':
-        item = change.items[rest[1] - 1]
-        return change.as_before(item, there, careful=True) and _same(item.was, there, path, None)
-    return there == _NONE                     # moved away, or deleted
-
-
-def _do(change: _Change, step: tuple, recorder: '_Recorder | None') -> None:
+def _do(change: _Change, step: tuple, recorder: '_Recorder') -> None:
     """One step of a plan (`_Plan` says what they are)."""
     what, path, *rest = step
     if what == 'folder':
@@ -3184,7 +3142,7 @@ def _do(change: _Change, step: tuple, recorder: '_Recorder | None') -> None:
             _check(dst, there_too)
             _unlock(dst)
         os.makedirs(_long(os.path.dirname(dst)), exist_ok=True)
-        _move(path, dst, recorder)
+        _move(path, dst)
     elif what == 'delete':
         _check(path, rest[0])
         _unlock(path)
@@ -3194,10 +3152,10 @@ def _do(change: _Change, step: tuple, recorder: '_Recorder | None') -> None:
 def _check(path: str, there: tuple) -> None:
     """Stop if a file is not what it was when the plan was made."""
     if not _same(there, _look(path), path, None):
-        raise _Changed(f'{path} has just changed', path)
+        raise _Changed(f'{path} has just changed')
 
 
-def _move(src: str, dst: str, recorder: '_Recorder | None') -> None:
+def _move(src: str, dst: str) -> None:
     try:
         _patiently(os.replace, src, dst)
     except OSError as e:
@@ -3210,8 +3168,6 @@ def _move(src: str, dst: str, recorder: '_Recorder | None') -> None:
             if _look(spare)[:2] != _look(src)[:2]:
                 raise OSError(errno.EIO, 'the copy came out different', dst) from None
             _patiently(os.replace, spare, dst)
-        if recorder is None:                  # (else that is done by `_on_remove`)
-            _to_the_disk(dst)
         _unlock(src)
         _patiently(os.remove, src)
 
@@ -3230,7 +3186,7 @@ def _or_without(spare: str):
 
 
 def _write_back(change: _Change, item: _Item, path: str, made_from: str | None,
-                recorder: '_Recorder | None') -> None:
+                recorder: '_Recorder') -> None:
     """Put a file's earlier bytes back, whole or not at all, with the date and
     mode it had, so whatever compares dates sees the file it knew."""
     os.makedirs(_long(os.path.dirname(path)), exist_ok=True)
@@ -3247,8 +3203,7 @@ def _write_back(change: _Change, item: _Item, path: str, made_from: str | None,
             raise _Changed(f'the earlier {path} did not come out as it was')
         os.utime(_long(spare), ns=(item.was[2], item.was[2]))
         os.chmod(_long(spare), item.was[3])
-        with (contextlib.nullcontext() if recorder is None else
-              recorder.replacing(spare, item if recorder is change else None, bool(made_from))):
+        with recorder.replacing(spare, item if recorder is change else None, bool(made_from)):
             _patiently(_replace, spare, path)
 
 
@@ -3656,7 +3611,7 @@ def _refuse_open_files(plan: _Plan) -> None:
     refuse to replace it half way through; a rename to its own name asks."""
     if os.name != 'nt':
         return
-    paths = [step[1] for step in plan.steps + plan.last if step[0] in ('move', 'delete', 'write')]
+    paths = [step[1] for step in plan.steps if step[0] in ('move', 'delete', 'write')]
     busy = []
     for path in paths:
         if _look(path)[0] == 'file':
@@ -3810,7 +3765,7 @@ def _cut_filing(history: _History, entry: dict, cut: _Kept) -> dict:
     out = {'how': ('to see what you have to do first' if torn or plan.conflicts
                    else 'to put that one back, then the same command again'),
            'why': f'the filing of {name} was cut short, and has to be put back first.', 'files': files}
-    if torn or plan.missing or plan.last or any(step[0] != 'make' for step in plan.steps) or (
+    if torn or plan.missing or any(step[0] != 'make' for step in plan.steps) or (
             # Another file with the name of one that is to go back, or one that it was cut off
             # in and that is not what it wrote: `fha undo` says to move it.
             plan.conflicts and all(item.now in (_NONE, _CHANGED_SINCE) for item, _there in plan.conflicts)):
@@ -3935,7 +3890,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         part=change.at.get('name'),
         what=_describe(change, redo, staying),
         staying=[_stays(change, *it) for it in plan.staying] if plan and not redo else [],
-        nothing_left=plan is not None and not (plan.steps or plan.last or plan.staying) and all(
+        nothing_left=plan is not None and not (plan.steps or plan.staying) and all(
             step[0] == 'as' and _look(step[1])[3:] == step[2][3:] for step in plan.tidy),
         passed_over=[] if redo or number else history.passed_over(entry.get('end', entry['at'])))
     return result
@@ -4087,8 +4042,10 @@ def _put_right(recorder: _Recorder, e: BaseException) -> str:
             also = f', and that could not be put right just now ({second})'
         finally:
             recorder.close()
-    return (f'{_why(e)} Some of the files have been {word} and some have not{also}. Run this again '
-            f'to finish: {fha_launcher()} undo {"--redo " if redo else ""}{recorder.undo_of}')
+    how = (f'Every file has been {word}, but what was moved aside for that is still there' if recorder.finishing
+           else f'Some of the files have been {word} and some have not{also}')
+    return (f'{_why(e)} {how}. Run this again to finish: '
+            f'{fha_launcher()} undo {"--redo " if redo else ""}{recorder.undo_of}')
 
 
 def _put_back(recorder: _Recorder) -> list[str]:
@@ -4126,19 +4083,9 @@ def _settle_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
         _refuse_shared(history, begun)
         try:
             if begun.finishing is not None:
-                log, plan = begun.go_on(), _Plan(of, **begun.finishing)
-                try:
-                    stayed = _carry_out(plan, None, log)
-                    for item in begun.items:  # what the write that was cut off left behind
-                        if _SPARE_RE.search(item.rel) and _look(item.path)[0] == 'file':
-                            _unlock(item.path)
-                            _patiently(os.remove, item.path)
-                    begun.finish(log, stub='a file was too big to keep')
-                finally:
-                    log.close()
+                stayed = _finish_up(_Plan(of, **begun.finishing))
+                begun.finish(stub='a file was too big to keep')
                 said = 'The undo that was cut off has been finished.\n'
-                if plan.left:
-                    raise _Failed(said + '\n'.join(stayed))
             else:
                 recorder = _Recorder(begun.head.get('words', ()), undo_of=n, ending=found)
                 try:

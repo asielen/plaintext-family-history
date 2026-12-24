@@ -15,6 +15,7 @@ import contextlib
 import errno
 import hashlib
 import io
+import itertools
 import mmap
 import os
 import random
@@ -430,8 +431,6 @@ class TestMoves(SmallArchive):
                 shutil.move(self.photo, moved)
             self.assert_undone_and_redone()
             self.assertEqual(seen, [('moved.jpg', True), ('wedding.jpg', True)] * 2)
-            undo._move(str(self.photo), str(moved), None)      # at the end of an undo that was cut off
-            self.assertEqual(seen[4:], [('moved.jpg', True)])
 
     def test_all_the_newer_ones_in_the_way_are_named_at_once(self):
         """Also one that did nothing to the files of this change, and is only
@@ -473,20 +472,22 @@ Nothing was changed.""", said.replace('"', "'"))
             self.assertEqual(self.look(), states[n if redo else n - 1])
 
     def test_the_other_drive_is_full(self):
-        """Half a copy does not stay there and take up the room he makes."""
+        """Nothing has been taken back then, also when a file too big to keep a
+        second time had to make way. Half a copy does not stay there and take
+        up the room he makes."""
         def half(src, dst, copy=shutil.copy2):
             copy(src, dst)
             os.truncate(dst, 1000)
             raise OSError(errno.ENOSPC, 'No space left on device')
         with (two_drives(self.root, self.photos, self.elsewhere),
-              mock.patch.object(undo, '_UNDO_KEEPS_BYTES', 10)):      # so there is no way back
+              mock.patch.object(undo, '_UNDO_KEEPS_BYTES', 10)):
             with self.command():
                 shutil.move(self.photo, self.root / 'sources' / 'moved.jpg')
                 self.photo.write_bytes(b'another picture')
-            for said in ('Some of the files have been taken back', 'could not be put right just now'):
-                with self.subTest(said=said), mock.patch.object(shutil, 'copy2', half):
-                    self.assertRegex(self.take_back(), said)
-                    self.assertEqual(os.listdir(self.photo.parent), ['wedding.jpg'])
+            after = self.look()
+            with mock.patch.object(shutil, 'copy2', half):
+                self.assertIn('Nothing has been taken back: every file is as it was', self.take_back())
+            self.assertEqual(self.look(), after)
             self.assertEqual(self.take_back(), '')
         self.assertEqual(self.look(), self.before)
 
@@ -1132,6 +1133,38 @@ class TestAnUndoThatWasCutOff(SmallArchive):
             self.assertEqual(self.take_back(), '')
             self.assertEqual(self.look(), self.before)
         self.assertGreater(came, 2)
+
+    def test_a_file_too_big_to_keep_twice(self):
+        """It is moved aside in its own folder and deleted when every file is
+        in its place. From there an undo that was cut off is finished."""
+        self.assertEqual(self.take_back(), '')
+        came = {False: 0, True: 0}
+
+        def one_more() -> int:
+            with self.command():
+                self.photo.rename(self.photos / 'moved.jpg')
+                self.photo.write_bytes(b'another picture')
+            return self.numbers()[-1]
+        with mock.patch.object(undo, '_UNDO_KEEPS_BYTES', 10):
+            for moment in itertools.count(1):
+                n = one_more()
+                if self.cut_off_at(moment, n) < moment:
+                    break
+                log = self.root / '.cache' / 'undo' / f'{n:06d}.undo'
+                in_place = log.exists() and b'{"finishing"' in log.read_bytes()
+                came[in_place] += 1
+                there = [path.read_bytes() for path in self.photo.parent.iterdir()]
+                with self.subTest(moment=moment, in_place=in_place):
+                    self.assertTrue(in_place or b'another picture' in there)
+                    self.assertEqual(self.take_back(n), '')
+                    self.assertEqual(self.look(), self.before)
+            self.assertTrue(all(came.values()), came)
+            n = one_more()
+            with mock.patch.object(os, 'remove', side_effect=OSError(errno.EIO, 'the drive did not answer')):
+                self.assertIn('Every file has been taken back, but what was moved aside for that is still '
+                              'there. Run this again to finish: ', self.take_back(n))
+            self.assertEqual(self.take_back(n), '')
+        self.assertEqual(self.look(), self.before)
 
     def test_he_writes_in_a_file_that_was_to_go(self):
         """The command had made it, and the undo was cut off before it had

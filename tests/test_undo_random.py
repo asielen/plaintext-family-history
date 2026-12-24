@@ -718,7 +718,7 @@ class Round:
                 if 'Nothing' in said:
                     self.compare(before, photograph(self.root), f'{what} after "{said}"', after,
                                  stays=said.splitlines())
-                elif 'Some of the files' not in said and 'could not be put right' not in said:
+                elif not re.search('Some of the files|could not be put right|what was moved aside', said):
                     self.fail(f'{what}: {said}')
         self.fail(f'{what} does not get done')
 
@@ -747,6 +747,10 @@ class Round:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(it[0])
                 os.utime(path, ns=(it[2], it[2]))
+                path.chmod(0o666 if it[1] else 0o444)
+        for name, it in want.items() if said.startswith('Taken back') else ():
+            # Nothing on the disk shows when a read-only mark was set.
+            if isinstance(it, tuple) and (path := self.root / name).is_file() and path.read_bytes() == it[0]:
                 path.chmod(0o666 if it[1] else 0o444)
 
     def after_his_edit(self, n: int, redo: bool, before: dict, after: dict, what: str) -> bool:
@@ -805,19 +809,12 @@ class Round:
             want, other = (after, before) if finished else (before, after)
             want = {k: v for k, v in want.items() if undo._fold(k) != undo._fold(his)}
             want |= {k: v for k, v in now.items() if v == 'folder' and his.startswith(k)}
-            if finished:                      # where that file was to go, had he not changed it first
-                for name in [k for k, v in want.items() if v[0] == edit.old and now.get(k) == other.get(k)]:
-                    del want[name]
-                    now.pop(name, None)
-            waiting = {k: now.pop(k) for k in re.findall(r'^(.+) stays where it is', said, re.M) if k in now}
-            for name in waiting:              # so nothing else can go there either
-                want.pop(name, None)
             self.compare(want, {k: v for k, v in now.items() if k != his},
                          f'{what} after "{said}"', other, stays=said.splitlines())
             if finished:
                 raise _NoRedo
             before.clear()
-            before.update(want, **waiting, **({his: now[his]} if his in now else {}))
+            before.update(want, **({his: now[his]} if his in now else {}))
         elif 'could not be put right' not in said and now != was:
             self.fail(f'{what} was refused, but {with_it.keys() ^ now.keys()} changed')
         if half_way and his in now:
