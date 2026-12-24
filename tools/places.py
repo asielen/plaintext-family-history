@@ -886,8 +886,8 @@ def _print_unsettled(groups: list[dict], show_all: bool = False) -> None:
 # dump is read once, filtered while streaming to towns and divisions (classes
 # P and A) plus churches and cemeteries (class S, codes CH, CMTY, SYG), and stored
 # in `.cache/geonames/gazetteer.sqlite`, so later runs look names up instead of
-# re-reading a 300 MB text file. Everything in `.cache/` is disposable: delete
-# the folder and the next run fetches it again.
+# re-reading a 300 MB text file. Delete `.cache/geonames` and the next run
+# fetches it again.
 
 _GEONAMES_BASE_URL = 'https://download.geonames.org/export/dump/'
 _GEONAMES_NAME_FILES = ('countryInfo.txt', 'admin1CodesASCII.txt', 'admin2Codes.txt')

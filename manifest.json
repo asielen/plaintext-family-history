@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "a0d4d07cf9fcc0e9c64a2218d0a6fb334b1747009e1e588900dae51acfd728e5",
+      "sha256": "8f1545829833d6459d1439b52c734b82afc49634c8ea6fc6b9046e7bec5abe3c",
       "spec_version": "2.97",
       "src": "tools/_lib.py"
     },
@@ -1513,7 +1513,7 @@
     {
       "path": ".fha/tools/backup.py",
       "category": "operating",
-      "sha256": "5285f2a35bb93ce6e8f0c07a29ef4ad7a7bdae141114fbc3d2f63058e79734fe",
+      "sha256": "4cf36cb35351e2b76cc1c474f5014f0a1169844fb99525f67dd3c51bf6840c92",
       "spec_version": "2.97",
       "src": "tools/backup.py"
     },
@@ -1688,7 +1688,7 @@
     {
       "path": ".fha/tools/cooccur.py",
       "category": "operating",
-      "sha256": "75df63929413ebf2425f7cd3aa85789b49bc8f8ff44c04960279b7633eb3b009",
+      "sha256": "40730ece53078650bf48d99fe1551bd601a2864610e190f9483fa58d6545aebd",
       "spec_version": "2.97",
       "src": "tools/cooccur.py"
     },
@@ -1807,7 +1807,7 @@
     {
       "path": ".fha/tools/places.py",
       "category": "operating",
-      "sha256": "e5079184640f43e9ee3fb506cacf317846abe40eaf52e12047fbbbcdb2c3059d",
+      "sha256": "9d6f3a5fb0070a1b4393a6ebee6b7c845eb6cf7116568f0dd9dbbd5f0cc0743a",
       "spec_version": "2.97",
       "src": "tools/places.py"
     },
@@ -2871,7 +2871,7 @@
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "1b62bb02124341c23c78b625994c630598b7d01be784ba1234a45ce8524438ec",
+      "sha256": "edc5854f6164bb32afcc1d799e0e3ba80c3edf3a7264f4d43b5c9207f28a0583",
       "spec_version": "2.97",
       "src": "tools/undo.py"
     },
@@ -2920,14 +2920,14 @@
     {
       "path": ".gitignore",
       "category": "skeleton",
-      "sha256": "fd78b0517e18ede915dc701a34a56919d1aa97bf852716a7f867e4fa0c35fcfb",
+      "sha256": "89f975b63f10a7c5374321110120494d2cc2217dcb3aeed90604e7460a4ab302",
       "spec_version": "2.97",
       "src": "archive-template/.gitignore"
     },
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "926bcc515a9431177f8b2d417e36f2af9250abff1a637d8dd9c81638707bb600",
+      "sha256": "ce916f1a6f5f3c8e08ae81d1ca019ebc25f5c06ac0724abdee21e6b5f002b29a",
       "spec_version": "2.97"
     },
     {
@@ -2952,7 +2952,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "7a8981ffe1d9ed2f3a46dc872e0adfbe6770cdf07232bc1f814b67252fb33ee4",
+      "sha256": "4e5ac8caae8a731b70462a7a281fc9221f7ca017f8eebbbec87db192948668de",
       "spec_version": "2.97"
     },
     {
@@ -2970,7 +2970,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "10b059affa381702c7090b3c886e23f185bf8536ee247a17d21a15a608e53bed",
+      "sha256": "688a3048d41c44c5540dd4a0814e4cae7af6c9751518e4f193e181a966b99ac3",
       "spec_version": "2.97"
     },
     {
@@ -3012,14 +3012,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "06b5d44206de429df0387c3f6d0a33c757803d8af110f70097aad21670f227cc",
+      "sha256": "a0e6f115fe73efaf9508f9f9248bcc85ae11f96778cb7afdf3c503da406f4a96",
       "spec_version": "2.97",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "014c869db02246c51e7d475b763680b170d8a209c1d1c40d8d3224cc1176320b",
+      "sha256": "998bb56ce51fd1d9dbdba03ddbf8aad3da61f7ff84a50f008ead356aed564954",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },

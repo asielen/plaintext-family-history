@@ -12,7 +12,8 @@ archive is back.  There is deliberately no restore verb (TOOLING §13e).
 Plain files zip trivially - that is the payoff of the whole design.  Over
 "zip the folder yourself" this command adds exactly three things:
 
-  1. It knows what NOT to include: rebuildable caches (`.cache/`), rebuildable
+  1. It knows what NOT to include: `.cache/` (caches the tools rebuild, and the
+     recent steps `fha undo` takes back on this computer), rebuildable
      deliverables (`generated/`, `out/`), git's own history (`.git/`), and the
      machine-local WORKING_COPY marker.  Everything else in the tree rides
      along - the walk subtracts exclusions rather than enumerating includes,
@@ -908,7 +909,7 @@ def _write_stamp(archive_root: Path, stamp: dict) -> Path:
 
     `.cache/` is git-ignored and machine-local - exactly right for a statement
     about this copy on this machine (TOOLING §13d rationale).  Creating the
-    folder here is safe: `.cache/` is disposable by contract.
+    folder here is safe: no record is ever kept in it.
     """
     cache_dir = archive_root / '.cache'
     cache_dir.mkdir(parents=True, exist_ok=True)

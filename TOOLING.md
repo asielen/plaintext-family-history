@@ -4,7 +4,7 @@
 
 **Version 2.97, 2026-12-23 · companion to SPEC.md v2.97 (versions track the SPEC)**
 
-SPEC.md states *what* each tool must do; this doc states *how* (schemas, algorithms, commands, edge cases), enough to rebuild any tool in any language. The archive works by hand without the tools, and everything they generate is a disposable cache. A tooling change that affects the spec is made in SPEC.md too.
+SPEC.md states *what* each tool must do; this doc states *how* (schemas, algorithms, commands, edge cases), enough to rebuild any tool in any language. The archive works by hand without the tools, and everything they generate is a disposable cache (except what `fha undo` takes back, §3h). A tooling change that affects the spec is made in SPEC.md too.
 
 Sibling docs (linked absolutely because they are not vendored into an installed archive, §13c); the build order for all three is §15:
 - this doc: core `fha` tools
@@ -465,7 +465,7 @@ One read-only command answering "what is wrong with this archive?". Run it first
 
 **Every `next:` is runnable:** spelled with the launcher (`./fha …`, `.\fha …` on Windows) and `--root "<archive>"`, since `fha` is a file at the archive root, not a program on PATH. One top line explains the prefix. `checks[].next_step` uses the same spelling.
 
-**Absent caches (decision D5).** A missing index or photoindex reports "not yet built" at exit 1, not 2, so doctor is safe on a fresh archive or after wiping `.cache/`.
+**Absent caches (decision D5).** A missing index or photoindex reports "not yet built" at exit 1, not 2, so doctor is safe on a fresh archive or when somebody has deleted the caches.
 
 ### Checks, in order
 

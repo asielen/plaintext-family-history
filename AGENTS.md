@@ -137,7 +137,9 @@ notes/                  general research; notes/questions.md = questions and wor
                         people, places or events (§17e)
 .fha/                   vendored machinery in an installed archive (tools/, design/):
                         run it, never hand-edit it; refreshed by `fha update-tools`
-.cache/                 disposable tool caches (index.sqlite, photos.sqlite), never truth
+.cache/                 tool caches (index.sqlite, photos.sqlite), rebuilt from the
+                        records, never truth; and .cache/undo, what `fha undo` takes
+                        back, which nothing rebuilds: never delete the whole folder
 generated/              built deliverables, regenerable (generated/site = fha site output)
 .claude/skills/{name}/  workflow playbooks: portable SKILL.md procedures (see Playbooks)
 ```
@@ -480,7 +482,7 @@ The same reasoning covers every "does this exist" question as well as full-text 
 - No bulk renames.
 - NEVER rename or move anything under the photos root. The one exception: `fha process refile --to documents` moves a photo OUT of the photos root, renaming it at the crossing (human-confirmed, record updated in the same transaction).
 - No editing `places.yaml` coordinates without human confirmation.
-- No writing to `.cache/` by hand.
+- No writing to `.cache/` by hand, and no deleting the whole folder: `.cache/undo` is what `fha undo` takes back, and nothing rebuilds it. For a search index that will not open, delete `.cache/index.sqlite` and run `fha index`.
 - No hand-editing `.fha/` (it is vendored: log the defect in `TOOL_ISSUES.md`; a human-requested local patch is marked `LOCAL PATCH` line by line), and no filing an upstream issue without an explicit yes and a scrubbed body.
 - No deleting anything without explicit instruction. Prefer `status: rejected`/`superseded` and `closed` questions, which preserve the research trail.
 - Clean up your own scratch as you go: temporary files, scripts, logs, copies of the archive and throwaway worktrees you made for a task go as soon as they have served it, so the owner's disk does not fill. Delete only what you created, by exact path, and unlink any junction or symlink inside a folder before deleting the folder. This is never the archive's own data, which the rule above protects.

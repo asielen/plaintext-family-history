@@ -1500,7 +1500,7 @@ Neither convention changes what "generated" means for §5's disposability rule: 
 
 This part states **what** every tool must do: the binding requirements. **How** each is built (schemas, algorithms, CLI design, libraries, error handling) is specified in **`TOOLING.md`**, which is part of this spec for governance purposes: changes to its design follow the same governance as this document.
 
-Invariants for all tools: generated artifacts are disposable caches; tools report by default and modify only on explicit command; every tool is regenerable from the two documents; generated `.md` views written into the tree carry a `GENERATED - do not edit` header (a generated *region* inside an otherwise human-owned file, e.g. a profile's `## Sources`, §21b, carries the equivalent paired marker instead, since there is no whole file to header).
+Invariants for all tools: generated artifacts are disposable caches (the undo history of §5 is not one); tools report by default and modify only on explicit command; every tool is regenerable from the two documents; generated `.md` views written into the tree carry a `GENERATED - do not edit` header (a generated *region* inside an otherwise human-owned file, e.g. a profile's `## Sources`, §21b, carries the equivalent paired marker instead, since there is no whole file to header).
 
 | Tool | Requirement (the *what*) |
 |---|---|

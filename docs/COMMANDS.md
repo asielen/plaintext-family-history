@@ -3213,7 +3213,10 @@ A file you have changed by hand since is never touched: the undo is refused,
 and it says where the earlier text is, so you can copy from it.
 
 The last 50 changes are kept, and any from the last 30 days, up to 300 MB in
-all. They are in .cache/undo, so they go when you delete the .cache folder.
+all. They are in .cache/undo. Do not delete that folder, or the whole .cache
+folder: nothing brings them back. (.cache/index.sqlite may go: fha index makes
+it again.)
+
 Actions in the workbench (fha serve) are kept too. Files that are made again
 from your records (the index, the site, reports, exports) are not, nor are
 fha install, fha update-tools and fha capture --ingest.

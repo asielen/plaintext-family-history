@@ -5958,8 +5958,8 @@ def external_asset_roots(fha_config: dict, archive_root: str | Path) -> set[str]
 
 
 # The last `roots:` mapping the tools ran against, remembered so a change can
-# be judged BEFORE it does damage. Disposable cache, like everything under
-# .cache/: absent means "nothing to compare", never an error.
+# be judged BEFORE it does damage. A cache: absent means "nothing to compare",
+# never an error.
 ROOTS_STAMP_NAME = 'roots.json'
 
 
@@ -16750,9 +16750,9 @@ class PageTextCache:
     full path with its modification time and size, so an edited or replaced
     page is read again and an unchanged one never is.
 
-    Disposable like everything in `.cache/`: delete it and the next search
-    rebuilds it. A missing, read-only or damaged cache only costs speed - the
-    page is parsed as before and the search answers the same.
+    Disposable: delete it and the next search rebuilds it. A missing,
+    read-only or damaged cache only costs speed - the page is parsed as before
+    and the search answers the same.
     """
 
     def __init__(self, archive_root: Path) -> None:
@@ -26365,13 +26365,12 @@ def write_marker_region(
 # which file and which list he changed, and where the change belongs instead.
 #
 # "What the tools last wrote" is a fingerprint of each region's lines, kept in
-# .cache/generated-regions.json - disposable, like everything under .cache/.
-# Recomputing the region from today's records cannot tell a hand edit from a
-# record that changed since the last refresh, so the fingerprint is the one
-# honest comparison. A missing or wiped cache means nothing to compare: no
-# warning, never an error. Fingerprints are stamped every time a writer
-# writes a region or finds it already current, so an archive from before this
-# check is covered from its first refresh on.
+# .cache/generated-regions.json. Recomputing the region from today's records
+# cannot tell a hand edit from a record that changed since the last refresh, so
+# the fingerprint is the one honest comparison. A missing or wiped cache means
+# nothing to compare: no warning, never an error. Fingerprints are stamped every
+# time a writer writes a region or finds it already current, so an archive from
+# before this check is covered from its first refresh on.
 
 GENERATED_REGION_STAMPS_NAME = 'generated-regions.json'
 
