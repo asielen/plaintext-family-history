@@ -374,6 +374,147 @@ class TheOtherMoves(SharedBase):
         self.assertEqual((code, len(asked)), (EXIT_CLEAN, 1), out + err)
 
 
+class TypedByHand(SharedBase):
+    """A record that he typed himself lists files whose names carry no id."""
+
+    def by_hand(self, *files, sid=ONE):
+        for file in files:
+            self.file(file, file.encode())
+        return self.write_record(f'hartley_{sid}', ''.join(f'  - file: {file}\n' for file in files))
+
+    def test_a_page_is_added_to_it(self):
+        main = 'documents/T/one.txt'
+        for name in (ONE, main):
+            with self.subTest(name=name):
+                self.start_again()
+                record = self.by_hand(main)
+                self.file('inbox/two.txt', b'two')
+                self.file('inbox/three.txt', b'three')
+                before = photograph(self.archive)
+                said = 'one.txt has no id in its name.'
+                code, out, err = self.run_cli(name, '--more', 'inbox/two.txt', 'page-2', '--dry-run')
+                self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), err)
+                self.assertIn(said, out)
+                code, out, err = self.run_cli(name, '--more', 'inbox/two.txt', 'page-2')
+                self.assertEqual(code, EXIT_CLEAN, out + err)
+                self.assertIn(said, out)
+                one_more = photograph(self.archive)
+                self.assertEqual(self.run_cli(name, '--more', 'inbox/three.txt', 'page-3')[0], EXIT_CLEAN)
+                self.assertEqual(self.lists(record), [
+                    main, f'documents/T/hartley-page-2_{ONE}.txt', f'documents/T/hartley-page-3_{ONE}.txt'])
+                self.assertEqual((self.archive / main).read_bytes(), main.encode())
+                self.assert_agree()
+                for then in (one_more, before):
+                    self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, then))
+
+    def test_one_with_several_files(self):
+        """Any of them names the source, and a new page lies beside the one he named."""
+        record = self.by_hand('documents/T/one.txt', 'documents/U/two.txt')
+        self.file('inbox/three.txt', b'three')
+        code, out, err = self.run_cli('documents/U/two.txt', '--more', 'inbox/three.txt', 'page-3')
+        self.assertEqual(code, EXIT_CLEAN, out + err)
+        self.assertEqual(Path(self.lists(record)[2]).parent, Path('documents/U'))
+        self.assert_agree()
+
+    def test_one_whose_main_file_is_a_photo(self):
+        for name in (ONE, 'photos/Trip/farm.png'):
+            with self.subTest(name=name):
+                self.start_again()
+                record = self.by_hand('photos/Trip/farm.png')
+                self.file('inbox/farm-back.png', _png(2))
+                before = photograph(self.archive)
+                code, out, err = self.run_cli(name, '--more', 'inbox/farm-back.png', 'back')
+                self.assertEqual(code, EXIT_CLEAN, out + err)
+                self.assertEqual(self.lists(record), ['photos/Trip/farm.png', 'photos/Trip/farm-back.png'])
+                self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
+
+    def test_one_whose_main_file_is_missing(self):
+        self.by_hand('documents/T/one.txt')
+        (self.archive / 'documents/T/one.txt').unlink()
+        self.file('inbox/two.txt', b'two')
+        before = photograph(self.archive)
+        code, _out, err = self.run_cli(ONE, '--more', 'inbox/two.txt', 'page-2')
+        self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, before))
+        self.assertIn('is not there now', err)
+
+    def test_a_file_on_two_records_needs_the_id(self):
+        one, other = (self.by_hand('documents/T/one.txt', sid=sid) for sid in (ONE, OTHER))
+        self.file('inbox/two.txt', b'two')
+        before = photograph(self.archive)
+        code, _out, err = self.run_cli('documents/T/one.txt', '--more', 'inbox/two.txt', 'page-2')
+        self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, before))
+        self.assertIn('more than one record', err)
+        self.assertEqual(self.run_cli(OTHER, '--more', 'inbox/two.txt', 'page-2')[0], EXIT_CLEAN)
+        self.assertEqual([len(self.lists(record)) for record in (one, other)], [1, 2])
+
+    def test_the_source_he_names_gets_the_page_whatever_id_its_file_carries(self):
+        self.two_records()
+        self.file('inbox/two.txt', b'two')
+        self.assertEqual(self.run_cli(OTHER, '--more', 'inbox/two.txt', 'page-3')[0], EXIT_CLEAN)
+        self.assertEqual([len(self.lists(record)) for record in (self.a, self.b)], [1, 2])
+
+    def test_a_set_with_a_photo_that_it_lists(self):
+        for name in ('photos/T/p.png', 'inbox/p.png'):
+            for answer in ('one', 'separate', None):
+                if name.startswith('inbox') and answer == 'separate':
+                    continue                    # each is filed by its own name then
+                with self.subTest(name=name, answer=answer):
+                    self.start_again()
+                    self.by_hand('photos/T/p-back.png')
+                    self.file(name, _png(1))
+                    before = photograph(self.archive)
+                    code, out, err = self.run_cli(
+                        name, *(['--variants', answer] if answer else []),
+                        *(['--dest', 'T'] if name.startswith('inbox') else []))
+                    self.assertEqual((code, self.held()), (EXIT_ERRORS, {
+                        at: it[0] for at, it in before.items() if it != 'folder'}), out + err)
+                    self.assertIn('photos/T/p-back.png has a source already', err)
+                    self.assertIn('--more', err)
+                    self.assertEqual(self.asked, [])
+
+    def test_a_set_in_a_pile(self):
+        """Also when he has another copy of both, which no record lists."""
+        for copies in (False, True):
+            with self.subTest(copies=copies):
+                self.start_again()
+                self.by_hand('photos/T/p-back.png')
+                self.file('photos/T/p-back.png', _png(2))
+                self.file('photos/T/p.png', _png(1))
+                self.file('photos/T/q.png', _png(3))
+                if copies:
+                    self.file('photos/U/p.png', _png(1))
+                    self.file('photos/U/p-back.png', _png(2))
+                    self.catalog('photos/U/p.png', 'photos/U/p-back.png')
+                code, out, err = self.run_cli('photos/T/*', '--variants', 'one', '--yes')
+                self.assertEqual((code, len(self.records())), (EXIT_WARNINGS, 2), out + err)
+                self.assertIn('photos/T/p-back.png has a source already', out.split('Left where')[1])
+
+    def test_a_photo_chosen_in_a_folder(self):
+        self.by_hand('photos/T/p-back.png')
+        self.file('photos/T/p.png', _png(1))
+        before = photograph(self.archive)
+        self.answer = '1'
+        code, out, err = self.run_cli('photos/T', '--variants', 'one')
+        self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, before), out + err)
+        self.assertIn('photos/T/p-back.png has a source already', err)
+        self.file('photos/T/q.png', _png(3))
+        self.answer = 'all'
+        code, out, err = self.run_cli('photos/T', '--variants', 'one')
+        self.assertEqual((code, len(self.records())), (EXIT_WARNINGS, 2), out + err)
+
+    def test_a_name_that_differs_only_in_capitals(self):
+        """The record may be typed so. Where the drive has two such files, it means the other."""
+        self.write_record(f'hartley_{ONE}', '  - file: documents/T/Page.txt\n')
+        self.file('documents/T/page.txt', b'a page')
+        code, _out, err = self.run_cli('documents/T/page.txt')
+        self.assertEqual(code, EXIT_ERRORS)
+        self.assertIn('has a source already', err)
+        if (self.archive / 'documents/T/Page.txt').exists():
+            return                              # one file on this drive
+        self.file('documents/T/Page.txt', b'another')
+        self.assertEqual(self.run_cli('documents/T/page.txt')[0], EXIT_CLEAN)
+
+
 class WhoListsIt(SharedBase):
     """`_lib.records_listing`: the index says which records to open."""
 
@@ -458,6 +599,8 @@ class WhoListsIt(SharedBase):
                 self.assertIn('Would', out)
         self.assertRegex(self.refile(ONE, '--to', 'photos', '--dest', 'Trip', '--dry-run')[1],
                          r'(?m)^Looking through 20\d source records .*fha index')
+        _code, out, err = self.run_cli('documents/Trip/five.txt', 'documents/four.txt', '--dry-run')
+        self.assertEqual(out.count('Looking through 20'), 1, out + err)
         self.make_index()
         self.assertNotIn('Looking through', self.refile(ONE, '--to', 'photos', '--dest', 'Trip', '--dry-run')[1])
 

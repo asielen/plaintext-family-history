@@ -151,6 +151,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _refuse_half_written       - a photo an earlier change left half written stays put
 #    _refuse_if_document_belongs_elsewhere - the embedded-ID preflight for companions
 #    _listing_where_they_lie / _records_of - who lists a file that lies in the archive already
+#    _source_that_lists        - the source of a file with no id, for --more
 #    _why_on_record            - one that a record lists is not filed again
 #    _refuse_listed_back       - a back that another record lists stays where it is
 #    _open_backup                - the run's safety-copy policy, announced (TOOLING §13f)
@@ -4333,12 +4334,20 @@ def process_folder(
         print('Nothing selected.')
         return EXIT_CLEAN
 
+    listing = _listing_where_they_lie(archive_root, fha_config, [p for i in chosen for p in scored[i]['members']])
+    left = {i: why for i in chosen if (why := _why_on_record(archive_root, fha_config, scored[i]['members'], listing))}
+    for why in left.values():
+        print(f'Left where it is: {why}', file=sys.stderr)
+    chosen = [i for i in chosen if i not in left]
+    if not chosen:
+        return EXIT_ERRORS
+
     # One policy for the whole triage run, built here rather than per group:
     # a folder of twelve sets must not say "no safety copies are being kept"
     # twelve times, and its copy report is the run's total.
     if backup is None:
         backup = OriginalBackup(archive_root, fha_config)
-    rc = EXIT_CLEAN
+    rc = EXIT_WARNINGS if left else EXIT_CLEAN
     for idx in chosen:
         members = scored[idx]['members']
         with one_part(_typed_path(scored[idx]['primary'], fha_config, archive_root), len(chosen), members):
@@ -5605,6 +5614,7 @@ def _preflight_dna_restriction_before_relocation(
     *,
     dry_run: bool,
     source_type: str | None,
+    source_id: str | None = None,
 ) -> None:
     """Best-effort preflight for `attach_more`: when `--type dna` is in play,
     validate the record's `restricted:` rewrite BEFORE `_relocate_from_inbox`
@@ -5642,7 +5652,9 @@ def _preflight_dna_restriction_before_relocation(
         return
     try:
         primary_on_disk = real_path if real_path is not None else primary_path
-        if dry_run and classify_asset(primary_path, fha_config, archive_root) == 'photo':
+        if source_id is not None:
+            raw_sid = source_id
+        elif dry_run and classify_asset(primary_path, fha_config, archive_root) == 'photo':
             try:
                 raw_sid = _read_source_keyword(primary_on_disk)
             except RuntimeError:
@@ -5679,12 +5691,15 @@ def attach_more(
     real_path: Path | None = None,
     backup: OriginalBackup | None = None,
     source_type: str | None = None,
+    source_id: str | None = None,
 ) -> int:
     """`--more`: attach an additional file to an existing source record.
 
     The positional `primary_path` is an already-processed asset; its S-id comes
     from the embedded SOURCE keyword (photo) or the `_{S-id}` filename suffix
-    (document). The attached file is identity-marked the same way its own root
+    (document), or from the record that lists it when it carries none, as in a
+    source that was typed by hand. `source_id` is the id he named it by, and
+    then nothing else is asked. The attached file is identity-marked the same way its own root
     demands - keyword for a photo (no rename), `-{role}_{S-id}` rename for a
     document - and a `files:` entry is appended to the located record.
 
@@ -5732,7 +5747,7 @@ def attach_more(
                                            dry_run=dry_run)
     _preflight_dna_restriction_before_relocation(
         archive_root, fha_config, primary_path, real_path,
-        dry_run=dry_run, source_type=source_type)
+        dry_run=dry_run, source_type=source_type, source_id=source_id)
     pre_move_more = more_file
     capture_folder = _capture_folder_of(more_file, fha_config, archive_root)
     capture_hint = _capture_hint(capture_folder, more_file)
@@ -5766,7 +5781,7 @@ def attach_more(
             more_shown=_typed_path(pre_move_more, fha_config, archive_root),
             more_original_name=(_attached_original_name(pre_move_more, more_file)
                                 or capture_hint.get('original_filename')),
-            was_filed=more_file == pre_move_more,
+            was_filed=more_file == pre_move_more, source_id=source_id,
         )
     except Exception:
         if more_relocate_undo is not None:
@@ -5999,6 +6014,7 @@ def _attach_more_engine(
     more_shown: str | None = None,
     more_original_name: str | None = None,
     was_filed: bool = False,
+    source_id: str | None = None,
 ) -> int:
     """The `--more` attach logic proper, run against `more_file`'s resolved
     location (`attach_more`'s inbox-relocation wrapper has already moved it,
@@ -6027,7 +6043,8 @@ def _attach_more_engine(
     has put it back (`inbox/x/b.jpg`), for the suggested command.
     `more_original_name` is the `.jfif` name of a file filed as `.jpg`.
     `was_filed` says that `more_file` lay in the documents folder or the photo
-    library already, so another record may list it.
+    library already, so another record may list it. `source_id` is the source
+    when he named it by its id.
     """
     more_on_disk = more_real_path if more_real_path is not None else more_file
     _refuse_half_written(more_on_disk)
@@ -6046,7 +6063,9 @@ def _attach_more_engine(
     # dry-run degrades that read failure to a warning and stops the preview
     # rather than raising; the live path still needs the real read.
     primary_on_disk = real_path if real_path is not None else primary_path
-    if dry_run and classify_asset(primary_path, fha_config, archive_root) == 'photo':
+    if source_id is not None:
+        raw_sid = source_id
+    elif dry_run and classify_asset(primary_path, fha_config, archive_root) == 'photo':
         try:
             raw_sid = _read_source_keyword(primary_on_disk)
         except RuntimeError as e:
@@ -6058,9 +6077,11 @@ def _attach_more_engine(
     else:
         raw_sid = _source_id_of(primary_path, fha_config, archive_root)
     if raw_sid is None:
+        raw_sid = _source_that_lists(archive_root, fha_config, primary_path)
+    if raw_sid is None:
         raise ProcessError(
             f'{primary_path.name} is not a processed source (no S-id in keyword or '
-            'filename). Process it first, then attach more files to it.'
+            'filename, and no record lists it). Process it first, then attach more files to it.'
         )
     # _source_id_of returns the lowercase body form; normalize to the canonical
     # display form ('S-xxxx') so the keyword we embed / filename we rename to
@@ -6070,6 +6091,10 @@ def _attach_more_engine(
     record_path = _find_record_for_sid(archive_root, sid)
     if record_path is None:
         raise ProcessError(f'no source record found for {fmt_id_display(sid)} under sources/.')
+    if (_filename_has_source_id(primary_path) is None
+            and classify_asset(primary_path, fha_config, archive_root) == 'document'):
+        print(f'{primary_path.name} has no id in its name. {_rel(record_path, archive_root)} lists it, so it '
+              'keeps its name and its place.')
 
     if more_kind is None:
         more_kind = _more_file_kind(archive_root, fha_config, primary_path, more_file,
@@ -7961,6 +7986,27 @@ def _source_id_of(file_path: Path, fha_config: dict, archive_root: Path) -> str 
     return _filename_has_source_id(file_path)
 
 
+def _source_that_lists(archive_root: Path, fha_config: dict, path: Path) -> str | None:
+    """The source of a file that carries no id, by the record that lists it, as
+    when he typed that record by hand. None when no record does. With more than
+    one he has to say which he means."""
+    records = _records_of(archive_root, fha_config, path, _listing_where_they_lie(archive_root, fha_config, [path]))
+    if len(records) > 1:
+        raise ProcessError(f'{path.name} is listed in more than one record: {" and ".join(records)}. Name the source '
+                           'by its id instead of by this file. Nothing was changed.')
+    if not records:
+        return None
+    try:
+        meta = parse_frontmatter_strict(read_text_exact(archive_root / records[0])) or {}
+    except (OSError, UnicodeDecodeError):
+        meta = {}
+    sid = str(meta.get('id') or '').strip()
+    if id_type_of(sid) != 'S':
+        raise ProcessError(f'{path.name} is listed in {records[0]}, but that record has no id: line that can be '
+                           f'read. Run `{_fha("lint")}` to see what is wrong. Nothing was changed.')
+    return sid
+
+
 def _mint_one_source_id(archive_root: Path, source_id: str | None = None) -> str:
     """Mint one fresh S-id through the shared `_lib` ID minter, or reuse an
     already-minted one.
@@ -8600,13 +8646,13 @@ def _file_the_copies(args: argparse.Namespace, item: _BatchItem, copies: list[Pa
             + ('' if stays else ', with the s-id that the first one shows'))
 
 
-def _say_he_has_it(args: argparse.Namespace, path: Path, back: Path | None, archive_root: Path,
-                   fha_config: dict) -> dict:
+def _say_he_has_it(args: argparse.Namespace, path: Path, back: Path | None, near: list[Path],
+                   archive_root: Path, fha_config: dict) -> dict:
     """Say of a file named by itself that he has it already, and in which
     source, before anything is written. A pile leaves such a file where it is
     and says to name it by itself, so here filing goes on. It may still be
-    refused, so nothing here says that it is filed. Returns who lists it, its
-    back and the copies (`_who_lists`), so that the records are asked once."""
+    refused, so nothing here says that it is filed. Returns who lists it, the
+    files `near` it and the copies (`_who_lists`), so that the records are asked once."""
     item = _BatchItem(path, _typed_path(path, fha_config, archive_root), files=[path, *([back] if back else [])])
     held = HeldFiles(archive_root, fha_config, resolve_path('inbox', fha_config, archive_root),
                      inbox=False, every_kind=True)
@@ -8616,7 +8662,7 @@ def _say_he_has_it(args: argparse.Namespace, path: Path, back: Path | None, arch
     finally:
         held.close()
     copies = list(dict.fromkeys(item.copies.values()))
-    listing = _listing_where_they_lie(archive_root, fha_config, [*item.files, *copies])
+    listing = _listing_where_they_lie(archive_root, fha_config, [path, *near, *copies])
     if not copies:
         return listing
     records = {at: _records_of(archive_root, fha_config, at, listing) for at in [path, *copies]}
@@ -8904,7 +8950,7 @@ def _preview_and_ask(
             if why := _filed_apart(args, archive_root, fha_config, item.path):
                 skipped.append((item.name, why))
                 continue
-            named = [item.path, *item.members] if item.files and item.kind != 'folder' else []
+            named = [item.path] if item.files and item.kind != 'folder' else []
             if why := _why_on_record(archive_root, fha_config, named,
                                      _listing_where_they_lie(archive_root, fha_config, named)):
                 skipped.append((item.name, why))
@@ -9765,8 +9811,9 @@ def _run_process(args: argparse.Namespace) -> int:
         return EXIT_ERRORS
     if file_path is None and getattr(args, 'more', None):
         try:
-            file_path = (_moved_into_source_folder(args.file, archive_root, fha_config)
-                         or _main_file_of_source(args.file, archive_root, fha_config))
+            file_path = _moved_into_source_folder(args.file, archive_root, fha_config)
+            if file_path is None and (file_path := _main_file_of_source(args.file, archive_root, fha_config)):
+                args.join_source = args.file.strip()
         except ProcessError as e:
             print(f'ERROR: {e}', file=sys.stderr)
             return EXIT_ERRORS
@@ -9996,12 +10043,12 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
                              rule=rule_used)
         listing: dict = {}
         if not args.more:
-            back = None if classify_asset(file_path, fha_config, archive_root, source_type=relocate_type) == 'photo' \
-                else _find_back_sibling(file_path, relocate_type)
-            named = [file_path, *(item.members if item is not None else ())]
-            listing = (_say_he_has_it(args, file_path, back, archive_root, fha_config) if item is None else
-                       _listing_where_they_lie(archive_root, fha_config, [*named, *([back] if back else [])]))
-            if why := _why_on_record(archive_root, fha_config, named, listing):
+            photo = classify_asset(file_path, fha_config, archive_root, source_type=relocate_type) == 'photo'
+            back = None if photo else _find_back_sibling(file_path, relocate_type)
+            near = _photo_variation_siblings(file_path) if photo else [back] if back else []
+            listing = (_say_he_has_it(args, file_path, back, near, archive_root, fha_config) if item is None else
+                       _listing_where_they_lie(archive_root, fha_config, [file_path, *near]))
+            if why := _why_on_record(archive_root, fha_config, [file_path], listing):
                 raise ProcessError(why)
         with_dest = functools.partial(
             _into_another_folder, args, pre_move_path, item, archive_root, fha_config) if offer_dest else None
@@ -10063,7 +10110,7 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
                 copy = copy.strip() or None
                 rc = attach_more(archive_root, fha_config, file_path, more_file,
                                   role, copy, dry_run=dry_run, real_path=real_path,
-                                  source_type=source_type)
+                                  source_type=source_type, source_id=getattr(args, 'join_source', None))
         else:
             kind = classify_asset(file_path, fha_config, archive_root,
                                   source_type=source_type)
@@ -10095,6 +10142,12 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
                 alone = len(siblings) == 1
                 if variants == 'separate' and (item is not None or file_path != pre_move_path):
                     siblings = [file_path]      # out of the inbox each photo of a set is filed by its own name
+                # The others lie in his library, so a record may list one of them.
+                others = [p for p in siblings if p != file_path]
+                listing |= _listing_where_they_lie(archive_root, fha_config, [
+                    p for p in others if _listed_as(archive_root, fha_config, p) not in listing])
+                if why := _why_on_record(archive_root, fha_config, others, listing):
+                    raise ProcessError(f'{why} To add {pre_move_path.name} to that source, attach it with --more.')
                 empty_notes: list[Path] = []    # of the others in the set, which say nothing (`_batch_items`)
                 if item is not None:
                     # A batch never stops to ask: without his word the set waits.
