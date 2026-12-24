@@ -566,6 +566,60 @@ class OutOfReachTests(ArchiveCase):
         self.assertGreater(self.found(self.WORD), 0)
         assert_matches_full_rebuild(self, self.root)
 
+    LOST = 'The index has nothing from there now, so search does not find it.'
+
+    def fha_index(self, *more: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = index._standalone_main(['--root', str(self.root), *more])
+        return code, out.getvalue()
+
+    def test_a_full_index_without_the_drive_says_so(self) -> None:
+        self.assertNotIn('Could not be reached', self.fha_index()[1])
+        self.unplug()
+        code, text = self.fha_index()
+        self.assertEqual(code, 1)
+        self.assertIn('Index rebuilt', text)
+        self.assertIn(f'documents ({self.drive.as_posix()}). {self.LOST}', text)
+
+    def test_nothing_is_kept_after_a_full_index_without_the_drive(self) -> None:
+        self.unplug()
+        self.fha_index()
+        self.assertEqual(self.found(self.WORD), 0)
+        for text in (self.catch_up('--dry-run')[1], self.catch_up()[1], self.report()):
+            self.assertIn(self.LOST, text)
+            self.assertNotIn('The index keeps', text)
+
+    def test_nothing_is_kept_under_a_wrong_path_in_fha_yaml(self) -> None:
+        self.edit('fha.yaml', self.drive.as_posix(), self.drive.with_name('drvie').as_posix())
+        self.config = load_fha_yaml(self.root)
+        for text in (self.catch_up()[1], self.report()):
+            self.assertIn(self.LOST, text)
+            self.assertNotIn('The index keeps', text)
+        self.assertEqual(self.found(self.WORD), 0)
+
+    def test_one_drive_is_kept_and_another_is_not(self) -> None:
+        never = self.root.parent / 'never'
+        self.point('photos', never)
+        self.fha_index()
+        self.unplug()
+        _code, text = self.catch_up()
+        self.assertIn(f'The index keeps what it had from documents ({self.drive.as_posix()}). It has '
+                      f'nothing from photos ({never.as_posix()}) now, so search does not find that.', text)
+
+    def test_a_transcript_that_never_opened_is_not_called_kept(self) -> None:
+        path = self.drive / Path(CENSUS_TEXT).relative_to('documents')
+        real = open
+
+        def opening(file, *args, **kwargs):
+            if isinstance(file, (str, os.PathLike)) and Path(file) == path:
+                raise OSError(5, 'The cloud file provider is not running', str(file))
+            return real(file, *args, **kwargs)
+        with mock.patch('builtins.open', opening), mock.patch('io.open', opening):
+            code, text = self.fha_index()
+        self.assertEqual(code, 1)
+        self.assertIn(f'{CENSUS_TEXT}. {self.LOST}', text)
+
     def test_a_rebuild_over_an_empty_mount_folder(self) -> None:
         self.unplug()
         self.drive.mkdir()

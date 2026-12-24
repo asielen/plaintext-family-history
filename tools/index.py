@@ -1797,9 +1797,16 @@ class _Reach:
         except OSError:
             pass
         self.away[alias] = base
-        shown = _archive_relative(base, self._root)
-        self.add(alias if shown == alias else f'{alias} ({shown})')
+        self.add(self._root_name(alias))
         return True
+
+    def _root_name(self, alias: str) -> str:
+        shown = _archive_relative(self.place(alias), self._root)
+        return alias if shown == alias else f'{alias} ({shown})'
+
+    def root_names(self) -> dict[str, str]:
+        """Every root folder's name as `names` gives it, with its alias."""
+        return {self._root_name(alias): alias for alias in sorted({*self._USUAL, *self._named})}
 
     def look_at_roots(self, conn: sqlite3.Connection) -> None:
         """Ask it of every root at once, by the files the index lists. A
@@ -1856,16 +1863,61 @@ def _reads(path: Path) -> bool:
         return False
 
 
-def away_text(names, *, kept: bool = True) -> str:
-    """One line that names the folders nobody could look into, and what that
-    means for the index: it kept its rows, or it was rebuilt without them."""
+def away_text(archive_root: Path, fha_config: dict, names) -> str:
+    """One line that names the folders nobody could look into (`_Reach.names`),
+    says whether the index holds anything from them, and what to do."""
+    def listing(some: list[str]) -> str:
+        return ', '.join(some[:5]) + (f' and {len(some) - 5} more' if len(some) > 5 else '')
+
     names = list(names)
-    shown = ', '.join(names[:5]) + (f' and {len(names) - 5} more' if len(names) > 5 else '')
-    return (f'Could not be reached, and so not looked through: {shown}. '
-            + ('The index keeps what it had from there. ' if kept else
-               'The index has nothing from there now. ')
-            + 'Connect the drive, or let the cloud folder sync (a folder that has moved needs its '
-              'new place under `roots:` in fha.yaml), and the next `fha report` reads it again.')
+    reach = _Reach(archive_root, fha_config)
+    kept = _index_has_from(archive_root, reach, names)
+    lost = [name for name in names if name not in kept]
+    if not lost:
+        holds = 'The index keeps what it had from there. '
+    elif not kept:
+        holds = 'The index has nothing from there now, so search does not find it. '
+    else:
+        holds = (f'The index keeps what it had from {listing(kept)}. It has nothing from '
+                 f'{listing(lost)} now, so search does not find that. ')
+    return (f'Could not be reached, and so not looked through: {listing(names)}. {holds}'
+            'Connect the drive, or let the cloud folder sync (a folder that has moved needs its '
+            'new place under `roots:` in fha.yaml), and the next `fha report` reads it again.')
+
+
+def _index_has_from(archive_root: Path, reach: _Reach, names: list[str]) -> list[str]:
+    """Those of `names` that the index holds something from: a file it has as
+    being there, a transcript's text, or the links in a note. A name can also
+    be one transcript that did not open; only its text counts then."""
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if not db_path.is_file():
+        return []
+    aliases = reach.root_names()
+    place = {name: aliases.get(name, name) for name in names}
+    shown = {alias: _archive_relative(reach.place(alias), archive_root) for alias in aliases.values()}
+    held: set[str] = set()
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        for path, is_text in conn.execute(
+                'SELECT path, 0 FROM source_files WHERE exists_on_disk = 1 '
+                'UNION SELECT c1, 1 FROM transcripts_fts_content '
+                'UNION SELECT path, 0 FROM citations'):
+            path = _posix(path)
+            alias, _, rest = path.partition('/')
+            # As the record writes it, and as a folder on another drive is named.
+            for way in {path, f'{shown.get(alias, alias)}/{rest}'}:
+                held.update(name for name, folder in place.items()
+                            if way.startswith(f'{folder}/') or (is_text and way == folder))
+    return [name for name in names if name in held]
+
+
+def _warn_away(archive_root: Path, fha_config: dict, result: Result) -> int:
+    """Print the line about folders out of reach, if there are any, and return
+    the exit code: 1 at least with such a line."""
+    away = result.data.get('away')
+    if not away:
+        return result.exit_code
+    print(f'WARNING: {away_text(archive_root, fha_config, away)}', file=sys.stderr)
+    return max(result.exit_code, EXIT_WARNINGS)
 
 
 class _FiledFiles:
@@ -6421,10 +6473,7 @@ def _run_index(args: argparse.Namespace) -> int:
                     f'{waiting} record{plural} or file{plural} waited for one')
             print(f'Rebuilt the whole index, because {what}.')
             args.pictures_of = archive_root, fha_config
-            if result.data['away']:
-                print(f'WARNING: {away_text(result.data["away"], kept=False)}', file=sys.stderr)
-                return max(result.exit_code, EXIT_WARNINGS)
-            return result.exit_code
+            return _warn_away(archive_root, fha_config, result)
         args.changed = True
         if not getattr(args, 'dry_run', False):
             args.pictures_of = archive_root, fha_config
@@ -6495,7 +6544,7 @@ def _run_index(args: argparse.Namespace) -> int:
                 print(f'WARNING: {m.text}', file=sys.stderr)
             print(f'Rebuilt the whole index, because {rebuilt.data["fallback"]}.')
             warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
-            return rebuilt.exit_code
+            return _warn_away(archive_root, fha_config, rebuilt)
         print(f'Upserted source {args.source}')
         note = index_pending_note(archive_root)
         if note:   # it shares an id with another file, say
@@ -6527,9 +6576,9 @@ def _run_index(args: argparse.Namespace) -> int:
         for m in result.messages:
             print(f'WARNING: {m.text}', file=sys.stderr)
         if not getattr(args, 'verbose', False):
-            print(f'Index rebuilt: {archive_root / ".cache" / "index.sqlite"}')
+            print(f'Index rebuilt: {archive_root / ".cache" / "index.sqlite"}', flush=True)
         args.pictures_of = archive_root, fha_config
-        return result.exit_code
+        return _warn_away(archive_root, fha_config, result)
 
     return EXIT_CLEAN
 
@@ -6549,9 +6598,8 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
     for m in result.messages:
         prefix = 'ERROR' if m.level == 'error' else 'WARNING'
         print(f'{prefix}: {m.text}', file=sys.stderr)
-    if getattr(args, 'catch_up', False) and data.get('away'):
-        print(f'WARNING: {away_text(data["away"], kept=data.get("mode") != "full")}',
-              file=sys.stderr)
+    if getattr(args, 'catch_up', False) or data.get('mode') == 'full':
+        result.exit_code = _warn_away(archive_root, fha_config, result)
     if data.get('unknown_ids'):
         return result.exit_code
     reason = data.get('fallback')

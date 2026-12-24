@@ -2732,8 +2732,7 @@ def run_report(
     archive_notes = [m.text for m in index_result.messages]
     away = index_result.data.get('away')
     if away:
-        archive_notes.append(index.away_text(
-            away, kept=index_result.data.get('mode') != 'full'))
+        archive_notes.append(index.away_text(archive_root, fha_config, away))
     # Records a quick update left for a full rebuild (#699): the answers
     # below may be out of date for them, so the report says so first.
     pending_note = index_pending_note(archive_root)
