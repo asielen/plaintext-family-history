@@ -600,6 +600,8 @@ fha claim new --source s-id --type TYPE --value "…" [--date DATE]
               [--information primary|secondary|undetermined]
               [--evidence direct|indirect|negative] [--anchor TEXT] [--notes TEXT]
               [--reviewed-by NAME] [--keep-living] [--confirm-deceased] [--root PATH] [--dry-run]
+
+fha claim list [--around ID [ID ...]] [--limit N] [--json] [--root PATH]
 ```
 
 ### Review contract (SPEC §8.2, §8.4, §8.5)
@@ -722,6 +724,14 @@ Mints a claim onto a source's `## Claims`: the workbench "add a claim" button an
 - **`ai_pass:`** (`by`, and optionally `task`, `date`, `note`) is added to the source's `ai_passes:` (SPEC §14) when the record gains a fact; `task` is `claims` and `date` today when left out. A pass that is noted already is not noted again. The list keeps the indent it has, also with its dashes at the left margin. When the new pass would change how those there already read (a note typed by hand between their lines), the record waits, and the message says to add it by hand.
 - **What it says.** A line for each record with its title, how many people and facts, and the new ids; warnings with their line; then what waits, and why. Lines are those of the file with the ids noted. `--dry-run` shows every person and fact in words, and no ids, since the real run draws its own. `--json` prints the `Result` (§1).
 - **Exit codes.** 0 everything is in; 1 some records wait, or Ctrl+C stopped the run; 3 no record could go in, the file does not read, or another run holds the archive (`--no-wait`).
+
+### `fha claim list`
+
+Every open fact, for the owner and for an assistant he asks "what is still open?". An open fact has `status: suggested`: drafted, and nobody has said yes or no. One with a `reviewed:` date was looked at and left open, and says so. `fha.py` intercepts `claim list` as it does `claim new`.
+- The first line counts the facts and their records. Then each record's title and id, and under it each fact: id, kind, value, date, place, people by name, confidence, note, and "looked at on DATE, left open".
+- `--around ID` takes people and sources, as `fha xref --around` does, and follows a merged one. `--limit N` shows the first N and ends with how many more there are.
+- `--json` prints one object: `total`, `records`, `looked_at`, `shown`, `more`, `around` and `facts`, each fact with every field. `more` above 0 means a limit cut the list. Messages go to stderr.
+- It reads the index alone, with the same check for a stale one as every reading command, and changes no record. `claim.read_open_facts` and `claim.count_open_facts` are the one reader; the workbench's Review page uses them too. The lookup `idx_claims_open` holds only the open facts, in record order, so the question costs what is open and not what the archive holds.
 
 The `review-claims` skill (§16) and `fha report` drive `fha claim`; the accept is always the human's. Detection write-backs (§14a/§14a2/§15a) live in `fha confirm`.
 
@@ -2747,9 +2757,9 @@ Unbuilt ideas live in `BACKLOG.md`.
 fha xref [--around ID [ID ...]] [--root PATH]
 ```
 
-Run by the `review-claims` skill once at the end of a review session (`--around` the sources reviewed), and by the workbench's review page (the whole list); never scheduled. Read-only: it prints candidate pairs with both claims' context. Writes belong to `fha confirm xref` (§14a3).
+Run by the `review-claims` skill once at the end of a review session (`--around` the sources reviewed), and by the workbench: its pairs page, a few people at a time, and its Review page, for the open facts on the page being drawn. Never scheduled. Read-only: it prints candidate pairs with both claims' context. Writes belong to `fha confirm xref` (§14a3).
 
-**Input.** Accepted and reviewed-but-open claims (`suggested` with `reviewed:`, SPEC §8.1) from the index, so a parked claim resurfaces when a new source corroborates or contradicts it.
+**Input.** Accepted and reviewed-but-open claims (`suggested` with `reviewed:`, SPEC §8.1) from the index, so a parked claim resurfaces when a new source corroborates or contradicts it. `run_xref(around=…, with_drafts=True)` also holds the facts asked about against the others when nobody has looked at them yet, for the Review page; two such drafts are never paired.
 
 **Corroboration candidates.** Same person, same type, overlapping EDTF bounds, different sources, not already linked. Two copies of one record joined by `copy_of:` (`_lib.source_copy_groups`, SPEC A.6) are one source here: their claims are never offered as corroborating each other. Copies that disagree (one typed 1922 where the other says 1921) are still offered as a contradiction, or as `may disagree`.
 - `relationship`, `divorce`: overlap is enough. A vital type also needs places that agree, or a side that names none.
@@ -2788,6 +2798,8 @@ Read-only, like `fha places candidates`; consumed through the report. Writes bel
 3. **Entity hubs.** Named entities in claim values (employers in `occupation`, units in `military`, clubs in `event`/`note`) recurring across N or more people or sources: "Plains Junction Railroad - 4 people, 6 sources." Organizations stay claim values; no record type.
 
 In all three, copies of one record joined by `copy_of:` (`_lib.source_copy_groups`, SPEC A.6) are one source: a pair named on a certificate filed in two copies is named in one source, and a shared place needs two records that are not copies of each other. `fha find --related` counts a person's shared sources and a relationship's sources the same way.
+
+`run_cooccur(people_only=True)` works out the first alone, for the workbench's page of people who keep appearing together. Shared places compare every two claims of one town, which is nearly all of the work where a family lived in one place; the other two outputs are then absent from `data`, not empty.
 
 All three feed the report and render in the FAN view as dashed provisional edges.
 
@@ -2984,6 +2996,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 |---|---|
 | `fha claim new --source s-id --type … --value "…" […]` (T C) | Mint a brand-new claim directly onto a source, by hand (§3b): the by-hand alternative to an AI draft pass. Defaults to `--status accepted` (typing it IS the review); `--confidence` defaults from the source's `source_type` (SPEC §8.5) when omitted. `--information`/`--evidence`/`--anchor`/`--notes` mint the Mills fields and context note in the same step. `--negated` mints a SPEC §8.6 confirmed absence (writes `negated: true` + `evidence: negative`); a contradicting `--evidence` is refused. `--role PART:p-id[,p-id…]` says who is who (two people on a marriage are both spouses without it, unless the archive has them as parent and child, or brother and sister); `--type relationship` needs it, and a tie only suspected is `fha person relate`. `--dry-run`. |
 | `fha claim new --from-file DRAFTS.yaml` (T C) | Write the new people and facts of many records in one go, all `suggested` (§3b): how an assistant files a day's drafts. A record goes in whole or waits with the reason, and the same command again finishes a stopped run and writes nothing twice. `--dry-run`, `--json`. |
+| `fha claim list [--around ID …] [--limit N] [--json]` (T) | Every open fact, record by record, with what it says and whether it was looked at (§3b). The answer to "what is still open?". Reads only the index. |
 | `fha confirm <verb> …` (T C) | Act on a detection candidate, report prompt, or confirmed decision: `xref`, `cooccur`, `dismiss`, `undismiss`, `place`, `discovery`, `search`, `draft`, `merge` (§14a3). The deterministic writer for the read-only detectors and the merge-identities skill. Every verb `--dry-run`. |
 | `fha person set-living <p-id> true\|false\|unknown` (T C) | Flip one person's living flag, the switch every export redaction hangs on (§3c). Surgical one-line edit, `--dry-run` previews. The only other writer is the human's own accept of a death/burial claim, which marks the person it names `deceased:` (or the claim's one person) as `false` when they read `unknown`, never a `living: true` (§3b). |
 | `fha person set-profile-photo <p-id> PHOTO` (T C) | Set the record's `profile_photo:` portrait (page hero + tree thumbnail, SPEC §9). Filename/path/s-id written as given, resolved leniently at build time; same surgical-edit guards and `--dry-run` as `set-living`. The workbench picker echoes exactly this command. |
@@ -3100,8 +3113,8 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | `fha id mint P\|S\|C\|L\|H` | `process`, skills, converters. Direct use = hand-authoring with zero tooling: its reason to exist. Ids are written lowercase (`p-`, `s-`, `c-`, `l-`, `h-`); matching is case-insensitive. |
 | `fha stubs` | `lint --mint-stubs`, the process pipeline, converters. |
 | `fha index [--source s-x]` | review sessions (incremental), the report, anything needing queries. |
-| `fha xref` | review-session end, once (`--around` every record reviewed); the workbench's review page (the whole list). |
-| `fha cooccur` | the report's connections section (people pairs + org/place recurrence). |
+| `fha xref` | review-session end, once (`--around` every record reviewed); the workbench's Review and pairs pages (always around the facts or people on the page). |
+| `fha cooccur` | the report's connections section (people pairs + org/place recurrence); the workbench's page of people who keep appearing together, when it is opened (people pairs only). |
 | `fha photoindex` (scan) | The report's first step; incremental, silent. |
 | `fha photoindex triage` | The report's triage section. |
 | `fha lint --format-check/--format-write` | Cleanup sessions; always diff-previewed. |

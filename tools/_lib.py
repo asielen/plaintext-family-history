@@ -6428,6 +6428,25 @@ def write_cache_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
     conn.execute('INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)', (key, value))
 
 
+# True inside `records_already_checked`.
+_RECORDS_CHECKED: contextvars.ContextVar[bool] = contextvars.ContextVar('records_checked', default=False)
+
+
+@contextlib.contextmanager
+def records_already_checked() -> Iterator[None]:
+    """For a workbench page: it has just asked for the state of every record
+    file and brought the index up to date, so inside this block `open_index_db`
+    does not list the record files again to see whether to print its "may be
+    stale" warning. One page opens the index several times, and in an archive
+    of 100,000 sources each listing takes seconds. A `strict=True` caller, who
+    refuses a stale index, still has it checked every time."""
+    token = _RECORDS_CHECKED.set(True)
+    try:
+        yield
+    finally:
+        _RECORDS_CHECKED.reset(token)
+
+
 def open_index_db(
     archive_root: str | Path,
     required_tables: tuple[str, ...],
@@ -6490,7 +6509,7 @@ def open_index_db(
     # a fresh listing) without disturbing what the watermark already caught
     # (a modified or newly-added file) - see record_manifest_is_stale.
     stale = False
-    if mtime is not None:
+    if mtime is not None and (strict or not _RECORDS_CHECKED.get()):
         snapshot = record_freshness_snapshot(archive_root)
         stale = (snapshot.newest > mtime
                  or record_manifest_is_stale(archive_root, snapshot.manifest))
@@ -29074,7 +29093,7 @@ def newest_person_record_mtime(archive_root: Path) -> float:
 #
 # This section is ADDITIVE, not a replacement. Every existing mtime-watermark
 # check (`newest_record_mtime`, `photoindex_status`'s own walk, serve.py's
-# `_newest_input_mtime`, ...) keeps working completely unchanged, and each
+# `_input_times`, ...) keeps working completely unchanged, and each
 # caller ORs a manifest check on top of it - never instead of it. That keeps
 # the unreadable-folder fail-closed rule, the #37 generated-companion
 # exclusion, and the scan/reconcile stale-hold mechanics (`_hold_cache_stale`)

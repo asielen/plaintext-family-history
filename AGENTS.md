@@ -212,6 +212,8 @@ fha claim new --from-file DRAFTS.yaml [--dry-run]   write the new people and fac
                             records in one go, all as suggested; a record with a mistake
                             waits and the others go in; the same command again finishes a
                             stopped run and writes nothing twice (the file's form: --help)
+fha claim list [--around ID] what is still open? every drafted fact he has not said yes or no to,
+                            record by record (--limit N, --json); reads only the index
 fha confirm <verb> …         act on a detection candidate, report prompt, or confirmed
                             decision (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge/event);
                             `confirm discovery --list|--edit N "…"|--remove N` fixes a logged win
