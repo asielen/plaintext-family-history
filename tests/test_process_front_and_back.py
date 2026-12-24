@@ -261,6 +261,42 @@ class FrontAndBack(PhotoKindBase):
         rc, said = self.run_printed(said, '--variants separate')
         self.assertEqual((rc, self.filed()), (EXIT_CLEAN, [['farm-back.jpg'], ['farm.jpg']]), said)
 
+    def test_two_sides_that_would_be_two_records_are_named_with_the_way_to_join_them(self) -> None:
+        for front, back, name in (('Thomas J front.jpg', 'Thomas J back.jpg', 'Thomas-J-scan'),
+                                  ('front (1).jpg', 'back (1).jpg', '1'), ('front.jpg', 'back.pdf', 'scan'),
+                                  ('Müller 1b front.jpg', 'müller 1b Back.jpg', 'Müller-1b-scan')):
+            with self.subTest(front):
+                self.setUp()
+                self.put(f'inbox/{front}', picture(front))
+                self.put(f'inbox/{back}', picture(back))
+                rc, said, err = self.run_process('inbox/*', '--type', 'letter', '--dry-run')
+                self.assertEqual(rc, EXIT_CLEAN, said + err)
+                self.assertIn(f'inbox/{front} and inbox/{back} would be two records', said)
+                new = [f'{name}-front.jpg', f'{name}-back{Path(back).suffix}']
+                self.assertIn(' and '.join(new), said)
+                for old, to in zip((front, back), new):
+                    (self.inbox / old).rename(self.inbox / to)
+                rc, said = self.file_all('--type', 'letter')
+                self.assertEqual((rc, self.filed()), (EXIT_CLEAN, [new]), said)
+
+    def test_two_captured_sides_are_joined_by_doing_what_the_line_says(self) -> None:
+        self.bring_in('Thomas J front.jpg', 'Thomas J back.jpg')
+        _rc, said, _err = self.run_process('inbox/*', '--type', 'letter', '--dry-run')
+        self.assertIn('Give thomas-j-front.notes.md the name thomas-j-scan-front.notes.md', said)
+        self.assertIn('Copy anything you wrote in thomas-j-back.notes.md', said)
+        self.notes('thomas-j-back').unlink()
+        for old in ('front.jpg', 'back.jpg', 'front.notes.md'):
+            (self.inbox / f'thomas-j-{old}').rename(self.inbox / f'thomas-j-scan-{old}')
+        rc, said = self.file_all('--type', 'letter')
+        self.assertEqual((rc, len(self.filed())), (EXIT_CLEAN, 1), said)
+        self.assertEqual(len(self.record()['files']), 2)
+
+    def test_nothing_is_said_of_names_that_differ_in_more_than_the_side(self) -> None:
+        for name in ('Thomas J front.jpg', 'Margaret back.jpg', 'backyard.jpg', 'frontyard.jpg'):
+            self.put(f'inbox/{name}', picture(name))
+        _rc, said, _err = self.run_process('inbox/*', '--type', 'letter', '--dry-run')
+        self.assertNotIn('two sides', said)
+
 
 if __name__ == '__main__':
     unittest.main()

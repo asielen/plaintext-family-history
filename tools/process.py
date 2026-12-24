@@ -118,6 +118,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    process_batch             - many files: one preview, one yes, filed in turn
 #    _BatchRun / _RUN          - what a batch reads once and each item uses
 #    _batch_items              - names and patterns -> items (backs, notes, folders folded in)
+#    _sides_filed_apart        - two files named front and back that would be two records
 #    _preview_and_ask / _read_ahead - the preview, and what it reads first
 #    _look_for_copies / _why_a_double - what he has already, and what to do about it
 #    _command_to_file / _what_he_saw / _typed_again - the command a preview ends with, which
@@ -8098,6 +8099,43 @@ def _back_of_another_kind(front: _BatchItem, back: _BatchItem) -> str:
             'by itself')
 
 
+# The last `front` or `back` in a file name that stands as a word of its own.
+_SIDE_WORD_RE = re.compile(r'(.*)(?<![^\W\d_])(front|back)(?![^\W\d_])(.*)', re.IGNORECASE)
+
+
+def _sides_filed_apart(ready: list[_BatchItem]) -> list[str]:
+    """A line for each two files that would be two records though their names
+    differ only in `front` and `back`: `Thomas J front.jpg` and `Thomas J
+    back.jpg`, where the word stands after a space, or `front (1).jpg`, where
+    it is not the end of the name. What they are is for him to say, so nothing
+    is joined. The names in the line are ones that are read as two sides."""
+    sides: dict[tuple[str, ...], dict[str, _BatchItem]] = {}
+    for item in ready:
+        if len(item.files) == 1 and item.path in item.files and (said := _SIDE_WORD_RE.fullmatch(item.path.stem)):
+            before, side, after = (part.casefold() for part in said.groups())
+            sides.setdefault((os.path.normcase(item.path.parent), before, after), {}).setdefault(side, item)
+    lines = []
+    for pair in sides.values():
+        front, back = pair.get('front'), pair.get('back')
+        if front is None or back is None or not is_back_scan_candidate(back.path):
+            continue
+        before, _side, after = _SIDE_WORD_RE.fullmatch(front.path.stem).groups()
+        name = re.sub(r'[\W_]+', '-', f'{before}-{after}').strip('-')
+        as_front = Path(f'{name}-front')
+        if not name or parse_media_filename(as_front.name).base_id != name or not _may_have_a_back(as_front):
+            name = f'{name}-scan'.lstrip('-')      # `Thomas-J-front` is read as the front of print J
+        if front.path.stem.casefold() == f'{name}-front'.casefold():
+            continue                               # it is something else that keeps these two apart
+        lines.append(
+            f'{front.shown} and {back.shown} would be two records. If they are the two sides of one item, name '
+            f'them {name}-front{front.path.suffix} and {name}-back{back.path.suffix}, then look again.'
+            + (f' Give {" and ".join(notes.name for notes in front.others)} the name {name}-front.notes.md.'
+               if front.others else '')
+            + (f' Copy anything you wrote in {" and ".join(notes.name for notes in back.others)} into the notes '
+               'of the front, and delete it.' if back.others else ''))
+    return lines
+
+
 def _run_batch_item(args: argparse.Namespace, item: _BatchItem, *, dry_run: bool,
                     told: set[str]) -> int:
     """One item through the ordinary single-file code. Its own printing is
@@ -8437,6 +8475,8 @@ def _preview_and_ask(
         skipped += [(item.name, _why_a_double(item, going, fha_config, archive_root)) for item in doubles]
         if ready:
             notes += held.notes
+            if args.variants != 'separate':
+                notes += _sides_filed_apart(ready)
     finally:
         held.close()
 
