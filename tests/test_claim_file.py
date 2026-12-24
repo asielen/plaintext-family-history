@@ -348,6 +348,27 @@ class WholeRecordTests(_Case):
                       "line 14: 's-0000000000' is not a source here"):
             self.assertIn(words, said)
 
+    def test_null_is_an_empty_key_and_in_quotes_a_word(self) -> None:
+        before = self.files()
+        fact = CENSUS_RECORD + '      {}\n'
+        for nothing in ('null', 'Null', 'NULL', '~', 'null   # not on the page', ''):
+            for text, key, line in (
+                    (fact.format(f'place_text: {nothing}'), 'place_text', 6),
+                    (fact.format(f'notes: {nothing}'), 'notes', 6),
+                    (fact.format(f'role: {{\n        witness: {nothing}\n        }}'), 'witness', 7),
+                    (CENSUS_RECORD + f'  ai_pass:\n    by: a-model\n    note: {nothing}\n', 'note', 8),
+                    (CENSUS_RECORD + f'  new_people:\n    boy:\n      name: Orrin Kemp\n      birth_place: {nothing}\n',
+                     'birth_place', 9)):
+                with self.subTest(nothing=nothing, key=key):
+                    rc, said = self.run_file(self.drafts(text))
+                    self.assertEqual(rc, 3, said)
+                    self.assertIn(f'line {line}: `{key}` is empty', said)
+        self.assertEqual(self.files(), before)
+        for word in ('"null"', "'~'", 'nullified'):
+            self.assertEqual(self.run_file(self.drafts(fact.format(f'notes: {word}')))[0], 0)
+        notes = [c.get('notes') for c in _lib.claims_in_text(_lib.read_text_exact(self.source(CENSUS)))[-3:]]
+        self.assertEqual(notes, ['null', '~', 'nullified'])
+
     def test_yaml_shorthand_for_the_same_entry_twice(self) -> None:
         """The pass may be said once for all records; a person or fact may not,
         since each has an id of its own."""

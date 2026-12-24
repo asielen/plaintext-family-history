@@ -82,6 +82,14 @@ def _read_yaml(text: str) -> yaml.Node | None:
     return yaml.compose(text, Loader=yaml.BaseLoader)
 
 
+def _is_empty(node: yaml.Node) -> bool:
+    """Nothing after the key, or YAML's own words for nothing. An assistant
+    writes `null` for "not known"; kept as typed it would stand in the record
+    as a word. In quotes it is a word."""
+    return not node.value or (isinstance(node, yaml.ScalarNode) and node.style in (None, '')
+                              and node.value in ('null', 'Null', 'NULL', '~'))
+
+
 def _typed(node: yaml.Node) -> Iterator[tuple[str, str]]:
     """Every key with a plain value, anywhere in an entry."""
     pairs = node.value if isinstance(node, yaml.MappingNode) else (
@@ -209,7 +217,7 @@ class _Drafts:
                     f'Did you mean `{near[0]}`? ' if near else '') + f'The keys are: {", ".join(keys)}.')
             elif key in out:
                 self.mistake(key_node, f'`{key}` is there twice in {what}. Keep one.')
-            elif not value.value:
+            elif _is_empty(value):
                 self.mistake(key_node, f'`{key}` is empty. Fill it in, or leave the line out.')
             out.setdefault(key, value)
         for key in needed:
@@ -424,6 +432,9 @@ class _Drafts:
         if isinstance(fields.get('role'), yaml.MappingNode):
             roles = {}
             for part, people in fields['role'].value:
+                if _is_empty(people):
+                    self.mistake(part, f'`{part.value}` is empty. Say who it is, or leave the part out.')
+                    continue
                 roles.setdefault(part.value, []).extend(self.people_of(record, people, labels))
         elif 'role' in fields:
             self.mistake(fields['role'], '`role` says who has which part: '
