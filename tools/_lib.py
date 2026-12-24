@@ -13006,9 +13006,10 @@ def parts_of_one_item(members: list, parsed_of) -> dict:
     `front.jpg`, `back.jpg`, `page-1.jpg` say only which part of the item each
     is (docs/CONTRIBUTING_SOURCES.md asks relatives for such a folder). Each
     is read as if the item's own name stood before it, but not a `front.jpg`
-    that is the only one named so: among photos of a house it is the front of
-    the house. An `envelope.jpg` or a `note.jpg` beside anything else is what
-    was kept with it. A `cover.jpg` is read as it is, and opens a book."""
+    when nothing says there is another side or page: among photos of a house
+    it is the front of the house, and so is a crop of it. An `envelope.jpg` or
+    a `note.jpg` beside anything else is what was kept with it. A `cover.jpg`
+    is read as it is, and opens a book."""
     names = {m: parsed_of(m) for m in members}
     sides, kept_with = {}, {}
     for m, name in names.items():
@@ -13019,7 +13020,7 @@ def parts_of_one_item(members: list, parsed_of) -> dict:
         if whole.base_id == 'item' and whole.part_kind != 'none':
             (kept_with if whole.part_kind == 'attached' else sides)[m] = dataclasses.replace(
                 whole, variant_id=name.variant_id, is_crop=name.is_crop, is_restored=name.is_restored)
-    only_front = [name.part_kind for name in sides.values()] == ['front']
+    only_front = {name.part_kind for name in sides.values()} == {'front'}
     return (names | (kept_with if len(kept_with) < len(names) else {})
             | (sides if len(names) > 1 and not only_front else {}))
 
