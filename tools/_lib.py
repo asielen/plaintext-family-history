@@ -20401,6 +20401,8 @@ class PersonRecords(Mapping):
     says that it could not be read and never takes it for an empty record."""
 
     def __init__(self, archive_root: str | Path):
+        # Every record file as the one pass met it (`merge_survivors`).
+        self._files = list(_person_files(archive_root, records_only=True))
         # {P-id: its naming fields}, for `person_alias_map`.
         self.naming: dict[str, dict] = {}
         # The files that could not be read.
@@ -20408,8 +20410,7 @@ class PersonRecords(Mapping):
         self._paths: dict[str, str] = {}
         self._read: dict[str, tuple[Path, dict]] = {}
         for path, parsed, fields, meta in sorted(
-                _person_files(archive_root, records_only=True),
-                key=lambda item: _path_order(item[0])):
+                self._files, key=lambda item: _path_order(item[0])):
             if fields is None:
                 self.unread.append(Path(path))
             pid = parsed['id_str']
@@ -20435,6 +20436,11 @@ class PersonRecords(Mapping):
 
     def __len__(self) -> int:
         return len(self._paths)
+
+    def merge_survivors(self) -> dict[str, str]:
+        """What `scan_person_merge_survivors` answers, from the pass over the
+        people already made, so one command does not make two."""
+        return _merge_survivors_among(self._files)
 
     def items(self) -> list[tuple[str, tuple[Path, dict]]]:
         """Every record, which opens them all."""
@@ -21261,6 +21267,8 @@ class LinkWriter:
         self.archive_root = Path(archive_root) if archive_root is not None else None
         self.mode = mode if mode in LINK_MODES else 'id'
         self._stems = stems
+        # Set by `link_writer` for a command that has read the people already.
+        self._people: PersonRecords | None = None
         self._place_stems = place_stems
         self._place_names: dict[str, str | None] | None = (
             {normalize_id(k): _usable_link_name(v) for k, v in place_names.items()}
@@ -21372,7 +21380,8 @@ class LinkWriter:
         `aliases:` (`fha source merge`)."""
         if self.archive_root is None:
             return {}
-        survivors = dict(scan_person_merge_survivors(self.archive_root))
+        survivors = (self._people.merge_survivors() if self._people is not None
+                     else scan_person_merge_survivors(self.archive_root))
         own = set((self._stems or {}).keys())
         for sid, aliases in source_alias_ids(self.archive_root):
             for aid in aliases:
@@ -21831,12 +21840,17 @@ def source_alias_ids(archive_root: str | Path) -> list[tuple[str, list[str]]]:
     return [(sid, ids) for _path, sid, ids in found]
 
 
-def link_writer(archive_root: str | Path | None, fha_config: dict | None = None) -> LinkWriter:
+def link_writer(archive_root: str | Path | None, fha_config: dict | None = None, *,
+                people: PersonRecords | None = None) -> LinkWriter:
     """The `LinkWriter` for this archive's link mode. `fha_config` is read
-    from fha.yaml when not given (a malformed file reads as the `id` mode)."""
+    from fha.yaml when not given (a malformed file reads as the `id` mode).
+    `people` is what `read_person_records` gave a command that has just read
+    everybody, so the merged people are not looked up in a second pass."""
     if fha_config is None and archive_root is not None:
         fha_config = load_fha_yaml(archive_root)
-    return LinkWriter(archive_root, link_mode(fha_config))
+    links = LinkWriter(archive_root, link_mode(fha_config))
+    links._people = people
+    return links
 
 
 # ── Place notes: one generated file per place (SPEC §15) ─────────────────────
@@ -29129,9 +29143,14 @@ def scan_person_merge_survivors(archive_root: str | Path) -> dict[str, str]:
     The pointers come from the kept list of person files (`_person_files`), so
     only the files whose size or time changed since the last run are read:
     every command that writes links asks this."""
+    return _merge_survivors_among(_person_files(archive_root, records_only=True))
+
+
+def _merge_survivors_among(files: Iterable[tuple]) -> dict[str, str]:
+    """`scan_person_merge_survivors` over what `_person_files` gave."""
     pointers: dict[str, str] = {}
     known: set[str] = set()
-    for path, parsed, fields, _meta in _person_files(archive_root, records_only=True):
+    for path, parsed, fields, _meta in files:
         # The files `rglob('*.md')` matches: the suffix compared as the
         # platform folds case.
         if not os.path.normcase(path).endswith('.md'):
