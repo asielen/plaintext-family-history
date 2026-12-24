@@ -399,6 +399,21 @@ class NewIndexFileTests(unittest.TestCase):
         self.assert_whole(updated)
 
     @unittest.skipUnless(_OWN_IO.exists(), 'only Linux counts what a program reads')
+    def test_a_long_command_reads_a_page_of_the_index_once(self):
+        conn = sqlite3.connect(self.db)
+        with conn:
+            conn.executemany('INSERT INTO citations VALUES (?,?,?,?)',
+                             (('x' * 900, 's', f'notes/{i}.md', i) for i in range(10_000)))
+        conn.close()
+        conn = _lib.open_index_db(self.root, ('persons',))
+        self.addCleanup(conn.close)
+        ask = 'SELECT sum(length(token)) FROM citations'
+        total = conn.execute(ask).fetchone()[0]
+        start = _bytes_read()
+        self.assertEqual(conn.execute(ask).fetchone()[0], total)
+        self.assertLess(_bytes_read() - start, 1_000_000)
+
+    @unittest.skipUnless(_OWN_IO.exists(), 'only Linux counts what a program reads')
     def test_a_search_of_saved_pages_takes_few_reads(self):
         docs = self.root / 'documents' / 'other'
         for n in range(60):
