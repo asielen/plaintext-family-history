@@ -306,7 +306,7 @@ If you edited a generated page (some wording, a colour) and then remembered the 
 
 > "Regenerate the site but keep the edit I made to that page."
 
-It runs the **reconcile-site-edits** skill: it reads your edited page, works out what you changed, and moves that change into the right source file (a colour into `.fha/design/custom.css`, homepage words into `notes/home.md`, a person's biography into that person's record, a title or banner into `fha.yaml`). It shows you each change and asks before saving it. Then it rebuilds the site the normal way, so your edit comes from the source and stays through every future build. (If your edit was a new *fact* about a person, it goes through the usual review so it gets a source like any other fact.)
+It runs the **edit-site-page** skill: it reads your edited page, works out what you changed, and moves that change into the right source file (a colour into `.fha/design/custom.css`, homepage words into `notes/home.md`, a person's biography into that person's record, a title or banner into `fha.yaml`). It shows you each change and asks before saving it. Then it rebuilds the site the normal way, so your edit comes from the source and stays through every future build. (If your edit was a new *fact* about a person, it goes through the usual review so it gets a source like any other fact.)
 
 Next time you'll know which file that kind of change belongs in and can edit it there directly.
 

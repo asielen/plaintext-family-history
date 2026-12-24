@@ -2,19 +2,24 @@ import argparse
 import contextlib
 import io
 import os
+import random
+import shutil
 import subprocess
 import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
 import xref
-from index import _DDL
-from _lib import PlaceReader, index_manifest_path, record_path_manifest, write_path_manifest
+from index import _DDL, build_index
+from _lib import (
+    PlaceReader, index_manifest_path, load_fha_yaml, record_path_manifest, write_path_manifest,
+)
 
 
 def _make_index(archive_root: Path) -> sqlite3.Connection:
@@ -1939,6 +1944,239 @@ class ComparePlaceTextsTests(unittest.TestCase):
         self.assertEqual(xref._compare_place_texts('', 'Riverton'), 'no-signal')
         self.assertEqual(xref._compare_place_texts(None, 'Riverton'), 'no-signal')
         self.assertEqual(xref._compare_place_texts('County', 'Riverton'), 'no-signal')
+
+
+_HARTLEYS = ('Thomas Hartley', 'Margaret Cole', 'Calvin Hartley', 'Frances Hartley', 'Rose Hartley')
+
+
+def _made_up_families(conn, families: int) -> None:
+    """Families of five, each with eight records of their own and no two alike:
+    every type of claim, parts written and left out, negations, undated claims,
+    places worded and registered, links already made and one record in two
+    copies. Family number n is the same however many there are."""
+    conn.executemany('INSERT INTO places(id, name, hierarchy, within) VALUES (?,?,?,?)', [
+        ('l-1111111111', 'Fairview', 'Fairview, Breton County, Kansas, USA', 'l-2222222222'),
+        ('l-2222222222', 'Breton County', 'Breton County, Kansas, USA', None),
+        ('l-3333333333', 'Easton', 'Easton, New York, USA', None)])
+    for n in range(families):
+        rng = random.Random(f'family {n}')
+        people = [f'p-{n:06d}000{i}' for i in range(5)]
+        father, mother, *children = people
+        for pid, name in zip(people, _HARTLEYS):
+            conn.execute("INSERT INTO persons(id, name, path) VALUES (?,?,'x.md')", (pid, name))
+        for s in range(8):
+            sid = f's-{n:06d}000{s}'
+            conn.execute("INSERT INTO sources(id, title, path) VALUES (?,?,'a.md')", (sid, f'Record {s}'))
+            for c in range(6):
+                child = rng.choice(children)
+                ctype, named, roles = rng.choice([
+                    ('birth', [child, father, mother], {child: 'child', father: 'parent', mother: 'parent'}),
+                    ('birth', [child], {}),
+                    ('death', [father, mother], {father: 'deceased', mother: 'informant'}),
+                    ('death', [mother, child], {}),                      # does not say who died
+                    ('marriage', [father, mother], {father: 'spouse', mother: 'spouse'}),
+                    ('marriage', [father, mother, child], {}),           # does not say who married
+                    ('marriage', [rng.choice([father, mother])], {}),    # one person: held against all
+                    ('divorce', [mother, father], {}),
+                    ('relationship', [child, father, mother], {child: 'child', father: 'parent', mother: 'parent'}),
+                    ('relationship', children, dict.fromkeys(children, 'sibling')),
+                    ('census', people, {father: 'head'}),
+                    ('residence', [father, mother], {}),
+                    ('occupation', [father], {}),
+                    ('event', [father, child], {}),
+                ])
+                place_id, place_text = rng.choice([
+                    (None, None), ('l-1111111111', None), ('l-2222222222', None), ('l-3333333333', 'Easton'),
+                    (None, 'Fairview, Kans.'), (None, 'Easton, New York'), (None, 'Kansas')])
+                rng.shuffle(named)
+                _insert_claim(conn, f'c-{n:06d}{s}00{c}', sid, ctype,
+                              rng.choice(['as written', 'born in Ohio', 'married in Kansas']),
+                              date_edtf=rng.choice([None, '1880', '1880~', '1881', '1890', '188X']),
+                              place_id=place_id, place_text=place_text, persons=named, roles=roles,
+                              negated=int(rng.random() < .15),
+                              status=rng.choice(['accepted'] * 5 + ['suggested', 'rejected']),
+                              reviewed=rng.choice([None, '2024-01-01']))
+        conn.execute('INSERT INTO claim_links(claim_id, rel, target_id) VALUES (?,?,?)',
+                     (f'c-{n:06d}0000', 'corroborates', f'c-{n:06d}1000'))
+    conn.execute("INSERT INTO source_copies(source_id, copy_of) VALUES ('s-0000000002', 's-0000000003')")
+    conn.commit()
+
+
+class AroundTests(unittest.TestCase):
+    """`fha xref --around ID`: the whole list's own pairs, only those around one record."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / 'fha.yaml').write_text('roots: {}\n', encoding='utf-8')
+
+    def _families(self, count: int, root: Path | None = None) -> sqlite3.Connection:
+        conn = _make_index(root or self.root)
+        self.addCleanup(conn.close)
+        _made_up_families(conn, count)
+        write_path_manifest(index_manifest_path(self.root), record_path_manifest(self.root))
+        return conn
+
+    def _cli(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = xref._standalone_main([*args, '--root', str(self.root)])
+        return code, out.getvalue(), err.getvalue()
+
+    def _check_every_record(self, conn) -> dict[str, int]:
+        """`--around` each source, claim and person is the whole list cut down.
+        Returns how many pairs of each kind the whole list has."""
+        whole = xref.run_xref(self.root)
+        pairs = [(g['person_id'], g['person_name'], p) for g in whole['groups'] for p in g['pairs']]
+        named: dict[str, set[str]] = {}
+        for cid, pid in conn.execute('SELECT claim_id, person_id FROM claim_persons'):
+            named.setdefault(cid, set()).add(pid)
+        rank = {'contradicts': 0, 'may disagree': 1, 'corroborates': 2}
+        asked = [(kind, row[0]) for kind, table in
+                 (('source', 'sources'), ('claim', 'claims'), ('person', 'persons'))
+                 for row in conn.execute(f'SELECT id FROM {table}')]
+        for kind, rid in asked:
+            def about(claim, pid=None):
+                return {'source': claim['source_id'], 'claim': claim['id'], 'person': pid}[kind] == rid
+            expected = [row for row in pairs if about(row[2]['claim_a'], row[0]) or about(row[2]['claim_b'], row[0])]
+            expected.sort(key=lambda row: rank[row[2]['kind']])     # keeps the whole list's order within a kind
+            unscoped = [item for item in whole['unscoped']
+                        if (rid in named[item['claim']['id']] if kind == 'person' else about(item['claim']))]
+            got = xref.run_xref(self.root, [rid])
+            found = [(g['person_id'], g['person_name'], p) for g in got['groups'] for p in g['pairs']]
+            if (found, got['unscoped']) != (expected, unscoped):
+                self.fail(f'--around {rid}: {len(found)} pairs, the whole list has {len(expected)}')
+        counts = dict.fromkeys(rank, 0)
+        for _pid, _name, pair in pairs:
+            counts[pair['kind']] += 1
+        return counts
+
+    def test_around_is_the_whole_list_cut_down_on_a_made_up_archive(self) -> None:
+        conn = self._families(12)
+        counts = self._check_every_record(conn)
+        self.assertGreater(min(counts.values()), 10, counts)
+        self.assertGreater(len(xref.run_xref(self.root)['unscoped']), 10)
+
+    def test_around_is_the_whole_list_cut_down_on_the_example_archive(self) -> None:
+        self.root = self.root / 'archive'
+        shutil.copytree(ROOT / 'example-archive', self.root)
+        with contextlib.redirect_stdout(io.StringIO()):
+            build_index(self.root, load_fha_yaml(self.root))
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        self.addCleanup(conn.close)
+        self._check_every_record(conn)
+        # The example's records agree and are linked, so its own list is empty.
+        # Each record told a second time, every other date ten years on, gives
+        # the real records' people and parts something to be held against.
+        conn.create_function('later', 1, lambda date: (
+            f'{int(date[:4]) + 10}' if (date or '')[:4].isdigit() and int(date[:4]) % 2 else date))
+        conn.executescript("""
+            INSERT INTO sources(id, title, path) SELECT 'x' || id, title, path FROM sources;
+            INSERT INTO claims(id, source_id, type, subtype, date_edtf, place_id, place_text, value,
+                               status, reviewed, negated)
+              SELECT 'x' || id, 'x' || source_id, type, subtype, later(date_edtf), place_id, place_text,
+                     value, status, reviewed, negated FROM claims;
+            INSERT INTO claim_persons SELECT 'x' || claim_id, person_id, position, role FROM claim_persons;
+        """)
+        counts = self._check_every_record(conn)
+        self.assertGreater(counts['contradicts'], 5, counts)
+        self.assertGreater(counts['corroborates'], 30, counts)
+
+    def test_the_work_does_not_grow_with_the_archive(self) -> None:
+        # Counted in the database's own steps, never in seconds. `claim_links`
+        # has no lookup by claim, so it is read whole; with one it is not.
+        def steps(root: Path, asked: str) -> int:
+            taken = 0
+
+            def step() -> int:
+                nonlocal taken
+                taken += 1
+                return 0
+
+            def opened(*args):
+                conn = opener(*args)
+                conn.set_progress_handler(step, 1)
+                return conn
+
+            with mock.patch.object(xref, 'open_index_db', opened):
+                self.assertTrue(xref.run_xref(root, [asked])['groups'])
+            return taken
+
+        opener = xref.open_index_db
+        roots = {count: self.root / str(count) for count in (10, 80)}
+        conns = {count: self._families(count, root) for count, root in roots.items()}
+        for asked in ('s-0000000000', 'c-0000000004', 'p-0000000000'):
+            with self.subTest(asked=asked):
+                small, large = (steps(roots[count], asked) for count in roots)
+                self.assertLess(large - small, 10 * 70, 'more than a glance at each of the 70 further links')
+        for conn in conns.values():
+            conn.execute('CREATE INDEX links_by_claim ON claim_links(claim_id)')
+            conn.commit()
+        for asked in ('s-0000000000', 'c-0000000004', 'p-0000000000'):
+            with self.subTest(asked=asked, links='looked up'):
+                self.assertEqual(*(steps(roots[count], asked) for count in roots))
+
+    def test_what_needs_a_decision_is_printed_first(self) -> None:
+        self._families(6)
+        fathers = [f'p-{n:06d}0000' for n in range(6)]
+        code, out, _err = self._cli('--around', *fathers)
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r'^Found \d+ candidate pair\(s\) across \d+ person\(s\) '
+                              r'around the 6 records named:\n\n(\w+ \w+)  \[p-\d+\]\n  contradicts:\n    A: c-')
+        kinds = [line.split(' (')[0].strip(' :') for line in out.splitlines()
+                 if line.startswith(('  contradicts', '  may disagree', '  corroborates'))]
+        self.assertEqual(list(dict.fromkeys(kinds)), ['contradicts', 'may disagree', 'corroborates'])
+        self.assertEqual(kinds, sorted(kinds, key=['contradicts', 'may disagree', 'corroborates'].index))
+
+    def test_a_merged_person_or_source_is_followed_to_the_record_that_stays(self) -> None:
+        conn = self._families(2)
+        conn.executemany("INSERT INTO persons(id, name, status, merged_into, path) VALUES (?,?,'merged',?,'x.md')",
+                         [('p-aaaaaaaaaa', 'Tom Hartley', 'p-bbbbbbbbbb'),
+                          ('p-bbbbbbbbbb', 'T. Hartley', 'p-0000000000')])
+        conn.execute("INSERT INTO aliases VALUES ('s-aaaaaaaaaa', 's-0000000000', 'stem')")
+        conn.commit()
+        for old, kept in (('P-AAAAAAAAAA', 'p-0000000000'), ('s-aaaaaaaaaa', 's-0000000000')):
+            with self.subTest(old=old):
+                code, out, _err = self._cli('--around', old)
+                said, rest = out.split('\n', 1)
+                self.assertEqual(said, f'{old.lower()} was merged into {kept}; showing the pairs around {kept}.')
+                self.assertEqual((code, rest), self._cli('--around', kept)[:2])
+
+    def test_nothing_around_a_record_is_one_plain_sentence(self) -> None:
+        conn = self._families(1)
+        conn.execute("INSERT INTO sources(id, title, path) VALUES ('s-aaaaaaaaaa','A new letter','a.md')")
+        conn.commit()
+        code, out, _err = self._cli('--around', 's-aaaaaaaaaa')
+        self.assertEqual((code, out), (
+            0, 'No candidate pairs found among the accepted or reviewed facts around s-aaaaaaaaaa.\n'))
+
+    def test_an_unknown_id_is_an_error_that_says_what_to_do(self) -> None:
+        self._families(1)
+        for wrong in ('s-zzzzzzzzzz', 'l-1111111111', 'Thomas'):
+            with self.subTest(wrong=wrong):
+                code, out, err = self._cli('--around', 'p-0000000000', wrong)
+                self.assertEqual((code, out), (3, ''))
+                self.assertIn(f'ERROR: {wrong} is not a source, claim or person in the index. '
+                              'Check the ID with `fha find`', err)
+
+    def test_an_index_older_than_the_records_says_so(self) -> None:
+        self._families(1)
+        os.utime(self.root / '.cache' / 'index.sqlite', (1, 1))
+        for args in ((), ('--around', 'p-0000000000')):
+            with self.subTest(args=args):
+                code, _out, err = self._cli(*args)
+                self.assertEqual(code, 0)
+                self.assertIn('WARNING: index may be stale', err)
+
+    def test_a_long_whole_list_ends_by_naming_around(self) -> None:
+        conn = self._families(6)
+        hint = '`fha xref --around ID` shows only the pairs around one source, claim or person.'
+        self.assertIn(hint, self._cli()[1].splitlines()[-1])
+        self.assertNotIn(hint, self._cli('--around', 'p-0000000000')[1])
+        conn.execute("DELETE FROM claims WHERE source_id NOT IN ('s-0000000000', 's-0000000001')")
+        conn.commit()
+        self.assertNotIn(hint, self._cli()[1])
 
 
 class XrefStdoutIsValidUtf8Tests(unittest.TestCase):

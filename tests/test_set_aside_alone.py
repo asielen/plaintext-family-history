@@ -1497,14 +1497,23 @@ class PortraitTests(_Base):
                 self.assertEqual(self.a.kept(), original)
 
     def test_a_records_code_means_the_photo_her_page_shows(self) -> None:
-        # Of two photos in the notes that is the one the catalog has under
-        # their code, or without the catalog the first by its name.
+        # Of two photos in the notes that is the one their page opens with,
+        # whichever the catalog has under their code. Only when the notes list
+        # none is it that one.
         self.a.write(self.PICNIC_PHOTO, 'jpg')
+        self.a.write(NOTES, self.a.read(NOTES).replace(
+            f'  - file: {self.PHOTO}\n', f'  - file: {self.PHOTO}\n    is_primary: true\n'))
         self.lists(NOTES, self.PICNIC_PHOTO)
         self.lists(HARTLEY, self.PICNIC_PHOTO)
         self.portrait(NOTES_SRC)
-        self.assertIn(f'profile_photo: Pryor family notes ({NOTES_SRC}), taken off\n', self.notes())
+        off = f'profile_photo: Pryor family notes ({NOTES_SRC}), taken off\n'
+        self.assertIn(off, self.notes())
         scan_photos(self.a.root, {'picnic.jpg': [f'SOURCE: {NOTES_SRC}']})
+        self.assertIn(off, self.notes())
+        text = self.a.read(NOTES)
+        self.a.write(NOTES, re.sub(r'(?m)^files:\n(?: .*\n)+', '', text))
+        self.assertNotEqual(self.a.read(NOTES), text)
+        self.a.reindex()
         self.assertIn(f'profile_photo: Pryor family notes ({NOTES_SRC}) becomes {self.PICNIC_PHOTO}, which',
                       self.notes())
 
@@ -1549,6 +1558,27 @@ class PortraitTests(_Base):
                     if catalog:
                         scan_photos(self.a.root)
                     self.assertEqual(self.off(), [])
+
+    def test_two_photos_of_one_name_in_two_folders(self) -> None:
+        # The one at the place he wrote, whichever the catalog read first, and
+        # also when it came after the catalog's last look.
+        there, short = 'photos/1910/edwin-and-nora.jpg', '1910/edwin-and-nora.jpg'
+        for written, meant, other in (
+                (short, there, self.PHOTO),
+                ('nora.jpg', 'photos/nora.jpg', 'photos/1910/nora.jpg'),
+                ('nora.jpg', 'photos/1890/picnic/nora.jpg', 'photos/rose/nora.jpg'),
+                ('rose/nora.jpg', 'photos/rose/nora.jpg', 'photos/albums/rose/nora.jpg')):
+            for order in ((meant, other), (other, meant)):
+                with self.subTest(written=written), contextlib.closing(sqlite3.connect(':memory:')) as conn:
+                    conn.execute('CREATE TABLE photos (path, is_primary, source_id)')
+                    conn.executemany('INSERT INTO photos VALUES (?, 1, NULL)', [(path,) for path in order])
+                    self.assertEqual(_lib.catalog_photo_named(conn, written), meant)
+        scan_photos(self.a.root)
+        self.a.write(there, 'jpg')
+        for way in (there, short):
+            with self.subTest(way=way):
+                self.portrait(way)
+                self.assertEqual(self.off(), [])
 
     def test_a_photo_that_carries_her_code_still_shows_as_hers(self) -> None:
         # Her code is on the back, which the catalog keeps with the front.

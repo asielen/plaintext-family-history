@@ -371,8 +371,9 @@ def take_apart(record: Path, root: Path) -> dict[str, bytes]:
     meta = header(record)
     old_id, survivor_id = meta['id'].lower(), meta['merged_into']
     own_path = meta['merge_moved'][-1]['file']
-    survivor_file = next(p for p in (root / 'people').rglob(f'*_{survivor_id}.md')
-                         if not p.name.startswith('MERGED-INTO-'))
+    # His record, not his research notes: they have the longer name.
+    survivor_file = min((p for p in (root / 'people').rglob(f'*_{survivor_id}.md')
+                         if not p.name.startswith('MERGED-INTO-')), key=lambda p: len(p.name))
 
     def swap(line: str) -> str:
         line = line.replace(survivor_file.stem, Path(own_path).stem)

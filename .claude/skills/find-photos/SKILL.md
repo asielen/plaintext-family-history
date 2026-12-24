@@ -1,13 +1,7 @@
 ---
 name: find-photos
 description: >
-  Run when the human asks to see photos: "show me grandma's photos", "which photos have
-  Margaret in them?", "any pictures from the 1950s?", "do we have photos of the farm?",
-  "which photos haven't we worked through yet?". Resolves the person or topic, answers from
-  the photo index in plain language (one line per physical photo, fronts/backs/copies counted
-  once), and offers a clickable gallery page of the results. Read-only: it never writes to
-  photo files; identifying a person hands off to `fha photoindex tag-person` and its own
-  yes/no prompt.
+  "Show me grandma's photos", "who is this in the photo?", "that's Margaret on the left", "which photos have Margaret in them?", "find the picture of the farm". Finds photos and records who is in them. Never moves or renames a photo.
 ---
 
 # find-photos
@@ -87,12 +81,3 @@ Trigger: "go through the photos my old tree linked". A GEDCOM import lists, in i
 - **Working-copy mode:** queries still answer from the copied cache, but say plainly that the photo files (and any gallery) live on the main computer. Don't attempt a scan or a gallery build there; both refuse by design.
 - **Speak in photos, not files.** "One photo with three scans" is one photo. Show per-file rows only when the human asks about one photo's versions.
 - **Never** hand the human a raw exit code or the word "EDTF" without a plain explanation and an example.
-
-## Done when
-
-- Each of the four trigger shapes (person / date / topic / triage) produces a useful plain-language answer in a session on `example-archive`, with **zero archive writes**.
-- A stale photo index is refreshed with a one-clause mention, never shown as a raw warning.
-- "Any pictures from the 1950s?" maps to `--edtf 195X` without asking the human about EDTF.
-- The gallery offer runs `fha photoindex gallery` and reports the exact file location (the absolute path and the `file://` link).
-- A "that's her" identification goes through `tag-person`'s dry-run preview, then its live `[y/N]` prompt; declining the prompt ends with nothing written.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9): nothing this skill did introduces a new one.

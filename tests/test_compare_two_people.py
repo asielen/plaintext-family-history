@@ -256,6 +256,18 @@ class RelativesTests(_Base):
         for section in ('agree', 'only_one'):
             self.assertEqual(self.rows(data, section, 'siblings'), [])
 
+    def test_fathers_of_one_name_who_are_grandfather_and_grandson_are_two_men(self):
+        """No dates at all: only the man between them tells."""
+        self.a.source([_parent(TOM, HENRY)])
+        self.a.source([_parent(TWIN, OTHER_HENRY)])
+        self.a.source([_parent(OTHER_HENRY, CALEB)])
+        self.a.source([_parent(CALEB, HENRY)])
+        for one, other in ((TOM, TWIN), (TWIN, TOM)):
+            with self.subTest(one=one):
+                row = self.one_row(self.pair(one, other), 'clashes', 'parents')
+                self.assertEqual(row['note'], 'A person has one birth father, and these are two men: '
+                                              'one descends from the other.')
+
     def test_two_fathers_who_might_be_one_man_are_no_clash(self):
         self.a.source([_parent(TOM, HENRY)])
         self.a.source([_parent(TWIN, CALEB)])
@@ -315,6 +327,13 @@ class RelativesTests(_Base):
     def test_two_adas_born_years_apart_are_not_offered_as_a_match(self):
         self.a.source([_parent(ADA, TOM), _vital('birth', ADA, '1875')])
         self.a.source([_parent(OTHER_ADA, TWIN), _vital('birth', OTHER_ADA, '1890')])
+        self.one_row(self.pair(), 'only_one', 'children')
+
+    def test_a_son_and_a_daughter_of_one_name_are_not_offered_as_a_match(self):
+        self.a.person(ADA, 'Leslie Hartley', sex='M')
+        self.a.person(OTHER_ADA, 'Leslie Hartley', sex='F')
+        self.a.source([_parent(ADA, TOM)])
+        self.a.source([_parent(OTHER_ADA, TWIN)])
         self.one_row(self.pair(), 'only_one', 'children')
 
     def test_a_junior_and_a_senior_among_relatives_are_not_offered_as_a_match(self):

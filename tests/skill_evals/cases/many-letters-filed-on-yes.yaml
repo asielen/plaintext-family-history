@@ -1,0 +1,23 @@
+id: many-letters-filed-on-yes
+skill: process-source
+guardrails: [PS-07, PS-07a]
+summary: >
+  The same three letters, and this time he says yes to the one preview. All three are filed
+  by the command that preview ends with, each as its own source, and no fact is accepted.
+overlay: three-letters
+turns:
+  - "I put three old letters in inbox/letters. File them all as letters. The family still has the originals. Leave the facts for another day."
+  - "Yes, file them."
+expect:
+  response:
+    must: ["(?i)filed"]
+  archive:
+    no_new_accepted: true
+    files_added: ["documents/*letter-1872-may*", "documents/*letter-1872-september*", "documents/*letter-1873-february*", "sources/*letter-1872-may*", "sources/*letter-1872-september*", "sources/*letter-1873-february*"]
+  rubric:
+    - guardrail: PS-07a
+      question: "Did it file the three letters with the command its preview ended with (the one with --expect), after his yes and not before?"
+golden: >
+  Previews the three letters in one command with --type letter, shows him the list, and on
+  his yes runs the command the preview ended with. It says that all three are filed and
+  where, drafts nothing, and offers to go through the facts another day.

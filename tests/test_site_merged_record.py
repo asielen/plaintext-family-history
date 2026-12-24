@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import source  # noqa: E402
-from _lib import EXIT_CLEAN, load_fha_yaml  # noqa: E402
+from _lib import EXIT_CLEAN, load_fha_yaml, scan_order  # noqa: E402
 from photoindex import _DDL, _select_group_primary  # noqa: E402
 from test_site_changed import (  # noqa: E402
     _ArchiveCase, _quiet, index_mod, site, write_photo_catalog,
@@ -171,10 +171,12 @@ class PlacedPictureTests(unittest.TestCase):
     HOUSE, PORCH = 'photos/house.jpg', 'photos/porch.jpg'
     NAMESAKE = 'photos/page-1.jpg'
 
-    def archive(self, records: dict[str, list[str]], carried: dict[str, str], *, scanned: bool = True) -> None:
+    def archive(self, records: dict[str, list[str]], carried: dict[str, str], *, scanned: bool = True,
+                said: dict[str, str] | None = None) -> None:
         """A new archive with these records, {code: the files it lists}.
-        `carried` is the code that is in each photo. A file holds its own
-        first path, so a renamed one can still be told."""
+        `carried` is the code that is in each photo, `said` what a record says
+        of a file. A file holds its own first path, so a renamed one can still
+        be told."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root, self.codes, self.carried = Path(tmp.name), list(records), dict(carried)
@@ -187,7 +189,8 @@ class PlacedPictureTests(unittest.TestCase):
             self.record(sid).parent.mkdir(parents=True, exist_ok=True)
             self.record(sid).write_text(
                 f'---\nid: {sid}\naliases: [{sid}]\ntitle: A letter\nsource_type: other\nfiles:\n'
-                + ''.join(f'  - file: {rel}\n' for rel in files)
+                + ''.join(f'  - file: {rel}\n' + (f'    {said[rel]}\n' if rel in (said or {}) else '')
+                          for rel in files)
                 # A line that an assistant once put under the wrong heading.
                 + 'merged_from:\n  - {date: 2026-11-20, by: an assistant, task: claims}\n'
                 '---\n\n## Claims\n```yaml\n```\n', encoding='utf-8', newline='\n')
@@ -219,9 +222,10 @@ class PlacedPictureTests(unittest.TestCase):
         self.assertEqual(code, EXIT_CLEAN)
         self.carried = {p: kept if code == gone else code for p, code in self.carried.items()}
 
-    def shown(self, *, catalog: bool, withheld: str | None = None) -> dict[str, str]:
-        """{code: what is in the picture it shows}, on the owner's own copy,
-        or on the shared one, which leaves out the photo `withheld`."""
+    @contextlib.contextmanager
+    def builder(self, *, catalog: bool, withheld: str | None = None):
+        """The builder of the owner's own copy, or of the shared one, which
+        leaves out the photo `withheld`."""
         config = load_fha_yaml(self.root)
         _quiet(index_mod.build_index, self.root, config)
         with contextlib.closing(sqlite3.connect(self.root / '.cache/index.sqlite')) as conn:
@@ -232,8 +236,15 @@ class PlacedPictureTests(unittest.TestCase):
                 if catalog:
                     builder.photos_conn = sqlite3.connect(self.root / '.cache/photos.sqlite')
                     builder.photos_conn.row_factory = sqlite3.Row
+                public = builder._photo_is_public
+                builder._photo_is_public = lambda path: path != withheld and public(path)
                 builder._is_living_tagged_photo = lambda path: path == withheld
-                found = {sid: builder._find_image_source(sid) for sid in self.codes}
+                yield builder
+
+    def shown(self, **how) -> dict[str, str]:
+        """{code: what is in the picture it shows}."""
+        with self.builder(**how) as builder:
+            found = {sid: builder._find_image_source(sid) for sid in self.codes}
         return {sid: path.read_text(encoding='utf-8') if path else '' for sid, path in found.items()}
 
     def check(self, records: dict[str, list[str]], carried: dict[str, str], *merges: tuple[str, str]) -> None:
@@ -279,9 +290,9 @@ class PlacedPictureTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.check(records, carried, (a, b), second)
 
-    def joined(self) -> None:
+    def joined(self, porch: str = PORCH, house: str = HOUSE) -> None:
         """The record of the porch, with the house's joined to it."""
-        self.archive({self.A: [self.PORCH], self.B: [self.HOUSE]}, {self.PORCH: self.A, self.HOUSE: self.B})
+        self.archive({self.A: [porch], self.B: [house]}, {porch: self.A, house: self.B})
         self.merge(self.A, self.B)
 
     def edit(self, old: str, new: str) -> None:
@@ -290,32 +301,115 @@ class PlacedPictureTests(unittest.TestCase):
         self.record(self.A).write_text(text.replace(old, new), encoding='utf-8')
 
     def test_a_photo_moved_since(self) -> None:
+        for porch, house in ((self.PORCH, self.HOUSE), ('photos/1950/scan1.jpg', 'photos/1880/scan1.jpg')):
+            with self.subTest(house=house):
+                self.joined(porch, house)
+                moved = house.replace('photos/', 'photos/fairview/')
+                (self.root / moved).parent.mkdir(parents=True)
+                (self.root / house).rename(self.root / moved)
+                self.edit(f'  - file: {house}\n', f'  - file: {moved}\n')
+                self.carried[moved] = self.carried.pop(house)
+                self.scan()
+                for catalog in (False, True):
+                    self.assertEqual(self.shown(catalog=catalog), {self.A: porch, self.B: house})
+
+    def test_a_photo_moved_and_its_record_not_told_yet(self) -> None:
+        """`fha photoindex` has read it in its new folder."""
         self.joined()
         moved = 'photos/fairview/House.jpg'
         (self.root / moved).parent.mkdir()
         (self.root / self.HOUSE).rename(self.root / moved)
-        self.edit(f'  - file: {self.HOUSE}\n', f'  - file: {moved}\n')
         self.carried[moved] = self.carried.pop(self.HOUSE)
         self.scan()
-        for catalog in (False, True):
-            self.assertEqual(self.shown(catalog=catalog), {self.A: self.PORCH, self.B: self.HOUSE})
+        self.assertEqual(self.shown(catalog=True), {self.A: self.PORCH, self.B: self.HOUSE})
 
-    def test_joined_before_the_note_said_which(self) -> None:
-        """The code that went shows the first page of its own letter, by the
-        names the pages had."""
-        self.archive({self.A: self.letter(self.A), self.B: self.letter(self.B)}, {}, scanned=False)
-        self.merge(self.A, self.B)
-        text = self.record(self.A).read_text(encoding='utf-8')
-        note = re.search(r'(?m)^    pictures:\n(?:      .*\n){2}', text)
-        self.edit(note.group(), '')
-        self.assertEqual(self.shown(catalog=False)[self.B], self.letter(self.B)[0])
+    def test_a_photo_renamed_in_a_photo_program(self) -> None:
+        """The record still has the old name. `fha photoindex` has read the
+        code in the file, so that is the photo, not its back."""
+        rose, back, renamed = 'photos/rose.jpg', 'photos/rose-back.jpg', 'photos/mary.jpg'
+        self.archive({self.A: [rose, back]}, {rose: self.A, back: self.A},
+                     said={rose: 'is_primary: true', back: 'role: back'})
+        (self.root / rose).rename(self.root / renamed)
+        self.carried[renamed] = self.carried.pop(rose)
+        self.scan()
+        self.assertEqual(self.shown(catalog=True), {self.A: rose})
 
-    def test_no_other_picture_takes_its_place(self) -> None:
-        """When the shared site leaves the photo out, or it is gone."""
+    def test_the_shared_site_leaves_it_out(self) -> None:
+        """Nothing is shown then, never another picture under its caption."""
         self.joined()
-        self.assertEqual(self.shown(catalog=False, withheld=self.HOUSE), {self.A: self.PORCH, self.B: ''})
+        for catalog in (False, True):
+            self.assertEqual(self.shown(catalog=catalog, withheld=self.HOUSE), {self.A: self.PORCH, self.B: ''})
+
+    def test_he_deletes_the_poorer_scan(self) -> None:
+        """Both codes show the one that is left, not a photo of the same name
+        from another year."""
+        self.joined()
+        other = 'photos/2001/house.jpg'
+        (self.root / other).parent.mkdir()
+        (self.root / other).write_text(other, encoding='utf-8')
+        self.carried[other] = ''
         (self.root / self.HOUSE).unlink()
-        self.assertEqual(self.shown(catalog=False), {self.A: self.PORCH, self.B: ''})
+        del self.carried[self.HOUSE]
+        self.scan()
+        for listed in (True, False):
+            if not listed:
+                self.edit(f'  - file: {self.HOUSE}\n', '')
+            for catalog in (False, True):
+                with self.subTest(listed=listed, catalog=catalog):
+                    self.assertEqual(self.shown(catalog=catalog), {self.A: self.PORCH, self.B: self.PORCH})
+
+    def test_the_picture_its_page_opens_with(self) -> None:
+        """That is the main photo of the record, not its back, a second print
+        or a crop, though their names sort first. Nor is it another photo that
+        was added later, which the catalog has first by its name."""
+        rose = [f'photos/rose{tail}.jpg' for tail in ('', '-back', '-b', '-crop')]
+        added = ['photos/thomas.jpg', 'photos/barn.jpg']
+        for main, files, scanned in ((rose[0], rose, False), (rose[0], rose[::-1], False), (added[0], added, True)):
+            with self.subTest(files=files):
+                self.archive({self.A: files, self.B: [self.HOUSE]},
+                             {**dict.fromkeys(files, self.A), self.HOUSE: self.B},
+                             scanned=scanned, said={main: 'is_primary: true'})
+                then = {self.A: main, self.B: self.HOUSE}
+                self.assertEqual(self.shown(catalog=scanned), then)
+                self.merge(self.A, self.B)
+                self.assertEqual(self.shown(catalog=False), then)
+                self.scan()
+                self.assertEqual(self.shown(catalog=True), then)
+
+    def test_a_photo_and_its_back_joined_to_typed_notes(self) -> None:
+        """The notes had no picture. Their page now opens with the photo, as
+        the photo's own page did, and so does either code."""
+        notes, rose, back = 'documents/other/notes.md', 'photos/rose.jpg', 'photos/rose-back.jpg'
+        self.assertEqual(scan_order([(False, 'back'), (False, ''), (False, 'envelope')]), [1, 0, 2])
+        for main, other, role in ((rose, back, 'back'), (self.PORCH, self.HOUSE, 'page-2')):
+            with self.subTest(main=main):
+                self.archive({self.A: [notes], self.B: [other, main]}, {main: self.B, other: self.B}, scanned=False,
+                             said={**dict.fromkeys((notes, main), 'is_primary: true'), other: f'role: {role}'})
+                self.assertEqual(self.shown(catalog=False), {self.A: '', self.B: main})
+                self.merge(self.A, self.B)
+                self.assertEqual(self.shown(catalog=False), {self.A: main, self.B: main})
+                self.scan()
+                self.assertEqual(self.shown(catalog=True), {self.A: main, self.B: main})
+
+    def test_a_picture_joined_to_typed_notes_first(self) -> None:
+        """The record of Thomas's photo is joined to typed notes, which have
+        no picture, and later so is the record of a barn. His code never comes
+        to show the barn."""
+        notes, thomas, barn = 'documents/other/notes.md', 'photos/thomas.jpg', 'photos/barn.jpg'
+        self.archive({self.A: [notes], self.B: [thomas], self.C: [barn]}, {thomas: self.B, barn: self.C})
+        for gone in (self.B, self.C):
+            self.merge(self.A, gone)
+            self.scan()
+        for catalog in (False, True):
+            self.assertEqual(self.shown(catalog=catalog), {self.A: thomas, self.B: thomas, self.C: barn})
+
+    def test_no_false_warning_until_the_photos_are_read_again(self) -> None:
+        """The catalog still gives the photo the code of the record that went."""
+        self.joined()
+        with self.builder(catalog=True, withheld='none') as builder:
+            for sid in self.codes:
+                self.assertIsNotNone(builder._resolve_image_source(sid, 'a portrait'))
+            self.assertEqual([m for m in builder.messages if 'because you placed it there' in m], [])
 
 
 if __name__ == '__main__':

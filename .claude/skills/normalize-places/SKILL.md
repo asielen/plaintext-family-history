@@ -1,12 +1,7 @@
 ---
 name: normalize-places
 description: >
-  Run when the human says "clean up my place names" / "are these the same town?" / "I spell this place three
-  ways" / "why does it say the records disagree about where he was buried?". Gathers the place wording on accepted
-  records that is not linked to a registered place, works out which names mean the same place, and proposes the
-  links, alternate names and dated older names in small batches with a reason and a source for each. Writes only what
-  he approves, through `fha places link`, `fha places set`, `fha confirm place` and `fha places geocode`, and notes
-  what he declined in `notes/questions.md`. Never changes what a record says.
+  "Clean up my place names", "are these the same town?", "I spell this county three ways". Finds place names that mean the same place and settles them under one, on his yes. Every record keeps its own wording.
 ---
 
 # normalize-places
@@ -97,11 +92,3 @@ It settles names only. A place's own history, its `notes:`, `kind:` and page bel
 - `places/places.yaml` is written by the commands, never by hand.
 - An alternate name is never removed to add another.
 - Record IDs in prose are `[[ ]]`-wrapped (_STANDARD.md §11), and prose follows _STANDARD.md §4.
-
-## Done when
-
-- He has answered each proposal, and only what he approved is written.
-- Every `place_text` line in the archive is byte for byte what it was.
-- Records that name one place in two ways agree in `fha compare --accepted-only`, and a name that fits two places is still unlinked.
-- What he declined is in `notes/questions.md`, and the next run does not ask again.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9), and `fha places lint` has nothing new.

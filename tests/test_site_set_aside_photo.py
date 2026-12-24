@@ -175,6 +175,47 @@ class SharedSiteTests(_Case):
         self.build()
         self.assertEqual(self.where(PHOTO), set())
 
+    def test_so_does_one_that_never_carried_the_code(self) -> None:
+        # He listed it by hand, and marked it for the family site.
+        self.words[Path(PHOTO).name] = [EDWIN, 'PUBLISH: Family Site']
+        self.edit(MARRIAGE, f'  - file: {PHOTO}\n', '')
+        self.set_aside()
+        self.scan()
+        self.build()
+        self.assertEqual((self.where(PHOTO), self.photo_pages()), (set(), 0))
+
+    # A photo that was on the site stays, when a record that stays has it.
+
+    def stays(self) -> None:
+        """Nothing but the page of the notes leaves the site."""
+        self.a.reindex()
+        self.scan()
+        self.build()
+        before, pages = self.where(PHOTO), self.photo_pages()
+        self.assertEqual((before & {NOTES_SRC, 'people'}, pages), ({NOTES_SRC, 'people'}, 1))
+        self.set_aside()
+        self.a.reindex()
+        self.scan()
+        self.build()
+        self.assertEqual((self.where(PHOTO), self.photo_pages()), (before - {NOTES_SRC}, 1))
+
+    def test_somebody_living_on_another_photo_of_the_notes(self) -> None:
+        # The notes had a page, for what they say of the dead, so only the
+        # photo of him was kept home.
+        self.lists(NOTES, PICNIC)
+        self.picture(PICNIC, f'SOURCE: {NOTES_SRC}', CALVIN)
+        self.words[Path(PHOTO).name] = [f'SOURCE: {MARRIAGE_SRC}', EDWIN]
+        self.edit(CALVIN_FILE, 'living: false', 'living: true')
+        self.stays()
+        self.assertEqual(self.where(PICNIC), set())
+
+    def test_one_that_carries_the_code_of_the_record_that_stays(self) -> None:
+        # That record does not list it, but its code is in the photo.
+        self.words[Path(PHOTO).name] = [f'SOURCE: {MARRIAGE_SRC}', EDWIN]
+        self.edit(MARRIAGE, f'  - file: {PHOTO}\n', '')
+        self.edit(NORA_FILE, f'profile_photo: {Path(PHOTO).name}\n', '')
+        self.stays()
+
     # Her portrait is a photo he placed by hand, so it shows, with a warning,
     # whatever keeps the photo off everywhere else (SPEC §21).
 
@@ -209,7 +250,6 @@ class SharedSiteTests(_Case):
         self.build()
         self.assertEqual(self.where(PHOTO), {'profiles'})
         self.assertIn('it shows someone living', self.messages)
-        self.assertNotIn(KEPT_OFF, self.messages)
 
     def test_beside_another_photo_of_the_record_that_went(self) -> None:
         # The notes hold two photos, which the photo catalog keeps together
@@ -260,6 +300,15 @@ class NothingComesOutTests(_Case):
     def test_a_photo_with_no_code(self) -> None:
         self.words[Path(PHOTO).name] = [EDWIN]
         self.edit(NOTES, '\n---\n', '\nrestricted: true\n---\n')
+        self.nowhere()
+
+    def test_somebody_private_on_another_photo_of_the_notes(self) -> None:
+        # Only the photo catalog names her: she is tagged on the picnic.
+        self.a.write(NOTES, self.a.read(NOTES).replace(NORA, EDWIN))
+        self.lists(NOTES, PICNIC)
+        self.picture(PICNIC, NORA)
+        self.words[Path(PHOTO).name] = [EDWIN]
+        self.edit(NORA_FILE, '\n---\n', '\nrestricted: by-request\n---\n')
         self.nowhere()
 
     def test_with_no_photo_catalog(self) -> None:
@@ -944,8 +993,12 @@ class WhichRecordsTests(_Case):
         self.assertTrue(self.kept_off())
         self.a.write(self.gone, re.sub(r'^people:\n(?:  - .*\n)+', '', self.kept, flags=re.M))
         self.assertTrue(self.kept_off())        # a claim in it names her
-        self.a.write(self.gone, self.kept.replace(NORA, EDWIN))
+        without_her = self.kept.replace(NORA, EDWIN)
+        self.a.write(self.gone, without_her)
         self.assertFalse(self.kept_off())
+        # She is only heard on its recording.
+        self.a.write(self.gone, without_her.replace('\n---\n', f'\nspeakers: [{NORA}]\n---\n', 1))
+        self.assertTrue(self.kept_off())
 
     def test_one_naming_somebody_with_no_record_here_opens_nothing(self) -> None:
         # Set aside since, or never written: nothing says whether he is living.

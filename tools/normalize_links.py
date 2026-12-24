@@ -97,7 +97,7 @@ from _lib import (
     link_entry,
     link_mode,
     link_parts,
-    link_record_files,
+    link_record_texts,
     LinkWriter,
     load_fha_yaml,
     rewrite_record_links_to_stems,
@@ -590,14 +590,6 @@ def normalize_text(
     return new_fm + ''.join(out), edits, ambiguous
 
 
-def _record_files(archive_root: Path):
-    """Every prose-bearing record file (people/, sources/, notes/), without
-    `_TEMPLATE.*` teaching templates (not records) and GENERATED companion
-    files (only tools regenerate those, AGENTS.md §4). The rename verbs walk
-    the same files (`_lib.link_record_files`)."""
-    return link_record_files(archive_root)
-
-
 # ── Run / compute ─────────────────────────────────────────────────────────────
 
 def run_normalize_links(
@@ -641,28 +633,14 @@ def run_normalize_links(
     ambiguous_seen: set[str] = set()
     worded_claim_links: list[tuple[str, str]] = []
 
-    for path in _record_files(archive_root):
-        try:
-            # Byte-faithful read: the default translates CRLF to LF, and the
-            # matching default write would then re-translate on the way out, so
-            # tidying one citation in a CRLF-authored record rewrote every line
-            # ending in it. This verb touches every record in the archive at
-            # once, so that churn is archive-wide.
-            original = read_text_exact(path)
-        except OSError:
-            continue
-        except UnicodeDecodeError:
-            # A second #68 site beyond the two `_scan_records` was built for
-            # (found while testing this fix, not in the original two-site
-            # list): `_record_files` walks people/, sources/ AND notes/ for
-            # the actual rewrite, wider than `_scan_records`'s alias-map scan
-            # (people/sources only). `read_text_exact` has no
-            # `on_decode_error` seam (it is byte-preserving, not the
-            # frontmatter parser), so the decode is caught here directly and
-            # fed the SAME recorder `_scan_records` used above - a file that
-            # both scans touch (any people/sources record) earns one report,
-            # not two, matching the shared-recorder contract `undecodable_
-            # file_recorder` documents.
+    # `link_record_texts` hands out each record's text with its line endings
+    # as written: this verb touches every record at once, so a CRLF record
+    # read as LF would be rewritten on every line.
+    for path, original in link_record_texts(archive_root):
+        if original is None:
+            # Not UTF-8 (#68). `_scan_records` reports these too, for people/
+            # and sources/ alone, to the same recorder, so a file both walks
+            # meet is named once.
             on_decode_error(path)
             continue
         new_text, edits, ambiguous = normalize_text(original, alias_map, clashes, names)

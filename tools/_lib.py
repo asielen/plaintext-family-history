@@ -81,7 +81,7 @@ import unicodedata
 import urllib.parse
 from collections import deque
 from html.parser import HTMLParser
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, NamedTuple
 
@@ -407,6 +407,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 file's role, and the group's main image (#200)
 #    files_entry_is_main / main_files_entry / files_entry_role - read a source's
 #                                 main-file mark (`is_primary: true`, SPEC §14)
+#    scan_order / scan_rank / scan_variant - the order a source's pictures take
+#                                 on its page; the first is the one its code shows
 #
 #  EDTF handling
 #    is_valid_edtf             - validate an EDTF string against this project's subset
@@ -690,6 +692,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    merge_note_problem        - what is wrong with that note's shape (lint W140)
 #    SurvivorAliasMap          - alias map whose person refs resolve to survivors (lint)
 #    index_merge_survivors     - merge_survivor_map read from the index persons table
+#    merged_source_holder      : the source a merged-away S-id now belongs to
+#    index_person_survivor     : the person one id now counts as, read by itself
 #    merged_into_survivor      - the tombstones whose claims now count for one person
 #    carry_to_survivors        - a restricted/living tombstone keeps its survivor withheld
 #    living_carried_to_survivors - survivors a living/unknown tombstone holds as living
@@ -4783,7 +4787,9 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # (SPEC §14, Appendix A.6): the title and note written for relatives, the
 # other copies of one record, and how a record prints a person's name. A v24
 # index has none of them, so bump to force the rebuild.
-INDEX_SCHEMA_VERSION = 25
+# 26: a full rebuild is one step. A v25 index whose rebuild was cut short holds
+# nothing and reads as up to date, so nobody was found; bump so it is rebuilt.
+INDEX_SCHEMA_VERSION = 26
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -6587,7 +6593,7 @@ def inbox_park_relpath(rel: Path, triage_dirs: list[str]) -> Path:
 
 # The role tails a recording source's slug ends in when the session's first
 # recording is the primary (`{session}-audio`). A twin of
-# `.claude/skills/transcribe-audio/scripts/transcribe_audio.py`'s
+# `.claude/skills/import-recordings/scripts/transcribe_audio.py`'s
 # `_MEDIA_ROLE_SUFFIXES` - that script runs standalone and imports nothing
 # from here - pinned equal by a test (tests/test_process_inbox_filing.py).
 SESSION_MEDIA_SUFFIXES: tuple[str, ...] = ('-audio', '-video', '-recording')
@@ -6879,75 +6885,67 @@ def open_photo_catalog(archive_root: str | Path) -> sqlite3.Connection | None:
 def noted_picture(meta: dict, sid: str) -> str | None:
     """The picture one of a source's codes stood for when two records were
     joined (`pictures:` in `merged_from:`, SPEC §14), or None when no join
-    noted one.
+    noted one, or the record no longer lists it.
 
     He put a photo under its caption by the code of one record, and the record
-    he kept lists the pictures of both now. A file a later join renamed is
-    followed, and one moved since is known by its file name. A join from before
-    the note held this: the code of the record that went stands for the first
-    picture, by name, that came over from it."""
+    he kept lists the pictures of both now. Each join notes every code, so the
+    last note holds. A photo moved since is known by its file name."""
+    def entries(value: object) -> list:
+        return value if isinstance(value, list) else []
+
     def key(path: object) -> str:
         return str(path).replace('\\', '/').casefold()
 
-    def name(path: object) -> str:
+    def name(path: str) -> str:
         return key(path).rsplit('/', 1)[-1]
-    shown = None
-    merges, files = meta.get('merged_from'), meta.get('files')
-    for merge in merges if isinstance(merges, list) else []:
-        if not isinstance(merge, dict) or not merge.get('source'):
-            continue
-        moved = {key(f['from']): str(f['to']) for f in merge.get('files') or []
-                 if isinstance(f, dict) and f.get('from') and f.get('to')}
-        shown = moved.get(key(shown), shown) if shown else None
-        noted = merge.get('pictures')
-        if isinstance(noted, dict):
-            shown = {normalize_id(str(k)): str(v) for k, v in noted.items()}.get(sid, shown)
-        elif normalize_id(str(merge['source'])) == sid:
-            # Less the kept record's one scan, which goes into the new folder under its own name.
-            came = [was for was, to in moved.items() if PurePosixPath(was).suffix in PICTURE_SUFFIXES
-                    and (was == key(to) or name(was) != name(to))]
-            shown = moved[min(came)] if came else None
-    if shown is None:
+    notes = [merge['pictures'] for merge in entries(meta.get('merged_from'))
+             if isinstance(merge, dict) and isinstance(merge.get('pictures'), dict)]
+    shown = {normalize_id(str(code)): key(path) for code, path in notes[-1].items()} if notes else {}
+    path = shown.pop(sid, None)
+    if path is None:
         return None
-    listed = [str(f.get('file') if isinstance(f, dict) else f)
-              for f in (files if isinstance(files, list) else [])]
-    return next((p for p in listed if key(p) == key(shown)),
-                next((p for p in listed if name(p) == name(shown)), shown))
+    listed = [str(f.get('file') if isinstance(f, dict) else f) for f in entries(meta.get('files'))]
+    return next((p for p in listed if key(p) == path),
+                next((p for p in listed if name(p) == name(path) and key(p) not in shown.values()), None))
 
 
 def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str | None:
     """The picture `fha site` shows for a source's code, given for a portrait
     or for a picture in a story: the one noted when two records were joined
-    (`noted_picture`), else the one the photo catalog (`conn`) has under the
-    code, else the record's first picture by name, an original before a copy
-    made from it."""
+    (`noted_picture`), else the one the record's own page opens with
+    (`scan_order`), else, when it lists none, the one the photo catalog (`conn`)
+    has under the code."""
     noted = noted_picture(meta, sid)
     if noted:
         return noted
-    path = catalog_photo_named(conn, normalize_id(str(meta.get('id')))) if conn else None
-    if path:
-        return path.removeprefix('MISSING:')
     files = [f if isinstance(f, dict) else {'file': f}
              for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])]
-    pictures = [(flag_true(f.get('derived')), str(f.get('file')).replace('\\', '/')) for f in files]
-    return min((p for p in pictures if PurePosixPath(p[1]).suffix.lower() in PICTURE_SUFFIXES),
-               default=(False, None))[1]
+    main = main_files_entry(files)
+    pictures = [f for f in files if PurePosixPath(str(f.get('file'))).suffix.lower() in PICTURE_SUFFIXES]
+    first = scan_order([(f is main, files_entry_role(f)) for f in pictures])[:1]
+    if first:
+        return str(pictures[first[0]]['file']).replace('\\', '/')
+    path = catalog_photo_named(conn, normalize_id(str(meta.get('id')))) if conn else None
+    return path.removeprefix('MISSING:') if path else None
 
 
-def catalog_photo_named(conn: sqlite3.Connection, ref: str) -> str | None:
+def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,
+                        source: str | None = None) -> str | None:
     """The photo a written reference means (`profile_photo:`, a picture put
     in a story), by its path in the photo catalog, or None: a record's photo
     by its S-id, the path as stored, else the file name, so a photo that was
     moved is still found. One on disk comes before one marked missing, then
     the main picture of its group: the answer is going to be opened, and a
-    vanished file's row keeps its `is_primary` flag.
+    vanished file's row keeps its `is_primary` flag. With `source`, a moved
+    photo is looked for among those of that record only.
 
     Shared by `fha site`, which shows the photo, and `fha set-aside`, which
     takes off the one the page shows."""
     ref = ref.strip().replace('\\', '/')
     tail = '/' + ref.rsplit('/', 1)[-1]     # literal: a `_` in the name is not a wildcard
     lookups = [('path = ?', (ref,)),
-               ('path = ? OR lower(substr(path, -?)) = lower(?)', (tail[1:], len(tail), tail))]
+               ('(path = ? OR lower(substr(path, -?)) = lower(?)) AND (? IS NULL OR lower(source_id) = lower(?))',
+                (tail[1:], len(tail), tail, source, source))]
     if re.match(r'(?i)^s-[0-9a-z]+$', ref):
         lookups.insert(0, ('lower(source_id) = lower(?)', (ref,)))
     for where, params in lookups:
@@ -6957,7 +6955,13 @@ def catalog_photo_named(conn: sqlite3.Connection, ref: str) -> str | None:
         except sqlite3.DatabaseError:
             continue
         if rows:
-            return min(rows, key=lambda row: (row[0].startswith('MISSING:'), not row[1]))[0]
+            # Of two photos of one name, the one at the place that was written
+            # (`rose/x.jpg` is photos/rose/x.jpg), then one in a folder so named.
+            def rank(row) -> tuple:
+                path, written = row[0].removeprefix('MISSING:').lower(), f'/{ref.lower()}'
+                return (row[0].startswith('MISSING:'), path != f'photos{written}',
+                        not f'/{path}'.endswith(written), not row[1], path.split('/')[:-1], path)
+            return min(rows, key=rank)[0]
     return None
 
 
@@ -13169,6 +13173,56 @@ def files_entry_role(entry) -> str:
     if not isinstance(entry, dict):
         return ''
     return str(entry.get('role') or '').strip()
+
+
+# A role's tail that says "another scan of this one, not another page":
+# `-rescan-a`, `-jpg-copy`, `-copy-b-jpg-copy`.
+_SCAN_VARIANT_RE = re.compile(
+    r'(?:-(?:rescan|rescanned|copy|jpg|jpeg|tif|tiff|png|pdf)(?:-[a-z0-9](?=-|$))?)+$')
+
+
+def scan_variant(role) -> tuple[str, int]:
+    """(the role without a rescan or copy tail, how far down it ranks among
+    scans of the same page): `page-3-rescan-a` is ('page-3', 1), a format
+    or numbered copy such as `page-3-jpg-copy` ('page-3', 10), a role with
+    no such tail (the page itself) (role, 0)."""
+    text = re.sub(r'[\s_]+', '-', str(role or '').strip().lower())
+    m = _SCAN_VARIANT_RE.search(text)
+    if not m or m.start() == 0:
+        return text, 0
+    tail = m.group(0)
+    return text[:m.start()], 1 if re.fullmatch(r'-rescan(?:ned)?(?:-[a-z0-9])?', tail) else 10
+
+
+def scan_rank(is_primary, role) -> int:
+    """Where one of a record's pictures comes in its scans: a newspaper
+    clipping first (a capture lists the annotated composite, the clipping
+    pasted over a thumbnail of the page, as the main image, but the item
+    is small there and the clipping is what the reader came for), then the
+    image the record names as its main one (`is_primary`), then its front,
+    then the rest in the record's order (the caller keeps that order)."""
+    base = scan_variant(role)[0]
+    return (0 if base == 'clipping' else 1 if is_primary
+            else 2 if base == 'front' else 3)
+
+
+def scan_order(files) -> list[int]:
+    """The order a record's pictures take in its viewer, as indexes into
+    `files` (pairs of `is_primary` and `role`): by `scan_rank`, so a clipping
+    first, then the main image the owner chose, then the front; and among
+    the rest, when every role carries a page number (`page-10`), by that
+    number, a page before its rescans and copies, else the record's order,
+    where a back is never the first while there is another picture.
+    The viewer's pages, the picture a list shows for the record, the one its
+    code shows (`picture_shown`) and the one the site makes full size all take
+    the first of these, so they agree."""
+    ranks = [scan_rank(p, r) for p, r in files]
+    pages = [re.fullmatch(r'page-?(\d+)', scan_variant(r)[0]) for _p, r in files]
+    by_page = bool(files) and all(pages) and min(ranks) >= 3
+    order = sorted(range(len(files)), key=lambda i: (
+        ranks[i], (int(pages[i].group(1)), scan_variant(files[i][1])[1]) if by_page else (0, 0), i))
+    opens = next((i for i in order if ranks[i] < 3 or scan_variant(files[i][1])[0] != 'back'), None)
+    return sorted(order, key=lambda i: i != opens)
 
 
 # ── Where a source's documents belong (SPEC §12.1) ────────────────────────────
@@ -20971,6 +21025,10 @@ class LinkWriter:
         self._only: set[str] | None = None
         self._old_stems: dict[str, str] = {}
         self._follow_only = False
+        # False once `expect_renamed` names only people, places or events: a
+        # claim link names a source's file, so none can change, and looking up
+        # where each claim sits could open every source.
+        self._follows_claims = True
         # Set by `rewrite_stale_stem_links(keep_stems=…)`: lowercased file
         # stems a follow-only link is left on, because a file has that name.
         self._keep_stems: set[str] = set()
@@ -21126,7 +21184,7 @@ class LinkWriter:
         took many minutes. The answers are the ones the line-by-line lookups
         would give, so call it at the moment the rewriting starts: a claim
         looked up here is not looked up again if its source is written later."""
-        if not self.obsidian or self._claims_complete:
+        if not self.obsidian or self._claims_complete or not self._follows_claims:
             return
         cids: set[str] = set()
         for text in texts:
@@ -21201,6 +21259,7 @@ class LinkWriter:
             self._old_stems[str(old).strip().lower()] = normalize_id(str(rid))
             only.add(normalize_id(str(rid)))
         self._only = only
+        self._follows_claims = any(id_type_of(i) in ('S', 'C') for i in only)
         self._follow_only = follow_only
 
     def _is_expected(self, tid: str, kind: str, written: str) -> bool:
@@ -21211,7 +21270,7 @@ class LinkWriter:
             return True
         if tid in self._only:
             return True
-        if kind != 'C':
+        if kind != 'C' or not self._follows_claims:
             return False
         if self.claim_source(tid) in self._only:
             return True
@@ -21275,9 +21334,10 @@ class LinkWriter:
         matches = list(_WRITE_LINK_RE.finditer(text))
         if not matches:
             return text, 0, []
-        claims = _linked_claim_ids(matches)
-        if claims:
-            self.find_claims(claims)
+        if self._follows_claims:
+            claims = _linked_claim_ids(matches)
+            if claims:
+                self.find_claims(claims)
         if table is None:
             starts = [0] + [k + 1 for k, ch in enumerate(text) if ch == '\n']
             mask = table_line_mask(text.split('\n'))
@@ -22078,9 +22138,9 @@ def convert_written_links(before: str, after: str, links: LinkWriter | None) -> 
 #      the rename (new stems, survivors, moved claims) and touches only the
 #      links to the renamed records. In `id` mode it is None.
 #   2. `plan_rename_links` runs `rewrite_record_links_to_stems`, the same
-#      rewrite `fha normalize-links --obsidian` and lint W161 use, over every
-#      record file, before anything is written, so `--dry-run` shows the
-#      same count the real run writes.
+#      rewrite `fha normalize-links --obsidian` and lint W161 use, over the
+#      record files that name one of the renamed records, before anything is
+#      written, so `--dry-run` shows the same count the real run writes.
 #   3. The verb writes the planned edits inside its own undo, or with
 #      `write_rename_links`, which puts every file back on a failure.
 
@@ -22099,26 +22159,86 @@ class RenameLinkEdit(NamedTuple):
 LINK_RECORD_DIRS = ('people', 'sources', EVENTS_DIR, 'notes')
 
 
-def link_record_files(archive_root: str | Path) -> list[Path]:
-    """Every record file whose prose and frontmatter carry links a person
-    wrote or a tool keeps: `.md` files under people/, sources/, events/ and
-    notes/, without the `_TEMPLATE` teaching files and GENERATED views (`fha
-    views` rebuilds those), and the place pages in places/ (never the
-    generated place notes). The walk `fha normalize-links` and the rename
-    verbs share, so a renamed person or a merged source never leaves a
+def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None, *,
+                      also: Collection[Path] = ()) -> Iterator[tuple[Path, str | None]]:
+    """(path, text) for every record file whose prose and frontmatter carry
+    links a person wrote or a tool keeps: `.md` files under people/, sources/,
+    events/ and notes/, without the `_TEMPLATE` teaching files and GENERATED
+    views (`fha views` rebuilds those), and the place pages in places/ (never
+    the generated place notes). `fha normalize-links` and the rename verbs
+    share this walk, so a renamed person or a merged source never leaves a
     wedding's record, or the story on the family home's page, pointing at a
-    file that is gone (SPEC §18)."""
+    file that is gone (SPEC §18).
+
+    Each file is opened once: the same read says whether it is generated and
+    gives its text. The text is None for a file that is not UTF-8; a file that
+    will not open is left out.
+
+    With `ids`, a file that names none of them is left out, and most such
+    files are not even opened. On a slow disk opening is what costs time, and
+    one person is named in a handful of the archive's files. Which IDs a file
+    holds is remembered in `.cache/id_scan.json` (`FileScanCache`) with the
+    size and time the file had; a file that has changed since, or is not in
+    there, is opened. Every written form of a link holds its record's ID in
+    plain sight. One link can still be missed: in a file that another program
+    changed and left with the size and time it had. `fha lint` names it
+    afterwards (W161). The index is not asked: its `citations`
+    rows leave out a link with a space inside its brackets (`[[ p-… ]]`), and
+    a record edited by hand since `fha index` would be missed. Files in `also`
+    are handed out whatever they name."""
     root = Path(archive_root)
-    out: list[Path] = []
-    for sub in LINK_RECORD_DIRS:
-        base = root / sub
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob('*.md')):
-            if is_template_file(path) or is_generated_file(path):
+    wanted = None if ids is None else {normalize_id(i) for i in ids}
+    if wanted is not None and not wanted and not also:
+        return
+    known = FileScanCache(root, 'id_scan.json') if wanted is not None else None
+    learned = 0
+    for sub in (*LINK_RECORD_DIRS, 'places'):
+        in_places = sub == 'places'
+        chosen: list[tuple[Path, str, os.DirEntry]] = []
+        # The names `rglob('*.md')` matches; in places/, any case.
+        fold = str.lower if in_places else os.path.normcase
+        for rel, entry in _scan_entries(os.fspath(root / sub),
+                                        lambda name: fold(name).endswith('.md')):
+            # A place page sits directly in places/.
+            if '/' in rel if in_places else is_template_file(entry.name):
                 continue
-            out.append(path)
-    return out + place_page_files(root)
+            rel = f'{sub}/{rel}'
+            path = Path(entry.path)
+            if known is not None and path not in also:
+                hit, held = known.get(rel, _entry_stat(entry))
+                if hit and isinstance(held, str) and wanted.isdisjoint(held.split()):
+                    continue
+            chosen.append((path, rel, entry))
+        for path, rel, entry in sorted(chosen, key=lambda item: item[0]):
+            st = _entry_stat(entry)     # from the folder listing, so from before the read
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            # Read as the tests for a generated file and a place page read it.
+            loose = raw.decode('utf-8', 'ignore').replace('\r\n', '\n').replace('\r', '\n')
+            if known is not None:
+                held = _ids_in_text(loose)
+                if not known.get(rel, st)[0]:
+                    known.put(rel, st, held)
+                    learned += 1
+                if path not in also and wanted.isdisjoint(held.split()):
+                    continue
+            if not is_place_page(path, loose) if in_places else is_generated_text(loose):
+                continue
+            try:
+                yield path, raw.decode('utf-8')
+            except UnicodeDecodeError:
+                yield path, None
+    if known is not None and learned > _CLAIM_SCAN_SAVE_AFTER:
+        known.keep_unseen()
+        known.save()
+
+
+def link_record_files(archive_root: str | Path) -> list[Path]:
+    """The paths alone of `link_record_texts`: every record file whose links
+    follow a rename."""
+    return [path for path, _text in link_record_texts(archive_root)]
 
 
 def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: Iterable[str], *,
@@ -22139,11 +22259,35 @@ def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: I
     return links
 
 
+def _ids_a_rename_looks_for(archive_root: str | Path, links: LinkWriter) -> set[str] | None:
+    """The IDs a file must name one of to hold a link this rename changes, or
+    None when every file has to be read.
+
+    They are the renamed records' own IDs, and for a source also the claim IDs
+    in its record: `[[c-…]]` names a claim without naming the source. A
+    link by a retired file name (`[[old name]]`) names no ID at all, so with
+    one of those to follow every file is read."""
+    if links._old_stems:
+        return None
+    ids = set(links._only or ())
+    sources = [i for i in ids if id_type_of(i) == 'S']
+    if sources:
+        for path in walk_files(Path(archive_root) / 'sources', suffix='.md'):
+            if any(sid in path.name.lower() for sid in sources):
+                try:
+                    held = _ids_in_text(path.read_bytes().decode('utf-8', 'ignore'))
+                except OSError:
+                    return None     # its claims are not known, so look everywhere
+                ids.update(i for i in held.split() if id_type_of(i) == 'C')
+    return ids
+
+
 def plan_rename_links(archive_root: str | Path, links: LinkWriter | None, *,
                       pending: dict[Path, str] | None = None,
                       gone: Iterable[Path] = ()) -> list[RenameLinkEdit]:
     """The link edits a rename needs, one per file, computed without
-    writing anything.
+    writing anything. Only the files that name one of the renamed records are
+    read (`link_record_texts`).
 
     `pending` holds the text a verb is about to write to a file (keyed by
     the file's path now): the plan reads that text instead of the disk, so
@@ -22155,22 +22299,12 @@ def plan_rename_links(archive_root: str | Path, links: LinkWriter | None, *,
         return []
     pending = dict(pending or {})
     skip = {Path(p) for p in gone}
-    paths = link_record_files(archive_root)
-    seen = set(paths)
-    paths += [p for p in pending if p not in seen]
-    texts: list[tuple[Path, str]] = []
-    for path in paths:
-        if path in skip:
-            continue
-        if path in pending:
-            text = pending[path]
-        else:
-            try:
-                text = read_text_exact(path)
-            except (OSError, UnicodeDecodeError):
-                continue
-        if '[[' in text:
-            texts.append((path, text))
+    ids = _ids_a_rename_looks_for(archive_root, links)
+    records = {path: text for path, text in link_record_texts(archive_root, ids, also=pending)
+               if path in pending or (text is not None and '[[' in text)}
+    records.update(pending)     # a pending file keeps its place in the order
+    texts = [(path, text) for path, text in records.items()
+             if path not in skip and '[[' in text]
     # Every file is read before any is rewritten, so the claims they all link
     # are found in one pass over sources/, not one pass per file.
     links.find_claim_links(text for _path, text in texts)
@@ -23180,6 +23314,44 @@ def index_merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
         known |= {r[0] for r in conn.execute(
             f"SELECT id FROM persons WHERE id IN ({','.join('?' * len(chunk))})", chunk)}
     return merge_survivor_map(pointers, known)
+
+
+def merged_source_holder(conn: sqlite3.Connection, sid: str) -> str | None:
+    """The source a merged-away S-id now belongs to, or None.
+
+    A source merged into another (SPEC §9) has no record of its own: its id
+    lives on in the kept record's `aliases:`, links to it still lead there,
+    and so does every lookup by id (`fha find`, the workbench pickers, `fha
+    xref --around`). None when the id is in no other source's aliases, or in
+    more than one (that is for lint to report, not for a lookup to guess)."""
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT a.canonical_id FROM aliases a JOIN sources s ON s.id = a.canonical_id "
+            "WHERE a.alias = ? AND a.canonical_id != ?",
+            (sid.lower(), sid)).fetchall()
+    except sqlite3.OperationalError:
+        # An index too old to hold the aliases table: no merge to follow.
+        return None
+    return rows[0][0] if len(rows) == 1 else None
+
+
+def index_person_survivor(conn: sqlite3.Connection, pid: str) -> str:
+    """The person one id now counts as: the survivor of a merged record (SPEC
+    §9), else `pid` itself. The answer `index_merge_survivors` gives, for a
+    caller with one id: it reads only the records the merge leads through."""
+    pointers: dict[str, str] = {}
+    known: set[str] = set()
+    step: str | None = pid
+    while step and step not in known:
+        row = conn.execute('SELECT status, merged_into FROM persons WHERE id = ?', (step,)).fetchone()
+        if row is None:
+            break
+        known.add(step)
+        target = merge_pointer(row[0], row[1])
+        if target:
+            pointers[step] = target
+        step = target
+    return merge_survivor_map(pointers, known).get(pid, pid)
 
 
 def merged_into_survivor(survivors: dict[str, str], pid: str) -> list[str]:
