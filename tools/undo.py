@@ -552,6 +552,13 @@ class _Change:
         photo that was cut off while it was written.)"""
         return [i for i in self.items if self.first_at(i) == self.key(base, rel)]
 
+    def has_original(self, item: _Item) -> bool:
+        """Whether a file the command made is a copy of one from before it, that
+        is in its place, whole, once this has been taken back."""
+        own = self.by_key.get(self.first_at(item))
+        return own is not None and own.was[0] == 'file' and (
+            self.is_changed(own) or self.as_before(own, _look(own.path)))
+
     def photo_of(self, beside: _Item) -> _Item | None:
         """The photo or document this command had exiftool make this file
         beside; None for any other file."""
@@ -1342,7 +1349,8 @@ class _Recorder(_Change):
         """Only files too big to keep a second time are left to do: from here
         on an undo that is cut off is finished, not put back."""
         with self._ours():
-            self._note({'finishing': {'last': plan.last, 'tidy': plan.tidy, 'done': 0}}, sync=True)
+            self._note({'finishing': {'last': plan.last, 'tidy': plan.tidy, 'staying': plan.staying,
+                                      'done': 0}}, sync=True)
             self.finishing = True
 
     def at_step(self, n: int) -> None:
@@ -2578,10 +2586,11 @@ def _before_that(history: _History, change: _Kept) -> int | None:
         not history.undone(part['whole'])) else None
 
 
-def _describe(change: _Change, redo: bool = False) -> list[tuple[str, list[str]]]:
+def _describe(change: _Change, redo: bool = False, staying=()) -> list[tuple[str, list[str]]]:
     """What taking a change back (or putting it back again) does to each file:
     [(a heading, the files)]. Told from the change alone, so it reads the same
-    however often it is started."""
+    however often it is started. Of the files that the command made, those
+    `staying` (their numbers) are left out."""
     out: dict[str, list[str]] = {}
     changed = change.changed()
     carriers = change.carriers()
@@ -2638,7 +2647,8 @@ def _describe(change: _Change, redo: bool = False) -> list[tuple[str, list[str]]
                 text = item.rel.lower().endswith(_TEXT_SUFFIXES)
                 say('bring' if item.now == _NONE else 'text' if text else 'file', item.shown)
         elif item.was == _NONE and item.now[0] == 'file' and own is None:
-            say('delete', item.shown)
+            if item.n not in staying:
+                say('delete', item.shown)
         elif item.was == item.now == ('folder',):
             say('name', f'{item.shown}/')
         elif 'folder' in (item.was[0], item.now[0]):
@@ -2663,7 +2673,8 @@ class _Plan:
                                                               # or ('empty', folder)
     conflicts: list = dataclasses.field(default_factory=list) # (item, what is there now)
     missing: list = dataclasses.field(default_factory=list)   # folders on a drive that is not there
-    staying: list = dataclasses.field(default_factory=list)   # paths of folders that hold other files now
+    staying: list = dataclasses.field(default_factory=list)   # (a folder that holds other files now, 0)
+                                                              # or (the only copy of a file, its number)
     left: list = dataclasses.field(default_factory=list)      # of files changed after it was cut off
     need: int = 0                                             # bytes that must be free on the drive
 
@@ -2872,6 +2883,9 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
         i.n not in where or found[where[i.n].n][2]))
     room = min(KEEP_BYTES, _free_at(change.places.archive_root) - plan.need)
 
+    def is_big(size: int) -> bool:
+        return size > max(0, min(room, _UNDO_KEEPS_BYTES))
+
     def add(step: tuple, path: str) -> bool:
         """Add a step that writes over or deletes what is at a path. A file
         too big to be kept a second time goes last, when nothing that can
@@ -2879,7 +2893,7 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
         nonlocal room
         gone = None if _fold(path) in leaving else files.get(_fold(path))
         size = found[gone.n][0][1] if gone is not None and found[gone.n][1] is None else 0
-        big = size > max(0, min(room, _UNDO_KEEPS_BYTES))
+        big = is_big(size)
         room -= 0 if big else size
         (plan.last if big or _fold(path) in late else plan.steps).append(step)
         return big or _fold(path) in late
@@ -2910,11 +2924,19 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
         if item.was[0] == 'file' and item.n not in where and item not in lost:
             add(('write', item.path, is_at(item.path), item.n, None), item.path)
             filled.add(_fold(item.path))
+    only = set()                              # it cannot be kept, and nobody has another
     for path, item in files.items():          # what the command made, wherever that is now
-        if where.get(found[item.n][1]) is not item and path not in filled:
-            add(('delete', at(item), found[item.n][0]), at(item))
+        there = found[item.n][0]
+        if where.get(found[item.n][1]) is item or path in filled:
+            continue
+        # (What an undo has made is in the log of the command.)
+        if is_big(there[1]) and not (change.is_undo or change.has_original(item)):
+            only.add(item.n)
+            plan.staying.append((at(item), item.n))
+        else:
+            add(('delete', at(item), there), at(item))
 
-    going = {_fold(i.path) for i in changed if i.was == _NONE and found[i.n][0] != _NONE}
+    going = {_fold(i.path) for i in changed if i.was == _NONE and found[i.n][0] != _NONE and i.n not in only}
     were_there = {_fold(i.path) for i in changed if i.was == ('folder',)}
     for item in sorted(changed, key=_depth, reverse=True):
         whose = found[item.n][1]
@@ -2925,7 +2947,7 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
             plan.tidy.append(('empty', at(item)))
         else:
             going.discard(_fold(item.path))
-            plan.staying.append(at(item))
+            plan.staying.append((at(item), 0))
     for item in change.dated():
         if _look(item.path) == item.now:
             plan.tidy.append(('as', item.path, item.was, item.now))
@@ -3024,7 +3046,7 @@ def _carry_out(plan: _Plan, recorder: '_Recorder | None', log: _Log | None = Non
                 plan.left.append(path)
             if step[0] == 'move' and path != step[1]:
                 waiting.append(step[1])
-    stayed = [_stays(plan.change, path) for path in plan.staying]
+    stayed = [_stays(plan.change, *it) for it in plan.staying]
     for what, path, *states in plan.tidy:
         if what == 'as':
             there, was = _look(path), states[0]
@@ -3041,7 +3063,7 @@ def _carry_out(plan: _Plan, recorder: '_Recorder | None', log: _Log | None = Non
                 _patiently(os.rmdir, path)
             except OSError as e:
                 if _look(path) != _NONE:
-                    stayed.append(_stays(plan.change, path, None if _names_in(path) else e))
+                    stayed.append(_stays(plan.change, path, e=None if _names_in(path) else e))
     name = plan.change.places.shown
     return [f'{name(path)} is left as it is, because it was '
             f'{"changed" if _look(path) != _NONE else "deleted"} after the undo was cut off.'
@@ -3049,9 +3071,14 @@ def _carry_out(plan: _Plan, recorder: '_Recorder | None', log: _Log | None = Non
         f'{name(path)} stays where it is, because of that.' for path in waiting] + stayed
 
 
-def _stays(change: _Change, path: str, e: OSError | None = None) -> str:
-    """Why a folder is still there after an undo."""
-    return f'{change.places.shown(path)}/ stays, ' + (
+def _stays(change: _Change, path: str, n: int = 0, e: OSError | None = None) -> str:
+    """Why a folder, or file number `n`, is still there after an undo."""
+    name = change.places.shown(path)
+    if n:
+        return (f'{name} stays, because it is the only copy fha knows of, and with '
+                f'{change.items[n - 1].now[1] / 1e6:,.0f} MB too big to keep another. If you do not want it, '
+                'delete it yourself.')
+    return f'{name}/ stays, ' + (
         f'though it is empty now ({e.strerror or e}).' if e else 'because it holds other files now.')
 
 
@@ -3728,7 +3755,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         n = _choose(history, number, redo)
         change = history.change(n)
         entry = history.glance(n)
-        plan = None
+        plan, staying = None, ()
         if history.cut_off(n):                # what is left to do shows once that is put right
             begun, _of = _cut_off_undo(history, n)
             _refuse_shared(history, begun)
@@ -3741,7 +3768,11 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
             _refuse_torn(history, log, copies)
             plan = _plan(log)
             _refuse_conflicts(history, plan, redo=redo, copies=copies)
-            if not redo:
+            staying = [n for _path, n in plan.staying]
+            if redo:                          # what that undo has not touched is there already
+                undone = {log.key(i.base, i.rel) for i in log.changed()}
+                staying = [i.n for i in change.items if change.key(i.base, i.rel) not in undone]
+            else:
                 _refuse_named_since(history, change)
     except LookupError as e:
         return result_fail(result, 'not-found', e.args[0], exit_code=EXIT_WARNINGS,
@@ -3759,20 +3790,23 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         plain=_in_plain_words(entry['line']), state=entry['state'], before=before,
         cut=_about_the_cut(history, change) if entry['state'] == 'cut short' else '',
         part=change.at.get('name'),
-        what=_describe(change, redo),
-        staying=[_stays(change, path) for path in plan.staying] if plan and not redo else [],
-        nothing_left=plan is not None and not (plan.steps or plan.last) and all(
+        what=_describe(change, redo, staying),
+        staying=[_stays(change, *it) for it in plan.staying] if plan and not redo else [],
+        nothing_left=plan is not None and not (plan.steps or plan.last or plan.staying) and all(
             step[0] == 'as' and _look(step[1])[3:] == step[2][3:] for step in plan.tidy),
         passed_over=[] if redo or number else history.passed_over(entry.get('end', entry['at'])))
     return result
 
 
-def _refuse_unkept(undo: _Kept) -> None:
-    """Stop when putting back again would miss a file that was too big to keep."""
+def _unkept(undo: _Kept) -> str | None:
+    """Why putting back again would miss a file: one that was too big to keep."""
     here = undo.carriers()
-    lost = next((i.lost for i in undo.changed() if i.lost and i.n not in here), None)
-    if undo.stub or lost:
-        raise _Refused(f'This change cannot be put back again: {undo.stub or lost}.')
+    return undo.stub or next((i.lost for i in undo.changed() if i.lost and i.n not in here), None)
+
+
+def _refuse_unkept(undo: _Kept) -> None:
+    if why := _unkept(undo):
+        raise _Refused(f'This change cannot be put back again: {why}.')
 
 
 def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Result:
@@ -3805,8 +3839,10 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     # wrote there is no longer known. Better that than "you changed this by hand".
     GeneratedRegionStamps(history.archive_root).forget([i.path for i in changed])
     part = change.head.get('part') or {}
+    left = [i.shown for i in changed if i.was == _NONE and _look(i.path)[0] == 'file']
     result.add('info', 'Put back again. Every file is as it was before you took it back.' if redo
-               else 'Taken back. Every file is as it was before '
+               else (f'Taken back, all but {_some(left)}. Every other file' if left else 'Taken back. Every file')
+               + ' is as it was before '
                + (f'the command came to {part["name"]}.' if part.get('name') else 'that command.'
                   if not part else 'that.'))
     for folder in stayed:
@@ -3815,7 +3851,10 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
         result.add('info', f'To take back {_the_ones(part["parts"])} before that as well: '
                    f'{fha_launcher()} undo {whole}')
     result.add('info', f'To take it back again: {fha_launcher()} undo {n}' if redo else
-               f'To put it back again: {fha_launcher()} undo --redo')
+               f'To put it back again: {fha_launcher()} undo --redo'
+               if not _unkept(history.change(n, '.undo')) else
+               'To file it again, run the filing again.' if _is_filing(change.head['words']) else
+               'To do it again, run that command again.')
     cache = history.archive_root / '.cache'
     if not (cache / 'index.sqlite').exists():     # some commands drop it, and ask for a new one
         result.add('info', f'Next: run `{fha_launcher()} index` to make the search index again.')

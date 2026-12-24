@@ -673,7 +673,8 @@ class Round:
                 raise _NoRedo
             if not plan.ok:
                 self.fail(f'{what} is refused: {plan.messages[0].text}')
-            if not (plan.data['what'] or plan.data['nothing_left'] or plan.data['state'].startswith('partly')):
+            if not (plan.data['what'] or plan.data['staying'] or plan.data['nothing_left']
+                    or plan.data['state'].startswith('partly')):
                 self.fail(f'{what}: he is not shown what will happen')
             trouble, result = contextlib.nullcontext(), None
             if left and self.trouble != 'none':
@@ -791,8 +792,15 @@ class Round:
         """`other` is the state on the other side of the change. A file that
         is the same in both may have either date (the command only touched
         it), and keeps the one it has from here on. `stays` is what was said
-        about folders that could not be deleted: he does that now."""
+        about folders that could not be deleted, and files that are the only
+        copy: he does that now."""
         there = {k.lower(): v for k, v in (other or {}).items()}
+        for name in re.findall('^(.+) stays, because it is the only copy', '\n'.join(stays), re.M):
+            if len(have.pop(f'./{name}' if '/' not in name else name)[0]) <= undo._UNDO_KEEPS_BYTES:
+                self.fail(f'{what}: {name} could have been kept')
+            (self.root / name).chmod(0o666)
+            (self.root / name).unlink()
+            self.over = True
         said = {line.partition('/ stays, ')[0].lower() for line in stays if '/ stays, ' in line}
         for name in sorted(have.keys() - want.keys(), key=len, reverse=True):
             # What is left of an undo that was put right may be taken for his.

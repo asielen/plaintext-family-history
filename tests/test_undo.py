@@ -701,15 +701,6 @@ class TestTheHistoryItself(Undo):
                              'The drive is too full for this: it needs 8 MB free, and there are 0 MB')
         self.assertEqual(tree(self.archive), after)
 
-    def test_a_file_too_big_to_keep_twice(self):
-        """The undo is still made. Only putting it back again is not possible."""
-        self.fha(SEX)
-        with mock.patch.object(undo, '_UNDO_KEEPS_BYTES', 10):
-            self.fha('undo --yes', gives=0)
-        self.assert_as_it_was()
-        self.assertRegex(self.fha('undo --redo --yes', gives=2),
-                         'This change cannot be put back again: .* was too big to keep')
-
     def test_nothing_is_kept_of_a_dry_run_or_a_refusal(self):
         self.fha('source set-title s-0000000000 "Nothing"', gives=None)
         for words in (f'{TITLE} --dry-run', f'{MERGE} --dry-run', 'person set-sex p-0000000000 F',
@@ -724,6 +715,60 @@ class TestTheHistoryItself(Undo):
             self.assertEqual(stat.S_IMODE(self.log().stat().st_mode), 0o600)
         shutil.rmtree(self.path('.cache'))
         self.assertIn('There is nothing to take back', self.fha('undo', gives=0))
+
+
+class TestAFileTooBigToKeep(Undo):
+    """An undo keeps no second copy of a very big file (`_UNDO_KEEPS_BYTES`), so
+    it deletes one only when the scan it was made from goes back as well."""
+    SCAN = b'a scan of the porch' * 2000
+
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(undo, '_UNDO_KEEPS_BYTES', len(self.SCAN) - 1)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def assert_it_stays(self, name: str) -> None:
+        """All goes back but that file, and he hears why. With --redo all is as
+        the command left it."""
+        after = tree(self.archive)
+        why = f'{name} stays, because it is the only copy fha knows of'
+        said = self.fha('undo --dry-run', gives=0)
+        self.assertIn(f'  {why}', said)
+        self.assertNotIn(f'    {name}\n', said)
+        said = self.fha('undo --yes', gives=0)
+        self.assertIn(f'Taken back, all but {name}. Every other file is as it was', said)
+        self.assertIn(why, said)
+        self.assertEqual(self.path(name).read_bytes(), self.SCAN)
+        self.assertEqual(tree(self.archive), {**self.before, name: after[name]})
+        self.assertIn('undo --redo', said)
+        self.assertNotIn(f'    {name}\n', self.fha('undo --redo --yes', gives=0))
+        self.assertEqual(tree(self.archive), after)
+
+    def test_the_only_copy_of_one_from_his_downloads_stays(self):
+        """He has emptied that folder since."""
+        scan = self.top / 'porch.tif'
+        scan.write_bytes(self.SCAN)
+        self.fha(f'capture --asset "{scan.as_posix()}" --title "The porch"')
+        scan.unlink()
+        self.assert_it_stays('inbox/the-porch.tif')
+
+    def test_and_of_one_he_dropped_on_the_workbench(self):
+        act(self.archive, 'upload', {'filename': 'porch.tif', 'data': self.SCAN, 'what': 'The porch'})
+        self.assert_it_stays('inbox/porch.tif')
+
+    def test_the_copy_of_one_that_goes_back_to_the_inbox_goes(self):
+        """It cannot be put back again with --redo, so that is not offered."""
+        self.path('inbox/porch.txt').write_bytes(self.SCAN)
+        self.before = tree(self.archive)
+        self.fha('process inbox/porch.txt --type letter')
+        said = self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+        self.assertIn('Every file is as it was before that command.', said)
+        self.assertNotIn('--redo', said)
+        self.assertIn('To file it again, run the filing again.', said)
+        self.assertRegex(self.fha('undo --redo --yes', gives=2),
+                         'This change cannot be put back again: .* was too big to keep')
 
 
 if __name__ == '__main__':
