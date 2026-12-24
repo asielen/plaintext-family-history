@@ -116,8 +116,7 @@ class _QuickCase(unittest.TestCase):
     def build(self) -> dict:
         """Ask for a page, as the browser does. Keeps the build's result in
         `self.result` and the record pages it drew in `self.drawn`."""
-        self.state._mtime_memo = self.state._manifest_memo = None
-        self.drawn: list[str] = []
+        self.state._mtime_memo =        self.drawn: list[str] = []
         self.result = None
         builder = self.state.site_mod._SiteBuilder
         real_run = self.state.site_mod.run_site

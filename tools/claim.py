@@ -305,9 +305,16 @@ CODE MAP
     run_claim_new             - validate, locate source, mint id, append, return a Result
     _cmd_claim_new
 
+  fha claim list (the open facts, read from the index)
+    count_open_facts / read_open_facts - the one reader of them, for this
+                                command and the workbench's Review page
+    run_claim_list            - whole, or around some people and sources
+    _open_fact_lines          - one fact as the terminal shows it
+    _cmd_claim_list
+
   CLI wiring
     _add_arguments / _add_new_arguments
-    register / build_claim_new_parser / _standalone_main
+    register / build_claim_new_parser / build_claim_list_parser / _standalone_main
 """
 
 from __future__ import annotations
@@ -422,6 +429,9 @@ from _lib import (
     read_person_records,
     KIN_INDEX_TABLES,             # are two people already parent and child, or siblings
     RecordedKin,
+    index_person_survivor,
+    merged_source_holder,
+    open_index_db,
     open_index_quietly,
     recorded_kin_between,
     event_files,                  # an event listing a corrected claim (SPEC §15a)
@@ -4995,6 +5005,218 @@ def _cmd_claim_new(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+# ── fha claim list: the open facts ─────────────────────────────────────────────
+
+# An open fact: drafted (`status: suggested`), and nobody has said yes or no.
+# "Looked at" is one with a `reviewed:` date (SPEC §8.1): he read it and left it
+# open. Written with the status as a plain comparison, so that SQLite reads the
+# lookup that holds only these (`idx_claims_open`) and not every claim.
+_OPEN_SQL = "c.status = 'suggested'"
+_LOOKED_AT_SQL = "COALESCE(c.reviewed, '') != ''"
+
+# "One of these ids", as one parameter however many there are.
+_AMONG_IDS = 'IN (SELECT value FROM json_each(?))'
+
+
+# What a claim that says "researched, and it did not happen" (`negated: true`, SPEC
+# §8.6) is shown with. Its own wording need not say it ("Service in the war"), and
+# without this it could be accepted as something that happened.
+DID_NOT_HAPPEN = 'searched for, and it did not happen'
+
+
+def _open_where(looked_at: bool | None, people: Iterable[str] | None,
+                sources: Iterable[str] | None) -> tuple[str, list[str]]:
+    """The WHERE clause and its parameters for `read_open_facts`."""
+    where, args = _OPEN_SQL, []
+    if looked_at is not None:
+        where += f" AND {'' if looked_at else 'NOT '}({_LOOKED_AT_SQL})"
+    if people is not None or sources is not None:
+        where += (f' AND (c.source_id {_AMONG_IDS} OR c.id IN '
+                  f'(SELECT claim_id FROM claim_persons WHERE person_id {_AMONG_IDS}))')
+        args = [json.dumps(sorted(sources or ())), json.dumps(sorted(people or ()))]
+    return where, args
+
+
+def count_open_facts(conn: sqlite3.Connection, *, looked_at: bool | None = None,
+                     people: Iterable[str] | None = None,
+                     sources: Iterable[str] | None = None) -> tuple[int, int, int]:
+    """(open facts, the records they are on, how many he looked at and left open)."""
+    where, args = _open_where(looked_at, people, sources)
+    facts, records, looked = conn.execute(
+        f'SELECT COUNT(*), COUNT(DISTINCT c.source_id), TOTAL({_LOOKED_AT_SQL}) '
+        f'FROM claims c WHERE {where}', args).fetchone()
+    return facts, records, int(looked)
+
+
+def read_open_facts(conn: sqlite3.Connection, *, looked_at: bool | None = None,
+                    people: Iterable[str] | None = None,
+                    sources: Iterable[str] | None = None,
+                    limit: int | None = None) -> list[dict]:
+    """The open facts, record by record: every one, or only those he has
+    (`looked_at=True`) or has not (`False`) looked at, naming one of `people` or
+    on one of `sources`, the first `limit` of them.
+
+    Each is the claim's own columns (`id`, `type`, `value`, `date_edtf`, ...)
+    with `source_title`, `place_name` (the registered place's name) and
+    `people`: [(p-id, name or None)] in the claim's own order. The one reader of
+    them, so the list in the terminal and the Review page cannot differ."""
+    where, args = _open_where(looked_at, people, sources)
+    facts = [dict(zip(_OPEN_FACT_COLUMNS, row)) for row in conn.execute(
+        'SELECT c.id, c.source_id, s.title, c.type, c.subtype, c.value, c.date_edtf, '
+        'c.place_id, c.place_text, p.name, c.negated, c.confidence, c.information, '
+        'c.evidence, c.anchor, c.notes, c.reviewed '
+        'FROM claims c LEFT JOIN sources s ON s.id = c.source_id '
+        'LEFT JOIN places p ON p.id = c.place_id '
+        f'WHERE {where} ORDER BY c.source_id, c.id LIMIT ?',
+        [*args, -1 if limit is None else limit])]
+    named: dict[str, list[tuple[str, str | None]]] = {fact['id']: [] for fact in facts}
+    for cid, pid, name in conn.execute(
+            'SELECT cp.claim_id, cp.person_id, n.name FROM claim_persons cp '
+            f'LEFT JOIN persons n ON n.id = cp.person_id WHERE cp.claim_id {_AMONG_IDS} '
+            'ORDER BY cp.rowid', (json.dumps(list(named)),)):
+        named[cid].append((pid, name or None))
+    for fact in facts:
+        fact['people'] = named[fact['id']]
+    return facts
+
+
+_OPEN_FACT_COLUMNS = (
+    'id', 'source_id', 'source_title', 'type', 'subtype', 'value', 'date_edtf',
+    'place_id', 'place_text', 'place_name', 'negated', 'confidence', 'information',
+    'evidence', 'anchor', 'notes', 'reviewed')
+
+
+def run_claim_list(archive_root: Path, *, around: list[str] | None = None,
+                   limit: int | None = None) -> Result:
+    """Every open fact, from the index alone: no record file is opened and
+    nothing is written.
+
+    `around` (person or source ids, a merged one followed to the record that
+    stays) keeps the facts that name one of those people or are on one of those
+    records. `data` is {'total', 'records', 'looked_at', 'shown', 'more',
+    'around', 'facts'}: the first three count every fact that fits, `more` is how
+    many `limit` left off, and `around` is what was asked about, {'id', 'name'}."""
+    result = Result(data={'total': 0, 'records': 0, 'looked_at': 0, 'shown': 0,
+                          'more': 0, 'around': [], 'facts': []})
+    conn = open_index_db(archive_root, ('persons', 'sources', 'claims', 'claim_persons'))
+    if conn is None:
+        # open_index_db has already said why.
+        result.ok, result.exit_code = False, EXIT_FAILURE
+        return result
+    try:
+        people = sources = None
+        if around is not None:
+            people, sources = set(), set()
+            for raw in around:
+                given = normalize_id(raw)
+                record = index_person_survivor(conn, given)
+                name = conn.execute('SELECT name FROM persons WHERE id = ?', (record,)).fetchone()
+                if name:
+                    people.add(record)
+                else:
+                    if not conn.execute('SELECT 1 FROM sources WHERE id = ?', (record,)).fetchone():
+                        record = merged_source_holder(conn, given)
+                    if record is None:
+                        return _fail(
+                            result, 'not-found',
+                            f'{raw} is not a person or a source in the index. Check the '
+                            'ID with `fha find`; if the record is new, run `fha index` first.')
+                    sources.add(record)
+                    name = conn.execute('SELECT title FROM sources WHERE id = ?', (record,)).fetchone()
+                result.data['around'].append({'id': fmt_id_display(record), 'name': name[0]})
+                if record != given:
+                    result.add('info', f'{fmt_id_display(given)} was merged into '
+                                       f'{fmt_id_display(record)}; showing the facts around '
+                                       f'{fmt_id_display(record)}.')
+        total, records, looked_at = count_open_facts(conn, people=people, sources=sources)
+        facts = read_open_facts(conn, people=people, sources=sources, limit=limit)
+    except sqlite3.Error:
+        return _fail(result, 'failed', '.cache/index.sqlite cannot be read. Run `fha index` to '
+                                       'rebuild it, then ask again.')
+    finally:
+        conn.close()
+    result.data.update(total=total, records=records, looked_at=looked_at, shown=len(facts),
+                       more=total - len(facts), facts=[_open_fact_json(f) for f in facts])
+    return result
+
+
+def _open_fact_json(fact: dict) -> dict:
+    """One open fact as `--json` gives it: ids as they are shown elsewhere,
+    every field, null where the claim says nothing."""
+    out: dict = {key: fact[key] or None for key in _OPEN_FACT_COLUMNS}
+    for key in ('id', 'source_id', 'place_id'):
+        out[key] = fmt_id_display(out[key]) if out[key] else None
+    out['negated'] = bool(fact['negated'])
+    out['people'] = [{'id': fmt_id_display(pid), 'name': name} for pid, name in fact['people']]
+    return out
+
+
+def _open_fact_lines(fact: dict) -> list[str]:
+    """One open fact in the terminal, under its record's heading."""
+    kind = fact['type'] + (f" ({fact['subtype']})" if fact['subtype'] else '')
+    said = f"  {fact['id']}  {kind}: {fact['value'] or '(no wording)'}"
+    if fact['negated']:
+        said += f'  [{DID_NOT_HAPPEN}]'
+    people = ', '.join(p['name'] or p['id'] for p in fact['people'])
+    place = fact['place_text'] or fact['place_name'] or fact['place_id']
+    details = [f'{label}: {text}' for label, text in (
+        ('date', fact['date_edtf']), ('place', place), ('people', people),
+        ('confidence', fact['confidence'])) if text]
+    lines = [said, '      ' + '  |  '.join(details)] if details else [said]
+    if fact['notes']:
+        lines.append('      note: ' + ' '.join(str(fact['notes']).split()))
+    if fact['reviewed']:
+        lines.append(f"      looked at on {fact['reviewed']}, left open")
+    return lines
+
+
+def _count(n: int, one: str) -> str:
+    return f"{n} {one}{'' if n == 1 else 's'}"
+
+
+def _cmd_claim_list(args: argparse.Namespace) -> int:
+    """The only layer that prints `fha claim list`. `--json`: one object on
+    stdout, `more` in it above 0 when a limit cut the list, which is also said on
+    stderr, where every message goes so that stdout holds nothing else."""
+    archive_root = resolve_root_arg(args)
+    if archive_root is None:
+        return EXIT_FAILURE
+    if args.limit is not None and args.limit < 1:
+        print('ERROR: --limit must be 1 or more, for example --limit 50.', file=sys.stderr)
+        return EXIT_FAILURE
+    result = run_claim_list(archive_root, around=args.around, limit=args.limit)
+    for msg in result.messages:
+        print(f"{'ERROR: ' if msg.level == 'error' else ''}{msg.text}",
+              file=sys.stderr if args.use_json or msg.level == 'error' else sys.stdout)
+    if not result.ok:
+        return result.exit_code
+    data = result.data
+    if args.use_json:
+        print(json.dumps(data))
+        if data['more']:
+            print(f"NOTE: {data['more']} more left off. Add --limit {data['total']} to get "
+                  'them all.', file=sys.stderr)
+        return EXIT_CLEAN
+
+    where = ' around ' + ' and '.join(
+        f"{a['name']} [{a['id']}]" if a['name'] else a['id'] for a in data['around']) if args.around else ''
+    if not data['total']:
+        print(f'No open facts{where}: nothing is waiting for a yes or a no.')
+        return EXIT_CLEAN
+    looked = f", {data['looked_at']} of them looked at and left open" if data['looked_at'] else ''
+    print(f"{_count(data['total'], 'open fact')} from {_count(data['records'], 'record')}{where}{looked}.")
+    for sid, facts in itertools.groupby(data['facts'], key=lambda f: f['source_id']):
+        facts = list(facts)
+        print(f"\n{facts[0]['source_title'] or '(no title)'}  [{sid}]")
+        for fact in facts:
+            print('\n'.join(_open_fact_lines(fact)))
+    if data['more']:
+        print(f"\n{data['more']} more not shown. Add --limit {data['total']} to see them all.")
+    print('\nSay yes to one with `fha claim c-... --status accepted`, or see them side by side '
+          'with what other records say on the Review page of `fha serve`.')
+    return EXIT_CLEAN
+
+
 _ROLE_HELP = (
     'Say who is who on the record, once for each part: --role child:p-… '
     '--role parent:p-…,p-…. The parts are ' + _role_words() + '; mother, father, son, '
@@ -5201,7 +5423,20 @@ c-ids at once move status only: every id is checked first, and one bad id
 stops the whole batch before anything is written; field corrections take
 exactly one claim. Preview any change first with --dry-run.
 
-To mint a brand-new claim onto a source, use `fha claim new` (`fha claim new --help`)."""
+To mint a brand-new claim onto a source, use `fha claim new` (`fha claim new --help`).
+To see every fact still waiting for your verdict, use `fha claim list`."""
+
+_LIST_CLI_DESCRIPTION = """\
+Show every open fact: drafted for you, and not yet answered with a yes or a no.
+
+  fha claim list                   All of them, record by record
+  fha claim list --around p-...    Only those that name one person
+  fha claim list --around s-...    Only those from one record
+
+Each fact comes with its id, what it says, the date, the place and the people, how
+sure the draft is, and its note. One you looked at and left open says so, with the
+date. It reads the search index, opens no record and changes nothing. Answer with
+`fha claim <c-id> --status accepted` (or rejected, or disputed)."""
 
 _NEW_CLI_DESCRIPTION = """\
 Mint a brand-new claim onto an existing source record.
@@ -5249,9 +5484,9 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
     """Register 'claim' onto the main fha parser.
 
     Only the flat review verb (`fha claim <C-id> …`) is registered here.
-    `fha claim new …` is NOT reachable through this subparser tree - its
-    positional-C-id shape would misparse `new` as a claim id - it is routed
-    instead by `fha.py`'s `_intercept_claim_new`, the same early-interception
+    `fha claim new …` and `fha claim list` are NOT reachable through this
+    subparser tree - its positional-C-id shape would misparse `new` as a claim
+    id - they are routed instead by `fha.py`'s `_intercept_claim_new`, the same early-interception
     pattern `fha gedcom import` uses (TOOLING §13a2)."""
     p = subs.add_parser(
         'claim',
@@ -5284,16 +5519,42 @@ def build_claim_new_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def build_claim_list_parser() -> argparse.ArgumentParser:
+    """The parser for `fha claim list`, separate for the same reason
+    `build_claim_new_parser`'s is."""
+    parser = argparse.ArgumentParser(
+        prog='fha claim list',
+        description=_LIST_CLI_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument('--around', nargs='+', metavar='ID',
+                        help='Show only the open facts that name these people (p-...) or are '
+                             'on these sources (s-...).')
+    parser.add_argument('--limit', type=int, metavar='N',
+                        help='Show only the first N, and say how many more there are '
+                             '(default: all of them).')
+    parser.add_argument('--json', action='store_true', dest='use_json',
+                        help='Machine-readable: one object with the counts and the same facts, '
+                             'every field. "more" is how many a --limit left off.')
+    parser.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
+    parser.set_defaults(func=_cmd_claim_list)
+    return parser
+
+
+# The words that are a command of their own, not a claim id, after `fha claim`.
+SUBCOMMAND_PARSERS = {'new': build_claim_new_parser, 'list': build_claim_list_parser}
+
+
 def _standalone_main(argv: list[str] | None = None) -> int:
     """Entry point for `python tools/claim.py …`.
 
-    Mirrors `fha.py`'s `_intercept_claim_new`: when the first token is `new`,
-    route to `build_claim_new_parser()` instead of the flat review parser, so
+    Mirrors `fha.py`'s `_intercept_claim_new`: when the first token is `new` or
+    `list`, route to its own parser instead of the flat review parser, so
     `python tools/claim.py new --source … …` works the same as `fha claim new`.
     """
     argv_list = list(argv) if argv is not None else sys.argv[1:]
-    if argv_list and argv_list[0] == 'new':
-        args = build_claim_new_parser().parse_args(argv_list[1:])
+    if argv_list and argv_list[0] in SUBCOMMAND_PARSERS:
+        args = SUBCOMMAND_PARSERS[argv_list[0]]().parse_args(argv_list[1:])
         return args.func(args)
 
     parser = argparse.ArgumentParser(

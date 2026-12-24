@@ -70,6 +70,21 @@ class CooccurPersonTests(unittest.TestCase):
         self.assertEqual(pair['source_count'], 2)
         self.assertEqual(pair['variety'], 2)
 
+    def test_people_only_gives_the_same_pairs_and_nothing_else_is_worked_out(self) -> None:
+        _link_source_people(self.conn, 's-1111111111', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        _link_source_people(self.conn, 's-2222222222', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb')
+        self.conn.commit()
+        whole = cooccur.run_cooccur(self.archive_root)
+
+        with mock.patch.object(cooccur, '_place_cooccurrence', side_effect=AssertionError), \
+                mock.patch.object(cooccur, '_org_recurrence', side_effect=AssertionError):
+            people = cooccur.run_cooccur(self.archive_root, people_only=True)
+        self.assertEqual(len(people['person_pairs']), 1)
+        self.assertEqual(people['person_pairs'], whole['person_pairs'])
+        # Not "none found": what was not looked for is not in the answer.
+        self.assertNotIn('place_pairs', people.data)
+        self.assertNotIn('org_groups', people.data)
+
     def test_existing_relationship_excludes_pair(self) -> None:
         _link_source_people(self.conn, 's-1111111111', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb')
         _link_source_people(self.conn, 's-2222222222', 'p-aaaaaaaaaa', 'p-bbbbbbbbbb')

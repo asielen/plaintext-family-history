@@ -439,16 +439,16 @@ def _intercept_gedcom_import(argv: list[str]) -> int | None:
 
 def _intercept_claim_new(argv: list[str]) -> int | None:
     """
-    Early interception for `fha claim new …` (SPEC §8.4).
+    Early interception for `fha claim new …` (SPEC §8.4) and `fha claim list`.
 
     claim.py's main parser is flat (a positional C-id, plus --status/--value/…
-    for the review/field-edit verb). `new` is not a C-id, so letting the flat
+    for the review/field-edit verb). `new` and `list` are not C-ids, so letting the flat
     parser see it would misread 'new' as the positional claim_id and fail with
     a confusing "not a valid claim ID" instead of running the mint verb.
     Routed here first instead, the same mechanism `fha gedcom import` and
     `fha id check` use (TOOLING §13a2 / §4a).
 
-    Returns an exit code when the first two command tokens are `claim new`, or
+    Returns an exit code when the first two command tokens are one of those, or
     None to let normal argparse handling proceed - so `fha claim <C-id> …` is
     unaffected and still reaches claim.py's registered subparser below.
     """
@@ -499,17 +499,17 @@ def _intercept_claim_new(argv: list[str]) -> int | None:
             j += 1
             continue
         break
-    if j >= len(argv) or argv[j] != 'new':
+    if j >= len(argv) or argv[j] not in ('new', 'list'):
         return None
 
-    from claim import build_claim_new_parser
+    from claim import SUBCOMMAND_PARSERS
     subargv = [tok for tok in argv[j + 1:] if tok != '--debug']
     # Honor a --root supplied before the 'new' word when the subcommand
     # didn't set its own.
     if global_root and '--root' not in subargv \
             and not any(t.startswith('--root=') for t in subargv):
         subargv += ['--root', global_root]
-    args = build_claim_new_parser().parse_args(subargv)
+    args = SUBCOMMAND_PARSERS[argv[j]]().parse_args(subargv)
     return _run(args)
 
 
@@ -703,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
         if result is not None:
             return result
 
-        # Intercept 'claim new' before argparse: the review/field-edit parser
+        # Intercept 'claim new' and 'claim list' before argparse: the review/field-edit parser
         # takes a positional C-id and must stay unchanged (SPEC §8.4).
         result = _intercept_claim_new(argv_list)
         if result is not None:

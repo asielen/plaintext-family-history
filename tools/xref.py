@@ -221,7 +221,7 @@ then runs the same code. A pair is made from one person's claims, so for a
 source or a claim it reads every claim of everyone named on it (`_claims_near`),
 and with each of those claims everyone it names, since who a claim is about is
 read from all its people. Nothing else of the archive is read, apart from the
-tables `claim_links` and `source_copies`, which have no lookup, and the places'
+table `source_copies`, which is read whole, and the places'
 other names and histories when a pair needs them.
 
 What needs a decision comes first: contradictions, then `may disagree`, then
@@ -701,7 +701,8 @@ def _claims_near(conn: sqlite3.Connection, around: _Around) -> tuple[set[str], s
     return people, claims
 
 
-def run_xref(archive_root: Path, around: list[str] | None = None) -> Result:
+def run_xref(archive_root: Path, around: list[str] | None = None, *,
+             with_drafts: bool = False) -> Result:
     """
     Find corroboration/contradiction candidate claim pairs.
 
@@ -711,6 +712,12 @@ def run_xref(archive_root: Path, around: list[str] | None = None) -> Result:
     a group of pairs that agree. `data['around']` is then the ids, merged ones
     followed.
 
+    `with_drafts` also holds the facts `around` asks for against the others when
+    nobody has looked at them yet (`status: suggested`, no `reviewed:` date).
+    The workbench's Review page uses it to show, beside a drafted fact, what the
+    accepted facts say. Two drafts are never paired with each other: neither
+    says anything the archive holds yet.
+
     Returns a `Result` whose `data` is {'status': 'ok'|'failed', 'groups':
     [{'person_id', 'person_name', 'pairs': [{'kind', 'claim_a', 'claim_b'}, …]},
     …], 'unscoped': [{'claim', 'persons'}, …]}.  Result exposes dict-style
@@ -718,7 +725,7 @@ def run_xref(archive_root: Path, around: list[str] | None = None) -> Result:
     `result['groups']` unchanged.
 
     Each claim dict embedded in a pair (or in `unscoped`) carries: id,
-    source_id, source_title, type, date_edtf, place_text, value, and
+    source_id, source_title, type, date_edtf, place_text, value, `negated`, and
     `place_shown`: the place as the claim wrote it, else the registered place's
     whole path, so two towns of one name look like two.
 
@@ -749,7 +756,7 @@ def run_xref(archive_root: Path, around: list[str] | None = None) -> Result:
             if asked is None:
                 result.data = {'status': 'failed', 'groups': [], 'unscoped': []}
                 return result
-        result.data.update(_run_xref_queries(conn, asked))
+        result.data.update(_run_xref_queries(conn, asked, with_drafts))
         return result
     except sqlite3.OperationalError:
         print(
@@ -763,9 +770,17 @@ def run_xref(archive_root: Path, around: list[str] | None = None) -> Result:
         conn.close()
 
 
-def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None) -> dict:
+def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None,
+                      with_drafts: bool = False) -> dict:
     """`run_xref`'s `data`: every pair, or only those around some records."""
     near_people, near_claims = _claims_near(conn, around) if around else (set(), set())
+    drafts: set[str] = set()
+    if around and with_drafts:
+        not_looked_at = {row['id'] for row in conn.execute(
+            f"SELECT id FROM claims WHERE id {_AMONG} AND status = 'suggested' "
+            "AND COALESCE(reviewed, '') = ''", (json.dumps(sorted(near_claims)),))}
+        drafts = not_looked_at & around.claims
+        near_claims -= not_looked_at - drafts       # the drafts nobody asked about stay out
 
     def _rows(sql: str, where: str, ids, order: str = '') -> sqlite3.Cursor:
         """Every row for the whole list; for `--around` those of `ids` only."""
@@ -776,12 +791,13 @@ def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None) -
     claims_by_id = {
         row['id']: dict(row)
         for row in _rows(
-            '''
+            f'''
             SELECT c.id, c.source_id, c.type, c.subtype, c.date_edtf, c.place_id, c.place_text,
                    COALESCE(NULLIF(c.place_text, ''), NULLIF(p.hierarchy, ''), p.name) AS place_shown,
                    c.value, c.negated
             FROM claims c LEFT JOIN places p ON p.id = c.place_id
-            WHERE (c.status = 'accepted' OR (c.status = 'suggested' AND COALESCE(c.reviewed, '') != ''))
+            WHERE (c.status = 'accepted' OR (c.status = 'suggested' AND (
+                   {int(bool(drafts))} OR COALESCE(c.reviewed, '') != '')))
             ''', 'AND c.id', near_claims
         )
     }
@@ -1067,7 +1083,7 @@ def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None) -
             pair_key = frozenset((cid_a, cid_b))
             if around and person_id not in around.people and not pair_key & around.claims:
                 return
-            if pair_key in seen_pairs:
+            if pair_key in seen_pairs or pair_key <= drafts:
                 return
             seen_pairs.add(pair_key)
             claim_a, claim_b = claims_by_id[cid_a], claims_by_id[cid_b]
@@ -1093,10 +1109,18 @@ def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None) -
 
         for ids in by_group.values():
             ids = sorted(set(ids))
+            # A relationship claim can land in more than one per-counterpart
+            # bucket; _try_pair dedupes via seen_pairs.
+            if around and person_id not in around.people:
+                # Only pairs with a claim asked about on one side: a person with
+                # a thousand facts of one kind is not gone through in pairs.
+                for one in around.claims.intersection(ids):
+                    for other in ids:
+                        if other != one:
+                            _try_pair(min(one, other), max(one, other))
+                continue
             for i in range(len(ids)):
                 for j in range(i + 1, len(ids)):
-                    # A relationship claim can land in more than one
-                    # per-counterpart bucket; _try_pair dedupes via seen_pairs.
                     _try_pair(ids[i], ids[j])
 
         for ctype, no_ids in no_counterpart.items():

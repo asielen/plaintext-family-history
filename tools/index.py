@@ -710,6 +710,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS transcripts_fts
 -- `ORDER BY rowid` - the order this build wrote the rows, which is the order
 -- they came back in before these indexes existed).
 CREATE INDEX IF NOT EXISTS idx_claims_source_id ON claims(source_id);
+-- The open facts (`fha claim list`, the workbench's Review page) are a few
+-- hundred among tens of thousands, asked for record by record. This keeps only
+-- those, in that order; `reviewed` is in it so that counting them, and telling
+-- the ones looked at from the rest, never opens the claims table.
+CREATE INDEX IF NOT EXISTS idx_claims_open ON claims(source_id, id, reviewed)
+  WHERE status = 'suggested';
 CREATE INDEX IF NOT EXISTS idx_claim_persons_claim_id ON claim_persons(claim_id);
 CREATE INDEX IF NOT EXISTS idx_claim_persons_person_id ON claim_persons(person_id);
 CREATE INDEX IF NOT EXISTS idx_source_files_source_id ON source_files(source_id);
@@ -722,6 +728,11 @@ CREATE INDEX IF NOT EXISTS idx_search_log_person_id ON search_log(person_id);
 -- changed files. These find a file's or a record's rows, so that saving one
 -- record reads that record's rows and not every table whole.
 CREATE INDEX IF NOT EXISTS idx_persons_path ON persons(path);
+-- The workbench's pairs page goes through the people by name, a few at a time.
+-- It leaves merged people out, which also keeps SQLite from reading everyone
+-- through it for a question that expects the people in the order they were read.
+CREATE INDEX IF NOT EXISTS idx_persons_by_name ON persons(name, id)
+  WHERE COALESCE(merged_into, '') = '';
 CREATE INDEX IF NOT EXISTS idx_persons_merged_into ON persons(merged_into)
   WHERE merged_into IS NOT NULL AND merged_into != '';
 CREATE INDEX IF NOT EXISTS idx_person_files_path ON person_files(path);
