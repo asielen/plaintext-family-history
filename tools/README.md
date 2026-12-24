@@ -33,7 +33,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `convert_mining.py` | fha convert-mining: convert an older transcript-mining output into sources and claims |
 | `cooccur.py` | fha cooccur: connection candidate detection over the claim index |
 | `dates.py` | fha date: convert old-calendar, feast and Hebrew dates (TOOLING §4b) |
-| `doctor.py` | fha doctor: archive health check |
+| `doctor.py` | fha doctor: archive health check. `--live`, `--root` |
 | `event.py` | fha event: start an event record, add and remove its claims, sources and people, and write its story (TOOLING §3e) |
 | `story.py` | fha story: start a narrative under `notes/narratives/`, change its words and its settings, share it (TOOLING §3f) |
 | `fha.py` | the `fha` dispatcher |
@@ -43,6 +43,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `id.py` | fha id: mint and check archive IDs |
 | `index.py` | fha index: build the SQLite query surface. Flags: ids, `--changed`, `--catch-up` (`--changed`, or a full rebuild when a quick update left something waiting: the nightly task), `--dry-run`, `--source`, `--schedule-help`, `--no-wait`, `-v`, `--root` all ✓ implemented. A quick update reads places.yaml, place pages and fha.yaml itself and notes what it cannot settle in `.cache/pending-rebuild-index.txt` (lint W205) |
 | `index_code.py` | Works out which code decides what is in the search index, so an update of the tools rebuilds it only when that code changed. Run by `scaffold.py write-manifest`, which stores the answer in `index_code.json` (TOOLING §2) |
+| `last_check.py` | What the last whole check found, kept in `.cache/findings.sqlite` so `fha report` and `fha doctor` answer at once and say how old it is (TOOLING §3, The kept check) |
 | `lint.py` | fha lint: verify the archive against the spec. Every E and W code in the TOOLING §3 lint table, W191-W193 (narratives, census households, summary and series lines) and W194-W197 and W199 (photos marked for the family site) and W200 (homepage links to sections that moved), W201 (a hand edit inside a generated region), W202 (a place kind not on the list), W203 (a person's page_sections: line) W204 (the shared site out of date after quick builds (plain `fha site`), by how many records wait: under 25 a note, 25-199 a warning, 200 or more, or any privacy change, run `fha site --full` now) and W205 (the search index out of step after quick updates, at the same levels, run `fha index`) included, is ✓ implemented; `tests/test_commands_doc.py` (LintCatalogueTests) fails if the table and the codes lint emits ever differ |
 | `media.py` | fha media: content-hash dedupe and recording-metadata probe for incoming audio and video |
 | `metrics.py` | fha metrics: person completeness checks and archive totals (TOOLING §7a) |
@@ -56,7 +57,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `repositories.py` | fha repositories: which archives and record sites hold a place's records in a year (TOOLING §7c). Flags: `--place`, `--country`, `--year`, `--record`, `--topic`, `--access`, `--limit`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 listed, 1 nothing matched, 2 bad arguments, 3 list or index missing |
 | `relate.py` | fha relate: how are two people related? `--connections` (how records connect two people, SPEC §14), `--suggested`, `--max-named` all ✓ implemented; `--suggested` and `--max-named` turn on `--connections` |
 | `reorganize.py` | fha reorganize: give each multi-file source its own documents folder (SPEC §12.1) |
-| `report.py` | fha report: the session report (research feed) |
+| `report.py` | fha report: the session report (research feed). `--full`, `--section`, `--live`, `--no-wait`, `--root` |
 | `scaffold.py` | fha install / fha update-tools: vendor the operating layer into an archive; also writes manifest.json and `index_code.json` |
 | `serve.py` | fha serve: the local browser workbench (TOOLING_INTERFACE §1b) |
 | `set_aside.py` | fha set-aside: take people and records that do not belong out of the archive, plan first, then `--apply`, and put them back (SPEC §9, TOOLING §3g). Flags: `--group-of`, `--from-file`, `--alone` (a record filed by mistake, out by itself with its claims: the people it names stay, and the plan says which facts and ties no other record gives), `--reason`, `--despite-tie`, `--apply`, `--undo FOLDER` (put a set-aside back: a plan, then `--apply`), `--list` (every set-aside folder and the command that puts it back), `--resume-undo`, `--no-wait`, `--json`, `--root` all ✓ implemented |
