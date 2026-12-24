@@ -1217,50 +1217,7 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
                              {plan.change.key(i.base, i.rel) for i, _there in plan.conflicts})
         out += [*_those_first(history, first, 'changed them'), *_goes_too(first, plan.change.number, word)]
     if by_hand:
-        out.append('fha cannot tell whether somebody changed these, and leaves them alone:' if unsure else
-                   'Somebody changed these by hand or with another program'
-                   + ', or two fha commands did by turns' * bool(by_turns or any(i.shared for i, _there in by_hand))
-                   + ', and that is left alone:')
-        words, others, gone, new, back = [], [], [], [], []    # what he can do about each of them
-        lines = []
-        for item, there in by_hand:
-            now, untouched = moved.get(item.n, (None, False))
-            lines.append(f'  {item.shown}' + (
-                f'  (change {n} changed it too, by turns with this one: {shorten(history.glance(n)["line"], 60)})'
-                if (n := by_turns.get(item.shown)) else f'  (it is {now} now)' if now else _since(item, there)))
-            if now:                           # (one that it made, and he wrote in, has to go in any case)
-                (back if untouched or item.was != _NONE or item.holds or item.edits else new).append(now)
-                continue
-            copy = _earlier_copy(history, plan.change, item) if copies and not redo else None
-            did = ['moved it'] * ((item.holds or item.edits) not in (None, item.n)) + (
-                ['wrote words into it'] * bool(item.edits))
-            if copy:
-                lines[-1] += f'\n    the earlier one, from before the command: {copy}'
-            elif did and copies and not redo:
-                lines[-1] += '\n    no earlier copy of it is kept, because that command only ' + ' and '.join(did)
-            if there[0] == 'file' and _NONE in (item.was, item.now) and not (item.holds or item.edits):
-                new.append(item.shown)
-            elif copy:
-                (gone if there == _NONE else words if item.now != _CHANGED_SINCE and
-                 item.rel.lower().endswith(_TEXT_SUFFIXES) else others).append(item.shown)
-        out += lines[:_LONG_LIST] + [f'  and {len(lines) - _LONG_LIST:,} more'] * (len(lines) > _LONG_LIST)
-        rest = {i.n for i in plan.change.changed()} - {i.n for i, _there in plan.conflicts}
-        earlier = len(words + others + gone)
-        if words and not rest and len(by_hand) == 1:
-            out.append('Your own words are only in that file. To undo it by hand, open both files and copy '
-                       'what you want from the earlier one.')
-        elif earlier + len(new) + len(back) == len(plan.conflicts):
-            steps = [f'Move {_some(back)} back to where {"it was" if len(back) == 1 else "they were"}.'
-                     ] * bool(back) + [
-                f'Copy your own words out of {_some(words)}.'] * bool(words) + [
-                f'Keep a copy of {_some(others)} outside the archive, on your desktop for instance.'
-            ] * bool(others) + [
-                f'Put the earlier {"file in its place" if earlier == 1 else "files in their places"}.'
-            ] * bool(earlier) + [
-                f'Move {_some(new)} out of the archive, to your desktop for instance.'] * bool(new) + [
-                'Run this again.'] + ['Type your words back in.'] * bool(words)
-            out += [f'To have {"the rest" if rest and len(back) < len(plan.conflicts) else "it"} {word} all the same:',
-                    *(f'  {n}. {step}' for n, step in enumerate(steps, 1))]
+        out += _by_hand(history, plan, by_hand, by_turns, moved, unsure, copies and not redo)
     if redo and copies and (its := [copy for item, _there in plan.conflicts if item.rel.lower().endswith(
             _TEXT_SUFFIXES) and (copy := _earlier_copy(history, plan.change, item))]):
         out.append(f'What change {plan.change.number} had written is kept, for you to copy from: {_some(its)}')
@@ -1270,6 +1227,88 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
                    f'  {fha_launcher()} set-aside --undo {folder}')
     out.append('Nothing was changed.')
     raise _Refused('\n'.join(out))
+
+
+def _by_hand(history: _History, plan: _Plan, by_hand: list, by_turns: dict[str, int],
+             moved: dict[int, tuple[str, bool]], unsure: bool, copies: bool) -> list[str]:
+    """What to say of files that somebody has changed by hand, or moved: what
+    is the matter with each, where the earlier one is, and what he can do."""
+    change, lines = plan.change, []
+    back, lost, words, others, gone, new = [], [], [], [], [], []      # what he can do about each of them
+    for item, there in by_hand:
+        now, untouched = moved.get(item.n, (None, False))
+        lines.append(f'  {item.shown}' + (
+            f'  (change {n} changed it too, by turns with this one: {shorten(history.glance(n)["line"], 60)})'
+            if (n := by_turns.get(item.shown)) else f'  (it is {now} now)' if now else _since(item, there)))
+        if now:                               # (one that it made, and he wrote in, has to go in any case)
+            (back if untouched or item.was != _NONE or item.holds or item.edits else new).append(now)
+            continue
+        own, copy = change.original(item), _earlier_copy(history, change, item) if copies else None
+        if own and any(i.holds == own.n and i is not item and change.as_left(i, _look(i.path)) for i in change.items):
+            own = None                        # this is a copy of a scan, and that is whole
+        if copy:
+            lines[-1] += f'\n    the earlier one, from before the command: {copy}'
+        if there[0] == 'file' and _NONE in (item.was, item.now) and not own:
+            new.append(item.shown)
+        elif copy:
+            (gone if there == _NONE else words if item.now != _CHANGED_SINCE and
+             item.rel.lower().endswith(_TEXT_SUFFIXES) else others).append(item.shown)
+        elif copies and own and (item.edits or own is not item):
+            lines[-1] += '\n    no earlier copy of it is kept, because that command only ' + ' and '.join(
+                [f'moved it from {own.shown}'] * (own is not item) + ['wrote words into it'] * bool(item.edits))
+            lost.append((item, there))
+    out = ['fha cannot tell whether somebody changed these, and leaves them alone:' if unsure else
+           'Somebody changed these by hand or with another program'
+           + ', or two fha commands did by turns' * bool(by_turns or any(i.shared for i, _there in by_hand))
+           + ', and that is left alone:',
+           *lines[:_LONG_LIST], *[f'  and {len(lines) - _LONG_LIST:,} more'] * (len(lines) > _LONG_LIST)]
+    rest = {i.n for i in change.changed()} - {i.n for i, _there in plan.conflicts}
+    earlier = len(words + others + gone)
+    if words and not rest and len(by_hand) == 1:
+        return [*out, 'Your own words are only in that file. To undo it by hand, open both files and copy '
+                      'what you want from the earlier one.']
+    if change.is_undo and len(new + back) < len(by_hand):
+        return [*out, 'To do it again, run that command again.']
+    if earlier + len(new + back + lost) < len(plan.conflicts):
+        return out + ['That change can only be undone by hand.'] * (copies and len(by_hand) == len(plan.conflicts))
+
+    def they(names: list, one: str, more: str) -> str:
+        return one if len(names) == 1 else more
+    keep = others + [item.shown for item, there in lost if there[0] == 'file']
+    first, or_else = _get_back(change, [item for item, _there in lost]) if lost else ([], [])
+    steps = [f'Move {_some(back)} back to where {they(back, "it was", "they were")}.'] * bool(back) + [
+        f'Copy your own words out of {_some(words)}.'] * bool(words) + [
+        f'Keep a copy of {_some(keep)} outside the archive, on your desktop for instance.'] * bool(keep) + first + [
+        f'Put the earlier {"file in its place" if earlier == 1 else "files in their places"}.'] * bool(earlier) + [
+        f'Move {_some(new)} out of the archive, to your desktop for instance.'] * bool(new) + [
+        'Run this again.'] + ['Type your words back in.'] * bool(words)
+    out += [f'To have {"the rest" if rest and len(back) < len(plan.conflicts) else "it"} '
+            f'{"made again" if change.is_undo else "taken back"} all the same:',
+            *(f'  {n}. {step}' for n, step in enumerate(steps, 1)), *or_else]
+    return out
+
+
+def _get_back(change: _Kept, lost: list[_Item]) -> tuple[list[str], list[str]]:
+    """How he gets files back that a command only moved, and that have been
+    deleted or changed since: what to do, and what else if that fails. (The scan
+    of a document is the same as the copy of it that was filed. A photo has a
+    keyword in it then.)"""
+    filed = [(item, i) for item in lost if (own := change.original(item))
+             for i in change.places_of(own.base, own.rel) if i is not item and i.now[0] == 'file']
+    same = {item.shown: i.shown for item, i in filed
+            if i.now[:2] == item.now[:2] and not i.edits and change.as_left(i, _look(i.path))}
+    if len(same) == len(lost) <= 3:
+        return [f'Copy {copy} to {name}.' for name, copy in same.items()], []
+    names = {_fold(i.shown) for _item, i in filed}
+    made = [rid for i in change.changed() if i.was == _NONE and i.rel.startswith('sources/')
+            and _look(i.path)[0] == 'file' and any(name in _fold(_text_of(_read(i.path))) for name in names)
+            for rid in sorted(_ids_in(os.path.basename(i.rel)))]
+    it, was, record = ('it', 'it was', 'record') if len(lost) == 1 else ('them', 'they were', 'records')
+    return [f'Put {_some([item.shown for item in lost])} back as {was}. The recycle bin or a backup may have {it}.'
+            ], [f'If you cannot get {it} back, ' + (
+                f'take the {record} out of the archive instead:\n  {fha_launcher()} set-aside '
+                f'{" ".join(made if len(made) <= 3 else ["S-ID"])} --alone --reason "Filed by mistake"' if made else
+                'that change can only be undone by hand.')]
 
 
 def _look_for_gone(history: _History, plan: _Plan,

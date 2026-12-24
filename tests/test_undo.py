@@ -45,6 +45,7 @@ from _lib import (  # noqa: E402
     PUBLISH_KEYWORD, Result, load_fha_yaml, photoindex_status, result_fail, shell_quote,
 )
 from index_equivalence import assert_matches_full_rebuild  # noqa: E402
+from keyword_fixture_files import EXIFTOOL, fixture_bytes  # noqa: E402
 from test_undo_commands import (  # noqa: E402
     CAESAR, CAESAR_RECORD, CALVIN, CENSUS, CENSUS_RECORD, JAMES_RECORD, LETTER, SET_ASIDE, SUGGESTED,
     THOMAS, THOMAS_RECORD, Keyboard, act, make_archive, run, somebody_new, tree,
@@ -544,7 +545,8 @@ class TestHeHasGoneOnSince(Undo):
         self.write(THOMAS_RECORD, self.text(THOMAS_RECORD) + '\nMine.\n')
         said = self.fha('undo --redo 2 --yes', gives=2)
         self.assertIn(f'Somebody changed these by hand or with another program, and that is left alone:\n  '
-                      f'{THOMAS_RECORD}\nWhat change 2 had written is kept, for you to copy from: ', said)
+                      f'{THOMAS_RECORD}\nTo do it again, run that command again.\n'
+                      'What change 2 had written is kept, for you to copy from: ', said)
 
 
 class TestARecordTheCommandMade(Undo):
@@ -722,6 +724,103 @@ class TestHeMovedAFileSince(Undo):
         self.assertIn('Taken back. Every file is as it was before that command.', self.fha('undo --yes', gives=0))
         self.assertEqual(self.text('inbox/mill-letter.txt'), LETTER)
         self.assertEqual(tree(self.archive), self.before)
+
+
+class TestTheFileAsItCameIsGone(Undo):
+    """A filing moves it to inbox/processed, where he may delete it when he
+    likes, and keeps no other copy. Undone after that, it could not come back,
+    so the undo is refused, and he hears what he can do."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write('inbox/mill-letter.txt', LETTER)
+        self.path('inbox/porch.jpg').write_bytes(fixture_bytes('.jpg'))
+        self.before = tree(self.archive)
+
+    def original(self, words: str) -> tuple[Path, str]:
+        """File something: where the original is after that, and the copy."""
+        self.fha(words)
+        name = re.search(r'inbox/(\S+)', words).group(1)
+        return self.path(f'inbox/processed/{name}'), next(
+            n for n in tree(self.archive) if n not in self.before
+            and n.startswith(('documents/', 'photos/')) and not n.endswith('/'))
+
+    def refused(self, name: str) -> str:
+        there = tree(self.archive)
+        said = self.fha('undo --yes', gives=2)
+        self.assertEqual(tree(self.archive), there)
+        self.assertIn(f'  inbox/processed/{name}', said)
+        self.assertIn('\n    no earlier copy of it is kept, because that command only moved it from '
+                      f'inbox/{name}\nTo have the rest taken back all the same:\n  1. ', said)
+        return said
+
+    def test_the_scan_that_was_filed_is_as_good(self):
+        for his in (None, 'His own words.\n'):    # what is in the original by then
+            original, scan = self.original(FILING)
+            original.unlink()
+            if his:
+                original.write_text(his, encoding='utf-8')
+            said = self.refused(original.name)
+            if his:
+                self.assertIn(f'  1. Keep a copy of inbox/processed/{original.name} outside the archive, ', said)
+            self.assertIn(f'. Copy {scan} to inbox/processed/{original.name}.\n', said)
+            self.assertRegex(said, r'  \d\. Run this again\.\nNothing was changed')
+            shutil.copy2(self.path(scan), original)
+            self.assertIn('Every file is as it was before that command.', self.fha('undo --yes', gives=0))
+            self.assert_as_it_was()
+
+    def test_he_has_written_in_that_one_too(self):
+        """It is in the recycle bin, or the record has to go some other way.
+        That is the record of this one, not of all he filed with it."""
+        original, scan = self.original(FILING)
+        original.rename(self.top / 'recycle bin.txt')
+        self.write(scan, LETTER + 'He typed the rest.\n')
+        said = self.refused(original.name)
+        self.assertIn(f"""
+  1. Put inbox/processed/{original.name} back as it was. The recycle bin or a backup may have it.
+  2. Move {scan} out of the archive, to your desktop for instance.
+  3. Run this again.
+If you cannot get it back, take the record out of the archive instead:
+""", said)
+        (self.top / 'recycle bin.txt').rename(original)
+        self.path(scan).rename(self.top / 'mine.txt')
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_the_record_can_be_taken_out(self):
+        self.path('inbox/scans').mkdir()
+        for name in ('mill', 'farm'):
+            self.write(f'inbox/scans/{name}.txt', f'{name}: {LETTER}')
+        self.fha('process inbox/scans/* --type letter --yes')
+        self.path('inbox/processed/scans/farm.txt').unlink()
+        filed = next(p for p in self.path('documents').rglob('farm_s-*'))
+        filed.write_text('He typed the rest.\n', encoding='utf-8')
+        said = self.refused('scans/farm.txt')
+        words = re.search(r'If you cannot get it back, take the record out of the archive instead:\n  \S*fha (.+)\n',
+                          said).group(1)
+        self.assertRegex(words, r'^set-aside s-\w{10} --alone --reason "Filed by mistake"$')
+        self.fha(words)                       # it shows what it will do
+        self.fha(f'{words} --apply', 'y\n')
+        self.assertEqual([len(list(self.path('sources').rglob(f'{name}_s-*.md'))) for name in ('mill', 'farm')], [1, 0])
+
+    @unittest.skipUnless(EXIFTOOL, 'needs exiftool')
+    def test_a_photo(self):
+        """The copy has a keyword in it, so that one will not do. When it was
+        that copy that another program wrote in, nothing is lost."""
+        words = 'process inbox/porch.jpg --type photo --title "The porch"'
+        original, photo = self.original(words)
+        original.rename(self.top / 'recycle bin.jpg')
+        said = self.refused(original.name)
+        self.assertIn('  1. Put inbox/processed/porch.jpg back as it was. ', said)
+        self.assertIn('take the record out of the archive instead:\n', said)
+        (self.top / 'recycle bin.jpg').rename(original)
+        self.path(photo).write_bytes(self.path(photo).read_bytes() + b'another program')
+        said = self.fha('undo --yes', gives=2)
+        self.assertIn(f'left alone:\n  {photo}\nTo have the rest taken back all the same:\n  1. Move {photo} out of '
+                      'the archive, to your desktop for instance.\n  2. Run this again.\nNothing was changed.', said)
+        self.path(photo).rename(self.top / 'mine.jpg')
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
 
 
 class TestItStopsPartWay(Undo):

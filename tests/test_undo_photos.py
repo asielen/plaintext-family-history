@@ -640,7 +640,8 @@ class TestWhatIsKeptOfIt(Photos):
 
     def test_there_is_no_earlier_copy_to_point_him_to(self):
         for command, name, did in ((self.once, '1962/wedding.jpg', 'wrote words into it'),
-                                   (self.after_a_move, 'moved.jpg', 'moved it and wrote words into it')):
+                                   (self.after_a_move, 'moved.jpg',
+                                    'moved it from photos/1962/wedding.jpg and wrote words into it')):
             with self.command():
                 command(lambda: None)
             (self.photos / name).write_bytes(b'cropped')
