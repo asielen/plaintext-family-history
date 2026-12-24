@@ -1217,7 +1217,9 @@ class _Photos:
             if kind == 2:
                 shows[path.casefold()].add(word)
             if kind != 1 or not by_face_name.get(word, set()) & said[group]:
-                said[group].add(word if kind == 1 else related_keyword_target(word) or normalize_id(word or ''))
+                # The code of a record since joined to another means the one that was kept.
+                said[group].add(word if kind == 1 else self.arch.canon(
+                    related_keyword_target(word) or normalize_id(word or '')))
         theirs = withheld & going
         keeps = theirs | {name for name, people in by_face_name.items() if people & theirs}
         for sid in self.arch.sources:

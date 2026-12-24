@@ -732,6 +732,21 @@ class HeldForHerTests(_Case):
             conn.commit()
         self.assertIn(PICNIC, self.held())
 
+    def test_a_photo_with_the_code_of_a_record_since_joined(self) -> None:
+        # The kept record names her and does not list the photo, which has
+        # the code of the record that was joined to it.
+        joined = 's-j01ned0001'
+        self.picture(PICNIC, EDWIN, f'SOURCE: {joined}')
+        self.edit(MARRIAGE, f'id: {MARRIAGE_SRC}\n',
+                  f'id: {MARRIAGE_SRC}\naliases: [{MARRIAGE_SRC}, {joined}]\n')
+        self.read_again()
+        self.build()
+        self.assertEqual(self.where(PICNIC), set())
+        self.she_goes('--apply')
+        self.read_again()
+        self.build()
+        self.assertEqual(self.where(PICNIC), set())
+
     def test_a_record_that_names_nobody_goes_with_her(self) -> None:
         # It kept no photo home itself, so its picture of her would come out.
         picnic = 's-p1cn1c0001'
