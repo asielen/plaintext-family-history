@@ -386,6 +386,7 @@ class RollbackTests(_Base):
             code, _out, err = self.a.apply()
         self.assertNotEqual(code, EXIT_CLEAN)
         self.assertIn('putting things back could not finish', err)
+        self.assertIn('use the `fha undo` command below', err)
         self.assertIn(set_aside.SET_ASIDE_JOURNAL, err)
         self.assertEqual(len(list((self.a.root / 'set-aside').glob('*/UNFINISHED.json'))), 1)
         code, out, err = self.a.cli('--resume-undo')

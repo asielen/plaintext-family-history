@@ -285,6 +285,7 @@ from _lib import (
     BackupRefused,
     EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES,
     ExiftoolUnavailableError,
+    could_not_undo,
     exiftool_apart,
     exiftool_tmp_of,
     find_archive_root,
@@ -405,6 +406,7 @@ _PHOTO_FILING_FOLDER_DEFAULT = PHOTO_FILING_FOLDER_DEFAULT
 # sits inside `inbox/` itself (SPEC-visible, not a tool-internal holding pen)
 # and the issue's own acceptance test names it literally, `inbox/processed/`.
 _INBOX_PROCESSED_DIRNAME = INBOX_PROCESSED_DIRNAME
+_LINT_NAMES_IT = '`fha lint` names a file that is left without its record (W218), and how to file it again.'
 
 # A filename already carrying an S-id (e.g. a re-run of a processed document).
 _FILENAME_SOURCE_ID_RE = FILENAME_SOURCE_ID_RE
@@ -3142,9 +3144,7 @@ def process_document(
                 report['rollback_incomplete'] = True
             print(f'ERROR: processing failed, and the rollback could not finish: {e}',
                   file=sys.stderr)
-            print('Could not undo: ' + '; '.join(failed) + '.', file=sys.stderr)
-            print('The archive may be inconsistent. `fha lint` names a file that is left '
-                  'without its record (W218), and how to file it again.', file=sys.stderr)
+            print(could_not_undo(failed, _LINT_NAMES_IT), file=sys.stderr)
         else:
             print(f'ERROR: processing failed, rolled back: {e}', file=sys.stderr)
         return EXIT_FAILURE
@@ -3726,10 +3726,7 @@ def process_photo_group(
                 report['rollback_incomplete'] = True
             print(f'ERROR: processing the variation set failed, and the rollback '
                   f'could not finish: {e}', file=sys.stderr)
-            print('Could not undo: ' + '; '.join(failed) + '.', file=sys.stderr)
-            print(f'The archive may be inconsistent - a photo may still carry a '
-                  f'SOURCE: {sid} keyword pointing at a record that is gone. `fha lint` '
-                  'names it (W218), and how to file it again.', file=sys.stderr)
+            print(could_not_undo(failed, _LINT_NAMES_IT), file=sys.stderr)
         else:
             print(f'ERROR: processing the variation set failed, rolled back: {e}', file=sys.stderr)
         return EXIT_FAILURE
@@ -4808,11 +4805,7 @@ def process_bundle(
                 report['rollback_incomplete'] = True
             print(f'ERROR: filing the bundle failed, and the rollback could not '
                   f'finish: {e}', file=sys.stderr)
-            print('Could not undo: ' + '; '.join(failed) + '.', file=sys.stderr)
-            print('The archive may be inconsistent - a file may still sit in its '
-                  'destination or a photo may still carry a SOURCE keyword with no '
-                  'record. `fha lint` names such a file (W218), and how to file it '
-                  'again.', file=sys.stderr)
+            print(could_not_undo(failed, _LINT_NAMES_IT), file=sys.stderr)
         else:
             print(f'ERROR: filing the bundle failed, rolled back: {e}', file=sys.stderr)
         return EXIT_FAILURE
@@ -6171,10 +6164,8 @@ def _attach_more_engine(
         if failed:
             print(f'ERROR: attach failed, and the rollback could not finish: {e}',
                   file=sys.stderr)
-            print('Could not undo: ' + '; '.join(failed) + '.', file=sys.stderr)
-            print('The archive may be inconsistent. Run `fha doctor` to see what is '
-                  'off; `fha reconcile` re-ties a renamed file to its record.',
-                  file=sys.stderr)
+            print(could_not_undo(failed, 'run `fha doctor` to see what is off; `fha reconcile` '
+                                         're-ties a renamed file to its record.'), file=sys.stderr)
         else:
             print(f'ERROR: attach failed, rolled back: {e}', file=sys.stderr)
         return EXIT_FAILURE
@@ -8371,10 +8362,9 @@ def _filed_apart(args: argparse.Namespace, archive_root: Path, fha_config: dict,
     return None
 
 
-def _undo_first(args: argparse.Namespace) -> str:
-    """What to do when filing something failed and left it half done."""
-    root = f' --root {shell_quote(args.root)}' if args.root else ''
-    return f'Run `{fha_launcher()} undo{root}` to put it back as it was, then the same command again.'
+# What to do when filing something failed and left it half done. The command for
+# that is the last line of all (`undo.recording`).
+_UNDO_FIRST = 'Put it back as it was first, with the command below, then run this one again.'
 
 
 def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list[tuple[str, str]],
@@ -8426,7 +8416,7 @@ def _file_batch(args: argparse.Namespace, ready: list[_BatchItem], skipped: list
             print('\nThis one failed and could not be put back as it was, so the filing stopped there:')
             _list_with_reasons([last])
             if kept:
-                print(_undo_first(args))
+                print(_UNDO_FIRST)
         if failed:
             print('\nFailed, and left where they were:')
             _list_with_reasons(failed)
@@ -9005,7 +8995,7 @@ def _run_process(args: argparse.Namespace) -> int:
             rc = _file_this(args, item, archive_root, fha_config, file_path)
         finally:
             if rc not in (EXIT_CLEAN, EXIT_WARNINGS) and not_put_back():
-                print(_undo_first(args), file=sys.stderr)
+                print(_UNDO_FIRST, file=sys.stderr)
     return rc
 
 

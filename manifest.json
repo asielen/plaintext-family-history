@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "8f1545829833d6459d1439b52c734b82afc49634c8ea6fc6b9046e7bec5abe3c",
+      "sha256": "4715872684d7e8c7bcb86a9ba611180c622354e0b7da45fd36783d9cb5eeba94",
       "spec_version": "2.97",
       "src": "tools/_lib.py"
     },
@@ -1702,7 +1702,7 @@
     {
       "path": ".fha/tools/doctor.py",
       "category": "operating",
-      "sha256": "88c69226618130c03da3b1c29c59e5755b1335c83540fdd0d7fd976523440fbf",
+      "sha256": "52a3c10315c1f8874cb7057b4d246e368d10e39ca06725733ceff01367bd2870",
       "spec_version": "2.97",
       "src": "tools/doctor.py"
     },
@@ -1814,7 +1814,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "d3e9a0e54ed1aaafbdb6eb41094b8a39b25d6f7bffa7179026d89c7c74b20af8",
+      "sha256": "91dbbda7fecd47bb8982a0feaf8ddf52495abbcf217466fe021585e1f8c12bbb",
       "spec_version": "2.97",
       "src": "tools/process.py"
     },
@@ -2066,7 +2066,7 @@
     {
       "path": ".fha/tools/set_aside.py",
       "category": "operating",
-      "sha256": "1ef4e7275127da5cafcbf04a0f122076b30b1d01457f3c353bc32808527b446d",
+      "sha256": "fed511e0c7f292da07eeb4f2730f6679ca6ad8a5c1f567fae9d805863e96b2a4",
       "spec_version": "2.97",
       "src": "tools/set_aside.py"
     },
@@ -2248,7 +2248,7 @@
     {
       "path": ".fha/tools/source.py",
       "category": "operating",
-      "sha256": "cefb126dfc4316d159d283ff14937c0ba4f5dd5abfc51f1eb5d95f93488afe86",
+      "sha256": "8bc75b35f84f75c8087bd1774ee2f207672ea4226bdde3272bf8416e20991a66",
       "spec_version": "2.97",
       "src": "tools/source.py"
     },
@@ -2871,7 +2871,7 @@
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "edc5854f6164bb32afcc1d799e0e3ba80c3edf3a7264f4d43b5c9207f28a0583",
+      "sha256": "55a786c3decc73fba0c0d47b082218674f929477e784e712b2cbb8b3661369ed",
       "spec_version": "2.97",
       "src": "tools/undo.py"
     },
@@ -3006,7 +3006,7 @@
     {
       "path": "docs/SETUP_FROM_ZIP.md",
       "category": "operating",
-      "sha256": "cac5cd784a199d3aff4b80ee0caa46e933d476fa590e41c7530df4aaadcffa27",
+      "sha256": "efaffcc189a5bd9f00049a226a0dcc6d3e76c01c4067e381d702528c2719a3cc",
       "spec_version": "2.97"
     },
     {
@@ -3019,14 +3019,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "998bb56ce51fd1d9dbdba03ddbf8aad3da61f7ff84a50f008ead356aed564954",
+      "sha256": "1a05aa372fc7a401c27a5f09f38678bf961a47de61f1f2fe6933342bde6e9139",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "23b141870ec1c869bdb76c1e9e7e645a57a69dffb80b472ff672bec1ccf35ca2",
+      "sha256": "e212aeb0749f5247872978475e1312f1dffece2c327250c62b27b877047c7626",
       "spec_version": "2.97"
     },
     {

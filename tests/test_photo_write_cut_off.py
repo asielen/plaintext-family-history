@@ -454,6 +454,7 @@ class RealExiftoolCutOffTests(unittest.TestCase):
         for why in (_lib.write_embedded_keywords(self.photo, add=[SOURCE], backup=backup, command='t'),
                     _lib.write_photo_comment(self.photo, 'AI: the farm', backup=backup, command='t')):
             self.assertIn('do not delete it', why)
+            self.assertIn('undo --list` still has the change that was cut off, `fha undo` with its number', why)
         self.assertTrue([p.read_bytes() for p in both] == before)
 
     def put_back(self) -> None:

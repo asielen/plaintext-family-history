@@ -8555,8 +8555,8 @@ class OriginalBackup:
         self._pending.append((
             'warning',
             'No safety copies are being kept. fha is about to write keywords or '
-            f'captions into your {what}, and there is no copy to '
-            'fall back on if a write is interrupted. Add one line to fha.yaml to '
+            f'captions into your {what}. `fha undo` can take that back for about a month, '
+            f'but after that no copy of the {unit} as they were is left. Add one line to fha.yaml to '
             f'keep one pristine copy of each {each} before it is first written to:\n'
             '  originals_backup: D:/PhotoOriginals\n'
             f'(any folder outside your archive; copies are made once per {each}, '
@@ -8998,7 +8998,8 @@ def half_written(path: Path, *, tidy: bool = False, then: str = ' and run this a
                 tmp.unlink()
         return None
     return (f'{path} was left alone, because an earlier change to it was cut off half way and it '
-            f'may be damaged. ' + _settle_words(path, then))
+            f'may be damaged. If `{fha_launcher()} undo --list` still has the change that was cut off, '
+            f'`fha undo` with its number puts {path.name} back as it was. If not: ' + _settle_words(path, then))
 
 
 def leftover_words(photo: Path, then: str = ' and run this again') -> str:
@@ -18383,6 +18384,13 @@ def run_undo_steps(undo: list) -> list[str]:
         except Exception as undo_exc:
             failed.append(f'{desc} ({undo_exc})')
     return failed
+
+
+def could_not_undo(failed: list[str], otherwise: str) -> str:
+    """What a command that failed says when it could not put everything back
+    either. The way back comes below it, as the last line (`undo.recording`)."""
+    return ('Could not undo: ' + '; '.join(failed) + '. To put that back, use the `fha undo` command below. '
+            f'If it cannot, {otherwise}')
 
 
 def is_working_copy(archive_root: str | Path) -> bool:

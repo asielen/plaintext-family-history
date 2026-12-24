@@ -116,9 +116,12 @@ class CutShortBase(BatchBase):
         self.setUp()
 
     def run_cli(self, *argv):
-        """`fha process`, which remembers what it changes."""
-        with undo.recording(['process', *argv], archive_root=self.archive):
-            return super().run_cli(*argv)
+        """`fha process`, which remembers what it changes, and what comes
+        after it when it failed."""
+        with undo.recording(['process', *argv], archive_root=self.archive, quiet=True) as kept:
+            code, out, err = super().run_cli(*argv)
+            kept.failed = code == EXIT_FAILURE
+        return code, out, err + (f'{kept.notice}\n' if kept.notice else '')
 
     def cut_short(self, *argv, at=10 ** 9, early=True, before=None, nth=1):
         """File, and have it killed at the `at`th thing that does to the disk,
@@ -349,7 +352,7 @@ class OnlyExiftoolDied(CutShortBase):
     def assert_he_hears_no_more_of_it(self, said):
         self.assertEqual(len(self.torn), 1)
         self.assertIn('exiftool stopped with exit code 9', said)
-        for word in ('damaged', '_exiftool_tmp', ' undo'):
+        for word in ('damaged', '_exiftool_tmp', 'back as it was'):
             self.assertNotIn(word, said)
         self.assertEqual([name for name in self.held() if name.endswith('_exiftool_tmp')], [])
         self.assertEqual((self.notices('inbox/none.txt', 'x'), self.doctor()[0]), ([], []))
@@ -458,7 +461,8 @@ class OnlyExiftoolDied(CutShortBase):
                 self.assertRegex(out + err, r'farm\.png was cut off half way and it may be damaged\. fha kept it '
                                             r'as it was before, and `\S*fha undo` puts that one back\.')
                 self.assertNotIn('_exiftool_tmp', out + err)
-                self.assertRegex(out + err, r'Run `\S*fha undo.*` to put it back as it was, then the same')
+                self.assertIn('Put it back as it was first, with the command below, then run this one again.', out + err)
+                self.assertRegex(out + err, r'\nTo put that one back as it was: \S*fha undo \d+\n$')
                 if many:
                     self.assertIn('could not be put back as it was, so the filing stopped there:', out)
                     self.assertIn('Not reached, and left where they were:\n  inbox/z.png', out)
@@ -713,7 +717,7 @@ class WhatSettlesIt(CutShortBase):
         first, before = self.archive, photograph(self.archive)
         self.archive = first.parent / 'a copy'
         shutil.copytree(first, self.archive)
-        with mock.patch.object(undo, '_JUST_AFTER', 0):         # (he was not that quick)
+        with mock.patch.object(undo, '_JUST_AFTER', -1):        # (he was not that quick)
             self.assertEqual(self.undo()[0], EXIT_CLEAN)
         self.assertTrue((self.archive / 'inbox/scans/birch.txt').is_file())
         self.assertEqual(self.notices('inbox/scans/*'), [])
@@ -817,10 +821,11 @@ class OneThatCannotBePutBack(CutShortBase):
 
     def test_one_of_many(self):
         self.fail_here = self.lose_the_original
-        code, out, _err = self.run_cli(*self.letters)
+        code, out, err = self.run_cli(*self.letters)
         self.assertEqual((code, len(self.records())), (EXIT_FAILURE, 1))
         self.assertIn('could not be put back', out)
-        self.assertIn(f'\nRun `{_lib.fha_launcher()} undo --root ', out)
+        self.assertIn(f'\n{process._UNDO_FIRST}\n', out)
+        self.assertEqual(err, f'To put that one back as it was: {_lib.fha_launcher()} undo 2\n')
         self.assertIn(' at inbox/scans/birch.txt (1 of 3 was filed). ', self.notices('inbox/scans/*')[0])
         self.assertEqual(self.undo()[0], EXIT_CLEAN)
         self.assertEqual(self.held()['inbox/scans/birch.txt'], b'letter' * 2)
@@ -831,7 +836,7 @@ class OneThatCannotBePutBack(CutShortBase):
     def test_one_by_itself(self):
         self.fail_here = self.lose_the_original
         _code, _out, err = self.run_cli('inbox/scans/birch.txt')
-        self.assertIn(f'\nRun `{_lib.fha_launcher()} undo --root ', err)
+        self.assertIn(f'\n{process._UNDO_FIRST}\nTo put that one back as it was: {_lib.fha_launcher()} undo 1\n', err)
         self.assertEqual(len(self.notices('inbox/scans/*')), 1)
         self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, self.before))
 
@@ -844,7 +849,7 @@ class OneThatCannotBePutBack(CutShortBase):
                 self.start_again()
                 self.fail_here = how
                 _code, out, err = self.run_cli(*names)
-                self.assertNotIn(' undo', out + err)
+                self.assertNotIn('back as it was', out + err)
                 self.assertEqual((self.notices('inbox/scans/*'), self.doctor()[0]), ([], []))
 
     def stop(self):

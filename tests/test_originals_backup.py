@@ -181,7 +181,7 @@ class BackupHelperTests(unittest.TestCase):
             warnings = [m for m in backup.drain_messages() if m[0] == 'warning']
             self.assertEqual(len(warnings), 1)
             self.assertIn('originals_backup', warnings[0][1])
-            self.assertIn('no copy to fall back on', warnings[0][1])
+            self.assertIn('`fha undo` can take that back for about a month', warnings[0][1])
             # Drained: a second pass says nothing more.
             self.assertEqual(
                 [m for m in backup.drain_messages() if m[0] == 'warning'], [])

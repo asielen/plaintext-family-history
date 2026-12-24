@@ -1769,6 +1769,9 @@ class _Recorder(_Change):
                 self.notice = self._notice()
             if inner is not None and not alone:
                 inner.drop()                  # it is one change
+            if cut and self.failed and not self.notice:
+                self.notice = ('To put that one back as it was: '
+                               f'{fha_launcher()} undo {(inner if alone else self).log.number}')
             self.close()
 
     def close(self) -> None:
@@ -1850,7 +1853,7 @@ class _Recorder(_Change):
                     self._note(item.final())
             self._note(end, sync=True)
             self.ended = True
-            if self.failed and not (self._at or self._mark):    # (one in many parts says so itself)
+            if self.failed and not (self._at or self._mark):    # (or `finish` says it of the part that failed)
                 self.notice = ('Not all of this was done. To put back what was changed: '
                                f'{fha_launcher()} undo {self.log.number}')
         if not cut or up_to:

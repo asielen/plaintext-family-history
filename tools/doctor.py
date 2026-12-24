@@ -1830,7 +1830,8 @@ def _check_originals_backup(archive_root: Path, fha_config: dict, lines: list[st
                else 'D:/PhotoOriginals')
     lines.append(
         'safety copies: not set up - fha writes ID keywords into your photos and '
-        'scans, and right now no copy of a file is kept before it does  next: add '
+        'scans. `fha undo` can take that back for about a month, but after that no '
+        'copy of a file as it was is left  next: add '
         f'this line to {archive_root / "fha.yaml"}:\n'
         f'    originals_backup: {example}\n'
         '  (any folder outside your archive and your photo and document folders '

@@ -288,6 +288,7 @@ from _lib import (
     scan_person_record_ids,
     restore_undo_copy,
     run_undo_steps,
+    could_not_undo,
     slugify,
     SOURCE_FRONTMATTER_KEY_ORDER,
     scan_person_merge_survivors,
@@ -3384,8 +3385,8 @@ def _undo_failed_text(what_happened: str, failed: list[str]) -> str:
     left undone (a document's step names where its original bytes are kept)
     and the commands that help. One wording for a failure and for Ctrl+C."""
     return (f'{what_happened[0].upper()}{what_happened[1:]}, and putting things back could '
-            'not finish. Could not undo: ' + '; '.join(failed) + '. Run `fha doctor` to see '
-            'what is off; `fha reconcile` re-ties a renamed file to its record.')
+            'not finish. ' + could_not_undo(failed, 'run `fha doctor` to see what is off; '
+                                            '`fha reconcile` re-ties a renamed file to its record.'))
 
 
 def _restore_or_say_where(undo_copy: Path, path: Path) -> None:
@@ -3947,12 +3948,10 @@ def _write_source_set(path: Path, new_path: Path | None, old_text: str, new_text
         failed = run_undo_steps(undo)
         if not isinstance(e, Exception):
             if failed:
-                print('ERROR: stopped part way, and this could not be put back: '
-                      + '; '.join(failed), file=sys.stderr)
+                print(f'ERROR: stopped part way. {could_not_undo(failed, "run `fha doctor`.")}', file=sys.stderr)
             raise
         if failed:
-            return (f'The change failed ({e}), and this could not be put back: '
-                    + '; '.join(failed) + '. Run `fha doctor`.')
+            return f'The change failed ({e}). {could_not_undo(failed, "run `fha doctor`.")}'
         return (f'The change failed ({e}), and everything was put back as it was. Nothing '
                 'changed. Check the files are not open in another program, then try again.')
     return None

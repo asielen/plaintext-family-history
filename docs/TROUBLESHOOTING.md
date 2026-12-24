@@ -86,9 +86,9 @@ Moving files around within the documents or photos folder is a different thing: 
 
 **What happened.** The scans filed before that are in the archive, and the ones after it are still in your inbox. Only the one that was being filed can be half done: the scan itself in `inbox/processed/`, a copy of it in your library, and no record yet.
 
-**Fix.** Run `fha undo`. It names that scan and, on your yes, puts it back in your inbox as it was, with its notes and its back. The scans filed before it stay filed. Then run your first command again, and it files the rest. It's the same for one scan or one folder that you filed by itself.
+**Fix.** Run `fha doctor`. It names that scan and the command that puts it back, such as `fha undo 412`. Run that one, and on your yes the scan is in your inbox again as it was, with its notes and its back. The scans filed before it stay filed. Then run your first command again, and it files the rest. It's the same for one scan or one folder that you filed by itself.
 
-You don't have to remember any of this: `fha process` and `fha doctor` name the scan and the command until you have done it. Until then nothing of that scan is filed, so its back never becomes a source of its own.
+You don't have to remember any of this: `fha process` names the scan and the command too, until you have done it. Until then nothing of that scan is filed, so its back never becomes a source of its own.
 
 If `fha undo` says that a photo may be damaged, see the next section.
 
@@ -96,16 +96,16 @@ If `fha undo` says that a photo may be damaged, see the next section.
 
 ## A file beside my photo ends in `_exiftool_tmp`
 
-**What happened.** The computer went off, or a window was closed, while fha was writing a keyword or a caption into the photo. The new photo is written to a second file first (`farm.jpg_exiftool_tmp`) and then copied over the old one. Cut off during that copy, the photo itself is damaged and the second file is the only whole one. So fha changes neither, and says so when you next use that photo.
+**What happened.** The computer went off, or a window was closed, while a keyword or a caption was being written into the photo. The new photo is written to a second file first (`farm.jpg_exiftool_tmp`) and then copied over the old one. Cut off during that copy, the photo itself is damaged. So fha changes neither, and says so when you next use that photo.
 
-**Fix.** If you were filing scans, run `fha undo` first. A scan from your inbox is still whole, because only its copy in your library was being changed, so that puts everything right. The rest is for a photo that has no other copy: one that was in your library already, or a page from a folder that you filed as a whole.
+**Fix.** fha keeps each photo as it was until the writing into it is over. Run `fha undo --list` and look for the change that was cut off (it's marked "cut short"). `fha undo` with its number puts the photo back as it was, and then you can do again what you were doing.
 
-If fha says that the two are the same, the copy was finished: delete the file that ends in `_exiftool_tmp`. Otherwise don't delete it before you have looked at both:
+If there is no such change, another program may have been writing into the photo, or it was too long ago. Then look at the two files yourself. If fha says that they are the same, the copy was finished: delete the file that ends in `_exiftool_tmp`. Otherwise don't delete it before you have looked at both:
 
 1. Copy it to another folder, your desktop for instance, and rename that copy to the photo's own name, `farm.jpg`.
 2. Look at the copy and the photo side by side. Both may open, so look at the lower part of the picture (in a PDF, the last pages). Grey, smeared or missing means that one is damaged.
 3. If the photo is the damaged one, put the good copy in its place.
-4. Move the file that ends in `_exiftool_tmp` out of the folder, and do again what you were doing. If you were filing scans, run `fha undo` once more before that.
+4. Move the file that ends in `_exiftool_tmp` out of the folder, and do again what you were doing.
 
 If neither is whole, take the photo from your backup, or from the folder `originals_backup:` names in `fha.yaml` if you set one: it holds each photo as it was before fha first wrote into it.
 
@@ -273,7 +273,7 @@ Look at the photos it lists, then edit that `file:` line to point at the right o
 
 ## Undoing a change
 
-**What a command just did.** A command that changed something ends with the line that takes it back, such as `To undo: .\fha undo 412`. Copy what comes after the colon and run it, or tell the assistant *"undo that"*. `fha undo` by itself takes back the last change. It shows what that change did and what happens to each file, and asks before it does anything. Run it again to go back one more. `fha undo --list` shows the last 20 changes with their numbers, `fha undo 412` takes back number 412, and `fha undo --redo` makes the change again that you just took back. What you did in the workbench counts too, and so does a command that was cut off half way, by a power cut or a closed window (`fha doctor` tells you when the last one was). A command that stops half way with an error tells you itself which `fha undo` puts back what it had changed.
+**What a command just did.** A command that changed something ends with the line that takes it back, such as `To undo: .\fha undo 412`. Copy what comes after the colon and run it, or tell the assistant *"undo that"*. `fha undo` by itself takes back the last change. It shows what that change did and what happens to each file, and asks before it does anything. Run it again to go back one more. `fha undo --list` shows the last 20 changes with their numbers, `fha undo 412` takes back number 412, and `fha undo --redo` makes the change again that you just took back. What you did in the workbench counts too, and so does a command that was cut off half way, by a power cut or a closed window (`fha doctor` tells you when the last one was). After a power cut it may not know what a record said before the last two seconds: that record is whole, and `fha undo` names it for you to look at. A command that stops half way with an error tells you itself which `fha undo` puts back what it had changed.
 
 Every file goes back, or none does. If you've changed one of them since, `fha undo` leaves everything alone, names that file and says where its earlier text is, so you can copy from it. It only knows what `fha` commands did, not what you typed in an editor, and only the recent ones: the last 50, and any from the last 30 days. For anything else, use one of these.
 

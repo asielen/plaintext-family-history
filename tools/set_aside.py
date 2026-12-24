@@ -206,6 +206,7 @@ from _lib import (  # noqa: E402
     claim_item_key_indent,
     claims_edit_problem,
     claims_in_text,
+    could_not_undo,
     fha_launcher,
     frontmatter_edit_problem,
     humanize_edtf,
@@ -3904,8 +3905,7 @@ def resume_undo(archive_root: Path) -> Result:
 def _undo_failed_text(what_happened: str, failed: list[str]) -> str:
     """What a set-aside says when putting things back could not finish."""
     return (f'{what_happened[0].upper()}{what_happened[1:]}, and putting things back could '
-            'not finish. Could not undo: ' + '; '.join(failed) + '. Run `fha doctor` to see '
-            'what is off.')
+            'not finish. ' + could_not_undo(failed, 'run `fha doctor` to see what is off.'))
 
 
 def _command_words(ids, group_of, from_file, reason, despite_tie, alone=False, *,
