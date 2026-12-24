@@ -207,6 +207,7 @@ from _lib import (
     question_priority,
     question_state,
     strip_link_wrapper,
+    prepare_place_registry,
     read_places_registry,
     read_record,
     is_working_copy,
@@ -1666,7 +1667,9 @@ def _section_place_candidates(
 
     if places_registry is None:
         places_registry = read_places_registry(archive_root)
-    matches = [match_place_text_to_registry(archive_root, g['label'], registry=places_registry)
+    prepared = prepare_place_registry(places_registry[0])
+    matches = [match_place_text_to_registry(archive_root, g['label'], registry=places_registry,
+                                            prepared=prepared)
                for g in place_text_groups]
     lines: list[str] = [f'- {line}' for line in _place_bulk_lines(matches)]
     for g, m in zip(place_text_groups, matches):
@@ -2825,6 +2828,7 @@ def run_report(
         }
 
         place_escalations = _place_text_escalations(place_candidates)
+        places_prepared = prepare_place_registry(places_registry[0]) if place_escalations else []
         # Looked up once per escalated cluster (against `places_registry`,
         # read once above rather than per cluster - issue #166 finding 2)
         # and reused for both the rendered bullet (`_place_text_group_line`,
@@ -2834,7 +2838,8 @@ def run_report(
         # so it never again claims "no place registered" for one that does
         # (Codex review, PR #142 finding 1).
         place_escalation_matches = [
-            match_place_text_to_registry(archive_root, g['label'], registry=places_registry)
+            match_place_text_to_registry(archive_root, g['label'], registry=places_registry,
+                                         prepared=places_prepared)
             for g in place_escalations
         ]
         place_escalation_lines = [

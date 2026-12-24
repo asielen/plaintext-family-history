@@ -7215,24 +7215,25 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
         # and the answer falls back to the index/record mtimes alone.
         unreadable_dirs: list[Path] = []
         on_error = unreadable_dir_recorder(unreadable_dirs)
-        for dirpath, dirnames, filenames in os.walk(photos_root, onerror=on_error):
+        for dirpath, dirnames, entries in _walk_file_entries(photos_root, on_error):
             rel_dir = Path(dirpath).relative_to(photos_root).as_posix()
             prefix = '' if rel_dir == '.' else f'{rel_dir}/'
             if patterns:
                 dirnames[:] = [d for d in dirnames if not is_ignored(f'{prefix}{d}')]
-            candidates = [Path(dirpath)]
+            try:
+                max_mtime = max(max_mtime, os.stat(dirpath).st_mtime)
+            except OSError:
+                pass
             # Only files the scan would catalogue (#202). A Thumbs.db, a PDF
             # or a `.tif_original` is never in the stored manifest, so counting
             # it here made every clean catalog read stale forever. Folder
             # mtimes above stay in, so a deleted photo is still noticed.
-            candidates += [
-                Path(dirpath) / name for name in filenames
-                if is_catalogued_photo_name(name)
-                and not (patterns and is_ignored(f'{prefix}{name}'))
-            ]
-            for p in candidates:
+            for entry in entries:
+                if not is_catalogued_photo_name(entry.name) or (
+                        patterns and is_ignored(f'{prefix}{entry.name}')):
+                    continue
                 try:
-                    m = p.stat().st_mtime
+                    m = entry.stat().st_mtime
                     if m > max_mtime:
                         max_mtime = m
                 except OSError:
@@ -7247,8 +7248,7 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
                 # promise). Files only - a directory candidate has no alias
                 # identity worth tracking here, only its mtime, already
                 # folded into max_mtime just above.
-                if p != Path(dirpath):
-                    current_photo_manifest[alias_of(p)] = m
+                current_photo_manifest[alias_of(entry.path)] = m
 
         if unreadable_dirs:
             # Fail closed. There is no honest watermark for a folder nobody
@@ -15220,10 +15220,16 @@ def match_place_text_to_registry(
         prepared = prepare_place_registry(registry[0])
 
     token_key = place_text_cluster_key(place_text)
+    # What `place_text_fits` asks first of every place, worked out once: a
+    # place that has neither the whole text nor its first part never fits.
+    whole = normalize_place_text(place_text)
+    parts = [p for p in place_text.split(',') if p.strip()]
+    first = place_first_key(parts[0]) if parts else None
     fits: dict[str, str] = {}
     near: dict[str, str] = {}
     for place in prepared:
-        name = place_text_fits(place_text, place)
+        name = (place_text_fits(place_text, place)
+                if whole in place['exact'] or first in place['first'] else None)
         if name is not None:
             fits.setdefault(place['id'], name)
         elif token_key in place['tokens']:
@@ -27993,6 +27999,37 @@ def _is_generated_companion_parts(rel_parts, path, is_generated=is_generated_fil
 
 
 _GENERATED_COMPANION_MARKERS = tuple(f'_{kind}_' for kind in sorted(GENERATED_COMPANION_KINDS))
+
+
+def _walk_file_entries(root, on_error=None):
+    """`os.walk`, top down, with each file's `os.scandir` entry in place of its name, so its time comes from the
+    folder's own listing (free on Windows). Taking a name out of the yielded folder list prunes it, as with `os.walk`."""
+    stack = [os.fspath(root)]
+    while stack:
+        top = stack.pop()
+        dirs, files = [], []
+        try:
+            with os.scandir(top) as entries:
+                for entry in entries:
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        is_dir = False
+                    (dirs if is_dir else files).append(entry)
+        except OSError as error:
+            if on_error is not None:
+                on_error(error)
+            continue
+        names = [entry.name for entry in dirs]
+        yield top, names, files
+        kept = set(names)
+        for entry in reversed(dirs):
+            try:
+                is_link = entry.is_symlink()
+            except OSError:
+                is_link = False
+            if entry.name in kept and not is_link:
+                stack.append(entry.path)
 
 
 def _scan_md_entries(root, on_error=None, leave_out: str = ''):
