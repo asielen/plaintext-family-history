@@ -456,11 +456,13 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    scan_ids_in_tree          - every id in the tree: the exact, slow answer
 #    read_set_aside            - {id: SetAside} from set-aside/*/MANIFEST.md (SPEC §9), the
 #                                readers' one view of what the owner set aside
-#    read_held_photos, held_photo_line - the photos each set-aside folder keeps off the
+#    read_held_photos, held_photo_line(s) - the photos each set-aside folder keeps off the
 #                                shared site (SPEC §21), whoever of it is back, and the line
-#                                in its MANIFEST.md for one of them
+#                                in its MANIFEST.md for one of them, or some in a sentence
 #    held_photos_trouble       - why the shared site and a packet stop: a list that
 #                                cannot be read, and what to do
+#    no_held_photos_warning, lost_held_photos_warning - what the two say of a folder
+#                                with no such list, and of the photos on one that he renamed
 #    held_photos_moved         - those lists with the new path of a scan a command renames
 #    set_aside_people          - {id: AsidePerson}: is each person set aside living or
 #                                private, by their record in the folder (SPEC §21)
@@ -16133,10 +16135,12 @@ class HeldPhotos(NamedTuple):
     """What one folder in `set-aside/` keeps off the shared site (SPEC §21).
 
     `photos` are the paths its MANIFEST.md lists under `photos_held:`, None
-    when that cannot be told; `people` are the ids of the people it says were
-    set aside there."""
+    when that cannot be told; `people` are the ids of the people set aside
+    there, who are in its `records:` or have their record in the folder;
+    `listed` is False when it has no `photos_held:`, not even an empty one."""
     photos: tuple[str, ...] | None
     people: frozenset[str]
+    listed: bool
 
 
 def set_aside_manifest_block(date: str, reason: str, command: str,
@@ -16298,6 +16302,14 @@ def held_photo_line(photo: str) -> str:
     return yaml.dump([photo], Dumper=_SetAsideManifestDumper, allow_unicode=True, width=1000).strip()
 
 
+def held_photo_lines(photos: list[str] | tuple[str, ...], last: str = 'and') -> str:
+    """`held_photo_line` for each of the first ten of these photos, and how
+    many more there are, as a sentence has them: `- a`, `- b` and `- c`."""
+    quoted = [f'`{held_photo_line(photo)}`' for photo in photos[:10]]
+    quoted += [f'{len(photos) - 10} more'] if len(photos) > 10 else []
+    return f'{", ".join(quoted[:-1])} {last} {quoted[-1]}' if quoted[1:] else quoted[0]
+
+
 def read_held_photos(archive_root: str | Path) -> dict[str, HeldPhotos]:
     """{path of its MANIFEST.md: HeldPhotos} for each folder in `set-aside/`.
 
@@ -16309,15 +16321,17 @@ def read_held_photos(archive_root: str | Path) -> dict[str, HeldPhotos]:
     one whose block will not read cannot say, so their photos are None."""
     held: dict[str, HeldPhotos] = {}
     for folder, manifest, data in _set_aside_manifests(archive_root):
-        if data is None and next(walk_files(folder / 'people', suffix='.md'), None) is None:
+        files = [parse_filename(path) or {} for path in walk_files(folder / 'people', suffix='.md')]
+        if data is None and not files:
             continue
         photos = data.get('photos_held') or [] if data else None
         records = data.get('records') if data else None
-        ids = [normalize_id(str(entry.get('id'))) for entry in records if isinstance(entry, dict)] \
-            if isinstance(records, list) else []
+        ids = [entry.get('id') for entry in records if isinstance(entry, dict)] if isinstance(records, list) else []
+        ids += [name.get('id_str') for name in files]
         held[manifest] = HeldPhotos(
             tuple(str(photo) for photo in photos if photo) if isinstance(photos, list) else None,
-            frozenset(rid for rid in ids if rid.startswith('p-')))
+            frozenset(rid for rid in (normalize_id(str(rid)) for rid in ids) if rid.startswith('p-')),
+            bool(data) and 'photos_held' in data)
     return held
 
 
@@ -16339,6 +16353,28 @@ def held_photos_trouble(archive_root: str | Path) -> str:
                     '`photos_held:`, and under that a line like `- photos/1950s/picnic.jpg` for each photo '
                     'that stays home.')
     return ''
+
+
+def no_held_photos_warning(manifest: str, copy: str) -> str:
+    """What the maker of a `copy` to share (`site` or `packet`) is told of a
+    folder in `set-aside/` with somebody it withholds and no list
+    (`HeldPhotos.listed`). It is made all the same: the ids in the photos and
+    the records in the folder still hold what they can."""
+    return (f'WARNING: {manifest} has no `photos_held:`, the list of photos that stay home. It was made before '
+            f'there was such a list, or the word is misspelt there. So this {copy} may show a photo of somebody '
+            'living or private who was set aside there. Correct the word, or run `fha set-aside --undo '
+            f'{manifest.split("/")[1]} --apply`, then `fha photoindex`, then set them aside again, which writes '
+            f'the list. Then build the {copy} again before you share it.')
+
+
+def lost_held_photos_warning(manifest: str, lost: list[str], copy: str) -> str:
+    """What the maker of a `copy` to share (`site` or `packet`) is told of the
+    photos on the list in `manifest` that are `lost`: not where it says, and
+    none has their file name. One that he renamed shows like any other."""
+    return (f'WARNING: {manifest} lists photos to stay home that are not where it says, and the tools know of no '
+            f'photo or scan with their file name, so this {copy} may show one of them. Under `photos_held:` in '
+            'that file, write where each one is now, in quotes if there is a # in the path, or take out its line '
+            f'if you deleted it: {held_photo_lines(lost)}. Then build the {copy} again before you share it.')
 
 
 def held_photos_moved(archive_root: str | Path, moves: dict[str, str]) -> list[tuple[Path, str, str]]:

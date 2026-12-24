@@ -3446,12 +3446,14 @@ def _and(items: list[str]) -> str:
 
 
 def _held_words(data: dict, where: str = '') -> list[str]:
-    """How many photos stay home for the people who go, and the first of them
-    or `where` they are listed; nothing when there are none."""
+    """How many photos stay home for the people who go, the first of them or
+    `where` they are listed, and to keep the folder, since only its list
+    holds them; nothing when there are none."""
     held = data['photos_held']
     more = f' and {len(held) - 10} more. MANIFEST.md lists them all' if len(held) > 10 else ''
     return ['Photos and scans that stay off the shared site because of them, until `fha set-aside '
-            f"--undo` puts them back ({len(held)}): {where or ', '.join(held[:10]) + more}"] if held else []
+            f"--undo` puts them back ({len(held)}): {where or ', '.join(held[:10]) + more}",
+            f"Keep the folder {data['folder']}/: without it these photos can show."] if held else []
 
 
 def _manifest_text(data: dict, edited: list[dict], moves: list[dict],

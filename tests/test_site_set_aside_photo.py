@@ -487,10 +487,21 @@ class HeldForHerTests(_Case):
     def test_the_plan_and_the_manifest_list_it(self) -> None:
         self.read_again()
         scan = alone_fixture.apply_fixture.MARRIAGE_JPG
-        line = f'\n  {self.HELD}(2): {scan}, {PHOTO}\n'
-        self.assertIn(line, self.she_goes())
-        self.assertIn(line, self.she_goes('--apply'))
+        # Without the folder nothing keeps them home, so both say to keep it.
+        plan, done, folder = self.she_goes(), self.she_goes('--apply'), self.a.folder()
+        keep = f'Keep the folder set-aside/{folder.name}/: without it these photos can show.\n'
+        for said in (plan, done):
+            self.assertIn(f'\n  {self.HELD}(2): {scan}, {PHOTO}\n  {keep}', said)
         self.assertEqual(self.a.manifest_data()['photos_held'], [scan, PHOTO])
+        self.assertIn(f'\n- {keep}', (folder / 'MANIFEST.md').read_text(encoding='utf-8'))
+        # She is dead, so she keeps no photo home and there is nothing to say.
+        self.a.name = folder.name
+        self.assertEqual(self.a.undo('--apply')[0], EXIT_CLEAN)
+        self.edit(NORA_FILE, 'living: true', 'living: false')
+        self.read_again()
+        for said in (self.she_goes(), self.she_goes('--apply'),
+                     (self.a.folder() / 'MANIFEST.md').read_text(encoding='utf-8')):
+            self.assertNotIn('Keep the folder', said)
 
     def test_a_photo_he_marks_for_the_site_later(self) -> None:
         self.picture(PICNIC, EDWIN, NORA)
@@ -803,11 +814,41 @@ class HeldForHerTests(_Case):
         self.assertEqual(_quiet(site.run_site, self.a.root, self.out.with_name('preview'), linked=True)['status'], 'ok')
         for why, written, shows in (
                 ('written by hand, as the build says', f'```yaml\nphotos_held:\n- {PHOTO}\n```\n', False),
-                ('he took every photo off it', text.replace(listed, 'photos_held:\n'), True),
-                ('set aside before there was a list', text.replace(listed, ''), True)):
+                ('he took every photo off it', text.replace(listed, 'photos_held:\n'), True)):
             with self.subTest(why):
                 manifest.write_text(written, encoding='utf-8', newline='\n')
                 self.assertEqual((bool(self.shown()), self.said()), (shows, ''))
+
+    def test_a_folder_with_no_list(self) -> None:
+        # She was set aside before there was a list, or he has misspelt the
+        # word. Nothing says that she is in the photo, so it shows.
+        self.read_again()
+        self.she_goes('--apply')
+        self.scan()
+        self.a.name = self.a.folder().name
+        manifest = f'set-aside/{self.a.name}/MANIFEST.md'
+        text = self.a.read(manifest)
+        listed = re.search(r'^photos_held:\n(?:- .*\n)+', text, flags=re.M).group(0)
+        for written in ('', f'P{listed[1:]}', listed.replace('photos', 'photo', 1)):
+            with self.subTest(written):
+                self.a.write(manifest, text.replace(listed, written))
+                self.assertNotEqual(self.shown(), set())
+                said = self.said()
+                self.assertTrue(said.startswith(f'WARNING: {manifest} has no `photos_held:`'), said)
+                self.assertEqual(said.count(manifest), 1, said)
+                self.assertIn(f'`fha set-aside --undo {self.a.name} --apply`, then `fha photoindex`', said)
+        # Of somebody dead there is nothing to say.
+        gone = f'set-aside/{self.a.name}/{NORA_FILE}'
+        self.edit(gone, 'living: true', 'living: false')
+        self.build()
+        self.assertEqual(self.said(), '')
+        self.edit(gone, 'living: false', 'living: true')
+        # What it says to do keeps the photo home again.
+        self.assertEqual(self.a.undo('--apply')[0], EXIT_CLEAN)
+        self.read_again()
+        self.she_goes('--apply')
+        self.scan()
+        self.assertEqual((self.shown(), self.said()), (set(), ''))
 
     def said(self) -> str:
         """What the build said of a list in `set-aside/`."""
@@ -903,6 +944,22 @@ class HeldForHerTests(_Case):
         (self.a.root / 'photos').rename(self.a.root / 'off')
         self.build()
         self.assertEqual(self.said(), '')
+
+    def test_a_photo_on_the_list_that_he_renames(self) -> None:
+        # Its record names only her, so it went with her. The photo did not,
+        # and nothing says that she is in it now.
+        new = 'photos/pryor/summer.jpg'
+        self.picture(PICNIC, EDWIN, 'PUBLISH: Family Site')
+        self.a.write('sources/other/picnic_s-p1cn1c0001.md', alone_fixture.plan_fixture._source(
+            's-p1cn1c0001', 'A picnic', [NORA], ['[]\n'], files=[(PICNIC, 'original')]))
+        self.read_again()
+        self.she_goes('--apply')
+        (self.a.root / PICNIC).unlink()
+        self.picture(new, EDWIN, 'PUBLISH: Family Site')
+        self.read_again()
+        self.build()
+        self.assertEqual(self.where(new), {'people', 'thumbs'})
+        self.assertIn(f' if you deleted it: `- {PICNIC}`. Then build the site again', self.said())
 
     def test_a_portrait_he_chose_shows_with_the_reason_it_had(self) -> None:
         # Edwin's own code is on it, so nothing else would keep it home.
