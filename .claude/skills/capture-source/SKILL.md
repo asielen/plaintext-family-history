@@ -24,9 +24,8 @@ A record he finds online can vanish, move behind a subscription or change. This 
 
 1. **Is it here already?** Search by who and what it is before he saves it twice:
    ```
-   fha find --sounds-like "Thomas Hartley"          # who has this name
-   fha find --json "Thomas Hartley" --kind person   # who has it as a private name, or in another alphabet
-   fha find <p-id>                                 # the records that name him
+   fha brief --who "Thomas Hartley" "Margaret Cole" --kind marriage --year 1871 --page "https://example.org/record/1"
+   fha find <p-id>                                 # the records that name him, those with no date or another year too
    fha find --text "Plains Junction"               # when those find nothing close, or leave a doubt
    ```
    **When the first searches find nothing close, or leave a doubt, run the last one once, with a phrase from the page, before you say it is new.** A record can hold a name or a fact only in its notes, where the quick searches do not look. It reads every text, which takes minutes in a large archive, so choose one phrase that another copy would share, such as a name as the page prints it.
