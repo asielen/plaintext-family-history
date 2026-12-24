@@ -124,6 +124,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _notes_it_would_lose / _notes_come_first - a set that cannot be one source yet
 #    _command_to_file / _what_he_saw / _typed_again - the command a preview ends with, which
 #                                files what it showed and nothing else (`--yes --expect LIST`)
+#    _fha                      - a command for him to run, with the `--root` he typed
 #    _command_for / _that_hold - the command for one item: every option he typed that holds for it
 #    _command_for_all_in / _into_another_folder - the same for a folder's files, and with a free --dest
 #    _run_batch_item           - one item through `_run_process`, its printing held back
@@ -425,7 +426,6 @@ _PHOTO_FILING_FOLDER_DEFAULT = PHOTO_FILING_FOLDER_DEFAULT
 # sits inside `inbox/` itself (SPEC-visible, not a tool-internal holding pen)
 # and the issue's own acceptance test names it literally, `inbox/processed/`.
 _INBOX_PROCESSED_DIRNAME = INBOX_PROCESSED_DIRNAME
-_LINT_NAMES_IT = '`fha lint` names a file that is left without its record (W218), and how to file it again.'
 
 # A filename already carrying an S-id (e.g. a re-run of a processed document).
 _FILENAME_SOURCE_ID_RE = FILENAME_SOURCE_ID_RE
@@ -463,6 +463,23 @@ _same_dir = same_dir
 _make_folder_for = make_folder_for
 _listed_by_another_record = listed_by_another_record
 _documents_home_for_existing_source = documents_home_for_existing_source
+
+
+# The `--root` he typed, or None. The command line sets it; the workbench,
+# which always passes one, does not.
+_TYPED_ROOT: str | None = None
+
+
+def _fha(words: str) -> str:
+    """`fha <words>`, a command for him to run, with the `--root` he typed: from
+    another folder the same command would miss this archive."""
+    if _TYPED_ROOT is None:
+        return f'fha {words}'
+    return f'{fha_launcher()} {words} --root {shell_quote(_TYPED_ROOT)}'
+
+
+def _lint_names_it() -> str:
+    return f'`{_fha("lint")}` names a file that is left without its record (W218), and how to file it again.'
 
 
 def _moved_into_source_folder(raw: str, archive_root: Path, fha_config: dict) -> Path | None:
@@ -515,7 +532,7 @@ def _main_file_of_source(raw: str, archive_root: Path, fha_config: dict) -> Path
     record_path = _find_record_for_sid(archive_root, sid)
     if record_path is None:
         raise ProcessError(
-            f'there is no source {sid} in sources/. Run `fha find {sid}` to see where it went '
+            f'there is no source {sid} in sources/. Run `{_fha(f"find {sid}")}` to see where it went '
             '(a source merged into another is found under the one it joined). Nothing was changed.')
     label = _rel(record_path, archive_root)
     try:
@@ -524,7 +541,7 @@ def _main_file_of_source(raw: str, archive_root: Path, fha_config: dict) -> Path
         meta = None
     if not isinstance(meta, dict):
         raise ProcessError(f'the details at the top of {label} cannot be read, so its main file '
-                           'is not known. Run `fha lint` to see what is wrong. Nothing was changed.')
+                           f'is not known. Run `{_fha("lint")}` to see what is wrong. Nothing was changed.')
     files = meta.get('files') if isinstance(meta.get('files'), list) else []
     entries = [e for e in files if isinstance(e, dict) and e.get('file')]
     if not entries:
@@ -534,7 +551,7 @@ def _main_file_of_source(raw: str, archive_root: Path, fha_config: dict) -> Path
     path = resolve_path(alias, fha_config, archive_root)
     if not path.is_file():
         raise ProcessError(f'the main file of {sid}, {alias}, is not there now. If it was moved, '
-                           'run `fha reconcile` first, then run this again. Nothing was changed.')
+                           f'run `{_fha("reconcile")}` first, then run this again. Nothing was changed.')
     print(f'{sid} is "{meta.get("title") or record_path.stem}": attaching to {alias}')
     return path.resolve()
 
@@ -1174,7 +1191,7 @@ def _embed_document_keyword(
     return (f'WARNING: {path.name} was filed without its SOURCE: {sid} keyword inside '
             f'it ({err}). Nothing is lost - its filename and its source record still '
             'tie it to the source; the keyword is only a spare copy of that link.'
-            + (' Install exiftool (`fha doctor` checks for it) and the scans you file '
+            + (f' Install exiftool (`{_fha("doctor")}` checks for it) and the scans you file '
                'after that will carry it.' if missing_exiftool else '')), None
 
 
@@ -1245,7 +1262,7 @@ def _refuse_if_document_belongs_elsewhere(path: Path, sid: str | None, *, role: 
         f'{path.name} ({role}) already carries SOURCE: {shown} inside the file, so it '
         'belongs to that source - another program has probably changed its name. '
         'Filing it here would give one file two sources. Run '
-        f'`fha find {shown}` to see the record it belongs to. Nothing was changed.')
+        f'`{_fha(f"find {shown}")}` to see the record it belongs to. Nothing was changed.')
 
 
 def _refuse_listed_back(archive_root: Path, fha_config: dict, front: Path, back: Path) -> None:
@@ -1954,7 +1971,7 @@ def _relocate_from_inbox(
         raise ProcessError(
             f'{file_path.name} is in {_rel(inbox_root / _INBOX_PROCESSED_DIRNAME, archive_root)}/ - '
             'this is the kept original of something already filed, not a new item. Run '
-            f'`fha find "{file_path.stem}"` to see its source. To file it as a new item, copy '
+            f'`{_fha(f"find {shell_quote(file_path.stem)}")}` to see its source. To file it as a new item, copy '
             'it into the inbox under a new name first. Nothing was changed.')
 
     # A stated source_type overrides the extension heuristic: a record image
@@ -2374,8 +2391,8 @@ def _read_sidecar(sidecar: Path, *, bundle: bool = False, alone: bool = False, u
         target = str(meta['attach_to']).strip()
         raise ProcessError(
             f'{sidecar.name} says to add its file to {target} (attach_to), which works only in a '
-            "bundle folder's notes.md. To add this one file to that source, run `fha process "
-            f'<a file of {target}> --more <this file> ROLE`; to file it as a new source, delete '
+            "bundle folder's notes.md. To add this one file to that source, run "
+            f'`{_fha(f"process <a file of {target}> --more <this file> ROLE")}`; to file it as a new source, delete '
             'the attach_to line. Nothing was changed.')
     # Strip the frontmatter off the body; keep the prose the human wrote.
     body = '\n\n'.join(filter(None, [
@@ -2986,13 +3003,13 @@ def _parse_people_ids(raw: str | None, archive_root: Path) -> list[str]:
                 f'{tok!r} is not a valid p-id. p-ids look like p-de957bcda1: '
                 'a p, a dash and 10 characters from the archive alphabet '
                 '(0-9 and lowercase a-z, except i, l, o, u). '
-                'Run `fha find <name>` to look up the right p-id.'
+                f'Run `{_fha("find <name>")}` to look up the right p-id.'
             )
         normalized = normalize_id(tok)
         if normalized not in known_people:
             raise ProcessError(
                 f'{fmt_id_display(normalized)} is not a known person in this archive. '
-                'Run `fha find <name>` to look up the right P-id, or create the person '
+                f'Run `{_fha("find <name>")}` to look up the right P-id, or create the person '
                 'record before tagging the photo.'
             )
         if fmt_id_display(normalized) not in ids:
@@ -3095,17 +3112,17 @@ def process_document(
         message = (
             f'{file_path.name} already carries SOURCE: {shown} inside the file, so it '
             'was processed before - another program has probably changed its name. '
-            f'Refusing to mint a second ID. Run `fha find {shown}` to see the name '
+            f'Refusing to mint a second ID. Run `{_fha(f"find {shown}")}` to see the name '
             'its record lists, and rename the file back to that.')
         if _source_lists_a_photo(archive_root, embedded):
             # #253 review: the other way this happens is a photo from the
             # library moved by hand to be filed as a record - for which
             # "rename it back" is the wrong advice.
+            kind = source_type if source_type != _DEFAULT_DOCUMENT_TYPE else '<type>'
             message += (
                 ' If it is a photo from your library that you want filed with your '
                 'records instead, put it back where it was in the photo library and run '
-                f'`fha process refile {shown} --to documents --type '
-                f'{source_type if source_type != _DEFAULT_DOCUMENT_TYPE else "<type>"}` - '
+                f'`{_fha(f"process refile {shown} --to documents --type {kind}")}` - '
                 'that moves it out of the photo library and updates its record.')
         raise ProcessError(message)
 
@@ -3340,7 +3357,7 @@ def process_document(
                 report['rollback_incomplete'] = True
             print(f'ERROR: processing failed, and the rollback could not finish: {e}',
                   file=sys.stderr)
-            print(could_not_undo(failed, _LINT_NAMES_IT), file=sys.stderr)
+            print(could_not_undo(failed, _lint_names_it()), file=sys.stderr)
         else:
             print(f'ERROR: processing failed, rolled back: {e}', file=sys.stderr)
         return EXIT_FAILURE
@@ -3704,8 +3721,7 @@ def _photo_root_type_note(sid: str, resolved_type: str) -> str | None:
         return None
     return (f'This file lives in your photo library, so it stays there and the record '
             f'is typed {resolved_type}. If the scan itself belongs with your records '
-            f'instead, run `fha process refile {sid} --to documents '
-            f'--type {resolved_type}`.')
+            f'instead, run `{_fha(f"process refile {sid} --to documents --type {resolved_type}")}`.')
 
 
 def _read_photo_ids(file_path: Path, dry_run: bool) -> tuple[str | None, set[str]]:
@@ -3938,7 +3954,7 @@ def process_photo_group(
                 report['rollback_incomplete'] = True
             print(f'ERROR: processing the variation set failed, and the rollback '
                   f'could not finish: {e}', file=sys.stderr)
-            print(could_not_undo(failed, _LINT_NAMES_IT), file=sys.stderr)
+            print(could_not_undo(failed, _lint_names_it()), file=sys.stderr)
         else:
             print(f'ERROR: processing the variation set failed, rolled back: {e}', file=sys.stderr)
         return EXIT_FAILURE
@@ -4163,7 +4179,7 @@ def process_folder(
         raise ProcessError(
             f'Folder triage asks which of the {len(scored)} group(s) in {folder.name} to '
             'process, and there is no one here to answer. Process one photo at a '
-            'time instead, e.g. `fha process <photo> --variants one`. Nothing was '
+            f'time instead, e.g. `{_fha("process <photo> --variants one")}`. Nothing was '
             'written.') from None
     chosen = _parse_selection(answer, len(scored))
     if not chosen:
@@ -4237,7 +4253,7 @@ def _photo_already_filed_message(archive_root: Path, fha_config: dict, dest: Pat
         return (f'this photo ({dest.name}) is already in your photo library, filed as {where}. '
                 f'{shown} is a second copy of the same photo. Delete that folder if it adds '
                 f'nothing; if it holds a file the source lacks, attach that file to the source with '
-                f'`fha process "{alias}" --more <file> ROLE`. Nothing was changed.')
+                f'`{_fha(f"process {shell_quote(alias)} --more <file> ROLE")}`. Nothing was changed.')
     if _ANCESTRY_PHOTO_NAME_RE.match(dest.name) and dest.name.lower() == src.name.lower():
         # The next print letter the photo library does not hold yet: a
         # third version must not be offered the second one's name.
@@ -4247,9 +4263,10 @@ def _photo_already_filed_message(archive_root: Path, fha_config: dict, dest: Pat
             return (f'{src_shown} is another version of the same Ancestry photo ({dest.name}), which is '
                     f'already filed as {where}, with every print letter already used; nothing was changed. '
                     f'If it adds nothing, delete the folder {shown}.')
+        keep = _fha(f'process {shell_quote(alias)} --more {shell_quote(src_shown)} front:{letter}')
         return (f'{src_shown} is another version of the same Ancestry photo ({dest.name}), which is '
                 f'already filed as {where}; nothing was changed. To keep this version with that source, '
-                f'run `fha process "{alias}" --more "{src_shown}" front:{letter}`, then delete the folder '
+                f'run `{keep}`, then delete the folder '
                 f'{shown}: its photo is then with {where}. If it adds nothing, just delete the folder.')
     if filed_hash is not None and this_hash is not None:
         return (f'a different photo with the same name ({dest.name}) is already in your photo library, '
@@ -4332,19 +4349,19 @@ def _bundle_attach_target(
     if record_path is None:
         raise ProcessError(
             f'the notes in {folder.name} say to add these files to {sid} (attach_to), but there '
-            f'is no source {sid} in sources/. Run `fha find {sid}` to see where it went (a '
+            f'is no source {sid} in sources/. Run `{_fha(f"find {sid}")}` to see where it went (a '
             f'source merged into another is found under the one it joined), or {instead}')
     try:
         old_text = read_text_exact(record_path)
     except (OSError, UnicodeDecodeError) as e:
         raise ProcessError(
             f'{_rel(record_path, archive_root)} could not be read ({e}), so nothing was added '
-            f'to it. Run `fha lint` to see what is wrong with it, or {instead}') from e
+            f'to it. Run `{_fha("lint")}` to see what is wrong with it, or {instead}') from e
     meta = parse_frontmatter_strict(old_text)
     if not isinstance(meta, dict):
         raise ProcessError(
             f'the details at the top of {_rel(record_path, archive_root)} cannot be read, so '
-            f'nothing was added to it. Run `fha lint` to see what is wrong, or {instead}')
+            f'nothing was added to it. Run `{_fha("lint")}` to see what is wrong, or {instead}')
     if _restricted_type_of(sidecar_meta.get('restricted')) and not _restricted_type_of(meta.get('restricted')):
         raise ProcessError(
             f'the notes in {folder.name} mark these files restricted, and {sid} is not, so they '
@@ -4359,7 +4376,7 @@ def _bundle_attach_target(
             f'the notes in {folder.name} say to add these files to {sid} (attach_to), but they '
             'carry no FamilySearch film and image number, and attach_to is only for the next '
             'image of a film record you already hold. To add files to a source by hand, use '
-            f'`fha process <a file of {sid}> --more <file> <role>`, or {instead}')
+            f'`{_fha(f"process <a file of {sid}> --more <file> <role>")}`, or {instead}')
     held = [resolve_path(str(entry['file']), fha_config or {}, archive_root)
             for entry in meta.get('files') or [] if isinstance(entry, dict) and entry.get('file')]
     there = _film_positions(path for path in held if path.suffix.lower() == '.json')
@@ -4431,7 +4448,7 @@ def _attached_record_text(
     except ValueError as e:
         raise ProcessError(
             f'the files could not be listed in {record_label} ({e}), so nothing was moved. Run '
-            '`fha lint` to see what is wrong with that record, then process the folder again.') from e
+            f'`{_fha("lint")}` to see what is wrong with that record, then process the folder again.') from e
     lines = text.split('\n')
     span = frontmatter_fence_span(lines)
     body_start = (span[1] + 1) if span is not None else 0
@@ -4458,7 +4475,7 @@ def _attached_record_text(
             or added != [str(e['file']) for e in entries]):
         raise ProcessError(
             f'the files could not be listed in {record_label} safely (the details at its top '
-            'would not read back as planned), so nothing was moved. Run `fha lint --format-write` '
+            f'would not read back as planned), so nothing was moved. Run `{_fha("lint --format-write")}` '
             'to tidy it, then process the folder again.')
     if claims_edit_problem(old_text) is None and claims_edit_problem(new_text) is not None:
         raise ProcessError(
@@ -4589,9 +4606,10 @@ def process_bundle(
     if attach is not None and (title or slug):
         # That source keeps its own title; the files and the note added to it
         # go by the capture's, so he can tell which capture they came from.
+        set_title = _fha(f'source set-title {fmt_id_display(attach["sid"])} "New title"')
         print(f'--title and --slug name a new source, so they were not used: these files join '
               f'{fmt_id_display(attach["sid"])}, which keeps its title. To change that, run '
-              f'`fha source set-title {fmt_id_display(attach["sid"])} "New title"`.')
+              f'`{set_title}`.')
         title = slug = None
     if attach is None:
         _, notes_body = _read_notes(notes_path, folder.name, report, dry_run, bundle=True, title=title,
@@ -4838,8 +4856,8 @@ def process_bundle(
             raise ProcessError(
                 f'{item["src"].name} already carries SOURCE: {fmt_id_display(existing)} '
                 'inside the file, so it was processed before - another program has '
-                'probably changed its name. Take it out of the bundle (run `fha find '
-                f'{fmt_id_display(existing)}` to see the record it belongs to), then '
+                'probably changed its name. Take it out of the bundle (run '
+                f'`{_fha(f"find {fmt_id_display(existing)}")}` to see the record it belongs to), then '
                 'process the bundle again. Nothing was changed.')
         if item['kind'] == 'photo':
             item['new_people'] = [p for p in people or []
@@ -4885,7 +4903,7 @@ def process_bundle(
             raise ProcessError(
                 f'{_rel(record_path, archive_root)} lists {first_move["old_alias"]} in a way '
                 'fha cannot rewrite exactly, so it cannot be moved into the source\'s own '
-                'folder. Run `fha lint` to find the spot, fix it by hand, then process the '
+                f'folder. Run `{_fha("lint")}` to find the spot, fix it by hand, then process the '
                 'bundle again. Nothing was changed.')
 
     # The files the keyword goes into, so a safety-copy warning names the
@@ -5022,7 +5040,7 @@ def process_bundle(
                 report['rollback_incomplete'] = True
             print(f'ERROR: filing the bundle failed, and the rollback could not '
                   f'finish: {e}', file=sys.stderr)
-            print(could_not_undo(failed, _LINT_NAMES_IT), file=sys.stderr)
+            print(could_not_undo(failed, _lint_names_it()), file=sys.stderr)
         else:
             print(f'ERROR: filing the bundle failed, rolled back: {e}', file=sys.stderr)
         return EXIT_FAILURE
@@ -5795,7 +5813,7 @@ def _transcript_marker_note(more_file: Path, role: str | None, shown: str) -> st
     if marks.problem is None:
         return ''
     return (f'WARNING: the draft marker in {shown} is damaged, {marks.problem} '
-            'Fix the file, then run `fha lint` to check it.')
+            f'Fix the file, then run `{_fha("lint")}` to check it.')
 
 
 def _attach_more_engine(
@@ -5938,7 +5956,7 @@ def _attach_more_engine(
             shown = fmt_id_display(more_existing)
             raise ProcessError(
                 f'{more_file.name} already carries SOURCE: {shown}, so it belongs to that source, not '
-                f'{sid}. Run `fha find {shown}` to see the record it belongs to. Nothing was changed.')
+                f'{sid}. Run `{_fha(f"find {shown}")}` to see the record it belongs to. Nothing was changed.')
         if more_existing and any(
                 isinstance(e, dict) and str(e.get('file') or '').replace('\\', '/') == new_alias
                 for e in meta_for_check.get('files') or []):
@@ -6072,7 +6090,7 @@ def _attach_more_engine(
             f'{more_file.name} already carries SOURCE: {shown} inside the file, so it '
             f'belongs to that source, not {sid} - another program has probably '
             'changed its name. Attaching it here would give one file two sources. '
-            f'Run `fha find {shown}` to see the record it belongs to. Nothing was '
+            f'Run `{_fha(f"find {shown}")}` to see the record it belongs to. Nothing was '
             'changed.')
     if existing_doc_sid is not None and existing_doc_sid != sid.lower():
         raise ProcessError(
@@ -6381,7 +6399,7 @@ def _attach_more_engine(
         if failed:
             print(f'ERROR: attach failed, and the rollback could not finish: {e}',
                   file=sys.stderr)
-            print(could_not_undo(failed, 'run `fha doctor` to see what is off; `fha reconcile` '
+            print(could_not_undo(failed, f'run `{_fha("doctor")}` to see what is off; `{_fha("reconcile")}` '
                                          're-ties a renamed file to its record.'), file=sys.stderr)
         else:
             print(f'ERROR: attach failed, rolled back: {e}', file=sys.stderr)
@@ -6865,7 +6883,7 @@ def process_refile(
             f'{source_id!r} is not a valid source ID. s-ids look like '
             's-2b3c4d5e6f: an s, a dash and 10 characters from the '
             'archive alphabet (0-9 and lowercase a-z, except i, l, o, u). '
-            'Run `fha find <a word from the title>` to look one up.')
+            f'Run `{_fha("find <a word from the title>")}` to look one up.')
     sid = fmt_id_display(normalize_id(source_id))
     if new_type is not None:
         # Pure argument validation, so it belongs beside the S-id check rather
@@ -6878,7 +6896,7 @@ def process_refile(
     record_path = find_source_record_path(archive_root, sid)
     if record_path is None:
         print(f'No source record found for {sid} under sources/ - check the id '
-              f'with `fha find {sid}`.', file=sys.stderr)
+              f'with `{_fha(f"find {sid}")}`.', file=sys.stderr)
         return EXIT_WARNINGS
 
     rec = read_record(record_path, on_decode_error=lambda p: None)
@@ -6891,7 +6909,7 @@ def process_refile(
     if rec.get('parse_errors'):
         raise ProcessError(
             f'{record_path.name} has malformed frontmatter, so its files: '
-            'inventory cannot be trusted. Run `fha lint` and fix it, then re-run.')
+            f'inventory cannot be trusted. Run `{_fha("lint")}` and fix it, then re-run.')
     meta = rec.get('meta') or {}
     entries = [e for e in (meta.get('files') or []) if isinstance(e, dict) and e.get('file')]
     if not entries:
@@ -6912,7 +6930,7 @@ def process_refile(
             f'{Path(alias_norm).name} is already under the {to} root. Refile only '
             'moves a file ACROSS roots (photos <-> documents); to reorganize '
             'within a root, move the file in your file browser and run '
-            '`fha reconcile` to re-tie it to its record.')
+            f'`{_fha("reconcile")}` to re-tie it to its record.')
 
     src = resolve_path(stored_alias, fha_config, archive_root)
 
@@ -6971,7 +6989,7 @@ def process_refile(
         # routed as lint's E011 is: the reconcile command that can work here,
         # or the hand edit when neither a current catalog nor exiftool exists.
         if alias_root != _PHOTO_DIR:
-            fix = ('run `fha reconcile` first so the record points at its real '
+            fix = (f'run `{_fha("reconcile")}` first so the record points at its real '
                    'location, then re-run')
         else:
             route = photo_reconcile_route(archive_root, fha_config)
@@ -6981,7 +6999,7 @@ def process_refile(
                        'installed, so reconcile cannot find it), then re-run')
             else:
                 flag = '' if route == 'catalog' else ' --with-exif'
-                fix = (f'run `fha reconcile{flag}` first so the record points at '
+                fix = (f'run `{_fha(f"reconcile{flag}")}` first so the record points at '
                        'its real location, then re-run')
         raise ProcessError(
             f'{stored_alias} is not on disk. If the {alias_root} folder lives on '
@@ -7046,7 +7064,7 @@ def process_refile(
                 f"{stored_alias}'s own filename carries {carried}, not {sid} - "
                 f"{record_path.name}'s files: entry looks like inventory drift "
                 f'(it names a file that belongs to a different source), and '
-                f'moving it would relocate the WRONG document. `fha reconcile` '
+                f'moving it would relocate the WRONG document. `{_fha("reconcile")}` '
                 'cannot fix this: it only re-links a files: entry whose path no '
                 f'longer resolves on disk, and {stored_alias} still resolves - '
                 'it is simply the wrong file for this record. Fix it by hand: '
@@ -7087,7 +7105,7 @@ def process_refile(
                 f"{record_path.name}'s files: entry looks like inventory "
                 f'drift (it names a file that belongs to a different '
                 f'source), and moving it would relocate the WRONG photo. '
-                '`fha reconcile` cannot fix this: it only re-ties a files: '
+                f'`{_fha("reconcile")}` cannot fix this: it only re-ties a files: '
                 f'entry whose photo is missing from disk, and {stored_alias} '
                 'is still there - it is simply the wrong photo for this '
                 f'record. Fix it by hand: open '
@@ -7118,7 +7136,7 @@ def process_refile(
             f'{record_path.name} is still typed photo, and a scan that leaves the '
             'photo library is not a family photo any more. Say what kind of record '
             'it is and refile will carry the type across with the file, e.g. '
-            f'`fha process refile {sid} --to documents --type census`. '
+            f'`{_fha(f"process refile {sid} --to documents --type census")}`. '
             f'Valid types: {source_type_list()}. Nothing was moved.')
     resolved_type = new_type or current_type
 
@@ -7212,19 +7230,19 @@ def process_refile(
         raise ProcessError(
             f'{record_path.name}: could not find the files: line for '
             f'{stored_alias!r} - the entry may be spelled differently in the '
-            'raw text. Fix it by hand or run `fha lint`, then re-run. '
+            f'raw text. Fix it by hand or run `{_fha("lint")}`, then re-run. '
             'Nothing was moved.')
     if matched > 1:
         raise ProcessError(
             f'{record_path.name} lists {stored_alias!r} on more than one files: '
             'line, so the rewrite cannot know which entry to touch - refusing. '
-            'Fix the duplicate entry by hand (`fha lint` names the spot), then '
+            f'Fix the duplicate entry by hand (`{_fha("lint")}` names the spot), then '
             're-run. Nothing was moved.')
     if _file_line_count(rewritten) != _file_line_count(old_text):
         raise ProcessError(
             f'{record_path.name}: rewriting the files: entry would change the '
             'shape of its files: list - refusing. Fix the entry by hand '
-            '(`fha lint` names the spot). Nothing was moved.')
+            f'(`{_fha("lint")}` names the spot). Nothing was moved.')
 
     # A re-type is two writes that must not come apart: the frontmatter field,
     # and the record file's own folder (SPEC §14 files a source at
@@ -7239,7 +7257,7 @@ def process_refile(
             raise ProcessError(
                 f'{record_path.name}: could not find its single `source_type: '
                 f'{current_type}` line to rewrite - the record may spell it '
-                'differently, or list it twice. Fix it by hand (`fha lint` names '
+                f'differently, or list it twice. Fix it by hand (`{_fha("lint")}` names '
                 'the spot), then re-run. Nothing was moved.')
         if resolved_type == 'dna':
             rewritten, dna_marked = _force_dna_restriction_text(
@@ -7258,12 +7276,12 @@ def process_refile(
             raise ProcessError(
                 f'{record_path.name}: could not find a single files: line for '
                 f'{move["old_alias"]!r} to point at its new type\'s folder. Fix it by hand '
-                '(`fha lint` names the spot), then re-run. Nothing was moved.')
+                f'(`{_fha("lint")}` names the spot), then re-run. Nothing was moved.')
     if _file_line_count(rewritten) != _file_line_count(old_text):
         raise ProcessError(
             f'{record_path.name}: rewriting the files: entries would change the '
             'shape of its files: list, so nothing was done. Fix the entry by hand '
-            '(`fha lint` names the spot). Nothing was moved.')
+            f'(`{_fha("lint")}` names the spot). Nothing was moved.')
 
     if to == _PHOTO_DIR:
         note = (f'Refiled {_today()}: {stored_alias} -> {new_alias} '
@@ -7302,7 +7320,7 @@ def process_refile(
         raise ProcessError(
             f'refusing: the edit would leave {record_path.name}\'s ## Claims '
             'block broken. Nothing was moved or written - open the record and '
-            'check it by hand, then run `fha lint`.')
+            f'check it by hand, then run `{_fha("lint")}`.')
     reparsed = parse_frontmatter_strict(final_text)
     reparsed_files = ([str(e.get('file', '')) for e in (reparsed.get('files') or [])
                        if isinstance(e, dict)] if reparsed else [])
@@ -7600,7 +7618,7 @@ def process_refile(
         elif retype_stuck:
             print('WARNING: these files could not be moved back and are still at '
                   + ', '.join(retype_stuck) + f', but {rel_record} could not be '
-                  'updated to say so. Once the record is restored, run `fha reconcile` '
+                  f'updated to say so. Once the record is restored, run `{_fha("reconcile")}` '
                   'to re-tie them to it.', file=sys.stderr)
         if move_back_error is None and record_consistent:
             # File is home AND the record was restored to its pre-refile text:
@@ -7651,8 +7669,8 @@ def process_refile(
             print(f'The file is back at its original location ({rel_src}), but '
                   f'{rel_record} is damaged: its original text could not be written '
                   'back and the record may be truncated.', file=sys.stderr)
-            print(f'Next: put {rel_record} back with `fha undo`, or from a backup, then '
-                  'run `fha lint` to confirm the record is whole again.', file=sys.stderr)
+            print(f'Next: put {rel_record} back with `{_fha("undo")}`, or from a backup, then '
+                  f'run `{_fha("lint")}` to confirm the record is whole again.', file=sys.stderr)
             return EXIT_FAILURE
 
         # The move-back could not finish. Report the true on-disk state plainly.
@@ -7671,11 +7689,11 @@ def process_refile(
             print(f'To keep the archive consistent, the file was LEFT at {rel_dest} '
                   f'and {rel_record} now points there. Nothing is broken, but the '
                   'refile you were undoing is still in place.', file=sys.stderr)
-            reverse = f'fha process refile {sid} --to {alias_root}'
+            reverse = f'process refile {sid} --to {alias_root}'
             if alias_root == _PHOTO_DIR:
                 reverse += ' --dest <folder>'
             print(f'Next: reconnect the {alias_root} location, then run '
-                  f'`{reverse}` to move it back.', file=sys.stderr)
+                  f'`{_fha(reverse)}` to move it back.', file=sys.stderr)
         else:
             # Could not even re-point the record: a genuine split. Spell out both
             # halves and the manual repair so the owner is never left guessing.
@@ -7683,8 +7701,8 @@ def process_refile(
                   f'{rel_dest}, but {rel_record} still lists {stored_alias} '
                   f'({rel_src}), which is not where the file is.', file=sys.stderr)
             print(f'Next: reconnect the {alias_root} location, move {rel_dest} back '
-                  f'to {rel_src} by hand, then run `fha reconcile` to re-tie the '
-                  'record to the file. Run `fha doctor` to confirm it is clean '
+                  f'to {rel_src} by hand, then run `{_fha("reconcile")}` to re-tie the '
+                  f'record to the file. Run `{_fha("doctor")}` to confirm it is clean '
                   'again.', file=sys.stderr)
         return EXIT_FAILURE
 
@@ -7719,7 +7737,7 @@ def process_refile(
             pass
     # The index line comes from `_cmd_refile`, after the index has had its
     # chance to catch up with the move itself (#658 write-through).
-    print('Next: run `fha photoindex` to refresh the photo catalog'
+    print(f'Next: run `{_fha("photoindex")}` to refresh the photo catalog'
           + (' (this file is new to it).' if to == _PHOTO_DIR
              else ' (its old row clears on the next scan).'))
     if filing_note:
@@ -8320,8 +8338,8 @@ def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, 
     if loose:
         sid = next(sid for copy in copies if (sid := _source_id_of(copy, fha_config, archive_root)))
         add = ', then '.join(
-            f'`{fha_launcher()} process {sid} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
-            f'{_variation_role_copy(copy, False)[0]}`' for copy in loose)
+            '`' + _fha(f'process {sid} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
+                       f'{_variation_role_copy(copy, False)[0]}') + '`' for copy in loose)
         return (f'{why}. {" and ".join(copy.name for copy in loose)} has no source yet, so add it to the source of '
                 f'the other: {add}')
     if item.noted:
@@ -8511,14 +8529,15 @@ def _command_to_file(args: argparse.Namespace, ready: list[_BatchItem]) -> str:
 
 def _typed_again(args: argparse.Namespace, names: list[str] | None = None) -> str:
     """The command as he typed it, but for --dry-run, --yes and --expect. With
-    `names`, for those files instead, and without --root, a path of this computer.
-    For one item it is `_command_for` that leaves out what does not hold for it."""
+    `names`, for those files instead. For one item it is `_command_for` that
+    leaves out what does not hold for it."""
     words = [*(args.file if names is None else names)]
     for flag, option in (('--type', 'source_type'), ('--title', 'title'), ('--slug', 'slug'),
                          ('--date', 'source_date'), ('--people', 'people'),
                          ('--physical-location', 'physical_location'), ('--dest', 'dest'),
                          ('--variants', 'variants'), ('--root', 'root')):
-        if (value := getattr(args, option, None)) is not None and (names is None or option != 'root'):
+        value = getattr(args, option, None) if names is None or option != 'root' else _TYPED_ROOT
+        if value is not None:
             words += [flag, value]
     typed = [shell_quote(word) for word in words]
     # A pattern is for fha to work out, whichever shell this is pasted into.
@@ -9101,7 +9120,7 @@ def _triage_folder_refusal(
         return (f'--dest chooses where a photo goes when it is filed out of the inbox. The '
                 f'photos in {folder.name} are processed where they are and nothing in '
                 'the folder moves, so drop --dest. To move photos within your photo library, '
-                'move them yourself, then run `fha reconcile`.')
+                f'move them yourself, then run `{_fha("reconcile")}`.')
     return None
 
 
@@ -9129,7 +9148,7 @@ def _refuse_dest_for(
             f'--dest chooses where a photo goes when it is filed out of the inbox, and '
             f'{file_path.name} is not in the inbox, so nothing would move - drop --dest. To '
             'move a photo within your photo library, move it yourself, then run '
-            '`fha reconcile`.')
+            f'`{_fha("reconcile")}`.')
     if classify_asset(file_path, fha_config, archive_root, source_type=source_type) != 'photo':
         if rule is not None:
             raise ProcessError(
@@ -9185,7 +9204,23 @@ def build_process_refile_parser() -> argparse.ArgumentParser:
     return p
 
 
+@contextlib.contextmanager
+def _root_as_typed(args: argparse.Namespace):
+    """While this command runs, the commands it prints carry its `--root`."""
+    global _TYPED_ROOT
+    before, _TYPED_ROOT = _TYPED_ROOT, args.root or None
+    try:
+        yield
+    finally:
+        _TYPED_ROOT = before
+
+
 def _cmd_refile(args: argparse.Namespace) -> int:
+    with _root_as_typed(args):
+        return _refile(args)
+
+
+def _refile(args: argparse.Namespace) -> int:
     """CLI wrapper for `process_refile`: root/config/working-copy gates + rendering.
 
     Exit codes (the refile contract, narrower than the main process command's):
@@ -9226,12 +9261,12 @@ def _cmd_refile(args: argparse.Namespace) -> int:
         # Planning is read-only, so an unexpected failure here changed nothing;
         # the transactional block inside process_refile handles its own rollback.
         print(f'ERROR: refile hit an unexpected problem: {e}. '
-              'Run `fha lint` to check the record, then re-run.', file=sys.stderr)
+              f'Run `{_fha("lint")}` to check the record, then re-run.', file=sys.stderr)
         return EXIT_FAILURE
     if report.get('refiled') and not dry_run:
         print_index_after_write(
             archive_root, 'fha process refile',
-            reminder='Next: run `fha index` so searches see the new location.')
+            reminder=f'Next: run `{_fha("index")}` so searches see the new location.')
     return rc
 
 
@@ -9247,6 +9282,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _cmd_process(args: argparse.Namespace) -> int:
+    with _root_as_typed(args):
+        return _process(args)
+
+
+def _process(args: argparse.Namespace) -> int:
     """`fha process` on the command line: the intake flow, then the index
     catches up with whatever it filed (#658 write-through). A folder or a
     variation set files several sources and is caught up once, at the end;
@@ -9522,7 +9562,7 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
     if people and args.more:
         print(
             'ERROR: --people is for new sources. With --more, use '
-            '`fha photoindex tag-person` to add people to already-processed photos.',
+            f'`{_fha("photoindex tag-person")}` to add people to already-processed photos.',
             file=sys.stderr,
         )
         return EXIT_ERRORS
@@ -9589,7 +9629,7 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
                 raise ProcessError(
                     f'{file_path.name} is a folder of separate photos, and --people would name the '
                     'same people in every one. File the photos they are in by name, with --people, '
-                    'or tag them afterwards with `fha photoindex tag-person`.')
+                    f'or tag them afterwards with `{_fha("photoindex tag-person")}`.')
             refusal = _triage_folder_refusal(
                 args, archive_root, fha_config, file_path, source_type=source_type)
             if refusal is not None:

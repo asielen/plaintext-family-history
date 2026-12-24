@@ -8,18 +8,25 @@ what the pile makes of the same item when nothing is in its way. An option the
 pile itself refuses for that item is one the command has to leave out, so there
 is no list of options here. No exiftool is run.
 """
+import argparse
+import contextlib
+import io
 import os
 import re
 import shlex
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
+import _lib
+import process
 from _lib import EXIT_CLEAN, EXIT_ERRORS, fha_launcher, read_record, shell_quote
 from tests.test_loose_files import _png
 from tests.test_process_batch import BatchBase
@@ -35,7 +42,7 @@ LETTER = {'will.txt': b'the will'}
 FOLDER = {'notes.md': b'---\ntitle: Farm deed\n---\nMine.\n', 'one.png': FRONT, 'two.txt': b'two'}
 
 
-class PrintedCommands(BatchBase):
+class PrintedBase(BatchBase):
     def ask(self, question):
         return '' if 'Who keeps' in question else super().ask(question)
 
@@ -44,10 +51,14 @@ class PrintedCommands(BatchBase):
             self.file(f'{folder}/{name}', data)
 
     def printed(self, said):
-        """The words of each command in the reasons, as his shell hands them over."""
+        """The words of each command in the reasons, as his shell hands them
+        over, but for the `--root` that each has to end with, as he typed one."""
         start = f'{fha_launcher()} process '
-        return [shlex.split(c.removeprefix(start)) for c in re.findall(r'`([^`]+)`', said)
-                if c.startswith(start) and '<' not in c]
+        commands = [shlex.split(c.removeprefix(start)) for c in re.findall(r'`([^`]+)`', said)
+                    if c.startswith(start) and '<' not in c]
+        for words in commands:
+            self.assertEqual(words[-2:], ['--root', str(self.archive)])
+        return [words[:-2] for words in commands]
 
     def new_records(self, before):
         """What each new record says, without its id, and where its files are."""
@@ -113,6 +124,17 @@ class PrintedCommands(BatchBase):
     def its_dest(command):
         return ['--dest', command[command.index('--dest') + 1]]
 
+    def filed(self, files, folder='inbox/before', stype='photo'):
+        """The same files under other names, filed by the tool."""
+        def lay():
+            self.lay(folder, {name.replace('farm', 'house').replace('will', 'testament'): data
+                              for name, data in files.items()})
+            rc, out, err = self.run_cli(f'{folder}/*', '--type', stype, '--variants', 'one')
+            self.assertEqual(rc, EXIT_CLEAN, out + err)
+        return lay
+
+
+class PrintedCommands(PrintedBase):
     # ── A photo of that name is in the library ───────────────────────────────
 
     def test_a_name_that_is_taken_in_the_library(self):
@@ -136,7 +158,7 @@ class PrintedCommands(BatchBase):
         _rc, out, _err = self.run_cli('inbox/his farm/*', *TYPED, '--dest', 'Farm visit')
         self.assertEqual(self.printed(out), [
             ['inbox/his farm/farm.png', '--type', 'photo', *TYPED, '--dest', 'his farm']])
-        self.assertIn(f'--dest {shell_quote("his farm")}`', out)
+        self.assertIn(f'--dest {shell_quote("his farm")} --root ', out)
 
     def test_one_photo_by_itself_keeps_its_title_too(self):
         self.file('photos/_from-archive/farm.png', OTHER)
@@ -237,15 +259,6 @@ class PrintedCommands(BatchBase):
                     lambda: self.lay('inbox/visit', files)]))
 
     # ── One he has already ───────────────────────────────────────────────────
-
-    def filed(self, files, folder='inbox/before', stype='photo'):
-        """The same files under other names, filed by the tool."""
-        def lay():
-            self.lay(folder, {name.replace('farm', 'house').replace('will', 'testament'): data
-                              for name, data in files.items()})
-            rc, out, err = self.run_cli(f'{folder}/*', '--type', stype, '--variants', 'one')
-            self.assertEqual(rc, EXIT_CLEAN, out + err)
-        return lay
 
     def test_one_that_is_filed_already(self):
         letters = [['--type', 'letter'], ['--physical-location', 'Aunt Ruth'], ['--dest', 'Farm visit'],
@@ -458,5 +471,51 @@ class PrintedCommands(BatchBase):
                         self.assertEqual(holder, option[1] if option[:1] == ['--physical-location'] else None)
 
 
-if __name__ == '__main__':
-    unittest.main()
+class FromAnotherFolder(PrintedBase):
+    """He works in another folder and names the archive with `--root`."""
+
+    def as_it_stands(self, words):
+        """A printed command, typed again just as it was printed."""
+        said = [io.StringIO(), io.StringIO()]
+        parser = argparse.ArgumentParser()
+        process._add_arguments(parser)
+        with (tempfile.TemporaryDirectory() as elsewhere, contextlib.chdir(elsewhere),
+              contextlib.redirect_stdout(said[0]), contextlib.redirect_stderr(said[1])):
+            if words[0] == 'refile':
+                code = process._standalone_main(words)
+            else:
+                code = process._cmd_process(parser.parse_args(words))
+        return int(code), said[0].getvalue(), said[1].getvalue()
+
+    def test_a_command_for_one_file_reaches_the_archive(self):
+        self.file('photos/_from-archive/farm.png', OTHER)
+        self.file('inbox/visit/farm.png', FRONT)
+        code, _out, err = self.as_it_stands(['inbox/visit/farm.png', '--root', str(self.archive)])
+        self.assertEqual(code, EXIT_ERRORS)
+        [command] = self.printed(err)
+        self.assertEqual(self.as_it_stands([*command, '--root', str(self.archive)])[0], EXIT_CLEAN)
+
+    def test_the_command_that_moves_a_photo_to_the_records(self):
+        self.file('photos/1880/page.png', FRONT)
+        code, out, err = self.as_it_stands(['photos/1880/page.png', '--type', 'census', '--root', str(self.archive)])
+        self.assertEqual(code, EXIT_CLEAN, err)
+        [command] = self.printed(out)
+        code, out, err = self.as_it_stands([*command, '--yes', '--root', str(self.archive)])
+        self.assertEqual(code, EXIT_CLEAN, out + err)
+
+    def test_the_other_commands_it_names(self):
+        root = f'--root {shell_quote(str(self.archive))}`'
+        for words in ([LOST, '--more', 'inbox/x.png', 'back'], ['refile', LOST, '--to', 'photos']):
+            _code, _out, err = self.as_it_stands([*words, '--root', str(self.archive)])
+            self.assertIn(f'`{fha_launcher()} find {LOST} {root}', err)
+
+    def test_without_it_nothing_is_added(self):
+        with contextlib.chdir(self.archive):
+            _code, _out, err = self.as_it_stands_here(['refile', LOST, '--to', 'photos'])
+        self.assertIn(f'`fha find {LOST}`', err)
+
+    def as_it_stands_here(self, words):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = process._standalone_main(words)
+        return code, out.getvalue(), err.getvalue()

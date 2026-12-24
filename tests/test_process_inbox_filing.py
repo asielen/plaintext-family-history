@@ -725,7 +725,7 @@ class PhotoDestTests(InboxFilingTestCase):
         rc, out, err = self._run(str(folder))
 
         self.assertEqual(rc, EXIT_ERRORS)
-        self.assertIn(f'--dest {shell_quote("Cemetery Visit 2021")}`', err)
+        self.assertIn(f'--dest {shell_quote("Cemetery Visit 2021")} --root ', err)
         self.assertIn('inbox/Cemetery Visit 2021/IMG_0001.jpg', err)
         self.assertNotIn('Select groups', out)
 
@@ -991,7 +991,7 @@ class PhotoFilingFolderTests(InboxFilingTestCase):
         self.assertEqual(rc, EXIT_ERRORS)
         self.assertIn('_from-archive/IMG_0001.jpg', err.replace('\\', '/'))
         self.assertIn('already holds a file of that name there', err)
-        self.assertIn(f'--dest {shell_quote("Beach Trip 2019")}`', err)
+        self.assertIn(f'--dest {shell_quote("Beach Trip 2019")} --root ', err)
         self.assertTrue(photo.is_file())
 
     def test_more_beside_a_photo_at_the_library_top_stays_beside_it(self) -> None:
@@ -1347,7 +1347,7 @@ class SecondReviewTests(InboxFilingTestCase):
         self._put(self.inbox / 'review' / 'D' / 'q.jpg', JPEG)
         rc, _out, err = self._run(str(self.inbox / 'review' / 'D'))
         self.assertEqual(rc, EXIT_ERRORS)
-        self.assertIn('--dest D`', err)
+        self.assertIn('--dest D --root ', err)
 
     def test_park_collision_message_names_a_fix(self) -> None:
         self._put(self.inbox / 'processed' / 'A' / 'x.txt', b'kept earlier')

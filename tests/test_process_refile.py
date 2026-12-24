@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
+import _lib
 import process
 from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, read_record
 from tests.test_process import FakePhotoStore
@@ -1170,7 +1171,7 @@ class ProcessRefileTestCase(unittest.TestCase):
         self.assertFalse(moved.exists())
         self.assertNotIn(f'SOURCE: {SID}', store.keywords.get(str(moved), []))
         # The recovery is spelled out: undo or a backup, then lint.
-        self.assertIn('with `fha undo`, or from a backup', err)
+        self.assertIn(f'undo --root {_lib.shell_quote(str(self.archive))}`, or from a backup', err)
         self.assertIn('fha lint', err)
         self.assertNotIn('Traceback', err)
 
