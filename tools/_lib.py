@@ -462,6 +462,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 when asked for
 #    _person_files / keep_person_names - the names in every person file, kept between runs
 #                                 in .cache/person_names.json
+#    PersonAliasMap            - what each name means, over those records, made at the first
+#                                 name looked up
 #    listing_people_once       - for one command: people/ is walked once, whoever is asked about
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    source_id_held / lost_source_words - does any source have this id; what to do about
@@ -21295,8 +21297,10 @@ class LinkWriter:
     In `id` mode `convert` returns its text unchanged and nothing on disk is
     read. In Obsidian mode the file stems are read from file names under
     people/ and sources/ the first time one is needed, and a claim's source
-    is the file that holds the claim (`locate_claim_records`). A place's stem is its place note's, read from the file names in
-    places/; a place with no note keeps the ID form. A caller that already
+    is the file that holds the claim (`locate_claim_records`), unless the
+    command says which it is (`note_claim_sources`). A place's stem is its
+    place note's, read from the file names in places/; a place with no note
+    keeps the ID form. A caller that already
     holds these maps (lint's registry) passes them in so nothing is scanned
     twice, and `fha views places` passes the place stems it is about to
     write."""
