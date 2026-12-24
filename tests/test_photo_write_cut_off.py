@@ -441,7 +441,7 @@ class RealExiftoolCutOffTests(unittest.TestCase):
             self.setUp()
         self.fail('that moment never came: a larger scan is needed')
 
-    def assert_nothing_touches_them(self, *commands, says='may be the only whole copy, so do not delete it') -> None:
+    def assert_nothing_touches_them(self, *commands, says='was cut short, and has to be put back first') -> None:
         both = (self.photo, tmp_of(self.photo))
         before = [p.read_bytes() for p in both]
         for argv in commands:
@@ -456,13 +456,33 @@ class RealExiftoolCutOffTests(unittest.TestCase):
             self.assertIn('do not delete it', why)
         self.assertTrue([p.read_bytes() for p in both] == before)
 
-    def test_while_it_copies_the_new_photo_over_the_old_one(self) -> None:
+    def put_back(self) -> None:
+        """`fha undo` does that, and then it can be filed."""
+        rc, said = self.said('undo', '--yes')
+        self.assertEqual(rc, EXIT_CLEAN, said)
+        self.assert_as_it_was()
+
+    def assert_as_it_was(self) -> None:
+        self.assertEqual([p.name for p in self.photo.parent.iterdir()], ['farm.tif'])
+        self.assertTrue(self.photo.read_bytes() == self.old)
+        rc, said = self.said('process', str(self.photo))
+        self.assertEqual(rc, EXIT_CLEAN, said)
+        self.assertIn('SOURCE', str(read_fields(self.photo)))
+
+    def half_copied(self) -> None:
         _photo, whole = self.cut_off(lambda _tmp, was: self.photo.stat().st_mtime_ns != was,
                                      lambda photo, whole: photo not in (self.old, whole))
         self.assertTrue(self.old[-2 ** 20:] in whole)           # the picture itself is all there
-        self.assert_nothing_touches_them([self.photo], [self.photo, '--dry-run'], ['photos/Trip/*', '--yes'],
-                                         [tmp_of(self.photo)])
-        # He has looked at both, and puts the whole one in its place.
+
+    def test_while_it_copies_the_new_photo_over_the_old_one(self) -> None:
+        self.half_copied()
+        self.assert_nothing_touches_them([self.photo], [self.photo, '--dry-run'], ['photos/Trip/*', '--yes'])
+        self.assert_nothing_touches_them([tmp_of(self.photo)], says='may be the only whole copy, so do not delete it')
+        self.put_back()
+
+        # Or he has looked at both, and puts the whole one in its place.
+        self.setUp()
+        self.half_copied()
         tmp_of(self.photo).replace(self.photo)
         self.assertIsNone(_lib.write_embedded_keywords(
             self.photo, add=['farm'], backup=OriginalBackup(self.archive, {}), command='t'))
@@ -481,18 +501,13 @@ class RealExiftoolCutOffTests(unittest.TestCase):
             with self.subTest(what):
                 self.setUp()
                 self.cut_off(begun, lambda photo, part: photo == self.old and len(part) < len(photo))
-                self.assert_nothing_touches_them([self.photo], says='was cut short, and has to be put back first')
+                self.assert_nothing_touches_them([self.photo])
                 # The photo is the good one, and the log of that command says so.
                 if what == 'fha undo':
-                    rc, said = self.said('undo', '--yes')
-                    self.assertEqual(rc, EXIT_CLEAN, said)
+                    self.put_back()
                 else:
                     tmp_of(self.photo).rename(self.archive.parent / 'half.tif')
-                self.assertEqual([p.name for p in self.photo.parent.iterdir()], ['farm.tif'])
-                self.assertTrue(self.photo.read_bytes() == self.old)
-                rc, said = self.said('process', str(self.photo))
-                self.assertEqual(rc, EXIT_CLEAN, said)
-                self.assertIn('SOURCE', str(read_fields(self.photo)))
+                    self.assert_as_it_was()
 
 
 if __name__ == '__main__':

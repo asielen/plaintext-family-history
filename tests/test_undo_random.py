@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import hashlib
 import os
 import random
 import re
@@ -91,7 +90,6 @@ def made_up_exiftool(args: list[str], folder: str | Path = '.', moment=None) -> 
     old, at = photo.read_bytes(), int(said['at'])
     new = old[:at] + bytes.fromhex(said['words']) + old[at + int(said['drop']):]
     made_up_exiftool.last = photo, old, new
-    made_up_exiftool.found.add(hashlib.sha256(old).digest())
     moment(lambda: beside.write_bytes(new[:len(new) // 2]))
     moment(lambda: beside.write_bytes(new))
     with open(photo, 'r+b', buffering=0) as fh:
@@ -101,42 +99,42 @@ def made_up_exiftool(args: list[str], folder: str | Path = '.', moment=None) -> 
     moment(beside.unlink)
 
 
-made_up_exiftool.last, made_up_exiftool.found = None, set()     # (and each photo as it found it)
+made_up_exiftool.last = None
 
 
-def settle_a_torn_photo(root: Path, rng: random.Random) -> str:
-    """The computer went off. If that was while a photo was being copied over,
-    the undo has to be refused, naming the photo and the file beside it. He
-    looks at both and does one of the things he was told; returns which. Only
-    of a copy whose own photo is still there as exiftool found it is there
-    nothing to ask him."""
+def settle_the_photo(root: Path) -> str:
+    """The computer went off. If that was while exiftool was at a photo, the
+    undo puts the whole earlier one back by itself, also when the one there is
+    part the old one and part the new. It asks him only when nothing shows
+    whose work that is: exiftool had just finished, and nothing says so, or the
+    photo as exiftool found it is whole nowhere. Then he does what he is told;
+    returns what that was."""
     photo, old, new = made_up_exiftool.last or (root / 'none', b'', b'')
-    beside = photo.with_name(photo.name + '_exiftool_tmp')
-    torn = photo.exists() and beside.exists() and photo.read_bytes() not in (old, new)
-    now = photograph(root)
-    plan = undo.plan_undo(root)
-    said = plan.messages[0].text if plan.messages else ''
-    refused = 'may be the only whole copy' in said
-    if torn and not refused:
-        torn = not any(hashlib.sha256(it[0]).digest() in made_up_exiftool.found
-                       for it in now.values() if it != 'folder')
-    if torn != refused or photograph(root) != now:
-        raise AssertionError(f'{photo.name} is torn: {torn}, and the undo says: {said or "yes"}')
-    if not torn:
-        return ''
-    for path in (photo, beside):              # (perhaps as it was spelled before the command)
-        if f'\n  {undo._fold(path.relative_to(root).as_posix())}\n' not in undo._fold(said):
-            raise AssertionError(f'{path.name} is not named: {said}')
-    earlier = root / said.partition('kept here: ')[2].splitlines()[0]
-    if earlier.read_bytes() != old:
-        raise AssertionError(f'{earlier} is not the photo as it was just before that')
-    way = rng.choice(('keeps the new one', 'puts the earlier one back', 'leaves the photo as it is'))
-    if way == 'keeps the new one':
-        photo.write_bytes(beside.read_bytes())
-    elif way == 'puts the earlier one back':
-        shutil.copy2(earlier, photo)
-    beside.unlink()
-    return way
+    beside, did = photo.with_name(photo.name + '_exiftool_tmp'), []
+    is_whole = any(path.read_bytes() == old for path in [
+        *(root / '.cache').rglob('*.aside'), *(p for p in root.rglob('*') if '.cache' not in p.parts)]
+        if path.is_file())
+    by_itself = not photo.exists() or photo.read_bytes() == old or beside.exists() and (
+        is_whole or photo.read_bytes() == new)
+    for _ in range(3):
+        now, plan = photograph(root), undo.plan_undo(root)
+        said = plan.messages[0].text if plan.messages else ''
+        # (Its name is perhaps spelled as it was before the command.)
+        if plan.ok or f'\n  {undo._fold(photo.relative_to(root).as_posix())}' not in undo._fold(said):
+            return ' and '.join(did)
+        if by_itself and not did or photograph(root) != now:
+            raise AssertionError(f'{photo.name} can go back by itself, and the undo says: {said}')
+        if 'may be the only whole copy' in said:
+            did.append('puts the new one in its place')
+            photo.write_bytes(beside.read_bytes())
+            beside.unlink()
+        elif earlier := re.search('as it was before the command: (.+)', said):
+            did.append('puts the earlier one back')
+            shutil.copy2(root / earlier[1], photo)
+        else:
+            did.append('moves it away')
+            photo.unlink()
+    raise AssertionError(f'he {", ".join(did)}, and still the undo says: {said}')
 
 
 class SwitchedOff(BaseException):
@@ -491,7 +489,7 @@ class MadeUpCommand:
         self.say('have exiftool write', path)
         args = [f'-at={self.rng.randrange(path.stat().st_size + 1)}', f'-drop={self.rng.randrange(50)}',
                 f'-words={self.rng.randbytes(self.rng.randrange(400)).hex()}']
-        with _lib.outside_write(path, args), undo._recorder._ours():
+        with _lib.outside_write(path), undo._recorder._ours():
             made_up_exiftool([*args, str(path)])
 
 
@@ -588,7 +586,6 @@ class Round:
         # A small limit on what an undo keeps for --redo, now and then.
         limit = self.rng.choice((undo._UNDO_KEEPS_BYTES,) * 4 + (0, 100))
         with (mock.patch.object(undo, '_UNDO_KEEPS_BYTES', limit),
-              mock.patch.object(undo, '_exiftool', made_up_exiftool),
               mock.patch.object(undo, 'pid_is_running', lambda _pid: self.trouble != 'off'),
               mock.patch.object(os, 'fsync', lambda _fd: None)):      # which takes most of the time
             self.run_commands()
@@ -641,8 +638,8 @@ class Round:
             self.story += [f'    {what}' for what in command.did]
             if getattr(trouble, 'came', False):
                 self.story.append('    and there the computer was switched off')
-                if way := settle_a_torn_photo(self.root, self.rng):
-                    self.story.append(f'    in the middle of a photo: he {way}')
+                if way := settle_the_photo(self.root):
+                    self.story.append(f'    while exiftool was at a photo: he {way}')
             elif recorder.notice:
                 self.fail(recorder.notice)
             now, history = photograph(self.root), undo._History(self.root)
@@ -682,7 +679,7 @@ class Round:
             if not looks and self.rng.random() < .3 and self.after_his_edit(n, redo, before, after, what):
                 return
             plan = undo.plan_undo(self.root, n, redo=redo)
-            if redo and not plan.ok and 'too big to keep' in plan.messages[0].text:
+            if redo and not plan.ok and re.search('too big to keep|was damaged when', plan.messages[0].text):
                 self.story.append(f'{what} is not possible any more')
                 # So that the rounds can go on, make it the state it would be.
                 self.numbers, self.states = self.numbers[:self.numbers.index(n)], self.states
@@ -782,7 +779,7 @@ class Round:
                          stays=[m.text for m in result.messages if ' stays' in m.text])
             return True
         self.story.append(f'{what}: {said}')
-        if 'too big to keep' in said:
+        if 'too big to keep' in said or 'was damaged when' in said:
             return False
         his = edit.path.relative_to(self.root).as_posix()
         if his.lower() not in said.replace('\\', '/').lower() and (

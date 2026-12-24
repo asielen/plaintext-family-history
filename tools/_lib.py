@@ -294,8 +294,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    write_embedded_keywords   - THE keyword writer: add/remove in every field, one call
 #    outside_write / one_part  - what `fha undo` has to be told: another program
 #                                 writes into this file; this is one of many parts
-#    leftover_can_go           - and what it can tell: the scan is whole, so what
-#                                 exiftool left beside a copy of it can go
+#    where_whole               - and what it can tell: where a photo that exiftool
+#                                 stopped in is whole
 #    undo_line                 - "To undo: fha undo 412", for a command that ends with it
 #    read_photo_comment / write_photo_comment - the comment a photo's summary is kept in
 #
@@ -8550,26 +8550,24 @@ def read_embedded_keywords(path: str | Path, *, command: str) -> list[str]:
 
 # Set by undo.py while a command runs. `fha undo` sees every other write because
 # Python announces it; a program outside Python has to be announced.
-outside_write_watcher: Callable[[str | Path, Iterable[str]], Any] | None = None
+outside_write_watcher: Callable[[str | Path], Any] | None = None
 
 
-def outside_write(path: str | Path, args: Iterable[str] = ()):
+def outside_write(path: str | Path):
     """Goes around starting a program that writes into `path` (`with
-    outside_write(photo, args): subprocess.run(['exiftool', *args, photo])`),
-    so that `fha undo` can put the file back. `args` is what exiftool is told:
-    when the command is killed just then, that shows what in the photo is
-    exiftool's work. Anything new that has another program write into the
-    archive uses this too."""
-    return (contextlib.nullcontext() if outside_write_watcher is None
-            else outside_write_watcher(path, args))
+    outside_write(photo): subprocess.run(['exiftool', ..., photo])`), so that
+    `fha undo` can put the file back. Anything new that has another program
+    write into the archive uses this too."""
+    return contextlib.nullcontext() if outside_write_watcher is None else outside_write_watcher(path)
 
 
 # Set by undo.py as well, for a command that does many separate things in a row,
 # and for the IDs a command mints.
 part_watcher: Callable[[str, int, Iterable], Any] | None = None
 minted_watcher: Callable[[list[str]], Any] | None = None
-# And whether the file exiftool left beside this photo can be deleted (`_after_failed_write`).
-leftover_can_go: Callable[[Path], bool] | None = None
+# And where a photo that exiftool stopped in is whole: 'scan' for a copy of one that
+# is, 'kept' when `fha undo` has it as it was before, else '' (`_after_failed_write`).
+where_whole: Callable[[Path], str] | None = None
 
 
 def one_part(name: str, of: int, files: Iterable[str | Path] = ()):
@@ -8750,7 +8748,7 @@ def _after_failed_write(path: Path, failure: str, before: tuple[int, int] | None
     file it wrote first. That stays when it may be the only whole picture. It goes
     when the photo is still the one it was `before` exiftool started, or is a
     document that is put back here from its undo copy, or a copy of a scan that is
-    whole (`leftover_can_go`): the caller deletes such a copy, and the scan goes
+    whole (`where_whole`): the caller deletes such a copy, and the scan goes
     back to the inbox, so there is nothing to tell him of.
     """
     tmp = exiftool_tmp_of(path)
@@ -8761,10 +8759,11 @@ def _after_failed_write(path: Path, failure: str, before: tuple[int, int] | None
         if _undo_copy is not None and _undo_copy[0] == path and size_and_time(_undo_copy[1]) == before:
             with contextlib.suppress(OSError):
                 shutil.copy2(_undo_copy[1], path)
-        if (before is None or size_and_time(path) != before) and not (
-                leftover_can_go is not None and leftover_can_go(path)):
-            return (f'{failure}. The change to {path} was cut off half way and it may be damaged. '
-                    + _settle_words(path))
+        whole = where_whole(path) if where_whole is not None else ''
+        if (before is None or size_and_time(path) != before) and whole != 'scan':
+            return (f'{failure}. The change to {path} was cut off half way and it may be damaged. ' + (
+                f'fha kept it as it was before, and `{fha_launcher()} undo` puts that one back.'
+                if whole else _settle_words(path)))
         with contextlib.suppress(OSError):
             tmp.unlink()
     return format_exiftool_webp_error(failure, path)
@@ -8959,7 +8958,7 @@ def _write_in_place(path: Path, args: list[str], *, backup: 'OriginalBackup', co
     lines = ['-charset', 'UTF8', *args, '-overwrite_original_in_place']
     with _file_for_exiftool(''.join(map(_argfile_line, lines)), '.args') as argfile:
         before = size_and_time(path)
-        with outside_write(path, ['-@', argfile]):
+        with outside_write(path):
             proc = _run_exiftool(['-@', argfile], path, command=command)
     failure = exiftool_write_failure(proc, expect_change=expect_change)
     if failure is None or _ended_when_done(proc, path, before):

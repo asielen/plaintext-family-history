@@ -42,7 +42,7 @@ from tests.test_atomic_record_writes import write_dies_partway
 from tests.test_loose_files import _png
 from tests.test_process_batch import BatchBase
 from tests.test_process_more_and_people import SID, THOMAS
-from tests.test_undo_random import SwitchedOff, Trouble, made_up_exiftool, photograph, settle_a_torn_photo
+from tests.test_undo_random import SwitchedOff, Trouble, made_up_exiftool, photograph, settle_the_photo
 
 MARK = b'\nKEYWORDS '
 WRITERS = {name: getattr(process, name) for name in ('_run_exiftool_embed_source', '_run_exiftool_remove_source')}
@@ -68,7 +68,7 @@ class InTheFile:
         if why := _lib.half_written(Path(path), tidy=True):
             return why
         args = self.told(path, words)
-        with _lib.outside_write(path, args), unheard():
+        with _lib.outside_write(path), unheard():
             made_up_exiftool([*args, str(path)])
 
     def embed(self, path, sid, extra_keywords=None, **_k):
@@ -96,7 +96,6 @@ class CutShortBase(BatchBase):
                 (process, '_run_exiftool_embed_source', self.store.embed),
                 (process, '_run_exiftool_remove_source', self.store.remove),
                 (_lib, 'read_many_keywords', self.read_many),
-                (undo, '_exiftool', made_up_exiftool),
                 (undo, 'pid_is_running', lambda _pid: False),       # (it is this very program)
                 (test_undo_random, 'PIECE', 60),
                 (os, 'fsync', lambda _fd: None)):
@@ -122,9 +121,10 @@ class CutShortBase(BatchBase):
             return super().run_cli(*argv)
 
     def cut_short(self, *argv, at=10 ** 9, early=True, before=None, nth=1):
-        """File, and have the power go at the `at`th thing that does to the
-        disk, `early` or in the middle of it, or when process.py comes to this
-        function of its own for the `nth` time."""
+        """File, and have it killed at the `at`th thing that does to the disk,
+        `early` or in the middle of it, or when process.py comes to this
+        function of its own for the `nth` time. (After a power cut the end of
+        the log may be gone as well: test_undo_parts.)"""
         times, real = itertools.count(1), getattr(process, before or '_cmd_process')
 
         def there(*args, **kwargs):
@@ -134,7 +134,7 @@ class CutShortBase(BatchBase):
             return real(*args, **kwargs)
         with (Trouble('off', random.Random(at), at) as trouble,
               mock.patch.object(process, before or '_cmd_process', there)):
-            trouble.early, trouble.in_the_log = early, False
+            trouble.early, trouble.in_the_log, trouble.cuts = early, False, False
             self.run_cli(*argv)
         process._RUN = None
         self.assertEqual(trouble.came, bool(before) or trouble.came)
@@ -225,7 +225,7 @@ class AtEveryMoment(CutShortBase):
         _code, _out, said = self.run_cli(*argv)
         if photograph(self.archive) == now:
             self.assertIn('WARNING: A filing was cut short today', said)
-            settle_a_torn_photo(self.archive, random.Random(1))
+            settle_the_photo(self.archive)
             code, told = self.undo()
             self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), told)
             code, out, err = self.run_cli(*argv)
@@ -437,12 +437,12 @@ class OnlyExiftoolDied(CutShortBase):
 
     def test_he_has_no_other_copy_of_it(self):
         """A photo in a folder is moved, and one in his library is written into
-        where it lies. So many stop there, and `fha undo` says where the two
-        are that he has to look at."""
-        for (name, dest, item), many, way in itertools.product(
+        where it lies. So many stop there, and `fha undo` puts the whole one
+        back that was kept."""
+        for (name, dest, item), many in itertools.product(
                 (('inbox/album/farm.png', 'photos/_from-archive/farm.png', 'inbox/album'),
-                 ('photos/Trip/farm.png',) * 3), (False, True), ('the new one', 'the earlier one', 'as it is')):
-            with self.subTest(name=name, many=many, way=way):
+                 ('photos/Trip/farm.png',) * 3), (False, True)):
+            with self.subTest(name=name, many=many):
                 self.start_again()
                 self.file(name, _png(1))
                 if item != name:
@@ -455,25 +455,23 @@ class OnlyExiftoolDied(CutShortBase):
                 argv = ['photos/Trip/a.png', item, 'inbox/z.png', '--yes'] if many else [item]
                 code, out, err = self.run_cli(*argv)
                 self.assertEqual((code, self.torn), (EXIT_FAILURE, [dest]), out + err)
-                self.assertIn('may be the only whole copy, so do not delete it', out + err)
+                self.assertRegex(out + err, r'farm\.png was cut off half way and it may be damaged\. fha kept it '
+                                            r'as it was before, and `\S*fha undo` puts that one back\.')
+                self.assertNotIn('_exiftool_tmp', out + err)
                 self.assertRegex(out + err, r'Run `\S*fha undo.*` to put it back as it was, then the same')
                 if many:
                     self.assertIn('could not be put back as it was, so the filing stopped there:', out)
                     self.assertIn('Not reached, and left where they were:\n  inbox/z.png', out)
 
-                photo, beside, now = self.archive / name, self.archive / f'{dest}_exiftool_tmp', self.held()
-                code, said = self.undo()
-                self.assertEqual((code, self.held()), (EXIT_ERRORS, now))
-                self.assertIn(f'\n  {name}\n  {dest}_exiftool_tmp\n', said)
-                earlier = self.archive / said.partition('kept here: ')[2].splitlines()[0]
-                self.assertEqual(earlier.read_bytes(), _png(1))
-                if way != 'as it is':
-                    shutil.copy2(beside if way == 'the new one' else earlier, photo)
-                beside.unlink()
                 code, said = self.undo()
                 self.assertEqual(code, EXIT_CLEAN, said)
+                damaged = f'{name} was damaged when the writing into it was cut off.'
+                self.assertIn(f'  {damaged} fha kept it as it was before, and puts that one back.\n', said)
                 now = photograph(self.archive)
                 self.assertEqual({k: v for k, v in now.items() if k in before or not many}, before)
+                code, said = self.undo('--redo')
+                self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, now))
+                self.assertIn(damaged, said)
                 self.assertEqual(self.run_cli(*(argv[1:] if many else argv))[0], EXIT_CLEAN)
                 self.assert_on_record(before)
 
@@ -505,13 +503,11 @@ class BothDied(CutShortBase):
             with self.subTest(argv=argv):
                 self.start_again()
                 before, photo, beside = self.half_way(*argv)
-                now = photograph(self.archive)
                 code, said = self.undo()
                 self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), said)
                 for path in (photo, beside):
                     self.assertIn(path.relative_to(self.archive).as_posix(), said)
-                self.assertEqual((self.undo('--redo')[0], photograph(self.archive)), (EXIT_CLEAN, now))
-                self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
+                self.assertEqual((self.undo('--redo')[0], photograph(self.archive)), (EXIT_ERRORS, before))
                 self.assertEqual(self.run_cli(*argv)[0], EXIT_CLEAN)
                 self.assert_on_record(before)
 
@@ -537,7 +533,7 @@ class BothDied(CutShortBase):
                     beside.unlink()
                 now = self.held()
                 [said] = self.notices('inbox/none.txt', 'x')
-                self.assertRegex(said, r' at inbox/farm\.png\. Run `.*undo 1 .*` to put that one back, ')
+                self.assertRegex(said, r' at inbox/farm\.png\. Run `.*undo 1 .*` to see what you have to do first\.')
                 code, said = self.undo()
                 self.assertEqual((code, self.held()), (EXIT_ERRORS, now))
                 self.assertIn(f'move {photo.relative_to(self.archive).as_posix()} to another folder', said)
@@ -680,25 +676,30 @@ class WhatSettlesIt(CutShortBase):
                 self.assertEqual([c['id'] for c in self.doctor()[0] if 'filing' in c['detail']], [])
 
     def test_until_then_it_is(self):
-        """Whatever else he does, also with another picture of that name."""
+        """Whatever else he does, also with another picture of that name. Then
+        `fha undo` first says what he has to do, and he is not told more."""
         def he_filed_another():
             self.assertEqual(self.run_cli('inbox/scans/cedar.txt')[0], EXIT_CLEAN)
 
         def he_scanned_another_with_that_name():
             self.file('inbox/scans/birch.txt', b'another letter')
             self.assertIn('new file with that name', self.undo()[1])
-        for did in (he_filed_another, he_scanned_another_with_that_name):
+        for did, how in ((he_filed_another, 'to put that one back, then the same command again'),
+                         (he_scanned_another_with_that_name, 'to see what you have to do first')):
             with self.subTest(did.__name__):
                 self.start_again()
                 did()
-                self.assertEqual(len(self.notices('inbox/none.txt', 'x')), 1)
-                self.assertEqual(len(self.doctor()[0]), 1)
+                [said] = self.notices('inbox/none.txt', 'x')
+                self.assertTrue(said.endswith(f'` {how}.'), said)
+                [_check], report = self.doctor()
+                self.assertIn(f'` {how}\n', report)
 
     def test_a_copy_of_the_archive_looks_at_its_own_files(self):
         first, before = self.archive, photograph(self.archive)
         self.archive = first.parent / 'a copy'
         shutil.copytree(first, self.archive)
-        self.assertEqual(self.undo()[0], EXIT_CLEAN)
+        with mock.patch.object(undo, '_JUST_AFTER', 0):         # (he was not that quick)
+            self.assertEqual(self.undo()[0], EXIT_CLEAN)
         self.assertTrue((self.archive / 'inbox/scans/birch.txt').is_file())
         self.assertEqual(self.notices('inbox/scans/*'), [])
         self.archive = first

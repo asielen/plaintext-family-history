@@ -31,7 +31,7 @@ for folder in (TOOLS, HERE):
 
 import _lib  # noqa: E402
 import undo  # noqa: E402
-from test_undo_random import Trouble, made_up_exiftool, settle_a_torn_photo  # noqa: E402
+from test_undo_random import Trouble, made_up_exiftool, settle_the_photo  # noqa: E402
 from test_undo_recorder import SmallArchive  # noqa: E402
 
 LETTERS = ('1912.txt', 'wedding.jpg', '1931.txt')
@@ -43,9 +43,8 @@ def file_one(root: Path, name: str, before_the_list=lambda: None, after_it=lambd
     filed.parent.mkdir(exist_ok=True)
     (root / 'inbox' / name).rename(filed)
     if name.endswith('.jpg'):
-        words = ['-at=500', '-drop=9', f'-words={b"a new keyword".hex()}']
-        with _lib.outside_write(filed, words), undo._recorder._ours():
-            made_up_exiftool([*words, str(filed)])
+        with _lib.outside_write(filed), undo._recorder._ours():
+            made_up_exiftool(['-at=500', '-drop=9', f'-words={b"a new keyword".hex()}', str(filed)])
     spare = record.with_suffix('.tmp')
     spare.write_text(f'files: letters/{name}\n', encoding='utf-8')
     os.replace(spare, record)
@@ -67,10 +66,9 @@ class Letters(SmallArchive):
         self.before = self.look()
         self.after = [self.before]            # [n]: how everything was when n of them were filed
         # Only the made-up command is ever killed here, and this process is not.
-        for patch in (mock.patch.object(undo, 'pid_is_running', return_value=False),
-                      mock.patch.object(undo, '_exiftool', made_up_exiftool)):
-            patch.start()
-            self.addCleanup(patch.stop)
+        patch = mock.patch.object(undo, 'pid_is_running', return_value=False)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def file_them(self, do=file_one) -> None:
         """The command."""
@@ -105,7 +103,8 @@ class TestKilled(Letters):
     @mock.patch.object(os, 'fsync', new=lambda _fd: None)     # which takes most of the time
     def test_at_any_moment(self):
         """The unfinished letter goes back first, then the finished ones, and
-        everything is exactly as it was then. Both can be put back again."""
+        everything is exactly as it was then. Both can be put back again, but
+        for a photo that was half written."""
         seen = set()
         for early, in_the_log in ((False, False), (True, False), (True, True)):
             for moment in itertools.count(1):
@@ -114,7 +113,7 @@ class TestKilled(Letters):
                 with trouble:
                     self.file_them()
                 with self.subTest(early=early, in_the_log=in_the_log, moment=moment):
-                    settle_a_torn_photo(self.root, random.Random(moment))
+                    settle_the_photo(self.root)
                     seen.add(self.take_it_back_step_by_step())
                 self.assertEqual(self.look(), self.before)
                 shutil.rmtree(self.root / '.cache', ignore_errors=True)
@@ -133,10 +132,17 @@ class TestKilled(Letters):
         if not numbers:
             self.assertEqual(killed, self.before)
             return ()
+        photo, *whole = made_up_exiftool.last or (self.root / 'none',)
+        half = photo.exists() and photo.read_bytes() not in whole
         for redo in (False, True, False):
             for k in range(len(numbers))[::1 if redo else -1]:
-                self.assertEqual(self.take_back(numbers[k], redo=redo), '')
-                self.assertEqual(self.look(), states[k + redo])
+                said = self.take_back(numbers[k], redo=redo)
+                if redo and half and k == len(numbers) - 1:
+                    self.assertIn('letters/wedding.jpg was damaged when the writing into it', said)
+                    numbers.pop()
+                else:
+                    self.assertEqual(said, '')
+                    self.assertEqual(self.look(), states[k + redo])
         return tuple(steps)
 
     def test_what_he_reads(self):
@@ -383,17 +389,15 @@ class TestNotKilled(Letters):
     def test_a_photo_that_exiftool_left_as_it_was(self):
         """It had been saved just before, so its date did not say that. Then a
         later part changes it after all."""
-        words = ['-at=500', '-drop=9', f'-words={b"a new keyword".hex()}']
-
         def write_words(photo: Path) -> None:
-            with _lib.outside_write(photo, words), undo._recorder._ours():
-                made_up_exiftool([*words, str(photo)])
+            with _lib.outside_write(photo), undo._recorder._ours():
+                made_up_exiftool(['-at=500', '-drop=9', f'-words={b"a new keyword".hex()}', str(photo)])
         for change_it in (Path.unlink, lambda photo: photo.write_bytes(b'new'), write_words):
             photo = self.root / 'inbox' / 'wedding.jpg'
             photo.touch()
             self.before = self.look()
             with self.subTest(change_it.__name__), self.command('process', 'inbox'):
-                with _lib.one_part('wedding.jpg', 2), _lib.outside_write(photo, words):
+                with _lib.one_part('wedding.jpg', 2), _lib.outside_write(photo):
                     pass
                 with _lib.one_part('1931.txt', 2):
                     change_it(photo)

@@ -35,7 +35,7 @@ for folder in (TOOLS, HERE):
 
 import _lib  # noqa: E402
 import undo  # noqa: E402
-from test_undo_random import Trouble, made_up_exiftool, photograph  # noqa: E402
+from test_undo_random import Trouble, photograph  # noqa: E402
 
 
 class SmallArchive(unittest.TestCase):
@@ -314,7 +314,6 @@ class TestAnotherProgram(SmallArchive):
         ('site_background.py', 'launch'): 'it builds the site, in generated/',
         ('site_snapshot.py', '__init__'): 'it draws a page of the site',
         ('source.py', '_run'): READS,
-        ('undo.py', '_exiftool'): 'it writes into a copy, in .cache/undo',
     }
 
     @staticmethod
@@ -826,15 +825,14 @@ class TestACommandThatWasKilled(SmallArchive):
 import os, sys
 sys.path[:0] = sys.argv[1:3]
 import _lib, undo
-from test_undo_random import made_up_exiftool
 root, photo = sys.argv[3:5]
-words = ['-at=500', '-drop=9', '-words=' + b'Thomas Hartley'.hex()]
 with undo.recording(['process', 'inbox/scan.pdf'], archive_root=root):
     os.rename(root + '/people', root + '/folk')
     with open(root + '/folk/b.md', 'w') as fh:
         fh.write('new')
-    with _lib.outside_write(photo, words), undo._recorder._ours():
-        made_up_exiftool([*words, photo])
+    with _lib.outside_write(photo), undo._recorder._ours():
+        with open(photo + '_exiftool_tmp', 'wb') as fh:
+            fh.write(b'half of the new one')
         os._exit(9)
 """
 
@@ -843,9 +841,6 @@ with undo.recording(['process', 'inbox/scan.pdf'], archive_root=root):
         done = subprocess.run([sys.executable, '-c', self.SCRIPT, str(TOOLS), str(HERE),
                                str(self.root), str(self.photo)], timeout=60)
         self.assertEqual(done.returncode, 9)
-        again = mock.patch.object(undo, '_exiftool', made_up_exiftool)
-        again.start()
-        self.addCleanup(again.stop)
 
     def test_what_it_did_can_be_taken_back(self):
         self.run_it()
