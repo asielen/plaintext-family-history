@@ -565,6 +565,21 @@ class WhatHeIsTold(CutShortBase):
                 self.assertEqual((check['status'], check['detail'], check['next_step']), ('warn', cut, command))
                 self.assertIn(f'{cut}  next: run `{command}` {then}\n', report)
 
+    def test_what_to_do_when_it_is_back(self):
+        """A --redo would only bring the half filing back, so that is not
+        offered: the scan is in his inbox and can be filed."""
+        porch = self.file('photos/Trip/porch.png', _png(1))
+        porch.with_name('table.png').write_bytes(_png(2))
+        for argv, n, said in (
+                (self.letters, 2, 'inbox/scans/birch.txt is in your inbox again. To file it and the rest, run'),
+                (self.letters, 3, 'inbox/scans/cedar.txt is in your inbox again. To file it, run'),
+                (['photos/Trip/*'], 1, 'To file it and the rest, run')):
+            with self.subTest(argv=argv, n=n):
+                self.cut_short(*argv, '--yes', before='_write_new_record', nth=n if n < 3 else 2)
+                _code, told = self.undo()
+                self.assertIn(f'\n{said} the filing again.\n', told)
+                self.assertNotIn('--redo', told)
+
     def test_the_others_are_filed_all_the_same(self):
         """What is cut short stands in nobody's way, and what was filed before
         and after it stays when it is put back."""

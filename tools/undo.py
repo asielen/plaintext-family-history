@@ -3988,10 +3988,16 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     if not redo and (whole := _before_that(history, change)):
         result.add('info', f'To take back {_the_ones(part["parts"])} before that as well: '
                    f'{fha_launcher()} undo {whole}')
-    result.add('info', f'To take it back again: {fha_launcher()} undo {n}' if redo else
-               f'To make the change again: {fha_launcher()} undo --redo' if history.can_redo(n) else
-               'To file it again, run the filing again.' if _is_filing(change.head['words']) else
-               'To do it again, run that command again.')
+    name, again = change.at.get('name', ''), f'To make the change again: {fha_launcher()} undo --redo'
+    if redo:
+        again = f'To take it back again: {fha_launcher()} undo {n}'
+    elif name and _is_filing(change.head['words']):      # (--redo would bring half a filing back)
+        again = (f'{name} is in your inbox again. ' * name.startswith('inbox/') + 'To file it'
+                 + ' and the rest' * (change.at['of'] > change.at['parts'] + 1) + ', run the filing again.')
+    elif not history.can_redo(n):
+        again = ('To file it again, run the filing again.' if _is_filing(change.head['words']) else
+                 'To do it again, run that command again.')
+    result.add('info', again)
     cache = history.archive_root / '.cache'
     if not (cache / 'index.sqlite').exists():     # some commands drop it, and ask for a new one
         result.add('info', f'Next: run `{fha_launcher()} index` to make the search index again.')
