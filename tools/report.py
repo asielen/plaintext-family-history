@@ -195,6 +195,7 @@ from _lib import (
     read_records_to_get,
     repository_labels,
     normalize_id,
+    optional_scalar,
     id_type_of,
     open_index_db,
     index_pending_note,
@@ -1040,24 +1041,28 @@ def _section_answerable_questions(conn, archive_root: Path) -> list[str]:
 
 # ── Section 1c: Sources needing details (SPEC §14 `needs_info:`) ──────────────
 
-def _title_or_blank(title: str) -> str:
+def _title_or_blank(archive_root: Path, title: str, path: str) -> str:
     """A source's title from the index, which writes an empty `title:` as the
-    word None."""
+    word None. A title that says None is therefore looked up in its record."""
     title = title.strip()
-    return '' if title == 'None' else title
+    if title != 'None':
+        return title
+    meta = read_record(archive_root / path, on_decode_error=lambda _p: None)['meta']
+    return optional_scalar(meta.get('title')) or ''
 
 
-def _section_needs_details(conn) -> list[str]:
+def _section_needs_details(conn, archive_root: Path) -> list[str]:
     """Photos and PDFs filed from a bare file and not described yet: the same
     list `fha lint` prints, or nothing. Read from the index the report has
     just brought up to date, so a source described a minute ago is off it."""
     lines = []
-    for sid, title, why in conn.execute(
-            'SELECT id, title, needs_info FROM sources WHERE needs_info IS NOT NULL').fetchall():
-        files = [r[0] for r in conn.execute(
-            'SELECT path FROM source_files WHERE source_id=? ORDER BY rowid', (sid,))
-            if r[0] not in ('', 'None')]
-        lines.append(lint.needs_details_line(_title_or_blank(title), sid, files, why))
+    for sid, title, path, listed, why in conn.execute(
+            'SELECT id, title, path, files, needs_info FROM sources '
+            'WHERE needs_info IS NOT NULL'):
+        files = [str(f['file']) for f in json.loads(listed or '[]')
+                 if isinstance(f, dict) and f.get('file')]
+        lines.append(lint.needs_details_line(
+            _title_or_blank(archive_root, title, path), sid, files, why))
     lines = [f'- {line}' for line in sorted(lines, key=str.casefold)]
     return [*lines, '', lint.NEEDS_DETAILS_HINT] if lines else []
 
@@ -1085,14 +1090,16 @@ def _section_records_to_get(conn, archive_root: Path) -> list[str]:
     waiting. Read-only. The owner's private view, so living people are named."""
     waiting: dict[str, list[tuple[str, str, dict]]] = {}
     shown_name: dict[str, str] = {}
-    for sid, title, original in conn.execute(
-            'SELECT id, title, original FROM sources WHERE original IS NOT NULL ORDER BY id'):
+    for sid, title, path, original in conn.execute(
+            'SELECT id, title, path, original FROM sources '
+            'WHERE original IS NOT NULL ORDER BY id'):
         info = json.loads(original)
         if info['obtained']:
             continue
         key = ' '.join(info['repository'].lower().split())
         shown_name.setdefault(key, info['repository'])
-        waiting.setdefault(key, []).append((sid, _title_or_blank(title), info))
+        waiting.setdefault(key, []).append(
+            (sid, _title_or_blank(archive_root, title, path), info))
 
     lines: list[str] = []
     if waiting:
@@ -2757,7 +2764,7 @@ def run_report(
             'on-this-day': _section_on_this_day(conn, datetime.date.today()),
             'review-queue': _section_review_queue(conn),
             'second-look': _section_second_look(conn),
-            'needs-details': _section_needs_details(conn),
+            'needs-details': _section_needs_details(conn, archive_root),
             'new-since-last': _section_new_since_last(prev, current),
             'vitals-gaps': _section_vitals_gaps(check),
             'loose-ends': _section_loose_ends(conn, direct_line, ctx),

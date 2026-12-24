@@ -557,6 +557,18 @@ class KeptFileTests(ExampleCase):
 
 
 class WordsTests(unittest.TestCase):
+    def test_a_title_and_a_file_that_are_the_word_none(self) -> None:
+        path = self.root / 'sources/other/none_s-0000000001.md'
+        path.write_text('---\nid: s-0000000001\ntitle: None\nsource_type: other\n'
+                        'needs_info: true\noriginal: Easton library\nfiles:\n  - file: None\n'
+                        '---\n', encoding='utf-8')
+        result = self.report()
+        _findings, registry = lint._run_lint_core(self.root, self.config)
+        wanted = lint.sources_needing_details(registry)[0]
+        self.assertTrue(wanted.startswith('None, s-0000000001 (None): '), wanted)
+        self.assertEqual(result['sections']['needs-details'][0], f'- {wanted}')
+        self.assertIn('  - None [s-0000000001]', result['sections']['records-to-get'])
+
     def test_when(self) -> None:
         now = datetime.datetime(2026, 12, 24, 9, 0)
         for then, words in (
