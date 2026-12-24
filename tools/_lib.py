@@ -10367,7 +10367,12 @@ def readable_fields(fields: dict, text: frozenset, entry_lists: frozenset = froz
     there, here once for every tool. `what` names a claim or place in the line."""
     problems = []
     for name, value in fields.items():
-        if name in text and isinstance(value, (list, dict)):
+        if name in text and isinstance(value, list) and len(value) > 1:
+            problems.append((name, (
+                f'{what}`{name}:` should be one text but reads as a list of {len(value)} entries, '
+                f'so it counts as not there. To write several lines, put `{name}: >` and the lines '
+                'under it, indented, with no `- ` before them.')))
+        elif name in text and isinstance(value, (list, dict)):
             problems.append((name, (
                 f'{what}`{name}:` should be plain text but reads as a list or a group of '
                 'fields, so it counts as not there. If the brackets belong to the words, '
@@ -10385,19 +10390,21 @@ def readable_fields(fields: dict, text: frozenset, entry_lists: frozenset = froz
 
 
 _LETTER_RE = re.compile(r'[^\W\d_]')
+_DIGIT_RE = re.compile(r'\d')
 
 
 def unreadable_names(value: Any) -> list[Any]:
     """The entries of a field that names people or places (`people:`, a
     claim's `persons:`) which are no name and no link: a number, a date, a yes
     or no, a group of fields (`- Thomas: farmer`). Nobody can tell who they
-    mean, so a shared copy counts each as somebody living (SPEC §19)."""
+    mean, so a shared copy counts each as somebody living (SPEC §19). Marks
+    alone (`?`) say the person is unknown, as the word `Unknown` does."""
     bad = []
     for item in (value if isinstance(value, list) else [value]):
         text = yaml_list_link_text(item) if isinstance(item, list) else str(item)
         if item not in (None, '', []) and (
                 isinstance(item, dict) or text in ('true', 'false')
-                or not _LETTER_RE.search(text)):
+                or _DIGIT_RE.search(text) and not _LETTER_RE.search(text)):
             bad.append(item)
     return bad
 
@@ -10414,12 +10421,14 @@ def _name_problems(fields: dict, names: Iterable[str], what: str = '') -> list[t
 
 def publication_marker(meta: dict) -> bool | None:
     """A source's `rights: publication_ok:` (SPEC A.6): True, False (keep it
-    out of everything shared), or None when the record says nothing. Anything
-    that is not a plain true says False, a `rights:` that is no group of
-    fields included: the owner wrote something there about sharing, and a
-    value nobody can read keeps the source home (SPEC §19)."""
+    out of everything shared), or None when the record says nothing. A
+    `publication_ok:` that is not a plain true says False, since a value nobody
+    can read keeps the source home (SPEC §19). Words after `rights:` itself
+    (`Public domain`, `© Ancestry`) say who owns it, not whether it may be
+    shared, so they say nothing here, except a plain false or no."""
     rights = meta.get('rights')
-    if rights is None or (isinstance(rights, dict) and 'publication_ok' not in rights):
+    if rights is None or rights == [] or rights is True or (
+            isinstance(rights, str) and rights.strip().lower() not in ('false', 'no')) or (isinstance(rights, dict) and 'publication_ok' not in rights):
         return None
     # `is True`, since the number 1 equals True in Python.
     return isinstance(rights, dict) and (rights['publication_ok'] is True
@@ -10446,10 +10455,17 @@ def _restricted_problem(meta: dict, what: str = '') -> str | None:
 
 
 def _rights_problem(meta: dict) -> str | None:
-    """What is wrong with a `rights:` the tools can only read as "do not share"."""
+    """What is wrong with a `rights:` that has no fields under it, or with a
+    `publication_ok:` the tools can only read as "do not share"."""
     rights = meta.get('rights')
-    if rights is None or publication_marker(meta) is not False:
+    held = publication_marker(meta) is False
+    if rights in (None, '', []) or (isinstance(rights, dict) and not held):
         return None
+    if not isinstance(rights, dict) and not held:
+        return ('`rights:` should have its fields under it (`holder:`, `publication_ok:`) but '
+                'does not, so nothing in it is read as a rule for sharing. Write the words after '
+                '`holder:` on an indented line, and `publication_ok: false` under it to keep the '
+                'source home.')
     if not isinstance(rights, dict):
         return ('`rights:` should have its fields under it (`holder:`, `publication_ok:`) but '
                 'does not, so this source is kept out of everything you share. Write them on '
@@ -25964,19 +25980,24 @@ def open_name_people(conn: sqlite3.Connection, claim_id: str | None = None,
     these people the copy withholds as named (`indexed_claim_verdict`), and
     never says it may be one of the others. An entry that is no name
     (`people: 1912`) gives `UNREADABLE_PERSON`, whom every copy withholds.
-    A name nobody in the archive goes by gives no row.
+    A name nobody in the archive goes by gives no row, and neither does one
+    under `roles:` that somebody the claim's `persons:` links goes by: `child:
+    Calvin Hartley` beside a link to the dead Calvin means him.
 
     `claim_id` asks about one claim, `source_id` about one source and its
     claims; without either, every one."""
     asked = [(col, value) for col, value in (('claim_id', claim_id), ('source_id', source_id))
              if value is not None]
-    where = ' WHERE ' + ' AND '.join(f'o.{col} = ?' for col, _v in asked) if asked else ''
+    where = ''.join(f' AND o.{col} = ?' for col, _v in asked)
     args = [value for _col, value in asked]
     return [(sid, cid, pid if name else UNREADABLE_PERSON, role)
             for sid, cid, name, pid, role in conn.execute(
                 'SELECT DISTINCT o.source_id, o.claim_id, o.name, a.canonical_id, o.role '
                 'FROM open_names o LEFT JOIN aliases a '
-                "ON a.alias = o.name AND o.name != '' AND a.kind != 'claim'" + where, args)
+                "ON a.alias = o.name AND o.name != '' AND a.kind != 'claim' "
+                'WHERE NOT (o.in_roles AND EXISTS (SELECT 1 FROM claim_persons p JOIN aliases b '
+                'ON b.canonical_id = p.person_id WHERE p.claim_id = o.claim_id AND b.alias = o.name))'
+                + where, args)
             if not name or id_type_of(pid) == 'P']
 
 

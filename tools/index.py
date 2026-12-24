@@ -486,12 +486,14 @@ CREATE TABLE IF NOT EXISTS claim_role_people(
 -- derives from it, but a shared copy must hold back what it says when one of
 -- the people it can mean is private (SPEC §21, `_lib.open_name_people`, which
 -- looks the name up in `aliases` when asked). `name` is lowercase, as there,
--- and '' for an entry that is no name at all (`people: 1912`).
+-- and '' for an entry that is no name at all (`people: 1912`). `in_roles` is 1
+-- for a name only `roles:` gives: it may repeat somebody `persons:` links.
 CREATE TABLE IF NOT EXISTS open_names(
   source_id TEXT,
   claim_id TEXT,
   name TEXT,
-  role TEXT
+  role TEXT,
+  in_roles INTEGER
 );
 -- claim_links: links from claims to other claims, sources, or hypotheses.
 CREATE TABLE IF NOT EXISTS claim_links(
@@ -2600,7 +2602,7 @@ def _index_source(
 
     # Who `people:` leaves open: a name two people go by, or an entry that is
     # no name at all.
-    open_names = [('', name, None) for name in _open_names(meta.get('people'), alias_map)]
+    open_names = [('', name, None, 0) for name in _open_names(meta.get('people'), alias_map)]
 
     # Places the source involves - optional location half of the graph surface.
     for lid in _resolve_link_field(meta.get('places'), alias_map):
@@ -2892,8 +2894,10 @@ def _index_source(
         for role_name, role_val in (roles_map.items() if isinstance(roles_map, dict) else ()):
             for name in _open_names(role_val, alias_map):
                 open_roles.setdefault(name, []).append(str(role_name))
-        for name in dict.fromkeys([*_open_names(claim.get('persons'), alias_map), *open_roles]):
-            open_names.append((cid, name, join_claim_roles(open_roles.get(name, ()))))
+        in_persons = _open_names(claim.get('persons'), alias_map)
+        for name in dict.fromkeys([*in_persons, *open_roles]):
+            open_names.append((cid, name, join_claim_roles(open_roles.get(name, ())),
+                               int(name not in in_persons)))
 
         # claim_links - targets are C-ids, possibly wrapped (`[[C-…]]`).
         # ID-shaped only, deliberately: the claim-time alias map carries only
@@ -2910,7 +2914,7 @@ def _index_source(
                         (cid, link_type, tid),
                     )
 
-    conn.executemany('INSERT INTO open_names(source_id, claim_id, name, role) VALUES (?,?,?,?)',
+    conn.executemany('INSERT INTO open_names(source_id, claim_id, name, role, in_roles) VALUES (?,?,?,?,?)',
                      [(sid, *row) for row in open_names])
 
     # OR IGNORE: two files may hold one id until the owner sorts it out.

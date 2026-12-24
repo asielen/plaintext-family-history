@@ -544,6 +544,13 @@ def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
     roles = claim.get('roles')
     role_refs = [w for who in (roles.values() if isinstance(roles, dict) else (roles,))
                  for w in (who if isinstance(who, list) else [who])]
+    # A name under `roles:` that somebody `persons:` links goes by means them,
+    # not a namesake who is left out (`_lib.open_name_people`).
+    linked = {str(left.names.get(pid) or '').strip().lower()
+              for ref in link_field_refs(persons)
+              if (pid := resolve_typed_ref(ref, left.alias_map, want='P')) and not left.names_one(pid)}
+    role_refs = [w for w in role_refs
+                 if not {r.strip().lower() for r in link_field_refs([w])} & linked]
     in_people = left.names_person(persons) or left.names_person(role_refs)
     named = (in_people or left.names_one(claim.get('value'))
              or left.names_one(claim.get('notes')))
@@ -568,15 +575,15 @@ def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
     new = {k: v for k, v in claim.items() if k in _UNWORDED_CLAIM_KEYS}
     if str(new.get('subtype') or '').strip().lower() not in CLAIM_SUBTYPE_WORDS:
         new.pop('subtype', None)
-    new['persons'] = [p for p in persons if not left.names_one(p)]
+    new['persons'] = [p for p in persons if not left.names_person([p])]
     if isinstance(roles, dict):
         kept_roles: dict = {}
         for role, who in roles.items():
             if isinstance(who, list):
-                who = [w for w in who if not left.names_one(w)]
+                who = [w for w in who if not left.names_person([w])]
                 if who:
                     kept_roles[role] = who
-            elif not left.names_one(who):
+            elif not left.names_person(who):
                 kept_roles[role] = who
         if kept_roles:
             new['roles'] = kept_roles

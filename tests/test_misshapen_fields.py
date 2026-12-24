@@ -57,6 +57,7 @@ SLIPS = [
     (WEDDING, 'title: Hartley-Cole wedding', 'title: {Hartley: Cole}', '`title:`'),
     (REUNION, 'aliases:\n  - e-ghwvgcn0g7', 'aliases: 1955', ''),
     (PLACES, 'alt_names: [Fairview City]', 'alt_names: 1858', ''),
+    (PLACES, 'coords: [43.03, -73.53]', 'coords: 43.03', 'coordinate pair'),
     (PLACES, 'name: 88 Elm St', 'name: [88 Elm St]', '`name:`'),
     (PLACES, 'hierarchy: Easton, Washington County, New York, USA',
      'hierarchy: 99999999999999999999999', ''),
@@ -239,9 +240,37 @@ class CarefulAnswerTests(unittest.TestCase):
                                ({'publication_ok': True}, True), ({'publication_ok': 'true'}, True),
                                ({'publication_ok': 1}, False), ({'publication_ok': None}, False),
                                ({'publication_ok': ['true']}, False), ('false', False),
-                               (['publication_ok'], False), (0, False)):
+                               (['publication_ok'], False), (0, False), (False, False),
+                               ('No', False), ('Public domain', None), ('© Ancestry', None),
+                               ('none', None), ('', None), ([], None), ('true', None)):
             with self.subTest(rights=rights):
                 self.assertIs(_lib.publication_marker({'rights': rights}), wanted)
+
+    def problems(self, front: str, claim: str = '') -> dict[str, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'a.md'
+            path.write_text(f'---\nid: s-4f5f215e60\n{front}\n---\n## Claims\n```yaml\n'
+                            f'- id: c-a63ebf9152\n{claim}\n```\n', encoding='utf-8')
+            return dict(_lib.read_record(path)['field_errors'])
+
+    def test_the_advice_fits_the_slip(self) -> None:
+        self.assertIn('nothing in it is read as a rule for sharing',
+                      self.problems('rights: Public domain')['rights'])
+        self.assertIn('kept out of everything', self.problems('rights: false')['rights'])
+        said = self.problems('citation:\n  - page 12\n  - line 4', '  notes: [a, b]\n  negated: maybe')
+        self.assertIn('`citation: >`', said['citation'])
+        self.assertIn('`notes: >`', said['c-a63ebf9152.notes'])
+        self.assertIn('should be true or false', said['c-a63ebf9152.negated'])
+        self.assertIn('"[Letter]"', self.problems('title: [Letter]')['title'])
+        self.assertIn('should be a list', self.problems('aliases: {a: b}')['aliases'])
+
+    def test_claims_nested_without_end_are_unreadable_not_a_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'a.md'
+            path.write_text('---\nid: s-4f5f215e60\n---\n## Claims\n```yaml\n- &x [*x]\n```\n',
+                            encoding='utf-8')
+            rec = _lib.read_record(path)
+        self.assertEqual((rec['claims'], rec['parse_errors'][0][0]), ([], 'E010'))
 
     def test_a_marker_that_is_no_word_restricts_and_is_named(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -257,6 +286,7 @@ class CarefulAnswerTests(unittest.TestCase):
     def test_what_is_no_name(self) -> None:
         for value, bad in (('Thomas Hartley', 0), ('[[p-de957bcda1]]', 0), ([['p-de957bcda1']], 0),
                            (None, 0), ([None, ''], 0), (1, 1), ('true', 1), (['1871-03-02'], 1),
+                           (['?', '—', ['?']], 0), ('Unknown', 0),
                            ([{'Thomas Hartley': 'farmer'}], 1)):
             with self.subTest(value=value):
                 self.assertEqual(len(_lib.unreadable_names(value)), bad)

@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import gedcom  # noqa: E402
 import index  # noqa: E402
 import packet  # noqa: E402
+import site_changes  # noqa: E402
 import views  # noqa: E402
 import wikitree  # noqa: E402
 from _lib import (  # noqa: E402
@@ -34,7 +35,7 @@ from _lib import (  # noqa: E402
 site = load_site_module()
 
 THOMAS, ETHEL, TWIN = 'p-de957bcda1', 'p-c4b26bb4bc', 'p-2wq8r5t7y9'
-REGISTER, LETTER = 's-2wq8r5t7y1', 's-2wq8r5t7y2'
+REGISTER, LETTER, CARD = 's-2wq8r5t7y1', 's-2wq8r5t7y2', 's-2wq8r5t7y3'
 TWIN_FILE = f'people/stubs/hartley__calvin_george_{TWIN}.md'
 
 _PERSON = '''---
@@ -79,7 +80,11 @@ _CLAIM = '''- value: {value}
 
 NAME = 'Calvin George Hartley'
 BIRTH, CENSUS, DEATH, PLAIN = 'c-2wq8r5t7a1', 'c-2wq8r5t7a2', 'c-2wq8r5t7a3', 'c-2wq8r5t7a4'
+DEAD_CALVIN = 'p-fa7541e871'
+LINKED, NOBODY = 'c-2wq8r5t7a6', 'c-2wq8r5t7a7'
 CLAIMS = ''.join((
+    _CLAIM.format(id=NOBODY, type='marriage', value='Thomas wed again in Granton',
+                  persons=f"{THOMAS}, '?'", roles="{spouse: [%s, '?']}" % THOMAS, date='1899'),
     _CLAIM.format(id=BIRTH, type='birth', value='Calvin George born in Fairview',
                   persons=NAME, roles='{child: %s}' % NAME, date='1951-04-17'),
     _CLAIM.format(id=CENSUS, type='residence', value='Thomas and Calvin at the mill house',
@@ -90,6 +95,12 @@ CLAIMS = ''.join((
     _CLAIM.format(id=PLAIN, type='residence', value='Thomas boarded in Granton',
                   persons=THOMAS, roles='{subject: %s}' % THOMAS, date='1868'),
 ))
+
+
+# A record of the dead Calvin's own, linked by number, his part told by name.
+LINKED_CLAIM = _CLAIM.format(
+    id=LINKED, type='birth', value='Calvin of the mill born',
+    persons=f'"[[{DEAD_CALVIN}|{NAME}]]"', roles='{child: %s}' % NAME, date='1884')
 
 
 def _run(fn, *args, **kw):
@@ -117,6 +128,9 @@ class _Archive(unittest.TestCase):
         cls.write(f'sources/letter/letter_{LETTER}.md', _SOURCE.format(
             id=LETTER, title='Letter from the mill', kind='letter', claims='',
             people=f'  - {NAME}\n'))
+        cls.write(f'sources/other/card_{CARD}.md', _SOURCE.format(
+            id=CARD, title='Birth card', kind='other', claims=LINKED_CLAIM,
+            people=f'  - {DEAD_CALVIN}\n').replace('source_date: 1951-04-17', 'source_date: 1884'))
         _run(index.build_index, cls.root, load_fha_yaml(cls.root))
         if cls.build_site:
             res = _run(site.run_site, cls.root, cls.out)
@@ -134,6 +148,11 @@ class _Archive(unittest.TestCase):
         self.addCleanup(conn.close)
         return conn
 
+    def builder(self, conn: sqlite3.Connection):
+        builder = site._SiteBuilder(conn, self.root, load_fha_yaml(self.root), self.out, linked=False)
+        _run(builder.prepare)
+        return builder
+
     def pages_with(self, words: str) -> list[str]:
         return [p.relative_to(self.out).as_posix() for p in sorted(self.out.rglob('*'))
                 if p.suffix in ('.html', '.js', '.json') and 'vendor' not in p.parts
@@ -146,6 +165,29 @@ class _Archive(unittest.TestCase):
 
 
 class OneOfThemIsLivingTests(_Archive):
+    def test_the_dead_one_linked_by_number_keeps_his_own_facts(self) -> None:
+        self.assertTrue(self.pages_with('Calvin of the mill born'))
+
+    def test_an_unknown_spouse_holds_nothing_back(self) -> None:
+        self.assertTrue(self.pages_with('Thomas wed again in Granton'))
+
+    def test_the_date_of_a_record_of_his_birth_is_a_year(self) -> None:
+        conn = self.index_db()
+        builder = self.builder(conn)
+        self.assertIn(BIRTH, builder._hidden_births)
+
+    def test_the_calendar_leaves_his_day_out(self) -> None:
+        builder = self.builder(self.index_db())
+        event = {'type': 'birth', 'people': [], 'claims': [BIRTH]}
+        self.assertFalse(builder._calendar_event_is_shown(event))
+        self.assertTrue(builder._calendar_event_is_shown({**event, 'claims': [LINKED]}))
+
+    def test_the_quick_build_knows_the_record_touches_both(self) -> None:
+        builder = self.builder(self.index_db())
+        people = site_changes.record_reach(builder)['sources'][LETTER][0]
+        self.assertEqual(people, sorted([TWIN, DEAD_CALVIN]))
+        self.assertIn(LETTER, site_changes._records_of(builder, {TWIN}))
+
     def test_his_birth_is_on_no_page(self) -> None:
         for words in ('1951-04-17', 'April 17, 1951', 'Apr 17, 1951', '17 April 1951', BIRTH,
                       'Calvin George born'):
@@ -219,6 +261,37 @@ class OneOfThemAskedToBeLeftOutTests(_Archive):
         self.assertNotIn('Calvin George born', copy)
         self.assertNotIn('mill house', copy)
 
+    def test_the_dead_one_a_claim_links_is_not_taken_for_him(self) -> None:
+        left = packet._LeftOut(
+            anonymize=lambda s: s.replace(f'[[{NAME}]]', '[Restricted Person]'),
+            alias_map={}, names={DEAD_CALVIN: NAME})
+        claim = {'id': LINKED, 'type': 'birth', 'value': 'Born at the mill',
+                 'persons': [f'[[{DEAD_CALVIN}|{NAME}]]'], 'roles': {'child': NAME}}
+        self.assertEqual(packet._left_out_claim(claim, left), ('keep', None))
+
+    def test_a_plain_name_loses_the_wording_as_a_link_does(self) -> None:
+        name = 'Zebulon Yak'
+        left = packet._LeftOut(
+            anonymize=lambda s: s.replace(f'[[{name}]]', '[Restricted Person]').replace(
+                TWIN, '[Restricted Person]'),
+            alias_map={name.lower(): TWIN}, names={TWIN: name, THOMAS: 'Thomas Hartley'})
+        claim = {'id': CENSUS, 'type': 'residence', 'value': 'Both at the mill',
+                 'persons': [THOMAS, name], 'roles': {'head': THOMAS, 'household_member': name}}
+        how, new = packet._left_out_claim(claim, left)
+        self.assertEqual(how, 'unword')
+        self.assertEqual((new['persons'], new['roles']), ([THOMAS], {'head': THOMAS}))
+
+    def test_a_loose_entry_among_the_claims_keeps_the_record_home(self) -> None:
+        rel = f'sources/other/register_{REGISTER}.md'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / rel
+            path.parent.mkdir(parents=True)
+            path.write_text((self.root / rel).read_text(encoding='utf-8').replace(
+                '```yaml\n', '```yaml\n- Zebra\n', 1), encoding='utf-8')
+            plan, _left = packet._source_copy_plan(self.index_db(), Path(tmp), [REGISTER],
+                                                   include_restricted=False, include_dna=False)
+        self.assertEqual(plan[REGISTER], 'unsafe')
+
     def test_a_shared_copy_withholds_the_whole_claim(self) -> None:
         conn = self.index_db()
         self.assertEqual(indexed_claim_verdict(
@@ -255,6 +328,7 @@ class NoNameAtAllTests(_Archive):
         self.assertEqual(indexed_claim_verdict(
             conn, 'c-2wq8r5t7a5', 'birth', withheld=lambda _p: False,
             restricted=lambda _p: False), CLAIM_WITHHELD)
+        self.assertIn('c-2wq8r5t7a5', self.builder(conn)._hidden_births)
 
 
 if __name__ == '__main__':
