@@ -256,6 +256,18 @@ class RelativesTests(_Base):
         for section in ('agree', 'only_one'):
             self.assertEqual(self.rows(data, section, 'siblings'), [])
 
+    def test_fathers_of_one_name_who_are_grandfather_and_grandson_are_two_men(self):
+        """No dates at all: only the man between them tells."""
+        self.a.source([_parent(TOM, HENRY)])
+        self.a.source([_parent(TWIN, OTHER_HENRY)])
+        self.a.source([_parent(OTHER_HENRY, CALEB)])
+        self.a.source([_parent(CALEB, HENRY)])
+        for one, other in ((TOM, TWIN), (TWIN, TOM)):
+            with self.subTest(one=one):
+                row = self.one_row(self.pair(one, other), 'clashes', 'parents')
+                self.assertEqual(row['note'], 'A person has one birth father, and these are two men: '
+                                              'one descends from the other.')
+
     def test_two_fathers_who_might_be_one_man_are_no_clash(self):
         self.a.source([_parent(TOM, HENRY)])
         self.a.source([_parent(TWIN, CALEB)])

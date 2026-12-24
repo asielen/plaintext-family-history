@@ -6943,10 +6943,13 @@ def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,
         except sqlite3.DatabaseError:
             continue
         if rows:
-            # Of two photos of one name, the one in the folder that was written.
-            return min(rows, key=lambda row: (
-                row[0].startswith('MISSING:'), not f'/{row[0]}'.lower().endswith(f'/{ref.lower()}'),
-                not row[1], row[0]))[0]
+            # Of two photos of one name, the one at the place that was written
+            # (`rose/x.jpg` is photos/rose/x.jpg), then one in a folder so named.
+            def rank(row) -> tuple:
+                path, written = row[0].removeprefix('MISSING:').lower(), f'/{ref.lower()}'
+                return (row[0].startswith('MISSING:'), path != f'photos{written}',
+                        not f'/{path}'.endswith(written), not row[1], path.split('/')[:-1], path)
+            return min(rows, key=rank)[0]
     return None
 
 
