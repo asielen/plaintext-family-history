@@ -688,7 +688,7 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
     global _recorder
     words = [str(w) for w in words]
     verb = turns.verb_in(words)
-    if verb in _OWN_RECORDING:
+    if verb in _OWN_RECORDING or os.environ.get(_lib.HELPER_CHORE_ENV):    # (a helper's chore changes no record)
         yield None
         return
     with _one_at_a_time:

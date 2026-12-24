@@ -206,6 +206,20 @@ class TestWhatIsKept(SmallArchive):
         self.assertEqual({e['line'] for e in undo._History(self.root).passed_over(0)},
                          {'fha install', 'fha update-tools --yes', 'fha capture --ing --all'})
 
+    def test_what_the_helper_does_by_itself_is_not_named(self):
+        """Its nightly preview, say: he typed no such command."""
+        def site() -> None:
+            with self.command('--root', str(self.root), 'site', '--linked'):
+                (self.root / 'generated').mkdir(exist_ok=True)
+                (self.root / 'generated' / 'index.html').write_text('<p>', encoding='utf-8')
+        with self.command('note'):
+            (self.root / 'people' / 'a.md').write_text('one\n', encoding='utf-8')
+        with mock.patch.dict(os.environ, {_lib.HELPER_CHORE_ENV: 'preview'}):
+            site()
+        self.assertEqual(undo._History(self.root).passed_over(0), [])
+        site()
+        self.assertEqual(len(undo._History(self.root).passed_over(0)), 1)
+
     def test_the_line_a_command_ends_with(self):
         """`To undo: fha undo 1` has the number of this change, so it is right
         whatever comes after it, or came in between."""
@@ -318,6 +332,8 @@ class TestAnotherProgram(SmallArchive):
         ('_lib.py', 'read_keyword_rows'): READS,
         ('doctor.py', '_check_sources_gitignore'): READS,
         ('doctor.py', 'run_doctor'): READS,
+        ('helper.py', 'run_chore'): 'it works ahead, in .cache/ and generated/',
+        ('helper.py', 'run_system'): 'it puts the helper in the schedule of the computer, or takes it out',
         ('lint.py', '_texts_at_ref'): READS,
         ('lint.py', 'git'): READS,
         ('media.py', '_probe_with_ffprobe'): READS,
