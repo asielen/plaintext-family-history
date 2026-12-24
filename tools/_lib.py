@@ -23108,9 +23108,9 @@ RECORD_PRIVACY_TABLE = 'record_privacy'
 TOOLS_FINGERPRINT_KEY = 'tools_fingerprint'
 
 
-def tools_fingerprint() -> str:
+def tools_fingerprint(files: tuple[str, ...] = ('index.py', '_lib.py')) -> str:
     """A short hash of the code that reads records into the index
-    (`index.py` and this file). A full rebuild stores it in `meta`. A
+    (`index.py` and this file; the kept check names lint's own files). A full rebuild stores it in `meta`. A
     targeted update run by different tools rebuilds everything, because new
     tools may read the same file into different rows (`fha update-tools`),
     and `IndexedPrivacyFacts` trusts no `record_privacy` row the running
@@ -23119,7 +23119,7 @@ def tools_fingerprint() -> str:
     rule must not be answered by an older one."""
     digest = hashlib.sha256()
     here = Path(__file__).resolve().parent
-    for name in ('index.py', '_lib.py'):
+    for name in files:
         try:
             digest.update((here / name).read_bytes())
         except OSError:

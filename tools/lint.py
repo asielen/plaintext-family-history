@@ -360,6 +360,7 @@ from _lib import (
     safe_load_yaml,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+import last_check   # what a whole check found, kept for the report and doctor
 
 import yaml
 
@@ -571,6 +572,7 @@ configure_utf8_stdout()
 #                                   (changed ones and the records they link to or from)
 #    _UnchangedRecords           : records of files unchanged since the ref, kept
 #                                   in .cache under their blob id (--changed)
+#    whole_check                 : the core passes over everything, kept for `fha report`
 #    run_lint                    - orchestrates both passes; returns a Result
 #    _cmd_lint                   - render a lint Result (human text or --json) → exit code
 #    register                    - attach 'lint' to the main fha parser
@@ -9996,6 +9998,30 @@ def _run_lint_core(
     return findings, registry
 
 
+def whole_check(
+    archive_root: Path, fha_config: dict, with_exif: bool = False,
+) -> tuple[list[Finding], 'Registry', last_check.LastCheck]:
+    """`_run_lint_core` over the whole archive, kept for the next `fha report`
+    and `fha doctor` (`last_check`, TOOLING §3 "The kept check").
+
+    `fha lint` and a check those two run themselves all come through here, so
+    the kept check is always the newest one there is. What `--with-exif` adds
+    (E012, W131) is not kept: the report would call those problems solved the
+    next time it ran a check without them."""
+    files = last_check.files_now(archive_root)
+    start = time.perf_counter()
+    findings, registry = _run_lint_core(archive_root, fha_config, with_exif=with_exif)
+    seconds = time.perf_counter() - start
+    check = last_check.made(archive_root, seconds,
+                            [f for f in findings if f.code not in ('E012', 'W131')], registry)
+    problem = last_check.save(archive_root, check, files)
+    if problem:
+        print(f'WARNING: what this check found could not be kept ({problem}), so `fha report` '
+              'may show an earlier one. Close other fha commands and run `fha lint` again.',
+              file=sys.stderr)
+    return findings, registry, check
+
+
 # What --changed runs. Its report must be what a full lint filtered to the
 # same scope would print, finding for finding. It reads every record (the
 # registry has to be whole), then works out the scope (`_changed_scope`) and
@@ -10496,11 +10522,14 @@ def run_lint(
 
     narrowing = (changed_files is not None and not whole and narrow_checks
                  and not fixing)
-    findings, registry = _run_lint_core(
-        archive_root, fha_config, with_exif=with_exif,
-        scope_for=scope_for if narrowing else None,
-        unchanged_records=(_UnchangedRecords(archive_root, changed_ref, changed_files)
-                           if narrowing else None))
+    if narrowing or dry_run:   # part of a check, or a run that writes nothing
+        findings, registry = _run_lint_core(
+            archive_root, fha_config, with_exif=with_exif,
+            scope_for=scope_for if narrowing else None,
+            unchanged_records=(_UnchangedRecords(archive_root, changed_ref, changed_files)
+                               if narrowing else None))
+    else:
+        findings, registry, _check = whole_check(archive_root, fha_config, with_exif)
 
     progress: list[str] = []
     changed: list[str] = []
@@ -11017,20 +11046,25 @@ NEEDS_DETAILS_HINT = ('A source leaves this list once it has a title of its own 
 def sources_needing_details(registry: Registry) -> list[str]:
     """One line per source still waiting to be described (SPEC §14
     `needs_info:`), by title. INFORMATIONAL, like the leads above: a photo
-    he dropped in and has not described yet is no mistake. Shared with
-    `fha report`."""
+    he dropped in and has not described yet is no mistake. `fha report`
+    makes the same list from the index."""
     lines = []
     for sid, meta in registry.source_meta.items():
         why = source_needs_details(meta, registry.source_claims.get(sid))
         if why is None:
             continue
         files = meta.get('files') if isinstance(meta.get('files'), list) else []
-        names = [str(f['file']).replace('\\', '/').rsplit('/', 1)[-1]
-                 for f in files if isinstance(f, dict) and f.get('file')]
-        title = optional_scalar(meta.get('title')) or 'no title'
-        shown = f' ({", ".join(names)})' if names else ''
-        lines.append(f'{title}, {fmt_id_display(sid)}{shown}: {why}')
+        lines.append(needs_details_line(
+            optional_scalar(meta.get('title')), sid,
+            [str(f['file']) for f in files if isinstance(f, dict) and f.get('file')], why))
     return sorted(lines, key=str.casefold)
+
+
+def needs_details_line(title: str | None, sid: str, files: list[str], why: str) -> str:
+    """One source on that list, in the words `fha lint` and `fha report` share."""
+    names = [f.replace('\\', '/').rsplit('/', 1)[-1] for f in files]
+    shown = f' ({", ".join(names)})' if names else ''
+    return f'{title or "no title"}, {fmt_id_display(sid)}{shown}: {why}'
 
 
 def _needs_sourcing_backlog(registry: Registry) -> list[str]:
@@ -12419,14 +12453,15 @@ def run_lint_silent(
     """Run lint core passes without output. Returns (n_errors, n_warnings, e018_findings).
 
     Used by fha doctor to embed a lint summary in the health report.
-    Delegates to _run_lint_core so any new core pass is automatically reflected here.
+    Delegates to whole_check, so what it finds is kept and any new core pass
+    is automatically reflected here.
     `--format-check` never runs here (doctor asks for a summary, not a format
     pass), so `_run_lint_core`'s own W128 pass (#68) is already the complete
     one for this path - nothing is read after it returns.
     """
     if not (archive_root / 'fha.yaml').exists():
         return (1, 0, [])
-    findings, _registry = _run_lint_core(archive_root, fha_config)
+    findings, _registry, _check = whole_check(archive_root, fha_config)
     n_errors = sum(1 for f in findings if f.severity == 'E')
     n_warnings = sum(1 for f in findings if f.severity == 'W')
     e018 = [f for f in findings if f.code == 'E018']
