@@ -3577,6 +3577,21 @@ class ProcessTestCase(unittest.TestCase):
                 ('letter', 'Deed_Book_12_page_345', ('Deed_Book_12_page_345_transcript.txt',)),
                 ('letter', 'census-1900-page-14', ('transcript.txt',)),
                 ('letter', 'letters-1880s', ('list.txt',)),
+                # A typed copy, an envelope or a crop is named after the whole
+                # item, and the scans after its parts: the first scan opens it.
+                ('letter', 'letter-1', ('letter-2', 'letter.txt')),
+                ('interview', 'interview-1.m4a', ('interview-2.m4a', 'interview.txt')),
+                ('interview', 'talk.wav', ('talk.txt', 'talk-notes.txt')),
+                ('letter', 'will-1', ('will-2', 'will-envelope', 'transcript.txt')),
+                ('letter', 'letter-1', ('letter-2', 'letter-crop')),
+                ('letter', 'deed-one', ('deed-two', 'deed-crop')),
+                ('letter', 'deed-two', ('deed-b', 'deed-list.txt', 'deed-transcript.txt')),
+                ('letter', 'letter-p1', ('letter-p2', 'letter-envelope')),
+                ('letter', 'letter.txt', ('letter-list.txt',)),
+                # One side alone beside the item is still its back.
+                ('letter', 'letter', ('back',)),
+                ('photo', 'photo', ('back',)),
+                ('letter', 'letter', ('a-note', 'negative')),
         )):
             with self.subTest(kind=kind, main=main, others=others):
                 bundle = self.archive / 'inbox' / f'item-{n}'

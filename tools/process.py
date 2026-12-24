@@ -361,6 +361,8 @@ from _lib import (
     extends_name,
     is_second_version,
     parts_of_one_item,
+    TEXT_COMPANION_ROLES,
+    TRANSCRIPT_TEXT_SUFFIXES,
     select_variation_primary,
     shell_quote,
     size_and_time,
@@ -2568,15 +2570,43 @@ def _photo_variation_siblings(file_path: Path) -> list[Path]:
 def _document_opens_with(assets: list[Path], names: dict[Path, ParsedName]) -> Path:
     """The main file of a folder of documents (`assets`, in the order of
     their names). The first that stands for itself: no back and no envelope
-    (`letter-back.jpg` sorts before `letter-front.jpg`), and none whose name
-    adds a word to another's (`talk-transcript.txt` beside `talk.m4a`). Of the
-    files with that one's base name, the scan comes before a crop or a second
-    copy of it, and page 2 before page 10. A book opens with its cover."""
+    (`letter-back.jpg` sorts before `letter-front.jpg`), none whose name adds a
+    word to a scan's or a recording's (`talk-list.pdf` beside `talk.m4a`), and
+    no typed copy or crop of one (`letter.txt` beside `letter-1.jpg`, or any
+    `transcript.txt`). Of the files with that one's base name, the scan comes
+    before a crop or a second copy of it, and page 2 before page 10. A book
+    opens with its cover."""
+    def is_typed(asset: Path) -> bool:
+        return asset.suffix.lower() in TRANSCRIPT_TEXT_SUFFIXES
+
+    def is_side(name: ParsedName) -> bool:
+        return (name.part_kind in ('back', 'negative')
+                or (name.attached or 'cover').removesuffix('-front') != 'cover')
+
+    # What the other files are compared with. `letter-1.jpg` adds nothing to
+    # `letter-envelope.jpg` or `letter-crop.jpg`, though their base name is `letter`.
+    could_open = [a for a in assets if not is_side(names[a]) and not is_second_version(names[a])]
+    scans = [a for a in could_open if not is_typed(a)]
+
     def goes_with_another(asset: Path) -> bool:
         name = names[asset]
-        return (name.part_kind in ('back', 'negative')
-                or (name.attached or 'cover').removesuffix('-front') != 'cover'
-                or any(extends_name(name.base_id, other.base_id) for other in names.values()))
+        if is_side(name) or any(extends_name(name.base_id, names[other].base_id)
+                                for other in scans or could_open):
+            return True
+        if not is_typed(asset) and not is_second_version(name):
+            return False
+        base = name.base_id.casefold()
+        items = {base}
+        if is_typed(asset):
+            if scans and base in TEXT_COMPANION_ROLES:
+                return True
+            # `letter-list.txt` is about `letter-one.jpg`: its last word says
+            # what it is, and what stands before that word is the item.
+            items.add(re.sub(r'[-_][^-_]+$', '', base))
+        return any(names[scan].base_id.casefold() in items
+                   or any(extends_name(names[scan].base_id, item) for item in items)
+                   for scan in scans)
+
     first = names[min(assets, key=goes_with_another)].base_id.casefold()
     return min((a for a in assets if names[a].base_id.casefold() == first), key=lambda a: (
         goes_with_another(a), is_second_version(names[a]), names[a].page_num or 1))
