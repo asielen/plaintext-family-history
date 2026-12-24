@@ -1528,7 +1528,8 @@ class _Recorder(_Change):
         step.before = {i.n: (i.now, i.holds, i.edits) for i in items}
         self._since |= step.before.keys()
         for a, b in step.pairs if self._theirs else ():
-            for item in filter(None, (a, b)):
+            copy = self._copies.get(full := self.places.full(a.path))    # (a file goes to another drive as one)
+            for item in filter(None, (a, b, copy if copy and copy.copy_of == full else None)):
                 if not item.shared and (a.shared or item.n in self._theirs):
                     item.shared = True        # nobody can take the two apart, so neither is taken back
                     self._note({'shared': item.n})

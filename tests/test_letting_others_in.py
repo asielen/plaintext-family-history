@@ -379,19 +379,42 @@ class TestTakingBackWhatTwoChanged(Letters):
         self.assert_as_before()
 
     def test_or_the_long_one_moves_it_on(self):
-        """With the note in it, and so does the folder it is in."""
-        for old, new in ((self.LIST, 'sources/all.md'), ('sources', 'old sources')):
-            with self.subTest(old), self.long_command():
-                self.write(self.LIST, 'Thomas Hartley\n')
-                self.add_a_note(self.LIST)
-                (self.root / old).rename(self.root / new)
+        """With the note in it, and so does the folder it is in. To another
+        drive it goes as a copy, and it may be a file that the long one made."""
+        def to_another_drive(old, new):
+            shutil.copy2(old, new)
+            old.unlink()
+        for name, old, new, move in ((self.LIST, self.LIST, 'sources/all.md', Path.rename),
+                                     (self.LIST, 'sources', 'old sources', Path.rename),
+                                     (self.LIST, self.LIST, 'sources/all.md', to_another_drive),
+                                     ('sources/new.md', 'sources/new.md', 'sources/all.md', to_another_drive)):
+            with self.subTest(name=name, old=old, move=move.__name__), self.long_command():
+                self.write(name, 'Thomas Hartley\n')
+                self.add_a_note(name)
+                move(self.root / old, self.root / new)
             long, other = self.numbers()
-            moved = self.LIST.replace(old, new)
-            self.assert_refused(long, moved, 'the earlier one, from before the command: ')
-            self.assert_refused(other, self.LIST)
+            moved = name.replace(old, new)
+            self.assert_refused(long, moved, *['the earlier one, from before the command: '] * (name == self.LIST))
+            self.assert_refused(other, name)
             self.assertIn(NOTE, (self.root / moved).read_text(encoding='utf-8'))
             self.doCleanups()
             self.setUp()
+
+    def test_or_the_other_one_moves_it_and_then_the_long_one(self):
+        """Each of the two waits for the other then. The long one can go first,
+        and leaves out what it made and the other one has moved."""
+        new, moved, again = (self.root / f'sources/{name}.md' for name in ('new', 'moved', 'again'))
+        with self.long_command():
+            new.write_text('Thomas Hartley\n', encoding='utf-8')
+            with another_command(self.root):
+                new.rename(moved)
+            moved.rename(again)
+        long, other = self.numbers()
+        self.assert_refused(other, 'sources/moved.md, which is sources/again.md now', f'undo {long} ')
+        said = undo.run_undo(self.root, long).messages[0].text
+        self.assertIn('fha does not find sources/new.md any more', said)
+        self.assertIn('Every other file is as it was', said)
+        self.assertEqual((moved.exists(), again.exists()), (True, False))
 
 
 class FromAHat(MadeUpCommand):
