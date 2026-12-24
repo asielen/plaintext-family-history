@@ -181,6 +181,7 @@ from _lib import (
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _replace_retries_permission_errors  # Windows: no rename onto an open file
+from _lib import SQLITE_PAGE_BYTES  # large pages: fewer trips to the disk
 from _lib import read_text_waiting  # a read refused mid-swap waits it out
 
 import yaml  # noqa: F401 - a missing PyYAML fails here, where fha.py explains it
@@ -964,11 +965,11 @@ def _room_for_two(db_path: Path) -> bool:
 def _start_new_index(db_path: Path) -> tuple[sqlite3.Connection, sqlite3.Connection]:
     """(the old index with its write lock held, the new one with empty tables
     in an open transaction)."""
-    db_path.parent.mkdir(parents=True, exist_ok=True)
     old = _open_index(db_path, 'BEGIN IMMEDIATE;', _REBUILD_WAIT_SECONDS, say_so=True)
     try:
         _drop_half_made(db_path)
-        new = _open_index(_new_index_path(db_path), 'BEGIN;' + _SCHEMA, 0)
+        new = _open_index(_new_index_path(db_path),
+                          f'PRAGMA page_size={SQLITE_PAGE_BYTES};\nBEGIN;' + _SCHEMA, 0)
         _index_claim_places(new)
     except BaseException:
         old.close()
@@ -3171,6 +3172,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # Ids that two files hold (`_SHARED_IDS_KEY`).
     taken: list[tuple[int, str, str]] = []
 
+    cache_dir.mkdir(parents=True, exist_ok=True)
     # A link keeps pointing where he made it point, so that file is filled again.
     in_place = (in_place or preview or db_path.is_symlink() or not _room_for_two(db_path))
     old: sqlite3.Connection | None = None

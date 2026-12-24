@@ -29,6 +29,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _lib  # noqa: E402
 import index  # noqa: E402
 from index_equivalence import (  # noqa: E402
     assert_matches_full_rebuild, index_differences, index_is_fresh, index_table_rows,
@@ -363,7 +364,72 @@ class NewIndexFileTests(unittest.TestCase):
         self.assertEqual(self.finds_bees(), 1)
         assert_matches_full_rebuild(self, self.root, {})
 
+    # Large pages
+
+    def page_bytes(self, name: str = 'index.sqlite') -> int:
+        conn = sqlite3.connect(self.cache / name)
+        try:
+            return conn.execute('PRAGMA page_size').fetchone()[0]
+        finally:
+            conn.close()
+
+    def _with_small_pages(self, name: str) -> None:
+        conn = sqlite3.connect(self.cache / name)
+        conn.execute('PRAGMA journal_mode=DELETE')
+        conn.execute('PRAGMA page_size=4096')
+        conn.execute('VACUUM')
+        if name == 'index.sqlite':
+            conn.execute('PRAGMA journal_mode=WAL')
+        conn.close()
+        self.assertEqual(self.page_bytes(name), 4096)
+
+    def test_an_index_with_small_pages_works_until_the_next_rebuild(self):
+        self._with_small_pages('index.sqlite')
+        self.edit_thomas()
+        index.update_index(self.root, {}, changed=True)
+        self.assertEqual(self.finds_bees(), 1)
+        self.assertEqual(self.page_bytes(), 4096)
+        updated = index_table_rows(self.db)
+        with mock.patch.object(index, '_room_for_two', lambda path: False):
+            self.rebuild()
+        self.assertEqual(self.page_bytes(), 4096)
+        self.assert_whole(updated)
+        self.rebuild()
+        self.assertEqual(self.page_bytes(), 65536)
+        self.assert_whole(updated)
+
+    @unittest.skipUnless(_OWN_IO.exists(), 'only Linux counts what a program reads')
+    def test_a_search_of_saved_pages_takes_few_reads(self):
+        docs = self.root / 'documents' / 'other'
+        for n in range(60):
+            (docs / f'saved-{n}_s-00000000{n:02d}.html').write_text(
+                f'<p>Letter {n} from the Hartley box.</p>' + '<p>Fairview, Kansas</p>' * 1500,
+                encoding='utf-8')
+
+        def look() -> tuple[list[str], int]:
+            before = int(_OWN_IO.read_text().split()[5])      # syscr: reads made
+            cache = _lib.PageTextCache(self.root)
+            texts = [cache.text(p) for p in sorted(docs.glob('saved-*.html'))]
+            cache.close()
+            return texts, int(_OWN_IO.read_text().split()[5]) - before
+        _lib.warm_page_text_cache(self.root, {})
+        large, few = look()
+        self._with_small_pages('page-text.sqlite')
+        small, many = look()
+        self.assertEqual(small, large)
+        self.assertLess(few * 4, many)
+        _lib.warm_page_text_cache(self.root, {})        # as every `fha index` does
+        again, reads = look()
+        self.assertEqual(again, large)
+        self.assertLess(reads * 4, many)
+
     # Where a new file is not made
+
+    def test_the_first_index_is_made_the_same_way(self):
+        shutil.rmtree(self.cache)
+        with mock.patch.object(index, '_get_db', side_effect=AssertionError):
+            self.rebuild()
+        self.assert_whole()
 
     def test_no_room_for_two_fills_the_old_file(self):
         number = self.number()
