@@ -58,7 +58,10 @@ CODE MAP
     _plan_*                  - each part of the plan
     _Photos                  - the photos of the records that go: which a page
                                names by its file, who each still shows as, and
-                               which records that stay list the same files
+                               which records that stay list the same files; and
+                               the photos the people who go keep home
+    _shared_site             - whom the shared site withholds, and which
+                               records that name them have no page there
     _what_leaves_pages       - --alone: each fact and tie with what the other
                                records say of it, and who is named nowhere else
     _left_out / _tie_left_out - what another record does not give of a fact or
@@ -109,7 +112,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (  # noqa: E402
-    CLAIM_WITHHELD,
     EVENT_UNREADABLE,
     EXIT_FAILURE,
     FhaConfigError,
@@ -118,7 +120,6 @@ from _lib import (  # noqa: E402
     PlaceReader,
     Result,
     SAID_ANYWAY_WORDS,
-    SOURCE_TYPES,
     build_ahnentafel_map,
     build_alias_map,
     catalog_photo_named,
@@ -137,6 +138,7 @@ from _lib import (  # noqa: E402
     connected_groups,
     connection_graph,
     connection_path,
+    creative_work_is_picture,
     edtf_bounds_or_blank,
     event_files,
     export_privacy,
@@ -180,6 +182,7 @@ from _lib import (  # noqa: E402
     read_event,
     read_record,
     read_text_exact,
+    record_keeps_its_page,
     relationship_entry_is_guess,
     resolve_event_ref,
     resolve_ref,
@@ -553,19 +556,18 @@ class _Archive:
             return display or name
         return self.name(rid)
 
-    def source_people(self, sid: str, left: set[str] = frozenset()) -> list[str]:
+    def source_people(self, sid: str) -> list[str]:
         """Everyone a source names: its `people:` list, then every claim's
         persons and roles, any status, then the people its header names
         elsewhere (`header_people`: who speaks on its recordings, how it
-        writes a name), in the order first named. Without the claims that
-        have `left` it."""
+        writes a name), in the order first named."""
         src = self.sources[sid]
         out: list[str] = []
         for ref in _entries(src['meta'].get('people')):
             pid = self.person(_as_ref(ref))
             if pid:
                 out.append(pid)
-        for claim in (c for c in src['claims'] if normalize_id(str(c.get('id') or '')) not in left):
+        for claim in src['claims']:
             out.extend(claim_people(claim, self.alias_map))
         out.extend(pid for _field, _line, pid in header_people(self, sid))
         return list(dict.fromkeys(out))
@@ -1020,46 +1022,35 @@ def _people_by_face_name(conn) -> dict[str, set[str]]:
     return out
 
 
-# The kinds of record that can have a page on the shared site though they name
-# someone living, for their facts about the dead (SPEC §21). A photo, a kept
-# object or an artwork cannot, since it shows them; a poem can, but its scan is
-# held here with the artworks.
-_PAPERS = SOURCE_TYPES - {'photo', 'artifact', 'creative-work'}
-
-
-def _keeps_home(arch: _Archive, conn, by_face_name: dict[str, set[str]]):
-    """What keeps a photo off the shared site (SPEC §21): a function that
-    gives the ids of everyone living, perhaps living or private, each name on
-    a face that can mean one of them, and the id of each record with no page
-    there, as the archive stands, or once some people are `gone` and some
-    claims have `left`. `shows` is who is in each photo, by its path case
-    folded: a record names whoever its pictures show."""
+def _shared_site(arch: _Archive, conn):
+    """What the shared site shows as the archive stands (SPEC §21): the ids
+    of everyone it withholds (living, perhaps living or private), and a
+    function that says whether a record that names one of them has no page
+    there, given everyone the record names."""
     marks = export_privacy(conn, arch.root)
     rows = {r['id']: r for r in conn.execute('SELECT id, living, merged_into FROM persons')}
     carried = living_carried_to_survivors(conn)
     withheld = {pid for pid, row in rows.items()
                 if person_withheld(conn, row, marks, rows.get, carried=carried)}
-    private = marks.restricted_sources | {r[0] for r in conn.execute(
-        f'SELECT s.id FROM sources s WHERE NOT {public_source_sql()}')}
-    facts = {r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'accepted' AND NOT "
-                                        'COALESCE(negated, 0)')} - marks.restricted_claims
+    # Each accepted claim that may be told, and whether it says "not".
+    told = {cid: bool(negated) for cid, negated in conn.execute(
+        'SELECT c.id, COALESCE(c.negated, 0) FROM claims c JOIN sources s ON s.id = c.source_id '
+        f"WHERE c.status = 'accepted' AND {public_source_sql()}") if cid not in marks.restricted_claims}
 
-    def ids(shows, gone=frozenset(), left=frozenset()) -> set[str]:
-        hidden, restricted, kept = withheld - gone, marks.restricted_persons - gone, facts - left
-        out = hidden | private | {name for name, people in by_face_name.items() if people & hidden}
-        for sid, src in arch.sources.items():
-            named = hidden & set(map(arch.survivor, arch.source_people(sid, left))).union(
-                *(shows.get(path.casefold(), ()) for path in _source_files(arch, sid)))
-            if named and (
-                    str(src['meta'].get('source_type') or '').strip().lower() not in _PAPERS
-                    or restricted & {arch.survivor(pid) for pid in named}
-                    or all(claim_people_verdict(c.get('type'), [
-                        (arch.survivor(p), r) for p, r in claim_persons_with_roles(c, arch.alias_map)
-                        if p not in gone], withheld=hidden.__contains__, restricted=restricted.__contains__)
-                        == CLAIM_WITHHELD for c in src['claims'] if normalize_id(str(c.get('id'))) in kept)):
-                out.add(sid)
-        return out
-    return ids
+    def no_page(sid: str, named: set[str]) -> bool:
+        meta, verdicts = arch.sources[sid]['meta'], []
+        for claim in arch.sources[sid]['claims']:
+            cid = normalize_id(str(claim.get('id')))
+            people = [(arch.survivor(p), r) for p, r in claim_persons_with_roles(claim, arch.alias_map)]
+            if people and cid in told:
+                verdicts.append(claim_people_verdict(
+                    claim.get('type'), people, withheld=withheld.__contains__,
+                    restricted=marks.restricted_persons.__contains__, negated=told[cid]))
+        return (sid in marks.restricted_sources
+                or not marks.restricted_persons.isdisjoint(map(arch.survivor, named))
+                or not record_keeps_its_page(meta.get('source_type'), verdicts, lambda: (
+                    creative_work_is_picture(meta.get('subtype'), _source_files(arch, sid)))))
+    return withheld, no_page
 
 
 class _Photos:
@@ -1201,13 +1192,15 @@ class _Photos:
             {hit for hit in found if hit[1] in people and not is_merged_meta(people[hit[1]]['meta'])})
             if not any(pid in self.arch.source_people(sid) for sid in self.kept_by(path))]
 
-    def held_for(self, keeps_home, by_face_name, going: set[str], leaving: set[str]) -> list[str]:
-        """The photos that would be on the shared site only once these people
-        are gone: something keeps each home today (`_keeps_home`) and nothing
-        would then, and it has a place there: a record that stays, or a
-        `PUBLISH:` mark and somebody, something or an album it belongs to.
-        What is `said` of one version of a photo (its codes and marks, the
-        names on its faces, the records that list it) goes for all of them."""
+    def held_for(self, withheld: set[str], no_page, by_face_name, going: set[str]) -> list[str]:
+        """The photos and scans that the people going keep off the shared
+        site as it stands (`_shared_site`), whoever and whatever else does
+        too: each has their code, or a name on a face that can mean one of
+        them, or a record that names them and has no page there. Only those
+        with a place there: a record that stays, or a `PUBLISH:` mark and
+        somebody, something or an album it belongs to. What is `said` of one
+        version of a photo (its codes and marks, the names on its faces, the
+        records that list it) goes for all of them."""
         at, said, shows = {}, collections.defaultdict(set), collections.defaultdict(set)
         # First its codes and marks (0), then the names on its faces (1): the
         # code of one of the people a name can mean says whose face it is. A
@@ -1223,19 +1216,22 @@ class _Photos:
                 shows[path.casefold()].add(word)
             if kind != 1 or not by_face_name.get(word, set()) & said[group]:
                 said[group].add(word if kind == 1 else related_keyword_target(word) or normalize_id(word or ''))
-        stay = self.arch.sources.keys() - set(self.sources)
-        # A record that goes keeps its photos home by itself, if it names anybody.
-        for sid in (s for s in self.arch.sources if s in stay or self.arch.source_people(s)):
+        theirs = withheld & going
+        keeps = theirs | {name for name, people in by_face_name.items() if people & theirs}
+        for sid in self.arch.sources:
+            named = set(map(self.arch.survivor, self.arch.source_people(sid)))
             for path in _source_files(self.arch, sid):
                 said[at.setdefault(path.casefold(), (path, path))[1]].add(sid)
-        before, after = keeps_home(shows), keeps_home(shows, going, leaving).union(self.sources)
-        every = site_photo_settings(self.config)[0] == 'all'
+                named |= shows[path.casefold()]     # a record names whoever its pictures show
+            if named & theirs and no_page(sid, named):
+                keeps.add(sid)
+        gone, every = going.union(self.sources), site_photo_settings(self.config)[0] == 'all'
         return sorted(path for path, group in at.values()
-                      if is_catalogued_photo_name(path) and said[group] & before and not said[group] & after
-                      and (said[group] & stay or (every or any(map(is_publish_keyword, said[group])))
-                           and not any(id_type_of(word) == 'S' for word in said[group])
+                      if is_catalogued_photo_name(path) and said[group] & keeps
+                      and (said[group] & self.arch.sources.keys() - gone
+                           or (every or any(map(is_publish_keyword, said[group])))
                            and any(id_type_of(word) or word.startswith('album:')
-                                   or by_face_name.get(word, set()) - going for word in said[group] - going)))
+                                   or by_face_name.get(word, set()) - going for word in said[group] - gone)))
 
     def not_read(self) -> list[str]:
         """The photos the records list that the catalog does not hold, so
@@ -2328,7 +2324,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             family = _family(arch, conn, everyone, people, root_pid, despite_tie, protected)
             if protected:
                 raise _protected_refusal(protected)
-            keeps_home = _keeps_home(arch, conn, by_face_name)
+            shared = _shared_site(arch, conn)
     finally:
         conn.close()
 
@@ -2405,7 +2401,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         if alone:
             pages |= {'photos_shown': files.shown_as(by_face_name), 'photos_not_read': files.not_read(),
                       'listed_too': files.listed_too()}
-        held = [] if alone else files.held_for(keeps_home, by_face_name, going, leaving)
+        held = [] if alone else files.held_for(*shared, by_face_name, going)
     documents, documents_staying, photos = _plan_files(arch, going_sources, folder)
     bare_events = _events_left_bare(arch, event_edits)
 

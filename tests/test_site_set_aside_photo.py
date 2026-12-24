@@ -15,10 +15,11 @@ or private (or somebody set aside with it), one whose code belongs to no
 record at all, one the record that stays keeps private, and one that shows
 someone living.
 
-So does a photo that only a living person kept home, when they are set aside
-and its record stays. The plan says how many there are, MANIFEST.md lists
-them, and once the folder is put back their own record decides again. One he
-moves to another folder is known by its file name.
+So does a photo that a living person keeps home, when they are set aside and
+its record stays, whoever else keeps it home too. The plan says how many
+there are, MANIFEST.md lists them, and once the folder is put back their own
+record decides again. One he moves to another folder is known by its file
+name.
 
 The archive is test_set_aside_plan.py's Pryor example (example-archive
 names): the photo of Edwin and Nora carries the code of the Pryor family
@@ -343,6 +344,15 @@ class HeldForHerTests(_Case):
         self.read_again()
         self.assertNotIn('the shared site', self.she_goes())
 
+    def test_somebody_else_who_kept_it_home_dies(self) -> None:
+        self.words[Path(PHOTO).name].append(WALTER)
+        self.edit(WALTER_FILE, 'living: false', 'living: unknown')
+        self.read_again()
+        self.she_goes('--apply')
+        self.edit(WALTER_FILE, 'living: unknown', 'living: false')
+        self.read_again()
+        self.assertEqual(self.shown(), set())
+
     def test_a_portrait_he_chose_shows_with_the_reason_it_had(self) -> None:
         # Edwin's own code is on it, so nothing else would keep it home.
         self.a.write(EDWIN_FILE, self.a.person_text(EDWIN, f'profile_photo: {Path(PHOTO).name}\n'))
@@ -384,10 +394,11 @@ class HeldForHerTests(_Case):
 
 
 class WhatIsHeldTests(_Case):
-    """The list for Nora is each photo her going would put on the shared site,
-    and no other. The site is the measure: built before she goes, and built
-    after with the list taken out of MANIFEST.md. Edwin is dead, and Walter is
-    living."""
+    """The list for Nora is each photo that she keeps off the shared site and
+    that has a place there, whoever or whatever else keeps it off too. Edwin is
+    dead, and Walter is living. The site is the measure: built before she goes,
+    and built once she is gone, Walter has died, no record is private and no
+    photo has the code of a lost record, with the list and without it."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -404,13 +415,13 @@ class WhatIsHeldTests(_Case):
                 f'---\nid: {pid}\nname: {name}\nliving: {living}\nface_tags: [""]\ntier: stub\n---\n'))
         self.edit(NORA_FILE, '\n---\n', '\nface_tags: [Aunt Nora]\n---\n')
         self.edit('fha.yaml', 'site:\n', 'site:\n  albums: [Reunions]\n')
-        self.photos, self.codes = {PHOTO}, []
+        self.photos, self.codes, self.private = {PHOTO}, [], []
         # What is written in each photo that is no record's.
         marked = 'PUBLISH: Family Site'
         for name, *words in (
                 ('marked', EDWIN, NORA, marked), ('unmarked', EDWIN, NORA),
                 ('edwin', EDWIN, marked), ('porch', EDWIN, NORA), ('porch_back', marked),
-                ('with-walter', EDWIN, NORA, WALTER, marked),
+                ('with-walter', EDWIN, NORA, WALTER, marked), ('walter', EDWIN, WALTER, marked),
                 ('related', EDWIN, f'RELATED: {NORA}', marked),
                 ('related-walter', EDWIN, NORA, f'RELATED: {WALTER}', marked),
                 ('old-code', EDWIN, OLD_NORA, marked),
@@ -429,9 +440,12 @@ class WhatIsHeldTests(_Case):
         for name, kind, people, *claims in (
                 ('of-her', 'photo', [NORA]), ('of-both', 'photo', both, work),
                 ('drawing', 'creative-work', both, work), ('no-kind', 'photograph', both, work),
+                ('poem', 'creative-work\nsubtype: poem', both, work),
                 ('letter', 'letter', both), ('letter-of-him', 'letter', both, work),
                 ('old-name', 'letter', both), ('his-old-name', 'letter', both, work),
-                ('private', 'letter', both),
+                ('private', 'letter', both), ('private-his', 'letter', [EDWIN]),
+                ('of-nobody', 'letter', both, ('occupation', [], {})),
+                ('denied', 'letter', both, (*work, 'negated: true')),
                 ('two-living', 'letter', [*both, WALTER]),
                 ('two-living-home', 'letter', [*both, WALTER], (
                     'residence', [NORA, WALTER], {'household_member': [NORA, WALTER]})),
@@ -451,6 +465,7 @@ class WhatIsHeldTests(_Case):
         self.record('no-picture', 'letter', both, [], 'documents/letter/by-hand.pdf')
         # Her face or her code in a photo of a record that does not name her.
         self.record('face', 'photo', [EDWIN], [], self.add('face', NORA))
+        self.record('private-face', 'photo', [EDWIN], [], self.add('private-face', NORA))
         self.record('old-face', 'letter', [EDWIN], [work],
                     self.add('old-face', OLD_NORA), self.add('old-face-scan'))
         self.record('tied', 'photo', [EDWIN], [], self.add('tied', f'RELATED: {NORA}'))
@@ -473,6 +488,11 @@ class WhatIsHeldTests(_Case):
             self.picture(photo)
             self.photos.add(photo)
 
+    # A private record that names only Edwin keeps these home.
+    HIS = {'photos/pryor/private-his.jpg', 'documents/letter/private-his-scan.jpg'}
+    # And one that went with her keeps this one home by itself too.
+    HERS = {'photos/pryor/shared-hers.jpg'}
+
     def add(self, name: str, *words: str) -> str:
         photo = f'documents/letter/{name}.jpg' if name.endswith('-scan') else f'photos/pryor/{name}.jpg'
         self.picture(photo, *words)
@@ -493,9 +513,11 @@ class WhatIsHeldTests(_Case):
         for start, pid, old in (('old-name', NORA, OLD_NORA), ('his-old-name', EDWIN, OLD_EDWIN)):
             if name.startswith(start):
                 text = text.replace(pid, old)
+        rel = f'sources/letter/{name}_s-h{n:09d}.md'
         if 'private' in name and not claims and not name.endswith('-letter'):
             text = text.replace('\n---\n', '\nrestricted: true\n---\n', 1)
-        self.a.write(f'sources/letter/{name}_s-h{n:09d}.md', text)
+            self.private.append(rel)
+        self.a.write(rel, text)
 
     def on_site(self) -> list[str]:
         self.scan()
@@ -504,18 +526,25 @@ class WhatIsHeldTests(_Case):
 
     def held(self) -> list[str]:
         """What MANIFEST.md lists for her, once it is seen to be just what
-        would come out."""
+        would come out without it (and `HERS`). `others` is what comes out all
+        the same, when nobody and nothing else keeps a photo home any more."""
         self.a.reindex()
         before = set(self.on_site())
         code, _out, err = self.a.cli(NORA, '--despite-tie', '--reason', REASON, '--apply')
         self.assertEqual(code, EXIT_CLEAN, err)
         held = self.a.manifest_data()['photos_held']
-        self.assertEqual(set(self.on_site()) - before, set())
+        self.edit(WALTER_FILE, 'living: true', 'living: false')
+        self.edit(f'people/stubs/pryor__old_{OLD_EDWIN}.md', 'living: unknown', 'living: false')
+        for rel in self.private:
+            self.edit(rel, '\nrestricted: true\n', '\n')
+        self.add('lost-record', EDWIN, NORA, 'PUBLISH: Family Site')
+        self.a.reindex()
+        self.others = set(self.on_site()) - before
         manifest = self.a.folder() / 'MANIFEST.md'
         text = manifest.read_text(encoding='utf-8')
         manifest.write_text(re.sub(r'^photos_held:\n(?:- .*\n)+', '', text, flags=re.M),
                             encoding='utf-8', newline='\n')
-        self.assertEqual([p for p in self.on_site() if p not in before], held)
+        self.assertEqual(sorted(set(self.on_site()) - before - self.others | self.HERS & set(held)), held)
         return held
 
     def test_somebody_living(self) -> None:
@@ -527,11 +556,14 @@ class WhatIsHeldTests(_Case):
                 self.words[photo].append(code)
         self.edit(NORA_FILE, 'living: false', 'living: true')
         held = self.held()
-        for name in ('marked', 'named', 'hers-album', 'pages', 'pages-plain', 'by-hand'):
+        for name in ('marked', 'named', 'hers-album', 'pages', 'pages-plain', 'by-hand',
+                     'with-walter', 'private', 'private-face', 'lost-record', 'shared-hers'):
             self.assertIn(f'photos/pryor/{name}.jpg', held)
         for name in ('unmarked', 'named-told', 'hers', 'by-hand-plain'):
             self.assertNotIn(f'photos/pryor/{name}.jpg', held)
-        self.assertNotIn('documents/letter/census-scan.jpg', held)      # its page showed it
+        self.assertEqual(self.others, {'photos/pryor/walter.jpg', *self.HIS})
+        for name in ('census', 'denied', 'poem'):       # its page showed it
+            self.assertNotIn(f'documents/letter/{name}-scan.jpg', held)
 
     def test_somebody_who_asked_to_be_left_out_where_every_photo_shows(self) -> None:
         self.edit(NORA_FILE, '\n---\n', '\nrestricted: by-request\n---\n')
@@ -539,13 +571,16 @@ class WhatIsHeldTests(_Case):
         held = self.held()
         self.assertIn('photos/pryor/unmarked.jpg', held)
         self.assertIn('documents/letter/census-scan.jpg', held)
+        self.assertEqual(self.others, {'photos/pryor/walter.jpg', *self.HIS})
 
     def test_somebody_who_may_be_living_with_no_photo_catalog(self) -> None:
         self.edit(NORA_FILE, 'living: false', 'living: unknown')
         self.scan = lambda: None
         held = self.held()
         self.assertIn('photos/pryor/letter.jpg', held)
+        # Only the catalog says that she is in these two.
         self.assertNotIn('photos/pryor/marked.jpg', held)
+        self.assertEqual(self.others, {'photos/pryor/private-face.jpg', *self.HIS})
 
     def test_somebody_dead(self) -> None:
         # Two dead women have the name on this face. With one gone it means

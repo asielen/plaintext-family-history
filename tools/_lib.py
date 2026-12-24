@@ -736,6 +736,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    claim_people_verdict      - shown, shown without its wording, or withheld, by
 #                                 who it names: the one rule site, gedcom, wikitree read
 #    indexed_claim_verdict     - the same for one indexed claim
+#    record_keeps_its_page     - may a record that names somebody living keep its page on
+#                                 the shared site (site, set-aside)
+#    creative_work_is_picture, creative_form_is_plural - what a creative work's
+#                                 `subtype:` says it is
 #
 #  Walking a tree that might not open
 #    unreadable_dir_recorder   - os.walk onerror collector: the folders it failed on
@@ -15384,8 +15388,8 @@ def _ids_in_text(text: str) -> str:
 #   claims:                        # the claims that left with them
 #     - id: c-...
 #       source: s-...
-#   photos_held:                   # photos that would come out on the shared
-#     - photos/pryor/nora.jpg      # site without them, so it keeps them home
+#   photos_held:                   # photos these people keep off the shared
+#     - photos/pryor/nora.jpg      # site, which still leaves them home
 
 SET_ASIDE_DIR = 'set-aside'
 DOCUMENTS_SET_ASIDE_DIR = '_set-aside'
@@ -24330,7 +24334,7 @@ def claim_subjects(claim_type: Any, persons_with_roles: Iterable[tuple[str, Any]
 
 def claim_people_verdict(claim_type: Any, persons_with_roles: Iterable[tuple[str, Any]], *,
                          withheld: Callable[[str], bool],
-                         restricted: Callable[[str], bool]) -> str:
+                         restricted: Callable[[str], bool], negated: bool = False) -> str:
     """Whether a shared copy shows one claim, judged by who it names: one of
     `CLAIM_SHOWN`, `CLAIM_UNWORDED`, `CLAIM_WITHHELD` (owner decisions
     2026-11-22 and 2026-11-23, SPEC §21).
@@ -24350,7 +24354,10 @@ def claim_people_verdict(claim_type: Any, persons_with_roles: Iterable[tuple[str
         would connect them to the family;
       - any other claim whose people it is about are all living or unknown;
       - a claim naming anyone restricted, `by-request` included, whatever
-        else it names: by-request is honored by every export path (§19).
+        else it names: by-request is honored by every export path (§19);
+      - a `negated` one that would lose its wording. "Thomas did not live in
+        Riverside" is told only by its wording: without it, a page would say
+        that he did.
 
     A claim naming nobody withheld is shown as it always was.
 
@@ -24368,9 +24375,10 @@ def claim_people_verdict(claim_type: Any, persons_with_roles: Iterable[tuple[str
         return CLAIM_SHOWN
     about = claim_subjects(claim_type, pairs)
     ctype = str(claim_type or '').strip().lower()
+    kept = CLAIM_WITHHELD if negated else CLAIM_UNWORDED
     if ctype in VITAL_SUBJECT_ROLES or ctype == 'relationship':
-        return CLAIM_WITHHELD if hidden & set(about) else CLAIM_UNWORDED
-    return CLAIM_UNWORDED if any(pid not in hidden for pid in about) else CLAIM_WITHHELD
+        return CLAIM_WITHHELD if hidden & set(about) else kept
+    return kept if any(pid not in hidden for pid in about) else CLAIM_WITHHELD
 
 
 def indexed_claim_verdict(conn: sqlite3.Connection, claim_id: str, claim_type: Any, *,
@@ -24383,6 +24391,111 @@ def indexed_claim_verdict(conn: sqlite3.Connection, claim_id: str, claim_type: A
             'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
             (claim_id,)))
     return claim_people_verdict(claim_type, pairs, withheld=withheld, restricted=restricted)
+
+
+# The kinds of record that can keep a page on the shared site though they name
+# somebody living: those that print a name, such as a census. Not a photo or an
+# `artifact` (a framed print, an heirloom), which picture the people they name;
+# not DNA; and not a kind the archive does not know (`photograph`, a typo lint
+# reports), which cannot say that it is a document.
+_PRINTED_SOURCE_TYPES = SOURCE_TYPES - {'photo', 'artifact', 'dna'}
+
+
+def record_keeps_its_page(source_type: Any, verdicts: Iterable[str],
+                          is_picture: Callable[[], bool]) -> bool:
+    """Whether a record that names somebody living keeps its page on the
+    shared site, for what it says of the dead (SPEC §21).
+
+    The census is part of a dead father's story though his son in it is
+    alive, and so is the obituary that names his living widow, whether the
+    claim that is kept names her (a census kept without its wording) or only
+    him (his death). A living son's own birth certificate has no such claim,
+    so it gets no page. `verdicts` is what `claim_people_verdict` says of each
+    accepted claim in the record that names somebody and is not marked
+    private.
+
+    A photo naming somebody living never does, since it pictures him, and nor
+    does a creative work that is a picture (`is_picture`, asked only of a
+    creative work: `creative_work_is_picture`). A record that names somebody
+    restricted has no page whatever else it says, which the caller asks.
+
+    The one rule for `fha site`, and for `fha set-aside`, which lists the
+    photos that such a record keeps home."""
+    kind = str(source_type or '').strip().lower()
+    return (kind in _PRINTED_SOURCE_TYPES and any(v != CLAIM_WITHHELD for v in verdicts)
+            and not (kind == 'creative-work' and is_picture()))
+
+
+# A creative work's forms (SPEC §14: its `subtype:`), matched word by word
+# (`_creative_form_words`). A work is written only when its form has a word
+# from the written list and none from the picture list
+# (`creative_work_is_picture`); any other form, or none, is held to the photo
+# rule when the work has a picture. The picture list also tells the two apart
+# for a form like "illustrated poem", and both lists say when a form is plural
+# ("Sketches by ...").
+_CREATIVE_PICTURE_FORMS = frozenset({
+    'drawing', 'painting', 'needlework', 'embroidery', 'sampler', 'sketch', 'portrait',
+    'watercolor', 'watercolour', 'etching', 'engraving', 'print', 'collage', 'cartoon',
+    'sculpture', 'carving', 'quilt', 'tapestry', 'photograph', 'canvas', 'charcoal',
+    'pastel', 'crayon', 'illustration', 'illustrated', 'silhouette', 'miniature',
+    'lithograph', 'woodcut', 'mural', 'picture', 'image'})
+_CREATIVE_WORD_FORMS = frozenset({
+    'poem', 'song', 'story', 'essay', 'memoir', 'hymn', 'verse', 'play', 'novel',
+    'lyric', 'lyrics', 'speech', 'sermon', 'diary', 'journal', 'letter', 'book'})
+_FORM_SPLIT_RE = re.compile(r'[\s_\-/,&]+')
+
+
+def _singulars(word: str) -> set[str]:
+    """A word as written and the singulars it may be the plural of:
+    "embroideries" embroidery, "sketches" sketch, "poems" poem."""
+    out = {word}
+    if len(word) > 3 and word.endswith('ies'):
+        out.add(word[:-3] + 'y')
+    if len(word) > 3 and word.endswith('es'):
+        out.add(word[:-2])
+    if len(word) > 3 and word.endswith('s'):
+        out.add(word[:-1])
+    return out
+
+
+def _creative_form_words(form: Any) -> set[str]:
+    """The words of a creative work's form to look up in the form lists:
+    each word split at spaces and hyphens, the whole form with those taken
+    out ("water colour" is watercolour), and the singulars of each
+    ("pencil sketches" gives sketch)."""
+    text = str(form or '').lower().strip()
+    words = [w for w in _FORM_SPLIT_RE.split(text) if w]
+    if len(words) > 1:
+        words.append(''.join(words))
+    return {s for w in words for s in _singulars(w)}
+
+
+def creative_form_is_plural(form: Any) -> bool:
+    """Whether a form names several works ("drawings", "speeches", "song
+    lyrics"): its last word is the plural of a listed form, or "lyrics"."""
+    last = ([w for w in _FORM_SPLIT_RE.split(str(form or '').lower().strip()) if w] or [''])[-1]
+    if last == 'lyrics':
+        return True
+    forms = _CREATIVE_PICTURE_FORMS | _CREATIVE_WORD_FORMS
+    return last not in forms and bool((_singulars(last) - {last}) & forms)
+
+
+def creative_work_is_picture(form: Any, files: Iterable[str]) -> bool:
+    """Whether a creative work is held to the photo rule, so a living person
+    it names keeps it home the way a photo of them does (SPEC §21): a drawing
+    of a living grandson pictures him.
+
+    Privacy errs toward home: a work is written (a poem, a song) only when a
+    word of its `form` (its `subtype:`) says so and no word names a picture.
+    Any other work (a drawing, a form no list knows, no `subtype:` at all)
+    follows the photo rule whenever one of its `files` is a picture, typed
+    words or not; with no picture it has only words to show, and the record
+    rule applies."""
+    words = _creative_form_words(form)
+    if words & _CREATIVE_WORD_FORMS and not words & _CREATIVE_PICTURE_FORMS:
+        return False
+    return any(PurePosixPath(path or '').suffix.lower() in PHOTO_EXTENSIONS | {'.jp2', '.pdf'}
+               for path in files)
 
 
 # ── AI-draft prose exclusion (the AGENTS.md AI-pass contract) ─────────────────

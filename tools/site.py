@@ -412,6 +412,7 @@ import hashlib
 import bisect
 import html
 import io
+import itertools
 import json
 import math
 import os
@@ -489,6 +490,9 @@ from _lib import (
     read_events,
     unlink_event_links,
     claim_people_verdict,
+    creative_form_is_plural,
+    creative_work_is_picture,
+    record_keeps_its_page,
     PLACE_DERIVED,
     PlaceRestriction,
     SharedPlaceNames,
@@ -530,7 +534,6 @@ from _lib import (
     source_original,
     ID_RE,
     spouse_parties,
-    SOURCE_TYPES,
     apply_private_fence,
     withhold_private_and_drafts,
     ASSET_ROOT_ALIASES,
@@ -1598,33 +1601,6 @@ _VITAL_TYPES_SQL = "'birth','death','marriage','baptism','burial'"
 # duplicate's old id is held to the living person it was merged into (#237),
 # the same as a photo tag is (#236).
 _NO_REDACTED_PERSON_SQL = "AND NOT fha_claim_withheld(c.id)"
-
-# The source types whose page a kept claim may bring back when the source
-# names a living person (`prepare`): records that print a name, such as a
-# census. Not `photo` or `artifact`, which picture the people they name
-# (SPEC §21 withholds the photos naming a living person), and not a type the
-# archive does not know, which cannot say it is a document. A `creative-work`
-# is here when it is words (a poem, a song) and held to the photo rule when
-# it is a picture (`_SiteBuilder._creative_work_is_picture`): a drawing of a
-# living grandson pictures him.
-_REPUBLISHABLE_SOURCE_TYPES = SOURCE_TYPES - {'photo', 'artifact', 'dna'}
-
-# A creative work's forms (SPEC §14: its `subtype:`), matched word by word
-# (`_creative_form_words`). A work is written only when its form has a word
-# from the written list and none from the picture list
-# (`_SiteBuilder._creative_work_is_picture`); any other form, or none, is held
-# to the photo rule when the work has a picture. The picture list also tells
-# the two apart for a form like "illustrated poem", and both lists say when a
-# form is plural ("Sketches by ...").
-_CREATIVE_PICTURE_FORMS = frozenset({
-    'drawing', 'painting', 'needlework', 'embroidery', 'sampler', 'sketch', 'portrait',
-    'watercolor', 'watercolour', 'etching', 'engraving', 'print', 'collage', 'cartoon',
-    'sculpture', 'carving', 'quilt', 'tapestry', 'photograph', 'canvas', 'charcoal',
-    'pastel', 'crayon', 'illustration', 'illustrated', 'silhouette', 'miniature',
-    'lithograph', 'woodcut', 'mural', 'picture', 'image'})
-_CREATIVE_WORD_FORMS = frozenset({
-    'poem', 'song', 'story', 'essay', 'memoir', 'hymn', 'verse', 'play', 'novel',
-    'lyric', 'lyrics', 'speech', 'sermon', 'diary', 'journal', 'letter', 'book'})
 
 # Ownership stamp written into the output dir after every successful build.
 # `_reset_output` clears generic-named subtrees (sources/, media/, ...), so a
@@ -9811,44 +9787,6 @@ def _creative_work_noun(subtype) -> str:
     return form or 'work'
 
 
-_FORM_SPLIT_RE = re.compile(r'[\s_\-/,&]+')
-
-
-def _singulars(word: str) -> set[str]:
-    """A word as written and the singulars it may be the plural of:
-    "embroideries" embroidery, "sketches" sketch, "poems" poem."""
-    out = {word}
-    if len(word) > 3 and word.endswith('ies'):
-        out.add(word[:-3] + 'y')
-    if len(word) > 3 and word.endswith('es'):
-        out.add(word[:-2])
-    if len(word) > 3 and word.endswith('s'):
-        out.add(word[:-1])
-    return out
-
-
-def _creative_form_words(form: str) -> set[str]:
-    """The words of a creative work's form to look up in the form lists:
-    each word split at spaces and hyphens, the whole form with those taken
-    out ("water colour" is watercolour), and the singulars of each
-    ("pencil sketches" gives sketch)."""
-    text = str(form or '').lower().strip()
-    words = [w for w in _FORM_SPLIT_RE.split(text) if w]
-    if len(words) > 1:
-        words.append(''.join(words))
-    return {s for w in words for s in _singulars(w)}
-
-
-def _creative_form_is_plural(form: str) -> bool:
-    """Whether a form names several works ("drawings", "speeches", "song
-    lyrics"): its last word is the plural of a listed form, or "lyrics"."""
-    last = ([w for w in _FORM_SPLIT_RE.split(str(form or '').lower().strip()) if w] or [''])[-1]
-    if last == 'lyrics':
-        return True
-    forms = _CREATIVE_PICTURE_FORMS | _CREATIVE_WORD_FORMS
-    return last not in forms and bool((_singulars(last) - {last}) & forms)
-
-
 def _creative_work_words(subtype, makers_html: str) -> str:
     """The "Kind of record" fact of a creative work on the family site
     (SPEC §14: presented as the work, by its maker, never as an account
@@ -9857,7 +9795,7 @@ def _creative_work_words(subtype, makers_html: str) -> str:
     the makers' names, already escaped and linked."""
     noun = _creative_work_noun(subtype)
     kind = 'creative work' if noun == 'work' else noun
-    if _creative_form_is_plural(kind):
+    if creative_form_is_plural(kind):
         words = _escape(kind[:1].upper() + kind[1:])
     else:
         words = ('An ' if kind[:1] in 'aeiou' else 'A ') + _escape(kind)
@@ -11978,66 +11916,12 @@ class _SiteBuilder:
         # Kept for `fha site --both`, which watches what that filter holds back.
         self._redacted_ids = redacted_ids
 
-        # Build the set of source ids that name a withheld person - checked via both the
-        # explicit source_people table (frontmatter `people:`) and via claim_persons
-        # (claims attached to the source that name a withheld participant).
+        # The sources that get no page for somebody they name (SPEC §21).
         source_living: set[str] = set()
         if not self.linked:
-            # Everyone else the record names: `roles:` alone, `speakers:`,
-            # face tags on its pictures (`_source_extra_named_pids`).
-            self._source_extra_named = self._source_extra_named_pids()
-            for sid_, pids_ in self._source_extra_named.items():
-                if pids_ & redacted_ids:
-                    source_living.add(sid_)
-            for row in self.conn.execute(
-                "SELECT sp.source_id FROM source_people sp "
-                "WHERE fha_person_redacted(sp.person_id)"
-            ):
-                source_living.add(row['source_id'])
-            for row in self.conn.execute(
-                "SELECT DISTINCT c.source_id FROM claims c "
-                "JOIN claim_persons cp ON c.id = cp.claim_id "
-                "WHERE fha_person_redacted(cp.person_id) AND c.source_id IS NOT NULL"
-            ):
-                source_living.add(row['source_id'])
-            # Also mark sources naming a person-level restricted person
-            # (deceased but carrying `restricted: by-request`) - or a merged
-            # duplicate of one - as hard-restricted. The person's page is
-            # suppressed by _person_is_redacted; the source's facts must
-            # follow suit so they don't leak through a relative's timeline.
             restricted_ids = set(self.restricted_persons) | {
                 pid for pid, row in self.person_meta.items()
                 if any(r['id'] in self.restricted_persons for r in self._merge_chain(row))}
-            if restricted_ids:
-                placeholders = ','.join('?' * len(restricted_ids))
-                rp = sorted(restricted_ids)
-                for row in self.conn.execute(
-                    f"SELECT sp.source_id FROM source_people sp WHERE sp.person_id IN ({placeholders})",
-                    rp,
-                ):
-                    source_living.add(row['source_id'])
-                    self.restricted_person_sources.add(row['source_id'])
-                for row in self.conn.execute(
-                    f"SELECT DISTINCT c.source_id FROM claims c "
-                    f"JOIN claim_persons cp ON c.id = cp.claim_id "
-                    f"WHERE cp.person_id IN ({placeholders}) AND c.source_id IS NOT NULL",
-                    rp,
-                ):
-                    source_living.add(row['source_id'])
-                    self.restricted_person_sources.add(row['source_id'])
-                for sid_, pids_ in self._source_extra_named.items():
-                    if pids_ & restricted_ids:
-                        source_living.add(sid_)
-                        self.restricted_person_sources.add(sid_)
-
-            # A child's birth stays on the shared site when her godmother is
-            # still alive, and a census stays on a dead father's page when
-            # his son in it is alive; a living person's own birth or
-            # marriage, or a record naming a restricted person, does not.
-            # Judged once per claim by the shared rule
-            # (`_lib.claim_people_verdict`, SPEC §21) and handed to SQL as
-            # `fha_claim_withheld(id)` for the claim filters
-            # (`_NO_REDACTED_PERSON_SQL`).
             people: dict[str, list] = {}
             for row in self.conn.execute(
                     'SELECT claim_id, person_id, role FROM claim_persons '
@@ -12047,57 +11931,67 @@ class _SiteBuilder:
             # is still named by the claim, so the verdict counts them too.
             for cid_, pid_, role_ in self._claim_role_people():
                 people.setdefault(cid_, []).append((pid_, role_))
+
+            # Everyone a record names, in its `people:`, in a claim, or
+            # elsewhere (`_source_extra_named_pids`). One that names a
+            # restricted person (deceased but carrying `restricted:
+            # by-request`), or a merged duplicate of one, is hard-restricted.
+            # The person's page is suppressed by _person_is_redacted; the
+            # source's facts must follow suit so they don't leak through a
+            # relative's timeline.
+            self._source_extra_named = self._source_extra_named_pids()
+            claim_source = self._claim_sources()
+            for sid_, pids_ in itertools.chain(
+                    self._source_extra_named.items(),
+                    ((r[0], (r[1],)) for r in self.conn.execute(
+                        'SELECT source_id, person_id FROM source_people')),
+                    ((claim_source[cid_], [pid_ for pid_, _role in rows])
+                     for cid_, rows in people.items() if cid_ in claim_source)):
+                if not restricted_ids.isdisjoint(pids_):
+                    self.restricted_person_sources.add(sid_)
+                if not (restricted_ids.isdisjoint(pids_) and redacted_ids.isdisjoint(pids_)):
+                    source_living.add(sid_)
+
+            # A child's birth stays on the shared site when her godmother is
+            # still alive, and a census stays on a dead father's page when
+            # his son in it is alive; a living person's own birth or
+            # marriage, or a record naming a restricted person, does not.
+            # Judged once per claim by the shared rule
+            # (`_lib.claim_people_verdict`, SPEC §21) and handed to SQL as
+            # `fha_claim_withheld(id)` for the claim filters
+            # (`_NO_REDACTED_PERSON_SQL`).
             types = dict(self.conn.execute('SELECT id, type FROM claims').fetchall())
             negated = {r[0] for r in self.conn.execute(
                 'SELECT id FROM claims WHERE COALESCE(negated, 0) = 1')}
+            accepted = dict(self.conn.execute(
+                "SELECT id, source_id FROM claims WHERE status = 'accepted'").fetchall())
+            told: dict[str, list[str]] = {}
             for cid, rows in people.items():
                 verdict = claim_people_verdict(
-                    types.get(cid), claim_role_pairs(rows),
-                    withheld=redacted_ids.__contains__, restricted=restricted_ids.__contains__)
-                if verdict == CLAIM_UNWORDED and cid in negated:
-                    # "Thomas did not live in Riverside" is told only by its
-                    # wording; shown without it, the page would say he did.
-                    # A confirmed absence naming a living person stays home.
-                    verdict = CLAIM_WITHHELD
+                    types.get(cid), claim_role_pairs(rows), withheld=redacted_ids.__contains__,
+                    restricted=restricted_ids.__contains__, negated=cid in negated)
                 if verdict in (CLAIM_UNWORDED, CLAIM_WITHHELD):
                     self._claim_verdicts[cid] = verdict
+                if (accepted.get(cid) in source_living
+                        and normalize_id(str(cid)) not in self.restricted_claims):
+                    told.setdefault(accepted[cid], []).append(verdict)
             self._hidden_births = self._hidden_birth_claims(people, types, redacted_ids)
 
-            # The source of a kept claim gets its page and its citation,
-            # like any other (SPEC §21): the census is part of the dead
-            # father's story, and so is his obituary that names his living
-            # widow, whether the kept claim names her (a census kept without
-            # its wording) or only him (his death). The page may show the
-            # record's own text and scan, which can print the living
-            # people's names, but never lists, links or labels them
-            # (`build_source_page` names only the people
-            # `_shown_claim_people` allows). A source with no kept claim,
-            # or naming a restricted person, keeps the rule above: a living
-            # son's own birth certificate gets no page.
-            # Nor does a photograph naming a living person: its picture is of
-            # him, not a record that prints his name, and SPEC §21 withholds
-            # the photos naming him (the photo catalog's living-tag check
-            # fails open when there is no catalog, so it cannot stand guard).
-            # An `artifact` (a framed print, an heirloom) is pictured the same
-            # way, and a type the archive does not know (`photograph`, a typo
-            # lint reports) cannot say it is a document, so neither comes back.
-            restricted_claim_ids = self.restricted_claims
-            for row in self.conn.execute(
-                    "SELECT id, source_id FROM claims "
-                    "WHERE status = 'accepted' AND source_id IS NOT NULL"):
-                meta = self.source_meta.get(row['source_id'])
-                stype = (meta['source_type'] or '').strip().lower() if meta is not None else ''
-                if stype not in _REPUBLISHABLE_SOURCE_TYPES or (
-                        stype == 'creative-work'
-                        and self._creative_work_is_picture(row['source_id'])):
-                    continue
-                if (self._claim_verdicts.get(row['id']) != CLAIM_WITHHELD
-                        and row['id'] in people
-                        and normalize_id(str(row['id'])) not in restricted_claim_ids
-                        and row['source_id'] not in self.restricted_person_sources):
-                    if row['source_id'] in source_living:
-                        self._sources_naming_living.add(row['source_id'])
-                    source_living.discard(row['source_id'])
+            # The source of a kept claim gets its page and its citation, like
+            # any other (`_lib.record_keeps_its_page`). The page may show the
+            # record's own text and scan, which can print the living people's
+            # names, but never lists, links or labels them
+            # (`build_source_page` names only the people `_shown_claim_people`
+            # allows). The photo catalog's living-tag check cannot stand guard
+            # over a photograph, since it fails open when there is no catalog.
+            for sid_, verdicts in told.items():
+                if sid_ not in self.restricted_person_sources and record_keeps_its_page(
+                        self.source_meta.get(sid_, {}).get('source_type'), verdicts,
+                        lambda: creative_work_is_picture(self._creative_work_form(sid_), [
+                            r[0] for r in self.conn.execute(
+                                'SELECT path FROM source_files WHERE source_id = ?', (sid_,))])):
+                    self._sources_naming_living.add(sid_)
+                    source_living.discard(sid_)
         verdicts = self._claim_verdicts
         self.conn.create_function('fha_claim_withheld', 1,
                                   lambda cid: verdicts.get(cid) == CLAIM_WITHHELD,
@@ -16456,23 +16350,6 @@ class _SiteBuilder:
                     form = ''
             self._creative_forms[sid] = _creative_work_noun(form)
         return self._creative_forms[sid]
-
-    def _creative_work_is_picture(self, sid: str) -> bool:
-        """Whether a creative work is held to the photo rule, so a living
-        person it names keeps it home the way a photo of them does (SPEC
-        §21). Privacy errs toward home: a work is written (a poem, a song,
-        `_CREATIVE_WORD_FORMS`) only when a word of its form says so and no
-        word names a picture (`_CREATIVE_PICTURE_FORMS`, `_creative_form_words`).
-        Any other work (a drawing, a form no list knows, no `subtype:` at
-        all) follows the photo rule whenever it has a picture file, typed
-        words or not; with no picture it has only words to show, and the
-        record rule applies."""
-        words = _creative_form_words(self._creative_work_form(sid))
-        if words & _CREATIVE_WORD_FORMS and not words & _CREATIVE_PICTURE_FORMS:
-            return False
-        return any(Path(f['path'] or '').suffix.lower() in _PICTURE_SUFFIXES
-                   for f in self.conn.execute(
-                       'SELECT path FROM source_files WHERE source_id = ?', (sid,)))
 
     def _words_kept_home(self, sid: str) -> bool:
         """Whether this build withholds the record's words: the source holds
