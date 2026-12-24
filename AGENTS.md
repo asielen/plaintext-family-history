@@ -392,6 +392,9 @@ fha gedcom import <f.ged>    file a foreign GEDCOM (Ancestry etc.) as one source
                             --confirm-matches asks the human about likely matches
 fha backup                   dated zip of the records, written outside the archive
                             (--include-assets adds the photo/document roots; restore = unzip)
+fha helper                   is the optional background helper on, and what did it do last?
+                            It works ahead and never changes a record. `fha helper on` and
+                            `off` change the human's computer: only when he asks
 ```
 
 Text passed to the note verbs (`fha person note/edit-note`, `fha source note/edit-note`, `fha places note/edit-note`) and to `fha confirm discovery` is prose, so any record ID inside it takes the `[[ ]]` wikilink form, never bare (see Citations above).

@@ -57,6 +57,7 @@ current folder.
 - [`fha working-copy`](#fha-working-copy)
 - [`fha normalize-links`](#fha-normalize-links)
 - [`fha backup`](#fha-backup)
+- [`fha helper`](#fha-helper)
 - [`fha reconcile`](#fha-reconcile)
 - [`fha media`](#fha-media)
 - [`fha reorganize`](#fha-reorganize)
@@ -124,10 +125,9 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
                              rebuild when a quick update left something waiting
                              for one. Then a thirtieth of the records is read
                              again and compared with the index, so in thirty
-                             nights all are (the nightly task)
-  fha index --schedule-help  Show how to have --catch-up, and a whole check
-                             (fha lint) after it, run by themselves every
-                             night, with this archive's folder filled in
+                             nights all are (the helper runs this)
+  fha index --schedule-help  Say how to have this done by itself every day
+                             (`fha helper on`)
 
 A quick update reads places and fha.yaml too. What it cannot settle (two
 files with one id, a folder that will not open) it notes for the next full
@@ -146,11 +146,11 @@ The index is a disposable cache, always rebuildable from your files.
 | `[id ...]` | Update just these records (person, source, claim or event ids) and the records that name them |
 | `--root` `PATH` | Archive root |
 | `--changed` | Update every record file added, edited or deleted since the last update |
-| `--catch-up` | Like --changed, and look through the document folders for changed transcripts and files too; rebuild everything when an earlier quick update left something waiting for a full rebuild (for the nightly task) |
+| `--catch-up` | Like --changed, and look through the document folders for changed transcripts and files too; rebuild everything when an earlier quick update left something waiting for a full rebuild (`fha helper` runs this once a day) |
 | `--dry-run` | With ids or --changed: list what would be re-read and why, and change nothing |
 | `--source` `s-id` | Upsert only this source (incremental mode) |
 | `-v`, `--verbose` | Show progress, or with ids or --changed, each file re-read |
-| `--schedule-help` | Print how to run `fha index --catch-up`, and `fha lint` after it, every night with Task Scheduler (Windows) or cron (Mac, Linux), with this archive's folder filled in. Sets nothing up itself |
+| `--schedule-help` | Say how to have this done by itself every day: `fha helper on`. Sets nothing up itself |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha lint`
@@ -3061,6 +3061,36 @@ time). To restore a backup, unzip it.
 | `--include-assets` | Also pack the photos/documents roots into the zip (default: records only) |
 | `--dry-run` | Print the full plan and write nothing |
 | `--allow-incomplete` | Write the backup even if a folder could not be read (the zip is named ...-INCOMPLETE.zip and lists what is missing inside it) |
+
+## `fha helper`
+
+Have the slow work done ahead by one small background task (on, off, status).
+
+```text
+Have the slow work done ahead, by one small task on this computer.
+
+  fha helper on              Set it up for this archive (no administrator needed)
+  fha helper off             Take it away again, and stop a round that is running
+  fha helper                 Is it on, what did it do last, and what went wrong
+  fha helper round           Do a round now, as the task does every 15 minutes
+  fha helper round --long    The same, with the whole daily part
+
+Every 15 minutes it takes up the records you changed by hand and reads new
+pages and pictures ahead. Once a day it brings the index up to date, checks
+the whole archive, and refreshes the photo catalog and your private preview if
+you have them. On Windows it does that when nobody has used the computer for
+ten minutes; on a Mac or Linux, after 1 a.m.
+
+It never changes a record, and nothing needs it: without the helper every
+command gives the same answer, only later. When you start something, the
+helper stops and you go first. What it did is in .cache/helper/log.txt.
+```
+
+| Argument | What it does |
+|---|---|
+| `[{on,off,status,round}]` | `on` sets it up, `off` takes it away, `round` does a round now, `status` says how it is going (the default) |
+| `--long` | With `round`: do the whole daily part now, whatever the time |
+| `--root` `PATH` | Archive root |
 
 ## `fha reconcile`
 
