@@ -735,6 +735,35 @@ class TestNothingHereStopsHisCommand(SmallArchive):
         self.assertEqual((self.root / 'people' / 'a.md').read_text(encoding='utf-8'), 'one\n')
         self.assertIn('No space left on device', kept.notice)
 
+    def test_a_drive_so_full_that_the_command_does_nothing(self):
+        """Then nothing is said of a change, for there is none."""
+        full = OSError(errno.ENOSPC, 'No space left on device')
+        write, record = undo_log._Log._write, self.root / 'people' / 'a.md'
+        for room in range(80):                # the log runs out of it after so many lines
+            left = [room]
+
+            def fills_up(log, data):
+                if not left[0]:
+                    raise full
+                left[0] -= 1
+                write(log, data)
+
+            def no_room(fd, *_args, **_more):
+                os.close(fd)
+                raise full
+
+            with self.subTest(room=room):
+                with (mock.patch.object(undo_log._Log, '_write', fills_up),
+                      mock.patch.object(os, 'fdopen', no_room), self.command() as kept):
+                    for name in ('one', 'two'):
+                        with undo_log._recorder.one_part(name, 2), self.assertRaises(OSError):
+                            _lib.write_text_exact_atomic(record, 'one\n')
+                        _lib.let_others_in()
+                self.assertIsNone(kept.notice)
+                self.assertEqual(kept.way_back, '')
+                self.assertEqual(self.look(), self.before)
+        self.assertGreater(left[0], 0)        # room enough at last
+
     def test_a_drive_that_is_nearly_full(self):
         """What room there is goes to his command: exiftool makes a whole new
         photo before that takes the place of the old one."""

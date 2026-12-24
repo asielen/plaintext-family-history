@@ -958,15 +958,26 @@ class _Recorder(_Change):
         if threading.get_ident() in self._inside:
             return
         with self._ours() as me:
-            try:
-                self._handle(event, args, me)
-            except Exception as e:  # noqa: BLE001 - his command goes on whatever happens here
-                if self.undo_of is not None:
-                    raise
-                self._missed_one = True
-                self._give_up(f'something went wrong while its earlier files were kept ({e})')
+            self._missed_one |= not self._or_give_up(self._handle, event, args, me)
             if self._inner is not None:
                 self._inner.see(event, args)
+
+    def _or_give_up(self, do, *args) -> bool:
+        """Do a thing of our own, and return whether that worked. His command
+        goes on when it does not, and cannot be taken back then. On a full disk
+        it is the log that fails, so the thing is done once more without it: or
+        nobody could say at the end whether any file is different at all."""
+        try:
+            do(*args)
+            return True
+        except Exception as e:  # noqa: BLE001 - whatever it is
+            if self.undo_of is not None:
+                raise
+            self._give_up(f'something went wrong while its earlier files were kept ({e})')
+        with contextlib.suppress(Exception):
+            do(*args)
+            return True
+        return False
 
     @contextlib.contextmanager
     def outside_write(self, path: str | Path):
@@ -998,15 +1009,14 @@ class _Recorder(_Change):
     def others(self) -> None:
         """Other commands may write from here on (`_lib.let_others_in`). What
         this one has written is closed, so look at it before they do."""
+        def look() -> None:
+            self.look_over([self.items[n - 1] for n in self._in_place | self._writing])
+            self._in_place.clear()
+            self._writing.clear()
+            self._before_others, self._let_in = set(self._told), True
+
         with self._ours():
-            try:
-                self.look_over([self.items[n - 1] for n in self._in_place | self._writing])
-                self._in_place.clear()
-                self._writing.clear()
-                self._before_others, self._let_in = set(self._told), True
-            except Exception as e:  # noqa: BLE001 - as in `see`
-                self._missed_one = True
-                self._give_up(f'something went wrong while its earlier files were kept ({e})')
+            self._or_give_up(look)
             if self._inner is not None:
                 self._inner.others()
 
@@ -1232,17 +1242,17 @@ class _Recorder(_Change):
         taken back first, and the log of the whole, read up to its last mark."""
         if part is None and self._part_failed:
             return
+
+        def mark() -> None:
+            if self.log is not None and (part is None or not self._inner or self._inner.log):
+                items, changed = self._after_the_mark()
+                if part is None and changed:
+                    self._done += 1
+                    self._filed |= {f[1:] for f in self._at['files'] if f[1:]}
+                self._note_mark(items, (part or self._at)['of'])
+
         with self._ours():
-            try:
-                if self.log is not None and (part is None or not self._inner or self._inner.log):
-                    items, changed = self._after_the_mark()
-                    if part is None and changed:
-                        self._done += 1
-                        self._filed |= {f[1:] for f in self._at['files'] if f[1:]}
-                    self._note_mark(items, (part or self._at)['of'])
-            except Exception as e:  # noqa: BLE001 - as in `see`
-                self._missed_one = True
-                self._give_up(f'something went wrong while its earlier files were kept ({e})')
+            self._or_give_up(mark)
             self._at = part
             if self._inner is not None:
                 self._inner.part |= part or {'name': None, 'files': []}
@@ -1705,14 +1715,13 @@ class _Recorder(_Change):
                 inner.finish()
                 cut = inner.log is not None   # else it was put back after all
             alone = cut and inner is not None and inner.ended
-            try:
+
+            def end() -> None:
                 if self.places is not None:
                     self.look_over()
                     self._finish(cut, up_to=self._mark['mark'] if alone else 0)
-            except Exception as e:  # noqa: BLE001 - the command itself has done its work
-                if self.undo_of is not None:
-                    raise
-                self._give_up(f'something went wrong while its earlier files were kept ({e})')
+
+            if not self._or_give_up(end):
                 self.notice = self._notice()
             if inner is not None and not alone:
                 inner.drop()                  # it is one change
@@ -1781,7 +1790,9 @@ class _Recorder(_Change):
     def _finish(self, cut: bool = False, up_to: int = 0) -> None:
         """Close the log. `cut` when a part of the command failed and is not
         put back, `up_to` the mark before it when it has a log of its own."""
-        changed = self.changed()
+        # (Of a file that somebody wrote just before, size and date have to do
+        # when nothing was kept: `_outcome`.)
+        changed = [i for i in self.changed() if not self.stub or i.now != i.was or i.spelled]
         if not changed and not self._missed_one and self.undo_of is None:
             if self.log is not None:
                 self.log.remove()
