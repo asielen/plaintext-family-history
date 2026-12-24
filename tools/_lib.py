@@ -6948,7 +6948,7 @@ def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,
             def rank(row) -> tuple:
                 path, written = row[0].removeprefix('MISSING:').lower(), f'/{ref.lower()}'
                 return (row[0].startswith('MISSING:'), path != f'photos{written}',
-                        not f'/{path}'.endswith(written), not row[1], path.count('/'), path)
+                        not f'/{path}'.endswith(written), not row[1], path.split('/')[:-1], path)
             return min(rows, key=rank)[0]
     return None
 

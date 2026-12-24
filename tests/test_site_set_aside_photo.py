@@ -170,6 +170,38 @@ class SharedSiteTests(_Case):
         self.build()
         self.assertEqual((self.where(PHOTO), self.photo_pages()), (set(), 0))
 
+    # A photo that was on the site stays, when a record that stays has it.
+
+    def stays(self) -> None:
+        """Nothing but the page of the notes leaves the site."""
+        self.a.reindex()
+        self.scan()
+        self.build()
+        before, pages = self.where(PHOTO), self.photo_pages()
+        self.assertEqual((before & {NOTES_SRC, 'people'}, pages), ({NOTES_SRC, 'people'}, 1))
+        self.set_aside()
+        self.a.reindex()
+        self.scan()
+        self.build()
+        self.assertEqual((self.where(PHOTO), self.photo_pages()), (before - {NOTES_SRC}, 1))
+
+    def test_somebody_living_on_another_photo_of_the_notes(self) -> None:
+        # The notes had a page, for what they say of the dead, so only the
+        # photo of him was kept home.
+        self.lists(NOTES, PICNIC)
+        self.picture(PICNIC, f'SOURCE: {NOTES_SRC}', CALVIN)
+        self.words[Path(PHOTO).name] = [f'SOURCE: {MARRIAGE_SRC}', EDWIN]
+        self.edit(CALVIN_FILE, 'living: false', 'living: true')
+        self.stays()
+        self.assertEqual(self.where(PICNIC), set())
+
+    def test_one_that_carries_the_code_of_the_record_that_stays(self) -> None:
+        # That record does not list it, but its code is in the photo.
+        self.words[Path(PHOTO).name] = [f'SOURCE: {MARRIAGE_SRC}', EDWIN]
+        self.edit(MARRIAGE, f'  - file: {PHOTO}\n', '')
+        self.edit(NORA_FILE, f'profile_photo: {Path(PHOTO).name}\n', '')
+        self.stays()
+
     # Her portrait is a photo he placed by hand, so it shows, with a warning,
     # whatever keeps the photo off everywhere else (SPEC §21).
 

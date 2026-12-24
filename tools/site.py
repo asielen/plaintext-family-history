@@ -26197,7 +26197,7 @@ class _SiteBuilder:
     def _judge_group(self, key: str) -> tuple[bool, set[str], set[Path]]:
         """`_group_withheld_here`'s reading of one group: (is it held back
         whole, the photos in it (`_lib.same_photo_key`) whose record was set
-        aside and that no other lists, the set-aside records read to tell)."""
+        aside and that no other has, the set-aside records read to tell)."""
         conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
         rows: list = []
         if conn is not None:
@@ -26219,7 +26219,8 @@ class _SiteBuilder:
         for path, sid in rows:
             # Until `fha photoindex` runs, a photo has the code of a record since joined to another.
             code = self._kept_source(normalize_id(str(sid))) if sid else ''
-            code = '' if code in published else code
+            here = code in published
+            code = '' if here else code
             photo = same_photo_key(_live_alias(path)) if code or aside else ''
             gone = aside.get(photo, []) + ([code] if code else [])
             for source in gone:
@@ -26228,7 +26229,7 @@ class _SiteBuilder:
                     read.add(record)
                 if not was_open:
                     return True, no_record, read
-            if gone and photo not in self._photos_listed_here():
+            if gone and not here and photo not in self._photos_listed_here():
                 no_record.add(photo)
             # The SOURCE: keyword or the file itself, never a name alone.
             try:
@@ -26287,7 +26288,12 @@ class _SiteBuilder:
         there that was not there before, so not when the record is marked
         `restricted:`, is DNA or is not for publication, and not when it
         names someone the site withholds, or someone with no record here,
-        who may have been set aside too."""
+        who may have been set aside too.
+
+        Somebody only tagged on one of its pictures kept that picture home.
+        The others stayed home with it when the record had no page for their
+        sake: always for somebody private, and for somebody living unless it
+        is a written record with an accepted claim (`_decide_privacy`)."""
         marker, trouble = read_restriction_marker(path)
         if trouble is not None or _is_restricted_value(marker):
             return False
@@ -26301,15 +26307,25 @@ class _SiteBuilder:
         if (rec['parse_errors'] or kind == 'dna' or isinstance(rights, dict)
                 and rights.get('publication_ok', True) not in (True, 'true')):
             return False
-        named = [*link_field_refs(meta.get('people')), *link_field_refs(meta.get('speakers')),
-                 *self._tagged_on(meta.get('files'))]
+        named = [*link_field_refs(meta.get('people')), *link_field_refs(meta.get('speakers'))]
+        had_page = False
         for claim in rec['claims']:
             if isinstance(claim, dict):
                 roles = claim.get('roles') if isinstance(claim.get('roles'), dict) else {}
-                for who in (claim.get('persons'), *roles.values()):
-                    named += link_field_refs(who)
+                who = [ref for value in (claim.get('persons'), *roles.values())
+                       for ref in link_field_refs(value)]
+                named += who
+                had_page = had_page or bool(
+                    who and str(claim.get('status') or '').strip().lower() == 'accepted'
+                    and not _is_restricted_value(claim.get('restricted')))
         found, no_record = self._resolve_person_refs(named)
-        return not no_record and not any(self._pid_is_redacted(pid) for pid in found)
+        if no_record or any(self._pid_is_redacted(pid) for pid in found):
+            return False
+        # A creative work may be a picture, which has no page for them either.
+        had_page = had_page and kind in _REPUBLISHABLE_SOURCE_TYPES - {'creative-work'}
+        found, no_record = self._resolve_person_refs(self._tagged_on(meta.get('files')))
+        return not any(self._pid_is_restricted(pid) for pid in found) and (
+            had_page or not no_record and not any(self._pid_is_redacted(pid) for pid in found))
 
     def _tagged_on(self, files: object) -> list[str]:
         """Everyone the photo catalog ties to the pictures a record lists,

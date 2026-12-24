@@ -1566,6 +1566,7 @@ class PortraitTests(_Base):
         for written, meant, other in (
                 (short, there, self.PHOTO),
                 ('nora.jpg', 'photos/nora.jpg', 'photos/1910/nora.jpg'),
+                ('nora.jpg', 'photos/1890/picnic/nora.jpg', 'photos/rose/nora.jpg'),
                 ('rose/nora.jpg', 'photos/rose/nora.jpg', 'photos/albums/rose/nora.jpg')):
             for order in ((meant, other), (other, meant)):
                 with self.subTest(written=written), contextlib.closing(sqlite3.connect(':memory:')) as conn:
