@@ -1061,6 +1061,9 @@ class _Photos:
         return photo if photo.startswith('photos/') else \
             path_to_alias(path, 'documents', self.config, self.arch.root)
 
+    def _on_disk(self, paths: list[Path]) -> str | None:
+        return next((self._alias(path) for path in paths if path.is_file()), None)
+
     def kept_by(self, path: str) -> list[str]:
         """The records that stay and list this photo, or a version of it."""
         return self.staying.get(same_photo_key(path), [])
@@ -1108,9 +1111,9 @@ class _Photos:
     def _named(self, ref: object) -> tuple[str, str] | None:
         """(the photo, its record) when `ref` means a photo of a record that
         goes. One not written as the record writes it is looked for as `fha
-        site` looks for it, in the catalog and then on disk, and on neither (a
-        drive that is not connected) by its name among the files the record
-        lists."""
+        site` looks for it, in the folder it names, in the catalog and then
+        by its name on disk, and on none of them (a drive that is not
+        connected) by its name among the files the record lists."""
         ref = ref.strip().replace('\\', '/') if isinstance(ref, str) else ''
         name = '/' + ref.rsplit('/', 1)[-1].casefold()
         if id_type_of(ref) or not any(f'/{path}'.endswith(name) for path in self.of):
@@ -1119,14 +1122,13 @@ class _Photos:
             ref = self._alias(Path(ref))
         if ref.casefold() in self.of:
             return self.of[ref.casefold()]
-        found = catalog_photo_named(self.conn, ref) if self.conn else None
+        photos = resolve_path('photos', self.config, self.arch.root)
+        ways = [resolve_path(ref, self.config, self.arch.root), self.arch.root / ref, photos / ref]
+        found = self._on_disk(ways) if '/' in ref else None
+        if found is None and self.conn:
+            found = catalog_photo_named(self.conn, ref)
         if found is None:
-            photos = resolve_path('photos', self.config, self.arch.root)
-            for path in (resolve_path(ref, self.config, self.arch.root), self.arch.root / ref,
-                         photos / ref, photos / ref.rsplit('/', 1)[-1]):
-                if path.is_file():
-                    found = self._alias(path)
-                    break
+            found = self._on_disk([*ways, photos / ref.rsplit('/', 1)[-1]])
         if found is not None:
             return self.of.get(found.removeprefix('MISSING:').casefold())
         return next((hit for path, hit in self.of.items()

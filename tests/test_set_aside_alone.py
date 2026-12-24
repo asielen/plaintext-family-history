@@ -1559,6 +1559,22 @@ class PortraitTests(_Base):
                         scan_photos(self.a.root)
                     self.assertEqual(self.off(), [])
 
+    def test_two_photos_of_one_name_in_two_folders(self) -> None:
+        # The one in the folder he wrote, whichever the catalog read first, and
+        # also when it came after the catalog's last look.
+        there, short = 'photos/1910/edwin-and-nora.jpg', '1910/edwin-and-nora.jpg'
+        for order in ((self.PHOTO, there), (there, self.PHOTO)):
+            with contextlib.closing(sqlite3.connect(':memory:')) as conn:
+                conn.execute('CREATE TABLE photos (path, is_primary, source_id)')
+                conn.executemany('INSERT INTO photos VALUES (?, 1, NULL)', [(path,) for path in order])
+                self.assertEqual(_lib.catalog_photo_named(conn, short), there)
+        scan_photos(self.a.root)
+        self.a.write(there, 'jpg')
+        for way in (there, short):
+            with self.subTest(way=way):
+                self.portrait(way)
+                self.assertEqual(self.off(), [])
+
     def test_a_photo_that_carries_her_code_still_shows_as_hers(self) -> None:
         # Her code is on the back, which the catalog keeps with the front.
         back = 'photos/pryor/edwin-and-nora-back.jpg'

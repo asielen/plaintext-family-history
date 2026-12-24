@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "320003894365d390a92f958db20b5c0974b9bab953afdde8a8ebac8e7f220757",
+      "sha256": "01486c6160da94b3189dd526536769dc6d348cf6e56d100ec1f084c56cb7678e",
       "spec_version": "2.97",
       "src": "tools/_lib.py"
     },
@@ -1667,7 +1667,7 @@
     {
       "path": ".fha/tools/compare.py",
       "category": "operating",
-      "sha256": "a68fac492a561542341f096069a8e0cb5c9925854f323bfc97ec83e25cfad2df",
+      "sha256": "0a4b1602ed72d832a359508b3928c5f3f64c3939df9b33d8771eb609206d3fa1",
       "spec_version": "2.97",
       "src": "tools/compare.py"
     },
@@ -2066,7 +2066,7 @@
     {
       "path": ".fha/tools/set_aside.py",
       "category": "operating",
-      "sha256": "a11cc76b47d7381d85a227f3411c0db4a7e88feeb648c672f91906cc1d0a3b2b",
+      "sha256": "8b7adf312e7d26d542c523a23c8e271214837d01a9081c729446a0ca1ed1f84f",
       "spec_version": "2.97",
       "src": "tools/set_aside.py"
     },
@@ -2080,7 +2080,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "6433e63620a7fea044d0297859de970cd9eeeccd3e8e324b23ad3ce937981887",
+      "sha256": "d77601bfdbb3b31f6629ad1b4616c9116a36e9c48940c455f3bca7859a2fc134",
       "spec_version": "2.97",
       "src": "tools/site.py"
     },

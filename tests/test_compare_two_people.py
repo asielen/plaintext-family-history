@@ -317,6 +317,13 @@ class RelativesTests(_Base):
         self.a.source([_parent(OTHER_ADA, TWIN), _vital('birth', OTHER_ADA, '1890')])
         self.one_row(self.pair(), 'only_one', 'children')
 
+    def test_a_son_and_a_daughter_of_one_name_are_not_offered_as_a_match(self):
+        self.a.person(ADA, 'Leslie Hartley', sex='M')
+        self.a.person(OTHER_ADA, 'Leslie Hartley', sex='F')
+        self.a.source([_parent(ADA, TOM)])
+        self.a.source([_parent(OTHER_ADA, TWIN)])
+        self.one_row(self.pair(), 'only_one', 'children')
+
     def test_a_junior_and_a_senior_among_relatives_are_not_offered_as_a_match(self):
         self.a.person(HENRY, 'Henry Hartley Jr.', sex='M')
         self.a.person(OTHER_HENRY, 'Henry Hartley Sr.', sex='M')

@@ -6943,7 +6943,10 @@ def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,
         except sqlite3.DatabaseError:
             continue
         if rows:
-            return min(rows, key=lambda row: (row[0].startswith('MISSING:'), not row[1]))[0]
+            # Of two photos of one name, the one in the folder that was written.
+            return min(rows, key=lambda row: (
+                row[0].startswith('MISSING:'), not f'/{row[0]}'.lower().endswith(f'/{ref.lower()}'),
+                not row[1], row[0]))[0]
     return None
 
 

@@ -324,8 +324,12 @@ class WhichRecordsTests(_Case):
         self.assertTrue(self.kept_off())
         self.a.write(self.gone, re.sub(r'^people:\n(?:  - .*\n)+', '', self.kept, flags=re.M))
         self.assertTrue(self.kept_off())        # a claim in it names her
-        self.a.write(self.gone, self.kept.replace(NORA, EDWIN))
+        without_her = self.kept.replace(NORA, EDWIN)
+        self.a.write(self.gone, without_her)
         self.assertFalse(self.kept_off())
+        # She is only heard on its recording.
+        self.a.write(self.gone, without_her.replace('\n---\n', f'\nspeakers: [{NORA}]\n---\n', 1))
+        self.assertTrue(self.kept_off())
 
     def test_one_naming_somebody_with_no_record_here_opens_nothing(self) -> None:
         # Set aside since, or never written: nothing says whether he is living.

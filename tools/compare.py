@@ -937,6 +937,8 @@ class _Pair:
             return 'you noted that they are two people'
         if any(q in others for others in self.ties(p).values()):
             return 'a record ties them to each other'
+        if {self.sex(p), self.sex(q)} == {'M', 'F'}:
+            return 'one is recorded as male and the other as female'
         for kind in ('birth', 'death'):
             if _two_dates(*(person_vital_window(self.ctx, x, kind, self.statuses) for x in (p, q))):
                 return f'their {kind} dates cannot both be right'

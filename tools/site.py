@@ -26300,7 +26300,7 @@ class _SiteBuilder:
         if (rec['parse_errors'] or kind == 'dna' or isinstance(rights, dict)
                 and rights.get('publication_ok', True) not in (True, 'true')):
             return False
-        named = link_field_refs(meta.get('people'))
+        named = link_field_refs(meta.get('people')) + link_field_refs(meta.get('speakers'))
         for claim in rec['claims']:
             if isinstance(claim, dict):
                 roles = claim.get('roles') if isinstance(claim.get('roles'), dict) else {}
