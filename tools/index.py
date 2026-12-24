@@ -119,6 +119,8 @@ from _lib import (
     optional_scalar,
     source_copy_of,
     source_display_note,
+    source_needs_details,
+    source_original,
     source_display_title,
     source_named_as,
     main_files_entry,
@@ -338,8 +340,12 @@ CREATE TABLE IF NOT EXISTS sources(
   path TEXT NOT NULL,
   display_title TEXT,     -- the title written for relatives (SPEC §14), one line;
                           -- NULL when absent or not one line (`_lib.source_display_title`)
-  display_note TEXT       -- a sentence or two for relatives (SPEC §14), as one
+  display_note TEXT,      -- a sentence or two for relatives (SPEC §14), as one
                           -- paragraph; NULL when absent (`_lib.source_display_note`)
+  needs_info TEXT,        -- why the source still waits to be described (SPEC §14
+                          -- `needs_info:`); NULL when not (`_lib.source_needs_details`)
+  original TEXT           -- where the original is held (`original:`, SPEC A.6), as
+                          -- JSON; NULL when none (`_lib.source_original`)
 );
 -- source_copies: each s-id a source's `copy_of:` names (SPEC Appendix A.6), as
 -- written (normalized, not resolved): copies of one record, one piece of
@@ -1805,6 +1811,7 @@ def _index_source(
     else:
         pub_ok = None
 
+    original = source_original(meta)
     _note_if_taken(conn, taken, 0, f'two source records share the id {sid}',
                    'SELECT 1 FROM sources WHERE id=? AND path != ?',
                    (sid, str(path.relative_to(archive_root))))
@@ -1812,8 +1819,9 @@ def _index_source(
         '''INSERT OR REPLACE INTO sources
            (id, title, source_type, date_edtf, date_min, date_max,
             repository, restricted, source_class, publication_ok,
-            status, superseded_by, path, display_title, display_note)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            status, superseded_by, path, display_title, display_note,
+            needs_info, original)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (
             sid, title, source_type, date_edtf, mn, mx,
             # repository:/source_class: are both optional (SPEC §14) - blank
@@ -1830,6 +1838,8 @@ def _index_source(
             str(path.relative_to(archive_root)),
             source_display_title(meta),
             source_display_note(meta),
+            source_needs_details(meta, rec['claims']),
+            json.dumps(original, ensure_ascii=False) if original else None,
         ),
     )
     # The privacy readers skip a source the `restricted` column already
