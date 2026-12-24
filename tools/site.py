@@ -11891,8 +11891,18 @@ class _SiteBuilder:
         not touched: SPEC has its own rules for those.
 
         The files that use each number are kept in `missing_people`, for the
-        line the build ends with (`_missing_people_message`)."""
+        line the build ends with (`_missing_people_message`). The manual in
+        `docs/`, the skills, an older copy of either and the pages at the top
+        of the archive show example numbers that belong to nobody. The site
+        prints none of those files, so their numbers do not count
+        (`from_records`)."""
         uses: dict[str, set[str]] = {}
+
+        def from_records(rows):
+            for pid, path in rows:
+                top, inside, _ = str(path).replace('\\', '/').partition('/')
+                if inside and top != 'docs' and not top.startswith('.'):
+                    yield pid, path
 
         def note(rows) -> None:
             for pid, path in rows:
@@ -11911,7 +11921,7 @@ class _SiteBuilder:
                 "SELECT DISTINCT token, path FROM citations WHERE kind = 'P' AND path NOT IN "
                 '(SELECT path FROM person_files WHERE generated = 1)'):
             try:
-                note(self.conn.execute(sql))
+                note(from_records(self.conn.execute(sql)))
             except sqlite3.OperationalError:
                 pass    # an index from before the table: nothing to read there
         for sid in self._recording_source_ids():
@@ -26469,6 +26479,7 @@ class _SiteBuilder:
                         withheld=self._pid_is_redacted, restricted=self._pid_is_restricted,
                         negated=claim.get('negated') in (True, 'true')))
         found, no_record = self._resolve_person_refs(named)
+        no_record += [pid for pid in found if not self._has_record(pid)]
         tagged, unknown = self._resolve_person_refs(self._tagged_on(files))
         found += tagged
         aside = self._photos_listed_aside()

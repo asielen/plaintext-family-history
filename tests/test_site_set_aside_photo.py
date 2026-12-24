@@ -1298,6 +1298,17 @@ class WhichRecordsTests(_Case):
                 self.a.write(self.gone, self.kept.replace(WALTER, name))
                 self.assertTrue(self.kept_off())
 
+    def test_nor_when_a_story_names_them_too(self) -> None:
+        # Only a claim names him, and the record tells of Edwin, who is dead, as well.
+        self.a.write(self.gone, self.kept.replace(f'\n  - "[[{WALTER}|Walter Pryor]]"\n', '\n', 1).replace(
+            WALTER, 'p-0000000001').replace(
+            '```yaml\n', '```yaml\n- value: Edwin kept books\n  id: c-pn00000002\n  type: occupation\n'
+            f'  persons: [{EDWIN}]\n  status: accepted\n', 1))
+        self.a.write('notes/narratives/the-bees.md', 'Nora sold honey to [[p-0000000001|Frank Pryor]].\n')
+        self.a.reindex()
+        self.scan()
+        self.assertTrue(self.kept_off())
+
     def test_someone_who_asked_to_be_left_out_opens_nothing(self) -> None:
         self.edit(NORA_FILE, '\n---\n', '\nrestricted: by-request\n---\n')
         self.stays_without_her()
