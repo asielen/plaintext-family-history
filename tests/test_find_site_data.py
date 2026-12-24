@@ -105,9 +105,9 @@ class SiteDataCase(unittest.TestCase):
             self.write_source(n, (SAVED, FAILED, FAILED_PHOTO)[n % 3])
         self.run_index()
 
-    def run_index(self, *args: str) -> None:
+    def run_index(self, *args: str, code: int = 0) -> None:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(index._standalone_main(['--root', str(self.root), *args]), 0)
+            self.assertEqual(index._standalone_main(['--root', str(self.root), *args]), code)
 
     def find(self, *args: str) -> str:
         """All that `fha find` prints: the results, then the notes."""
@@ -286,7 +286,7 @@ class SameNoteTests(SiteDataCase):
         self.archive(6)
         documents, away = self.root / 'documents', self.root / 'unplugged'
         documents.rename(away)
-        self.run_index()
+        self.run_index(code=1)              # it says what it could not reach
         away.rename(documents)
         with contextlib.closing(sqlite3.connect(self.cache())) as conn:
             for table in ('unsaved_images', 'page_text'):

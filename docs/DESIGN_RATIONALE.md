@@ -960,3 +960,22 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **The walk for every id.** It is exact, and it makes each new record slower as the archive grows, to rule out something that does not happen.
 - **A second list of ids on disk.** It would have to be kept right beside the index, and the index already holds the ids.
 - **Believing a current index that a given id is free.** The index does not read a record that was set aside, a note in the inbox, a text file among the documents or fha.yaml, and an id in any of them is in use. Finding out that the index is current also lists every record folder, as the walk does.
+
+---
+
+## 50. What goes round the whole archive happens at night
+
+**The rule.** The owner may set up one nightly job. It looks through every document folder, reads a thirtieth of the records again and compares them with the index, and checks every record. `fha report` then leaves the document folders alone for two days, and says when they were last looked through (TOOLING §2).
+
+**Why.** On a hard disk, listing 100,000 folders takes about half an hour, and "What should I work on?" is asked every morning. A correction typed into a transcript by hand can wait a night, as long as the report says from when its answer is. Two days let one night with the computer off pass unnoticed.
+
+A drive that is not plugged in says nothing about the files on it. The index keeps what it had from there, because losing the words of every transcript for a loose cable is worse than an answer that is a few days old, and the job and the report both name the drive.
+
+**Rejected.**
+
+- **Counting the report's own look, or a full rebuild's.** Somebody without the nightly job would then see his correction one day and not the next, for no reason he could tell. Without the job the report looks each time.
+- **Choosing the thirtieth by the date.** A computer that is off every Sunday would never reach the same files. The rounds done are counted instead.
+- **Cutting the list of files into thirty pieces.** Every new file would move others from one piece to the next, and some would be passed over. A checksum of its path keeps each file where it is.
+- **Counting the end of a round, without when its parts were read.** A job that runs once a week ends a round every 210 days, and the reminder about a full rebuild would keep silent for records that nobody has read again in half a year.
+- **Keeping rows in a full rebuild too.** A full rebuild is what the files say and nothing else, so that an index can always be thrown away. The nightly job waits with one until the drive is back.
+- **Starting the job from the tools.** It changes his computer, not his archive, so he sets it up himself, and the tools only show how.

@@ -62,13 +62,13 @@ import yaml
 from _lib import (
     EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, FRONT_RE, KIN_INDEX_TABLES, SOURCE_FRONTMATTER_KEY_ORDER,
     VITAL_SUBJECT_ROLES, IdsInUse, RecordedKin, Result, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
-    claim_pids_in_role, claim_role_pairs, claim_spouse_pids, claims_in_text, clean_role_word, fha_launcher,
+    claim_pids_in_role, claim_role_pairs, claim_spouse_pids, claims_in_text, clean_role_word, fha_launcher, file_stamp,
     find_people_by_name, find_person_record_path, format_edtf_error, frontmatter_edit_problem, id_type_of,
     index_manifest_path, is_placeholder_name, is_valid_id, link_field_refs, list_person_file, listing_people_once,
     locate_claim_records, normalize_date, normalize_id, open_index_quietly, parse_filename, person_name_key,
     prepare_place_registry, read_path_manifest, read_places_registry, read_text_exact, reapply_newline,
     record_display_names, recorded_kin_between, resolve_typed_ref, result_fail, role_meaning, role_near_miss,
-    safe_load_yaml, scan_ids_in_tree, shell_flag, unreadable_people_note, walk_files, write_text_exact_atomic,
+    safe_load_yaml, same_file_stamp, scan_ids_in_tree, shell_flag, unreadable_people_note, walk_files, write_text_exact_atomic,
 )
 from find import close_names, close_to_each_other
 from person import NewPeople, run_new
@@ -924,9 +924,9 @@ def _write(record: _Record, changed: list[str]) -> None:
 def _index_behind(root: Path, records: list[_Record]) -> list[Path]:
     """The files that hold what is in the archive already, but that the search
     index has not read as they are now. A run that was killed leaves such
-    files, since it reaches the index last. The index keeps the time of every
-    file it has read (`index_manifest_path`), so this looks at these files
-    alone."""
+    files, since it reaches the index last. The index keeps the time and size
+    of every file it has read (`index_manifest_path`), so this looks at these
+    files alone."""
     read = (read_path_manifest(index_manifest_path(root)) or {}
             if (root / '.cache' / 'index.sqlite').exists() else {})
     held = {person['path'] for r in records for person in r.people if not person['new']}
@@ -934,9 +934,9 @@ def _index_behind(root: Path, records: list[_Record]) -> list[Path]:
         r.state == 'in' or any(not entry['new'] for entry in [*r.people, *r.facts]))}
     behind = []
     for path in sorted(held):
-        with contextlib.suppress(OSError):              # one that is gone has nothing to be read
-            if read.get(path.relative_to(root).as_posix()) != path.stat().st_mtime:
-                behind.append(path)
+        now = file_stamp(path)                          # one that is gone has nothing to be read
+        if now is not None and not same_file_stamp(read.get(path.relative_to(root).as_posix()), now):
+            behind.append(path)
     return behind
 
 
