@@ -88,7 +88,7 @@ There is no store listing; this is a load-from-source extension. The same code l
 
 ### Filing the bundles into your archive
 
-Nothing sweeps automatically (the archive has no daemons or watchers). When you're back at your archive, run **one** command:
+Nothing sweeps automatically: no program watches the staging folder, and the archive's optional helper leaves it alone. When you're back at your archive, run **one** command:
 
 ```sh
 ./fha capture --ingest      # macOS / Linux: sweeps the default staging folder into inbox/

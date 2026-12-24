@@ -5003,6 +5003,16 @@ HEAVY_RUN_STALE_SECONDS = 24 * 60 * 60
 HEAVY_RUN_UNREADABLE_GRACE_SECONDS = 60
 HEAVY_RUN_POLL_SECONDS = 2.0
 
+# The helper (tools/helper.py) works ahead on a schedule, and nobody waits for
+# it: its lock says `helper`, and whoever finds that lock leaves the note below
+# beside it and looks again, for the seconds below, while the helper stops.
+# Every way of taking the lock does so, `wait=False` too. A command that writes
+# in a cache without the lock calls `ask_helper_to_step_aside` first.
+HELPER_NOTE_NAME = 'heavy-run.wanted'
+HELPER_STOPS_WITHIN_SECONDS = 15.0   # mostly two; five were seen on a busy computer
+# Set for the helper's own chores: the helper that started them holds the lock.
+HELPER_CHORE_ENV = 'FHA_HELPER_CHORE'
+
 _HEAVY_RUN_DEPTH: dict[str, int] = {}
 # Lock files this process created and still holds, so a lock naming this
 # process's own number is told apart from one a killed earlier run left behind
@@ -5218,9 +5228,9 @@ def run_info(command: str) -> dict:
     }
 
 
-def _heavy_run_try_create(path: Path, command: str) -> bool | None:
+def _heavy_run_try_create(path: Path, command: str, helper: bool = False) -> bool | None:
     """Create the lock file: True = ours, False = held or just let go, None = cannot lock here."""
-    info = run_info(command)
+    info = run_info(command) | ({'helper': True} if helper else {})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with _HEAVY_RUN_GUARD:
@@ -5255,16 +5265,54 @@ def _heavy_run_release(path: Path) -> None:
         pass
 
 
-def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
-    """Take the lock, waiting while another live run holds it.
+def helper_note_path(archive_root: str | Path) -> Path:
+    """The note that asks the helper to stop. Its being there is all it says."""
+    return heavy_run_lock_path(archive_root).with_name(HELPER_NOTE_NAME)
+
+
+def _leave_helper_note(lock: Path) -> None:
+    """Ask the helper to stop. Looked at again on every turn of a wait: a
+    helper that had only just taken the lock clears the notes it finds."""
+    note = lock.with_name(HELPER_NOTE_NAME)
+    with contextlib.suppress(OSError):
+        if not note.exists():
+            note.touch()
+
+
+def ask_helper_to_step_aside(archive_root: str | Path) -> bool:
+    """Have the helper stop, when it is at work on this archive, and wait
+    until it has. For a command that writes in the index or the photo catalog
+    without taking the lock: SQLite would refuse the write after five seconds,
+    for as long as one of the helper's chores is writing there. Costs one look
+    at a file when the helper is not at work. False when it did not stop in
+    time."""
+    if os.environ.get(HELPER_CHORE_ENV):
+        return True
+    path = heavy_run_lock_path(archive_root)
+    until = time.monotonic() + HELPER_STOPS_WITHIN_SECONDS
+    while True:
+        _raw, holder = _heavy_run_read(path)
+        if not (holder and holder.get('helper')) or _heavy_run_stale_reason(path, holder):
+            return True
+        if time.monotonic() >= until:
+            return False
+        _leave_helper_note(path)
+        time.sleep(0.05)
+
+
+def _heavy_run_acquire(path: Path, command: str, wait: bool, out,
+                       helper: bool = False) -> bool:
+    """Take the lock, waiting while another live run holds it. The helper
+    (`helper`) is asked to stop instead, but not by another round of its own.
 
     Returns False when .cache/ cannot hold a lock at all (a read-only folder),
     so the command runs as it always did rather than not at all.
     """
     announced = False
     vanished = 0
+    helper_until = None
     while True:
-        created = _heavy_run_try_create(path, command)
+        created = _heavy_run_try_create(path, command, helper)
         if created:
             return True
         if created is None:
@@ -5291,7 +5339,17 @@ def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
                 except OSError:
                     reason = None
             if reason:
-                print(reason, file=out, flush=True)
+                # Nobody asked for the helper's work, so nobody is told that
+                # a round of it was cut short.
+                if not (holder and holder.get('helper')):
+                    print(reason, file=out, flush=True)
+                continue
+        if holder and holder.get('helper') and not helper:
+            if helper_until is None:
+                helper_until = time.monotonic() + HELPER_STOPS_WITHIN_SECONDS
+            _leave_helper_note(path)
+            if time.monotonic() < helper_until:
+                time.sleep(0.05)
                 continue
         busy = ('Another fha command is already working on this archive: '
                 f'{_heavy_run_holder_text(holder)}.')
@@ -5310,7 +5368,7 @@ def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
 
 @contextlib.contextmanager
 def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
-                   out=None, name: str = HEAVY_RUN_LOCK_NAME):
+                   out=None, name: str = HEAVY_RUN_LOCK_NAME, helper: bool = False):
     """Hold the archive's heavy-run lock for the body of a `with` block, or
     the lock file `name` in its place, for runs that only wait for each other.
 
@@ -5318,7 +5376,12 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     another) passes straight through. Released on return, on an error and on
     Ctrl+C. Raises HeavyRunBusy when `wait` is False and another live process
     holds it. A lock whose process has ended is cleared with a one-line note.
+    `helper` marks the lock as the helper's, which stops when anyone wants it;
+    in one of the helper's chores the helper holds the lock already.
     """
+    if os.environ.get(HELPER_CHORE_ENV):
+        yield
+        return
     out = sys.stderr if out is None else out
     path = heavy_run_lock_path(archive_root, name)
     key = _heavy_run_key(path)
@@ -5337,7 +5400,7 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     # not leave an empty .cache/ behind just for the lock.
     made_cache = not path.parent.exists()
     try:
-        locked = _heavy_run_acquire(path, command, wait, out)
+        locked = _heavy_run_acquire(path, command, wait, out, helper)
     except BaseException:
         # Ctrl+C landing just after the file was made: do not leave it.
         with _HEAVY_RUN_GUARD:
@@ -17539,16 +17602,18 @@ class PageTextCache:
         except sqlite3.Error:
             pass
 
+    def save(self) -> None:
+        """Keep what was read so far, whatever happens next."""
+        if self.conn is not None:
+            with contextlib.suppress(sqlite3.Error):
+                self.conn.commit()
+
     def close(self) -> None:
         if self.conn is None:
             return
-        try:
-            self.conn.commit()
-        except sqlite3.Error:
-            pass
-        finally:
-            self.conn.close()
-            self.conn = None
+        self.save()
+        self.conn.close()
+        self.conn = None
 
 
 class _KeptUnsavedImages:
@@ -17608,7 +17673,7 @@ class _KeptUnsavedImages:
 
 def warm_page_text_cache(
     archive_root: Path, fha_config: dict, on_many=None, many: int = 20,
-    only: list[Path] | None = None,
+    only: list[Path] | None = None, seconds: float | None = None,
 ) -> int:
     """Read every new or changed saved page into the page cache. Returns how many.
 
@@ -17627,7 +17692,9 @@ def warm_page_text_cache(
     at the keyboard wonders whether it has hung. Without `only`, pages no
     longer in the documents folder are dropped from the cache. Quiet, and never a failure:
     a missing documents folder or a read-only `.cache/` just leaves the work
-    to the search. `on_many(n)` is called first when more than `many` pages
+    to the search. With `seconds` it stops after that long, and saves after
+    every page (the helper, which may be ended at any moment, and must not
+    keep a search from saving a page of its own). `on_many(n)` is called first when more than `many` pages
     need reading, so the caller can say why this run takes longer.
     """
     docs = resolve_path('documents', fha_config, archive_root)
@@ -17650,12 +17717,17 @@ def warm_page_text_cache(
         unread = [p for p, state in pages.items() if not cache.is_fresh(p, state)]
         if on_many is not None and len(unread) > many:
             on_many(len(unread))
+        until = None if seconds is None else time.monotonic() + seconds
         for page in unread:
+            if until is not None and time.monotonic() > until:
+                break
             try:
                 cache.text(page, pages[page])
                 read += 1
             except OSError:
                 continue
+            if until is not None:
+                cache.save()
         if whole:
             cache.forget_all_but({os.path.abspath(p) for p in pages})
     finally:
@@ -29669,6 +29741,7 @@ class ResearchLogSweep:
         self.newest_before: tuple | None = None
         self.db_seen: tuple = ()             # the index files' times and sizes at the last look
         self.overtaken = False               # another command changed search_log since
+        ask_helper_to_step_aside(self.archive_root)
 
     def __enter__(self) -> ResearchLogSweep:
         return self
@@ -29731,6 +29804,7 @@ class ResearchLogSweep:
         rows, self.rows = self.rows, []
         if not rows or self.overtaken or not self.db_path.exists():
             return False
+        ask_helper_to_step_aside(self.archive_root)
         conn = sqlite3.connect(str(self.db_path))
         try:
             conn.execute(SEARCH_LOG_DDL)
@@ -40830,6 +40904,7 @@ def relocate_person_in_index(
     if status != 'fresh' and status != 'stale':
         return 'index_absent'
     pid = normalize_id(pid)
+    ask_helper_to_step_aside(archive_root)
     conn = sqlite3.connect(str(db_path))
     manifest_updates: dict[str, tuple[float, int] | None] = {}
     try:
@@ -41004,6 +41079,7 @@ def sync_generated_view_rows(
     if not targets_written and not targets_removed and not linked:
         return 'indexed'
 
+    ask_helper_to_step_aside(archive_root)
     try:
         conn = sqlite3.connect(str(db_path))
         try:
@@ -41104,6 +41180,7 @@ def resync_person_profile_rows(
     # a path whose read failed keeps its OLD manifest entry too, so both stay
     # honestly stale together until the read error is fixed.
     resynced: dict[str, tuple[float, int]] = {}
+    ask_helper_to_step_aside(archive_root)
     try:
         conn = sqlite3.connect(str(db_path))
         try:
@@ -41365,6 +41442,7 @@ def resync_place_page_rows(
         return 'index_absent'
     had_error = False
     stamps: dict[str, tuple[float, int] | None] = {}
+    ask_helper_to_step_aside(archive_root)
     try:
         conn = sqlite3.connect(str(db_path))
         try:

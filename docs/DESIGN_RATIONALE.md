@@ -281,7 +281,7 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 
 ## 7. Ideas turned down: fixity checksums, privacy tiers, source-debt IDs
 
-**The report reads a kept check.** *The rule:* `fha report` and `fha doctor` show what the last whole check found, with its age, and leave out what it said about records changed since. An archive that is checked in seconds is checked each time. *Why:* a report that takes hours is not opened in the morning, and most records have not changed since yesterday. *Rejected:* checking only the changed records again, because the checks weigh records against each other and need them all read; showing the old findings with a warning, because a gap he closed an hour ago would still be on his list; and starting the check in the background, because the tools run nothing by themselves.
+**The report reads a kept check.** *The rule:* `fha report` and `fha doctor` show what the last whole check found, with its age, and leave out what it said about records changed since. An archive that is checked in seconds is checked each time. *Why:* a report that takes hours is not opened in the morning, and most records have not changed since yesterday. *Rejected:* checking only the changed records again, because the checks weigh records against each other and need them all read; showing the old findings with a warning, because a gap he closed an hour ago would still be on his list; and starting the check in the background when the report asks, because he would read the report before the check is done.
 
 **Fixity checksums in the archive.** *The rule:* the archive does not store a checksum for every file, and the linter does not check for silent corruption. *Why:* detecting bit rot or silent file changes is a preservation concern, and it belongs to the backup strategy, outside the archive format. An optional checksum check in `fha doctor` could be added later without making checksums part of the research model. Checksums are used in one place: `fha update-tools` compares them to tell which tool files the owner has customized, so an update never overwrites the owner's changes.
 
@@ -965,7 +965,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ## 50. What goes round the whole archive happens at night
 
-**The rule.** The owner may set up one nightly job. It looks through every document folder, reads a thirtieth of the records again and compares them with the index, and checks every record. `fha report` then leaves the document folders alone for two days, and says when they were last looked through (TOOLING §2).
+**The rule.** One nightly job, which the helper runs (§51), goes round the whole archive. It looks through every document folder, reads a thirtieth of the records again and compares them with the index, and checks every record. `fha report` then leaves the document folders alone for two days, and says when they were last looked through (TOOLING §2).
 
 **Why.** On a hard disk, listing 100,000 folders takes about half an hour, and "What should I work on?" is asked every morning. A correction typed into a transcript by hand can wait a night, as long as the report says from when its answer is. Two days let one night with the computer off pass unnoticed.
 
@@ -976,6 +976,27 @@ A drive that is not plugged in says nothing about the files on it. The index kee
 - **Counting the report's own look, or a full rebuild's.** Somebody without the nightly job would then see his correction one day and not the next, for no reason he could tell. Without the job the report looks each time.
 - **Choosing the thirtieth by the date.** A computer that is off every Sunday would never reach the same files. The rounds done are counted instead.
 - **Cutting the list of files into thirty pieces.** Every new file would move others from one piece to the next, and some would be passed over. A checksum of its path keeps each file where it is.
+- **Running it when the report asks.** That is the wait this takes away.
 - **Counting the end of a round, without when its parts were read.** A job that runs once a week ends a round every 210 days, and the reminder about a full rebuild would keep silent for records that nobody has read again in half a year.
 - **Keeping rows in a full rebuild too.** A full rebuild is what the files say and nothing else, so that an index can always be thrown away. The nightly job waits with one until the drive is back.
-- **Starting the job from the tools.** It changes his computer, not his archive, so he sets it up himself, and the tools only show how.
+
+---
+
+## 51. One helper may work ahead, and nothing needs it
+
+**The rule.** `fha helper on` puts one entry in the computer's own scheduler. Every 15 minutes it starts a short round, and once a day a long one, and each round ends when its work is done. It writes only what can be made again, it stops within about two seconds when anyone wants the archive, and every command gives the same answer without it (TOOLING §13g).
+
+**Why.** In an archive of 100,000 sources on a hard disk, a command first has to look for what changed, and the owner sits waiting for that. The same looking costs nobody anything while he is asleep or reading. Setting up a nightly task by hand took nine steps, so few would do it. One entry that does several things is one thing to turn on, to look at and to turn off.
+
+Because nothing depends on it, a helper that stopped working weeks ago is no danger: the answers stay right and only come later. That is why the report speaks of it only after a week.
+
+**Rejected.**
+
+- **A program that stays in memory.** It holds memory all day, has to be started again after a crash or an update of the tools, and can hang without anyone noticing. A round that ends starts fresh every time, and the scheduler, which every computer has, does the waiting.
+- **A watcher on the folders.** Windows drops notices when many files change at once, a network or USB drive may send none, and what changed while the watcher was off is never told. A look at the times of the files finds everything, so the look would have to stay beside the watcher.
+- **One task per chore.** Five entries are five things to set up, to check and to remember on the next computer, and they would have to be kept from running over each other.
+- **Letting the owner's command wait its turn.** The helper would then cost him the time it is meant to save. Its work is always cheaper to do again than his minute.
+- **Trying again at every round after a stop.** The check and the photo scan begin anew each time, so on a day of steady work the computer would be busy without end and nothing would get done.
+- **Doing the long work without the drive that is away.** The day would count as done, with a check that calls every file there missing.
+- **Ending it straight from the command that wants the archive.** An assistant often runs under an account that may write in the archive but may not end another program. A note in `.cache/` works for both.
+- **Turning it on at install.** It changes his computer, not only his archive, so it is his to ask for.

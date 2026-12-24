@@ -59,7 +59,6 @@ import json
 import math
 import os
 import re
-import shlex
 import shutil
 import sqlite3
 import stat
@@ -96,6 +95,7 @@ from _lib import (
     INDEX_REBUILT_KEY,
     index_rounds,
     note_index_rounds,
+    open_photo_catalog,
     index_merge_survivors,
     join_claim_roles,
     configure_utf8_stdout,
@@ -292,6 +292,7 @@ configure_utf8_stdout()
 #    refresh_index           - `fha report`: what changed, with a full rebuild's warnings
 #    _outside_now / _refresh_plan - what changed outside the record files
 #    _Reach / away_text      - the folders nobody can look into now, and the line about them
+#    folders_away            - the same question for the helper, before its long work
 #    _catch_up               - the nightly look through the document folders
 #    _prove_part             - a thirtieth of the records read again and compared
 #
@@ -2117,7 +2118,8 @@ class _Reach:
                 continue
             if listed.get(alias):
                 self.held += self.names[before:]
-            elif alias not in listed and not self._has_links(conn, alias):
+            elif (alias not in listed and self.names[before:]     # not one known to be needed
+                  and not self._has_links(conn, alias)):
                 del self.names[before:], self.away[alias]
                 self.unused.append(alias)
 
@@ -2336,9 +2338,10 @@ class _FiledFiles:
         return seen.st_size, seen.st_mtime_ns, fingerprint
 
 
-def fill_fingerprints(archive_root: Path, fha_config: dict, on_start=None) -> int:
+def fill_fingerprints(archive_root: Path, fha_config: dict, on_start=None,
+                      seconds: float | None = None) -> int:
     """Read filed pictures that have no fingerprint in the index yet, for
-    `_FILL_SECONDS` at most, and return how many. What is left waits for the
+    `_FILL_SECONDS` at most (or `seconds`), and return how many. What is left waits for the
     next run; meanwhile `_lib.HeldFiles` reads such a picture when its size
     fits. `on_start(how many are still to read)` is called first, if any are.
 
@@ -2368,7 +2371,8 @@ def fill_fingerprints(archive_root: Path, fha_config: dict, on_start=None) -> in
         if rows and on_start is not None:
             on_start(len(rows))
         now = time.monotonic()
-        until, save_at = now + _FILL_SECONDS, now + _FILL_SAVE_SECONDS
+        until = now + (_FILL_SECONDS if seconds is None else seconds)
+        save_at = now + _FILL_SAVE_SECONDS
         for rowid, alias, size, mtime_ns in rows:
             if time.monotonic() > until:
                 break
@@ -4853,6 +4857,28 @@ def _rebuild_would_lose(archive_root: Path, fha_config: dict) -> list[str]:
     return names
 
 
+def folders_away(archive_root: Path, fha_config: dict) -> list[str]:
+    """The folders of `roots:` that cannot be reached now and hold files of the
+    archive: those that records list (`_Reach`), and the photo library when
+    the photo catalog has photos of it. The helper asks before its long work.
+    A folder that nothing is known of, as in a new archive, is not named."""
+    if is_working_copy(archive_root):
+        return []
+    reach = _Reach(archive_root, fha_config)
+    with contextlib.suppress(sqlite3.Error):
+        catalog = open_photo_catalog(archive_root)
+        if catalog is not None:
+            with contextlib.closing(catalog):
+                if catalog.execute("SELECT 1 FROM photos WHERE path NOT LIKE 'MISSING:%' LIMIT 1").fetchone():
+                    reach._root_away('photos', listed=True)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if db_path.is_file():
+        with (contextlib.suppress(sqlite3.Error),
+              contextlib.closing(sqlite3.connect(str(db_path))) as conn):
+            reach.look_at_roots(conn)
+    return reach.names
+
+
 # ── The rows proven a part at a time ──────────────────────────────────────────
 #
 # A quick update reads what it can tell has changed. For what it cannot tell,
@@ -6606,10 +6632,9 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
                              rebuild when a quick update left something waiting
                              for one. Then a thirtieth of the records is read
                              again and compared with the index, so in thirty
-                             nights all are (the nightly task)
-  fha index --schedule-help  Show how to have --catch-up, and a whole check
-                             (fha lint) after it, run by themselves every
-                             night, with this archive's folder filled in
+                             nights all are (the helper runs this)
+  fha index --schedule-help  Say how to have this done by itself every day
+                             (`fha helper on`)
 
 A quick update reads places and fha.yaml too. What it cannot settle (two
 files with one id, a folder that will not open) it notes for the next full
@@ -6645,8 +6670,8 @@ def _add_index_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--catch-up', action='store_true',
                    help='Like --changed, and look through the document folders for changed '
                         'transcripts and files too; rebuild everything when an earlier '
-                        'quick update left something waiting for a full rebuild (for the '
-                        'nightly task)')
+                        'quick update left something waiting for a full rebuild (`fha helper` '
+                        'runs this once a day)')
     p.add_argument('--dry-run', action='store_true',
                    help='With ids or --changed: list what would be re-read and why, '
                         'and change nothing')
@@ -6657,81 +6682,21 @@ def _add_index_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('-v', '--verbose', action='store_true',
                    help='Show progress, or with ids or --changed, each file re-read')
     p.add_argument('--schedule-help', action='store_true',
-                   help='Print how to run `fha index --catch-up`, and `fha lint` after it, '
-                        'every night with Task Scheduler (Windows) or cron (Mac, Linux), '
-                        "with this archive's folder filled in. Sets nothing up itself")
+                   help='Say how to have this done by itself every day: `fha helper on`. '
+                        'Sets nothing up itself')
     add_no_wait_argument(p)
 
 
-def schedule_help_text(archive_root: Path, *, windows: bool,
-                       python_dir: str | None = None) -> str:
-    """How to have the index refresh itself nightly, and the whole archive
-    checked after it, filled in for this archive.
-
-    It is one job: Task Scheduler runs a task's actions one after the other,
-    and cron's line runs both commands. The first action is the whole of what
-    this used to print, so a task set up from that still does all it did.
-
-    Hand edits reach search and the timelines only when the index re-reads
-    them, and nobody remembers to run it. This prints the exact boxes to fill
-    in (Task Scheduler) or the one line to paste (cron); it never creates a
-    task itself, since that changes his computer, not his archive. `--no-wait`
-    makes a night when another fha command is busy a skip, never a pile-up.
-    `python_dir` goes first on cron's PATH, which is short and often lacks
-    the Python the launcher needs (a python.org or Homebrew install on a Mac).
-    """
-    root = str(archive_root)
-    tail = [
-        'With --no-wait, a night when another fha command is working on the '
-        'archive is skipped, and the next night catches up.',
-        'To check it ran: run `fha doctor`; its "index" line says fresh.',
-    ]
-    if windows:
-        launcher = archive_root / 'fha.cmd'
-        program = f'"{launcher}"' if ' ' in str(launcher) else str(launcher)
-        lines = [
-            'To refresh the index and check the archive every night with Windows '
-            'Task Scheduler:',
-            '  1. Open Task Scheduler from the Start menu and click Create Basic Task.',
-            '  2. Name it "Refresh family archive index", choose Daily, and pick a',
-            '     time the computer is usually on.',
-            '  3. Choose "Start a program" and fill in the three boxes:',
-            f'       Program/script:  {program}',
-            '       Add arguments:   index --catch-up --no-wait',
-            f'       Start in:        {root}',
-            '     (Start in takes no quotation marks.)',
-            '  4. Tick "Open the Properties dialog for this task when I click Finish",',
-            '     and click Finish.',
-            '  5. In the window that opens, choose the Actions tab, click New, and fill in',
-            '     the boxes again. This checks every record once the index is up to date,',
-            '     so `fha report` has a new check in the morning:',
-            f'       Program/script:  {program}',
-            '       Add arguments:   lint --no-wait',
-            f'       Start in:        {root}',
-            '  6. Click OK, and OK again.',
-            'If you have this task already, find it in Task Scheduler Library, right-click it,',
-            'choose Properties, and do steps 5 and 6.',
-        ]
-        if not launcher.is_file():
-            lines.append('This folder has no fha.cmd yet; `fha update-tools` puts it back.')
-        lines += tail
-        lines.append('To turn it off: open Task Scheduler Library, right-click the task, '
-                     'and choose Disable (or Delete).')
-    else:
-        path = f'PATH={shlex.quote(python_dir)}:"$PATH" ' if python_dir else ''
-        lines = [
-            'To refresh the index every night at 2:30 a.m., and then check every '
-            'record so `fha report` has a new check in the morning, run `crontab -e`, '
-            'paste this line at the end, then save and close:',
-            f'  30 2 * * * cd {shlex.quote(root)} && {{ {path}./fha index --catch-up '
-            f'--no-wait; {path}./fha lint --no-wait; }} >/dev/null 2>&1',
-            'If you have a line for `fha index` already, put this one in its place.',
-        ]
-        if not (archive_root / 'fha').is_file():
-            lines.append('This folder has no fha launcher yet; `fha update-tools` puts it back.')
-        lines += tail
-        lines.append('To turn it off: run `crontab -e` again and delete that line.')
-    return '\n'.join(lines)
+def schedule_help_text() -> str:
+    """What `--schedule-help` prints: the helper does this now, in one step."""
+    return '\n'.join([
+        'Run `fha helper on` in your archive folder. It sets up one task on this computer that',
+        'does this and more: it takes up the records you changed by hand every 15 minutes, and',
+        'once a day it checks the whole archive, while you are not using the computer.',
+        'See how it is going with `fha helper`, and turn it off with `fha helper off`.',
+        'A nightly task you set up yourself earlier still works. Delete it once the helper is on:',
+        'it does the same work a second time.',
+    ])
 
 
 def _run_index_or_schedule_help(args: argparse.Namespace) -> int:
@@ -6746,8 +6711,7 @@ def _run_index_or_schedule_help(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args, command='fha index')
     if archive_root is None:
         return EXIT_FAILURE
-    print(schedule_help_text(archive_root, windows=os.name == 'nt',
-                             python_dir=os.path.dirname(sys.executable) or None))
+    print(schedule_help_text())
     return EXIT_CLEAN
 
 

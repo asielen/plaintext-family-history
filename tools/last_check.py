@@ -27,12 +27,13 @@ CODE MAP
   made                    - a LastCheck from a check that has just run
   save / load             - the file, written and read
   _sound                  - whether what was read can be what `save` wrote
+  when_and_counts         - its date and how much it found, for `fha helper`
   kept_for_today          - the kept check, or None when it is time to run one
   _named_by               - the ids that a few changed files hold and name
   when_text / describe    - the plain words about its age
 
-A helper, not a command. It imports `_lib` alone; `lint.py`, `report.py` and
-`doctor.py` import it.
+A module for other tools, not a command. It imports `_lib` alone; `lint.py`, `report.py`,
+`doctor.py` and `helper.py` import it.
 """
 
 from __future__ import annotations
@@ -280,6 +281,26 @@ def _sound(run: tuple, rows: list[KeptFinding], then: dict) -> bool:
     except (ValueError, OverflowError, OSError):
         return False   # no date at all
     return True
+
+
+def when_and_counts(archive_root: Path) -> tuple[float, int, int] | None:
+    """When the last whole check ended, and how many errors and warnings it
+    found then; None when there is none. Looks at no record, unlike `load`."""
+    path = archive_root / CHECK_FILE
+    if not path.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(str(path), timeout=30)
+        try:
+            if conn.execute('PRAGMA user_version').fetchone()[0] != _VERSION:
+                return None
+            run = conn.execute('SELECT ended, seconds, tools FROM run WHERE whole=1').fetchone()
+            found = dict(conn.execute('SELECT severity, count(*) FROM findings GROUP BY severity'))
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    return (run[0], found.get('E', 0), found.get('W', 0)) if run and _sound(run, [], {}) else None
 
 
 def kept_for_today(archive_root: Path) -> LastCheck | None:

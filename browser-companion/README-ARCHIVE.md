@@ -41,7 +41,7 @@ You can keep going: capture as many pages as you like in one sitting. They queue
 
 ## Get the captures into your archive
 
-Nothing moves on its own; your archive has no background programs watching folders. When you are back at your archive, run one command from the archive's own folder:
+Nothing moves on its own: no program watches the folder, and `fha helper`, if you use it, leaves it alone. When you are back at your archive, run one command from the archive's own folder:
 
 ```sh
 ./fha capture --ingest      # macOS / Linux
