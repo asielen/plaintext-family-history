@@ -544,19 +544,22 @@ def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
     roles = claim.get('roles')
     role_refs = [w for who in (roles.values() if isinstance(roles, dict) else (roles,))
                  for w in (who if isinstance(who, list) else [who])]
-    # A name under `roles:` that somebody `persons:` links goes by means them,
-    # not a namesake who is left out (`_lib.open_name_people`).
-    linked = {str(left.names.get(pid) or '').strip().lower()
-              for ref in link_field_refs(persons)
-              if (pid := resolve_typed_ref(ref, left.alias_map, want='P')) and not left.names_one(pid)}
+    pairs = resolve_claim_persons_with_roles(claim, left.alias_map)
+    # A name that stands once under `roles:` tells the part of the one person of
+    # that name `persons:` links, when he has none yet: it is then not a
+    # namesake who is left out (`_lib.open_name_people`).
+    linked = [str(left.names.get(pid) or '').strip().lower() for pid, _role in pairs]
+    given = [ref.strip().lower() for ref in link_field_refs(role_refs)]
+    his_part = {name for (pid, role), name in zip(pairs, linked)
+                if role is None and linked.count(name) == given.count(name) == 1
+                and not left.names_one(pid)}
     role_refs = [w for w in role_refs
-                 if not {r.strip().lower() for r in link_field_refs([w])} & linked]
+                 if not {r.strip().lower() for r in link_field_refs([w])} & his_part]
     in_people = left.names_person(persons) or left.names_person(role_refs)
     named = (in_people or left.names_one(claim.get('value'))
              or left.names_one(claim.get('notes')))
     if not named:
         return 'keep', None
-    pairs = resolve_claim_persons_with_roles(claim, left.alias_map)
     hidden = {pid for pid, _role in pairs if left.names_one(pid)}
     if in_people and not hidden:
         return 'withhold', None

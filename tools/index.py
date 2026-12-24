@@ -117,6 +117,7 @@ from _lib import (
     Result,
     carries_person_record_fields,
     edtf_bounds, edtf_bounds_or_blank,
+    extract_bare_ids,
     id_type_of,
     is_merged_meta,
     is_template_file,
@@ -486,8 +487,8 @@ CREATE TABLE IF NOT EXISTS claim_role_people(
 -- derives from it, but a shared copy must hold back what it says when one of
 -- the people it can mean is private (SPEC §21, `_lib.open_name_people`, which
 -- looks the name up in `aliases` when asked). `name` is lowercase, as there.
--- `in_roles` is 1 for a name only `roles:` gives: it may repeat somebody
--- `persons:` links.
+-- `in_roles` is 1 for a name that stands in the claim once, under `roles:`: it
+-- may tell the part of somebody `persons:` links.
 CREATE TABLE IF NOT EXISTS open_names(
   source_id TEXT,
   claim_id TEXT,
@@ -1339,13 +1340,15 @@ def _resolve_link_field(value: object, alias_map: dict[str, str] | None) -> list
 
 def _open_names(value: object, alias_map) -> list[str]:
     """The names in a people field that mean no one person, as `aliases` holds
-    them. An entry that is no name (`_lib.unreadable_names`) is none."""
+    them, one for each time they stand there. An entry that is no name
+    (`_lib.unreadable_names`) is none, but a person's number inside one
+    (`{id: p-…, role: child}`) does name them."""
     unread = unreadable_names(value)
     items = value if isinstance(value, list) else [value]
-    return list(dict.fromkeys(
-        strip_link_wrapper(ref).lower()
-        for ref in link_field_refs([item for item in items if item not in unread])
-        if not resolve_typed_ref(ref, alias_map, want='P')))
+    return [strip_link_wrapper(ref).lower()
+            for ref in link_field_refs([item for item in items if item not in unread])
+            if not resolve_typed_ref(ref, alias_map, want='P')] + [
+                rid for rid in extract_bare_ids(str(unread)) if id_type_of(rid) == 'P']
 
 
 def _index_places(conn: sqlite3.Connection, archive_root: Path,
@@ -2601,7 +2604,8 @@ def _index_source(
         )
 
     # Whom `people:` leaves open: a name that two people go by.
-    open_names = [('', name, None, 0) for name in _open_names(meta.get('people'), alias_map)]
+    open_names = [('', name, None, 0)
+                  for name in dict.fromkeys(_open_names(meta.get('people'), alias_map))]
 
     # Places the source involves - optional location half of the graph surface.
     for lid in _resolve_link_field(meta.get('places'), alias_map):
@@ -2895,8 +2899,9 @@ def _index_source(
                 open_roles.setdefault(name, []).append(str(role_name))
         in_persons = _open_names(claim.get('persons'), alias_map)
         for name in dict.fromkeys([*in_persons, *open_roles]):
-            open_names.append((cid, name, join_claim_roles(open_roles.get(name, ())),
-                               int(name not in in_persons)))
+            parts = open_roles.get(name, ())
+            open_names.append((cid, name, join_claim_roles(parts),
+                               int(name not in in_persons and len(parts) == 1)))
 
         # claim_links - targets are C-ids, possibly wrapped (`[[C-…]]`).
         # ID-shaped only, deliberately: the claim-time alias map carries only

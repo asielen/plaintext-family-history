@@ -254,7 +254,7 @@ class CarefulAnswerTests(unittest.TestCase):
             return dict(_lib.read_record(path)['field_errors'])
 
     def test_the_advice_fits_the_slip(self) -> None:
-        self.assertIn('nothing in it is read as a rule for sharing',
+        self.assertIn('no rule for sharing is read in it and this source can be shared',
                       self.problems('rights: Public domain')['rights'])
         self.assertIn('kept out of everything', self.problems('rights: false')['rights'])
         said = self.problems('citation:\n  - page 12\n  - line 4', '  notes: [a, b]\n  negated: maybe')
