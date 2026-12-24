@@ -249,6 +249,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    photoindex_config_fingerprint - the fha.yaml settings a photo catalog is built from
 #    photoindex_config_drift   - plain words for how those settings changed since
 #    photoindex_status         - classify .cache/photos.sqlite freshness for find/doctor
+#    photo_people_stamp        - what the photo catalog takes from the records, as one short value
 #    photo_reconcile_route     - can `fha reconcile` find a moved photo here, and how
 #    catalog_photo_named       - the cataloged photo a written reference means (s-id, path, file name)
 #    open_photo_catalog        - the photo catalog read as it stands, or None
@@ -7076,6 +7077,67 @@ def photo_retie_candidates(
             + (f'; and {len(ranked) - 8} more' if len(ranked) > 8 else '') + '. ')
 
 
+# In the catalog's `meta`: `photo_people_stamp` as of the last time the people
+# of the photos were worked out.
+PHOTOINDEX_PEOPLE_KEY = 'people_from_records'
+
+
+def photo_people_stamp(archive_root: str | Path, catalog: sqlite3.Connection,
+                       records: dict[str, float] | None = None) -> str | None:
+    """What the photo catalog takes from the records, as one short value: whom
+    each name on a face stands for, the people each photographed source lists,
+    and which of the people named in a photo or such a source have a record.
+
+    A fact accepted, or a person added who is on no photo, leaves it as it was,
+    and the owner can go on searching the captions (`photoindex_status`).
+
+    The answer comes from the index, so there is none (None) while the index
+    may not hold what the records say: other tools made it, or it has not read
+    a person's record or a record in sources/photos as it is now. `records` is
+    `photoindex_record_manifest`, for a caller that has it."""
+    archive_root = Path(archive_root)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    if sqlite_cache_schema_status(db_path, INDEX_SCHEMA_VERSION, (
+            'persons', 'person_face_tags', 'person_variants', 'source_people'))[0] != 'fresh':
+        return None
+    if records is None:
+        records = photoindex_record_manifest(archive_root)
+    for rel in read_path_manifest(index_manifest_path(archive_root)) or ():
+        if rel not in records and (rel.startswith('sources/photos/') or (
+                rel.startswith('people/') and _is_person_profile_path(Path(rel)))):
+            return None                 # gone, and the index still has it
+    try:
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+            unread = files_newer_than_index(archive_root, conn, records)
+            if unread is None or not unread.isdisjoint(records):
+                return None
+
+            def rows(sql: str, values) -> list[tuple]:
+                values, out = sorted(values), []
+                for start in range(0, len(values), 500):
+                    some = values[start:start + 500]
+                    out += conn.execute(sql.format(','.join('?' * len(some))), some)
+                return out
+
+            faces = {name for (name,) in catalog.execute('SELECT DISTINCT name FROM photo_face_regions') if name}
+            by_tag = rows('SELECT tag, person_id FROM person_face_tags WHERE tag IN ({})', faces)
+            by_name = (rows('SELECT name, id FROM persons WHERE name IN ({})', faces)
+                       + rows('SELECT variant, person_id FROM person_variants WHERE variant IN ({})', faces))
+            # In the order in which a record lists them, as the catalog keeps them.
+            listed = sorted(rows(
+                'SELECT source_id, person_id FROM source_people WHERE source_id IN ({}) ORDER BY rowid',
+                {normalize_id(sid) for (sid,) in catalog.execute('SELECT DISTINCT source_id FROM photos') if sid}),
+                key=lambda row: row[0])
+            named = {normalize_id(word.strip()) for (word,) in catalog.execute(
+                "SELECT DISTINCT keyword FROM photo_keywords WHERE keyword LIKE '%p-%'")
+                if id_type_of(word.strip()) == 'P'}
+            known = rows('SELECT id FROM persons WHERE id IN ({})', named | {pid for _sid, pid in listed})
+    except sqlite3.Error:
+        return None
+    taken = [sorted(set(by_tag)), sorted(set(by_name)), listed, sorted(known)]
+    return hashlib.sha256(json.dumps(taken).encode('utf-8')).hexdigest()
+
+
 def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, float]:
     """Classify the photo index (.cache/photos.sqlite) for find/doctor.
 
@@ -7083,7 +7145,9 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
       'absent'     → no photos.sqlite               (lag 0.0)
       'unreadable' → exists but fails a basic schema query - corrupt/incompatible (lag 0.0)
       'stale'      → older than the newest catalogued photo or folder in the
-                     photos root (non-photo files never count, #202), OR the #48
+                     photos root (non-photo files never count, #202), OR than a
+                     record or the index, unless the people of the photos are
+                     as they were (`photo_people_stamp`), OR the #48
                      path manifest disagrees with a fresh listing (lag = seconds
                      behind when there is a meaningful watermark to measure
                      against; a manifest-only deletion has no later mtime to
@@ -7160,22 +7224,26 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
 
     # photo_people is derived from both .cache/index.sqlite
     # (face_tags/name_variants) and source record `people:` lists. Edits in
-    # either place make photos.sqlite stale even though no photo file changed.
-    index_mtime = db_mtime(archive_root / '.cache' / 'index.sqlite')
-    max_mtime = index_mtime if index_mtime is not None else 0.0
-
-    # The index.sqlite mtime only catches a person edit that has already been
-    # folded into a rebuilt index. If a profile's face_tags/name_variants changed
-    # but `fha index` has NOT been rerun, index.sqlite (and the photo_people rows
-    # derived from it) is stale even though its mtime looks current. Fold the
-    # person-record watermark in directly - mirroring photoindex._index_is_fresh -
-    # so find/doctor flag the cache stale instead of serving outdated weak matches.
-    record_mtime = newest_person_record_mtime(archive_root)
-    if record_mtime > max_mtime:
-        max_mtime = record_mtime
-    source_mtime = newest_source_record_mtime(archive_root, subdir='photos')
-    if source_mtime > max_mtime:
-        max_mtime = source_mtime
+    # either place make photos.sqlite stale even though no photo file changed:
+    # by the time of the index, of a person's record the index has not read
+    # yet, of a record in sources/photos, or because one of those is gone.
+    #
+    # But nearly every command writes the index and a record, and hardly any of
+    # them touches who is on a photo. So when something is newer, what counts is
+    # whether the people of the photos would come out as they are now
+    # (`photo_people_stamp`). Without that, every accepted fact took the
+    # captions out of his searches until the next `fha photoindex`.
+    index_mtime = db_mtime(archive_root / '.cache' / 'index.sqlite') or 0.0
+    records, shut = _photo_records(archive_root)
+    stored_manifest = read_path_manifest(photoindex_manifest_path(archive_root))
+    stored_photos, stored_records = _photos_and_records(stored_manifest)
+    # A folder that would not open counts as changed now (`_newest_md_mtime`).
+    max_mtime = max(index_mtime, time.time() if shut else 0.0, max(records.values(), default=0.0))
+    as_scanned = (not shut and stored_manifest is not None
+                  and (max_mtime > mtime or manifest_has_changed(manifest_diff(stored_records, records)))
+                  and _photo_people_as_scanned(archive_root, db_path, records))
+    if as_scanned:
+        max_mtime = 0.0
 
     photos_root = resolve_path('photos', fha_config, archive_root)
     # #48: the photos-root half of the path manifest, built as a byproduct of
@@ -7268,8 +7336,7 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
     if watermark_status[0] == 'stale':
         # Already stale on the mtime watermark alone - the manifest check
         # below can only agree (it never OVER-rules a watermark finding, only
-        # adds a case the watermark cannot see), so skip the extra walk of
-        # people/ + sources/photos/ it would otherwise pay for on every call.
+        # adds a case the watermark cannot see).
         return watermark_status
 
     # #48: additive manifest check - catches a DELETED photo, person profile,
@@ -7279,12 +7346,56 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
     # built before this existed reads stale exactly once, is rescanned, and
     # arms itself - the same "first run after upgrade" shape as
     # photoindex_config_drift just above.
-    current_manifest = dict(current_photo_manifest)
-    current_manifest.update(photoindex_record_manifest(archive_root))
-    stored_manifest = read_path_manifest(photoindex_manifest_path(archive_root))
-    if manifest_has_changed(manifest_diff(stored_manifest, current_manifest)):
+    if (_photos_differ(stored_photos, current_photo_manifest,
+                       lambda alias: resolve_path(alias, fha_config, archive_root))
+            or not as_scanned and manifest_has_changed(manifest_diff(stored_records, records))):
         return ('stale', max(0.0, time.time() - mtime))
     return watermark_status
+
+
+def _photos_and_records(manifest: dict | None) -> tuple[dict | None, dict | None]:
+    """The catalog's list of files, as its photos and its records."""
+    if manifest is None:
+        return None, None
+    photos: dict = {}
+    records: dict = {}
+    for rel, stamp in manifest.items():
+        (records if rel.startswith(('people/', 'sources/')) else photos)[rel] = stamp
+    return photos, records
+
+
+def _photos_differ(stored: dict | None, listed: dict[str, float],
+                   path_of: Callable[[str], Path]) -> bool:
+    """Whether the photos are others than those the catalog noted.
+
+    `listed` has the times as the folders' listings give them. On some drives
+    (a network share, a cloud folder) that is not quite the time the photo
+    itself gives, which is the one the scan notes. So a photo whose time
+    differs is asked itself: the catalog would otherwise read as out of date
+    right after every scan, and its captions would never be searched."""
+    diff = manifest_diff(stored, listed)
+    if diff['added'] or diff['removed']:
+        return True
+    for alias in diff['modified']:
+        try:
+            if not same_file_stamp(stored[alias], path_of(alias).stat().st_mtime):
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _photo_people_as_scanned(archive_root: Path, db_path: Path, records: dict[str, float]) -> bool:
+    """Whether working out the people of the photos again would give what the
+    catalog holds. A catalog without a note of it (an older one) says no."""
+    then = read_cache_meta(db_path, PHOTOINDEX_PEOPLE_KEY)
+    if then is None:
+        return False
+    try:
+        with contextlib.closing(sqlite3.connect(str(db_path))) as catalog:
+            return photo_people_stamp(archive_root, catalog, records) == then
+    except sqlite3.Error:
+        return False
 
 
 # ── Co-occurrence dismissal tombstone (#48 - durable, lives outside .cache/) ──
@@ -28541,10 +28652,15 @@ def photoindex_record_manifest(archive_root: str | Path) -> dict[str, float]:
     folds that listing straight into the manifest instead of this function
     re-walking it a second time - see `run_scan`/`run_reconcile`.
     """
-    archive_root = Path(archive_root)
-    manifest = person_profile_path_manifest(archive_root)
-    manifest.update(source_record_path_manifest(archive_root, subdir='photos'))
-    return manifest
+    return _photo_records(Path(archive_root))[0]
+
+
+def _photo_records(archive_root: Path) -> tuple[dict[str, float], bool]:
+    """`photoindex_record_manifest`, and whether a folder would not open."""
+    people, shut = _md_file_mtimes([archive_root / 'people'], keep=_is_person_profile_path)
+    sources, also_shut = _md_file_mtimes([archive_root / 'sources' / 'photos'])
+    return ({_manifest_relpath(p, archive_root): m for p, m in [*people, *sources]},
+            bool(shut or also_shut))
 
 
 def read_path_manifest(manifest_path: str | Path) -> dict[str, tuple[float, int] | float] | None:

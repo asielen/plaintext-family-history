@@ -246,6 +246,7 @@ from _lib import (
     GeneratedFileRefused,
     INDEX_SCHEMA_VERSION,
     PHOTOINDEX_CONFIG_KEY,
+    PHOTOINDEX_PEOPLE_KEY,
     PHOTOINDEX_SCAN_DUE_KEY,
     PHOTOINDEX_SCHEMA_VERSION,
     ExiftoolUnavailableError,
@@ -302,6 +303,7 @@ from _lib import (
     photoindex_config_drift,
     photoindex_config_fingerprint,
     photo_alias_is_ignored as _alias_is_ignored,
+    photo_people_stamp,
     photo_retie_candidates,
     photo_retie_same_named,
     photo_retie_target,
@@ -1294,6 +1296,9 @@ def _rebuild_photo_people(
     the folder list is returned so the caller can say so and hold the catalog
     stale. Returns [] on a scan that saw everything.
     """
+    # Taken before the index is read: a record saved in between then reads as
+    # changed afterwards (`photoindex_status`).
+    stamp = photo_people_stamp(archive_root, conn)
     index_fresh = _index_is_fresh(archive_root)
     face_tags, names = _load_face_tag_index(archive_root, index_fresh)
     keywords_by_path = _load_keywords_by_path(conn)
@@ -1375,6 +1380,10 @@ def _rebuild_photo_people(
                     'INSERT INTO photo_people(path, person_ref, via) VALUES (?,?,?)',
                     (path, pid, via),
                 )
+    if stamp and index_fresh and not unreadable_source_dirs:
+        write_cache_meta(conn, PHOTOINDEX_PEOPLE_KEY, stamp)
+    else:
+        conn.execute('DELETE FROM meta WHERE key=?', (PHOTOINDEX_PEOPLE_KEY,))
     return unreadable_source_dirs
 
 
