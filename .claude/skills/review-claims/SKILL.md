@@ -10,7 +10,15 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
 
 ## When this runs
 
-"Review the census claims", "review this source", "let's go through the Hartley notes", or automatically as the last stage of `process-source` / `mine-transcript`. Always scoped to **one source at a time**, because a source's claims share evidence. **A pile of sources is reviewed one after the other and closed out once:** steps 1 to 4 and his decisions for each source, then the cross-check, the views and the check (steps 5 to 7) once for all of them, also when he stops before the pile is done. The one exception: a GEDCOM-import source (`fha gedcom import`) can hold thousands of claims and is reviewed **person-by-person or family-by-family** ("review the Hartleys"), never front-to-back. Filter its claims to the people asked about and leave the rest for later sessions.
+"Review the census claims", "review this source", "let's go through the Hartley notes", or automatically as the last stage of `process-source` / `mine-transcript`. Always scoped to **one source at a time**, because a source's claims share evidence. **A pile of sources is reviewed one after the other and closed out once:** steps 1 to 4 and his decisions for each source, then the one list of questions when `process-source` filed them (its step 9), then the cross-check, the views and the check (steps 5 to 7) once for all of them, also when he stops before the pile is done. The one exception to one source at a time: a GEDCOM-import source (`fha gedcom import`) can hold thousands of claims and is reviewed **person-by-person or family-by-family** ("review the Hartleys"), never front-to-back. Filter its claims to the people asked about and leave the rest for later sessions.
+
+**If an earlier session broke off, its close-out is still owed.** Nothing in the archive says that a close-out was run, and neither `fha report` nor `fha lint` names two accepted facts that contradict each other. So look once at the start of a session, before new work, without asking him:
+
+1. Every decision writes its day on the fact. Search the files in `sources/` for `reviewed:` and find the newest day. Every source with a fact reviewed on that day or in the seven days before it goes on the list.
+2. Run steps 5 and 6 for all of them together: `fha xref --around` with those sources, then one `fha views refresh --around` with the people those facts name. Where the close-out was run after all, this changes nothing.
+3. Their check is step 7, once, at the end of today's work. Run it now when no other work follows. If Git no longer lists one of those source files as changed, it was committed since, and `fha lint --changed` does not see it: use plain `fha lint`.
+
+Tell him only what it turned up ("Last time two births of Frank Odell were accepted, about 1840 and about 1850. Both can't be right."), then go on. A pair he has already looked at and left open can wait.
 
 ## The contract for this skill (state it before you start)
 
@@ -113,9 +121,9 @@ Stage C of the pipeline, and the **only** path a drafted claim takes to `accepte
    ```
    Translate the result: "All good. Three facts accepted, the census agrees with the marriage notice, and nothing is left flagged." If lint flags something, name the fix in plain words (_STANDARD.md §4) instead of pasting the code.
 
-   Run it before anything is committed: it reports on the files changed since the last commit and the records they link to (plus anything wrong with the scans and photos on disk, and everything when `fha.yaml` or `places/places.yaml` changed), which keeps a long-standing backlog of warnings elsewhere out of the answer. Plain `fha lint` stays the check before anything is shared or published and after `fha update-tools`.
+   Run it before anything is committed. When one of the sources reviewed is already committed, run plain `fha lint` instead, because `--changed` no longer sees that source. `--changed` reports on the files changed since the last commit and the records they link to (plus anything wrong with the scans and photos on disk, and everything when `fha.yaml` or `places/places.yaml` changed), which keeps a long-standing backlog of warnings elsewhere out of the answer. Plain `fha lint` also stays the check before anything is shared or published and after `fha update-tools`.
 
-8. **At most one offer, then stop.** Once the facts are settled, one more thing may be worth doing:
+8. **At most one offer, then stop.** It comes last, once for the whole session, and never repeats a question from the list `process-source` asked (its step 8), whatever he answered there. Once the facts are settled, one more thing may be worth doing:
    - several facts accepted today are about one day (a wedding, a funeral, a reunion), which could have one record;
    - someone decided on today has no page of his own and is in the direct line, or now has five accepted facts;
    - a place in today's facts is not linked and 10 or more facts name it (`fha places candidates`).

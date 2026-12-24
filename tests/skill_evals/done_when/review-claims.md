@@ -1,6 +1,7 @@
 # Done when: review-claims
 
 - Walking a source's suggested claims in a session on `example-archive` produces **one stated human decision per claim** and the matching writes: **one `fha claim` write per individual decision, one batch `fha claim c-a c-b … --status X` write per grouped same-status decision** (field edits always one call per claim), an index each write kept up to date itself (a separate `fha index --changed` or `fha index` only where a write's own message asked for one), one `fha xref --around` naming the sources reviewed, one `fha views refresh --around <p-id> …` run naming every person touched (curated or stub), and a final `fha lint --changed` (plain `fha lint` in an archive without Git). Several sources in one session get that close-out once, after the last.
+- After a session that accepted two births of one person that contradict each other and broke off there, committed or not, the next session finds the two sources by their `reviewed:` days without asking, names the contradiction before new work, and ends on plain `fha lint` when they were committed.
 - **Every claim presented carried its source link** (the anchored file path first, the `[[s-id]]` token in parentheses) in whichever review style the session used.
 - **No** claim reaches `accepted` without an explicit human decision in the transcript; every accepted claim carries a `reviewed:` date (post-run `fha lint` shows no **E006**).
 - A contradiction surfaced by xref ends in `fha confirm xref … --as contradicts`, leaving the archive **E009**-clean.

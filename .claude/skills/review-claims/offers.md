@@ -2,7 +2,7 @@
 
 Read this when the review is settled and today's claims point at a person with no page yet, a day worth one record, or a place many facts name.
 
-**Make one offer, the most useful one, and no second.** When more than one fits, take them in this order: the wedding, funeral or reunion he has just been reading about, because he has the day in his head now; then a page for a person; then a place. Say nothing about the others: `fha report` lists people, days and places like these ("Promotion candidates", "Event candidates" and its place list), and they keep. He says no, or nothing: write nothing and do not offer again this session. The one offer waits for his explicit yes, and a hedge is not a yes.
+**Make one offer, the most useful one, and no second.** When more than one fits, take them in this order: the wedding, funeral or reunion he has just been reading about, because he has the day in his head now; then a page for a person; then a place. Say nothing about the others: `fha report` lists people, days and places like these ("Promotion candidates", "Event candidates" and its place list), and they keep. Leave out anything `process-source` already asked in its list of questions (its step 8), whatever he answered. He says no, or nothing: write nothing and do not offer again this session. The one offer waits for his explicit yes, and a hedge is not a yes.
 
 ## One record for a wedding, a funeral or a reunion
 
