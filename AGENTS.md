@@ -360,11 +360,14 @@ fha find --related <ID>      neighborhood of any ID: people/places/sources/claim
                             adjacent to a person, place, source, claim, working answer or event
 fha find --json <ID|text>    machine-readable result list ([{id,type,label,detail}]);
                             --kind/--limit narrow it. --kind source or place looks one up by name
-                            in about a second, by the words as typed; for a person use
-                            --sounds-like first, and --kind person when that finds no one
+                            in about a second, by the words as typed; --kind person also reads names
+                            marked private and other alphabets. Holds 20 at most: a NOTE beside the
+                            list says when more match, then use --limit 500 or more exact words
 fha find --sounds-like "NAME"   people whose names sound like NAME in any spelling, the words in any
-                            order ("Margaret Cole" finds Margaret A. Cole), with their years: the way
-                            to look up a person, in about a second
+                            order ("Margaret Cole" finds Margaret A. Cole), with their years, in about a
+                            second. To look up a person, run this and --json "NAME" --kind person,
+                            both every time; before making a new person, this with the surname
+                            alone too, and read the notes of anyone it could be (a nickname)
 fha find --spelling-groups   surnames that sound alike (Hartley, Hartly), advisory, changes nothing
                             (Daitch-Mokotoff; Jan also finds John); a hint, never a merge
 fha find --not-looked-at-since DATE [--site SITE]   people whose pages on other sites were last

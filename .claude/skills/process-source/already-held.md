@@ -17,6 +17,7 @@ Filing one file compares it with nothing, and filing many at once leaves out onl
 
 ```
 fha find --sounds-like "Thomas Hartley"          # who has this name
+fha find --json "Thomas Hartley" --kind person   # who has it as a private name, or in another alphabet
 fha find <p-id>                                 # every record that names him
 fha find --json "Marriage notice" --kind source  # words that stand together in a record's title
 fha find --text "Plains Junction"            # one short phrase at a time; reads every text, minutes in a large archive

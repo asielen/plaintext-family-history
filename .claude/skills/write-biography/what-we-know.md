@@ -15,6 +15,7 @@ For most people born before about 1850 there is no family memory, and there neve
    fha metrics <p-id>                  # the five checks: birth record, censuses, parents, marriage, death
    fha compare <p-id>                  # facts whose records disagree
    fha find --sounds-like "<name>"     # other people in the archive with a name that sounds the same
+   fha find --json "<name>" --kind person   # and those who have it as a private name, or in another alphabet
    fha report --section possible-duplicates
    fha confirm undismiss --list        # pairs he has already said are two different people
    ```

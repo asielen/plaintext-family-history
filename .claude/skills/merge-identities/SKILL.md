@@ -73,7 +73,8 @@ Two *source* records that are one piece of evidence (an index entry and the docu
    - a *W115 heads-up* means the survivor's opted-in `relationships:` block should take the relinked accepted kin claims. Show him `fha lint --fix-applied --dry-run`, and on his yes run `fha lint --fix-applied` to write those entries. **Never create a new claim on the merged p-id** (that is exactly what W107 reports).
 
 4b. **On a confirmed SPLIT (conflation), reassign deliberately (SPEC §9).** Splitting an identity is research judgment, so it stays guided:
-   - make the new person's record: `fha person new "<Name>" --dry-run`, then without `--dry-run`. It mints the p-id and the stub file together; an id with no record behind it is an error to `fha lint` (E005). If the two people share a name, the tool refuses because that name already has a record; add `--force` only on his yes that this is someone else;
+   - look for the other person first, with the searches of `process-source` step 5 (the name both ways, then the surname alone): the record may be here already;
+   - if it is not, make the new person's record: `fha person new "<Name>" --dry-run`, then without `--dry-run`. It mints the p-id and the stub file together; an id with no record behind it is an error to `fha lint` (E005). If the two people share a name, the tool refuses because that name already has a record; add `--force` only on his yes that this is someone else;
    - move each claim to the correct person, one at a time, with the human confirming each reassignment. Preview it first:
      ```
      fha claim <c-id> --persons p-… --dry-run
