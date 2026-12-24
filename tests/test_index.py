@@ -1821,8 +1821,9 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # places.kind bumped 20 -> 21; record_privacy bumped 21 -> 22;
         # claim_role_people bumped 22 -> 23; claims.reviewed_by bumped 23 -> 24; the
         # reader fields, copies and names as written (SPEC §14, A.6) bumped 24 -> 25;
-        # an index left empty by a rebuild that was cut short bumped 25 -> 26.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 26)
+        # an index left empty by a rebuild that was cut short bumped 25 -> 26; the names each
+        # file uses bumped 26 -> 27.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 27)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(
@@ -2017,6 +2018,8 @@ _LOOKUP_INDEXES = {
     'idx_aliases_canonical_id': ('aliases', 'canonical_id'),
     'idx_citations_path': ('citations', 'path'),
     'idx_citations_token': ('citations', 'token'),
+    'idx_names_in_sources_source_id': ('names_in_sources', 'source_id'),
+    'idx_names_in_links_path': ('names_in_links', 'path'),
     'idx_search_log_path': ('search_log', 'path'),
     'idx_hypotheses_path': ('hypotheses', 'path'),
     'idx_notes_fts_path': ('notes_fts_content', 'c0'),

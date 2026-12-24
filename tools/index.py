@@ -64,6 +64,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     AliasLookup,
+    NotingNames,
+    replace_link_names,
     scan_caches_read_only,
     sqlite_readonly_uri,
     scan_caches_writable,
@@ -521,6 +523,23 @@ CREATE TABLE IF NOT EXISTS aliases(
   kind TEXT              -- id | stem | name | variant | claim
 );
 
+-- names_in_sources, names_in_links: who uses a name. When a name or an id comes
+-- to mean another record (a rename, a second person of that name, a merge), the
+-- quick update asks here which files to read again (`_lib.NotingNames`). One
+-- row per name, lowercase, found or not. The first holds every name and id a
+-- source's own fields and claims were resolved through, the second every name a
+-- file's `[[...]]` links use (a link by id is in `citations`).
+CREATE TABLE IF NOT EXISTS names_in_sources(
+  name TEXT,
+  source_id TEXT,
+  PRIMARY KEY(name, source_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS names_in_links(
+  name TEXT,
+  path TEXT,
+  PRIMARY KEY(name, path)
+) WITHOUT ROWID;
+
 -- source_places: source-to-place edges from a source's `places:` frontmatter
 -- (resolved to L-ids), the location half of the human graph surface.
 CREATE TABLE IF NOT EXISTS source_places(source_id TEXT, place_id TEXT);
@@ -657,6 +676,8 @@ CREATE INDEX IF NOT EXISTS idx_aliases_alias ON aliases(alias);
 CREATE INDEX IF NOT EXISTS idx_aliases_canonical_id ON aliases(canonical_id);
 CREATE INDEX IF NOT EXISTS idx_citations_path ON citations(path);
 CREATE INDEX IF NOT EXISTS idx_citations_token ON citations(token);
+CREATE INDEX IF NOT EXISTS idx_names_in_sources_source_id ON names_in_sources(source_id);
+CREATE INDEX IF NOT EXISTS idx_names_in_links_path ON names_in_links(path);
 CREATE INDEX IF NOT EXISTS idx_search_log_path ON search_log(path);
 CREATE INDEX IF NOT EXISTS idx_hypotheses_path ON hypotheses(path);
 -- A full-text table finds words, not files: asked for one file's rows, it reads
@@ -795,7 +816,8 @@ _TABLES = (
     'claim_role_people', 'claim_links', 'source_people', 'source_places',
     'source_copies', 'source_named_as', 'relationships',
     'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
-    'hypothesis_persons', 'citations', 'aliases', 'notes_fts', 'transcripts_fts',
+    'hypothesis_persons', 'citations', 'aliases', 'names_in_sources', 'names_in_links',
+    'notes_fts', 'transcripts_fts',
     'events', 'event_people', 'event_sources', 'event_claims',
     RECORD_PRIVACY_TABLE,
 )
@@ -1825,7 +1847,11 @@ def _index_source(
     # People listed on the source - the human graph surface (frontmatter
     # cross-links). Entries may be bare P-ids or name-first `[[Ken Smith]]`
     # links; resolve each to a canonical P-id via the alias map.
-    survivors = survivors or {}
+    #
+    # Every name and id asked from here on is noted (`names_in_sources`).
+    asked: set[str] = set()
+    alias_map = NotingNames(alias_map, asked)
+    survivors = NotingNames(survivors, asked)
     for pid in dict.fromkeys(survivors.get(p, p)
                              for p in _resolve_link_field(meta.get('people'), alias_map)):
         conn.execute(
@@ -2110,6 +2136,10 @@ def _index_source(
                         'INSERT INTO claim_links(claim_id, rel, target_id) VALUES (?,?,?)',
                         (cid, link_type, tid),
                     )
+
+    # OR IGNORE: two files may hold one id until the owner sorts it out.
+    conn.executemany('INSERT OR IGNORE INTO names_in_sources(name, source_id) VALUES (?,?)',
+                     [(name, sid) for name in sorted(asked)])
 
     # FTS index body
     body = rec['body']
@@ -2504,7 +2534,9 @@ def _index_citations_for_file(
             return set()
     lines = place_page_prose_lines(text) if place_page else text.splitlines()
     rel = str(path.relative_to(archive_root))
-    rows = citation_rows(lines, alias_map)
+    asked: set[str] = set()
+    rows = citation_rows(lines, NotingNames(alias_map, asked))
+    replace_link_names(conn, rel, asked)
     conn.executemany('INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
                      [(token, kind, rel, lineno) for token, kind, lineno in rows])
     return {token for token, kind, _n in rows if kind == 'C'}
@@ -3334,6 +3366,7 @@ def upsert_source(
             conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))
             if source_path:
                 conn.execute('DELETE FROM citations WHERE path=?', (source_path,))
+                replace_link_names(conn, source_path, ())
                 delete_fts_rows(conn, 'notes_fts', source_path)
                 conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?',
                              (source_path,))
@@ -3343,6 +3376,7 @@ def upsert_source(
             conn.execute('DELETE FROM source_places WHERE source_id=?', (sid,))
             conn.execute('DELETE FROM source_copies WHERE source_id=?', (sid,))
             conn.execute('DELETE FROM source_named_as WHERE source_id=?', (sid,))
+            conn.execute('DELETE FROM names_in_sources WHERE source_id=?', (sid,))
             # Drop this source's alias rows (its own id/stems and any on-demand
             # C-id aliases owned by it) so a renamed stem or removed citation
             # doesn't leave a stale resolution behind.
@@ -4021,42 +4055,43 @@ def _changed_meanings(conn: sqlite3.Connection, before: dict[str, set[str]],
     return {alias for alias in moved if meaning(was, alias) != meaning(now, alias)}
 
 
-def _probe_for(key: str) -> str:
-    """The text to look for in a file that might use the name or id `key`.
+def _files_using(conn: sqlite3.Connection, root: Path, names, table: str,
+                 unreadable: list[Path]) -> dict[str, str]:
+    """{file (forward slashes): the first of `names` it uses}, in path order,
+    from `names_in_sources` or `names_in_links`.
 
-    The longest word of it, not the whole key: a name split over two lines
-    of YAML, or written `O''Brien` inside single quotes, still contains its
-    longest word. Looking too widely only re-reads an extra file; looking too
-    narrowly would leave a stale row, so a key whose words are all short is
-    looked for whole."""
-    words = re.findall(r'\w+', key)
-    longest = max(words, key=len, default='')
-    return longest if len(longest) >= 4 else key
+    A file that will not open now is left out, and so keeps the rows it has:
+    one that is gone is for `--changed` to find, and a folder that will not
+    open is added to `unreadable`, for the caller to note."""
+    sql = ('SELECT s.path, n.name FROM names_in_sources n JOIN sources s ON s.id = n.source_id '
+           'WHERE n.name IN ({})' if table == 'names_in_sources'
+           else 'SELECT path, name FROM names_in_links WHERE name IN ({})')
+    found: dict[Path, str] = {}
+    for native, name in _in_chunks(conn, sql, names):
+        path = root / native
+        found[path] = min(name, found.get(path, name))
+    return {_posix(path.relative_to(root)): found[path] for path in sorted(found)
+            if _opens(path, root, unreadable)}
 
 
-def _scan_md_for(archive_root: Path, probes: set[str],
-                 unreadable: list[Path]) -> dict[Path, set[str]]:
-    """{file: the probes its text contains} over every `.md` file the full
-    rebuild's citation scan reads. Case is ignored (alias keys are lowercase).
-    A folder that will not open means a file using a changed name may be
-    missed: it is added to `unreadable`, and the caller notes it for the next
-    full rebuild."""
-    found: dict[Path, set[str]] = {}
-    packet_out_root = archive_root / 'out'
-    for path in walk_files(archive_root, suffix='.md',
-                           on_error=unreadable_dir_recorder(unreadable),
-                           skip_top=(SET_ASIDE_DIR,)):
-        if ('.cache' in path.parts or DOCUMENTS_SET_ASIDE_DIR in path.parts
-                or path.is_relative_to(packet_out_root)):
-            continue
+def _opens(path: Path, root: Path, unreadable: list[Path]) -> bool:
+    """Whether a file in the archive opens. When it does not because a folder
+    above it will not list, the topmost such folder is added to `unreadable`."""
+    try:
+        with open(path, 'rb'):
+            return True
+    except OSError:
+        pass
+    for folder in reversed(path.relative_to(root).parents):
         try:
-            text = path.read_text(encoding='utf-8', errors='ignore').lower()
+            with os.scandir(root / folder):
+                pass
+        except FileNotFoundError:
+            break
         except OSError:
-            continue
-        hits = {p for p in probes if p in text}
-        if hits:
-            found[path] = hits
-    return found
+            unreadable.append(root / folder)
+            break
+    return False
 
 
 class _FilesById:
@@ -4503,7 +4538,7 @@ def _forget_source_file(conn: sqlite3.Connection, rel: str) -> None:
         conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM sources WHERE id=?', (sid,))
         for table in ('source_files', 'source_people', 'source_places',
-                      'source_copies', 'source_named_as'):
+                      'source_copies', 'source_named_as', 'names_in_sources'):
             conn.execute(f'DELETE FROM {table} WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
         delete_fts_rows(conn, 'transcripts_fts', sid)
@@ -4535,6 +4570,8 @@ def _rescan_citations(conn: sqlite3.Connection, archive_root: Path,
     for start in range(0, len(natives), 500):
         chunk = natives[start:start + 500]
         conn.execute(f'DELETE FROM citations WHERE path IN ({",".join("?" * len(chunk))})',
+                     chunk)
+        conn.execute(f'DELETE FROM names_in_links WHERE path IN ({",".join("?" * len(chunk))})',
                      chunk)
     pages = set(place_page_files(archive_root))
     packet_out_root = archive_root / 'out'
@@ -4928,23 +4965,17 @@ def _apply_targeted(
     new_survivors = _merge_survivors(conn)
     moved = {p for p in old_survivors.keys() | new_survivors.keys()
              if old_survivors.get(p) != new_survivors.get(p)}
-    probe_keys: dict[str, str] = {}
     changed = _changed_meanings(
         conn, names_before, _names_of(conn, names_before.keys() | people_and_places()),
         ('P', 'L'))
-    for key in sorted(changed | moved):
-        probe_keys.setdefault(_probe_for(key), key)
-    matched = _scan_md_for(root, set(probe_keys), unreadable) if probe_keys else {}
-    sources_root = root / 'sources'
     referrers: list[str] = []
-    for path, hits in sorted(matched.items()):
-        rel = _posix(path.relative_to(root))
-        if not path.is_relative_to(sources_root) or rel in reread or rel in skip:
+    for rel, name in _files_using(conn, root, changed | moved, 'names_in_sources',
+                                  unreadable).items():
+        if rel in reread or rel in skip:
             continue
-        key = probe_keys[sorted(hits)[0]]
-        reread[rel] = f'it mentions "{key}", which now means a different record (or none)'
+        reread[rel] = f'it mentions "{name}", which now means a different record (or none)'
         read.add(rel)
-        manifest[rel] = _mtime_or_none(path)
+        manifest[rel] = _mtime_or_none(root / rel)
         referrers.append(rel)
     for rel, why in _check_shared_source_ids(conn, root, by_kind['source'] + referrers).items():
         if rel in skip:
@@ -5015,23 +5046,9 @@ def _apply_targeted(
                   | {row[0] for row in conn.execute('SELECT id FROM events')})
     changed = _changed_meanings(
         conn, names_before, _names_of(conn, names_before.keys() | reread_now))
-    link_probes: dict[str, str] = {}
-    for key in sorted(changed):
-        link_probes.setdefault(_probe_for(key), key)
-    extra = set(link_probes) - set(probe_keys)
-    if extra:
-        for path, hits in _scan_md_for(root, extra, unreadable).items():
-            matched.setdefault(path, set()).update(hits)
-    links_only: list[str] = []
-    for path, hits in sorted(matched.items()):
-        if not hits & set(link_probes):
-            continue
-        rel = _posix(path.relative_to(root))
-        if rel in skip:
-            continue
-        if rel not in citation_paths:
-            links_only.append(rel)
-            citation_paths.add(rel)
+    links_only = [rel for rel in _files_using(conn, root, changed, 'names_in_links', unreadable)
+                  if rel not in citation_paths and rel not in skip]
+    citation_paths.update(links_only)
     citation_paths |= set(citation_only)
     # A claim's on-demand alias can change when a file here cites it, before or
     # after, or when a source read again holds it.

@@ -4649,7 +4649,11 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # index has none of them, so bump to force the rebuild.
 # 26: a full rebuild is one step. A v25 index whose rebuild was cut short holds
 # nothing and reads as up to date, so nobody was found; bump so it is rebuilt.
-INDEX_SCHEMA_VERSION = 26
+# 27: names_in_sources and names_in_links, the names and ids each file uses, so
+# a renamed person is found in the files that name them without opening every
+# file. A v26 index has neither, and an empty list would read as "nobody uses
+# this name"; bump to force the rebuild that fills them.
+INDEX_SCHEMA_VERSION = 27
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -22689,10 +22693,12 @@ def index_merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
     # Only the records that carry a pointer are read, and then only the ids
     # they point at: every gate calls this, some once per person, and an
     # archive holds thousands of people but few merges.
-    rows = conn.execute(
-        "SELECT id, status, merged_into FROM persons "
-        "WHERE merged_into IS NOT NULL AND merged_into != ''").fetchall()
-    pointers = {r[0]: t for r in rows if (t := merge_pointer(r[1], r[2]))}
+    # Sorted here, into the order the records were read: asking SQLite for that
+    # order makes it read every person instead of using its lookup.
+    rows = sorted(conn.execute(
+        "SELECT rowid, id, status, merged_into FROM persons "
+        "WHERE merged_into IS NOT NULL AND merged_into != ''"), key=lambda r: r[0])
+    pointers = {r[1]: t for r in rows if (t := merge_pointer(r[2], r[3]))}
     if not pointers:
         return {}
     targets = sorted(set(pointers.values()))
@@ -39088,6 +39094,31 @@ class AliasLookup:
         return default if found is None else found
 
 
+class NotingNames:
+    """A name map that adds each name it is asked for to `asked`, found or not.
+
+    What the index holds of a file follows from the file's words and from what
+    these answers were. So the names asked while a file was read are exactly
+    the names whose change of meaning must send the update back to it, however
+    they were typed: `[[Thomas Hartley]]`, `Thomas Hartley` or an id."""
+
+    def __init__(self, answers, asked: set[str]) -> None:
+        self._answers = answers or {}
+        self._asked = asked
+
+    def get(self, name: str, default: str | None = None) -> str | None:
+        self._asked.add(name)
+        return self._answers.get(name, default)
+
+
+def replace_link_names(conn: sqlite3.Connection, rel: str, names: Iterable[str]) -> None:
+    """Keep in `names_in_links` the names the file at `rel` (an index path)
+    links to, in place of the ones kept before."""
+    conn.execute('DELETE FROM names_in_links WHERE path = ?', (rel,))
+    conn.executemany('INSERT INTO names_in_links(name, path) VALUES (?,?)',
+                     [(name, rel) for name in sorted(names)])
+
+
 def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
                   ) -> list[tuple[str, str, int]]:
     """(canonical id, kind letter, line number) for every citation in `lines`,
@@ -39165,6 +39196,7 @@ def resync_place_page_rows(
                         continue
                     delete_fts_rows(conn, 'notes_fts', rel)
                     conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
+                    replace_link_names(conn, rel, ())
                     mtimes[Path(rel).as_posix()] = None
                 for path in paths:
                     try:
@@ -39175,6 +39207,7 @@ def resync_place_page_rows(
                         continue
                     delete_fts_rows(conn, 'notes_fts', rel)
                     conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
+                    replace_link_names(conn, rel, ())
                     if not is_place_page(path, text):
                         # No longer a page (its `aliases:` lost the ID): its
                         # rows go, and the manifest forgets it.
@@ -39184,7 +39217,10 @@ def resync_place_page_rows(
                     if search:
                         conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, search))
-                    rows = citation_rows(place_page_prose_lines(text), alias_map)
+                    asked: set[str] = set()
+                    rows = citation_rows(place_page_prose_lines(text),
+                                         NotingNames(alias_map, asked))
+                    replace_link_names(conn, rel, asked)
                     conn.executemany(
                         'INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
                         [(t, k, rel, n) for t, k, n in rows])

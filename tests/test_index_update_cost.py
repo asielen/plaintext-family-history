@@ -335,6 +335,30 @@ class UpdateCostTests(unittest.TestCase):
         self.assert_flat(cost, 'steps')
         self.assert_flat(cost, 'files')
 
+    def test_renaming_a_person_opens_only_the_files_that_name_them(self) -> None:
+        def rename(root: Path) -> list[Path]:
+            # Named in record 3 without brackets, by record 5 and a note with them.
+            self.edit(root, _source_rel(5), 'About', 'With [[test14 hartley|Tom]]. About')
+            _write(root, 'notes/tom.md', 'Ask about [[Test14 Hartley]].\n')
+            index.update_index(root, {}, changed=True)
+            return self.edit(root, _person_rel(14), 'name: Test14 Hartley', 'name: Tom Hartley')
+        opened = []
+        real = index._files_using
+
+        def noting(conn, root, names, table, unreadable):
+            found = real(conn, root, names, table, unreadable)
+            opened.append((table, sorted(found)))
+            return found
+
+        with mock.patch.object(index, '_files_using', noting):
+            cost = self.cost(rename)
+        self.assert_flat(cost, 'steps')
+        self.assertEqual(cost[SMALL]['files'], cost[LARGE]['files'])
+        self.assertLess(cost[LARGE]['files'], 20)
+        self.assertEqual(opened[-2:], [
+            ('names_in_sources', [_source_rel(3)]),
+            ('names_in_links', ['notes/tom.md', _source_rel(5)])])
+
     def test_a_second_record_with_the_same_id_is_noticed(self) -> None:
         # Both files are read in one update, so neither is there beforehand.
         def change(root: Path) -> list[Path]:
@@ -351,6 +375,89 @@ class UpdateCostTests(unittest.TestCase):
         self.assertEqual(sorted(result.data['duplicates']),
                          [f'two person records share the id {_rid("p", 4000)}'] * 2
                          + [f'two source records share the id {_rid("s", 900)}'] * 2)
+
+
+class NamesUsedTests(unittest.TestCase):
+    """The list of the names each file uses, when a file or the list is away."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / 'archive'
+        make_archive(self.root, 4)
+        index.build_index(self.root, {})
+        self.db = self.root / '.cache' / 'index.sqlite'
+
+    def rename(self) -> list[Path]:
+        return UpdateCostTests.edit(self.root, _person_rel(4), 'name: Test4 H', 'name: Ann H')
+
+    def claims_of_record_1(self) -> list[tuple]:
+        return [r for r in index_table_rows(self.db)['claims'] if r[1] == _rid('s', 1)]
+
+    def test_a_file_that_will_not_open_keeps_its_rows(self) -> None:
+        # Held by a virus scanner or a sync tool, as Windows reports it.
+        before = self.claims_of_record_1()
+        self.assertEqual(len(before), 4)
+        real = open
+
+        def held(file, *args, **kwargs):
+            if str(file).endswith(Path(_source_rel(1)).name):
+                raise PermissionError(13, 'in use', str(file))
+            return real(file, *args, **kwargs)
+
+        paths = self.rename()
+        with mock.patch('builtins.open', held):
+            result = index.update_index(self.root, {}, paths=paths)
+        self.assertNotIn(_source_rel(1), result.data['reread'])
+        self.assertEqual(self.claims_of_record_1(), before)
+
+    def test_a_folder_that_will_not_open_is_noted_for_a_full_rebuild(self) -> None:
+        folder = str(self.root / 'sources')
+        real_open, real_scandir = open, os.scandir
+
+        def held(file, *args, **kwargs):
+            if str(file).startswith(folder):
+                raise PermissionError(13, 'no access', str(file))
+            return real_open(file, *args, **kwargs)
+
+        def scandir(path='.'):
+            if str(path).startswith(folder):
+                raise PermissionError(13, 'no access', str(path))
+            return real_scandir(path)
+
+        before = self.claims_of_record_1()
+        paths = self.rename()
+        with mock.patch('builtins.open', held), mock.patch.object(os, 'scandir', scandir):
+            result = index.update_index(self.root, {}, paths=paths)
+        self.assertEqual(result.data['deferred'], {'sources/': index.PENDING_UNREADABLE})
+        self.assertEqual(self.claims_of_record_1(), before)
+
+    def test_an_index_without_the_list_is_rebuilt_from_the_files(self) -> None:
+        conn = sqlite3.connect(str(self.db))
+        with conn:
+            conn.execute('DROP TABLE names_in_sources')
+            conn.execute('DROP TABLE names_in_links')
+            conn.execute("UPDATE meta SET value = '26' WHERE key = 'schema_version'")
+            conn.execute('PRAGMA user_version = 26')
+        conn.close()
+        result = index.update_index(self.root, {}, paths=self.rename())
+        self.assertIn('another version of the tools', result.data['fallback'])
+        assert_matches_full_rebuild(self, self.root, {})
+
+    def test_every_way_of_naming_someone_is_noted(self) -> None:
+        conn = sqlite3.connect(str(self.db))
+        self.addCleanup(conn.close)
+        named = {r[0] for r in conn.execute(
+            'SELECT name FROM names_in_sources WHERE source_id = ?', (_rid('s', 1),))}
+        self.assertEqual(named, {
+            'test4 hartley', _rid('p', 4), _rid('p', 5),   # with brackets, by id
+            'test6 hartley', _rid('p', 6),                 # without brackets
+            'test7 hartley', _rid('p', 7)})
+        self.assertEqual(
+            conn.execute('SELECT name FROM names_in_links WHERE path = ? ORDER BY name',
+                         (index._native(_source_rel(1)),)).fetchall(),
+            # The claims are part of the file's text, so their links count too.
+            [('record-1',), ('test4 hartley',), ('test7 hartley',)])
 
 
 class ChangedNamesTests(unittest.TestCase):
