@@ -175,7 +175,7 @@ The rule also runs the other way: a claim the transcript **supports** is not the
 
 - **Facts the document states that no claim covers** are **not** drafted here (the hand-transcription test found three in three sources). Say how many there are and hand off to `mine-transcript`, which drafts them `suggested` with `anchor:`s from the text you just wrote rather than from the pictures.
 - **Called from `process-source`?** Hand back to its Stage B, which drafts from the transcript.
-- Close with `fha lint`. W124 should have cleared for this source. If it has not, the transcript did not attach as a text companion: check the `files:` role and the file's extension before doing anything else.
+- Close with `fha lint --changed` (plain `fha lint` without Git), once for every source transcribed. A backfill batch closes with plain `fha lint --json` instead, which gives its report the count and the next batch its list. W124 should have cleared for this source. If it has not, the transcript did not attach as a text companion: check the `files:` role and the file's extension before doing anything else.
 - End with the one plain sentence this skill owes the human: *the scan is still the record; this typing is how you find your way around it, and nobody has checked it against the image yet.*
 
 ## The marker: how a consumer tells an unreviewed transcript from a checked one

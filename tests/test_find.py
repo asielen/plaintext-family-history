@@ -1426,6 +1426,39 @@ class RunFindJsonResultTests(unittest.TestCase):
         self.assertIn('results', result.data)
         self.assertEqual(result.data['results'][0]['id'], 'p-aaaaaaaaaa')
 
+    def _json_with_limit(self, limit: int | None) -> tuple[dict, list, str]:
+        """(result data, the array printed, what stderr said) for 'Alice'."""
+        kwargs = {} if limit is None else {'limit': limit}
+        result = find.run_find_json(
+            self.archive_root, {}, query='Alice', kinds=['person'], **kwargs)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(find._cmd_find_json(result), EXIT_CLEAN)
+        return result.data, json.loads(out.getvalue()), err.getvalue()
+
+    def test_a_list_cut_short_says_so(self) -> None:
+        # setUp's Alice and 20 more: one over the default 20.
+        for n in range(20):
+            _add_person(self.conn, f'p-bbbbbbbb{n:02d}', f'Alice {n:02d}')
+        self.conn.commit()
+
+        data, printed, err = self._json_with_limit(None)
+        self.assertEqual(data['cut_at'], 20)
+        self.assertEqual(len(printed), 20)
+        self.assertIn('stops at 20', err)
+        self.assertIn('--limit 500', err)
+
+        # Exactly as many as asked for is the whole list, and says nothing.
+        data, printed, err = self._json_with_limit(21)
+        self.assertIsNone(data['cut_at'])
+        self.assertEqual(len(printed), 21)
+        self.assertNotIn('stops at', err)
+
+        # Nothing asked for, nothing listed, nothing to warn about.
+        data, printed, err = self._json_with_limit(0)
+        self.assertEqual(printed, [])
+        self.assertNotIn('stops at', err)
+
     def test_missing_index_matches_related_contract(self) -> None:
         empty_root = Path(tempfile.mkdtemp())
         try:
