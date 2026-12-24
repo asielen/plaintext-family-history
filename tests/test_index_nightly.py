@@ -314,6 +314,17 @@ class DocumentLookTests(ArchiveCase):
         self.refresh()
         assert_matches_full_rebuild(self, self.root)
 
+    def test_the_time_noted_is_from_before_the_look(self) -> None:
+        # A file saved while the look runs may have been passed already.
+        real, seen = index._refresh_plan, []
+
+        def plan(*args, **kwargs):
+            seen.append(time.time())
+            return real(*args, **kwargs)
+        with mock.patch.object(index, '_refresh_plan', plan):
+            self.catch_up()
+        self.assertLessEqual(self.looked(), seen[0])
+
     def test_changes_made_during_the_round_are_read_afterwards(self) -> None:
         # A claim accepted, and a transcript corrected, just after they were read.
         real = index._index_events
@@ -468,6 +479,23 @@ class OutOfReachTests(ArchiveCase):
                 after = self.rows()
                 for table in ('source_files', 'transcripts_fts'):
                     self.assertEqual(after[table], self.before[table])
+        self.report()
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_note_in_a_documents_folder_that_will_not_open(self) -> None:
+        # The archive's own documents folder, where notes with links are read too.
+        self.edit('fha.yaml', self.drive.as_posix(), 'documents')
+        self.config = load_fha_yaml(self.root)
+        self.drive.rename(self.root / 'documents')
+        own = self.root / 'documents' / 'farm'
+        own.mkdir()
+        (own / 'a-note.md').write_text(f'Thomas [[{THOMAS}]] bought it.\n', encoding='utf-8')
+        self.catch_up()
+        before = self.rows()['citations']
+        self.assertTrue(any('a-note.md' in str(row) for row in before))
+        with shut_folder(own):
+            self.assert_away(*self.catch_up(), 'documents/farm')
+            self.assertEqual(self.rows()['citations'], before)
         self.report()
         assert_matches_full_rebuild(self, self.root)
 
@@ -894,6 +922,18 @@ class PartEachNightTests(ArchiveCase):
 
     def test_a_night_missed_now_and_then_brings_no_reminder(self) -> None:
         self.assertEqual(self.rounds_every(1.4, 95), [])
+
+    def test_a_file_that_changed_waits_for_the_next_quick_update(self) -> None:
+        # Edited after tonight's quick update: the round leaves it out.
+        part = index._part_of(CENSUS)
+        self.turn_of(CENSUS)
+        self.assertIn(CENSUS, index._tonights_part(self.root, part)[0])
+        self.edit(CENSUS, 'status: accepted', 'status: disputed')
+        self.assertNotIn(CENSUS, index._tonights_part(self.root, part)[0])
+        self.assertEqual(self.rounds(1), 0)
+        result = quietly(index.update_index, self.root, self.config, changed=True)
+        self.assertEqual(result.data['reread'], {CENSUS: 'edited since the last update'})
+        assert_matches_full_rebuild(self, self.root)
 
 
 _asked: list[Path] = []
