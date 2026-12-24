@@ -814,11 +814,41 @@ class HeldForHerTests(_Case):
         self.assertEqual(_quiet(site.run_site, self.a.root, self.out.with_name('preview'), linked=True)['status'], 'ok')
         for why, written, shows in (
                 ('written by hand, as the build says', f'```yaml\nphotos_held:\n- {PHOTO}\n```\n', False),
-                ('he took every photo off it', text.replace(listed, 'photos_held:\n'), True),
-                ('set aside before there was a list', text.replace(listed, ''), True)):
+                ('he took every photo off it', text.replace(listed, 'photos_held:\n'), True)):
             with self.subTest(why):
                 manifest.write_text(written, encoding='utf-8', newline='\n')
                 self.assertEqual((bool(self.shown()), self.said()), (shows, ''))
+
+    def test_a_folder_with_no_list(self) -> None:
+        # She was set aside before there was a list, or he has misspelt the
+        # word. Nothing says that she is in the photo, so it shows.
+        self.read_again()
+        self.she_goes('--apply')
+        self.scan()
+        self.a.name = self.a.folder().name
+        manifest = f'set-aside/{self.a.name}/MANIFEST.md'
+        text = self.a.read(manifest)
+        listed = re.search(r'^photos_held:\n(?:- .*\n)+', text, flags=re.M).group(0)
+        for written in ('', f'P{listed[1:]}', listed.replace('photos', 'photo', 1)):
+            with self.subTest(written):
+                self.a.write(manifest, text.replace(listed, written))
+                self.assertNotEqual(self.shown(), set())
+                said = self.said()
+                self.assertTrue(said.startswith(f'WARNING: {manifest} has no `photos_held:`'), said)
+                self.assertEqual(said.count(manifest), 1, said)
+                self.assertIn(f'`fha set-aside --undo {self.a.name} --apply`, then `fha photoindex`', said)
+        # Of somebody dead there is nothing to say.
+        gone = f'set-aside/{self.a.name}/{NORA_FILE}'
+        self.edit(gone, 'living: true', 'living: false')
+        self.build()
+        self.assertEqual(self.said(), '')
+        self.edit(gone, 'living: false', 'living: true')
+        # What it says to do keeps the photo home again.
+        self.assertEqual(self.a.undo('--apply')[0], EXIT_CLEAN)
+        self.read_again()
+        self.she_goes('--apply')
+        self.scan()
+        self.assertEqual((self.shown(), self.said()), (set(), ''))
 
     def said(self) -> str:
         """What the build said of a list in `set-aside/`."""

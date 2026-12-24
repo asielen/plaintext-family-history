@@ -320,6 +320,7 @@ from _lib import (
     SurvivorAliasMap,
     merge_survivor,
     merged_into_survivor,
+    no_held_photos_warning,
     normalize_id,
     open_index_db,
     open_photo_catalog,
@@ -2561,8 +2562,8 @@ def _left_out_photo_groups(photos_conn: sqlite3.Connection, paths: set[str],
     return _expand_photo_groups(photos_conn, theirs) if theirs else set()
 
 
-def _set_aside_photos(archive_root: Path, fha_config: dict,
-                      left_out: Callable[[str], bool]) -> Callable[[str], bool]:
+def _set_aside_photos(archive_root: Path, fha_config: dict, left_out: Callable[[str], bool],
+                      messages: list[str]) -> Callable[[str], bool]:
     """A test for the photos on the list (`photos_held:` in MANIFEST.md) of
     each folder in `set-aside/` with somebody the packet leaves out.
 
@@ -2570,11 +2571,14 @@ def _set_aside_photos(archive_root: Path, fha_config: dict,
     them once she is set aside. With nobody restricted a list counts for
     nothing here: a packet shows the living. A scan under `documents/` goes
     with its record, as it did before. A photo gone from its place on the
-    list is known by its file name, as on the shared site."""
+    list is known by its file name, as on the shared site. `messages` takes
+    a warning for such a folder that has no list."""
     keys, names = set(), set()
-    for photos, people in read_held_photos(archive_root).values():
-        if any(map(left_out, people)):
-            for photo in photos:
+    for manifest, held in read_held_photos(archive_root).items():
+        if any(map(left_out, held.people)):
+            if not held.listed:
+                messages.append(no_held_photos_warning(manifest, 'packet'))
+            for photo in held.photos:
                 if re.match(r'photos[\\/]', photo, re.I):
                     keys.add(file_path_key(photo))
                     place = resolve_path(photo, fha_config, archive_root)
@@ -4103,7 +4107,7 @@ def _packet_payload(
         # Neither goes in files/ with a record that lists it, so every file is
         # asked about here, a camera's raw file too. With --no-photos those are
         # all there are, and the catalog need not be up to date to know them.
-        on_list = _set_aside_photos(archive_root, fha_config, photo_left_out)
+        on_list = _set_aside_photos(archive_root, fha_config, photo_left_out, messages)
         photos_home = {alias for alias in asset_aliases if on_list(alias)}
         pconn = open_photo_catalog(archive_root)
         if pconn is not None:

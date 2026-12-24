@@ -173,21 +173,22 @@ class ReadSetAsideTests(_SetAsideArchive):
 
     def test_the_photos_each_folder_keeps_off_the_shared_site(self) -> None:
         # A list that cannot be read is None, so the site can say so. Nora is
-        # back in the archive, which ends no list.
+        # back in the archive, which ends no list. Edwin's record is there.
         self.write(f'people/curated/pryor__nora_{NORA}.md', _person(NORA, 'Nora Pryor'))
         manifest, photo = f'{FOLDER}/MANIFEST.md', 'photos/pryor/nora.jpg'
         for extra, held in (({'photos_held': [photo, None]}, (photo,)), ({'photos_held': photo}, None),
-                            ({'photos_held': None}, ()), ({}, ())):
+                            ({'photos_held': None}, ()), ({'Photos_held': [photo]}, ()), ({}, ())):
             with self.subTest(extra):
                 self.write(manifest, _lib.set_aside_manifest_block(
                     '2026-12-14', 'No family of ours', f'fha set-aside {NORA}',
                     [{'id': NORA}, {'id': NOTES_SRC}], extra=extra))
-                self.assertEqual(_lib.read_held_photos(self.root), {manifest: (held, {NORA})})
+                self.assertEqual(_lib.read_held_photos(self.root), {
+                    manifest: (held, {NORA, EDWIN}, 'photos_held' in extra)})
         self.write(manifest, '```yaml\nphotos_held: [\n```\n')
-        self.assertEqual(_lib.read_held_photos(self.root), {manifest: (None, set())})
+        self.assertEqual(_lib.read_held_photos(self.root), {manifest: (None, {EDWIN}, False)})
         # With no manifest, a folder that holds people may have had a list.
         (self.root / manifest).unlink()
-        self.assertEqual(_lib.read_held_photos(self.root), {manifest: (None, set())})
+        self.assertEqual(_lib.read_held_photos(self.root), {manifest: (None, {EDWIN}, False)})
         shutil.rmtree(self.root / FOLDER / 'people')
         self.assertEqual(_lib.read_held_photos(self.root), {})
 

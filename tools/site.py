@@ -640,6 +640,7 @@ from _lib import (
     SET_ASIDE_DIR,
     held_photo_line,
     held_photos_trouble,
+    no_held_photos_warning,
     read_held_photos,
     read_set_aside,
     set_aside_people,
@@ -26375,8 +26376,9 @@ class _SiteBuilder:
           with its file name (`_aside_with`), also one that would show;
         - and none at all when no photo has its file name.
 
-        Say too when a list still keeps photos home though everyone it was
-        made for is back, since he may not know why they are missing."""
+        Say too when a folder with somebody this site withholds has no list,
+        and when a list still keeps photos home though everyone it was made
+        for is back, since he may not know why they are missing."""
         def lines(photos, last: str) -> str:
             quoted = [f'`{held_photo_line(photo)}`' for photo in photos[:10]]
             quoted += [f'{len(photos) - 10} more'] if len(photos) > 10 else []
@@ -26392,13 +26394,15 @@ class _SiteBuilder:
                     old = gone.setdefault(manifest, {}).setdefault(name, [])
                     old += [photo] if photo not in old else []
         found, shows = self._photos_by_name({name for names in gone.values() for name in names})
-        for manifest, (photos, people) in self._held_lists.items():
+        for manifest, held in self._held_lists.items():
             undo = f'`fha set-aside --undo {manifest.split("/")[1]}`'
-            if photos and people and all(map(self._has_record, people)):
+            if not held.listed and any(map(self._pid_is_redacted, held.people)):
+                self.messages.append(no_held_photos_warning(manifest, 'site'))
+            if held.photos and held.people and all(map(self._has_record, held.people)):
                 self.messages.append(
-                    f'NOTE: {manifest} still keeps photos off this site ({len(photos)}), though everyone set '
+                    f'NOTE: {manifest} still keeps photos off this site ({len(held.photos)}), though everyone set '
                     f'aside there is back. To end that, run {undo}, or take their lines out from under '
-                    f'`photos_held:`: {lines(photos, "and")}.')
+                    f'`photos_held:`: {lines(held.photos, "and")}.')
             old = gone.get(manifest, {})
             moved = [name for name in old if name in shows]
             if moved:

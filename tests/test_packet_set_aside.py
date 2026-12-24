@@ -298,6 +298,33 @@ class PacketOfEdwinTests(fixture._Case):
                     self.assertIn('ERROR: The packet was not made. ', err)
                     self.assertIn(words, err)
                     self.assertTrue(err.endswith(' Then run `fha packet` again.\n'), err)
+        # He writes it by hand, as the message says to. It names nobody, and
+        # her record in the folder says whose list it is.
+        (manifest.parent / 'UNFINISHED.json').unlink()
+        manifest.write_text(f'```yaml\nphotos_held:\n- {PHOTO}\n- {PICNIC}\n```\n', encoding='utf-8')
+        self.left_out(2)
+
+    def test_a_folder_with_no_list(self) -> None:
+        # She was set aside before there was a list, or he has misspelt the
+        # word. Her code is in the picnic, and nothing says that she is in the
+        # other photo, so that one goes in. Only he is told.
+        self.she_is('restricted: true')
+        self.she_goes()
+        manifest = f'set-aside/{self.a.name}/MANIFEST.md'
+        self.edit(manifest, '\nphotos_held:\n', '\nPhotos_held:\n')
+        self.assertEqual((self.photos(), self.said), ([*IN_FILES, 'photos/edwin-and-nora.jpg'], []))
+        for flags in ((), ('--dry-run',), ('--no-photos',)):
+            with self.subTest(flags=flags):
+                code, _out, err = self.command(*flags)
+                self.assertEqual((code, err.count(manifest)), (EXIT_WARNINGS, 1), err)
+                self.assertIn(f'WARNING: {manifest} has no `photos_held:`', err)
+                self.assertIn(f'`fha set-aside --undo {self.a.name} --apply`, then `fha photoindex`', err)
+        [readme] = self.packets.glob('*/README.txt')
+        self.assertNotIn('set-aside', readme.read_text(encoding='utf-8'))
+        # The flag opens her photos, and a packet shows somebody living.
+        self.assertNotIn(manifest, self.command('--include-restricted')[2])
+        self.edit(f'set-aside/{self.a.name}/{NORA_FILE}', 'living: false\nrestricted: true', 'living: true')
+        self.assertNotIn(manifest, self.command()[2])
 
 
 if __name__ == '__main__':
