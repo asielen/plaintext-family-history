@@ -594,11 +594,38 @@ class OneHeHasAlready(PrintedBase):
         self.lay('documents/letter', LETTER)
         self.lay('inbox/visit', LETTER)
         _code, out, _err = self.run_cli('inbox/visit/will.txt', '--dry-run')
-        self.assertIn('No record lists that copy yet', out)
+        self.assertIn('The copy you have has no source yet, so file that one instead', out)
         [command] = self.printed(out)
         self.assertEqual(self.run_cli(*command)[0], EXIT_CLEAN)
         [record] = self.records()
         self.assertEqual(self.waiting(), ['inbox/visit/will.txt'])
+
+    def test_one_that_came_in_before_is_not_said_to_be_filed(self):
+        for _time in range(2):
+            self.lay('inbox', LETTER)
+            code, out, err = self.run_cli('inbox/will.txt', '--type', 'letter')
+        self.assertEqual((code, len(self.records())), (EXIT_ERRORS, 1), err)
+        self.assertIn('If you file this one as well, you have the same file twice.', out)
+
+    def test_one_that_has_a_source_and_a_loose_copy(self):
+        self.lay('inbox', LETTER)
+        self.run_cli('inbox/will.txt', '--type', 'letter')
+        [record] = self.records()
+        self.lay('documents/loose', {'copy.txt': LETTER['will.txt']})
+        _code, out, err = self.run_cli(read_record(record)['meta']['files'][0]['file'])
+        self.assertIn('This one has a source already, so there is nothing to file.', out)
+        self.assertEqual(self.printed(out + err), [])
+
+    def test_the_front_of_a_pair_whose_copies_have_unrelated_names(self):
+        self.lay('documents/letter', {'alpha.txt': b'the deed', 'omega.pdf': PDF})
+        self.lay('inbox', {'deed.txt': b'the deed', 'deed-back.pdf': PDF})
+        _code, out, _err = self.run_cli('inbox/deed.txt', '--dry-run')
+        first, second = re.findall(rf'`{re.escape(fha_launcher())} process ([^`]+)`', out)
+        self.assertEqual(self.run_cli(*shlex.split(first))[0], EXIT_CLEAN)
+        [record] = self.records()
+        code, out, err = self.run_cli(*shlex.split(second.replace('<its s-id>', read_record(record)['meta']['id'])))
+        self.assertEqual((code, len(self.records())), (EXIT_CLEAN, 1), out + err)
+        self.assertEqual([f.get('role') for f in read_record(record)['meta']['files']], [None, 'back'])
 
     def test_the_look_does_not_read_every_file(self):
         self.lay('documents/letter', {f'{n}.txt': b'x' * (100 + n) for n in range(20)} | LETTER)

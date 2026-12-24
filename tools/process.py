@@ -8516,11 +8516,7 @@ def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, 
             return leftover_words(photo, f' and file {photo.name}')
     loose = _copies_with_no_source(item, going, fha_config, archive_root) if item.kind != 'folder' else []
     if loose and len(loose) == len(copies):
-        if len({(copy.parent, grouping_stem(parse_media_filename(copy.stem))) for copy in copies}) > 1:
-            return f'{why}. {_file_the_copies(args, item, copies, archive_root, fha_config)}'
-        command = _command_for(args, copies[:1], archive_root, fha_config,
-                               variants='one' if len(item.files) > 1 else args.variants)
-        return f'{why}. The copy you have has no source yet, so file that one instead: `{command}`'
+        return f'{why}. {_file_the_copies(args, item, copies, archive_root, fha_config)}'
     if loose:
         sid = next(sid for copy in copies if (sid := _source_id_of(copy, fha_config, archive_root)))
         add = ', then '.join(
@@ -8544,11 +8540,16 @@ def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, 
 
 def _file_the_copies(args: argparse.Namespace, item: _BatchItem, copies: list[Path],
                      archive_root: Path, fha_config: dict) -> str:
-    """How to file the copies he has of a front and its back, when their own
-    names do not say that they belong together: the front first, then each
-    other one attached to it. A document gets a new name when it is filed, so
-    its source is named by the id that he then sees."""
+    """How to file the copies he has, which have no source yet, instead of
+    this. The first one takes the others along, but not when the names of a
+    front and its back do not say that they belong together: then each other
+    one is attached to it. A document gets a new name when it is filed, so its
+    source is named by the id that he then sees."""
     main, *others = copies
+    if len({(copy.parent, grouping_stem(parse_media_filename(copy.stem))) for copy in copies}) == 1:
+        command = _command_for(args, [main], archive_root, fha_config,
+                               variants='one' if others else args.variants)
+        return f'The copy you have has no source yet, so file that one instead: `{command}`'
     parts = {copy: path for path, copy in item.copies.items()}
     stays = classify_asset(main, fha_config, archive_root) == 'photo'
     source = shell_quote(_typed_path(main, fha_config, archive_root)) if stays else '<its s-id>'
@@ -8566,7 +8567,8 @@ def _say_he_has_it(args: argparse.Namespace, path: Path, back: Path | None, arch
                    fha_config: dict) -> None:
     """Say of a file named by itself that he has it already, and in which
     source, before anything is written. A pile leaves such a file where it is
-    and says to name it by itself, so here it is filed all the same."""
+    and says to name it by itself, so here filing goes on. It may still be
+    refused, so nothing here says that it is filed."""
     item = _BatchItem(path, _typed_path(path, fha_config, archive_root), files=[path, *([back] if back else [])])
     held = HeldFiles(archive_root, fha_config, resolve_path('inbox', fha_config, archive_root),
                      inbox=False, every_kind=True)
@@ -8577,19 +8579,22 @@ def _say_he_has_it(args: argparse.Namespace, path: Path, back: Path | None, arch
         held.close()
     if not item.copies:
         return
-    aliases = {copy: path_to_alias(copy, root, fha_config, archive_root) for copy in item.copies.values()
-               for root in ASSET_ROOT_ALIASES if _is_under(copy, resolve_path(root, fha_config, archive_root))}
+    copies = list(dict.fromkeys(item.copies.values()))
+    aliases = {at: path_to_alias(at, root, fha_config, archive_root) for at in [path, *copies]
+               for root in ('documents', _PHOTO_DIR) if _is_under(at, resolve_path(root, fha_config, archive_root))}
     listing = _who_lists(archive_root, aliases.values()) if aliases else {}
+    records = {at: [_rel(record, archive_root) for record, spelled in listing[alias] if spelled]
+               for at, alias in aliases.items()}
     for one, copy in item.copies.items():
-        records = [_rel(record, archive_root) for record, spelled in listing.get(aliases.get(copy), ()) if spelled]
-        said = f'Note: {_typed_path(one, fha_config, archive_root)} is {_same_as_words(one, copy, {}, archive_root)}'
-        if records:
-            print(f'{said}. It is listed in {" and ".join(records)}. Named by itself it is filed all the same, and '
-                  'you would then have it twice.')
-        else:
-            command = _command_for(args, [copy], archive_root, fha_config)
-            print(f'{said}. No record lists that copy yet. Named by itself this one is filed all the same, and '
-                  f'you would then have it twice. To file the other instead, run `{command}`.')
+        print(f'Note: {_typed_path(one, fha_config, archive_root)} is {_same_as_words(one, copy, {}, archive_root)}.'
+              + (f' It is listed in {" and ".join(records[copy])}.' if records.get(copy) else ''))
+    sid = _filename_has_source_id(path)
+    if records.get(path) or (sid and _find_record_for_sid(archive_root, sid) is not None):
+        print('This one has a source already, so there is nothing to file.')
+        return
+    print('If you file this one as well, you have the same file twice.'
+          + (f' {_file_the_copies(args, item, copies, archive_root, fha_config)}'
+             if len(item.copies) == len(item.files) and not any(map(records.get, copies)) else ''))
 
 
 def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
