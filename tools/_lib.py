@@ -6386,6 +6386,7 @@ def open_index_db(
     required_tables: tuple[str, ...],
     *,
     strict: bool = False,
+    behind: list[str] | None = None,
 ) -> sqlite3.Connection | None:
     """
     Open `.cache/index.sqlite` for reading, with the freshness check and
@@ -6403,6 +6404,9 @@ def open_index_db(
     queries touch (e.g. `cooccur` needs `relationships`, plain `find`
     lookups only need `persons`) so a partial/older schema fails fast here
     rather than raising mid-query.
+
+    `behind`: a list that receives one line when the index may be behind the
+    files, for a caller whose own answer has to say so and not only stderr.
 
     The connection opened during the probe is always closed before
     returning None - a probe failure used to leak the connection in three
@@ -6455,6 +6459,8 @@ def open_index_db(
             '.cache/index.sqlite (or one was deleted). Run `fha index` to refresh.',
             file=sys.stderr,
         )
+        if behind is not None:
+            behind.append('A record is newer than the index, or one was deleted: run `fha index`.')
 
     conn: sqlite3.Connection | None = None
     try:
@@ -6476,7 +6482,7 @@ def open_index_db(
         return None
     # Records a quick update left for the next full rebuild (#699): the
     # answer still comes, with one line saying it may be out of date.
-    print_index_pending_note(archive_root)
+    print_index_pending_note(archive_root, behind)
     return conn
 
 
@@ -43706,16 +43712,19 @@ def index_pending_note(archive_root: str | Path) -> str | None:
             'so answers about them may be out of date: run `fha index` when convenient.')
 
 
-def print_index_pending_note(archive_root: str | Path) -> None:
-    """`index_pending_note` on stderr as a NOTE, once per run."""
+def print_index_pending_note(archive_root: str | Path, behind: list[str] | None = None) -> None:
+    """`index_pending_note` on stderr as a NOTE, once per run; `behind`
+    receives it every time (`open_index_db`)."""
     global _INDEX_PENDING_NOTED
-    if _INDEX_PENDING_NOTED:
+    if _INDEX_PENDING_NOTED and behind is None:
         return
     try:
         note = index_pending_note(archive_root)
     except Exception:  # noqa: BLE001 - a note must never stop a read
         return
-    if note:
+    if note and behind is not None:
+        behind.append(note)
+    if note and not _INDEX_PENDING_NOTED:
         _INDEX_PENDING_NOTED = True
         print(f'NOTE: {note}', file=sys.stderr)
 

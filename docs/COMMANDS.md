@@ -30,6 +30,7 @@ current folder.
 - [`fha relate`](#fha-relate)
 - [`fha metrics`](#fha-metrics)
 - [`fha compare`](#fha-compare)
+- [`fha brief`](#fha-brief)
 - [`fha calendar`](#fha-calendar)
 - [`fha date`](#fha-date)
 - [`fha repositories`](#fha-repositories)
@@ -759,6 +760,41 @@ Read-only: nothing is written.
 | `--accepted-only` | Only accepted claims (default also shows suggested and disputed) |
 | `--include-rejected` | Also show rejected and superseded claims |
 | `--json` | Machine-readable JSON output |
+| `--root` `PATH` | Archive root (overrides auto-detection) |
+
+## `fha brief`
+
+What the archive knows about the names on a new record, asked once.
+
+```text
+What the archive knows about the names on a new record, asked once, before a
+fact is drafted. It shows whether the record is here already, who the names may
+be, which place it is, what is said already, what clashes, who is living, and
+which questions are open. It only reads, and it never chooses for you.
+
+  fha brief --who "Thomas Hartley" "Margaret Cole" --place Fairview --year 1871 --kind marriage
+  fha brief --from-file waiting.yaml       up to 100 records, one answer for each
+
+Name the person the record is about first (the child, the one who died, the
+couple), then the others it names (parents, witnesses). A file is a list:
+
+  - who: [Thomas Hartley, Margaret Cole]
+    place: Fairview
+    year: 1871
+    kind: marriage
+    page: https://www.example.org/record/12
+```
+
+| Argument | What it does |
+|---|---|
+| `--who` `NAME [NAME ...]` | The names on the record, each in quotes, the person or couple it is about first |
+| `--place` `PLACE` | Where, as the record writes it ("Fairview, Kansas") |
+| `--year` `YEAR` | The year of the event (1871, or "about 1840") |
+| `--date` `DATE` | The date of the event, in place of --year (1871-03-04) |
+| `--kind` `KIND` | What it records: birth, death, marriage, census, residence or another claim type |
+| `--page` `ADDRESS` | The web address of the page, or the page's own number |
+| `--from-file` `FILE` | A YAML or JSON list of up to 100 records, each with who, place, year or date, kind and page |
+| `--json` | The same content in fields |
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 
 ## `fha calendar`

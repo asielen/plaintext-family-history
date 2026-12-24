@@ -46,6 +46,7 @@ fha report                    # the review queue and research leads
 fha report --section questions-to-ask   # before a call or visit: your open questions, by who to ask (their ask: line), most important first
 fha find --text "Rose Hartley"   # search everything
 fha find --sounds-like "Hartley"   # names that sound alike, every spelling
+fha brief --who "Thomas Hartley" --place Fairview --year 1871   # before filing a record: who this may be, what is said already
 fha find --spelling-groups         # surnames that probably belong together
 fha find --not-looked-at-since 2026-06-01 --site wikitree   # whose WikiTree page to look at again
 fha find --duplicate-pages --site wikitree   # who has two WikiTree pages, to merge there

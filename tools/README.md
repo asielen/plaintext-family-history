@@ -26,6 +26,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `_lib.py` | shared library for all fha tools |
 | `anniversaries.py` | fha calendar: family births, marriages, deaths and arrivals by month and day (TOOLING §7b) |
 | `backup.py` | fha backup: a dated zip snapshot of the archive |
+| `brief.py` | fha brief: what the archive knows about the names on a new record, or on up to 100 at once, before a fact is drafted (TOOLING §7e). Flags: `--who`, `--place`, `--year`, `--date`, `--kind`, `--page`, `--from-file`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 shown (also when nobody has the name), 2 a record it cannot read (a wrong key, kind or date is named), 3 index missing |
 | `capture.py` | fha capture: bring web records into the inbox (TOOLING §13b) |
 | `claim.py` | fha claim: human-directed claim review + minting (AGENTS.md, SPEC §8) |
 | `claim_file.py` | `fha claim new --from-file`: the new people and facts of many records, written in one go from a YAML file (TOOLING §3b) |
