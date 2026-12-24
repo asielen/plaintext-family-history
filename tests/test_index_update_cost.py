@@ -297,6 +297,24 @@ class UpdateCostTests(unittest.TestCase):
         self.assertEqual([c.split(' ')[0].lower() for c in
                           person._aka_clash(root, _rid('p', 1), 'Sam Hartley')], order)
 
+    # ── Family ties and claim links ──────────────────────────────────────────
+
+    def test_ties_are_worked_out_for_the_people_concerned(self) -> None:
+        people = {_rid('p', n) for n in range(12, 16)}   # record 3's
+        cost = self.rows_cost(lambda conn: index._derive_relationships(conn, people))
+        self.assert_flat(cost, 'steps')
+
+    def test_claim_links_are_registered_for_the_files_read_again(self) -> None:
+        for template in self.template.values():
+            root = Path(self._own.name) / template.name
+            shutil.copytree(template, root)
+            paths = self.edit(root, _source_rel(3), 'lived in Fairview', 'lived in Fairview, Iowa')
+            with mock.patch.object(index, '_register_cited_claim_aliases',
+                                   wraps=index._register_cited_claim_aliases) as register:
+                index.update_index(root, {}, paths=paths)
+            self.assertEqual([call.args[1] for call in register.call_args_list],
+                             [{_rid('c', 12)}])
+
 
 class MixedChangesTests(unittest.TestCase):
     """One change after another on the same index, each one read by the quick
@@ -338,6 +356,60 @@ class MixedChangesTests(unittest.TestCase):
         for rows in (got, want):   # `roots` and the warnings list are compared elsewhere
             rows.pop('meta')
         self.assertFalse(index_differences(got, want))
+
+    def ties(self, person: int) -> set[tuple]:
+        conn = sqlite3.connect(str(self.root / '.cache' / 'index.sqlite'))
+        try:
+            return set(conn.execute('SELECT rel, other_id, date_end FROM relationships '
+                                    'WHERE person_id = ?', (_rid('p', person),)))
+        finally:
+            conn.close()
+
+    def test_family_facts_come_and_go(self) -> None:
+        source, other = _source_rel(2), _source_rel(3)
+        self.assertEqual(self.ties(9), {('child', _rid('p', 8), '1900-12-31'),
+                                        ('spouse', _rid('p', 10), '1950-01-01')})
+        # A birth taken back, then accepted again.
+        birth = ('type: birth', 'type: birth\n  negated: true')
+        self.edit(source, birth)
+        self.check('a birth taken back')
+        self.assertEqual(self.ties(8), set())
+        self.edit(source, birth[::-1])
+        self.check('the birth accepted again')
+        # A death in another record ends the marriage; removed, it opens again.
+        self.edit(other, (f"persons: [{_rid('p', 13)}]\n  date: 1950",
+                          f"persons: [{_rid('p', 10)}]\n  date: 1920"))
+        self.check('the husband died earlier, says another record')
+        self.assertIn(('spouse', _rid('p', 10), '1920-01-01'), self.ties(9))
+        self.edit(source, ('type: death', 'type: residence'))
+        self.check('her own death is a mistake')
+        self.assertIn(('spouse', _rid('p', 10), '1920-01-01'), self.ties(9))
+        (self.root / other).unlink()
+        self.check('the other record is deleted')
+        self.assertIn(('spouse', _rid('p', 10), None), self.ties(9))
+        # A second marriage, whose death certificate is in the first record.
+        self.write(_source_rel(20), _source_text(20).replace(_rid('p', 81), _rid('p', 9))
+                   .replace(_rid('p', 82), _rid('p', 11)))
+        self.edit(source, ('type: residence\n  persons: [' + _rid('p', 9),
+                           'type: death\n  persons: [' + _rid('p', 9)))
+        self.check('a second marriage')
+        self.write(_source_rel(21), _source_text(21).replace('type: marriage', 'type: divorce')
+                   .replace(_rid('p', 85), _rid('p', 9)).replace(_rid('p', 86), _rid('p', 10))
+                   .replace('date: 1899', 'date: 1905'))
+        self.check('a divorce ends the first only')
+        self.assertIn(('spouse', _rid('p', 10), '1905-01-01'), self.ties(9))
+        self.assertIn(('spouse', _rid('p', 11), '1950-01-01'), self.ties(9))
+
+    def test_links_to_claims_come_and_go(self) -> None:
+        note, claim = 'notes/reading.md', _rid('c', 9)
+        self.write(note, f'A marriage: [[{claim}]].\n')
+        self.check('a note cites a claim')
+        self.edit(_source_rel(2), (f'id: {claim}', f"id: {_rid('c', 900)}"))
+        self.check('the claim is gone')
+        self.edit(_source_rel(3), (f"id: {_rid('c', 13)}", f'id: {claim}'))
+        self.check('another record holds the claim now')
+        (self.root / note).unlink()
+        self.check('the note is gone')
 
     def test_records_come_change_and_go(self) -> None:
         self.write(_source_rel(20), _source_text(20))

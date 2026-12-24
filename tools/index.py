@@ -2254,7 +2254,9 @@ def _index_events(
     Returns the number of event files read. A file that will not read is
     reported through `on_parse_error` (or `on_decode_error`) and gets no row.
     """
-    alias_map = _resolve_map_from_aliases(conn)
+    # Without the claim aliases: a full build registers those after this, so
+    # an update that finds them already there must not see them either.
+    alias_map = _alias_map_without_claims(conn)
     survivors = _merge_survivors(conn)
     known: set[str] = set()
     for table in ('persons', 'sources', 'claims', 'places'):
@@ -2522,22 +2524,62 @@ _KIN_CLAIM_WHERE = ("status = 'accepted' AND COALESCE(negated, 0) = 0 AND type I
                     "('relationship', 'birth', 'marriage', 'divorce', 'death')")
 
 
-def _holds_kin_claims(conn: sqlite3.Connection, rels) -> bool:
-    """Whether the source files at these paths (forward slashes) hold, in the
-    index now, a claim `_derive_relationships` reads. Saving a claim that
-    is not one of them (a residence, a disputed note) then leaves the family
-    graph as it was, and the catch-up skips recalculating it (a second or
-    more on a large archive)."""
-    for rel in rels:
-        if conn.execute(
-                'SELECT 1 FROM claims WHERE source_id IN '
-                '(SELECT id FROM sources WHERE path = ?) AND ' + _KIN_CLAIM_WHERE
-                + ' LIMIT 1', (_native(rel),)).fetchone():
-            return True
-    return False
+def _in_chunks(conn: sqlite3.Connection, sql: str, values) -> list[tuple]:
+    """Every row of `sql`, asked for a few hundred `values` at a time: `{}` in
+    it stands for the list after IN. SQLite limits how many values one
+    question may carry."""
+    values = sorted(values)
+    rows: list[tuple] = []
+    for start in range(0, len(values), 500):
+        chunk = values[start:start + 500]
+        rows += conn.execute(sql.format(','.join('?' * len(chunk))), chunk)
+    return rows
 
 
-def _derive_relationships(conn: sqlite3.Connection) -> None:
+def _kin_people(conn: sqlite3.Connection, rels) -> set[str]:
+    """Everyone named on a claim `_derive_relationships` reads, in the source
+    files at these paths (forward slashes) as the index holds them now. Nobody
+    for a source of residences and occupations: saving one leaves the family
+    graph as it was."""
+    return {row[0] for row in _in_chunks(
+        conn, 'SELECT person_id FROM claim_persons WHERE claim_id IN '
+        '(SELECT id FROM claims WHERE ' + _KIN_CLAIM_WHERE + ' AND source_id IN '
+        '(SELECT id FROM sources WHERE path IN ({})))', {_native(rel) for rel in rels})}
+
+
+_KIN_COLUMNS = 'SELECT id, type, subtype, date_edtf, date_min, date_max FROM claims WHERE '
+
+
+def _kin_claims_of(conn: sqlite3.Connection, people: set[str]) -> list[tuple]:
+    """The claims behind these people's ties: every one that can make a tie
+    and names one of them, then every one that can end a tie (a divorce, a
+    death) and names one of them or anyone on the first ones. The second half
+    is wider because a wife's death ends her husband's marriage too."""
+    def naming(who: set[str], types: str) -> list[tuple]:
+        cids = {row[0] for row in _in_chunks(
+            conn, 'SELECT claim_id FROM claim_persons WHERE person_id IN ({})', who)}
+        return _in_chunks(conn, _KIN_COLUMNS + _KIN_CLAIM_WHERE
+                          + f' AND type IN ({types}) AND id IN ({{}})', cids)
+
+    making = naming(people, "'relationship', 'birth', 'marriage'")
+    around = {row[0] for row in _in_chunks(
+        conn, 'SELECT person_id FROM claim_persons WHERE claim_id IN ({})',
+        {row[0] for row in making})}
+    return making + naming(people | around, "'divorce', 'death'")
+
+
+def _forget_ties(conn: sqlite3.Connection, people: set[str]) -> None:
+    """Drop every tie these people have, from both ends. Each tie is written
+    as two rows, one per person, so the far ends are found through their own."""
+    others = _in_chunks(
+        conn, 'SELECT DISTINCT other_id, person_id FROM relationships '
+        'WHERE person_id IN ({})', people)
+    conn.executemany('DELETE FROM relationships WHERE person_id = ? AND other_id = ?', others)
+    conn.executemany('DELETE FROM relationships WHERE person_id = ?',
+                     [(pid,) for pid in people])
+
+
+def _derive_relationships(conn: sqlite3.Connection, people: set[str] | None = None) -> None:
     """
     Materialise relationship edges from accepted claims into the relationships table.
 
@@ -2546,7 +2588,10 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
     can ask "who are this person's parents?" with a simple SELECT.
 
     Called at the end of both full rebuild and incremental upsert so the table
-    is always current.  Only accepted claims are used - suggested claims
+    is always current.  With `people`, only their ties are dropped and worked
+    out again (`_kin_claims_of`): what a quick update passes, everyone named
+    before or after on a family claim of a source it read again. Everyone
+    else's ties come from claims that did not change.  Only accepted claims are used - suggested claims
     (reviewed or not) don't become load-bearing graph edges.
 
     Parent/child and spouse edges are keyed on the claim's `roles:` map (child +
@@ -2572,26 +2617,22 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
     married to his father-in-law, a bystander filed as somebody's friend, a
     son's marriage ended on the day his father died.
     """
-    conn.execute('DELETE FROM relationships')
-    # The death branch below closes a marriage by either partner's id; the
-    # table's own unique index covers person_id, this one other_id.
-    conn.execute('CREATE INDEX IF NOT EXISTS _idx_relationships_spouse_lookup '
-                 'ON relationships(other_id, rel)')
-
     # Negated claims record a researched negative - "these two did NOT marry",
     # "no death record found" (SPEC §8.6). They are accepted findings, but they
     # assert the absence of a bond, so they must never mint a relationship edge
     # nor end one: a negated marriage would otherwise create phantom spouse
-    # edges, and a negated divorce/death would wrongly close a real spouse edge.
-    # `negated` is stored 0/1 on the claims table (COALESCE guards legacy NULLs).
-    rows = conn.execute(
-        '''SELECT c.id, c.type, c.subtype, c.date_edtf, c.date_min, c.date_max
-           FROM claims c
-           WHERE c.status = 'accepted'
-             AND COALESCE(c.negated, 0) = 0
-             AND c.type IN ('relationship', 'birth', 'marriage', 'divorce', 'death')
-           ORDER BY CASE c.type WHEN 'divorce' THEN 1 WHEN 'death' THEN 1 ELSE 0 END'''
-    ).fetchall()
+    # edges, and a negated divorce/death would wrongly close a real spouse edge
+    # (`_KIN_CLAIM_WHERE`). Divorces and deaths come last: they end ties that
+    # must be there first.
+    if people is None:
+        conn.execute('DELETE FROM relationships')
+        rows = conn.execute(
+            _KIN_COLUMNS + _KIN_CLAIM_WHERE
+            + " ORDER BY CASE type WHEN 'divorce' THEN 1 WHEN 'death' THEN 1 ELSE 0 END"
+        ).fetchall()
+    else:
+        _forget_ties(conn, people)
+        rows = _kin_claims_of(conn, people)
 
     for (cid, ctype, subtype, date_edtf, dmin, dmax) in rows:
         # One row per persons: ENTRY, and claim_persons has no UNIQUE
@@ -2783,21 +2824,19 @@ def _derive_relationships(conn: sqlite3.Connection) -> None:
             # closing a living relative's marriage.
             subjects = vital_subjects('death', all_persons)
             for deceased_id in (pids if subjects is None else subjects):
-                # Two statements, each on an index, where one `person_id = ?
-                # OR other_id = ?` read the whole table once per death claim:
-                # about 2,000 deaths made that most of a targeted update.
-                # A row matching both halves is set once, then left alone.
-                for column in ('person_id', 'other_id'):
-                    conn.execute(
-                        f'''UPDATE relationships SET date_end = ?
-                            WHERE {column} = ? AND rel = 'spouse'
-                              AND (date_end IS NULL OR date_end > ?)''',
-                        (dmin, deceased_id, dmin),
-                    )
-    # Built for the death lookups above only, and dropped again so that no
-    # reader's query plan, and so no row order on a page, changes (see the
-    # note on lookup indexes in _DDL).
-    conn.execute('DROP INDEX IF EXISTS _idx_relationships_spouse_lookup')
+                # Both rows of each marriage, found through the deceased's
+                # own: the table is looked up by person_id only.
+                spouses = conn.execute(
+                    "SELECT DISTINCT other_id FROM relationships "
+                    "WHERE person_id = ? AND rel = 'spouse'", (deceased_id,)).fetchall()
+                for (spouse_id,) in spouses:
+                    for pair in ((deceased_id, spouse_id), (spouse_id, deceased_id)):
+                        conn.execute(
+                            '''UPDATE relationships SET date_end = ?
+                               WHERE person_id = ? AND rel = 'spouse' AND other_id = ?
+                                 AND (date_end IS NULL OR date_end > ?)''',
+                            (dmin, *pair, dmin),
+                        )
 
 
 # ── Full build ────────────────────────────────────────────────────────────────
@@ -4433,6 +4472,13 @@ def _rescan_citations(conn: sqlite3.Connection, archive_root: Path,
                                   place_page=path in pages)
 
 
+def _cited_claims(conn: sqlite3.Connection, rels) -> set[str]:
+    """The claims these files (forward-slash paths) cite, in the index now."""
+    return {row[0] for row in _in_chunks(
+        conn, "SELECT DISTINCT token FROM citations WHERE kind = 'C' AND path IN ({})",
+        {_native(rel) for rel in rels})}
+
+
 def _mtime_or_none(path: Path) -> float | None:
     try:
         return path.stat().st_mtime
@@ -4727,9 +4773,6 @@ def _apply_targeted(
     old_pl = _alias_map_without_claims(conn, ('P', 'L'))
     old_links = _alias_map_without_claims(conn)
     old_survivors = _merge_survivors(conn)
-    # Claim aliases are re-registered from every citation at the end, as the
-    # full rebuild does; until then the maps below must not see them.
-    conn.execute("DELETE FROM aliases WHERE kind = 'claim'")
 
     # 0. Places: the whole list, read again as a rebuild reads it. A name or
     # alternate name that changed then shows in the alias maps below, so the
@@ -4835,7 +4878,7 @@ def _apply_targeted(
         read.add(rel)
         manifest[rel] = _mtime_or_none(root / rel)
         referrers.append(rel)
-    kin_touched = _holds_kin_claims(conn, by_kind['source'] + referrers)
+    kin_people = _kin_people(conn, by_kind['source'] + referrers)
     for rel in by_kind['source'] + referrers:
         _forget_source_file(conn, _native(rel))
         citation_paths.add(rel)
@@ -4862,7 +4905,7 @@ def _apply_targeted(
                     f'two source records hold the claim id {sorted(shared)[0]}',
                     paths=[rel])
             known_claims |= claim_ids
-    kin_touched = kin_touched or _holds_kin_claims(conn, by_kind['source'] + referrers)
+    kin_people |= _kin_people(conn, by_kind['source'] + referrers)
 
     # 3. Notes: each changed note's search text; the questions file and the
     # research log are re-read whole, as `_index_notes` reads them.
@@ -4918,16 +4961,26 @@ def _apply_targeted(
             links_only.append(rel)
             citation_paths.add(rel)
     citation_paths |= set(citation_only)
+    # A claim's on-demand alias can change when a file here cites it, before or
+    # after, or when a source read again holds it.
+    claims = _cited_claims(conn, citation_paths)
     _rescan_citations(conn, root, citation_paths, links_map)
-    cited = {r[0] for r in conn.execute("SELECT DISTINCT token FROM citations WHERE kind = 'C'")}
-    _register_cited_claim_aliases(conn, cited)
+    claims |= _cited_claims(conn, citation_paths)
+    claims |= {row[0] for row in _in_chunks(
+        conn, 'SELECT id FROM claims WHERE source_id IN '
+        '(SELECT id FROM sources WHERE path IN ({}))',
+        {_native(rel) for rel in by_kind['source'] + referrers})}
+    conn.executemany("DELETE FROM aliases WHERE alias = ? AND kind = 'claim'",
+                     [(cid,) for cid in claims])
+    _register_cited_claim_aliases(conn, {row[0] for row in _in_chunks(
+        conn, "SELECT DISTINCT token FROM citations WHERE kind = 'C' AND token IN ({})",
+        claims)})
 
-    # 6. Relationships, once, when a re-read source held a claim they are
-    # made from, before or after. Otherwise every claim and claim_persons
-    # row `_derive_relationships` reads is the one it read last time, so it
-    # would write the same table again.
-    if kin_touched:
-        _derive_relationships(conn)
+    # 6. Relationships, once, for the people named on a family claim of a
+    # re-read source, before or after. Everyone else's come from claims and
+    # claim_persons rows that are as they were.
+    if kin_people:
+        _derive_relationships(conn, kin_people)
 
     for folder in unreadable:
         deferred.setdefault(_archive_relative(folder, root).rstrip('/') + '/',
