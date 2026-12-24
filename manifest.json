@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.97",
-  "generated": "2026-12-23",
+  "generated": "2026-12-24",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -2306,7 +2306,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "52fa7307f1c6bb0bb90cfd401350c6cdd467b0b268f4d76cc03560268ba781bc",
+      "sha256": "00939bb9cc83c851c10cca9280e9c2cb3f27a633d3d8465fee6816a6b363b225",
       "spec_version": "2.97",
       "src": "tools/serve.py"
     },
@@ -2327,7 +2327,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "635e5570fcbffb41addb1ed8658cd9b2af2bc7c12d022ef856eda111b96ed4ef",
+      "sha256": "044b76c8b1cffd1bb727df153d507266fa4a969b86fc78e99d0bf731a8d07ee9",
       "spec_version": "2.97",
       "src": "tools/site.py"
     },
@@ -2614,7 +2614,7 @@
     {
       "path": ".fha/tools/templates/base.html",
       "category": "operating",
-      "sha256": "13e563f94d4009d255d774d03886bb4287dc9fb7826dd2f5d05eb7428ad96b42",
+      "sha256": "319e65738e09fc0cc6be628ea7c4abe5f0e883f56e95daccaef715eba5345217",
       "spec_version": "2.97",
       "src": "tools/templates/base.html"
     },
@@ -3090,7 +3090,7 @@
     {
       "path": ".fha/tools/templates/workbench/_servebar.html",
       "category": "operating",
-      "sha256": "7ab4f4959effd9f47709b1dc51baa081811419606fbd60318941393eae53f12e",
+      "sha256": "1f5b2b7ce5f1e270d78d8a72efb8cad9fa7e6da1b4279874bf9e59ecd10070c3",
       "spec_version": "2.97",
       "src": "tools/templates/workbench/_servebar.html"
     },

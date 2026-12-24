@@ -276,6 +276,53 @@ class SecurityTests(_ServeCase):
         self.assertEqual(s, 403)
 
 
+class PagesOnDiskTests(_ServeCase):
+    """The pages on disk hold nothing of one session: serve puts the security
+    token, the port and the counts in as it sends a page."""
+    needs_snapshot = True
+
+    def test_no_file_on_disk_holds_the_token(self):
+        self.req('GET', '/')
+        token = self.state.csrf_token.encode('ascii')
+        files = [p for p in (self.root / '.cache').rglob('*') if p.is_file()]
+        self.assertGreater(len(files), 50)
+        self.assertEqual([str(p) for p in files if token in p.read_bytes()], [])
+        page = (self.state.snapshot_dir / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('<meta name="fha-csrf" content="">', page)
+
+    def test_every_page_is_sent_with_the_token_the_port_and_the_counts(self):
+        review, inbox = serve._counts(self.state)
+        folder = self.state.snapshot_dir
+        pages = [next((folder / sub).glob('*.html')) for sub in ('persons', 'sources', 'places')]
+        for page in [folder / 'index.html', *pages]:
+            path = '/' + page.relative_to(folder).as_posix()
+            s, d, h = self.req('GET', path)
+            self.assertEqual((s, h['Cache-Control']), (200, 'no-store'), path)
+            self.assertEqual(int(h['Content-Length']), len(d))
+            txt = d.decode('utf-8')
+            self.assertEqual(txt.count(self.state.csrf_token), 1, path)
+            self.assertIn(f'<meta name="fha-csrf" content="{self.state.csrf_token}">', txt)
+            self.assertIn(f'127.0.0.1:{self.port} - this machine only', txt)
+            self.assertIn(f'data-wb-counts="review">{review}<', txt)
+            self.assertIn(f'data-wb-counts="inbox">{inbox}<', txt)
+
+    def test_a_records_own_words_never_get_the_token(self):
+        # A record that quotes the place the token goes: only the page's own
+        # head is filled in.
+        page = next((self.root / 'people').rglob('hartley__thomas_edward_p-de957bcda1.md'))
+        text = page.read_text(encoding='utf-8')
+        page.write_text(text.replace(
+            '## Biography\n', '## Biography\n\n<meta name="fha-csrf" content="">\n'
+            '[look](https://example.org/?q=<meta name="fha-csrf" content="">)\n', 1), encoding='utf-8')
+        self.assertNotEqual(page.read_text(encoding='utf-8'), text)
+        time.sleep(serve._MEMO_TTL + 0.1)
+        s, d, _h = self.req('GET', '/persons/p-de957bcda1.html')
+        self.assertEqual(s, 200)
+        self.assertIn(b'&lt;meta name=', d)
+        self.assertEqual(d.count(self.state.csrf_token.encode('ascii')), 1)
+        self.assertLess(d.index(self.state.csrf_token.encode('ascii')), d.index(b'</head>'))
+
+
 class FindTests(_ServeCase):
     def test_find_returns_results(self):
         s, d, h = self.req('GET', '/api/find?q=Hartley')
@@ -2502,11 +2549,11 @@ class BackgroundBuildTests(_ServeCase):
         self.builds = []
         real = serve._build_snapshot_pages
 
-        def slow(state, out_dir, ctx):
+        def slow(state, out_dir):
             self.builds.append(out_dir)
             self.entered.set()
             self.gate.wait(60)
-            return real(state, out_dir, ctx)
+            return real(state, out_dir)
         self.patches = [mock.patch.object(serve, '_build_snapshot_pages', slow),
                         mock.patch.object(serve, '_BUILD_WAIT_SECONDS', 0.3)]
         for p in self.patches:
@@ -2596,7 +2643,7 @@ class BackgroundBuildTests(_ServeCase):
     def test_a_new_session_shows_the_last_sessions_pages_with_its_own_token(self):
         old_token = self.state.csrf_token
         restarted = serve.ServeState(self.root, self.config, self.port)
-        self.assertEqual(restarted.snapshot_token, old_token)
+        self.assertTrue(restarted.pages_adopted)
         self.httpd.state = restarted
         self.state = restarted
         s, d, _h = self.req('GET', '/')
@@ -2608,7 +2655,30 @@ class BackgroundBuildTests(_ServeCase):
         self.wait_for_build()
         s, d, _h = self.req('GET', '/')
         self.assertNotIn('rebuilding its pages', d.decode('utf-8'))
-        self.assertEqual(restarted.snapshot_token, restarted.csrf_token)
+        self.assertIn(f'content="{restarted.csrf_token}"', d.decode('utf-8'))
+
+    def test_pages_written_with_a_token_in_them_never_send_it(self):
+        # Pages from tools that wrote the token, the port and the counts into
+        # every page, and their `.session` note (token, port, day).
+        old_token, folder = 'ab' * 16, self.state.snapshot_dir
+        for page in folder.rglob('*.html'):
+            text = page.read_text(encoding='utf-8')
+            for empty, was in (('name="fha-csrf" content="', old_token),
+                               ('<span>127.0.0.1:', '4321'), ('data-wb-counts="review">', '77')):
+                text = text.replace(empty, empty + was, 1)
+            page.write_text(text, encoding='utf-8')
+        (folder / '.session').write_text(f'{old_token}\n4321\n2026-12-01\n', encoding='utf-8')
+        self.httpd.state = self.state = serve.ServeState(self.root, self.config, self.port)
+        s, d, h = self.req('GET', '/')
+        self.assertEqual((s, h['Cache-Control']), (200, 'no-store'))
+        txt = d.decode('utf-8')
+        self.assertNotIn(old_token, txt)
+        self.assertIn(f'name="fha-csrf" content="{self.state.csrf_token}"', txt)
+        self.assertIn(f'127.0.0.1:{self.port} - this machine only', txt)
+        self.assertIn('data-wb-counts="review">77<', txt)
+        self.assertIn('as it was on 2026-12-01', txt)
+        s, _d, _h = self.req('POST', '/api/run', body=b'{}', headers={'X-FHA-CSRF': old_token})
+        self.assertEqual(s, 403)
 
     def test_no_pages_yet_says_reload_in_a_while(self):
         for name in ('site', 'site-b'):
@@ -2672,7 +2742,7 @@ class SlowArchiveTests(_ServeCase):
     def test_a_failed_build_is_shown_and_not_started_again_until_something_changes(self):
         calls = []
 
-        def failing(state, out_dir, ctx):
+        def failing(state, out_dir):
             calls.append(out_dir)
             time.sleep(0.3)
             return serve.Result(ok=False, exit_code=1).add('error', 'DISK FULL')
@@ -2960,10 +3030,14 @@ class RangeRequestTests(_ServeCase):
             s, _d, _h = self.get('bytes=0-9', url=p)
             self.assertEqual(s, 404, p)
 
-    def test_snapshot_pages_answer_ranges_too(self):
-        s, d, h = self.get('bytes=0-14', url='/')
+    def test_snapshot_files_answer_ranges_too_and_a_page_comes_whole(self):
+        s, d, h = self.get('bytes=0-14', url='/assets/styles.css')
         self.assertEqual(s, 206)
         self.assertEqual(len(d), 15)
+        # A page is filled in for this session as it is sent, so whole.
+        s, d, h = self.get('bytes=0-14', url='/')
+        self.assertEqual(s, 200)
+        self.assertIn(b'</html>', d)
 
 
 class KeepAliveHygieneTests(_ServeCase):

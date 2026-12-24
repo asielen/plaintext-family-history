@@ -56,7 +56,6 @@ OTHER = 'p-ffffffffff'    # deceased, curated
 
 POLAND = 'l-aaaaaaaaaa'
 
-_CTX = {'port': 8765, 'csrf_token': 'abc123', 'review_count': 0, 'inbox_count': 0}
 
 
 class _Base(unittest.TestCase):
@@ -125,8 +124,7 @@ class _Base(unittest.TestCase):
         os.utime(self.root / '.cache' / 'index.sqlite', (future, future))
         write_path_manifest(index_manifest_path(self.root), record_path_manifest(self.root))
         with unittest.mock.patch.object(site, '_today', return_value=today):
-            res = site.run_site(self.root, self.out, linked=linked, workbench=workbench,
-                                workbench_context=_CTX if workbench else None)
+            res = site.run_site(self.root, self.out, linked=linked, workbench=workbench)
         self.assertTrue(res.ok, res['messages'])
         return res
 

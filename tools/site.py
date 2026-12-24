@@ -11090,7 +11090,6 @@ class _SiteBuilder:
         *,
         linked: bool,
         workbench: bool = False,
-        workbench_context: dict | None = None,
         derivative_cache: _DerivativeCache | None = None,
         picture_pool: bool = True,
     ) -> None:
@@ -11117,7 +11116,6 @@ class _SiteBuilder:
         # ever leaks into a standalone build: every branch is guarded on
         # self.workbench, which is False for both `fha site` modes.
         self.workbench = workbench
-        self.workbench_context = workbench_context or {}
         # Where a page says one thing on the shared site and another in the
         # preview, the render holds a marked slot and each site's words are
         # filled in when the page is written (`_slot`, `site_slots`). Set up
@@ -37959,10 +37957,11 @@ class _SiteBuilder:
             self._menu_worked_out = True
             # Workbench chrome (serve only). base.html gates the serve bar, the
             # CSRF meta tag, the workbench assets, and the modal templates on
-            # `workbench`; the runtime values it needs (port, per-process CSRF
-            # token, review/inbox counts) are supplied by serve as
-            # workbench_context. Both stay absent (falsy) in every `fha site`
-            # build, so no chrome can leak into a shared snapshot.
+            # `workbench`, which stays absent (falsy) in every `fha site`
+            # build, so no chrome can leak into a shared snapshot. The values
+            # of one session (port, security token, review and inbox counts)
+            # are left empty: serve puts them in as it sends a page
+            # (`serve._fill_page`), so no page on disk holds the token.
             if self.workbench:
                 full['workbench'] = True
                 # Which vitals get a provisional (unsourced) slot, computed once
@@ -37971,7 +37970,6 @@ class _SiteBuilder:
                 # instead of hardcoding its own birth/death literal, so the two
                 # halves of the milestone feature cannot drift apart.
                 full['provisional_vital_fields'] = ' '.join(sorted(PROVISIONAL_VITAL_FIELDS))
-                full.update(self.workbench_context)
             # The drawn symbol beside the page's title (`_PAGE_SYMBOLS`); a
             # source page names its record tag in `page_symbol_stem`.
             # `_page_symbol.html` draws it.
@@ -39067,7 +39065,6 @@ class _SiteBuilder:
             'privacy:recording': {k: h(v) for k, v in self.recordings.items()},
             'privacy:speaker': {k: h(v) for k, v in self.speaker_sources.items()},
             'privacy:face_tags': grouped('SELECT person_id, tag FROM person_face_tags'),
-            'privacy:workbench': {str(k): h(v) for k, v in (self.workbench_context or {}).items()},
             'page:source': flags(self.source_pages),
             'page:person': flags(self.person_pages),
             'page:place': flags(self.place_pages),
@@ -39291,7 +39288,6 @@ def _site_payload(
     linked: bool = False,
     dry_run: bool = False,
     workbench: bool = False,
-    workbench_context: dict | None = None,
     changed: bool = False,
     status=None,
     fresh: bool = False,
@@ -39488,7 +39484,7 @@ def _site_payload(
 
     def new_builder(earlier: _SiteBuilder | None = None, **extra) -> _SiteBuilder:
         made = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
-                            workbench=workbench, workbench_context=workbench_context, **extra)
+                            workbench=workbench, **extra)
         status.attach(made)
         if earlier is not None:
             # A second pass: the timing file adds up both, not just the last.
@@ -39500,7 +39496,7 @@ def _site_payload(
         return made
 
     builder = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
-                           workbench=workbench, workbench_context=workbench_context)
+                           workbench=workbench)
     status.attach(builder)
     writer = site_journal.JournalWriter(journal_file)
     try:
@@ -40198,7 +40194,6 @@ def run_site(
     linked: bool = False,
     dry_run: bool = False,
     workbench: bool = False,
-    workbench_context: dict | None = None,
     changed: bool = False,
     status=None,
     fresh: bool = False,
@@ -40222,8 +40217,7 @@ def run_site(
     `workbench` (serve only - never exposed on the `fha site` CLI) turns on the
     editing chrome and the /root/ asset-href rewrite. It REQUIRES `linked`:
     workbench+standalone is refused here, because the workbench is the private,
-    unredacted local view by definition. `workbench_context` carries serve's
-    runtime values (port, CSRF token, review/inbox counts) baked into the bar.
+    unredacted local view by definition.
     """
     if workbench and not linked:
         return Result(
@@ -40254,7 +40248,7 @@ def run_site(
             warning_text,
         )
     payload = _site_payload(archive_root, out_dir, linked=linked, dry_run=dry_run,
-                            workbench=workbench, workbench_context=workbench_context,
+                            workbench=workbench,
                             changed=changed, status=status, fresh=fresh, swap=swap,
                             announce=announce, early_exit=early_exit)
     status = payload['status']

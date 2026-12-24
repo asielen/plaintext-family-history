@@ -511,7 +511,7 @@ class ServeTests(_ArchiveCase):
         css = b'body { color: black; }\n'
         (site / 'assets' / 'styles.css').write_bytes(css)
         # Built by this session, then a record changed: wants a rebuild.
-        self.state.marker.write_text(f'{self.state.csrf_token}\n0\n', encoding='utf-8')
+        self.state.marker.write_text(f'{self.state.session_id}\n0\n', encoding='utf-8')
         self.state.pages_built_this_session = True       # as a real build sets it
         past = time.time() - 600
         os.utime(self.state.marker, (past, past))
@@ -520,7 +520,7 @@ class ServeTests(_ArchiveCase):
         return css
 
     def test_pages_left_by_an_earlier_session_are_not_served(self) -> None:
-        # Their buttons carry that session's security token and would fail.
+        # With no `.session` note beside them they may be half written.
         self._old_snapshot()
         self.state.marker.write_text('an-earlier-session\n0\n', encoding='utf-8')
         self.state.pages_built_this_session = False      # this session built none

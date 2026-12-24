@@ -60,21 +60,19 @@ def _archive() -> Path:
 
 
 def example_site(site, copy: int = 1, linked: bool = False,
-                 workbench: dict | None = None) -> tuple[Path, dict]:
+                 workbench: bool = False) -> tuple[Path, dict]:
     """(output folder, run_site result) for build number `copy` of the
     example archive's shared site, built with `site.run_site` on first use.
     `linked=True` is the owner's own preview (links into the archive);
-    `workbench`, the workbench's context, builds the workbench's pages."""
-    wb = json.dumps(workbench, sort_keys=True) if workbench is not None else None
-    key = (copy, linked, wb)
+    `workbench=True` builds the workbench's pages."""
+    key = (copy, linked, workbench)
     if key not in _built:
         root = _archive()
         name = (f'site{copy}' + ('-linked' if linked else '')
-                + (f'-workbench{len(_built)}' if wb is not None else ''))
+                + ('-workbench' if workbench else ''))
         out = Path(_tmp.name) / name
-        extra = {'workbench': True, 'workbench_context': workbench} if wb is not None else {}
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            res = site.run_site(root, out, linked=linked, **extra)
+            res = site.run_site(root, out, linked=linked, workbench=workbench)
         _built[key] = (out, res)
     return _built[key]
 
