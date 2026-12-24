@@ -12,7 +12,8 @@ compared, folders included.
 be as it was, and nothing kept to take back. `NOT_COVERED` says why a few are in
 neither. `TestNoCommandIsForgotten` reads the parsers and the workbench's own
 list of actions and fails when something is in none of the three, so a new
-command, action or repair flag needs a line here before the tests pass.
+command, action or repair flag needs a line here before the tests pass. So does
+any new flag of a command that only reads (`ONLY_READ`).
 
 The rows marked `exiftool` write into a photo or a document and are skipped
 where the program is missing (CI has none): run them on a computer that has it.
@@ -46,6 +47,7 @@ for folder in (REPO, REPO / 'tools', HERE):
 import build_commands_doc  # noqa: E402
 import fha  # noqa: E402
 import serve  # noqa: E402
+import set_aside as set_aside_tool  # noqa: E402
 import site_css  # noqa: E402
 import turns  # noqa: E402
 import undo  # noqa: E402
@@ -121,6 +123,15 @@ def set_aside(archive: Path) -> str:
     """Somebody set aside; returns the folder that holds the plan."""
     first(SET_ASIDE)(archive)
     return next(p.name for p in (archive / 'set-aside').iterdir() if p.is_dir())
+
+
+def half_set_aside(archive: Path) -> None:
+    """The same, but his file was held open just then, so it could not move and
+    the other records could not be put back either."""
+    put = {'problems': ['the file is held open'], 'by_hand': [], 'notes': []}
+    with (mock.patch.object(set_aside_tool, '_rename', side_effect=OSError('the file is held open')),
+          mock.patch.object(set_aside_tool, '_restore', return_value=put)):
+        run(archive, SET_ASIDE)
 
 
 def a_site(archive: Path) -> None:
@@ -345,6 +356,7 @@ CHANGES = {
             first('index'))),
         Row(SET_ASIDE),
         Row('set-aside --undo {} --apply', set_aside),
+        Row('set-aside --resume-undo', half_set_aside),
         Row(f'set-aside {CENSUS} --alone --reason "Another family." --apply'),
         Row('working-copy on'),
         Row('working-copy off --yes', first('working-copy on')),
@@ -747,6 +759,52 @@ class TestWhatItCosts(unittest.TestCase):
         self.assertEqual((code, waits), (0, ['.change'] * 2), said)
 
 
+# The flags of each command that waits for no other one, because it only reads
+# (`turns._READS`): with none of these does it write into the archive.
+ONLY_READ = {
+    'any of them': '-h --help --root --json --text --dry-run --no-wait',
+    'backup': '--to --include-assets --allow-incomplete',
+    'calendar': '--week --days --year --birthdays --include-suggested --format',
+    'compare': '--fact --accepted-only --include-rejected',
+    'cooccur': '--threshold',
+    'date convert': '--from',
+    'date feast': '--church',
+    'find': '--related --spelling-groups --sounds-like --not-looked-at-since --duplicate-pages --site --date '
+            '--kind --limit',
+    'gedcom': '--mode --generations --all --include-living --basic --out',
+    'gedcom import': '--plan-out --as-new-tree --confirm-matches',
+    'id mint': '-n',
+    'index': '--catch-up --changed --source -v --verbose --schedule-help',
+    'install': '--repo',
+    **dict.fromkeys(('lint', 'check'), '--spec-root --with-exif --timings --format-check --changed'),
+    'media dedupe': '--quiet',
+    'metrics': '--all --include-suggested',
+    'normalize-links': '--quiet --obsidian',
+    'packet': '--include-research --include-restricted --include-dna --no-photos --overwrite -o --out',
+    'photoindex': '--full',
+    'photoindex find': '--person --keyword --edtf --files --under --not-under',
+    'photoindex gallery': '--person --keyword --edtf --under --not-under --out',
+    'photoindex reconcile': '--with-exif',
+    'photoindex triage': '--top --under --not-under',
+    'places candidates': '--threshold --unsettled --all --include-suggested',
+    'relate': '--all --cm --connections --suggested --max-named',
+    'reorganize': '--yes --batch-size --group-threshold --limit',
+    'report': '--full --section',
+    'repositories': '--place --country --year --record --topic --access --limit',
+    'set-aside': '--group-of --from-file --alone --reason --despite-tie --undo --list',
+    **dict.fromkeys(('site', 'site pictures', 'site snapshot', 'site trace'),
+                    '--file --show --list --dark --widths --site --reset --standalone --linked --both --full --changed '
+                    '--fresh --swap --quiet --status --watch --stop --background --out'),
+    **dict.fromkeys(('views ahnentafel', 'views descendants', 'views register'), '--generations --format'),
+    'views ahnentafel-index': '--generations --collaterals',
+    'views brackets': '--generations --yes',
+    'views family-sheet': '--spouse --format',
+    'views tree': '--mode --generations --format --out',
+    'wikitree': '--out',
+    'xref': '--around',
+}
+
+
 class TestNoCommandIsForgotten(unittest.TestCase):
     """Whoever adds a command, a workbench action or a repair has to say here
     whether it changes the archive, and then `fha undo` is proved for it."""
@@ -788,10 +846,23 @@ class TestNoCommandIsForgotten(unittest.TestCase):
                 continue
             used = [row.words.split() for row in self.rows if f'{row.words} '.startswith(f'{name} ')]
             for flag in sorted({flag for action in parser._actions for flag in action.option_strings}):
-                if (self.WRITES.match(flag) and f'{name} {flag}' not in NOT_COVERED
+                only_with_it = turns.writes([*name.split(), flag]) > turns.writes(name.split())
+                if ((self.WRITES.match(flag) or only_with_it) and f'{name} {flag}' not in NOT_COVERED
                         and not any(flag in words for words in used)):
                     missing.append(f'{name} {flag}')
         self.assertEqual(missing, [], 'Give each of these a row in CHANGES.')
+
+    def test_every_flag_of_a_command_that_only_reads_is_listed(self):
+        """Such a command waits for no other. One that writes with a new flag
+        would do that in the middle of another one's work, and one of the two
+        edits could be lost."""
+        new = [f'{name} {flag}' for name, parser in self.commands().items() if not turns.writes(name.split())
+               for action in parser._actions for flag in action.option_strings
+               if not turns.writes([*name.split(), flag])
+               and flag not in [*ONLY_READ['any of them'].split(), *ONLY_READ.get(name, '').split()]]
+        self.assertEqual(new, [], 'Decide for each of these whether it has the command write into the archive. '
+                                  'If so, name it in turns._READS and give it a row in CHANGES. If not, list it '
+                                  'in ONLY_READ.')
 
     def test_every_action_in_the_workbench_is_listed(self):
         listed = {row.words for row in self.rows + LEAVES_ALONE if row.args is not None}
@@ -821,6 +892,10 @@ class TestNoCommandIsForgotten(unittest.TestCase):
     def test_nothing_is_listed_that_is_gone(self):
         commands = self.commands()
         self.assertEqual([name for name in NOT_COVERED if name.split(' --')[0] not in commands], [])
+        flags = {name: {flag for action in parser._actions for flag in action.option_strings}
+                 for name, parser in commands.items()}
+        self.assertEqual([f'{name} {flag}' for name, listed in ONLY_READ.items() if name != 'any of them'
+                          for flag in listed.split() if flag not in flags.get(name, ())], [])
 
 
 if __name__ == '__main__':
