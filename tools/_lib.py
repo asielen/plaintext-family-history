@@ -4794,7 +4794,9 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # 27: names_in_sources and names_in_links, the names and ids each file uses, so
 # a renamed person is found in the files that name them without opening every
 # file. A v26 index has neither, and an empty list would read as "nobody uses
-# this name"; bump to force the rebuild that fills them.
+# this name"; bump to force the rebuild that fills them. Also source_files.size,
+# mtime_ns and fingerprint, so a batch of new files is compared with the filed
+# ones without opening every source's folder (`HeldFiles`).
 INDEX_SCHEMA_VERSION = 27
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
@@ -41518,6 +41520,25 @@ def picture_fingerprint(path: Path) -> str | None:
     return f'{scheme}:{digest}' if digest else None
 
 
+def kept_fingerprint(path: Path) -> str | None:
+    """`picture_fingerprint` as the index keeps it (`source_files.fingerprint`):
+    '' for a file that has none, None for one that cannot be read now."""
+    fingerprint = picture_fingerprint(path)
+    if fingerprint is None:
+        try:
+            with open(path, 'rb') as fh:
+                fh.read(1)
+        except OSError:
+            return None
+    return fingerprint or ''
+
+
+def fingerprint_of_today(kept: str | None) -> str | None:
+    """A kept fingerprint, or None when an older rule made it, which reads as
+    not known yet."""
+    return kept if not kept or kept.split(':')[0] in (JPEG_PICTURE_SCHEME, PNG_PICTURE_SCHEME) else None
+
+
 def picture_data_hash(path: Path) -> str | None:
     """The picture-data hash of a JPEG or PNG file (`jpeg_picture_hash`,
     `png_picture_hash`), or None for any other file, one that does not parse,
@@ -41535,6 +41556,9 @@ _HELD_KEYWORD_ROOM = 64 * 1024
 _HELD_SUFFIXES = (*sorted(PICTURE_SUFFIXES), '.pdf')
 # How long one sweep may spend reading files of a similar size to compare them.
 _HELD_COMPARE_SECONDS = 30.0
+# How many source records may have changed since the index read them before one
+# sweep stops going by the index and lists every folder.
+_HELD_RECORDS_BEHIND = 200
 
 
 def _shown_in_archive(path: Path, archive_root: Path) -> str:
@@ -41573,7 +41597,15 @@ class HeldFiles:
     process` files into, where a photo sits before the catalog has seen it;
     the photo library, through the photo catalog; and, for a file that came in
     before, the filed files its source record may list. Sizes come from the
-    folder listings, and only a file whose size fits is read. The photo
+    folder listings, and only a file whose size fits is read. A source with a
+    documents folder of its own is not even listed when the index has read its
+    record: the index keeps the size, the time and the picture fingerprint of
+    each file a record lists, and the folder is opened only when one of them
+    may be the file asked for (`_open_likely`). Those rows only pick where to
+    look; the files as they are now decide. So a file laid by hand into such a
+    folder, which no record lists, is found only when the folder is opened for
+    another file, and a file changed or replaced by hand goes by its old size
+    and picture until `fha index` or `fha report` has seen it. The photo
     library may be large and slow, so outside the filing folder only a photo
     the catalog or a record points to is read there. `notes` says what could
     not be checked.
@@ -41615,6 +41647,10 @@ class HeldFiles:
         self.taken: list[tuple[int, Path]] = []
         self._waiting: set[tuple[int, int] | None] = set()
         self._listed: list[tuple[int, Path]] | None = None
+        self._filed: dict[str, tuple[int, int, str | None]] = {}    # by path: what the index keeps of a file
+        self._filed_folders: dict[str, list[str]] = {}      # a source's own folder -> its files, by path in it
+        self._unopened: dict[Path, Path] = {}       # a file known from the index alone -> its source's folder
+        self._prints: dict[Path, str] = {}          # fingerprints the index keeps ('' when a file has none)
         self._earlier: list[tuple[int, Path]] | None = None
         self.fingerprints: dict[Path, str | None] = {}
         self._entries: list[tuple[str, set[str]]] | None = None
@@ -41659,15 +41695,122 @@ class HeldFiles:
                 if not documents.is_dir():
                     self._note(_folder_not_checked('Your documents folder was', documents))
                     self._documents_unsure = True
+                self._read_index(documents)
                 self._listed = self._list(documents)
                 if self._count_inbox:
                     self._listed += self._list(self._inbox, skip=self._inbox / INBOX_PROCESSED_DIRNAME)
                 self._listed += self._in_filing_folder()
+            self._open_likely(path, size)
             match = self._match(path, size, self._listed)
         match = match or self._in_catalog(path, size)
         if match is None and (earlier := self.came_before(path, size)) is not None:
             match = self._filed_from(earlier, path, size)
         return match
+
+    def _read_index(self, documents: Path) -> None:
+        """Take from the index what it keeps of each file a source record lists.
+
+        A folder counts as a source's own when its name ends in a source id
+        (SPEC §12.1). It is left unopened only when the index vouches for every
+        file it lists there: a record that changed since the index read it, or
+        waits for a full rebuild, or a file that was not there then, and the
+        folder is listed as any other. With no index, one from other tools, or
+        an fha.yaml edited since, nothing is taken and every folder is listed.
+        """
+        db = self.archive_root / '.cache' / 'index.sqlite'
+        if sqlite_cache_schema_status(db, INDEX_SCHEMA_VERSION, ('sources', 'source_files'))[0] != 'fresh':
+            return
+        then = read_path_manifest(index_manifest_path(self.archive_root)) or {}
+        try:
+            if then.get('fha.yaml') != (self.archive_root / 'fha.yaml').stat().st_mtime:
+                return                          # its `roots:` may name another documents folder now
+            now = source_record_path_manifest(self.archive_root)
+            _header, waiting = pending_rebuild_read(pending_rebuild_path(self.archive_root, INDEX_PENDING_TARGET))
+            with contextlib.closing(sqlite3.connect(str(db))) as conn:
+                rows = conn.execute(
+                    'SELECT f.path, f.size, f.mtime_ns, f.fingerprint, s.path FROM source_files f '
+                    'LEFT JOIN sources s ON s.id = f.source_id').fetchall()
+        except (OSError, sqlite3.Error):
+            return
+        waiting = {rel for rel, _why in waiting}
+        changed = {rel for rel in now if now[rel] != then.get(rel)} | {rel for rel in waiting if rel in now}
+        if '*' in waiting or len(changed) > _HELD_RECORDS_BEHIND:
+            return
+        roots = {'documents': str(documents), 'photos': self._photos}
+
+        def place(alias: object) -> tuple[str, str, str] | None:
+            """(path, its source's own folder or '', path in that folder) of a listed file."""
+            root, *parts = [part for part in str(alias).replace('\\', '/').split('/') if part not in ('', '.')] or ['']
+            if root not in roots or not parts or '..' in parts:
+                return None
+            own = next((n for n, part in enumerate(parts[:-1], 1) if _DOCUMENTS_NAME_SID_RE.search(part)), 0)
+            return (os.path.normcase(os.path.join(roots[root], *parts)),
+                    os.path.normcase(os.path.join(roots[root], *parts[:own])) if own and root == 'documents' else '',
+                    os.path.join(*parts[own:]))
+
+        # What the records list that the index has not read, or left waiting.
+        unsure = {found[1] for rel in changed for alias, _names in self._entries_of(self.archive_root / rel)
+                  if (found := place(alias))}
+        for alias, size, mtime_ns, fingerprint, record in rows:
+            if (found := place(alias)) is None:
+                continue
+            path, folder, name = found
+            record = str(record or '').replace('\\', '/')
+            if size is None or record not in now or record in changed:
+                unsure.add(folder)
+                continue
+            self._filed[path] = (size, mtime_ns, fingerprint_of_today(fingerprint))
+            self._filed_folders.setdefault(folder, []).append(name)
+        for folder in unsure | {''}:
+            self._filed_folders.pop(folder, None)
+
+    def _from_index(self, folder: Path) -> list[tuple[int, Path]]:
+        """What `_list` gives for a source's own folder, from the index, with the folder left unopened."""
+        out = []
+        for name in dict.fromkeys(self._filed_folders[os.path.normcase(folder)]):
+            path = folder / name
+            if (any(part.startswith('.') for part in Path(name).parts) or self._left_out(str(path))
+                    or not (self._every_kind or path.suffix.lower() in _HELD_SUFFIXES)):
+                continue
+            size, _mtime_ns, fingerprint = self._filed[os.path.normcase(path)]
+            self._unopened[path] = folder
+            if fingerprint is not None:
+                self._prints[path] = fingerprint
+            out.append((size, path))
+        return out
+
+    def _open_likely(self, path: Path, size: int) -> None:
+        """List the unopened folders that may hold a copy of `path`, so that it
+        is compared with what lies there now. A picture whose fingerprint the
+        index does not have yet is likely by its size alone."""
+        pdf = path.suffix.lower() == '.pdf'
+        mine = None if pdf or not self._unopened else self._fingerprint(path)
+
+        def likely(held_size: int, other: Path) -> bool:
+            if held_size == size:
+                return True
+            if pdf:
+                return size < held_size <= size + _HELD_KEYWORD_ROOM and other.suffix.lower() == '.pdf'
+            if mine is None or other.suffix.lower() not in PICTURE_SUFFIXES:
+                return False
+            return (self._prints[other] == mine if other in self._prints
+                    else abs(held_size - size) <= 2 * _HELD_KEYWORD_ROOM)      # a keyword may have come since
+
+        folders = {self._unopened[other] for held_size, other in self._listed
+                   if other in self._unopened and likely(held_size, other)}
+        if not folders:
+            return
+        listed: list[tuple[int, Path]] = []     # each in the place its files had, so the same copy is named
+        for held_size, other in self._listed:
+            folder = self._unopened.get(other)
+            if folder not in folders:
+                listed.append((held_size, other))
+                continue
+            del self._unopened[other]
+            self._prints.pop(other, None)
+            if self._filed_folders.pop(os.path.normcase(folder), None) is not None:
+                listed += self._list(folder)
+        self._listed = listed
 
     def _left_out(self, path: str) -> bool:
         """Whether a file or folder is one the archive does not count as its own."""
@@ -41762,15 +41905,19 @@ class HeldFiles:
         if self._entries is None:
             self._entries = []
             for record in sorted((self.archive_root / 'sources').rglob('*.md')):
-                if is_template_file(record):
-                    continue
-                meta = read_record(record, on_decode_error=lambda _p: None).get('meta') or {}
-                files = meta.get('files') if isinstance(meta.get('files'), list) else []
-                for entry in files:
-                    if isinstance(entry, dict) and entry.get('file'):
-                        self._entries.append((str(entry['file']), {
-                            _plain_filed_stem(str(entry[key])) for key in ('file', 'original_filename') if entry.get(key)}))
+                self._entries += self._entries_of(record)
         return self._entries
+
+    @staticmethod
+    def _entries_of(record: Path) -> list[tuple[str, set[str]]]:
+        """`_filed_entries` of one source record."""
+        if is_template_file(record):
+            return []
+        meta = read_record(record, on_decode_error=lambda _p: None).get('meta') or {}
+        files = meta.get('files') if isinstance(meta.get('files'), list) else []
+        return [(str(entry['file']), {
+            _plain_filed_stem(str(entry[key])) for key in ('file', 'original_filename') if entry.get(key)})
+            for entry in files if isinstance(entry, dict) and entry.get('file')]
 
     def before_words(self, path: Path, earlier: Path | None) -> str:
         """What to say of a file that comes in although it came in before, or
@@ -41817,11 +41964,15 @@ class HeldFiles:
             self.notes.append(text)
 
     def _list(self, folder: Path, *, deep: bool = True, skip: Path | None = None) -> list[tuple[int, Path]]:
-        """(size, path) of the files under `folder` that are compared, leaving out the folder `skip`."""
+        """(size, path) of the files under `folder` that are compared, leaving out the folder `skip`.
+        A source's own folder that the index vouches for is not opened (`_read_index`)."""
         out: list[tuple[int, Path]] = []
         pending = [folder] if folder.is_dir() else []
         while pending:
             here = pending.pop()
+            if os.path.normcase(here) in self._filed_folders:
+                out += self._from_index(here)
+                continue
             try:
                 with os.scandir(here) as entries:
                     for entry in entries:
@@ -41831,7 +41982,12 @@ class HeldFiles:
                             if deep and Path(entry.path) != skip:
                                 pending.append(Path(entry.path))
                         elif self._every_kind or os.path.splitext(entry.name)[1].lower() in _HELD_SUFFIXES:
-                            out.append((entry.stat().st_size, Path(entry.path)))
+                            seen, path = entry.stat(), Path(entry.path)
+                            out.append((seen.st_size, path))
+                            size, mtime_ns, fingerprint = self._filed.get(
+                                os.path.normcase(entry.path), (None, None, None))
+                            if fingerprint is not None and (size, mtime_ns) == (seen.st_size, seen.st_mtime_ns):
+                                self._prints[path] = fingerprint
             except OSError as e:
                 self._note(f'{here.as_posix()} could not be read ({e}), so nothing in it was compared.')
                 self._documents_unsure = True
@@ -41866,6 +42022,8 @@ class HeldFiles:
         near = sorted((abs(held_size - size), other) for held_size, other in held
                       if abs(held_size - size) <= _HELD_KEYWORD_ROOM and other.suffix.lower() in PICTURE_SUFFIXES)
         for _gap, other in near:
+            if limited and self._prints.get(other, mine) != mine:
+                continue                        # the index knows it is another picture
             if limited and other not in self.fingerprints and self._spent > _HELD_COMPARE_SECONDS:
                 self._note('Some files of about the same size were not compared, because that was taking too '
                            'long. An exact copy would still have been found.')
