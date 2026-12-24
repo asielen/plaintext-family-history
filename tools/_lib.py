@@ -30249,7 +30249,7 @@ def _person_files(
     kept, as they are written, in `.cache/person_names.json` (`FileScanCache`),
     one entry a file, and only a file that is new or has changed is opened.
     The one list answers `find_people_by_name`, `read_person_records` and
-    `scan_person_merge_survivors`.
+    `scan_person_merge_survivors`; a full `fha index` fills it.
 
     The naming fields are a dict; {} for a file that holds no person record (no
     frontmatter, or one that is not a list of fields); None for a file that

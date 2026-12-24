@@ -196,6 +196,15 @@ class CostTests(TempArchiveTest):
                 self.assertEqual(_find(root, 'Peggy Cole'), ['p-0000000004'])
             self.assertEqual(len(opened), 1)
 
+    def test_a_full_index_fills_the_list(self) -> None:
+        root = _archive(self.tmp / 'a', 30)
+        index.build_index(root, {})
+        with _opened_under(root / 'people') as opened:
+            self.assertEqual(_find(root, 'Edith Bradford'), [])
+            self.assertEqual(len(_lib.person_alias_map(_lib.read_person_records(root))), 73)
+            self.assertEqual(_lib.scan_person_merge_survivors(root), {})
+        self.assertEqual(opened, [])
+
     def test_with_no_list_each_person_is_opened_once(self) -> None:
         root = _archive(self.tmp / 'a', 30)
         with _opened_under(root / 'people') as opened:
