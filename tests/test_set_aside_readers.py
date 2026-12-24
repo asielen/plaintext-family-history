@@ -171,9 +171,43 @@ class ReadSetAsideTests(_SetAsideArchive):
                    _person(EDWIN, 'Edwin Pryor'))
         self.assertEqual(_lib.read_set_aside(self.root)[EDWIN].date, '2026-12-20')
 
+    def test_the_photos_each_folder_keeps_off_the_shared_site(self) -> None:
+        # A list that cannot be read is None, so the site can say so. Nora is
+        # back in the archive, which ends no list. Edwin's record is there.
+        self.write(f'people/curated/pryor__nora_{NORA}.md', _person(NORA, 'Nora Pryor'))
+        manifest, photo = f'{FOLDER}/MANIFEST.md', 'photos/pryor/nora.jpg'
+        for extra, held in (({'photos_held': [photo, None]}, (photo,)), ({'photos_held': photo}, None),
+                            ({'photos_held': None}, ()), ({'Photos_held': [photo]}, ()), ({}, ())):
+            with self.subTest(extra):
+                self.write(manifest, _lib.set_aside_manifest_block(
+                    '2026-12-14', 'No family of ours', f'fha set-aside {NORA}',
+                    [{'id': NORA}, {'id': NOTES_SRC}], extra=extra))
+                self.assertEqual(_lib.read_held_photos(self.root), {
+                    manifest: (held, {NORA, EDWIN}, 'photos_held' in extra)})
+        self.write(manifest, '```yaml\nphotos_held: [\n```\n')
+        self.assertEqual(_lib.read_held_photos(self.root), {manifest: (None, {EDWIN}, False)})
+        # With no manifest, a folder that holds people may have had a list.
+        (self.root / manifest).unlink()
+        self.assertEqual(_lib.read_held_photos(self.root), {manifest: (None, {EDWIN}, False)})
+        shutil.rmtree(self.root / FOLDER / 'people')
+        self.assertEqual(_lib.read_held_photos(self.root), {})
+
+    def test_a_scan_that_a_command_renames_keeps_its_line_on_the_list(self) -> None:
+        # Only that line changes, however he typed it and saved the file.
+        manifest, old = self.root / FOLDER / 'MANIFEST.md', 'documents/letter/aunt.jpg'
+        text = (f'# Set aside\r\n\r\n- {old}\r\n\r\n```yaml\r\nphotos_held:\r\n# her letter\r\n'
+                f'  - "Documents\\\\letter\\\\aunt.jpg"\r\n  - photos/pryor/nora.jpg\r\nmoves:\r\n'
+                f'  - {old}\r\n```\r\n')
+        manifest.write_text(text, encoding='utf-8', newline='')
+        moves = {old: 'documents/letter/No #2/aunt.jpg', 'documents/letter/uncle.jpg': 'documents/uncle.jpg'}
+        self.assertEqual(_lib.held_photos_moved(self.root, moves), [(manifest, text, text.replace(
+            '"Documents\\\\letter\\\\aunt.jpg"', "'documents/letter/No #2/aunt.jpg'"))])
+        self.assertEqual(_lib.held_photos_moved(self.root, {'documents/letter/uncle.jpg': old}), [])
+
     def test_no_folder_is_nothing_set_aside(self) -> None:
         shutil.rmtree(self.root / 'set-aside')
         self.assertEqual(_lib.read_set_aside(self.root), {})
+        self.assertEqual(_lib.read_held_photos(self.root), {})
 
     def test_the_one_wording(self) -> None:
         self.assertEqual(_lib.set_aside_words(_lib.read_set_aside(self.root)[EDWIN]),

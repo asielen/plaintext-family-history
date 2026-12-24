@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
 import process
-from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, read_record
+from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, read_record, set_aside_manifest_block
 from tests.test_process import FakePhotoStore
 
 SID = 'S-abc123defg'
@@ -916,6 +916,76 @@ class ProcessRefileTestCase(unittest.TestCase):
         self.assertIn('Would move', out)
         self.assertIn('Lightroom', out)
         self.assertIn('Would rewrite the files: entry', out)
+
+    # -- a scan that stays off the family site for somebody set aside ----------
+
+    def _held(self, *photos: str) -> tuple[Path, str]:
+        """The MANIFEST.md that lists these files, and its text."""
+        manifest = self.archive / 'set-aside' / '2026-12-14_pryor' / 'MANIFEST.md'
+        manifest.parent.mkdir(parents=True)
+        text = set_aside_manifest_block('2026-12-14', 'No family of ours', 'fha set-aside p-wrpdnf9nhn',
+                                        [{'id': 'p-wrpdnf9nhn'}], extra={'photos_held': list(photos)})
+        manifest.write_text(text, encoding='utf-8', newline='\n')
+        return manifest, text
+
+    def test_the_list_that_keeps_it_home_gets_its_new_path(self) -> None:
+        # The list goes by the path of the file, so without this the scan
+        # would be on the family site.
+        self._install_photo_store()
+        old = f'documents/census/campaign-card_{SID}.jpg'
+        self._write_doc_source()
+        manifest, text = self._held(old, 'photos/1880/picnic.jpg')
+        to_photos = [SID, '--to', 'photos', '--dest', '1880s']
+
+        rc, out, err = self._run_captured([*to_photos, '--dry-run'])
+        self.assertEqual((rc, manifest.read_text(encoding='utf-8')), (EXIT_CLEAN, text), err)
+        self.assertIn('[dry-run] Would write its new path on the list of photos that stay home in '
+                      'set-aside/2026-12-14_pryor/MANIFEST.md\n', out)
+        rc, out, err = self._run_captured(to_photos)
+        self.assertEqual((rc, manifest.read_text(encoding='utf-8')), (
+            EXIT_CLEAN, text.replace(f'- {old}\n', '- photos/1880s/campaign-card.jpg\n')), err)
+        self.assertIn('Wrote its new path on the list of photos that stay home in '
+                      'set-aside/2026-12-14_pryor/MANIFEST.md\n', out)
+
+    def test_a_document_that_follows_the_retype_gets_its_new_path_too(self) -> None:
+        self._install_photo_store()
+        photo, alias = 'photos/1880/portrait.jpg', f'documents/photos/portrait-back_{SID}.jpg'
+        self._photo_source_with_documents({alias: b'the back'})
+        manifest, text = self._held(alias, photo)
+        rc, _out, err = self._run_captured(self._RETYPE)
+        self.assertEqual((rc, manifest.read_text(encoding='utf-8')), (EXIT_CLEAN, text.replace(
+            alias, f'documents/census/portrait-back_{SID}.jpg').replace(
+            photo, f'documents/census/portrait_{SID.lower()}.jpg')), err)
+
+    def test_a_refile_that_fails_leaves_the_list_with_the_place_of_the_file(self) -> None:
+        # Two folders keep the scan home, and the second list will not take
+        # the line. Everything goes back, the first list too. When the file
+        # cannot go back, it stays home where it is.
+        old, new = f'documents/census/campaign-card_{SID}.jpg', 'photos/1880s/campaign-card.jpg'
+        self._install_photo_store()
+        _asset, record = self._write_doc_source()
+        first, text = self._held(old)
+        second = first.parent.with_name('2026-12-15_ross') / first.name
+        second.parent.mkdir()
+        second.write_text(text, encoding='utf-8', newline='\n')
+        before, real_move = record.read_bytes(), process._move_file
+
+        def write(path, text) -> None:
+            if path == second and new in text:
+                raise PermissionError('open in another program')
+            self._orig_write_text_exact(path, text)
+
+        def one_way(src, dest) -> None:
+            if '1880s' in Path(src).parts:
+                raise OSError('the drive is not there')
+            real_move(src, dest)
+        process.write_text_exact_atomic = write
+        rc, _out, err = self._run_captured([SID, '--to', 'photos', '--dest', '1880s'])
+        self.assertEqual((rc, record.read_bytes()), (EXIT_FAILURE, before), err)
+        self.assertEqual([m.read_text(encoding='utf-8') for m in (first, second)], [text, text])
+        with unittest.mock.patch.object(process, '_move_file', one_way):
+            rc, _out, err = self._run_captured([SID, '--to', 'photos', '--dest', '1880s'])
+        self.assertEqual((rc, first.read_text(encoding='utf-8')), (EXIT_FAILURE, text.replace(old, new)), err)
 
     # -- transactionality ------------------------------------------------------
 

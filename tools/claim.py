@@ -442,6 +442,7 @@ from _lib import (
     reapply_newline,
     resolve_root_arg,
     result_fail,
+    scan_person_merge_survivors,
     set_person_living,
     sqlite_cache_schema_status,
     write_text_exact_atomic,
@@ -3830,7 +3831,8 @@ def _held_for_questions(archive_root: Path,
     if not questions:
         return {}
     sids: dict[Path, str] = {}
-    merged: dict[str, str] = {}
+    # A merge leaves an old code where he wrote it, in the question or the claim.
+    merged = scan_person_merge_survivors(archive_root)
     claims = []
     for cid, (path, item) in candidates.items():
         if path not in sids:
@@ -3842,7 +3844,7 @@ def _held_for_questions(archive_root: Path,
                 sids[path] = ''
         persons = sorted(question_ref_ids([str(item.get('persons') or '')]))
         claims.append((cid, item.get('type'), sids[path] or None,
-                       [p for p in persons if p.startswith('p-')]))
+                       [merged.get(p, p) for p in persons if p.startswith('p-')]))
     found = identity_open_vitals(questions, claims, merged)
     out: dict[str, list[dict]] = {}
     for cid, by_person in found.items():

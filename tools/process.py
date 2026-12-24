@@ -303,6 +303,7 @@ from _lib import (
     find_archive_root,
     half_filed,
     half_written,
+    held_photos_moved,
     leftover_words,
     lost_source_words,
     photo_of_exiftool_tmp,
@@ -7336,6 +7337,10 @@ def process_refile(
     embed_keyword = to == _PHOTO_DIR
     keyword_supported = dest_path.suffix.lower() in PHOTO_EXTENSIONS
 
+    # A scan that stays home for somebody set aside is listed by its path.
+    moves = {stored_alias: new_alias, **{m['old_alias']: m['new_alias'] for m in retype_moves}}
+    held_lists = held_photos_moved(archive_root, moves)
+
     if dry_run:
         if embed_keyword and keyword_supported:
             _open_backup(archive_root, fha_config, backup)
@@ -7363,6 +7368,9 @@ def process_refile(
         for move in retype_moves:
             print(f'[dry-run] Would move {move["old_alias"]} -> {move["new_alias"]} '
                   f'(the {resolved_type} folder, with its record)')
+        for path, _before, _after in held_lists:
+            print('[dry-run] Would write its new path on the list of photos that stay home in '
+                  f'{_rel(path, archive_root)}')
         if new_record_path is not None:
             print(f'[dry-run] Would retype the record {current_type} -> {resolved_type} '
                   f'and move it to {_rel(new_record_path, archive_root)}')
@@ -7489,6 +7497,9 @@ def process_refile(
             new_record_path.parent.mkdir(parents=True, exist_ok=True)
             record_path.rename(new_record_path)
             record_moved = True
+
+        for path, _before, after in held_lists:
+            write_text_exact_atomic(path, after)
     except Exception as e:
         # Best-effort rollback that never claims more than it did. Every step is
         # attempted even when an earlier one fails, failures are collected rather
@@ -7583,6 +7594,14 @@ def process_refile(
             write_text_exact_atomic(record_home, record_text)
         except Exception:
             record_consistent = False
+        # A list of photos that stay home has each file where the record has it.
+        gone = {m['old_alias'] for m in (retype_left if file_home == src else retype_moved)}
+        if file_home != src:
+            gone.add(stored_alias)
+        where = dict((old, new) if old in gone else (new, old) for old, new in moves.items())
+        with contextlib.suppress(OSError):
+            for path, _before, after in held_photos_moved(archive_root, where):
+                write_text_exact_atomic(path, after)
 
         # 3b. A forward move that failed mid-copy can leave a partial destination
         #     file that `_move_file` could not remove (a locked handle on Windows).
@@ -7722,6 +7741,8 @@ def process_refile(
         print('Set restricted: dna on it, which keeps a DNA record out of what you share')
     for move in retype_moved:
         print(f'Moved {move["old_alias"]} -> {move["new_alias"]} with it')
+    for path, _before, _after in held_lists:
+        print(f'Wrote its new path on the list of photos that stay home in {_rel(path, archive_root)}')
     # The source's old folder, emptied by the moves above, goes too: an empty
     # folder named after the source left in the old type folder only makes
     # him wonder what was lost. rmdir never removes a folder that still holds

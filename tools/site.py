@@ -415,6 +415,7 @@ import hashlib
 import bisect
 import html
 import io
+import itertools
 import json
 import math
 import os
@@ -492,6 +493,11 @@ from _lib import (
     read_events,
     unlink_event_links,
     claim_people_verdict,
+    claim_people_with_roles,
+    claim_status,
+    creative_form_is_plural,
+    creative_work_is_picture,
+    record_keeps_its_page,
     indexed_claim_verdict,
     PLACE_DERIVED,
     PlaceRestriction,
@@ -534,7 +540,6 @@ from _lib import (
     source_original,
     ID_RE,
     spouse_parties,
-    SOURCE_TYPES,
     apply_private_fence,
     withhold_private_and_drafts,
     ASSET_ROOT_ALIASES,
@@ -636,7 +641,15 @@ from _lib import (
     TYPED_MARKS,
     read_record,
     read_restriction_marker,
+    SET_ASIDE_DIR,
+    held_photo_lines,
+    held_photos_trouble,
+    lost_held_photos_warning,
+    no_held_photos_warning,
+    read_held_photos,
     read_set_aside,
+    set_aside_people,
+    set_aside_photo_people,
     read_text_or_report,
     replace_with_retry,
     resolve_path,
@@ -651,6 +664,7 @@ from _lib import (
     yaml_list_link_text,
     strip_link_wrapper,
     same_name_key,
+    file_path_key,
     same_photo_key,
     scan_order, scan_rank, scan_variant,
     strip_unaccepted_drafts,
@@ -1605,33 +1619,6 @@ _VITAL_TYPES_SQL = "'birth','death','marriage','baptism','burial'"
 # duplicate's old id is held to the living person it was merged into (#237),
 # the same as a photo tag is (#236).
 _NO_REDACTED_PERSON_SQL = "AND NOT fha_claim_withheld(c.id)"
-
-# The source types whose page a kept claim may bring back when the source
-# names a living person (`prepare`): records that print a name, such as a
-# census. Not `photo` or `artifact`, which picture the people they name
-# (SPEC §21 withholds the photos naming a living person), and not a type the
-# archive does not know, which cannot say it is a document. A `creative-work`
-# is here when it is words (a poem, a song) and held to the photo rule when
-# it is a picture (`_SiteBuilder._creative_work_is_picture`): a drawing of a
-# living grandson pictures him.
-_REPUBLISHABLE_SOURCE_TYPES = SOURCE_TYPES - {'photo', 'artifact', 'dna'}
-
-# A creative work's forms (SPEC §14: its `subtype:`), matched word by word
-# (`_creative_form_words`). A work is written only when its form has a word
-# from the written list and none from the picture list
-# (`_SiteBuilder._creative_work_is_picture`); any other form, or none, is held
-# to the photo rule when the work has a picture. The picture list also tells
-# the two apart for a form like "illustrated poem", and both lists say when a
-# form is plural ("Sketches by ...").
-_CREATIVE_PICTURE_FORMS = frozenset({
-    'drawing', 'painting', 'needlework', 'embroidery', 'sampler', 'sketch', 'portrait',
-    'watercolor', 'watercolour', 'etching', 'engraving', 'print', 'collage', 'cartoon',
-    'sculpture', 'carving', 'quilt', 'tapestry', 'photograph', 'canvas', 'charcoal',
-    'pastel', 'crayon', 'illustration', 'illustrated', 'silhouette', 'miniature',
-    'lithograph', 'woodcut', 'mural', 'picture', 'image'})
-_CREATIVE_WORD_FORMS = frozenset({
-    'poem', 'song', 'story', 'essay', 'memoir', 'hymn', 'verse', 'play', 'novel',
-    'lyric', 'lyrics', 'speech', 'sermon', 'diary', 'journal', 'letter', 'book'})
 
 # Ownership stamp written into the output dir after every successful build.
 # `_reset_output` clears generic-named subtrees (sources/, media/, ...), so a
@@ -9772,44 +9759,6 @@ def _creative_work_noun(subtype) -> str:
     return form or 'work'
 
 
-_FORM_SPLIT_RE = re.compile(r'[\s_\-/,&]+')
-
-
-def _singulars(word: str) -> set[str]:
-    """A word as written and the singulars it may be the plural of:
-    "embroideries" embroidery, "sketches" sketch, "poems" poem."""
-    out = {word}
-    if len(word) > 3 and word.endswith('ies'):
-        out.add(word[:-3] + 'y')
-    if len(word) > 3 and word.endswith('es'):
-        out.add(word[:-2])
-    if len(word) > 3 and word.endswith('s'):
-        out.add(word[:-1])
-    return out
-
-
-def _creative_form_words(form: str) -> set[str]:
-    """The words of a creative work's form to look up in the form lists:
-    each word split at spaces and hyphens, the whole form with those taken
-    out ("water colour" is watercolour), and the singulars of each
-    ("pencil sketches" gives sketch)."""
-    text = str(form or '').lower().strip()
-    words = [w for w in _FORM_SPLIT_RE.split(text) if w]
-    if len(words) > 1:
-        words.append(''.join(words))
-    return {s for w in words for s in _singulars(w)}
-
-
-def _creative_form_is_plural(form: str) -> bool:
-    """Whether a form names several works ("drawings", "speeches", "song
-    lyrics"): its last word is the plural of a listed form, or "lyrics"."""
-    last = ([w for w in _FORM_SPLIT_RE.split(str(form or '').lower().strip()) if w] or [''])[-1]
-    if last == 'lyrics':
-        return True
-    forms = _CREATIVE_PICTURE_FORMS | _CREATIVE_WORD_FORMS
-    return last not in forms and bool((_singulars(last) - {last}) & forms)
-
-
 def _creative_work_words(subtype, makers_html: str) -> str:
     """The "Kind of record" fact of a creative work on the family site
     (SPEC §14: presented as the work, by its maker, never as an account
@@ -9818,7 +9767,7 @@ def _creative_work_words(subtype, makers_html: str) -> str:
     the makers' names, already escaped and linked."""
     noun = _creative_work_noun(subtype)
     kind = 'creative work' if noun == 'work' else noun
-    if _creative_form_is_plural(kind):
+    if creative_form_is_plural(kind):
         words = _escape(kind[:1].upper() + kind[1:])
     else:
         words = ('An ' if kind[:1] in 'aeiou' else 'A ') + _escape(kind)
@@ -11280,12 +11229,18 @@ class _SiteBuilder:
         self._filed_groups: dict[str, bool] = {}
         # Photo groups held back because a version belongs to a withheld
         # source (`_group_withheld`), and what is read to tell when a photo
-        # is one of a record that was set aside: those records, the photos
-        # they list, and the photos the records with pages here list.
+        # is one of a record or a person that was set aside: those, the
+        # photos the records list, who is in a photo by the codes in it, the
+        # photos each MANIFEST.md keeps home, and the photos the records with
+        # pages here list.
         self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
         self._set_aside_ids: dict = {}
+        self._set_aside_people: dict = {}
         self._set_aside_photos: dict[str, list[str]] | None = None
+        self._held_lists: dict = {}
+        self._held_by_name: dict[str, list[tuple[str, str, Path, bool]]] = {}
         self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
+        self._shown_aside_cache: dict[str, list[str]] | None = None
         self._listed_photos: set[str] | None = None
         # The records another was merged into (`_noted_picture`).
         self._joined_sources: set[str] | None = None
@@ -11302,7 +11257,6 @@ class _SiteBuilder:
         # way, each read once per build (a quick build or the workbench makes
         # a new builder, so none of this outlives the index it was read from).
         self._survivors_cache: dict[str, str] | None = None
-        self._claim_source_cache: dict[str, str] | None = None
         self._source_file_rows_cache: list | None = None
         self._sources_by_lower_path: dict[str, list] | None = None
         self._photo_rows_by_source: dict[str, list] | None = None
@@ -11573,22 +11527,20 @@ class _SiteBuilder:
         # Sources that name a living person and get a page only because a
         # claim on them is kept (SPEC §21).
         self._sources_naming_living: set[str] = set()
-        # Those of them that have a page on this shared build: the page shows
-        # the record as any other (its words and scan too, SPEC §21) but
-        # never lists, links or labels the living people it names.
-        self._kept_home: set[str] = set()
+        # Those of them that have a page on this shared build, with everyone
+        # each of them names: the page shows the record as any other (its
+        # words and scan too, SPEC §21) but never lists, links or labels the
+        # living people it names.
+        self._kept_home: dict[str, set[str]] = {}
         # The withheld claims that are a hidden person's own birth or
-        # baptism (`_hidden_birth_claims`): their record's date shows as a
-        # year, and no fact on it gives that day (SPEC §21).
-        self._hidden_births: set[str] = set()
+        # baptism (`_decide_privacy`), each with its record: the record's
+        # date shows as a year, and no fact on it gives that day (SPEC §21).
+        self._hidden_births: dict[str, str] = {}
         # Who a shared build withholds, as the `fha_person_redacted` filter
         # reads it, and the claims whose dates `_year_only_facts` cut: kept
         # for `fha site --both`, which watches both (`_watch_both_sites`).
         self._redacted_ids: set[str] = set()
         self._cut_claim_ids: set[str] = set()
-        # Who else each record names, outside `people:` and its claims'
-        # `persons:` (`_source_extra_named_pids`).
-        self._source_extra_named: dict[str, set[str]] = {}
         self.restricted_claims: set[str] = set()         # claim ids withheld
         # A family recording plays on the shared site only when SPEC §19
         # allows it: sid -> {'speakers': [pid], 'recording_ok': bool,
@@ -11945,8 +11897,18 @@ class _SiteBuilder:
         not touched: SPEC has its own rules for those.
 
         The files that use each number are kept in `missing_people`, for the
-        line the build ends with (`_missing_people_message`)."""
+        line the build ends with (`_missing_people_message`). The manual in
+        `docs/`, the skills, an older copy of either and the pages at the top
+        of the archive show example numbers that belong to nobody. The site
+        prints none of those files, so their numbers do not count
+        (`from_records`)."""
         uses: dict[str, set[str]] = {}
+
+        def from_records(rows):
+            for pid, path in rows:
+                top, inside, _ = str(path).replace('\\', '/').partition('/')
+                if inside and top != 'docs' and not top.startswith('.'):
+                    yield pid, path
 
         def note(rows) -> None:
             for pid, path in rows:
@@ -11965,7 +11927,7 @@ class _SiteBuilder:
                 "SELECT DISTINCT token, path FROM citations WHERE kind = 'P' AND path NOT IN "
                 '(SELECT path FROM person_files WHERE generated = 1)'):
             try:
-                note(self.conn.execute(sql))
+                note(from_records(self.conn.execute(sql)))
             except sqlite3.OperationalError:
                 pass    # an index from before the table: nothing to read there
         for sid in self._recording_source_ids():
@@ -11973,22 +11935,26 @@ class _SiteBuilder:
             if rec is not None:
                 note((ref, self.source_meta[sid]['path'])
                      for ref in self._resolve_person_refs(rec['meta'].get('speakers'))[1])
-        # A photo keeps the number of a person set aside on purpose (SPEC §9),
-        # so that one is held back like the rest but not reported.
-        in_records = set(uses)
         photos = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
         if photos is not None:
             try:
                 note(photos.execute('SELECT DISTINCT person_ref, path FROM photo_people').fetchall())
             except sqlite3.DatabaseError:
                 pass    # an unreadable catalog: its own warning says so
-        set_aside = read_set_aside(self.archive_root) if set(uses) - in_records else {}
+        # Somebody set aside (SPEC §9) is not missing, though a photo keeps
+        # their number and so may a generated line. Their record is in the
+        # folder, and it says whether they are held back (`_pid_is_redacted`).
+        if uses:
+            self._photos_listed_aside()     # reads who was set aside
         for pid, paths in sorted(uses.items()):
+            aside = pid in self._set_aside_people
+            if aside and not self._pid_is_redacted(pid):
+                continue
             self.person_meta[pid] = {
                 'id': pid, 'name': '', 'surname': '', 'sex': '', 'living': 'unknown',
                 'tier': 'stub', 'status': 'active', 'merged_into': None, 'path': '',
                 'broken': 'missing'}
-            if pid in in_records or pid not in set_aside:
+            if not aside:
                 self.missing_people[pid] = sorted(paths)
 
     def _has_record(self, pid: str) -> bool:
@@ -12034,64 +12000,33 @@ class _SiteBuilder:
         # Kept for `fha site --both`, which watches what that filter holds back.
         self._redacted_ids = redacted_ids
 
-        # Build the set of source ids that name a withheld person - checked via both the
-        # explicit source_people table (frontmatter `people:`) and via claim_persons
-        # (claims attached to the source that name a withheld participant).
+        # The sources that get no page for somebody they name (SPEC §21).
         source_living: set[str] = set()
         if not self.linked:
-            # Everyone else the record names: `roles:` alone, `speakers:`,
-            # face tags on its pictures (`_source_extra_named_pids`).
-            self._source_extra_named = self._source_extra_named_pids()
-            for sid_, pids_ in self._source_extra_named.items():
-                if pids_ & redacted_ids:
-                    source_living.add(sid_)
-            # And whoever a name it leaves open can mean, when this site
-            # withholds them (`_lib.open_name_people`): the record then counts
-            # as naming that person.
-            open_people = [row for row in open_name_people(self.conn) if row[2] in redacted_ids]
-            for sid_, _cid, pid_, _role in open_people:
-                self._source_extra_named.setdefault(sid_, set()).add(pid_)
-                source_living.add(sid_)
-            for row in self.conn.execute(
-                "SELECT sp.source_id FROM source_people sp "
-                "WHERE fha_person_redacted(sp.person_id)"
-            ):
-                source_living.add(row['source_id'])
-            for row in self.conn.execute(
-                "SELECT DISTINCT c.source_id FROM claims c "
-                "JOIN claim_persons cp ON c.id = cp.claim_id "
-                "WHERE fha_person_redacted(cp.person_id) AND c.source_id IS NOT NULL"
-            ):
-                source_living.add(row['source_id'])
-            # Also mark sources naming a person-level restricted person
-            # (deceased but carrying `restricted: by-request`) - or a merged
-            # duplicate of one - as hard-restricted. The person's page is
-            # suppressed by _person_is_redacted; the source's facts must
-            # follow suit so they don't leak through a relative's timeline.
             restricted_ids = set(self.restricted_persons) | {
                 pid for pid, row in self.person_meta.items()
                 if any(r['id'] in self.restricted_persons for r in self._merge_chain(row))}
-            if restricted_ids:
-                placeholders = ','.join('?' * len(restricted_ids))
-                rp = sorted(restricted_ids)
-                for row in self.conn.execute(
-                    f"SELECT sp.source_id FROM source_people sp WHERE sp.person_id IN ({placeholders})",
-                    rp,
-                ):
-                    source_living.add(row['source_id'])
-                    self.restricted_person_sources.add(row['source_id'])
-                for row in self.conn.execute(
-                    f"SELECT DISTINCT c.source_id FROM claims c "
-                    f"JOIN claim_persons cp ON c.id = cp.claim_id "
-                    f"WHERE cp.person_id IN ({placeholders}) AND c.source_id IS NOT NULL",
-                    rp,
-                ):
-                    source_living.add(row['source_id'])
-                    self.restricted_person_sources.add(row['source_id'])
-                for sid_, pids_ in self._source_extra_named.items():
-                    if pids_ & restricted_ids:
-                        source_living.add(sid_)
-                        self.restricted_person_sources.add(sid_)
+            # A person `roles:` names whom `persons:` leaves out (lint's W133)
+            # is still named by the claim, so the verdict counts them too.
+            people: dict[str, list] = {}
+            for cid, pid, role in itertools.chain(self.conn.execute(
+                    'SELECT claim_id, person_id, role FROM claim_persons ORDER BY claim_id, position'),
+                    self._claim_role_people()):
+                people.setdefault(cid, []).append((pid, role))
+            # Everyone each record names, in its `people:`, in a claim, or
+            # elsewhere (`_source_extra_named_pids`).
+            named = self._source_extra_named_pids()
+            for sid, pid in self.conn.execute('SELECT source_id, person_id FROM source_people'):
+                named.setdefault(sid, set()).add(pid)
+            # And whoever a name that a record leaves open can mean, when this
+            # site withholds them (`_lib.open_name_people`): a birth that names
+            # only "Calvin Hartley", when two people go by that name and one is
+            # living, may be the living one's.
+            for sid, cid, pid, role in open_name_people(self.conn):
+                if pid in redacted_ids:
+                    named.setdefault(sid, set()).add(pid)
+                    if cid:
+                        people.setdefault(cid, []).append((pid, role))
 
             # A child's birth stays on the shared site when her godmother is
             # still alive, and a census stays on a dead father's page when
@@ -12101,87 +12036,60 @@ class _SiteBuilder:
             # (`_lib.claim_people_verdict`, SPEC §21) and handed to SQL as
             # `fha_claim_withheld(id)` for the claim filters
             # (`_NO_REDACTED_PERSON_SQL`).
-            people: dict[str, list] = {}
-            for row in self.conn.execute(
-                    'SELECT claim_id, person_id, role FROM claim_persons '
-                    'ORDER BY claim_id, position'):
-                people.setdefault(row['claim_id'], []).append((row['person_id'], row['role']))
-            # A person `roles:` names whom `persons:` leaves out (lint's W133)
-            # is still named by the claim, so the verdict counts them too.
-            for cid_, pid_, role_ in self._claim_role_people():
-                people.setdefault(cid_, []).append((pid_, role_))
-            # And a birth that names only "Calvin Hartley", when two people go
-            # by that name and one is living, may be the living one's.
-            for _sid, cid_, pid_, role_ in open_people:
-                if cid_:
-                    people.setdefault(cid_, []).append((pid_, role_))
-            types = dict(self.conn.execute('SELECT id, type FROM claims').fetchall())
-            negated = {r[0] for r in self.conn.execute(
-                'SELECT id FROM claims WHERE COALESCE(negated, 0) = 1')}
-            for cid, rows in people.items():
+            told: dict[str, list[str]] = {}
+            for cid, sid, ctype, accepted, negated in self.conn.execute(
+                    "SELECT id, source_id, type, status = 'accepted', negated FROM claims"):
+                pairs = claim_role_pairs(people.get(cid, ()))
+                named.setdefault(sid, set()).update(pid for pid, _role in pairs)
                 verdict = claim_people_verdict(
-                    types.get(cid), claim_role_pairs(rows),
-                    withheld=redacted_ids.__contains__, restricted=restricted_ids.__contains__)
-                if verdict == CLAIM_UNWORDED and cid in negated:
-                    # "Thomas did not live in Riverside" is told only by its
-                    # wording; shown without it, the page would say he did.
-                    # A confirmed absence naming a living person stays home.
-                    verdict = CLAIM_WITHHELD
+                    ctype, pairs, withheld=redacted_ids.__contains__,
+                    restricted=restricted_ids.__contains__, negated=bool(negated))
                 if verdict in (CLAIM_UNWORDED, CLAIM_WITHHELD):
                     self._claim_verdicts[cid] = verdict
-            self._hidden_births = self._hidden_birth_claims(people, types, redacted_ids)
+                # Who a birth is about is the privacy reading: the `child`,
+                # and, failing closed, anyone it names with no role, so an
+                # older birth naming the baby and her father with no `roles:`
+                # still counts.
+                if (verdict == CLAIM_WITHHELD and str(ctype or '').lower() in ('birth', 'baptism')
+                        and not redacted_ids.isdisjoint(claim_subjects(ctype, pairs))):
+                    self._hidden_births[cid] = sid
+                if pairs and accepted and normalize_id(str(cid)) not in self.restricted_claims:
+                    told.setdefault(sid, []).append(verdict)
 
-            # The source of a kept claim gets its page and its citation,
-            # like any other (SPEC §21): the census is part of the dead
-            # father's story, and so is his obituary that names his living
-            # widow, whether the kept claim names her (a census kept without
-            # its wording) or only him (his death). The page may show the
-            # record's own text and scan, which can print the living
-            # people's names, but never lists, links or labels them
-            # (`build_source_page` names only the people
-            # `_shown_claim_people` allows). A source with no kept claim,
-            # or naming a restricted person, keeps the rule above: a living
-            # son's own birth certificate gets no page.
-            # Nor does a photograph naming a living person: its picture is of
-            # him, not a record that prints his name, and SPEC §21 withholds
-            # the photos naming him (the photo catalog's living-tag check
-            # fails open when there is no catalog, so it cannot stand guard).
-            # An `artifact` (a framed print, an heirloom) is pictured the same
-            # way, and a type the archive does not know (`photograph`, a typo
-            # lint reports) cannot say it is a document, so neither comes back.
-            restricted_claim_ids = self.restricted_claims
-            for row in self.conn.execute(
-                    "SELECT id, source_id FROM claims "
-                    "WHERE status = 'accepted' AND source_id IS NOT NULL"):
-                meta = self.source_meta.get(row['source_id'])
-                stype = (meta['source_type'] or '').strip().lower() if meta is not None else ''
-                if stype not in _REPUBLISHABLE_SOURCE_TYPES or (
-                        stype == 'creative-work'
-                        and self._creative_work_is_picture(row['source_id'])):
-                    continue
-                if (self._claim_verdicts.get(row['id']) != CLAIM_WITHHELD
-                        and row['id'] in people
-                        and normalize_id(str(row['id'])) not in restricted_claim_ids
-                        and row['source_id'] not in self.restricted_person_sources):
-                    if row['source_id'] in source_living:
-                        self._sources_naming_living.add(row['source_id'])
-                    source_living.discard(row['source_id'])
+            # A record that names a restricted person (deceased but carrying
+            # `restricted: by-request`), or a merged duplicate of one, is
+            # hard-restricted: the person's page is suppressed by
+            # _person_is_redacted, and the record's facts must follow suit so
+            # they don't leak through a relative's timeline. The record of a
+            # kept claim gets its page and its citation, like any other
+            # (`_lib.record_keeps_its_page`). The page may show the record's
+            # own text and scan, which can print the living people's names,
+            # but never lists, links or labels them (`build_source_page`
+            # names only the people `_shown_claim_people` allows). The photo
+            # catalog's living-tag check cannot stand guard over a
+            # photograph, since it fails open when there is no catalog.
+            for sid, pids in named.items():
+                if not restricted_ids.isdisjoint(pids):
+                    self.restricted_person_sources.add(sid)
+                elif not redacted_ids.isdisjoint(pids):
+                    keeps = record_keeps_its_page(
+                        self.source_meta.get(sid, {}).get('source_type'), told.get(sid, ()),
+                        lambda: creative_work_is_picture(self._creative_work_form(sid), [
+                            r[0] for r in self.conn.execute(
+                                'SELECT path FROM source_files WHERE source_id = ?', (sid,))]))
+                    (self._sources_naming_living if keeps else source_living).add(sid)
         verdicts = self._claim_verdicts
         self.conn.create_function('fha_claim_withheld', 1,
                                   lambda cid: verdicts.get(cid) == CLAIM_WITHHELD,
                                   deterministic=True)
 
-        for sid, row in self.source_meta.items():
-            if self.linked or not self._source_is_redacted(row):
-                # Standalone: also exclude sources naming a living person,
-                # unless they carry a record kept above.
-                if not self.linked and sid in source_living:
-                    continue
+        for sid in self.source_meta:
+            if self.linked or not (self._source_hard_restricted(sid) or sid in source_living):
                 self.source_pages.add(sid)
         if not self.linked:
-            self._kept_home = {sid for sid in self._sources_naming_living
-                               if sid in self.source_pages}
+            self._kept_home = {sid: named[sid] for sid in self._sources_naming_living & self.source_pages}
             self._year_only_kept_dates()
+            self._warn_held_photos()
 
     def _claim_role_people(self) -> list[tuple[str, str, str]]:
         """(claim id, person id, roles) for each person a claim's `roles:`
@@ -12201,14 +12109,6 @@ class _SiteBuilder:
             self._survivors_cache = index_merge_survivors(self.conn)
         return self._survivors_cache
 
-    def _claim_sources(self) -> dict[str, str]:
-        """{claim id: source id} for every claim that has a source, read once
-        per build (`prepare` asks three times)."""
-        if self._claim_source_cache is None:
-            self._claim_source_cache = dict(self.conn.execute(
-                'SELECT id, source_id FROM claims WHERE source_id IS NOT NULL').fetchall())
-        return self._claim_source_cache
-
     def _source_file_rows(self) -> list:
         """(source id, path) of every file a source lists, in the index's
         order, read once per build."""
@@ -12219,22 +12119,17 @@ class _SiteBuilder:
 
     def _source_extra_named_pids(self) -> dict[str, set[str]]:
         """{source id: person ids} for the people a record names outside
-        `people:` and its claims' `persons:`: a claim's `roles:` alone, the
-        `speakers:` of its recordings, and the face tags on its pictures in
-        the photo catalog (SPEC §21: a record naming a living person anywhere
-        names them). Merges followed to the survivor's id too."""
+        `people:` and its claims: the `speakers:` of its recordings, and
+        those the photo catalog ties to its pictures, or did until another
+        record of the picture was set aside (`_shown_aside`; SPEC §21: a
+        record naming a living person anywhere names them)."""
         out: dict[str, set[str]] = {}
 
         def add(sid: str, pid) -> None:
             pid = normalize_id(str(pid or ''))
             if pid and sid in self.source_meta:
-                out.setdefault(sid, set()).update({pid, self._merge_survivor(pid)}
-                                                  if pid in self.person_meta else {pid})
+                out.setdefault(sid, set()).add(pid)
 
-        claim_source = self._claim_sources()
-        for cid, pid, _role in self._claim_role_people():
-            if cid in claim_source:
-                add(claim_source[cid], pid)
         for sid in self._recording_source_ids():
             rec = self._recording_record(sid)
             if rec is not None:
@@ -12249,10 +12144,17 @@ class _SiteBuilder:
                         tags.setdefault(_live_alias(str(path or '')), set()).add(str(ref))
             except sqlite3.DatabaseError:
                 tags = {}
+            for path, people in self._shown_aside().items():
+                tags.setdefault(path, set()).update(people)
             if tags:
+                # A record no longer names somebody who was set aside, though
+                # its photo has their number. The photo alone stays home for
+                # them (`_aside_with`).
+                gone = {pid for pid in self._set_aside_people if not self._has_record(pid)}
                 for sid, path in self._source_file_rows():
                     for ref in tags.get(str(path), ()):
-                        add(sid, ref)
+                        if normalize_id(ref) not in gone:
+                            add(sid, ref)
         return out
 
     def _recording_source_ids(self) -> list[str]:
@@ -12279,22 +12181,6 @@ class _SiteBuilder:
                     rec = None
             cache[sid] = rec
         return cache[sid]
-
-    def _hidden_birth_claims(self, people: dict, types: dict, hidden: set[str]) -> set[str]:
-        """The withheld claims that are a living, unknown or restricted
-        person's own birth or baptism, SPEC §21's list. Who a birth is about
-        is the privacy reading (`_lib.claim_subjects`): the `child`, and,
-        failing closed, anyone it names with no role, so an older birth
-        naming the baby and her father with no `roles:` still counts."""
-        out: set[str] = set()
-        for cid, rows in people.items():
-            if (str(types.get(cid) or '').lower() not in ('birth', 'baptism')
-                    or self._claim_verdicts.get(cid) != CLAIM_WITHHELD):
-                continue
-            if any(pid in hidden for pid in claim_subjects(types.get(cid),
-                                                           claim_role_pairs(rows))):
-                out.add(cid)
-        return out
 
     def _own_dated_vital(self, cid: str, ctype) -> bool:
         """Is this a vital claim that says whose own day it is, so it keeps
@@ -12390,9 +12276,7 @@ class _SiteBuilder:
         (SPEC §21). Its sort key starts the year, so its place among the
         year's records says nothing of the day. Its own words and scan are
         the record's, not the site's, and show as written."""
-        sids = {sid for cid, sid in self._claim_sources().items()
-                if cid in self._hidden_births}
-        for sid in sorted(sids & self.source_pages):
+        for sid in sorted(self.source_pages.intersection(self._hidden_births.values())):
             row = self.source_meta[sid]
             if not row['date_edtf'] and not row['date_min']:
                 continue
@@ -15845,8 +15729,7 @@ class _SiteBuilder:
         # A name that is nobody in the tree counts as living (SPEC §19): a
         # record kept for the dead while it names the living never lists it.
         # A number with no record beside it says nothing about that name.
-        unresolved_ok = not self._withholds(
-            lambda: sid in self._kept_home and self._names_withheld_record(sid))
+        unresolved_ok = not self._withholds(lambda: self._names_withheld_record(sid))
         for pid, name, kind in listed:
             if kind == 'known':
                 add_person(pid, ())
@@ -15884,13 +15767,11 @@ class _SiteBuilder:
         return out
 
     def _names_withheld_record(self, sid: str) -> bool:
-        """Does this source name anyone the shared site withholds who has a
-        record (rather than only numbers with none, `_add_missing_people`)?"""
-        named = {r[0] for r in self.conn.execute(
-            'SELECT person_id FROM source_people WHERE source_id = ? UNION '
-            'SELECT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id '
-            'WHERE c.source_id = ?', (sid, sid))} | self._source_extra_named.get(sid, set())
-        return any(pid in self._redacted_ids and self._has_record(pid) for pid in named)
+        """Has this source a page (`_kept_home`) though it names somebody the
+        shared site withholds who has a record (rather than only numbers with
+        none, `_add_missing_people`)?"""
+        return any(pid in self._redacted_ids and self._has_record(pid)
+                   for pid in self._kept_home.get(sid, ()))
 
     def _note_related_sources(self, sid: str, row, shown_rows: list) -> bool:
         """Remember which records to show under "Related records" on this
@@ -16574,23 +16455,6 @@ class _SiteBuilder:
                     form = ''
             self._creative_forms[sid] = _creative_work_noun(form)
         return self._creative_forms[sid]
-
-    def _creative_work_is_picture(self, sid: str) -> bool:
-        """Whether a creative work is held to the photo rule, so a living
-        person it names keeps it home the way a photo of them does (SPEC
-        §21). Privacy errs toward home: a work is written (a poem, a song,
-        `_CREATIVE_WORD_FORMS`) only when a word of its form says so and no
-        word names a picture (`_CREATIVE_PICTURE_FORMS`, `_creative_form_words`).
-        Any other work (a drawing, a form no list knows, no `subtype:` at
-        all) follows the photo rule whenever it has a picture file, typed
-        words or not; with no picture it has only words to show, and the
-        record rule applies."""
-        words = _creative_form_words(self._creative_work_form(sid))
-        if words & _CREATIVE_WORD_FORMS and not words & _CREATIVE_PICTURE_FORMS:
-            return False
-        return any(Path(f['path'] or '').suffix.lower() in _PICTURE_SUFFIXES
-                   for f in self.conn.execute(
-                       'SELECT path FROM source_files WHERE source_id = ?', (sid,)))
 
     def _words_kept_home(self, sid: str) -> bool:
         """Whether this build withholds the record's words: the source holds
@@ -26368,7 +26232,7 @@ class _SiteBuilder:
     def _judge_group(self, key: str) -> tuple[bool, set[str], set[Path]]:
         """`_group_withheld_here`'s reading of one group: (is it held back
         whole, the photos in it (`_lib.same_photo_key`) whose record was set
-        aside and that no other has, the set-aside records read to tell)."""
+        aside and that no other has, the files read or looked for to tell)."""
         conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
         rows: list = []
         if conn is not None:
@@ -26384,7 +26248,6 @@ class _SiteBuilder:
         if self._published_lower is None:
             self._published_lower = {s.lower() for s in self.source_pages}
         published = self._published_lower
-        aside = self._photos_listed_aside()
         no_record: set[str] = set()
         read: set[Path] = set()
         for path, sid in rows:
@@ -26392,16 +26255,15 @@ class _SiteBuilder:
             code = self._kept_source(normalize_id(str(sid))) if sid else ''
             here = code in published
             code = '' if here else code
-            photo = same_photo_key(_live_alias(path)) if code or aside else ''
-            gone = aside.get(photo, []) + ([code] if code else [])
-            for source in gone:
-                was_open, record = self._set_aside_code(source)
+            gone = self._aside_with(_live_alias(path), read) + ([code] if code else [])
+            for one in gone:
+                was_open, record = self._set_aside_code(one)
                 if record is not None:
                     read.add(record)
                 if not was_open:
                     return True, no_record, read
-            if gone and not here and photo not in self._photos_listed_here():
-                no_record.add(photo)
+            if gone and not here and same_photo_key(_live_alias(path)) not in self._photos_listed_here():
+                no_record.add(same_photo_key(_live_alias(path)))
             # The SOURCE: keyword or the file itself, never a name alone.
             try:
                 disk = resolve_path(_live_alias(path), self.fha_config, self.archive_root)
@@ -26420,11 +26282,33 @@ class _SiteBuilder:
         return self._listed_photos
 
     def _photos_listed_aside(self) -> dict[str, list[str]]:
-        """{photo (`_lib.same_photo_key`): the records in `set-aside/` that
-        list it}. Read once per build, with what was set aside."""
+        """{file (`_lib.file_path_key`): the records in `set-aside/` that
+        list it, and the manifests there that keep it home for somebody
+        (`photos_held:`; `_set_aside_code` answers no for them)}. The other
+        versions of a photo are held by its group in the photo catalog
+        (`_judge_group`), so one that has a record of its own is judged by
+        that. Read once per build, with what was set aside, and with
+        `_held_by_name`: {file name: (the manifest, the photo as it lists
+        it, its place on disk, whether it is gone from there)}."""
         if self._set_aside_photos is None:
             self._set_aside_photos = {}
             self._set_aside_ids = read_set_aside(self.archive_root)
+            self._set_aside_people = set_aside_people(self.archive_root, self._set_aside_ids)
+            self._held_lists = read_held_photos(self.archive_root)
+            # No record in the archive changes when he edits a list or a person
+            # there, or puts a folder back from a backup, so a quick build has
+            # to look at these too.
+            for path in (SET_ASIDE_DIR, *self._held_lists, *(
+                    f'{gone.folder}/{gone.path}' for pid, gone in self._set_aside_ids.items()
+                    if pid in self._set_aside_people)):
+                self._note_external(self.archive_root / path)
+            for manifest, held in self._held_lists.items():
+                self._set_aside_codes[manifest] = False, self.archive_root / manifest
+                for photo in held.photos or ():
+                    was = resolve_path(photo, self.fha_config, self.archive_root)
+                    self._held_by_name.setdefault(was.name.casefold(), []).append(
+                        (manifest, photo, was, not was.is_file()))
+                    self._set_aside_photos.setdefault(file_path_key(photo), []).append(manifest)
             for sid, entry in self._set_aside_ids.items():
                 if not sid.startswith('s-') or not entry.path:
                     continue
@@ -26436,35 +26320,141 @@ class _SiteBuilder:
                 for item in files if isinstance(files, list) else []:
                     if isinstance(item, dict) and item.get('file'):
                         self._set_aside_photos.setdefault(
-                            same_photo_key(str(item['file'])), []).append(sid)
+                            file_path_key(str(item['file'])), []).append(sid)
         return self._set_aside_photos
+
+    def _shown_aside(self) -> dict[str, list[str]]:
+        """{photo: the people in it by the codes it carries, though the photo
+        catalog does not say so} (`_lib.set_aside_photo_people`): those with a
+        record here, and those set aside whom this site withholds. Read once
+        per build, from the fresh or out-of-date catalog."""
+        if self._shown_aside_cache is None:
+            self._shown_aside_cache = {}
+            self._photos_listed_aside()
+            conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+            if conn is not None:
+                with contextlib.suppress(sqlite3.DatabaseError):
+                    for path, people in set_aside_photo_people(
+                            conn, self.archive_root, self._set_aside_ids).items():
+                        here, gone = self._resolve_person_refs(people)
+                        self._shown_aside_cache[path] = here + [
+                            pid for pid in map(normalize_id, gone) if self._pid_is_redacted(pid)]
+        return self._shown_aside_cache
+
+    def _aside_with(self, path: str, read: set[Path]) -> list[str]:
+        """What was set aside with the photo at `path` (`_photos_listed_aside`),
+        and whoever is in it by its codes whom this site withholds
+        (`_shown_aside`).
+        He may move a photo that stays home for somebody (`photos_held:`), so
+        when one is no longer where the manifest lists it, a photo with its
+        file name is taken for it. `read` takes the places looked at."""
+        listed, named = self._photos_listed_aside(), self._held_by_name.get(posixpath.basename(path).casefold(), [])
+        read.update(was for _manifest, _photo, was, _gone in named)
+        return (listed.get(file_path_key(path), []) + [manifest for manifest, _photo, _was, gone in named if gone]
+                + list(filter(self._pid_is_redacted, self._shown_aside().get(path, ()))))
+
+    def _photos_by_name(self, names: set[str]) -> tuple[dict[str, list[str]], set[str]]:
+        """({file name: the photos and scans on disk that have it}, the names
+        of those that a page would show if nothing kept them home), for these
+        file names, from the records and the fresh or out-of-date catalog."""
+        found: dict[str, dict[str, str]] = {}
+        shows: set[str] = set()
+        if not names:
+            return {}, shows
+        known = {(str(path), sid in self.source_pages) for sid, path in self._source_file_rows()}
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        if conn is not None:
+            with contextlib.suppress(sqlite3.DatabaseError):
+                known.update((row['path'], conn is self.photos_conn and self._group_may_ship(row)) for row in
+                             conn.execute('SELECT group_id, path, source_id FROM photos WHERE path NOT LIKE ?',
+                                          (f'{_MISSING_PREFIX}%',))
+                             if posixpath.basename(row['path']).casefold() in names)
+        for path, would_show in sorted(known):
+            name = posixpath.basename(path).casefold()
+            if name in names and resolve_path(path, self.fha_config, self.archive_root).is_file():
+                found.setdefault(name, {})[path.casefold()] = path
+                shows |= {name} if would_show else set()
+        return {name: list(paths.values()) for name, paths in found.items()}, shows
+
+    def _warn_held_photos(self) -> None:
+        """Say when a list of the photos that stay home for the people set
+        aside (`photos_held:`) is out of date, with the lines to write where
+        there are any:
+
+        - a listed photo that is gone from its place keeps home every photo
+          with its file name (`_aside_with`), also one that would show;
+        - and none at all when no photo has its file name.
+
+        Say too when a folder with somebody this site withholds has no list,
+        and when a list still keeps photos home though everyone it was made
+        for is back, since he may not know why they are missing."""
+        aside = self._photos_listed_aside()
+        # With a drive not connected nobody can tell, and none of it shows.
+        there = {top: resolve_path(top, self.fha_config, self.archive_root).is_dir()
+                 for top in ('photos', 'documents')}
+        gone: dict[str, dict[str, list[str]]] = {}
+        for name, listed in self._held_by_name.items():
+            for manifest, photo, _was, is_gone in listed:
+                if is_gone and there.get(re.split(r'[\\/]', photo)[0].casefold(), True):
+                    old = gone.setdefault(manifest, {}).setdefault(name, [])
+                    old += [photo] if photo not in old else []
+        found, shows = self._photos_by_name({name for names in gone.values() for name in names})
+        for manifest, held in self._held_lists.items():
+            undo = f'`fha set-aside --undo {manifest.split("/")[1]}`'
+            if not held.listed and any(map(self._pid_is_redacted, held.people)):
+                self.messages.append(no_held_photos_warning(manifest, 'site'))
+            if held.photos and held.people and all(map(self._has_record, held.people)):
+                self.messages.append(
+                    f'NOTE: {manifest} still keeps photos off this site ({len(held.photos)}), though everyone set '
+                    f'aside there is back. To end that, run {undo}, or take their lines out from under '
+                    f'`photos_held:`: {held_photo_lines(held.photos)}.')
+            old = gone.get(manifest, {})
+            moved = [name for name in old if name in shows]
+            if moved:
+                self.messages.append(
+                    f'WARNING: {manifest} keeps photos off this site that are no longer where it says, so every '
+                    'photo with the same file name stays off it too. Under `photos_held:` in that file, write '
+                    'where each one is now, or take out its line if you deleted it, and the others can show '
+                    'again. ' + ' '.join(
+                        f'In place of {held_photo_lines(old[name])}: {held_photo_lines(found[name], "or")}.'
+                        for name in moved[:10])
+                    + (f' And {len(moved) - 10} more.' if len(moved) > 10 else '') + f' {undo} ends the whole list.')
+            # A scan in `documents/` that went into `set-aside/` later, with its
+            # record, is not lost. A photo stays where it is when its record goes.
+            lost = [photo for name in old if name not in found for photo in old[name]
+                    if re.match(r'photos[\\/]', photo, re.I)
+                    or not any(rid in self._set_aside_ids for rid in aside[file_path_key(photo)])]
+            if lost:
+                self.messages.append(lost_held_photos_warning(manifest, lost, 'site'))
 
     def _set_aside_code(self, sid: str) -> tuple[bool, Path | None]:
         """(may a photo of the record `sid`, which has no page here, be
         judged by its other records, the record in `set-aside/` read to tell).
 
         Yes for a record he set aside that left its photos open to the shared
-        site (`_set_aside_was_open`). No for one that cannot be read, and for
-        the code of no record at all, which may be a private record this
-        build cannot see. Read once per record."""
+        site (`_set_aside_was_open`). No for one that cannot be read, for the
+        code of no record at all, which may be a private record this build
+        cannot see, and for a person (`_aside_with`). Read once per record."""
         if sid not in self._set_aside_codes:
             entry = self._set_aside_ids.get(sid) if sid not in self.source_meta else None
             path = self.archive_root / entry.folder / entry.path if entry and entry.path else None
-            self._set_aside_codes[sid] = (path is not None and self._set_aside_was_open(path), path)
+            self._set_aside_codes[sid] = (
+                path is not None and sid.startswith('s-') and self._set_aside_was_open(path), path)
         return self._set_aside_codes[sid]
 
     def _set_aside_was_open(self, path: Path) -> bool:
         """Were the photos of the set-aside record at `path` free to be on
         the shared site (SPEC §21)? Taking something out never puts a photo
         there that was not there before, so not when the record is marked
-        `restricted:`, is DNA or is not for publication, and not when it
-        names someone the site withholds, or someone with no record here,
-        who may have been set aside too.
+        `restricted:`, is DNA or is not for publication, and not when somebody
+        set aside since may have kept them home: it names someone with no
+        record here, or one of its pictures is on a list (`photos_held:`).
 
-        Somebody only tagged on one of its pictures kept that picture home.
-        The others stayed home with it when the record had no page for their
-        sake: always for somebody private, and for somebody living unless it
-        is a written record with an accepted claim (`_decide_privacy`)."""
+        Nor when it had no page for the sake of somebody the site withholds,
+        whom it names or who is tagged on one of its pictures: always for
+        somebody private, and for somebody living unless it tells of the dead
+        as well (`_lib.record_keeps_its_page`, asked as `_decide_privacy`
+        does)."""
         marker, trouble = read_restriction_marker(path)
         if trouble is not None or _is_restricted_value(marker):
             return False
@@ -26476,33 +26466,43 @@ class _SiteBuilder:
         kind = str(meta.get('source_type') or '').strip().lower()
         if rec['parse_errors'] or kind == 'dna' or publication_marker(meta) is False:
             return False
-        named = [*link_field_refs(meta.get('people')), *link_field_refs(meta.get('speakers'))]
-        had_page = False
+        files = [str(f['file']) for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])
+                 if isinstance(f, dict) and f.get('file')]
+        named = link_field_refs(meta.get('people')) + link_field_refs(meta.get('speakers'))
+        verdicts = []
         for claim in rec['claims']:
             if isinstance(claim, dict):
                 roles = claim.get('roles') if isinstance(claim.get('roles'), dict) else {}
                 who = [ref for value in (claim.get('persons'), *roles.values())
                        for ref in link_field_refs(value)]
                 named += who
-                had_page = had_page or bool(
-                    who and str(claim.get('status') or '').strip().lower() == 'accepted'
-                    and not _is_restricted_value(claim.get('restricted')))
+                # A claim with no id is not in the index, nor one `Accepted` as an accepted one.
+                if (who and normalize_id(str(claim.get('id'))).startswith('c-') and claim_status(claim) == 'accepted'
+                        and not _is_restricted_value(claim.get('restricted'))):
+                    verdicts.append(claim_people_verdict(
+                        claim.get('type'), claim_people_with_roles(claim, self.alias_map),
+                        withheld=self._pid_is_redacted, restricted=self._pid_is_restricted,
+                        negated=claim.get('negated') in (True, 'true')))
         found, no_record = self._resolve_person_refs(named)
-        if no_record or any(self._pid_is_redacted(pid) for pid in found):
+        no_record += [pid for pid in found if not self._has_record(pid)]
+        tagged, unknown = self._resolve_person_refs(self._tagged_on(files))
+        found += tagged
+        aside = self._photos_listed_aside()
+        if (no_record or any(map(self._pid_is_restricted, found + unknown))
+                or any(by in self._held_lists for file in files for by in aside.get(file_path_key(file), ()))):
             return False
-        # A creative work may be a picture, which has no page for them either.
-        had_page = had_page and kind in _REPUBLISHABLE_SOURCE_TYPES - {'creative-work'}
-        found, no_record = self._resolve_person_refs(self._tagged_on(meta.get('files')))
-        return not any(self._pid_is_restricted(pid) for pid in found) and (
-            had_page or not no_record and not any(self._pid_is_redacted(pid) for pid in found))
+        if not unknown and not any(self._pid_is_redacted(pid) for pid in found):
+            return True
+        return record_keeps_its_page(kind, verdicts, lambda: (
+            creative_work_is_picture(meta.get('subtype'), files)))
 
-    def _tagged_on(self, files: object) -> list[str]:
-        """Everyone the photo catalog ties to the pictures a record lists,
-        whom a record names too (`_source_extra_named_pids`)."""
+    def _tagged_on(self, files: list[str]) -> list[str]:
+        """Everyone the photo catalog ties to the pictures a record lists, or
+        did (`_shown_aside`), whom a record names too
+        (`_source_extra_named_pids`)."""
         conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
-        tagged: list[str] = []
-        for item in files if conn is not None and isinstance(files, list) else ():
-            path = str(item.get('file') or '') if isinstance(item, dict) else ''
+        tagged = [pid for path in files for pid in self._shown_aside().get(path, ())]
+        for path in files if conn is not None else ():
             with contextlib.suppress(sqlite3.DatabaseError):
                 tagged += [str(row[0]) for row in conn.execute(
                     'SELECT person_ref FROM photo_people WHERE path IN (?, ?)',
@@ -29100,13 +29100,16 @@ class _SiteBuilder:
 
     def _source_reason(self, sids) -> str:
         for sid in sids:
+            if sid in self._held_lists or str(sid).startswith('p-'):
+                return self._shows_reason(sid)
             row = self.source_meta.get(normalize_id(str(sid))) if sid else None
             if row is not None and (row['source_type'] or '') == 'dna':
                 return 'it is DNA evidence'
         return 'its record is kept off the shared site'
 
     def _sources_listing(self, alias_path: str) -> list[str]:
-        """The sources whose `files:` list this path, as the record spells it."""
+        """The sources whose `files:` list this path, as the record spells it,
+        and what was set aside with it (`_aside_with`)."""
         try:
             if self._sources_by_lower_path is None:
                 by_path: dict[str, list] = {}
@@ -29115,7 +29118,8 @@ class _SiteBuilder:
                 self._sources_by_lower_path = by_path
         except sqlite3.DatabaseError:
             return []
-        return list(self._sources_by_lower_path.get(_sql_lower(alias_path), ())) if alias_path is not None else []
+        aside = self._aside_with(alias_path or '', set())
+        return aside + self._sources_by_lower_path.get(_sql_lower(alias_path), []) if alias_path is not None else []
 
     def _group_sources(self, key: str) -> list[str]:
         """Every source any version of this photo belongs to: its SOURCE:
@@ -35382,19 +35386,28 @@ class _SiteBuilder:
         return True
 
     def _pid_is_redacted(self, pid: str) -> bool:
-        """`_person_is_redacted` for an id. An id with no record counts as
-        living on a shared build (SPEC §21), and as nobody on the preview."""
+        """`_person_is_redacted` for an id. One who was set aside is judged by
+        the record in the folder (`_lib.set_aside_people`). An id with no
+        record at all counts as living on a shared build (SPEC §21), and as
+        nobody on the preview."""
         meta = self.person_meta.get(pid)
-        if meta is None:
+        if meta is not None:
+            return self._person_is_redacted(meta)
+        self._photos_listed_aside()
+        gone = self._set_aside_people.get(pid)
+        if gone is None:
             return not self.linked
-        return self._person_is_redacted(meta)
+        return gone.living or self._pid_is_restricted(pid)
 
     def _pid_is_restricted(self, pid: str) -> bool:
         """Does this person, or anyone on their merge chain, carry a
-        `restricted:` marker (by-request included)?"""
-        meta = self.person_meta.get(pid)
-        return meta is not None and any(
-            r['id'] in self.restricted_persons for r in self._merge_chain(meta))
+        `restricted:` marker (by-request included), here or set aside?"""
+        if self._has_record(pid):
+            return any(r['id'] in self.restricted_persons
+                       for r in self._merge_chain(self.person_meta[pid]))
+        self._photos_listed_aside()
+        gone = self._set_aside_people.get(pid)
+        return gone is not None and any(map(_is_restricted_value, gone.markers))
 
     def event_privacy_rules(self) -> EventPrivacyRules:
         """This site's own rules, handed to the shared event reader
@@ -39210,9 +39223,10 @@ class _SiteBuilder:
         stage 'before' (after `prepare`, before any page):
           - `privacy:*`: who the shared site withholds and why, withheld and
             unworded claims, restricted persons, sources, claims, names and
-            places, sources naming a living person, which interview quotes
-            and recordings may be shared (with every quote's words) and on
-            whose page, face tags (they put photos on pages);
+            places, the photos each MANIFEST.md in `set-aside/` keeps home,
+            sources naming a living person, which interview quotes and
+            recordings may be shared (with every quote's words) and on whose
+            page, face tags (they put photos on pages);
           - `page:*`: which record pages exist;
           - `row:*`: every person's, source's, place's and event's own facts
             (name, dates, kind, file, alternate names, place history), every
@@ -39287,6 +39301,9 @@ class _SiteBuilder:
                                              if sid not in self.source_pages),
             'privacy:restricted_name': {k: h(sorted(v)) for k, v in self.restricted_names.items()},
             'privacy:place': {k: h(v) for k, v in self.place_restrictions.items()},
+            'privacy:held_photos': {
+                **{k: h(v.photos) for k, v in self._held_lists.items() if v.photos != ()},
+                **flags(filter(self._pid_is_redacted, self._set_aside_people))},
             'privacy:carried': flags(self._living_carried or ()),
             'privacy:recording': {k: h(v) for k, v in self.recordings.items()},
             'privacy:speaker': {k: h(v) for k, v in self.speaker_sources.items()},
@@ -39647,6 +39664,9 @@ def _site_payload(
       'bad-config'  - fha.yaml is malformed (message carries the detail)
       'set-aside-unfinished' - a shared build refused while a `fha set-aside`
                       run cut off part way is not put back (the message says how)
+      'held-list-unreadable' - a shared build refused while a MANIFEST.md in
+                      `set-aside/` cannot say which photos stay home (the
+                      message names it and says what to do)
       'bad-output'  - output dir would clobber archive content, or is a non-empty
                       folder fha site never built into (no .fha-site marker) -
                       the message names the fix in both cases
@@ -39713,6 +39733,12 @@ def _site_payload(
                 'ERROR: The family site was not built. '
                 + unfinished_set_aside_text(archive_root, cut_off)
                 + ' Then run `fha site` again.'], 'out_dir': out_dir, 'pages': 0}
+    if not linked and not workbench:
+        trouble = held_photos_trouble(archive_root)
+        if trouble:
+            return {'status': 'held-list-unreadable', 'messages': [
+                f'ERROR: The family site was not built. {trouble} Then run `fha site` again.'],
+                    'out_dir': out_dir, 'pages': 0}
 
     # The staging folder a full build writes into (TOOLING §12, "Journal,
     # staging folder and resume"), checked like the output folder itself.
@@ -41271,7 +41297,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         return EXIT_FAILURE   # the config error message is already in result['messages']
     if status == 'bad-output':
         return EXIT_FAILURE   # the refusal message is already in result['messages']
-    if status == 'set-aside-unfinished':
+    if status in ('set-aside-unfinished', 'held-list-unreadable'):
         return EXIT_FAILURE   # the refusal message is already in result['messages']
     if status == 'reset-failed':
         return EXIT_FAILURE   # the OSError detail is already in result['messages']

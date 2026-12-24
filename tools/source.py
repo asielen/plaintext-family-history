@@ -326,6 +326,7 @@ from _lib import (
     exiftool_tmp_of,
     expected_keyword_fields,
     half_written,
+    held_photos_moved,
     iptc_charset_plan,
     keyword_tags_for,
     load_fha_yaml,
@@ -3136,6 +3137,11 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
     links_target = f"the kept record's file ({keeper_shown})"
     links_step = rename_links_message(link_edits, dry_run=dry_run, target=links_target,
                                       step=True)
+    # A scan that stays home for somebody set aside is listed by its path.
+    moves = {p['alias']: p['new_alias'] for p in plans if p['dest'] != p['src']}
+    if first_move is not None:
+        moves[first_move['old_alias']] = first_move['new_alias']
+    held_lists = held_photos_moved(archive_root, moves)
 
     # ── The preview: the same lines for --dry-run and for the real run ──
     result.data['files'] = [{'from': p['alias'], 'to': p['new_alias'],
@@ -3218,6 +3224,9 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
     result.add('info', f'  remove the record {retiree_path.name}')
     if links_step:
         result.add('info', f'  {links_step}')
+    for path, _before, _after in held_lists:
+        result.add('info', '  write the new path on the list of photos that stay home in '
+                           + path.relative_to(archive_root).as_posix())
     for text in warnings:
         result.add('warning', text)
     if dry_run:
@@ -3304,6 +3313,10 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
             write_text_exact_atomic(edit.path, edit.after)
             undo.append((f'restore the links in {edit.path.name}',
                          lambda e=edit: write_text_exact_atomic(e.path, e.before)))
+        for path, before, after in held_lists:
+            write_text_exact_atomic(path, after)
+            undo.append((f'restore {path.parent.name}/{path.name}',
+                         lambda p=path, b=before: write_text_exact_atomic(p, b)))
         retiree_path.unlink()
         undo.append((f'put {retiree_path.name} back',
                      lambda: write_text_exact_atomic(retiree_path, retiree_text)))
@@ -3361,6 +3374,8 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
             result.note_changed(p['dest'])
     for edit in other_link_edits:
         result.note_changed(edit.path)
+    for path, _before, _after in held_lists:
+        result.note_changed(path)
     result.note_changed(keeper_path)
     result.note_changed(retiree_path)
     photos = any(p['root'] == 'photos' and (p['add'] or p['remove']) for p in plans)
