@@ -10,10 +10,12 @@ Print this and keep it by the keyboard. You talk to the **AI assistant** in plai
 
 | Step | What you say to the assistant | What it runs for you |
 |---|---|---|
-| **Capture** | "Pull this record into my inbox" (or drop a scan in `inbox/`) | `fha capture` |
-| **File and process** | "Process the new item in my inbox", or "File all the scans in my inbox" | `fha process` |
+| **Capture** | "Save this page", "Pull this record into my inbox" (or drop a scan in `inbox/`) | `fha capture` |
+| **File and process** | "File this", or "File all the scans in my inbox" | `fha process` |
 | **Review** | "The name and date are right; leave the place as a suggestion" | `fha claim` (you decide; it records the decision) |
 | **Report** | "What should I look at today?" | `fha report` |
+
+A family tree file from another program is one sentence too: "Import my Ancestry tree." It shows you the plan before it writes anything.
 
 You never have to type a command.
 
@@ -59,11 +61,13 @@ fha relate p-aaaa p-bbbb --connections   # how do the records join these two, st
 fha relate p-aaaa --all       # everyone related to this person
 fha relate --cm 450           # which relationships fit 450 cM of shared DNA?
 fha set-aside p-aaaa p-bbbb --reason "the online tree's link was wrong"   # preview taking a family that is not yours out of the archive; add --apply to do it
-fha set-aside --list          # every family you set aside, and the command that puts each back
+fha set-aside s-aaaa --alone --reason "another man's census page"   # preview taking out one record filed by mistake; the people it names stay
+fha set-aside --list          # everything you set aside, and the command that puts each back
 fha set-aside --undo 2026-12-14_pryor   # preview putting one back; add --apply to do it
 fha metrics                   # who still lacks a birth, census or marriage record?
 fha metrics "Ann Smith"       # one person's checks in detail, by name or p-id
 fha compare p-aaaa --fact birth   # every record about his birth side by side, to see where they disagree
+fha compare p-aaaa p-bbbb     # is this the same Thomas? two people side by side, what cannot both be true first
 fha repositories --place Fairview --year 1860 --record birth   # which archives and record sites hold it, with cost
 fha source clear-needs-info s-aaaa   # its file name says enough: stop listing it as needing details
 fha source new --type proof-argument --title "When Thomas was born"   # start a written proof argument
@@ -150,7 +154,7 @@ Relationships work the same way: under a person, list who they connect to and ho
 | `people/` | The people in your tree, in numbered family-couple folders. |
 | `places/` | The list of places, with their locations (`places.yaml`), and a page for each place you chose to write about. |
 | `events/` | A record for each wedding, funeral or reunion you chose to gather into one, with its story. Appears once you make the first. |
-| `set-aside/` | People and records you took out because they turned out not to be family, one dated folder each, with a MANIFEST.md saying why. Nothing in it is on your site or in your counts; `fha set-aside --undo` puts a folder back. Appears once you set something aside. |
+| `set-aside/` | People and records you took out because they do not belong (not family after all, or a record filed by mistake), one dated folder each, with a MANIFEST.md saying why. Nothing in it is on your site or in your counts; `fha set-aside --undo` puts a folder back. Appears once you set something aside. |
 | `notes/` | Research in progress and your running questions. `notes/records-to-get.md` is your list of records to order or visit, by where you send for them; it never leaves the archive. |
 | `fha.yaml` | The one settings file: where your photos and documents live. If you point one outside the archive, its empty folder inside the archive is removed. |
 | `.fha/` | The program, its site design and the browser add-on. Hidden; you never edit it. |

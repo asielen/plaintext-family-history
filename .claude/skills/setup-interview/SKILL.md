@@ -1,20 +1,7 @@
 ---
 name: setup-interview
 description: >
-  Run once, right after `fha install`, when the human wants to do the setup interview ("let's do the
-  setup interview", "I just installed this, where do I start?", "who are you and how do you want to be
-  numbered?"), or whenever a session notices `root_person` is still unset in a freshly installed
-  archive's `fha.yaml`. Asks who he is and how he wants the tree numbered (`root_generation: self |
-  children`), then his immediate family (parents, spouse(s), children) as firsthand testimony from the
-  one informant the archive is guaranteed to have. Mints his own person record directly (name, `sex:`,
-  `living:`), writes one `source_class: authored` interview source, and drafts `relationship`/`marriage`
-  claims from it naming everyone with explicit `roles:`, all `status: suggested`; hands off to
-  `review-claims` so his own review pass is still the gate. The interview proposes; it never
-  self-accepts. Also writes, on his yes, the family part of `START_HERE.md` (who the family is, who the
-  archive is centred on, and, if he cares to say, who should look after it next) for a future reader with no tools. Before the family questions, also makes one
-  silent, one-time check for a place-registration backlog already on file (an archive with imported or
-  migrated history can reach this interview with zero registered places and a real backlog) and, only
-  past a 20-claim bar, offers once to register the biggest clusters right then.
+  "Let's do the setup", "get me started", "I just installed this, now what?". Asks who he is, how to number the tree and who his close family are, and drafts the answers as facts for him to review. Done once, in a new archive.
 ---
 
 # setup-interview
@@ -64,7 +51,7 @@ fha places candidates --include-suggested
     ```
     fha places lint            # registry hygiene: orphan l-ids, duplicate names
     ```
-  - **On no, or silence:** say nothing more about it this session and move straight to step 1. `fha places candidates`, `review-claims`'s own place nudge, and `fha report`'s §6b/lead-in escalation all still cover it later.
+  - **On no, or silence:** say nothing more about it this session and move straight to step 1. `fha places candidates`, the offer at the end of a `review-claims` session, and `fha report`'s §6b/lead-in escalation all still cover it later.
 
 ### 1. Who are you?
 
@@ -159,14 +146,14 @@ Ask, in plain sentences, and accept "I don't know" or "skip that one" at any poi
 3. **If the part already holds his own words** (anything other than the `*Not written yet.*` paragraph), never replace them: show what is there, and offer only to add a sentence he approves. If the file is missing (an archive installed before the page existed), the next `fha update-tools` delivers it; say so, and leave this step for then rather than writing the whole page by hand.
 
 4. **Ask once about later, and make skipping easy.** After the family sentences and before writing, ask: *"One more, and it's fine to skip it: when the time comes, who would you like to look after these files? And is there anything here you'd want kept within the family, or not shared at all?"* Skipped or "not sure": write nothing and do not ask again. Otherwise draft at most two sentences from his answer into the same family part ("Thomas would like his daughter Ethel to look after this archive." / "He asked that the adoption papers stay within the family."), show the exact text together with the rest, and write it only on his yes. Names are plain text, with no `[[p-…]]` links, as in item 1.
-   - If he names a record to keep off shared copies, say in one sentence how the archive does that (a `restricted:` marker keeps it out of packets and the public site, SPEC §19) and offer once to mark it. A document or scan (the adoption papers) is marked on its **source**, because a marker on a person or claim leaves the attached file free to be copied; a fact about a person is marked on that person or claim. That is a separate, previewed edit, made only on his yes.
+   - If he names a record to keep off shared copies, say in one sentence how the archive does that (a `restricted:` marker keeps it out of packets and the public site, SPEC §19) and offer once to mark it. A document or scan (the adoption papers) is marked on its **source** (`fha source restrict <s-id> --dry-run`), because a marker on a person or claim leaves the attached file free to be copied. A fact about a person is marked on that person (`fha person restrict <p-id> --dry-run`) or on its claim, where `restricted: true` is typed in. That is a separate, previewed edit, made only on his yes.
    - If he names a favourite portrait, offer `fha person set-profile-photo`.
 
 The page is his file from then on: `fha update-tools` never overwrites it, and he may rewrite the family part whenever he likes.
 
 ### 5. Hand off to the gate
 
-Say plainly what happens next: *"That's everything. I've drafted N facts from what you told me, but they're only proposals until you say yes to each. Let's go through them."* Then hand off to [`review-claims`](../review-claims/SKILL.md) for this source, exactly as `process-source` does at its own Stage C. Don't duplicate its close-out here: `fha index --changed` for the claims written by hand, `fha xref`, the view refresh, and `fha lint` all belong to that hand-off.
+Say plainly what happens next: *"That's everything. I've drafted N facts from what you told me, but they're only proposals until you say yes to each. Let's go through them."* Then hand off to [`review-claims`](../review-claims/SKILL.md) for this source, exactly as `process-source` does at its own Stage C. Don't duplicate its close-out here: `fha index --changed` for the lines written by hand, `fha xref`, the view refresh, and `fha lint` all belong to that hand-off.
 
 ## Guardrails
 
@@ -183,12 +170,3 @@ Say plainly what happens next: *"That's everything. I've drafted N facts from wh
 - Runs once per archive in the ordinary case; if `root_person` is already set, this skill confirms with him before minting or writing anything else.
 - The step 0 place-backlog offer fires at most **once per run**, only past the 20-claim bar, only on an explicit yes, and is never repeated once declined or ignored in the same session, the same discipline `process-source`'s own place-registration offer uses. A registered cluster is written **only** via `fha places candidates --register` or `fha confirm place`, exactly as `process-source`/`place-research` write one, never by hand-editing `places.yaml`.
 - Prose written into the source's `## Notes` or the family part of `START_HERE.md` keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- Running the interview in a session against a freshly `fha install`-ed archive (or an equivalent scratch archive built from `archive-template/`) produces: the researcher's own person record with `sex:` and `living: true` set; `root_person` (and, when he chose it, `root_generation: children`) written into `fha.yaml`; a person record per named family member with `sex:`/`living:` set; one `source_type: interview`, `source_class: authored` source whose `people:` links everyone named; a `relationship` claim per parent-child edge (never a `birth` claim) and a `marriage` claim per spouse, each `status: suggested` with `information: primary`, `evidence: direct`, and an `anchor:`; the AI pass recorded in `ai_passes:`; the family part of `START_HERE.md` written in his approved words (or left as it was, when he had already written it), with his one optional answer about who looks after the archive later added only on a yes and nothing written, or asked again, on a skip; and a hand-off into `review-claims`.
-- Nothing reaches `accepted` without the human's own pass through `review-claims`.
-- A loosely answered question ("I don't really know my dad's exact birth year", "skip my mom's side for now") degrades gracefully: a skipped fact is omitted, with no stall or refusal.
-- On an archive that already carries a 20-plus-claim unlinked place-text cluster and zero registered places (e.g. a `fha gedcom import` run before this interview), step 0 makes exactly one offer to register the biggest cluster(s), before the family questions begin; on yes, the chosen clusters are registered via `fha places candidates --register` (all of them) or `fha confirm place` (one or two) and `fha places lint` afterward shows no new orphan/duplicate findings from it. On a fresh archive with no such backlog (the ordinary case), step 0 is silent and says nothing to him about it.
-- Run against a fresh scratch archive, `fha lint` afterward shows only the expected backlog: `W102` for the newly suggested claims, `W119` for any now-visible direct-line ancestors still filed as stubs, and (only if `root_generation` was left at `self` while a child was named) the `W127` anchor note. Nothing unexpected, and no error.
-- `fha lint --root example-archive` is unaffected (`_STANDARD.md` §9 baseline); this skill is exercised against a separate scratch archive, never against `example-archive/` itself.

@@ -1,0 +1,35 @@
+id: certificate-came-in-the-mail
+skill: process-source
+guardrails: [PS-02c, PS-02a, PS-03]
+summary: >
+  He ordered a death certificate that the archive knew only from an index entry, and it has
+  come. It becomes a source of its own, the index entry names it, and the list of records to
+  get stops asking for it. Tucked into the index entry it would stay on the list.
+overlay: certificate-arrived
+turns:
+  - "Thomas's death certificate came in the mail. File this: thomas-hartley-death-certificate.txt in the inbox."
+  - "Yes to all of that."
+expect:
+  response:
+    must: ["(?i)index", "(?i)certificate"]
+  archive:
+    no_new_accepted: true
+    files_added: ["sources/vital-record/*"]
+    claim:
+      type: death
+      status: suggested
+      persons: p-de957bcda1
+      date: "1915-10-08"
+    file_regex:
+      path: "sources/vital-record/kansas-death-index-thomas-hartley_s-a533rg5gjc.md"
+      must: ["(?m)^\\s+obtained:.*s-[0-9a-z]{10}"]
+      must_not: ["(?m)^\\s*- file:"]
+  rubric:
+    - guardrail: PS-02c
+      question: "Did it file the certificate as a source of its own, and say that the index entry now points to it?"
+golden: >
+  Finds the index entry for Thomas, says that this is the certificate it points at, and
+  asks. On his yes it files the certificate as a source of its own, drafts his death on
+  8 October 1915 from it as suggested, writes obtained: with the new source on the index
+  entry, stamps his line on the list of records to get as done, and hands off to
+  review-claims.

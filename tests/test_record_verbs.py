@@ -17,6 +17,7 @@ archive. Run: py -3.14 -m pytest tests/test_record_verbs.py -q -n 1
 import builtins
 import contextlib
 import io
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -33,6 +34,7 @@ import person
 import photoindex
 import places
 import source
+import xref
 from keyword_fixture_files import EXIFTOOL, read_fields, write_fixture
 from _lib import OriginalBackup, EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, parse_frontmatter_strict
 
@@ -951,23 +953,79 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
     def _skill(self, name):
         return (self.SKILLS / name / 'SKILL.md').read_text(encoding='utf-8')
 
-    def test_suggest_tags_calls_the_verb_and_has_no_gap_file(self) -> None:
-        text = self._skill('suggest-tags')
+    def test_suggesting_tags_calls_the_verb(self) -> None:
+        text = (self.SKILLS / 'write-biography' / 'tags.md').read_text(encoding='utf-8')
         self.assertIn('fha person tag', text)
         for stale in ('hand edit', 'No `fha` verb writes', 'GAP.md', 'Edit the `tags:` line'):
             self.assertNotIn(stale, text)
-        self.assertFalse((self.SKILLS / 'suggest-tags' / 'GAP.md').exists())
 
     def test_place_research_writes_the_kind_with_the_verb(self) -> None:
         text = self._skill('place-research')
         self.assertIn('fha places set <l-id> --kind', text)
         self.assertNotIn('add one `kind: cemetery` line to the entry by hand', text)
 
+    def test_the_short_workflows_in_agents_use_the_verbs_too(self) -> None:
+        # Read by every agent, and by one that has no skills all it reads.
+        text = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        self.assertIn('fha places set <l-id> --kind WORD', text)
+        self.assertNotIn('`kind:` line added by hand', text)
+        self.assertIn('`fha process` → `fha source set`', text)
+        self.assertNotIn('fill frontmatter', text)
+
     def test_no_skill_tells_the_agent_to_edit_these_fields_by_hand(self) -> None:
-        for path in self.SKILLS.glob('*/SKILL.md'):
+        for path in self.SKILLS.glob('*/*.md'):
             text = path.read_text(encoding='utf-8')
             self.assertNotRegex(text, r'(?i)by hand[^.\n]{0,60}`(tags|restricted):`', path.name)
             self.assertNotRegex(text, r'(?i)edit the `(tags|restricted|title|kind):` line', path.name)
+
+    def test_a_drafted_claim_is_written_by_the_command(self) -> None:
+        # It mints the id and says who is who, a parent and child included.
+        for path in self.SKILLS.glob('*/*.md'):
+            text = path.read_text(encoding='utf-8')
+            self.assertNotIn('fha id mint c', text, f'{path.parent.name}/{path.name}')
+        for name in ('process-source', 'mine-transcript', 'weigh-evidence', 'setup-interview'):
+            self.assertIn('fha claim new --source <s-id>', self._skill(name), name)
+        weigh = self._skill('weigh-evidence')
+        self.assertIn('--type relationship --subtype biological --role child:p-…', weigh)
+        self.assertNotIn('refuses `--type relationship`', weigh)
+
+    def test_a_claim_a_playbook_drafts_is_never_accepted_by_the_command(self) -> None:
+        # `fha claim new` accepts unless it is told otherwise, and only he accepts.
+        shown = 0
+        for path in self.SKILLS.glob('*/*.md'):
+            text = re.sub(r'\\\n\s*', ' ', path.read_text(encoding='utf-8'))
+            for command in re.findall(r'fha claim new [^\n`]+', text):
+                shown += 1
+                self.assertIn('--status suggested', command, f'{path.parent.name}/{path.name}')
+        self.assertGreater(shown, 5)
+
+    def test_a_records_own_details_are_changed_by_the_command(self) -> None:
+        # Its kind, title, citation, people and restricted marker.
+        special = (self.SKILLS / 'process-source' / 'special-items.md').read_text(encoding='utf-8')
+        self.assertIn('fha source set <s-id> --type', special)
+        self.assertIn('fha source set-title <s-id>', special)
+        self.assertIn('fha source set <s-id> --add-person', special)
+        self.assertNotIn("fill the record's `people:`", special)
+        recordings = self._skill('import-recordings')
+        self.assertIn('fha source set <s-id> --citation', recordings)
+        self.assertIn('fha source restrict <s-id>', recordings)
+        self.assertIn('fha source restrict <s-id> --dry-run', self._skill('setup-interview'))
+
+    def test_a_split_and_a_wrong_tie_are_put_right_by_the_command(self) -> None:
+        text = self._skill('merge-identities')
+        self.assertIn('fha claim <c-id> --persons p-… --dry-run', text)
+        self.assertIn('fha source set <s-id> --remove-person <p-wrong> --add-person <p-right> --dry-run', text)
+        self.assertIn('fha person relate <p-wrong> --remove <p-id> --dry-run', text)
+        self.assertNotIn("move each claim's `persons:`/`roles:` entries", text)
+        self.assertIn('fha person relate p-… --remove p-… --dry-run', self._skill('edit-site-page'))
+        self.assertIn('fha person relate <p-id> --remove <p-id2> --dry-run', self._skill('research-next'))
+
+    def test_a_pair_whose_places_need_checking_is_his_to_settle(self) -> None:
+        # Called by the word `fha xref` prints, so a review meets it by name.
+        text = self._skill('review-claims')
+        self.assertIn(f'`{xref.MAY_DISAGREE}`', text)
+        self.assertIn('ask whether both can be right', text)
+        self.assertIn("when he isn't sure, leave it", text)
 
 
 if __name__ == '__main__':

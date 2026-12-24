@@ -81,7 +81,7 @@ import unicodedata
 import urllib.parse
 from collections import deque
 from html.parser import HTMLParser
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, NamedTuple
 
@@ -165,6 +165,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 dates (claim_dates_rule_out) or places
 #                                 (claim_places_rule_out); read by compare, the
 #                                 timeline view and lint W174
+#    dates_are_two_events      - can two dates not be one event, with two weeks
+#                                 and an Old Style year allowed (lint W174, and
+#                                 compare with two people)
 #    compare_claim_places      - do two records' places agree, disagree, or can the
 #                                 words not say (PlaceReader keeps the registry
 #                                 for a caller with many records to compare)
@@ -192,6 +195,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    vital_pick_order          - which of a person's own accepted vitals is the
 #                                 headline: the best-supported version, then
 #                                 the most exact record (`vital_pick_key`)
+#    record_says_more          - does a record's sentence say more than its date,
+#                                 place and people do
+#    claim_place_shown         - a record's place in words: as it wrote it, else the
+#                                 registered place in full
 #    social_parties            - who a friend/associate/neighbor claim says knew
 #                                 EACH OTHER; read by index
 #    CLAIM_ROLE_WORDS          - SPEC §8.3's closed list of roles: words (#260)
@@ -243,6 +250,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    photoindex_config_drift   - plain words for how those settings changed since
 #    photoindex_status         - classify .cache/photos.sqlite freshness for find/doctor
 #    photo_reconcile_route     - can `fha reconcile` find a moved photo here, and how
+#    catalog_photo_named       - the cataloged photo a written reference means (s-id, path, file name)
+#    open_photo_catalog        - the photo catalog read as it stands, or None
+#    picture_shown             - the picture the site shows for a source's code; noted_picture, after a join
 #    photo_retie_same_named    - which same-named files count as candidates (#297)
 #    photo_retie_target        - the one file a missing photo may be re-tied to (#297)
 #    photo_retie_candidates    - "possible matches" wording for one that was not
@@ -397,6 +407,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 file's role, and the group's main image (#200)
 #    files_entry_is_main / main_files_entry / files_entry_role - read a source's
 #                                 main-file mark (`is_primary: true`, SPEC §14)
+#    scan_order / scan_rank / scan_variant - the order a source's pictures take
+#                                 on its page; the first is the one its code shows
 #
 #  EDTF handling
 #    is_valid_edtf             - validate an EDTF string against this project's subset
@@ -435,6 +447,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    live_record_ids           - ids the live records hold (id:, claim ids, aliases:): a
 #                                set-aside id one of them holds was put back
 #    set_aside_words           - "set aside on 14 December 2026: set-aside/…/MANIFEST.md"
+#    ids_re, id_mentions       - the lines of a record that name any of some ids: where it
+#                                refers to them, and where the code only stands in a note
+#                                (lint W217, `fha set-aside`'s list of what is left)
 #
 #  Filename / path helpers
 #    is_working_copy           - WORKING_COPY marker present at archive root?
@@ -560,8 +575,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 without staling the freshness watermark
 #    extract_tokens            - (id, display, fragment, span) per citation token
 #    extract_token_ids         - the IDs of all citation tokens in a text block
+#    sentence_spans            - where each sentence of a paragraph starts and ends
 #    cited_source_ids          - the source IDs a text cites, a claim link
-#                                 counted as its source (claim_source_lookup)
+#                                 counted as its source, a merged source's ID as
+#                                 the one that was kept (claim_source_lookup)
 #    extract_bare_ids          - all bare IDs from a text block
 #    normalize_place_text      - lowercase/collapse-whitespace key for comparing
 #                                 free-text place names without a shared place_id
@@ -622,15 +639,18 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 how many children died first; one line each, every source cited
 #    CONNECTED_FACT_KINDS      : the kinds, in the order the view lists them
 #
-#  Possible duplicate people (fha report §4b): one person entered twice, scored
+#  Possible duplicate people (fha report §4b, fha compare with two people): one
+#  person entered twice, scored
 #    DUPLICATE_*_POINTS, DUPLICATE_DATE_SLACK_YEARS, DUPLICATE_DAY_SLACK_DAYS,
 #    DUPLICATE_NAME_RATIO: thresholds
 #    person_vital_window       : a birth or death as a year window (baptism stands in)
+#    joined_life_problems      : what two records read as one person could not both have
 #    possible_duplicate_people : ranked pairs with plain reasons; hard stops drop a pair
 #
 #  Dates that cannot all be true (fha lint W163+, the GEDCOM import plan): one
 #  engine over plain data, firing only when a conflict holds for every reading
-#    PLAUSIBLE_MAX_LIFESPAN_YEARS, W165_LIFE_TYPES - the thresholds and types
+#    PLAUSIBLE_MAX_LIFESPAN_YEARS, W165_LIFE_TYPES, W165_BEFORE_BIRTH_TYPES
+#                              - the thresholds and types
 #    DatedClaim, FactRange     - one claim's day range; one fact's merged range
 #    PlausibilityInput         - per person: births, deaths, records of their life
 #    PlausibilityProblem       - one conflict: code, kind, people, claims per side
@@ -639,7 +659,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    merge_fact_range          - several readings of one fact -> one range
 #    plausibility_input_from_claims - raw claim dicts -> PlausibilityInput
 #                                 (survivors= also asks "could these be one person?")
-#    one_person_problems       - W163 out of order, W164 over 120 years, W165 life after death
+#    one_person_problems       - W163 out of order, W164 over 120 years, W165 a record of
+#                                 their life after their death or before their birth
 #    plausibility_message      - the plain sentence, with caller-supplied name and claim refs
 #
 #  Family rows and ages (fha site timeline; TOOLING §12): "her father died when
@@ -662,8 +683,14 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    resolve_typed_ref         - structured-field ref → typed canonical ID (K4 shared home)
 #    merge_survivor_map        - merged P-id -> the survivor its claims count for (SPEC §9)
 #    merge_pointer             - status: merged + merged_into -> the id claims move to
+#    MERGE_NOTE_FIELD, merge_note_span, without_merge_note - the merged record's note of
+#                                 what the merge changed (merge_moved:), which quotes
+#                                 other records, so scans for links and IDs pass over it
+#    merge_note_problem        - what is wrong with that note's shape (lint W140)
 #    SurvivorAliasMap          - alias map whose person refs resolve to survivors (lint)
 #    index_merge_survivors     - merge_survivor_map read from the index persons table
+#    merged_source_holder      : the source a merged-away S-id now belongs to
+#    index_person_survivor     : the person one id now counts as, read by itself
 #    merged_into_survivor      - the tombstones whose claims now count for one person
 #    carry_to_survivors        - a restricted/living tombstone keeps its survivor withheld
 #    living_carried_to_survivors - survivors a living/unknown tombstone holds as living
@@ -2310,6 +2337,58 @@ def claim_dates_rule_out(a_min: Any, a_max: Any, b_min: Any, b_max: Any) -> bool
     return str(a_max) < str(b_min) or str(b_max) < str(a_min)
 
 
+# Two records of one event often disagree by a few days (a birth and its
+# registration, a christening, a slip of the pen), and an Old Style date runs
+# 10 to 13 days off its New Style twin.
+ONE_EVENT_DAYS = 14
+
+
+def _iso_day(iso: Any) -> datetime.date | None:
+    """An ISO bound as a date; None for one out of range."""
+    try:
+        return datetime.date.fromisoformat(str(iso)[:10])
+    except ValueError:
+        return None
+
+
+def _old_style_years(lo: datetime.date, hi: datetime.date
+                     ) -> list[tuple[datetime.date, datetime.date]]:
+    """The range a year either way, when it sits between 1 January and
+    24 March before 1753: an English year then began on 25 March, so
+    "24 February 1724/5" is written 1724 in one record and 1725 in another
+    (SPEC §11)."""
+    out = []
+    if (lo.year == hi.year and lo.year < 1753 and (hi.month, hi.day) <= (3, 24)):
+        for step in (-1, 1):
+            try:
+                out.append((lo.replace(year=lo.year + step), hi.replace(year=hi.year + step)))
+            except ValueError:   # 29 February in a year without one
+                pass
+    return out
+
+
+def dates_are_two_events(a_min: Any, a_max: Any, b_min: Any, b_max: Any) -> bool:
+    """Can two records' dates not be one event, allowing ONE_EVENT_DAYS between
+    them and an Old Style year? Starts from `claim_dates_rule_out` and only
+    ever answers yes less often. For lint W174 and `fha compare` with two
+    people; the table of one fact shows every difference."""
+    if not claim_dates_rule_out(a_min, a_max, b_min, b_max):
+        return False
+    days = [_iso_day(x) for x in (a_min, a_max, b_min, b_max)]
+    if None in days:
+        return True
+    # Differences of dates, never a date moved by the tolerance: an open end
+    # ("on or before 1838") sits on the calendar's first or last day.
+    # At most one year between them: shift one side, never both, or 1724
+    # and 1726 would meet in 1725.
+    a_range, b_range = (days[0], days[1]), (days[2], days[3])
+    options = ([(a_range, b_range)]
+               + [(shifted, b_range) for shifted in _old_style_years(*a_range)]
+               + [(a_range, shifted) for shifted in _old_style_years(*b_range)])
+    return not any((alo - bhi).days <= ONE_EVENT_DAYS and (blo - ahi).days <= ONE_EVENT_DAYS
+                   for (alo, ahi), (blo, bhi) in options)
+
+
 def claim_place_parts(text: Any) -> tuple[str, ...]:
     """`Easton, Washington County, New York` -> its parts, smallest first,
     case and punctuation folded."""
@@ -3283,6 +3362,60 @@ def vital_pick_order(conn: Any, rows: Any,
         # still picks the record every other page picks.
         return (ranks.get((person, cid), last), vital_pick_key(recs.get(cid) or row))
     return key
+
+
+# ── What a record's sentence says beyond its date and place ───────────────────
+#
+# "Thomas Hartley born about 1840 in New York" says nothing that the date, the
+# place and the name beside it do not; "died of pneumonia at his home" does.
+# The site keeps a sentence of the second kind on his page, and `fha set-aside
+# --alone` counts its words as something the page would lose.
+
+# Words a record's sentence may hold that the short line already says (its
+# date, its place, the people), so a sentence of only these, and the words
+# for its own kind of happening, says nothing more.
+SAID_ANYWAY_WORDS = frozenset((
+    'was', 'were', 'is', 'and', 'in', 'at', 'on', 'to', 'of', 'the', 'a', 'an', 'he', 'she',
+    'his', 'her', 'with', 'about', 'abt', 'circa', 'ca', 'around', 'before', 'after',
+    'between', 'or', 'by', 'est', 'estimated', 'from', 'since',
+    'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
+    'october', 'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug',
+    'sep', 'sept', 'oct', 'nov', 'dec', 'co', 'county', 'township', 'twp', 'state', 'usa',
+))
+CLAIM_KIND_WORDS = {
+    'birth': ('born', 'birth'), 'baptism': ('baptized', 'baptised', 'baptism'),
+    'christening': ('christened', 'christening'), 'death': ('died', 'death'),
+    'burial': ('buried', 'burial', 'interred'), 'cremation': ('cremated', 'cremation'),
+    'marriage': ('married', 'marriage', 'wed'),
+    'residence': ('lived', 'living', 'lives', 'resided', 'residing', 'resident', 'residence'),
+    'relationship': ('child', 'son', 'daughter', 'parent', 'parents', 'father', 'mother',
+                     'husband', 'wife', 'spouse', 'brother', 'sister', 'sibling', 'stepson',
+                     'stepdaughter', 'stepchild', 'stepfather', 'stepmother', 'biological',
+                     'relationship', 'relation', 'related'),
+}
+
+
+def record_says_more(value: str | None, kind: str, *, names=(), place: str = '') -> bool:
+    """Does a record's sentence say more than its short line would ("died
+    of pneumonia at his home", "moved to Millbrook")? Then the timeline
+    keeps the sentence, so two records that tell it differently still read
+    differently. `kind` is the claim type, `names` the people the line
+    names and `place` the place it names, as plain text."""
+    known = set(SAID_ANYWAY_WORDS) | set(CLAIM_KIND_WORDS.get(kind, ()))
+    for text in (*names, place):
+        known.update(re.findall(r"[a-z]+", str(text or '').lower()))
+    words = re.findall(r"[a-z]+", str(value or '').lower())
+    return any(len(w) > 1 and w not in known for w in words)
+
+
+def claim_place_shown(place_text: Any, name: str = '', hierarchy: str = '') -> str:
+    """The place a record gives, in words: as the record wrote it, else the
+    registered place's name with what it sits in ("Fairview, Breton County,
+    Kansas"). '' when it gives none."""
+    if place_text or not name:
+        return str(place_text or '')
+    return (hierarchy if hierarchy.casefold().startswith(name.casefold())
+            else ', '.join(filter(None, (name, hierarchy))))
 
 
 # ── Event records (SPEC §15a) ─────────────────────────────────────────────────
@@ -6450,7 +6583,7 @@ def inbox_park_relpath(rel: Path, triage_dirs: list[str]) -> Path:
 
 # The role tails a recording source's slug ends in when the session's first
 # recording is the primary (`{session}-audio`). A twin of
-# `.claude/skills/transcribe-audio/scripts/transcribe_audio.py`'s
+# `.claude/skills/import-recordings/scripts/transcribe_audio.py`'s
 # `_MEDIA_ROLE_SUFFIXES` - that script runs standalone and imports nothing
 # from here - pinned equal by a test (tests/test_process_inbox_filing.py).
 SESSION_MEDIA_SUFFIXES: tuple[str, ...] = ('-audio', '-video', '-recording')
@@ -6727,6 +6860,99 @@ def photo_reconcile_route(archive_root: str | Path, fha_config: dict) -> str:
     if shutil.which('exiftool'):
         return 'exif'
     return 'none'
+
+
+def open_photo_catalog(archive_root: str | Path) -> sqlite3.Connection | None:
+    """The photo catalog to read as it stands, out of date or not, or None
+    when there is none that this version can read."""
+    db = Path(archive_root) / '.cache' / 'photos.sqlite'
+    if sqlite_cache_schema_status(db, PHOTOINDEX_SCHEMA_VERSION, (
+            'photos', 'photo_keywords', 'photo_people', 'photo_face_regions'))[0] != 'fresh':
+        return None
+    return sqlite3.connect(sqlite_readonly_uri(db), uri=True)
+
+
+def noted_picture(meta: dict, sid: str) -> str | None:
+    """The picture one of a source's codes stood for when two records were
+    joined (`pictures:` in `merged_from:`, SPEC §14), or None when no join
+    noted one, or the record no longer lists it.
+
+    He put a photo under its caption by the code of one record, and the record
+    he kept lists the pictures of both now. Each join notes every code, so the
+    last note holds. A photo moved since is known by its file name."""
+    def entries(value: object) -> list:
+        return value if isinstance(value, list) else []
+
+    def key(path: object) -> str:
+        return str(path).replace('\\', '/').casefold()
+
+    def name(path: str) -> str:
+        return key(path).rsplit('/', 1)[-1]
+    notes = [merge['pictures'] for merge in entries(meta.get('merged_from'))
+             if isinstance(merge, dict) and isinstance(merge.get('pictures'), dict)]
+    shown = {normalize_id(str(code)): key(path) for code, path in notes[-1].items()} if notes else {}
+    path = shown.pop(sid, None)
+    if path is None:
+        return None
+    listed = [str(f.get('file') if isinstance(f, dict) else f) for f in entries(meta.get('files'))]
+    return next((p for p in listed if key(p) == path),
+                next((p for p in listed if name(p) == name(path) and key(p) not in shown.values()), None))
+
+
+def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str | None:
+    """The picture `fha site` shows for a source's code, given for a portrait
+    or for a picture in a story: the one noted when two records were joined
+    (`noted_picture`), else the one the record's own page opens with
+    (`scan_order`), else, when it lists none, the one the photo catalog (`conn`)
+    has under the code."""
+    noted = noted_picture(meta, sid)
+    if noted:
+        return noted
+    files = [f if isinstance(f, dict) else {'file': f}
+             for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])]
+    main = main_files_entry(files)
+    pictures = [f for f in files if PurePosixPath(str(f.get('file'))).suffix.lower() in PICTURE_SUFFIXES]
+    first = scan_order([(f is main, files_entry_role(f)) for f in pictures])[:1]
+    if first:
+        return str(pictures[first[0]]['file']).replace('\\', '/')
+    path = catalog_photo_named(conn, normalize_id(str(meta.get('id')))) if conn else None
+    return path.removeprefix('MISSING:') if path else None
+
+
+def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,
+                        source: str | None = None) -> str | None:
+    """The photo a written reference means (`profile_photo:`, a picture put
+    in a story), by its path in the photo catalog, or None: a record's photo
+    by its S-id, the path as stored, else the file name, so a photo that was
+    moved is still found. One on disk comes before one marked missing, then
+    the main picture of its group: the answer is going to be opened, and a
+    vanished file's row keeps its `is_primary` flag. With `source`, a moved
+    photo is looked for among those of that record only.
+
+    Shared by `fha site`, which shows the photo, and `fha set-aside`, which
+    takes off the one the page shows."""
+    ref = ref.strip().replace('\\', '/')
+    tail = '/' + ref.rsplit('/', 1)[-1]     # literal: a `_` in the name is not a wildcard
+    lookups = [('path = ?', (ref,)),
+               ('(path = ? OR lower(substr(path, -?)) = lower(?)) AND (? IS NULL OR lower(source_id) = lower(?))',
+                (tail[1:], len(tail), tail, source, source))]
+    if re.match(r'(?i)^s-[0-9a-z]+$', ref):
+        lookups.insert(0, ('lower(source_id) = lower(?)', (ref,)))
+    for where, params in lookups:
+        try:
+            rows = conn.execute(
+                f'SELECT path, is_primary FROM photos WHERE {where}', params).fetchall()
+        except sqlite3.DatabaseError:
+            continue
+        if rows:
+            # Of two photos of one name, the one at the place that was written
+            # (`rose/x.jpg` is photos/rose/x.jpg), then one in a folder so named.
+            def rank(row) -> tuple:
+                path, written = row[0].removeprefix('MISSING:').lower(), f'/{ref.lower()}'
+                return (row[0].startswith('MISSING:'), path != f'photos{written}',
+                        not f'/{path}'.endswith(written), not row[1], path.split('/')[:-1], path)
+            return min(rows, key=rank)[0]
+    return None
 
 
 def photo_retie_target(
@@ -12385,6 +12611,7 @@ def question_ref_ids(refs: Iterable[str]) -> set[str]:
 def identity_open_vitals(
     questions: dict[str, dict],
     claims: Iterable[tuple[str, str, str | None, Iterable[str]]],
+    merged: dict[str, str] | None = None,
 ) -> dict[str, dict[str, list[dict]]]:
     """Which vital claims rest on a question still open about who someone
     was, and for whom: {claim id: {person id: [question info, ...]}}.
@@ -12400,13 +12627,16 @@ def identity_open_vitals(
     nothing at all.
 
     `questions` is `parse_questions`'s answer. `claims` yields
-    (claim id, type, source id, the person ids the claim names). Questions
-    keep the order `questions` gives them."""
+    (claim id, type, source id, the person ids the claim names). `merged`
+    gives the record an old id means now, so a question asked before two
+    records were merged still counts. Questions keep the order `questions`
+    gives them."""
     open_refs = []
     for info in questions.values():
         if question_state(info.get('status') or '') != 'open':
             continue
         ids = question_ref_ids(info.get('refs') or ())
+        ids |= {merged[i] for i in ids if i in (merged or {})}
         if any(i.startswith('p-') for i in ids):
             open_refs.append((info, ids))
     out: dict[str, dict[str, list[dict]]] = {}
@@ -12642,6 +12872,24 @@ def grouping_stem(parsed: ParsedName) -> str:
     here.
     """
     return parsed.base_id.casefold()
+
+
+def same_photo_key(path: str) -> str:
+    """One key for a photo and its other versions (a crop, the back), so a
+    record that lists the front and one that lists the back are known to be
+    records of one photo.
+
+    `path` is the file as a record or the photo catalog writes it. Versions
+    are told by their names in one folder, as `fha photoindex` tells them
+    (`grouping_stem`). A file under `documents/` is only itself: `fha
+    set-aside` moves it away with its record, where a photo stays. Shared by
+    `fha set-aside` (does a record that stays list this photo?) and `fha
+    site` (the same question, for a photo that still carries the code of the
+    record that went)."""
+    at = PurePosixPath(path.replace('\\', '/'))
+    if at.parts and at.parts[0].casefold() == 'photos':
+        at = at.parent / grouping_stem(parse_media_filename(at.stem))
+    return str(at).casefold()
 
 
 def variant_role(parsed: ParsedName) -> str | None:
@@ -12910,6 +13158,56 @@ def files_entry_role(entry) -> str:
     if not isinstance(entry, dict):
         return ''
     return str(entry.get('role') or '').strip()
+
+
+# A role's tail that says "another scan of this one, not another page":
+# `-rescan-a`, `-jpg-copy`, `-copy-b-jpg-copy`.
+_SCAN_VARIANT_RE = re.compile(
+    r'(?:-(?:rescan|rescanned|copy|jpg|jpeg|tif|tiff|png|pdf)(?:-[a-z0-9](?=-|$))?)+$')
+
+
+def scan_variant(role) -> tuple[str, int]:
+    """(the role without a rescan or copy tail, how far down it ranks among
+    scans of the same page): `page-3-rescan-a` is ('page-3', 1), a format
+    or numbered copy such as `page-3-jpg-copy` ('page-3', 10), a role with
+    no such tail (the page itself) (role, 0)."""
+    text = re.sub(r'[\s_]+', '-', str(role or '').strip().lower())
+    m = _SCAN_VARIANT_RE.search(text)
+    if not m or m.start() == 0:
+        return text, 0
+    tail = m.group(0)
+    return text[:m.start()], 1 if re.fullmatch(r'-rescan(?:ned)?(?:-[a-z0-9])?', tail) else 10
+
+
+def scan_rank(is_primary, role) -> int:
+    """Where one of a record's pictures comes in its scans: a newspaper
+    clipping first (a capture lists the annotated composite, the clipping
+    pasted over a thumbnail of the page, as the main image, but the item
+    is small there and the clipping is what the reader came for), then the
+    image the record names as its main one (`is_primary`), then its front,
+    then the rest in the record's order (the caller keeps that order)."""
+    base = scan_variant(role)[0]
+    return (0 if base == 'clipping' else 1 if is_primary
+            else 2 if base == 'front' else 3)
+
+
+def scan_order(files) -> list[int]:
+    """The order a record's pictures take in its viewer, as indexes into
+    `files` (pairs of `is_primary` and `role`): by `scan_rank`, so a clipping
+    first, then the main image the owner chose, then the front; and among
+    the rest, when every role carries a page number (`page-10`), by that
+    number, a page before its rescans and copies, else the record's order,
+    where a back is never the first while there is another picture.
+    The viewer's pages, the picture a list shows for the record, the one its
+    code shows (`picture_shown`) and the one the site makes full size all take
+    the first of these, so they agree."""
+    ranks = [scan_rank(p, r) for p, r in files]
+    pages = [re.fullmatch(r'page-?(\d+)', scan_variant(r)[0]) for _p, r in files]
+    by_page = bool(files) and all(pages) and min(ranks) >= 3
+    order = sorted(range(len(files)), key=lambda i: (
+        ranks[i], (int(pages[i].group(1)), scan_variant(files[i][1])[1]) if by_page else (0, 0), i))
+    opens = next((i for i in order if ranks[i] < 3 or scan_variant(files[i][1])[0] != 'back'), None)
+    return sorted(order, key=lambda i: i != opens)
 
 
 # ── Where a source's documents belong (SPEC §12.1) ────────────────────────────
@@ -15244,7 +15542,9 @@ if yaml is not None:
         """SafeDumper that writes a text of several lines as a `|` block."""
 
     def _manifest_str(dumper, data: str):
-        style = '|' if '\n' in data else None
+        # Three rare characters (a line separator pasted in from a web page)
+        # end a line in YAML too, so only quotes bring them back as they were.
+        style = '"' if re.search('[\x85\u2028\u2029]', data) else '|' if '\n' in data else None
         return dumper.represent_scalar('tag:yaml.org,2002:str', data, style=style)
 
     _SetAsideManifestDumper.add_representer(str, _manifest_str)
@@ -15426,6 +15726,86 @@ def set_aside_words(entry: SetAside) -> str:
         return (f'set aside{when}, into {entry.folder}/ (that folder has no MANIFEST.md '
                 'saying why)')
     return f'set aside{when}: {entry.manifest}'
+
+
+# Where an id in running text is a reference: a wikilink (`[[p-…|Edwin]]`,
+# `[[pryor__edwin_p-…]]`), a markdown link's text or target, or a legacy
+# `[s-…]` token. A bare id in prose (a research-log `result:` saying "set
+# aside p-…") is the owner's own history, as E004 reads prose.
+_ID_LINK_SPAN_RE = re.compile(
+    r'\[\[[^\]\n]*\]\]|\[[^\[\]\n]*\]\([^)\n]*\)'
+    r'|\[[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}[^\[\]\n]*\]', re.I)
+
+# The `## Claims` heading, as the claims readers find it, and a question
+# entry's `refs:` line (SPEC §17b): a list of ids, not prose.
+_CLAIMS_HEADING_RE = re.compile(r'^##\s+Claims\b')
+_REFS_LINE_RE = re.compile(r'^\s*-?\s*refs\s*:', re.I)
+
+
+def _structured_line_mask(lines: list[str]) -> list[bool]:
+    """True for each line whose ids are references wherever they sit: the
+    frontmatter, the `## Claims` section to the next `## ` heading, fenced
+    or not (the section `read_record` reads claims from, W114's too), any
+    other fenced block, and a question's `refs:`."""
+    mask = [False] * len(lines)
+    span = frontmatter_fence_span(lines)
+    if span:
+        for k in range(span[0], span[1] + 1):
+            mask[k] = True
+    fenced = in_claims = False
+    for k, line in enumerate(lines):
+        if span and k <= span[1]:
+            continue
+        if _CLAIMS_HEADING_RE.match(line):
+            in_claims = True
+        elif line.startswith('## ') or line.startswith('##\t'):
+            in_claims = False
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+            mask[k] = True
+            continue
+        if in_claims or fenced or _REFS_LINE_RE.match(line):
+            mask[k] = True
+    return mask
+
+
+def ids_re(ids: Iterable[str]) -> re.Pattern[str]:
+    """A pattern finding any of `ids` (at least one) where it stands whole."""
+    return re.compile(
+        r'(?<![0-9A-Za-z])('
+        + '|'.join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
+        + r')(?![0-9A-Za-z])', re.I)
+
+
+def id_mentions(text: str, pattern: re.Pattern[str]
+                ) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+    """Where one record names the ids `pattern` finds (`ids_re`), as two maps
+    of id to line numbers: the lines that refer to it (a link, a header or
+    claims line, a question's `refs:`), and the lines where the bare id only
+    stands in running text, which is history and no reference.
+
+    `fha lint` reports the first kind for a record that was set aside (W217),
+    and `fha set-aside` says before the change which of either kind it will
+    leave, so the two never tell the owner different things. A merged
+    record's `merge_moved:` is left out (it quotes what the merge changed,
+    so it stays as written), and so is a generated region: the next `fha
+    views refresh` rewrites it."""
+    lines = without_merge_note(text.splitlines())
+    in_region = generated_region_line_mask(lines)
+    structured = _structured_line_mask(lines)
+    refers: dict[str, set[int]] = {}
+    stands: dict[str, set[int]] = {}
+    for k, line in enumerate(lines):
+        if in_region[k]:
+            continue
+        spans = ([(0, len(line))] if structured[k]
+                 else [m.span() for m in _ID_LINK_SPAN_RE.finditer(line)])
+        for m in pattern.finditer(line):
+            inside = any(a <= m.start() and m.end() <= b for a, b in spans)
+            (refers if inside else stands).setdefault(
+                normalize_id(m.group(1)), set()).add(k + 1)
+    return ({rid: sorted(at) for rid, at in refers.items()},
+            {rid: sorted(at) for rid, at in stands.items()})
 
 
 # ── Which sources a text search can see inside (#46) ─────────────────────────
@@ -18127,19 +18507,24 @@ def extract_link_tokens(text: str) -> list[tuple[str, str | None, str | None, tu
 
 
 def claim_source_lookup(conn: Any) -> Callable[[str], str | None]:
-    """A cached `c-id → s-id` reader over the index's claims table, for
-    `cited_source_ids` and the renderers. An unknown claim reads as None."""
+    """A cached reader over the index, for `cited_source_ids` and the
+    renderers: the source that holds a claim, and the source a source ID means
+    now, since one merged into another lives on in its `aliases:` (SPEC §9).
+    An ID it does not know, or that two sources answer to, reads as None."""
     cache: dict[str, str | None] = {}
 
-    def lookup(cid: str) -> str | None:
-        cid = normalize_id(cid)
-        if cid not in cache:
+    def lookup(rid: str) -> str | None:
+        rid = normalize_id(rid)
+        if rid not in cache:
             try:
-                row = conn.execute('SELECT source_id FROM claims WHERE id = ?', (cid,)).fetchone()
+                rows = conn.execute(
+                    'SELECT source_id FROM claims WHERE id = ?' if id_type_of(rid) == 'C' else
+                    'SELECT DISTINCT a.canonical_id FROM aliases a '
+                    'JOIN sources s ON s.id = a.canonical_id WHERE a.alias = ?', (rid,)).fetchall()
             except Exception:
-                row = None
-            cache[cid] = normalize_id(str(row[0])) if row and row[0] else None
-        return cache[cid]
+                rows = []
+            cache[rid] = normalize_id(str(rows[0][0])) if len(rows) == 1 and rows[0][0] else None
+        return cache[rid]
     return lookup
 
 
@@ -18147,13 +18532,11 @@ def token_source_id(tid: str, named_source: str | None,
                     claim_source: Callable[[str], str | None]) -> str | None:
     """The source one citation token cites: a source token is itself; a
     claim token is the source that holds the claim (SPEC §8.7), or, when that
-    claim is unknown, the source its link was written against."""
+    claim is unknown, the source its link was written against. The ID of a
+    source that `claim_source` knows was merged into another is that one."""
     kind = id_type_of(tid)
-    if kind == 'S':
-        return tid
-    if kind == 'C':
-        return claim_source(tid) or named_source
-    return None
+    sid = tid if kind == 'S' else (claim_source(tid) or named_source) if kind == 'C' else None
+    return claim_source(sid) or sid if sid else None
 
 
 def cited_source_ids(text: str, claim_source: Callable[[str], str | None],
@@ -18161,8 +18544,9 @@ def cited_source_ids(text: str, claim_source: Callable[[str], str | None],
     """The source IDs this text cites, one per citation, in document order.
     A claim link (`[[c-…]]`, `[[source_stem#Claims|c-…]]`) cites the source
     holding the claim, so a reader asking "is this source cited?" counts it.
-    `claim_source` maps a claim ID to its source ID (`claim_source_lookup`
-    over the index, or a dict's `.get`).
+    `claim_source` maps a claim ID to its source ID, and the ID of a source
+    merged into another to that one (`claim_source_lookup` over the index, or
+    a dict's `.get`).
 
     `for_gate=True` is for privacy checks: a source link shown as another
     source's claim (`[[s-A#Claims|c-of-B]]`) gives BOTH sources, so a
@@ -18172,9 +18556,34 @@ def cited_source_ids(text: str, claim_source: Callable[[str], str | None],
         sid = token_source_id(tid, named, claim_source)
         if sid:
             out.append(sid)
-        if for_gate and named and named != sid:
-            out.append(named)
+        behind = (claim_source(named) or named) if for_gate and named else None
+        if behind and behind != sid:
+            out.append(behind)
     return out
+
+
+_SENTENCE_END_RE = re.compile(r'[.!?]\s+')
+_SENTENCE_ABBREVIATIONS = frozenset({
+    'mr', 'mrs', 'ms', 'dr', 'jr', 'sr', 'st', 'co', 'vs', 'etc', 'no',
+    'rev', 'hon', 'gen', 'col', 'capt', 'sgt', 'lt', 'inc', 'ca', 'fl',
+})
+
+
+def sentence_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each sentence in a paragraph, the space after it
+    included. An initial ("Margaret A. Cole") or a common abbreviation
+    ("Mrs. Smith") ends none: a naive split on full stops would cut a name
+    in two."""
+    spans, start = [], 0
+    for m in _SENTENCE_END_RE.finditer(text):
+        word = re.search(r'\S*$', text[start:m.start()]).group()
+        if len(word) == 1 and word.isalpha():        # single-letter initial
+            continue
+        if word.lower().rstrip('.') in _SENTENCE_ABBREVIATIONS:
+            continue
+        spans.append((start, m.end()))
+        start = m.end()
+    return spans + ([(start, len(text))] if text[start:].strip() else [])
 
 
 def extract_token_ids(text: str) -> list[str]:
@@ -18311,10 +18720,18 @@ def yaml_list_link_text(item: list) -> str:
     `[['p-…']]`, and so does each item of the flow list `[[[p-…]]]`. Each
     single-entry level is unwrapped down to the innermost list of words,
     which is rejoined, so the link reads `[[p-…]]` again rather than the
-    Python text of a list."""
+    Python text of a list. YAML cuts the words at a comma (a longer list)
+    and at a colon (a one-key mapping), so `[[s-…|Notice: Fairview, 1891]]`
+    is put together again with both."""
     while isinstance(item, list) and len(item) == 1 and isinstance(item[0], list):
         item = item[0]
-    return '[[' + ' '.join(str(x) for x in item).strip() + ']]'
+
+    def words(part: Any) -> str:
+        if isinstance(part, dict) and len(part) == 1:
+            (before, after), = part.items()
+            return f'{before}: {"" if after is None else after}'
+        return str(part)
+    return '[[' + ', '.join(words(part) for part in item).strip() + ']]'
 
 
 def link_field_refs(value: Any) -> list[str]:
@@ -20544,6 +20961,10 @@ class LinkWriter:
         self._only: set[str] | None = None
         self._old_stems: dict[str, str] = {}
         self._follow_only = False
+        # False once `expect_renamed` names only people, places or events: a
+        # claim link names a source's file, so none can change, and looking up
+        # where each claim sits could open every source.
+        self._follows_claims = True
         # Set by `rewrite_stale_stem_links(keep_stems=…)`: lowercased file
         # stems a follow-only link is left on, because a file has that name.
         self._keep_stems: set[str] = set()
@@ -20699,7 +21120,7 @@ class LinkWriter:
         took many minutes. The answers are the ones the line-by-line lookups
         would give, so call it at the moment the rewriting starts: a claim
         looked up here is not looked up again if its source is written later."""
-        if not self.obsidian or self._claims_complete:
+        if not self.obsidian or self._claims_complete or not self._follows_claims:
             return
         cids: set[str] = set()
         for text in texts:
@@ -20774,6 +21195,7 @@ class LinkWriter:
             self._old_stems[str(old).strip().lower()] = normalize_id(str(rid))
             only.add(normalize_id(str(rid)))
         self._only = only
+        self._follows_claims = any(id_type_of(i) in ('S', 'C') for i in only)
         self._follow_only = follow_only
 
     def _is_expected(self, tid: str, kind: str, written: str) -> bool:
@@ -20784,7 +21206,7 @@ class LinkWriter:
             return True
         if tid in self._only:
             return True
-        if kind != 'C':
+        if kind != 'C' or not self._follows_claims:
             return False
         if self.claim_source(tid) in self._only:
             return True
@@ -20819,7 +21241,7 @@ class LinkWriter:
           [[e-…]]                          → [[event_stem|e-…]]
           [[old_stem_p-…|Tom]]             → [[person_stem|Tom]] (renamed since)
           ![[p-…]] / ![[old_letter_s-…|the letter]] → ![[person_stem]] / ![[source_stem|the letter]]
-          ![[s-…|On the porch]]            → unchanged (a photo for the site; a merge moves it to the keeper's ID)
+          ![[s-…|On the porch]]            → unchanged (a photo for the site)
           [[old_name_research_p-…]]        → [[person_stem's research file]], not the profile
 
         The display a person wrote is kept, and so is a `#heading`. An
@@ -20848,9 +21270,10 @@ class LinkWriter:
         matches = list(_WRITE_LINK_RE.finditer(text))
         if not matches:
             return text, 0, []
-        claims = _linked_claim_ids(matches)
-        if claims:
-            self.find_claims(claims)
+        if self._follows_claims:
+            claims = _linked_claim_ids(matches)
+            if claims:
+                self.find_claims(claims)
         if table is None:
             starts = [0] + [k + 1 for k, ch in enumerate(text) if ch == '\n']
             mask = table_line_mask(text.split('\n'))
@@ -20924,14 +21347,10 @@ class LinkWriter:
         if embed and kind == 'S' and id_type_of(written) == 'S' and not _STEM_TARGET_RE.match(written):
             # `![[s-…|caption]]` is how he puts a photo in his writing
             # (docs/CUSTOMIZING_SITE.md): the site shows the source's picture
-            # from it, so it stays in the ID form in both modes and only
-            # follows a source merge to the record that kept the picture.
-            target = self.survivor_of(tid)
-            if target == tid:
-                return None
-            sep = '\\|' if escaped else '|'
-            shown = f'{sep}{raw_display}' if raw_display is not None else ''
-            return f'[[{fmt_id_display(target)}{fragment}{shown}]]'
+            # from it, so it stays in the ID form in both modes. It stays
+            # through a source merge too: the kept record lists the pictures
+            # of both, and the old ID still means this one (`noted_picture`).
+            return None
         if kind == 'C':
             if display is not None:
                 unfixable.append(m.group(0))
@@ -21485,7 +21904,8 @@ def _link_line_kinds(lines: list[str]) -> list[str]:
     """How each line of a record file takes links, for the stem rewrite:
     'yaml' (a frontmatter value), 'prose' (body text), 'table' (a row of a
     Markdown table), or 'skip' (the `---` fences, `id:` and `aliases:`,
-    which are handles rather than links, code (`code_line_mask`), such as
+    which are handles rather than links, a merged record's `merge_moved:`,
+    which quotes links as they were, code (`code_line_mask`), such as
     the claims YAML, and a GENERATED-BEGIN/END region, which `fha views`
     rebuilds)."""
     kinds = ['prose'] * len(lines)
@@ -21499,7 +21919,7 @@ def _link_line_kinds(lines: list[str]) -> list[str]:
             for k in range(1, close):
                 key = _LINK_FM_KEY_RE.match(lines[k])
                 if key:
-                    skip_key = key.group(1) in ('aliases', 'id')
+                    skip_key = key.group(1) in ('aliases', 'id', MERGE_NOTE_FIELD)
                 kinds[k] = 'skip' if skip_key else 'yaml'
             i = close + 1
     body = lines[i:]
@@ -21654,9 +22074,9 @@ def convert_written_links(before: str, after: str, links: LinkWriter | None) -> 
 #      the rename (new stems, survivors, moved claims) and touches only the
 #      links to the renamed records. In `id` mode it is None.
 #   2. `plan_rename_links` runs `rewrite_record_links_to_stems`, the same
-#      rewrite `fha normalize-links --obsidian` and lint W161 use, over every
-#      record file, before anything is written, so `--dry-run` shows the
-#      same count the real run writes.
+#      rewrite `fha normalize-links --obsidian` and lint W161 use, over the
+#      record files that name one of the renamed records, before anything is
+#      written, so `--dry-run` shows the same count the real run writes.
 #   3. The verb writes the planned edits inside its own undo, or with
 #      `write_rename_links`, which puts every file back on a failure.
 
@@ -21675,26 +22095,86 @@ class RenameLinkEdit(NamedTuple):
 LINK_RECORD_DIRS = ('people', 'sources', EVENTS_DIR, 'notes')
 
 
-def link_record_files(archive_root: str | Path) -> list[Path]:
-    """Every record file whose prose and frontmatter carry links a person
-    wrote or a tool keeps: `.md` files under people/, sources/, events/ and
-    notes/, without the `_TEMPLATE` teaching files and GENERATED views (`fha
-    views` rebuilds those), and the place pages in places/ (never the
-    generated place notes). The walk `fha normalize-links` and the rename
-    verbs share, so a renamed person or a merged source never leaves a
+def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None, *,
+                      also: Collection[Path] = ()) -> Iterator[tuple[Path, str | None]]:
+    """(path, text) for every record file whose prose and frontmatter carry
+    links a person wrote or a tool keeps: `.md` files under people/, sources/,
+    events/ and notes/, without the `_TEMPLATE` teaching files and GENERATED
+    views (`fha views` rebuilds those), and the place pages in places/ (never
+    the generated place notes). `fha normalize-links` and the rename verbs
+    share this walk, so a renamed person or a merged source never leaves a
     wedding's record, or the story on the family home's page, pointing at a
-    file that is gone (SPEC §18)."""
+    file that is gone (SPEC §18).
+
+    Each file is opened once: the same read says whether it is generated and
+    gives its text. The text is None for a file that is not UTF-8; a file that
+    will not open is left out.
+
+    With `ids`, a file that names none of them is left out, and most such
+    files are not even opened. On a slow disk opening is what costs time, and
+    one person is named in a handful of the archive's files. Which IDs a file
+    holds is remembered in `.cache/id_scan.json` (`FileScanCache`) with the
+    size and time the file had; a file that has changed since, or is not in
+    there, is opened. Every written form of a link holds its record's ID in
+    plain sight. One link can still be missed: in a file that another program
+    changed and left with the size and time it had. `fha lint` names it
+    afterwards (W161). The index is not asked: its `citations`
+    rows leave out a link with a space inside its brackets (`[[ p-… ]]`), and
+    a record edited by hand since `fha index` would be missed. Files in `also`
+    are handed out whatever they name."""
     root = Path(archive_root)
-    out: list[Path] = []
-    for sub in LINK_RECORD_DIRS:
-        base = root / sub
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob('*.md')):
-            if is_template_file(path) or is_generated_file(path):
+    wanted = None if ids is None else {normalize_id(i) for i in ids}
+    if wanted is not None and not wanted and not also:
+        return
+    known = FileScanCache(root, 'id_scan.json') if wanted is not None else None
+    learned = 0
+    for sub in (*LINK_RECORD_DIRS, 'places'):
+        in_places = sub == 'places'
+        chosen: list[tuple[Path, str, os.DirEntry]] = []
+        # The names `rglob('*.md')` matches; in places/, any case.
+        fold = str.lower if in_places else os.path.normcase
+        for rel, entry in _scan_entries(os.fspath(root / sub),
+                                        lambda name: fold(name).endswith('.md')):
+            # A place page sits directly in places/.
+            if '/' in rel if in_places else is_template_file(entry.name):
                 continue
-            out.append(path)
-    return out + place_page_files(root)
+            rel = f'{sub}/{rel}'
+            path = Path(entry.path)
+            if known is not None and path not in also:
+                hit, held = known.get(rel, _entry_stat(entry))
+                if hit and isinstance(held, str) and wanted.isdisjoint(held.split()):
+                    continue
+            chosen.append((path, rel, entry))
+        for path, rel, entry in sorted(chosen, key=lambda item: item[0]):
+            st = _entry_stat(entry)     # from the folder listing, so from before the read
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            # Read as the tests for a generated file and a place page read it.
+            loose = raw.decode('utf-8', 'ignore').replace('\r\n', '\n').replace('\r', '\n')
+            if known is not None:
+                held = _ids_in_text(loose)
+                if not known.get(rel, st)[0]:
+                    known.put(rel, st, held)
+                    learned += 1
+                if path not in also and wanted.isdisjoint(held.split()):
+                    continue
+            if not is_place_page(path, loose) if in_places else is_generated_text(loose):
+                continue
+            try:
+                yield path, raw.decode('utf-8')
+            except UnicodeDecodeError:
+                yield path, None
+    if known is not None and learned > _CLAIM_SCAN_SAVE_AFTER:
+        known.keep_unseen()
+        known.save()
+
+
+def link_record_files(archive_root: str | Path) -> list[Path]:
+    """The paths alone of `link_record_texts`: every record file whose links
+    follow a rename."""
+    return [path for path, _text in link_record_texts(archive_root)]
 
 
 def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: Iterable[str], *,
@@ -21715,11 +22195,35 @@ def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: I
     return links
 
 
+def _ids_a_rename_looks_for(archive_root: str | Path, links: LinkWriter) -> set[str] | None:
+    """The IDs a file must name one of to hold a link this rename changes, or
+    None when every file has to be read.
+
+    They are the renamed records' own IDs, and for a source also the claim IDs
+    in its record: `[[c-…]]` names a claim without naming the source. A
+    link by a retired file name (`[[old name]]`) names no ID at all, so with
+    one of those to follow every file is read."""
+    if links._old_stems:
+        return None
+    ids = set(links._only or ())
+    sources = [i for i in ids if id_type_of(i) == 'S']
+    if sources:
+        for path in walk_files(Path(archive_root) / 'sources', suffix='.md'):
+            if any(sid in path.name.lower() for sid in sources):
+                try:
+                    held = _ids_in_text(path.read_bytes().decode('utf-8', 'ignore'))
+                except OSError:
+                    return None     # its claims are not known, so look everywhere
+                ids.update(i for i in held.split() if id_type_of(i) == 'C')
+    return ids
+
+
 def plan_rename_links(archive_root: str | Path, links: LinkWriter | None, *,
                       pending: dict[Path, str] | None = None,
                       gone: Iterable[Path] = ()) -> list[RenameLinkEdit]:
     """The link edits a rename needs, one per file, computed without
-    writing anything.
+    writing anything. Only the files that name one of the renamed records are
+    read (`link_record_texts`).
 
     `pending` holds the text a verb is about to write to a file (keyed by
     the file's path now): the plan reads that text instead of the disk, so
@@ -21731,22 +22235,12 @@ def plan_rename_links(archive_root: str | Path, links: LinkWriter | None, *,
         return []
     pending = dict(pending or {})
     skip = {Path(p) for p in gone}
-    paths = link_record_files(archive_root)
-    seen = set(paths)
-    paths += [p for p in pending if p not in seen]
-    texts: list[tuple[Path, str]] = []
-    for path in paths:
-        if path in skip:
-            continue
-        if path in pending:
-            text = pending[path]
-        else:
-            try:
-                text = read_text_exact(path)
-            except (OSError, UnicodeDecodeError):
-                continue
-        if '[[' in text:
-            texts.append((path, text))
+    ids = _ids_a_rename_looks_for(archive_root, links)
+    records = {path: text for path, text in link_record_texts(archive_root, ids, also=pending)
+               if path in pending or (text is not None and '[[' in text)}
+    records.update(pending)     # a pending file keeps its place in the order
+    texts = [(path, text) for path, text in records.items()
+             if path not in skip and '[[' in text]
     # Every file is read before any is rewritten, so the claims they all link
     # are found in one pass over sources/, not one pass per file.
     links.find_claim_links(text for _path, text in texts)
@@ -22678,6 +23172,60 @@ def merge_pointer(status: object, merged_into: object) -> str | None:
     return target or None
 
 
+# The field `fha confirm merge` writes on the record it merges away: what the
+# merge changed in each file, so a merge that proves wrong can be taken apart
+# from the record itself (SPEC §9). It quotes lines of other records word for
+# word, so a tool that scans a whole file for links or IDs must pass over it,
+# or the old record would read as citing all of them.
+MERGE_NOTE_FIELD = 'merge_moved'
+
+
+def merge_note_span(lines: list[str]) -> tuple[int, int] | None:
+    """The header lines (start, end) the merge note takes up, or None."""
+    fm = frontmatter_fence_span(lines)
+    at = frontmatter_key_line_indexes(lines, 1, fm[1], MERGE_NOTE_FIELD) if fm else []
+    return (at[0], frontmatter_value_end(lines, at[0], fm[1])) if at else None
+
+
+def without_merge_note(lines: list[str]) -> list[str]:
+    """`lines` with the merge note's lines left empty, so a scan for links or
+    IDs passes over them and every other line keeps its number."""
+    span = merge_note_span(lines)
+    if span is None:
+        return lines
+    return lines[:span[0]] + [''] * (span[1] - span[0]) + lines[span[1]:]
+
+
+def merge_note_problem(note: object) -> str | None:
+    """What is wrong with a merge note's shape, in a few plain words, or None.
+
+    The shape is SPEC §9's: one entry per file, each naming its `file:`, with
+    the `claims:`, `fields:` and `named_both:` lists, the `links:` line
+    numbers, and under `changed:` each line that changed with its number and
+    the words it `was` or is `now`. Lint asks, so a note damaged by a hand
+    edit is found while git still has the lines, not on the day the merge has
+    to be taken apart."""
+    def is_list_of(value: object, kind: type) -> bool:
+        return isinstance(value, list) and all(isinstance(v, kind) for v in value)
+
+    if not isinstance(note, list) or not note:
+        return 'it lists no files'
+    for number, entry in enumerate(note, start=1):
+        if not isinstance(entry, dict) or not isinstance(entry.get('file'), str):
+            return f'entry {number} does not say which file it is about'
+        about = f'the entry for {entry["file"]}'
+        for key, kind in (('claims', str), ('fields', str), ('named_both', str),
+                          ('links', int), ('changed', dict)):
+            if not is_list_of(entry.get(key, []), kind):
+                return f'{about} has a {key}: that does not read as a list'
+        for change in entry.get('changed', []):
+            words = [change[k] for k in ('was', 'now') if k in change]
+            if not isinstance(change.get('line'), int) or not words \
+                    or not is_list_of(words, str):
+                return f'{about} has a changed line without its number or its words'
+    return None
+
+
 def index_merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
     """{merged P-id: survivor P-id} from the index's persons table.
 
@@ -22702,6 +23250,44 @@ def index_merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
         known |= {r[0] for r in conn.execute(
             f"SELECT id FROM persons WHERE id IN ({','.join('?' * len(chunk))})", chunk)}
     return merge_survivor_map(pointers, known)
+
+
+def merged_source_holder(conn: sqlite3.Connection, sid: str) -> str | None:
+    """The source a merged-away S-id now belongs to, or None.
+
+    A source merged into another (SPEC §9) has no record of its own: its id
+    lives on in the kept record's `aliases:`, links to it still lead there,
+    and so does every lookup by id (`fha find`, the workbench pickers, `fha
+    xref --around`). None when the id is in no other source's aliases, or in
+    more than one (that is for lint to report, not for a lookup to guess)."""
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT a.canonical_id FROM aliases a JOIN sources s ON s.id = a.canonical_id "
+            "WHERE a.alias = ? AND a.canonical_id != ?",
+            (sid.lower(), sid)).fetchall()
+    except sqlite3.OperationalError:
+        # An index too old to hold the aliases table: no merge to follow.
+        return None
+    return rows[0][0] if len(rows) == 1 else None
+
+
+def index_person_survivor(conn: sqlite3.Connection, pid: str) -> str:
+    """The person one id now counts as: the survivor of a merged record (SPEC
+    §9), else `pid` itself. The answer `index_merge_survivors` gives, for a
+    caller with one id: it reads only the records the merge leads through."""
+    pointers: dict[str, str] = {}
+    known: set[str] = set()
+    step: str | None = pid
+    while step and step not in known:
+        row = conn.execute('SELECT status, merged_into FROM persons WHERE id = ?', (step,)).fetchone()
+        if row is None:
+            break
+        known.add(step)
+        target = merge_pointer(row[0], row[1])
+        if target:
+            pointers[step] = target
+        step = target
+    return merge_survivor_map(pointers, known).get(pid, pid)
 
 
 def merged_into_survivor(survivors: dict[str, str], pid: str) -> list[str]:
@@ -35409,11 +35995,14 @@ def archive_metrics(conn: sqlite3.Connection, ctx: dict, *,
 #
 #   DUPLICATE_*                : the thresholds (points, date slack, spelling)
 #   person_vital_window        : one person's birth or death as a year window
+#   joined_life_problems       : what two records read as one person would give him that
+#                                cannot all be true (`fha compare` shows each one)
 #   possible_duplicate_people  : the scored, ranked pairs for the report
 
 DUPLICATE_LISTED_POINTS = 50      # a pair below this is not shown
 DUPLICATE_STRONG_POINTS = 70      # shown as "strong"; below it as "worth a look"
-DUPLICATE_DATE_SLACK_YEARS = 2    # same slack as gedcom_import._DEDUPE_YEAR_SLACK
+DUPLICATE_DATE_SLACK_YEARS = 2    # same slack as gedcom_import._DEDUPE_YEAR_SLACK; also W165's
+                                  # for a birth that is not exact (`_life_could_start`)
 DUPLICATE_NAME_RATIO = 0.8        # difflib ratio for a close given name or surname
 _DUPLICATE_ANCESTOR_GENERATIONS = 15
 _EXACT_DATE_RE = re.compile(r'^\d{4}(-\d{2}(-\d{2})?)?$')
@@ -35537,6 +36126,23 @@ def _as_written_word(word: str) -> str:
     return word[:1].upper() + word[1:].lower() if word.isupper() and len(word) > 1 else word
 
 
+def _name_form(text: str, main: bool = False, surname: str = '') -> dict | None:
+    """One name in the parts two names are compared by, or None when it cannot
+    be compared: a placeholder, or a name of one word. A sort surname he set
+    wins over the last word (SPEC §13)."""
+    if is_placeholder_name(text):
+        return None
+    core, suffix = strip_generational_suffix(name_words(text))
+    if len(core) < 2:
+        return None
+    given, surname_word = person_name_key(core[0]), surname or core[-1]
+    surname = person_name_key(surname_word)
+    if not given or not surname:
+        return None
+    return {'given': given, 'surname': surname, 'suffix': suffix, 'main': main,
+            'given_word': core[0], 'surname_word': surname_word}
+
+
 def _duplicate_name_forms(conn: sqlite3.Connection,
                           persons: dict) -> dict[str, list[dict]]:
     """Every person's comparable name forms: {pid: [{given, surname, suffix,
@@ -35570,24 +36176,12 @@ def _duplicate_name_forms(conn: sqlite3.Connection,
         seen: set[tuple] = set()
         kept: list[dict] = []
         for text, main in forms:
-            if is_placeholder_name(text):
-                continue
-            core, suffix = strip_generational_suffix(name_words(text))
-            if len(core) < 2:
-                continue
-            given = person_name_key(core[0])
-            surname_word = core[-1]
-            if main and surnames.get(pid):
-                surname_word = surnames[pid]
-            surname = person_name_key(surname_word)
-            if not given or not surname:
-                continue
-            key = (given, surname, suffix)
-            if key in seen:
+            form = _name_form(text, main, surnames.get(pid, '') if main else '')
+            key = form and (form['given'], form['surname'], form['suffix'])
+            if form is None or key in seen:
                 continue
             seen.add(key)
-            kept.append({'given': given, 'surname': surname, 'suffix': suffix,
-                         'main': main, 'given_word': core[0], 'surname_word': surname_word})
+            kept.append(form)
         if kept:
             out[pid] = kept
     return out
@@ -35703,13 +36297,17 @@ def _widened_plausibility_input(data: PlausibilityInput, *,
     return out
 
 
-def _merge_makes_impossible(ctx: dict, claims: dict[str, dict], a: str, b: str,
-                            kin: set[str], statuses: tuple[str, ...],
-                            kin_vitals: dict[str, list[str]]) -> bool:
-    """Would reading records a and b as one person give that person dates
-    that cannot all be true? A widower's two wives of one name: the first
-    died in 1880, the second married him in 1885, so one woman would marry
-    after her own death.
+def joined_life_problems(ctx: dict, claims: dict[str, dict], a: str, b: str,
+                         kin: set[str], statuses: tuple[str, ...],
+                         kin_vitals: dict[str, list[str]]) -> list[PlausibilityProblem]:
+    """What reading records a and b as one person would give that person that
+    cannot all be true; empty when nothing would. A widower's two wives of
+    one name: the first died in 1880, the second married him in 1885, so one
+    woman would marry after her own death.
+
+    A pair with any of these is not offered as a possible duplicate, and
+    `fha compare` with two people shows each one with its records. In the
+    problems returned, b is read as a.
 
     The question goes to the same rules `fha lint` runs (W163 to W170), over
     every claim naming the two people plus the births, baptisms, deaths and
@@ -35766,7 +36364,7 @@ def _merge_makes_impossible(ctx: dict, claims: dict[str, dict], a: str, b: str,
             return (pr.kind, pr.pids) in loose
         return True
 
-    return any(counts(pr) for pr in problems(_widened_plausibility_input(joined_raw)))
+    return [pr for pr in problems(_widened_plausibility_input(joined_raw)) if counts(pr)]
 
 
 def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
@@ -35781,7 +36379,7 @@ def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
     Returns `{'pairs': [{'person_a', 'person_b', 'name_a', 'name_b', 'points',
     'strength', 'reasons'}], 'dismissed_hidden': int, 'impossible_hidden': int}`,
     `person_a` the lower id. A pair whose records, read as one person, would
-    give that person dates that cannot all be true (`_merge_makes_impossible`,
+    give that person dates that cannot all be true (`joined_life_problems`,
     the rules `fha lint` runs) is never offered for a merge: it is counted in
     `impossible_hidden` instead.
 
@@ -36013,8 +36611,8 @@ def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
                 for pid in pair:
                     kin |= parents.get(pid, set()) | children.get(pid, set())
                     kin |= spouses.get(pid, set())
-                if _merge_makes_impossible(ctx, claim_dicts, a, b, kin - {a, b}, statuses,
-                                           kin_vitals):
+                if joined_life_problems(ctx, claim_dicts, a, b, kin - {a, b}, statuses,
+                                        kin_vitals):
                     impossible += 1
                     continue
                 kept.append({
@@ -36058,6 +36656,7 @@ def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
 #                             gap between two births by one mother
 #   W165_LIFE_TYPES        - the claim types that record something a living
 #                             person did, read by W165
+#   W165_BEFORE_BIRTH_TYPES - those and military service, read for a birth
 #   PARENTAGE_CLAIM_TYPES  - the claim types a parent tie comes from
 #   DatedClaim             - one claim reduced to its id, type and day range
 #   FactRange              - every claim of one fact for one person, merged
@@ -36071,7 +36670,8 @@ def possible_duplicate_people(conn: sqlite3.Connection, ctx: dict,
 #   merge_fact_range       - several readings of one fact -> one range
 #   plausibility_input_from_claims - raw claim dicts -> PlausibilityInput
 #   one_person_problems    - W163 (out of order), W164 (over 120 years),
-#                             W165 (a record of life after death)
+#                             W165 (a record of their life after their death
+#                             or before their birth)
 #   family_problems        - W166 (a marriage a spouse could not have had),
 #                             W167 (born after a parent died), W168 (a
 #                             parent's impossible age), W169 (two births by
@@ -36100,13 +36700,21 @@ PARENTAGE_CLAIM_TYPES = ('relationship', 'birth')
 # vital types have rules of their own.
 W165_LIFE_TYPES = frozenset({'residence', 'census', 'occupation', 'education', 'immigration'})
 
+# The same records dated before someone's birth are about someone else too,
+# often a father of the same name. `military` joins them here: a pension
+# paid to a widow comes after a death, and nothing puts a man's own service
+# before his birth. `event`, `note`, `name` and `relationship` stay out: a
+# story or a will from before a birth can still be filed under the child.
+W165_BEFORE_BIRTH_TYPES = W165_LIFE_TYPES | {'military'}
+
 # The roles that make a person the subject of a life-event claim (SPEC §8.3):
 # being named on a claim is not being located by it. A child named on his
 # father's residence is not the one who lived there.
 _LIFE_SUBJECT_ROLES = frozenset({'subject', 'head', 'household_member'})
 
-# The plain word a W165 message uses for each life-event type.
-_LIFE_TYPE_WORDS = {'education': 'school'}
+# The plain word a W165 message uses for a life-event type, with its article.
+_LIFE_TYPE_WORDS = {'education': 'a school', 'immigration': 'an immigration',
+                    'occupation': 'an occupation'}
 
 _PLAUSIBILITY_VITAL_TYPES = ('birth', 'baptism', 'death', 'burial')
 _PLAUSIBILITY_COUPLE_TYPES = ('marriage', 'divorce')
@@ -36154,7 +36762,7 @@ class PlausibilityInput:
     sex: dict[str, str] = dataclasses.field(default_factory=dict)
     # pid -> 'birth' | 'baptism' | 'death' | 'burial' -> the merged range
     facts: dict[str, dict[str, FactRange]] = dataclasses.field(default_factory=dict)
-    # pid -> the W165_LIFE_TYPES claims they are the subject of
+    # pid -> the W165_BEFORE_BIRTH_TYPES claims they are the subject of
     life_events: dict[str, list[DatedClaim]] = dataclasses.field(default_factory=dict)
     # every dated marriage or divorce claim, with the spouses it names
     marriages: list[tuple[DatedClaim, list[str]]] = dataclasses.field(default_factory=list)
@@ -36343,12 +36951,14 @@ def iso_plus_years(iso: str, years: int) -> str:
     """The same month and day `years` later, as an ISO day.
 
     29 February becomes 28 February in a year that has none, and the result
-    never passes the archive's ceiling `9999-12-31`, so ISO strings can be
-    compared directly afterwards."""
+    never passes the archive's ceiling `9999-12-31` or its floor
+    `0001-01-01`, so ISO strings can be compared directly afterwards."""
     year, month, day = int(iso[:4]), int(iso[5:7]), int(iso[8:10])
     year += years
     if year > 9999:
         return _EDTF_CEILING
+    if year < 1:
+        return _EDTF_FLOOR
     if month == 2 and day == 29 and not calendar.isleap(year):
         day = 28
     return f'{year:04d}-{month:02d}-{day:02d}'
@@ -36381,7 +36991,7 @@ def plausibility_input_from_claims(
 
     Whose birth, baptism, death or burial a claim is comes from
     `vital_subjects`, so a mother's birth is never read off her son's birth
-    record. A life-event claim (`W165_LIFE_TYPES`) belongs to its subject:
+    record. A life-event claim (`W165_BEFORE_BIRTH_TYPES`) belongs to its subject:
     its only person, or the people under `subject`, `head` or
     `household_member` (SPEC §8.3). A marriage or divorce belongs to the
     couple `vital_subjects` reads (parents named on the licence are not
@@ -36423,7 +37033,7 @@ def plausibility_input_from_claims(
                     edge.natures.add(nature)
                     if cid and cid not in edge.claims:
                         edge.claims.append(cid)
-        if (ctype not in _PLAUSIBILITY_VITAL_TYPES and ctype not in W165_LIFE_TYPES
+        if (ctype not in _PLAUSIBILITY_VITAL_TYPES and ctype not in W165_BEFORE_BIRTH_TYPES
                 and ctype not in _PLAUSIBILITY_COUPLE_TYPES):
             continue
         span = claim_date_range(claim)
@@ -36478,6 +37088,22 @@ def _plausibility_bounds(facts: dict[str, FactRange]) -> dict:
     }
 
 
+def _life_could_start(birth: FactRange) -> str | None:
+    """The first day a record of someone's life can be theirs, as W165 reads it.
+
+    It is the earliest day their birth dates allow. When that day comes from
+    a date that is not exact, it is DUPLICATE_DATE_SLACK_YEARS earlier: an
+    1860 census age of 8 gives "about 1852", and the same boy is often in
+    the 1850 census aged 1. An exact year, month or day gets no extra room.
+    None when a birth date is open at its start."""
+    if birth.lo is None:
+        return None
+    if any(_EXACT_DATE_RE.match(normalize_date(c.date) or c.date)
+           for c in birth.claims if c.lo == birth.lo):
+        return birth.lo
+    return iso_plus_years(birth.lo, -DUPLICATE_DATE_SLACK_YEARS)
+
+
 def _certainly_before(first: FactRange | None, second: FactRange | None) -> bool:
     """Every day `first` allows is earlier than every day `second` allows."""
     return bool(first and second and first.hi is not None
@@ -36501,7 +37127,11 @@ def one_person_problems(data: PlausibilityInput) -> list[PlausibilityProblem]:
     - W164: a shortest possible lifespan over PLAUSIBLE_MAX_LIFESPAN_YEARS;
     - W165: a residence, census, occupation, school or immigration record
       that began after the person had certainly died (a census whose subtype
-      says `mortality` lists the year's dead and is skipped).
+      says `mortality` lists the year's dead and is skipped), or one of
+      these, or of military service, that ended before they could have been
+      born (`_life_could_start`: two years more for a birth date that is not
+      exact). Only a birth says how early that is: a baptism can be years
+      later.
 
     People in sorted id order, so the result is the same every run."""
     problems: list[PlausibilityProblem] = []
@@ -36531,13 +37161,22 @@ def one_person_problems(data: PlausibilityInput) -> list[PlausibilityProblem]:
                 (tuple(born_from.claims), tuple(died_from.claims)),
                 {'years': _whole_years_between(born_hi, died_lo)}))
 
+        could_start = _life_could_start(b) if b else None
+        if could_start is not None:
+            for event in data.life_events.get(pid, []):
+                if event.hi is not None and event.hi < could_start:
+                    problems.append(PlausibilityProblem(
+                        'W165', 'life-before-birth', (pid,),
+                        ((event,), tuple(b.claims)), {}))
+
         died_hi, died_hi_from = bounds['died_hi']
         if died_hi is not None:
             for event in data.life_events.get(pid, []):
                 # `in`, not a word match: `mortality_schedule` holds no
                 # word boundary before the underscore, and an 1850 mortality
                 # schedule for someone who died in 1849 is not a ghost record.
-                if event.ctype == 'census' and 'mortality' in event.subtype.lower():
+                if event.ctype not in W165_LIFE_TYPES or (
+                        event.ctype == 'census' and 'mortality' in event.subtype.lower()):
                     continue
                 if event.lo is not None and event.lo > died_hi:
                     problems.append(PlausibilityProblem(
@@ -36853,11 +37492,19 @@ def plausibility_message(problem: PlausibilityProblem, who, ref) -> str:
                 f'{PLAUSIBLE_MAX_LIFESPAN_YEARS}, so one of these records is probably about '
                 'a different person of the same name (a grandparent or grandchild, often), '
                 'or a date was misread. Open both and compare.')
+    if kind == 'life-before-birth':
+        event = problem.claims[0][0]
+        word = _LIFE_TYPE_WORDS.get(event.ctype, f'a {event.ctype}')
+        return (f'{name} was born {side[1]}, but {word} record dates '
+                f'{side[0]}. A record of something they did before their birth cannot be '
+                'about them. Often it is about a father, a mother or someone else of the '
+                'same name, or a date was misread. Open both records; if the earlier one is '
+                'about someone else, fix its people.')
     if kind == 'life-after-death':
         died = 'was buried' if problem.claims[0][0].ctype == 'burial' else 'died'
         event = problem.claims[1][0]
-        word = _LIFE_TYPE_WORDS.get(event.ctype, event.ctype)
-        return (f'{name} {died} {side[0]}, but a {word} record dates {side[1]}. A record '
+        word = _LIFE_TYPE_WORDS.get(event.ctype, f'a {event.ctype}')
+        return (f'{name} {died} {side[0]}, but {word} record dates {side[1]}. A record '
                 'of something they did after their death cannot be about them, unless the '
                 "record's date is when it was written down rather than when it happened. "
                 'Open both records; if the later one is about someone else, fix its people, '
@@ -39208,9 +39855,10 @@ def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
     upsert and a place page re-read after `fha views places`, so all three
     record the same rows. ID-shaped wikilink targets are left to the token
     pass, so `[[S-…]]` is never counted twice; an unresolved name link is an
-    ordinary note link, not a citation."""
+    ordinary note link, not a citation. A merged record's `merge_moved:` cites
+    nothing: it quotes what the merge changed elsewhere."""
     rows: list[tuple[str, str, int]] = []
-    for lineno, line in enumerate(lines, start=1):
+    for lineno, line in enumerate(without_merge_note(lines), start=1):
         for token, _disp, _frag, _span in extract_tokens(line):
             rows.append((token, token[0].upper(), lineno))
         if alias_map:

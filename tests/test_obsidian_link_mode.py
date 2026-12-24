@@ -65,6 +65,8 @@ from _lib import (  # noqa: E402
     link_writer,
     load_fha_yaml,
     rewrite_record_links_to_stems,
+    safe_load_yaml,
+    yaml_list_link_text,
 )
 
 _spec = importlib.util.spec_from_file_location('fha_site', ROOT / 'tools' / 'site.py')
@@ -848,6 +850,17 @@ class PeopleListShapesTests(unittest.TestCase):
     def test_an_unquoted_link_item_reads_as_the_link(self):
         self.assertEqual(link_field_refs([[[TOM]]]), [TOM])
         self.assertEqual(link_field_refs([[TOM]]), [TOM])
+
+    def test_an_unquoted_link_keeps_the_comma_and_colon_in_its_words(self):
+        # YAML cuts the words there; a tool that writes the link again must
+        # give him back what he typed.
+        for link in (f'[[{TOM}|Hartley, Thomas]]', f'[[{TOM}|The page: 1900]]',
+                     f'[[{TOM}|Notice: Fairview, 1891]]', '[[Hartley, Thomas]]'):
+            for item in (safe_load_yaml(f'- {link}')[0], safe_load_yaml(f'[{link}]')[0],
+                         safe_load_yaml(f'to: {link}')['to']):
+                with self.subTest(link=link, item=item):
+                    self.assertEqual(yaml_list_link_text(item), link)
+        self.assertEqual(link_field_refs(safe_load_yaml(f'[[[{TOM}|The page: 1900]]]')), [TOM])
 
 
 if __name__ == '__main__':

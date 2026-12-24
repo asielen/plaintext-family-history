@@ -140,6 +140,20 @@ class W214Tests(unittest.TestCase):
         self.question(A, on_a)
         self.assertEqual(self.w214(), [])
 
+    def test_quiet_when_the_record_or_the_person_was_merged_since_he_asked(self) -> None:
+        self.person(A, 'Thomas Hartley')
+        self.person(C, 'Thomas Hartley')
+        self.person(D, 'Thomas Hartley', extra=f'status: merged\nmerged_into: {A}\n')
+        self.claim(A, '1761-03-02')
+        self.claim(C, '1761-03-02')
+        kept = self.root / 'sources' / 'notes' / 'rec_s-0000000001.md'
+        kept.write_text(kept.read_text(encoding='utf-8').replace(
+            'title: Rec\n', 'title: Rec\naliases: [s-0000000088]\n'), encoding='utf-8')
+        for refs in ((A, 'S-0000000088'), (D, 'S-0000000001')):
+            with self.subTest(refs=refs):
+                self.question(*refs)
+                self.assertEqual(self.w214(), [])
+
     def test_an_answered_question_keeps_it_quiet(self) -> None:
         # He looked at the pair and settled it: a correct same-day death
         # must not warn again forever after.

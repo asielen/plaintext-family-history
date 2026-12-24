@@ -1,18 +1,7 @@
 ---
 name: import-recordings
 description: >
-  Run when the human hands over recordings: "import these interviews", "here's a zip of voice memos
-  off my phone", "get grandma's recording into the archive", "I recorded a conversation with Dad",
-  "there's a video from the family reunion". Content-hashes every incoming audio or video file
-  against what is already archived and skips the duplicates, reads the real recording date out of
-  the container instead of trusting the filename, groups the recordings from one sitting into a
-  single session source under `documents/interviews/{interviewee}-{yyyy-mm-dd}/` beside the transcripts they
-  shipped with, always adds a fresh local
-  whisper pass (never replacing the app transcript), and proposes which speaker is which person
-  without ever assigning one. Interactive by default: it confirms each recording and hands off to process-source
-  and mine-transcript. Automatic mode carries straight on into claim drafting, and even then every
-  claim lands `suggested` and every speaker name waits for the human's yes. Never edits, renames, or
-  deletes an original recording or transcript outside `fha process`.
+  "Import these interviews", "here are the voice memos off my phone", "I recorded a talk with Dad", "transcribe this recording", "run this through whisper". Files recordings, skips ones already held, and makes a fresh transcript. Never edits a recording; he confirms who is speaking.
 ---
 
 # import-recordings
@@ -28,6 +17,8 @@ Two modes, and the human picks:
 - **Interactive** (the default, and what you use unless told otherwise). One recording at a time. Every destination, every slug, every speaker proposal is confirmed before it is written. Ends by handing off to `process-source` / `mine-transcript`; drafts nothing.
 - **Automatic**, only on an explicit up-front say-so: *"import all of these, don't ask me per file"*, *"do the whole zip and mine them"*. That one sentence is the batch approval that per-item confirmation would otherwise collect, and it is also the explicit ask `mine-transcript` requires, since nothing mines silently. Automatic mode still previews the whole plan first, still stops on a duplicate or a low-confidence speaker map, and still leaves every claim `suggested`.
 
+**A recording that is already in the archive** ("run this through whisper", "get a better transcript of the interview") is not an import. Read [`transcribe.md`](transcribe.md): one fresh transcript, filed beside the old one, and an offer to check the facts drawn from the garbled one.
+
 This is **migration mode** (AGENTS.md §"Operating modes"): bulk intake of existing material, the highest-risk mode. PLAN → DRY-RUN → human approval → bounded batches (≤200 files) → report. Say so in your first reply and stay in it.
 
 ## The contract for this skill (state it before you start)
@@ -37,7 +28,7 @@ This is **migration mode** (AGENTS.md §"Operating modes"): bulk intake of exist
 - **Both transcripts survive, always.** The app transcript and the whisper pass sit side by side as separate `files:` entries. Never replace, detach, or supersede one with the other, even when whisper is obviously better. They disagree in exactly the spots a reviewer needs to compare.
 - **Speaker names are proposals.** A machine may transfer labels; only the human may say who is speaking. Unknown stays unknown.
 - Every pass over a source (whisper, label transfer, mining) is recorded in that source's `ai_passes:` frontmatter list before you hand back (_STANDARD.md §3.3, SPEC §14). Nothing lints for it.
-- Living people: a recording of someone alive is ordinary archive material, but the person record's `living:` flag must be right, and anything the human flags as sensitive gets `restricted: true` on the source (SPEC §19).
+- Living people: a recording of someone alive is ordinary archive material, but the person record's `living:` flag must be right, and anything the human flags as sensitive is kept back with `fha source restrict <s-id>` (SPEC §19).
 
 The content-hash duplicate check and the container-metadata date read are `fha` verbs: `fha media dedupe` and `fha media probe` (TOOLING.md §6a). The local whisper run and the speaker-label transfer are this skill's own `scripts/`: whisper depends on a local model, the label transfer works only on the paired app and whisper transcripts this skill produces, and both produce working drafts rather than archive records. All four are read-only on the archive: they report, and `fha process` is the only thing that writes. If a further capability is missing, **stop and name it**; do not hand-roll it in prose (`_STANDARD.md` §6).
 
@@ -133,7 +124,7 @@ Invoke `fha` through the archive-root launcher (`./fha` / `.\fha`, AGENTS.md §T
 6. **Run whisper on every recording, including the ones that already shipped with a transcript.** App transcripts garble proper names, which is what genealogy needs most. Whisper's text and timings are far better; the app's turn structure is better than whisper's, which has none. Keep both, because each is right where the other is wrong.
 
    ```
-   python ".claude/skills/transcribe-audio/scripts/transcribe_audio.py" "<audio-or-video>" --model medium --outdir "<scratch>" --name "<stem>"
+   python ".claude/skills/import-recordings/scripts/transcribe_audio.py" "<audio-or-video>" --model medium --outdir "<scratch>" --name "<stem>"
    ```
 
    `--outdir` is always the **scratchpad**: never the incoming bundle, never a media root. The three whisper outputs are `{name}.txt`, `{name}.srt` and `{name}.md`. The script will not write over files it cannot prove it wrote. A complete set of its own three is a no-op it reports, and anything else already sitting under those names stops the run (only its own `--force` overrides that). So a `--name` matching the app transcript's stem, in the folder where the app transcript lives, stops the run instead of destroying an original. Do not rely on that: pick the session-and-topic stem, write into scratch, and let `fha process --more` be the only thing that puts a file into the archive.
@@ -212,11 +203,18 @@ True acoustic diarization (`pyannote.audio`) is the only route to speaker identi
 
    Show him the dry-run's rename and scaffold plan before applying; every mutating verb previews first (_STANDARD.md §8). Check the exit code, and never proceed past a 2 or a 3 silently. In automatic mode, preview the whole batch at once, apply in bounded batches, and report counts at the end.
 
-10. **Fill in the source record `fha process` scaffolded.** `source_type: interview` (there is no `audio` or `video` type; the media is the recording inside an interview), `source_class: original`, `source_date` from step 4 in EDTF, `aliases` carrying the pre-processing filename, a `citation` sentence in plain words saying what this recording is, `people:` for whoever is in it or talked about, and `speakers:` with the bare IDs of the people heard on it that the human confirmed in step 8 (everyone heard, the interviewer too; a speaker he has not confirmed stays off it; SPEC A.10). Never write `rights: recording_ok`: whether a recording may play on the family website is his say-so alone (SPEC A.6). Tell him once, in plain words, that the recording stays off the shared site until he adds `recording_ok: true` under `rights:` in the source record himself, and that even then it plays only once everyone heard on it and everyone it names has died. An interval like `1998-06-14/1998-06-15` is a legitimate `source_date` when the recording's timezone could not be settled; a single day you cannot justify is not. Every `files:` path is in **alias form**, `documents/interviews/…`, never `D:/FamilyDocuments/…` (SPEC §12.4).
+10. **Fill in the source record `fha process` scaffolded.** It already has its type (`interview`: there is no `audio` or `video` type; the media is the recording inside an interview), `source_class: original`, the date you gave from step 4 and the old filename under `aliases`. Give it a citation, one plain sentence saying what this recording is, and the people in it or talked about:
+
+    ```
+    fha source set <s-id> --citation "…" --add-person p-…,p-… --dry-run
+    fha source set <s-id> --citation "…" --add-person p-…,p-…
+    ```
+
+    `--date` corrects the date. Then write `speakers:` into the record by hand: the bare IDs of the people heard on it that the human confirmed in step 8 (everyone heard, the interviewer too; a speaker he has not confirmed stays off it; SPEC A.10). Never write `rights: recording_ok`: whether a recording may play on the family website is his say-so alone (SPEC A.6). Tell him once, in plain words, that the recording stays off the shared site until he adds `recording_ok: true` under `rights:` in the source record himself, and that even then it plays only once everyone heard on it and everyone it names has died. An interval like `1998-06-14/1998-06-15` is a legitimate `source_date` when the recording's timezone could not be settled; a single day you cannot justify is not. Every `files:` path is in **alias form**, `documents/interviews/…`, never `D:/FamilyDocuments/…` (SPEC §12.4).
 
     Every file on disk whose name parses an `_s-id` must appear in `files:`, or lint reports **E011** in both directions. A transcript placed by hand without `--more` does exactly that.
 
-    The timezone caveat from step 4 goes in `## Notes`, with the timezone you actually used and where it came from, plus one sentence saying the folder is the human's own arrangement and the s-id is what ties the files to the record. Where the folder name's day and the `source_date` differ (a settled folder name over an interval date), say that too, in one line, so nobody later reads the filename as the date.
+    The timezone caveat from step 4 goes in `## Notes` (`fha source note <s-id> --text "…"`), with the timezone you actually used and where it came from, plus one sentence saying the folder is the human's own arrangement and the s-id is what ties the files to the record. Where the folder name's day and the `source_date` differ (a settled folder name over an interval date), say that too, in one line, so nobody later reads the filename as the date.
 
 11. **Record the passes.** One entry per machine pass, before you hand back:
 
@@ -260,15 +258,3 @@ True acoustic diarization (`pyannote.audio`) is the only route to speaker identi
 - Nothing mines silently. In interactive mode this skill drafts zero claims and hands off.
 - Only `fha` and this skill's own `scripts/` (whisper, speaker-label transfer) are run from here. The dedupe hash and container probe are `fha media dedupe`/`fha media probe`; a further missing capability is a halt-and-report, not an improvisation (_STANDARD.md §6).
 - Prose written into the session source's `## Notes` keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- A mixed bundle imports in a session on `example-archive`: recordings from one sitting grouped into a single `documents/interviews/{interviewee}-{yyyy-mm-dd}/` folder under one s-id, the first renamed in place by one `fha process` call and every sibling attached as `{topic}-audio`, each app transcript and whisper transcript attached by one `--more` call each under the session stem, the source record carrying `source_type: interview`, an EDTF `source_date` derived from the container **after** the recording's timezone was settled, with the UTC/local caveat and the timezone's provenance in `## Notes`, alias-form `files:` paths, and an `ai_passes:` entry per machine pass.
-- A recording whose timezone cannot be established lands with an interval `source_date` (`1998-06-14/1998-06-15`) and a sentence saying why, never a single exact day the evidence does not support, and never a stall.
-- A `--json` report path that resolves onto an incoming recording, an archived one, or `fha.yaml` is refused before anything is hashed, and every one of those files is byte-identical afterwards. That includes a collision only in the spelling (`Interview.m4a` for `interview.m4a`, an accent typed the other way, a hard link), which is refused on every platform and not only on the volumes that fold names themselves.
-- A byte-identical repeat of an already-archived recording is detected by hash, **skipped**, and reported with the path of the file it duplicates: no second s-id, no second folder, and the bundle left intact on disk. The same holds for a repeat *within one batch* (one afternoon under two filenames): one is imported, the other reported and skipped.
-- A recording the archive already holds, handed back as the incoming argument (a filed file picked from the documents root, or the whole `documents/interviews/` folder), is reported as already filed, never cleared for import.
-- An export with no speaker labels, or a transcript/audio pair that fails the 50% match gate, degrades gracefully: no speaker labels are written, the reason is said in one plain sentence, and the recording still lands with its two transcripts.
-- Speaker → person is presented as a table with evidence and word shares, and **no name is written anywhere** until the human answers for that file; unresolved speakers stay unresolved.
-- Interactive mode ends at the hand-off with zero claims drafted; automatic mode reaches `review-claims`' queue with every claim `status: suggested` and none accepted.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
