@@ -948,7 +948,11 @@ class FullRebuildIsOneStepTests(unittest.TestCase):
         other = sqlite3.connect(str(self.db), check_same_thread=False)
         self.addCleanup(other.close)
         other.execute('BEGIN IMMEDIATE')
-        done = threading.Timer(1.5, other.rollback)
+
+        def finish():
+            other.rollback()
+            other.close()
+        done = threading.Timer(1.5, finish)
         done.start()
         with contextlib.redirect_stderr(io.StringIO()) as said:
             index.build_index(self.root, {})

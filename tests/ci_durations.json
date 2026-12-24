@@ -71,6 +71,7 @@
  "test_inclusive_naming.py": 0.0,
  "test_index.py": 9.4,
  "test_index_freshness.py": 0.3,
+ "test_index_new_file.py": 11.0,
  "test_index_pending.py": 1.9,
  "test_index_targeted.py": 44.8,
  "test_index_update_cost.py": 17.7,

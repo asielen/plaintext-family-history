@@ -6260,6 +6260,19 @@ def db_mtime(db_path: Path) -> float | None:
         return None
 
 
+# How the caches in `.cache/` are cut up on the disk. SQLite reads and writes
+# whole pages, and on a hard disk fetching 64 KB takes no longer than fetching
+# 4 KB (SQLite's own choice), because the time goes into moving to the spot.
+# The first command after a pause makes about a tenth of the trips. A file
+# keeps the page size it was made with, and either size works.
+SQLITE_PAGE_BYTES = 65536
+
+# Memory for the pages of the index a command has open, in KB; only what is used
+# is taken. SQLite's own choice, 2 MB, is 31 of these pages, so a report read
+# the same ones over and over.
+INDEX_READ_CACHE_KB = 64 * 1024
+
+
 def sqlite_readonly_uri(db_path: str | Path) -> str:
     """The `file:` URI that opens db_path read-only (`sqlite3.connect(uri, uri=True)`).
 
@@ -6485,6 +6498,7 @@ def open_index_db(
         # denied, locked, etc.) - keep it inside the guard so callers see the
         # documented unreadable-index error and exit 3 instead of a traceback.
         conn = sqlite3.connect(str(db_path))
+        conn.execute(f'PRAGMA cache_size=-{INDEX_READ_CACHE_KB}')
         conn.row_factory = sqlite3.Row
         for table in required_tables:
             conn.execute(f'SELECT 1 FROM {table} LIMIT 1')
@@ -17247,6 +17261,7 @@ class PageTextCache:
     @staticmethod
     def _prepare(conn: sqlite3.Connection, check_whole: bool) -> None:
         """Check the file is a cache of this version, or make it one."""
+        conn.execute(f'PRAGMA page_size = {SQLITE_PAGE_BYTES}')   # for a new file
         if check_whole and conn.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
             raise sqlite3.DatabaseError('page-text cache is damaged')
         if conn.execute('PRAGMA user_version').fetchone()[0] != _PAGE_TEXT_CACHE_VERSION:
@@ -17346,6 +17361,17 @@ class PageTextCache:
             # Locked, read-only or full: the files are read again next time.
             with contextlib.suppress(sqlite3.Error):
                 self.conn.rollback()
+
+    def use_large_pages(self) -> None:
+        """Rewrite a cache made with small pages, once. Every search reads the
+        pages it needs in a fraction of the reads afterwards."""
+        if self.conn is None:
+            return
+        try:
+            if self.conn.execute('PRAGMA page_size').fetchone()[0] != SQLITE_PAGE_BYTES:
+                self.conn.execute('VACUUM')
+        except sqlite3.Error:
+            pass   # no room, or in use: it goes on working as it is
 
     def forget_all_but(self, keep: set[str]) -> None:
         """Drop the kept text of every page not in `keep` (absolute paths)."""
@@ -17465,6 +17491,8 @@ def warm_page_text_cache(
         return 0
     read = 0
     try:
+        if only is None:
+            cache.use_large_pages()     # reads the whole file: not for a quick update
         unread = [p for p, state in pages.items() if not cache.is_fresh(p, state)]
         if on_many is not None and len(unread) > many:
             on_many(len(unread))
