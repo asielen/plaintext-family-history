@@ -455,6 +455,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                in its MANIFEST.md for one of them
 #    held_photos_trouble       - why the shared site and a packet stop: a list that
 #                                cannot be read, and what to do
+#    held_photos_moved         - those lists with the new path of a scan a command renames
 #    set_aside_people          - {id: AsidePerson}: is each person set aside living or
 #                                private, by their record in the folder (SPEC §21)
 #    set_aside_photo_people    - who is in a photo though the catalog does not say so: by
@@ -16238,6 +16239,32 @@ def held_photos_trouble(archive_root: str | Path) -> str:
                     '`photos_held:`, and under that a line like `- photos/1950s/picnic.jpg` for each photo '
                     'that stays home.')
     return ''
+
+
+def held_photos_moved(archive_root: str | Path, moves: dict[str, str]) -> list[tuple[Path, str, str]]:
+    """(the MANIFEST.md, its text now, its text to write) for each folder in
+    `set-aside/` that keeps home a file which is about to get another path,
+    from {its path: the new one}. The command that renames a scan writes
+    these with it, or the scan would be on the shared site: it is held by
+    its line under `photos_held:` (SPEC §21). Every other line stays as it is."""
+    moved = {file_path_key(old): held_photo_line(new) for old, new in moves.items()}
+    out = []
+    for manifest, held in read_held_photos(archive_root).items():
+        if moved.keys().isdisjoint(map(file_path_key, held.photos or ())):
+            continue
+        path = Path(archive_root) / manifest
+        text = read_text_exact(path)
+        lines, in_list = text.split('\n'), False
+        for n, line in enumerate(lines):
+            if re.match(r'[^\s#-]', line):
+                in_list = line.startswith('photos_held')
+            elif in_list and line.lstrip().startswith('- '):
+                with contextlib.suppress(Exception):    # a line that is no entry by itself
+                    entry = file_path_key(safe_load_yaml(line)[0])
+                    if entry in moved:
+                        lines[n] = line[:line.index('-')] + moved[entry] + ('\r' if line.endswith('\r') else '')
+        out.append((path, text, '\n'.join(lines)))
+    return out
 
 
 def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:

@@ -191,6 +191,18 @@ class ReadSetAsideTests(_SetAsideArchive):
         shutil.rmtree(self.root / FOLDER / 'people')
         self.assertEqual(_lib.read_held_photos(self.root), {})
 
+    def test_a_scan_that_a_command_renames_keeps_its_line_on_the_list(self) -> None:
+        # Only that line changes, however he typed it and saved the file.
+        manifest, old = self.root / FOLDER / 'MANIFEST.md', 'documents/letter/aunt.jpg'
+        text = (f'# Set aside\r\n\r\n- {old}\r\n\r\n```yaml\r\nphotos_held:\r\n# her letter\r\n'
+                f'  - "Documents\\\\letter\\\\aunt.jpg"\r\n  - photos/pryor/nora.jpg\r\nmoves:\r\n'
+                f'  - {old}\r\n```\r\n')
+        manifest.write_text(text, encoding='utf-8', newline='')
+        moves = {old: 'documents/letter/No #2/aunt.jpg', 'documents/letter/uncle.jpg': 'documents/uncle.jpg'}
+        self.assertEqual(_lib.held_photos_moved(self.root, moves), [(manifest, text, text.replace(
+            '"Documents\\\\letter\\\\aunt.jpg"', "'documents/letter/No #2/aunt.jpg'"))])
+        self.assertEqual(_lib.held_photos_moved(self.root, {'documents/letter/uncle.jpg': old}), [])
+
     def test_no_folder_is_nothing_set_aside(self) -> None:
         shutil.rmtree(self.root / 'set-aside')
         self.assertEqual(_lib.read_set_aside(self.root), {})
