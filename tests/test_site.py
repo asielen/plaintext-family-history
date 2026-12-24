@@ -15145,6 +15145,33 @@ class GravesTests(_Base):
         self.assertNotIn('graves.html', self._read('index.html'))   # off the home page (#851)
         self.assertIn('graves.html', self._read('places.html'))
 
+    def test_a_dry_run_leaves_no_folder_that_stops_the_first_build(self):
+        # Counting the pages works out who has a grave, and those people's
+        # pictures used to be copied into the site's own folder: "no files
+        # written" was untrue, and the first real build then refused the folder.
+        self._seed_person('p-aaaaaaaaaa', 'Ada Hartley')
+        self._seed_burial('c-1111111111', 'p-aaaaaaaaaa', place_id='l-2222222222')
+        res = self._run(dry_run=True)
+        self.assertEqual(res['status'], 'dry-run')
+        self.assertEqual(res['reset_preview'], [])
+        self.assertEqual(sorted(self.out_dir.rglob('*')), [])
+        built = self._run()
+        self.assertEqual(built['status'], 'ok')
+        self.assertEqual(built['pages'], res['pages'])
+
+    def test_a_dry_run_leaves_a_finished_site_as_it_was(self):
+        self._seed_person('p-aaaaaaaaaa', 'Ada Hartley')
+        self.assertEqual(self._run()['status'], 'ok')
+        self._seed_burial('c-1111111111', 'p-aaaaaaaaaa', place_id='l-2222222222')
+
+        def held():
+            return {p.relative_to(self.out_dir).as_posix(): p.stat().st_mtime_ns
+                    for p in self.out_dir.rglob('*')}
+        before = held()
+        res = self._run(dry_run=True)
+        self.assertIn('persons/', res['reset_preview'])
+        self.assertEqual(held(), before)
+
     def test_burial_with_only_place_text_goes_under_other_burial_places(self):
         self._seed_person('p-aaaaaaaaaa', 'Ada Hartley')
         self._seed_burial('c-1111111111', 'p-aaaaaaaaaa', place_text='Back field, Dunmore')
