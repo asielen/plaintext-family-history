@@ -416,7 +416,7 @@ class TestHeMovedThePhotoHeFiled(Since):
             self.scan.rename(self.parked)
             if words:
                 with _lib.outside_write(filed), undo_log._recorder._ours():
-                    filed.write_bytes(f'SOURCE: {self.sid}'.encode() + self.photo.read_bytes())
+                    filed.write_bytes(f'<rdf:li>SOURCE: {self.sid}</rdf:li>'.encode() + self.photo.read_bytes())
             (self.root / 'sources' / f'porch_{self.sid}.md').write_text(
                 f'id: {self.sid}\nfiles:\n- file: photos/_from-archive/{filed.name}\n', encoding='utf-8')
 
