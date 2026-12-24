@@ -933,3 +933,18 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Moving the index's code into a file of its own.** The same functions serve every tool, and a file kept pure by habit is a rule somebody has to remember.
 - **Keeping the answer in `manifest.json`.** An installed archive has the tools and no manifest. A file beside the tools arrives with them.
 - **Following the code while it runs, to list what it calls.** A run sees only what one archive needs. It is the test of the list, not the list.
+
+---
+
+## 48. What goes round the whole archive happens at night
+
+**The rule.** The owner may set up one nightly job. It looks through every document folder, reads a thirtieth of the records again and compares them with the index, and checks every record. `fha report` then leaves the document folders alone for two days, and says when they were last looked through (TOOLING §2).
+
+**Why.** On a hard disk, listing 100,000 folders takes about half an hour, and "What should I work on?" is asked every morning. A correction typed into a transcript by hand can wait a night, as long as the report says from when its answer is. Two days let one night with the computer off pass unnoticed.
+
+**Rejected.**
+
+- **Counting the report's own look, or a full rebuild's.** Somebody without the nightly job would then see his correction one day and not the next, for no reason he could tell. Without the job the report looks each time.
+- **Choosing the thirtieth by the date.** A computer that is off every Sunday would never reach the same files. The rounds done are counted instead.
+- **Cutting the list of files into thirty pieces.** Every new file would move others from one piece to the next, and some would be passed over. A checksum of its path keeps each file where it is.
+- **Starting the job from the tools.** It changes his computer, not his archive, so he sets it up himself, and the tools only show how.
