@@ -12,6 +12,9 @@ What is held here:
     and on one several times as large, but for reading the lists once;
   * what each part says for the cases an assistant meets: a father and son of
     one name, a married name, a misspelled one, a page that is here already;
+  * what it must never leave out (`NothingLeftOutTests`): a namesake's facts, a
+    date one year off, a private mark, a name with no person file, a question
+    from before a merge; and that every command it prints shows what it promises;
   * it writes nothing.
 
 Run: py -3.14 -m pytest tests/test_brief.py -q
@@ -21,11 +24,14 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import functools
 import io
 import itertools
 import json
 import os
 import random
+import re
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -212,8 +218,9 @@ class OneRecordTests(unittest.TestCase):
         self.assertEqual(_ids(a['events']), [WEDDING])
 
     def test_nobody_of_that_name(self) -> None:
-        self.assertIn('Augusta Winterbourne: nobody of that name, a new person',
-                      self.printed('--who', 'Augusta Winterbourne', '--year', '1890', '--kind', 'birth'))
+        out = self.printed('--who', 'Augusta Winterbourne', '--year', '1890', '--kind', 'birth')
+        self.assertIn('Augusta Winterbourne: nobody of that name\n', out)
+        self.assertNotIn('new person', out)
 
     def test_places(self) -> None:
         self.assertEqual(self.ask(who=['Thomas Hartley'], place='Granton, Kansas')['where']['candidates'], [])
@@ -245,8 +252,8 @@ class OneRecordTests(unittest.TestCase):
                 self.assertEqual([f['source'] for f in found], ['s-h000000001'])
         for page in ('1:1:MW4K-AB', 'https://www.familysearch.org/ark:/61903/1:1:ZZZZ-ZZZ'):
             with self.subTest(page=page):
-                self.assertEqual(self.ask(who=['Ada Hartley'], page=page)['here']['page'],
-                                 {'asked': page, 'found': [], 'not_looked': 0})
+                answer = self.ask(who=['Ada Hartley'], page=page)['here']['page']
+                self.assertEqual((answer['asked'], answer['found'], answer['not_looked']), (page, [], 0))
 
     def test_a_no_is_not_said_for_records_nobody_looked_at(self) -> None:
         with mock.patch.object(brief, '_PAGES_READ', 1):
@@ -277,6 +284,383 @@ class OneRecordTests(unittest.TestCase):
         before = state()
         self.ask(who=['Thomas Hartley', 'Margaret Cole'], place='Fairview', year='1871', kind='marriage', page=PAGE)
         self.assertEqual(state(), before)
+
+
+# ── What it must never leave out ──────────────────────────────────────────────
+
+BARLOWS = [f'p-b00000000{n}' for n in range(1, 6)]
+HELEN, HELEN_UNDATED = 'p-d000000001', 'p-d000000002'
+VICTOR, KEMPS = 'p-k000000001', [f'p-k00000001{n}' for n in range(5)]
+FATHER, CHILD = 'p-g000000001', 'p-g000000002'
+OWEN, OWEN_OLD, CARL, CARL_OLD = 'p-n000000001', 'p-n000000002', 'p-n000000003', 'p-n000000004'
+WALTER, SCOTT, AMY, PAUL = 'p-w000000001', 'p-t000000001', 'p-t000000002', 'p-r000000001'
+
+
+def _namesakes(folder: str) -> Path:
+    """A small archive where every name is a trap."""
+    root = Path(folder) / 'archive'
+    _write(root, 'fha.yaml', 'roots: {}\n')
+    for pid in BARLOWS:
+        _person(root, pid, 'Neil Barlow')
+    _person(root, HELEN, 'Helen Dorsey')
+    _person(root, HELEN_UNDATED, 'Helen Dorsey')
+    _person(root, VICTOR, 'Victor Kemp', 'living: true\nrestricted: true\n')
+    for pid, given in zip(KEMPS, ('Ada', 'Clara', 'Edith', 'Frances', 'Hannah'), strict=True):
+        _person(root, pid, f'{given} Kemp', 'living: true\n')
+    _person(root, FATHER, 'James Robert Bradford')
+    _person(root, CHILD, 'Alex James Bradford')
+    _person(root, OWEN, 'Owen Lindqvist')
+    _person(root, OWEN_OLD, 'Owen Lindquist')
+    _person(root, CARL, 'Carl Penrose')
+    _person(root, CARL_OLD, 'Carl Pennrose', 'living: false\nrestricted: by-request\n')
+    _person(root, WALTER, 'Walter Briggs')
+    _person(root, SCOTT, 'Scott Tillman')
+    _person(root, AMY, 'Amy Tillman')
+    _person(root, PAUL, 'Paul Penrose')
+    _source(root, 1, 'Barlow register', '', [
+        _claim(1, 'death', 'Neil died', f'deceased: {BARLOWS[4]}', '1901-02-03')])
+    _source(root, 2, 'Dorsey register', '', [
+        _claim(2, 'birth', 'Helen born', f'child: {HELEN}', '1850-06-01')])
+    _source(root, 3, 'Kemp household', '', [
+        _claim(10 + n, 'birth', 'a child born', f'child: {pid}, parent: {VICTOR}', f'19{60 + n}')
+        for n, pid in enumerate(KEMPS)])
+    _source(root, 4, 'Kemp letter', VICTOR, [
+        _claim(4, 'residence', 'Victor in Easton', f'subject: {VICTOR}', '1975', '  place_text: Easton\n')],
+        f'restricted: true\nsource_date: 1975\nexternal_links:\n  - url: {PAGE}\n')
+    _source(root, 5, 'Bradford papers', '', [
+        _claim(5, 'relationship', 'father and son', f'child: {CHILD}, parent: {FATHER}', '1880'),
+        _claim(6, 'birth', 'James born', f'child: {FATHER}', '1850')])
+    _source(root, 6, 'Avery papers', '"[[Cody Avery]]"', [], 'restricted: true\n')
+    _write(root, 'notes/avery.md', '# Avery\n\nPerhaps a cousin of [[Cody Lee Avery]].\n')
+    _source(root, 7, 'Briggs papers', '', [
+        *(_claim(20 + n, 'census', f'Walter counted {n}', f'subject: {WALTER}', f'18{50 + n}') for n in range(4)),
+        *(_claim(30 + n, 'residence', f'Walter lived {n}', f'subject: {WALTER}', f'18{60 + n}') for n in range(3)),
+        *(_claim(40 + n, 'marriage', f'Walter married {n}', f'spouse: [{WALTER}, {BARLOWS[n]}]', f'18{70 + n}')
+          for n in range(5)),
+        _claim(50, 'death', 'Walter died', f'deceased: {WALTER}', '1899', status='rejected'),
+        _claim(51, 'death', 'Walter died', f'deceased: {WALTER}', '1898', status='superseded'),
+        _claim(52, 'burial', 'Walter buried', f'deceased: {WALTER}', '1897', '  restricted: true\n')])
+    for n, more in ((8, ''), (9, 'copy_of: s-h000000008\n')):
+        _source(root, n, f'Tillman wedding, copy {n - 7}', '', [
+            _claim(52 + n, 'marriage', 'Scott married Amy', f'spouse: [{SCOTT}, {AMY}]', '1905')], more)
+    _source(root, 10, 'Tillman note', '', [
+        _claim(70, 'divorce', 'No divorce', f'spouse: [{SCOTT}, {AMY}]', '1910', '  negated: true\n')])
+    _write(root, 'notes/questions.md', '# Open Questions\n\n## Q: Where did Owen land?\n- status: open\n'
+           f'- refs: [{OWEN_OLD}]\n\n## Q: Who was Owen?\n- status: open\n- id: h-n000000001\n- refs: [{OWEN_OLD}]\n')
+    _index(root)
+    return root
+
+
+class NothingLeftOutTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.root = _namesakes(cls._tmp.name)
+
+    def ask(self, **record) -> dict:
+        return _ask(self.root, record)[0]
+
+    def run_fha(self, *args: str) -> str:
+        """What a command prints. 1 is a look-up that found nothing."""
+        code, out, err = _quietly(fha.main, [args[0], '--root', str(self.root), *args[1:]])
+        self.assertEqual((code, err), (0, ''), args)
+        return out
+
+    def printed(self, *args: str) -> str:
+        return self.run_fha('brief', *args)
+
+    def section(self, out: str, title: str) -> list[str]:
+        """The lines of one part of the answer."""
+        lines, inside = [], False
+        for line in out.splitlines():
+            if line[:14].strip():
+                inside = line.startswith(title)
+            if inside:
+                lines.append(line[15:])
+        return lines
+
+    # The facts of everyone who fits.
+
+    def test_the_fifth_namesake_has_the_death(self) -> None:
+        asked = ('--who', 'Neil Barlow', '--year', '1901', '--kind', 'death')
+        a = self.ask(who=['Neil Barlow'], year='1901', kind='death')
+        self.assertEqual([(c['id'], c['about']) for c in a['said']], [('c-h000000001', [BARLOWS[4]])])
+        self.assertEqual([s['source'] for s in a['here']['same_event']], ['s-h000000001'])
+        self.assertEqual(a['who'][0]['carry'][0]['id'], BARLOWS[4])      # shown first, not cut
+        self.assertEqual(set(a['who'][0]['followed']), set(BARLOWS))
+        out = self.printed(*asked)
+        self.assertNotIn('none found', out)
+        self.assertIn(f'about {BARLOWS[4]}', out)
+        # Two of one name: the one the birth is of comes first, and nothing clashes.
+        a = self.ask(who=['Helen Dorsey'], date='1850-06-01', kind='birth')
+        self.assertEqual((a['who'][0]['carry'][0]['id'], a['clashes']), (HELEN, []))
+
+    def test_an_event_of_somebody_who_only_sounds_alike(self) -> None:
+        """Somebody has the name, and the very event is on file under a name that sounds like it."""
+        a = self.ask(who=['Carl Penrose'], year='1901', kind='death')
+        self.assertEqual(a['said'], [])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _namesakes(tmp)
+            _person(root, 'p-b000000009', 'Neil Barlov')
+            _source(root, 20, 'Another register', '', [
+                _claim(90, 'death', 'Neil died', 'deceased: p-b000000009', '1905-02-03')])
+            _index(root)
+            a = _ask(root, {'who': 'Neil Barlow', 'year': '1905', 'kind': 'death'})[0]
+            self.assertIn('c-h000000090', [c['id'] for c in a['said'] if c['same_event']])
+
+    def test_research_files_beyond_the_limit_are_counted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _namesakes(tmp)
+            for pid in BARLOWS:
+                _write(root, f'people/stubs/barlow__research_{pid}.md',
+                       f'---\nid: {pid}\n---\n\n## Open Questions\n\n## Q: When did {pid} move?\n- status: open\n')
+            _index(root)
+            asked = {'who': 'Neil Barlow'}
+            self.assertEqual((len(_ask(root, asked)[0]['open']), _ask(root, asked)[0]['research_not_read']), (5, 0))
+            with mock.patch.object(brief, '_RESEARCH_READ', 2):
+                self.assertEqual(_ask(root, asked)[0]['research_not_read'], 3)
+                _code, out, _err = _quietly(fha.main, ['brief', '--root', str(root), '--who', 'Neil Barlow'])
+            self.assertIn('research files read for 2 of 5', out)
+
+    # Another date.
+
+    def test_a_birth_one_year_off_is_said_beside_a_namesake_who_fits(self) -> None:
+        a = self.ask(who=['Helen Dorsey'], year='1851', kind='birth')
+        self.assertEqual([c['id'] for c in a['said']], ['c-h000000002'])
+        self.assertEqual([(c['person'], c['claims']) for c in a['clashes']], [(HELEN, ['c-h000000002'])])
+        self.assertEqual(a['here']['same_event'], [])
+        out = self.printed('--who', 'Helen Dorsey', '--year', '1851', '--kind', 'birth')
+        self.assertIn(f'Helen Dorsey may be {HELEN_UNDATED}', out)
+        self.assertIn(f'under another date: {HELEN} Helen Dorsey (same name), born 1 June 1850', out)
+        self.assertIn('Helen Dorsey: born 1 June 1850', self.section(out, 'Clashes')[0])
+        self.assertIn('c-h000000002', self.section(out, 'Said already')[0])
+
+    def test_an_estimate_on_the_record_is_a_date_too(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _namesakes(tmp)
+            _person(root, BARLOWS[0], 'Neil Barlow', "living: false\nbirth: '1850'\n")
+            _index(root)
+            clashes = _ask(root, {'who': 'Neil Barlow', 'year': '1851', 'kind': 'birth'})[0]['clashes']
+        self.assertEqual([(c['person'], c['text']) for c in clashes],
+                         [(BARLOWS[0], 'born 1850 by the estimate on the record')])
+
+    def test_a_record_that_says_it_did_not_happen(self) -> None:
+        asked = ('--who', 'Scott Tillman', 'Amy Tillman', '--kind', 'divorce')
+        a = self.ask(who=['Scott Tillman', 'Amy Tillman'], year='1910', kind='divorce')
+        self.assertEqual([c['claims'] for c in a['clashes']], [['c-h000000070']])
+        self.assertIn('did not happen', self.section(self.printed(*asked, '--year', '1910'), 'Clashes')[0])
+        self.assertEqual(self.ask(who=['Scott Tillman', 'Amy Tillman'], year='1915', kind='divorce')['clashes'], [])
+
+    # Marks.
+
+    def test_the_marks_of_the_person_asked_about_are_never_cut(self) -> None:
+        marks = self.section(self.printed('--who', 'Victor Kemp'), 'Marks')
+        self.assertEqual(marks[0], f'living, restricted: {VICTOR} Victor Kemp')
+        self.assertEqual(sum('Kemp' in m and m.startswith('living: ') for m in marks), 4)
+        self.assertIn('and 1 more, listed by --json', marks)
+        everyone = {m['id'] for m in self.ask(who=['Victor Kemp'])['marks']}
+        self.assertLessEqual({VICTOR, *KEMPS}, everyone)
+
+    def test_a_restricted_person_of_the_family_is_marked(self) -> None:
+        marks = [(m['id'], m['mark']) for m in self.ask(who=['Ada Kemp'])['marks']]
+        self.assertEqual(marks, [(KEMPS[0], 'living'), (VICTOR, 'living'), (VICTOR, 'restricted')])
+
+    def test_restricted_claims_and_sources_are_marked(self) -> None:
+        a = self.ask(who=['Walter Briggs'], year='1897', kind='burial')
+        self.assertIn(('c-h000000052', 'restricted'), [(m['id'], m['mark']) for m in a['marks']])
+        out = self.printed('--who', 'Walter Briggs', '--year', '1897', '--kind', 'burial')
+        self.assertIn('restricted: c-h000000052', out)
+        self.assertIn('s-h000000007, restricted', out)
+        self.assertNotIn('nothing restricted', out)
+        # The claim is there of its source alone, with no person marked.
+        for asked in ({'who': ['Victor Kemp'], 'year': '1990', 'kind': 'residence'}, {'page': PAGE},
+                      {'who': ['Cody Avery']}):
+            with self.subTest(asked=asked):
+                self.assertTrue([m for m in self.ask(**asked)['marks'] if m['of'] == 'source' and m['mark'] == 'restricted'])
+
+    def test_a_mark_made_since_the_last_index_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _namesakes(tmp)
+            _person(root, WALTER, 'Walter Briggs', 'living: false\nrestricted: by-request\n')
+            marks = _ask(root, {'who': 'Walter Briggs'})[0]['marks']
+        self.assertIn((WALTER, 'restricted'), [(m['id'], m['mark']) for m in marks])
+
+    # Names with no person file.
+
+    def test_a_name_a_record_gives_and_nobody_has(self) -> None:
+        who = self.ask(who=['Cody Avery'])['who'][0]
+        self.assertEqual([(n['source'], n['file']) for n in who['named_in']],
+                         [('s-h000000006', 'sources/other/made-up-6_s-h000000006.md'), ('', 'notes/avery.md')])
+        out = self.section(self.printed('--who', 'Cody Avery'), 'Who')
+        self.assertEqual(out[:3], ['Cody Avery: nobody of that name',
+                                   '  named in s-h000000006 Avery papers (no person on file)',
+                                   '  named in notes/avery.md as "cody lee avery" (no person on file)'])
+        self.assertEqual(self.ask(who=['Helen Dorsey'])['who'][0]['named_in'], [])      # tied to a person
+
+    # A merge.
+
+    def test_questions_follow_a_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _namesakes(tmp)
+            self.assertEqual(_ask(root, {'who': 'Owen Lindqvist'})[0]['open'], [])
+            for old, stays in ((OWEN_OLD, OWEN), (CARL_OLD, CARL)):
+                code, _out, err = _quietly(fha.main, ['confirm', 'merge', old, '--into', stays, '--reason', 'one man',
+                                                      '--root', str(root)])
+                self.assertEqual(code, 0, err)
+            # Whatever the merge rewrote, a question typed since may still carry the old id.
+            questions = root / 'notes' / 'questions.md'
+            questions.write_text(questions.read_text(encoding='utf-8').replace(OWEN, OWEN_OLD), encoding='utf-8')
+            _index(root)
+            a = _ask(root, {'who': 'Owen Lindqvist'})[0]
+            self.assertEqual({q['question'] for q in a['open']}, {'Where did Owen land?', 'Who was Owen?'})
+            self.assertEqual({q['person'] for q in a['open']}, {OWEN})
+            # With the shared list out of the way: the working answer alone.
+            with mock.patch.object(brief._Brief, '_open_in', return_value=[]):
+                self.assertEqual(_ids(_ask(root, {'who': 'Owen Lindqvist'})[0]['open']), ['h-n000000001'])
+            # What was asked for under the merged record still holds.
+            marks = _ask(root, {'who': 'Carl Penrose'})[0]['marks']
+            self.assertIn((CARL, 'restricted'), [(m['id'], m['mark']) for m in marks])
+
+    # The commands it prints.
+
+    def _commands(self, out: str) -> list[list[str]]:
+        return [shlex.split(c)[1:] for line in out.splitlines()
+                for c in re.findall(r'fha (?:find|compare) .*?(?= and fha |$| reads them all)', line)]
+
+    def test_the_commands_for_the_rest_show_the_rest(self) -> None:
+        for args in (['--kind', 'census'], ['--kind', 'residence'], ['--kind', 'marriage']):
+            with self.subTest(args=args):
+                asked = ['--who', 'Walter Briggs', *args]
+                out = self.printed(*asked)
+                hidden = [c['id'] for c in self.ask(who=['Walter Briggs'], kind=args[1])['said']][brief.SHOWN['said']:]
+                self.assertTrue(hidden)
+                self.assertTrue([m for m in self.section(out, 'Said already') if m.startswith(f'and {len(hidden)} more')])
+                shown = ''.join(self.run_fha(*c, '--json') for c in self._commands(out))
+                for cid in hidden:
+                    self.assertIn(cid, shown)
+        # The rest belongs to three or more people: no single table has it.
+        barlows = {'who': ['Neil Barlow'], 'kind': 'marriage'}
+        with mock.patch.dict(brief.SHOWN, said=1):
+            self.assertIn('and 4 more, listed by --json', self.printed('--who', 'Neil Barlow', '--kind', 'marriage'))
+        self.assertEqual(len(self.ask(**barlows)['said']), 5)
+
+    def test_the_commands_for_more_people_show_them(self) -> None:
+        for name in ('Neil Barlow', 'Neil Bar', 'Barlow', 'Kemp', 'Neil "Red" Barlow'):
+            with self.subTest(name=name), mock.patch.dict(brief.SHOWN, people=1, alike=0):
+                out = self.printed('--who', name)
+                who = self.ask(who=[name])['who'][0]
+                hidden = who['rest']['carry'] + who['rest']['alike']
+                self.assertTrue(hidden)
+                shown = ''.join(self.run_fha(*c) for c in self._commands(out))
+                for pid in hidden:
+                    self.assertIn(pid, shown)
+
+    def test_the_command_for_an_address_finds_it(self) -> None:
+        for page in ('1:1:MW4K-ABC', PAGE, 'http://familysearch.org/ark:/61903/1:1:MW4K-ABC'):
+            with self.subTest(page=page), mock.patch.object(brief, '_PAGES_READ', 0):
+                out = self.printed('--page', page)
+                self.assertIn('were not looked at', out)
+                self.assertIn('s-h000000004', ''.join(self.run_fha(*c) for c in self._commands(out)))
+        self.assertEqual(brief._in_quotes('Neil "Red" $Barlow`'), 'Neil Red Barlow')
+
+    def test_what_json_is_said_to_list_is_there(self) -> None:
+        with mock.patch.dict(brief.SHOWN, here=0, clashes=0, people=0, open=0):
+            out = self.printed('--who', 'Helen Dorsey', '--year', '1851', '--kind', 'birth')
+            self.assertIn('and 1 more, listed by --json', self.section(out, 'Clashes'))
+            a = json.loads(self.printed('--who', 'Helen Dorsey', '--year', '1851', '--kind', 'birth', '--json'))
+        self.assertEqual(len(a['records'][0]['clashes']), 1)
+        self.assertEqual(a['records'][0]['who'][0]['rest']['carry'], [HELEN_UNDATED, HELEN])
+
+    # How a name matched.
+
+    def test_equals_is_kept_for_the_name_with_dates_that_agree(self) -> None:
+        def line(*args: str) -> str:
+            return self.section(self.printed('--who', *args), 'Who')[0]
+        self.assertIn(f'James Robert Bradford may be {CHILD} Alex James Bradford (part of the name: James and Bradford)',
+                      '\n'.join(self.section(self.printed('--who', 'James Robert Bradford', '--year', '1890'), 'Who')
+                                ).replace('  or ', 'James Robert Bradford may be '))
+        self.assertIn(f'James Robert Bradford = {FATHER}', line('James Robert Bradford', '--year', '1890'))
+        self.assertIn(f'James Robert Bradford may be {FATHER}', line('James Robert Bradford'))                  # no date asked
+        self.assertIn(f'may be {FATHER}', line('James Robert Bradford', '--year', '1890', '--kind', 'death'))   # no death on file
+        self.assertIn(f'may be {SCOTT} Scott Tillman (same name)', line('Scott Tillman', '--year', '1907'))     # no birth or death
+        # A year off may be the same death, and is not one that agrees.
+        self.assertIn(f'may be {BARLOWS[4]}', line('Neil Barlow', '--date', '1901-02-12', '--kind', 'death'))
+        self.assertIn(f'may be {FATHER} James Robert Bradford (part of the name)', line('James Bradford', '--year', '1890'))
+        self.assertIn(f'Neil Barlow = {BARLOWS[4]}', line('Neil Barlow', '--year', '1901', '--kind', 'death'))
+
+    def test_two_of_one_name_whose_dates_agree_are_both_may_be(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _namesakes(tmp)
+            _source(root, 20, 'Another register', '', [
+                _claim(90, 'death', 'Neil died', f'deceased: {BARLOWS[0]}', '1901-09')])
+            _index(root)
+            carry = _ask(root, {'who': 'Neil Barlow', 'year': '1901', 'kind': 'death'})[0]['who'][0]['carry']
+        self.assertEqual([e['sure'] for e in carry], [False] * 4)
+        self.assertEqual([e['same_event'] for e in carry], [True, True, False, False])
+
+    def test_how_a_name_that_is_spelled_otherwise_matched(self) -> None:
+        def alike(name: str) -> dict[str, str]:
+            return {e['id']: e['match'] for e in self.ask(who=[name])['who'][0]['alike']}
+        self.assertEqual(alike('Walther Brigs'), {WALTER: 'sounds alike'})
+        self.assertEqual(alike('Pavel Penrose')[PAUL], 'nickname or other form')
+
+    # The smaller ones.
+
+    def test_rejected_and_superseded_facts_are_counted(self) -> None:
+        a = self.ask(who=['Walter Briggs'], year='1899', kind='death')
+        self.assertEqual({c['id']: c['status'] for c in a['left_out']},
+                         {'c-h000000050': 'rejected', 'c-h000000051': 'superseded'})
+        self.assertIn('left out: 1 rejected, 1 superseded, listed by --json',
+                      self.printed('--who', 'Walter Briggs', '--year', '1899', '--kind', 'death'))
+
+    def test_two_copies_of_one_record_are_one(self) -> None:
+        out = self.printed('--who', 'Scott Tillman', 'Amy Tillman', '--year', '1905', '--kind', 'marriage')
+        here = [line for line in self.section(out, 'Here already?') if 's-h' in line]
+        self.assertEqual(len(here), 1)
+        self.assertIn('s-h000000008 Tillman wedding, copy 1, one record with s-h000000009', here[0])
+        self.assertIn('s-h000000009, one record with s-h000000008', out)
+        who = self.ask(who=['Scott Tillman'])['who'][0]['carry'][0]
+        self.assertEqual(who['records'], 2)      # the wedding, and the note
+
+    def test_a_damaged_index_names_the_command_that_mends_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _namesakes(tmp)
+            db = root / '.cache' / 'index.sqlite'
+            with sqlite3.connect(db) as conn:
+                page = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = 'aliases'").fetchone()[0]
+                size = conn.execute('PRAGMA page_size').fetchone()[0]
+            conn.close()
+            data = bytearray(db.read_bytes())
+            data[(page - 1) * size + 100:page * size] = b'\xff' * (size - 100)
+            data[(page - 1) * size:(page - 1) * size + 8] = b'\xff' * 8
+            db.write_bytes(data)
+            # The first look at the table must pass, as it does when only a later page is damaged.
+            for error in (None, sqlite3.DatabaseError('database disk image is malformed')):
+                with self.subTest(error=error), mock.patch.object(
+                        brief, '_Lists', side_effect=error) if error else contextlib.nullcontext():
+                    code, out, err = _quietly(fha.main, ['brief', '--root', str(root), '--who', 'Neil Barlow'])
+                    self.assertEqual((code, out), (3, ''))
+                    self.assertIn('`fha index`', err)
+                    self.assertNotIn('fha doctor', err)
+
+    def test_an_index_that_may_be_behind_says_so_in_the_answer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _namesakes(tmp)
+
+            def data() -> tuple[dict, str]:
+                args = ['brief', '--root', str(root), '--who', 'Neil Barlow']
+                return json.loads(_quietly(fha.main, [*args, '--json'])[1]), _quietly(fha.main, args)[1]
+            as_json, printed = data()
+            self.assertEqual((as_json['index_behind'], as_json['index_note']), (False, ''))
+            self.assertNotIn('fha index', printed)
+            later = datetime.datetime.now().timestamp() + 60
+            os.utime(next((root / 'people').rglob('*.md')), (later, later))
+            as_json, printed = data()
+            self.assertTrue(as_json['index_behind'])
+            self.assertIn('fha index', as_json['index_note'])
+            self.assertIn('fha index', printed)
 
 
 class AskedWrongTests(unittest.TestCase):
@@ -435,17 +819,27 @@ class SameAsTheSingleCommandsTests(unittest.TestCase):
                     seen['open'] += len(a['open'])
         self.assertTrue(all(n > 20 for n in seen.values()), seen)      # the names did reach every part
 
+    @functools.cache
+    def _compared(self, pid: str, fact: str) -> frozenset[tuple]:
+        result, _o, _e = _quietly(compare.run_compare, self.root, self.config, person=pid, fact=fact)
+        return frozenset((r['claim_id'], r['status'], r['source_id']) for r in result.data.get('rows', ()))
+
     def _check_claims(self, record: dict, a: dict, seen: dict) -> None:
         facts = {'residence': ('residence', 'census'), 'census': ('residence', 'census')}.get(
             record['kind'], (record['kind'],))
         if record['kind'] in ('', 'event'):     # what is said of that time, which no single command lists
             return
-        expected = set()
-        for pid in {p for w in a['who'] if w['part'] == 'own' for p in w['followed']}:
-            for fact in facts:
-                result, _o, _e = _quietly(compare.run_compare, self.root, self.config, person=pid, fact=fact)
-                expected |= {(r['claim_id'], r['status'], r['source_id']) for r in result.data.get('rows', ())}
-        self.assertEqual({(c['id'], c['status'], c['source_id']) for c in a['said']}, expected)
+        def compared(pids: set[str]) -> set[tuple]:
+            return set().union(*(self._compared(pid, fact) for pid, fact in itertools.product(pids, facts)))
+        own = [w for w in a['who'] if w['part'] == 'own']
+        said = {(c['id'], c['status'], c['source_id']) for c in a['said']}
+        # Those who fit, and those with a birth or a death under another date: all of it.
+        expected = compared({p for w in own for p in w['followed']} | {
+            e['id'] for w in own for group in ('carry', 'by_marriage', 'alike') for e in w[group] if e['another_date']})
+        self.assertLessEqual(expected, said)
+        # Of those who only sound alike, what can be the same event.
+        self.assertLessEqual(said - expected, compared({p for w in own for p in w['also']}))
+        self.assertLessEqual({c[0] for c in said - expected}, {c['id'] for c in a['said'] if c['same_event']})
         seen['said'] += len(expected)
 
     def _check_events(self, record: dict, a: dict, events: list, seen: dict) -> None:
