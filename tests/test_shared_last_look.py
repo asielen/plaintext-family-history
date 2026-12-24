@@ -56,6 +56,7 @@ TALK = 'sources/interviews/talk-with-walter_s-zz11111111.md'
 OLD_WALTER = 'people/stubs/briggs__walt_p-zz33333333.md'
 KEPT_BOOKS = 'Thomas Hartley kept the books for the Plains Junction Railroad'
 OWED = 'He owed the bank money.'
+TAUGHT = 'Returning to Fairview, James taught history'
 FENCE = '\n<!-- private -->\nHe never spoke of it.\n<!-- /private -->\n'
 
 _OPENED: list[str] | None = None
@@ -358,9 +359,8 @@ class WholeBuildTests(_SiteCase):
         self.assertEqual(result['status'], 'ok', result['messages'])
 
     def test_a_new_fence_alone_is_gone_from_the_next_build(self):
-        words = 'Returning to Fairview, James taught history'
-        self.assertIn(words.encode(), self.before['persons/p-2b3c4d5e6f.html'])
-        with half_way(lambda: change(self.root / JAMES, words, f'<!-- private -->{words}<!-- /private -->')):
+        self.assertIn(TAUGHT.encode(), self.before['persons/p-2b3c4d5e6f.html'])
+        with half_way(lambda: change(self.root / JAMES, TAUGHT, private(TAUGHT))):
             result = _quiet(site.run_site, self.root, self.out)
         self.assertEqual(result['status'], 'made-private', result['messages'])
         self.assertIn('James Robert Bradford (p-2b3c4d5e6f) has words that may have been moved into a '
@@ -369,7 +369,7 @@ class WholeBuildTests(_SiteCase):
         self.reindex()
         _quiet(site.run_site, self.root, self.out, changed=True)
         now = site_files(self.out)
-        self.assertNotIn(words.encode(), now['persons/p-2b3c4d5e6f.html'])
+        self.assertNotIn(TAUGHT.encode(), now['persons/p-2b3c4d5e6f.html'])
         self.assertEqual(site_differences(now, full_build_files(site, self.root, self.out)), [])
 
 
@@ -400,6 +400,30 @@ class QuickBuildTests(_SiteCase):
         self.assertFalse((self.out / site_changes.NOT_READY_FILE).exists())
         self.assertEqual(site_differences(site_files(self.out),
                                           full_build_files(site, self.root, self.out)), [])
+
+
+    def test_a_build_that_starts_over_still_knows_how_things_stood(self):
+        """Nobody is called Briggs any more, so that page goes and the quick
+        build makes every page after all. What he fences meanwhile stops it
+        all the same, and an ordinary edit still does not."""
+        for name, edit, status in (
+                ('a sentence made private', edits(JAMES, TAUGHT, private(TAUGHT)), 'made-private'),
+                ('a correction', edits(JAMES, TAUGHT, f'{TAUGHT} and drawing'), 'ok')):
+            with self.subTest(name):
+                self.setUp()
+                change(self.root / WALTER, 'name: Walter Briggs', 'name: Walter Castle')
+                self.reindex()
+                passes = []
+                run = site._SiteBuilder.run
+
+                def counted(builder, *args):
+                    passes.append(builder)
+                    return run(builder, *args)
+                with unittest.mock.patch.object(site._SiteBuilder, 'run', counted), \
+                        half_way(lambda: edit(self.root)):
+                    result = _quiet(site.run_site, self.root, self.out, changed=True)
+                self.assertEqual(len(passes), 2)
+                self.assertEqual(result['status'], status, result['messages'])
 
 
 class BothSitesTests(_SiteCase):

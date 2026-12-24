@@ -11067,6 +11067,16 @@ def _decode_page_value(value):
 _HIDE_TEMPLATE = {'persons': 'person.html', 'sources': 'source.html', 'places': 'place.html'}
 
 
+def _lived_apart(a: dict | None, b: dict | None) -> bool:
+    """Did one of two people die before the other was born, by what
+    `_lib.person_life_dates` says of each?"""
+    for first, then in ((a or {}, b or {}), (b or {}, a or {})):
+        died, born = first.get('died'), then.get('born')
+        if died and born and died[1] and born[0] and died[1] < born[0]:
+            return True
+    return False
+
+
 class _SiteBuilder:
     """Holds the shared state for one site build and renders every page.
 
@@ -16062,6 +16072,7 @@ class _SiteBuilder:
                     kept = 'no_catalog' if 'no_catalog' in rec else 'asked'
                     if kept in rec and unit.get('asked'):
                         rec[kept] = sorted(set(rec[kept]) | unit['asked'])
+                    rec['counts'] = sorted(unit.get('counts', ()))
                 rows_html = site_sections.label_sections(
                     self._filled(tmpl.render(rows=rows).strip(), path.name))
                 if not self.workbench:
@@ -23506,6 +23517,14 @@ class _SiteBuilder:
             self._footnote_number(sid)          # ensure every person-source is numbered
         return self._footnote_list(page_dir)
 
+    def _note_on_page(self, what: str, rid: str) -> None:
+        """Keep in the build record of the page being built that it shows
+        something of record `rid`, under `what`: 'about', a person named in a
+        record's row; 'counts', a record listed with its counts. The quick
+        build draws the page again when that changes (`site_changes`)."""
+        if self._unit is not None:
+            self._unit.setdefault(what, set()).add(rid)
+
     def _about_others(self, pid: str, others: list[str]) -> str:
         """What a Records row says in place of its count of facts when the
         record says nothing about the page's person and does not name them
@@ -23513,6 +23532,8 @@ class _SiteBuilder:
         "About Margaret Quarles", the first person it is about who has a
         page, else "No facts about Hiram", so no row is left blank."""
         for other in others:
+            # A new name for them, or a page they gain, changes the words.
+            self._note_on_page('about', self._merge_survivor(other))
             meta = self.person_meta.get(other)
             if meta is not None and other in self.person_pages and other != pid:
                 name = self._shown_row(meta)['name']
@@ -31870,12 +31891,7 @@ class _SiteBuilder:
         def lived_apart(other: str) -> bool:
             # Read on a shared build only from the birth and death records
             # the site may show, so a sealed record never decides who is drawn.
-            a, b = self._family_life(pid), self._family_life(other)
-            for first, then in ((a, b), (b, a)):
-                died, born = first['died'], then['born']
-                if died and born and died[1] and born[0] and died[1] < born[0]:
-                    return True
-            return False
+            return _lived_apart(self._family_life(pid), self._family_life(other))
         rows = []
         for other in set(src) | set(pho):
             meta = self.person_meta.get(other)
@@ -36330,6 +36346,8 @@ class _SiteBuilder:
         caller that counts them itself (a person's Records table)."""
         row = self.source_meta[sid]
         date = str(row['date_edtf'] or '').strip()
+        if counts:
+            self._note_on_page('counts', sid)
         return {
             'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
             'title': row['title'] or fmt_id_display(sid),
@@ -38263,7 +38281,20 @@ class _SiteBuilder:
             self._stage('pictures')
             self._pictures_step()
         self._stage('sources')
-        for sid in self._in_order('s', self.source_pages):
+        sids = self._in_order('s', self.source_pages)
+        if plan is not None:
+            # The changed records first: a page kept as it was may list one
+            # with a count that has changed ("1 differs").
+            sids.sort(key=lambda sid: f's:{sid}' not in plan.rebuild)
+            changed = sum(f's:{sid}' in plan.rebuild for sid in sids)
+            for sid in sids[:changed]:
+                self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
+            plan.rebuild |= self._pages_with_changed_counts(plan, sids[:changed])
+            for name, prefix, ids in (('sources', 's', sids), ('persons', 'p', self.person_pages),
+                                      ('places', 'l', self.place_pages)):
+                status.expect(name, self._units_planned(prefix, ids, plan))
+            sids = sids[changed:]
+        for sid in sids:
             self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
         self._fill_related_sources()
         self._journal_release_held()
@@ -38478,6 +38509,18 @@ class _SiteBuilder:
             return sorted(ids)
         return site_order.closest_first(
             ids, steps, None if kind == 'p' else self._names_on_records(kind))
+
+    def _pages_with_changed_counts(self, plan, built: list[str]) -> set[str]:
+        """The record pages a quick build would keep that list one of the
+        records just `built` with a count of its facts, or of those that
+        differ from a person's page, other than it has now."""
+        def counts(rec: dict) -> tuple:
+            return rec.get('claims', 0), rec.get('differ', 0)
+        moved = {sid for sid in built if f's:{sid}' in plan.units and f's:{sid}' in self.unit_log
+                 and counts(plan.units[f's:{sid}']) != counts(self.unit_log[f's:{sid}'])}
+        shown = {'s': self.source_pages, 'p': self.person_pages, 'l': self.place_pages}
+        return {key for key, rec in plan.units.items() if moved.intersection(rec.get('counts') or ())
+                and key not in plan.rebuild and key[2:] in shown.get(key[:1], ())}
 
     def _regather_leavings(self) -> None:
         """Pages built in the order of the family leave where each photo
@@ -38745,6 +38788,9 @@ class _SiteBuilder:
                 'reads': sorted(unit['reads']),
                 'walks': sorted(unit['walks']),
             }
+            for what in ('about', 'counts'):
+                if unit.get(what):
+                    rec[what] = sorted(unit[what])
             if 'swarm' in unit:
                 rec['swarm'] = unit['swarm']
             if 'swarm_ties' in unit:
@@ -39268,8 +39314,13 @@ class _SiteBuilder:
             'row:event': {k: h(v) for k, v in self.event_views.items()},
             'row:newspapers': {'list': h(list(self._public_newspapers()))},
             'alias': {k: v for k, v in aliases.items()},
-            'kin:edge': grouped('SELECT person_id, rel, other_id, claim_id, date_start, date_end '
-                                'FROM relationships'),
+            # With the kind of tie its record gives ("step", "adoptive").
+            'kin:edge': grouped('SELECT r.person_id, r.rel, r.other_id, r.claim_id, r.date_start, '
+                                'r.date_end, c.subtype FROM relationships r '
+                                'LEFT JOIN claims c ON c.id = r.claim_id'),
+            # When each person was born and died, kept whole: a chart leaves
+            # out someone whose life never met the other's (`_swarm_rows`).
+            'row:life': self._life_decisions(),
             # The family-tree numbers count from the home person.
             'kin:anchor': {'anchor': h((self._kinship_anchor(), self._kinship_anchor()
                                         and self._shown_row(self.person_meta[
@@ -39310,6 +39361,36 @@ class _SiteBuilder:
         return {'row:surname_groups': groups, 'row:search_log': searches, 'row:guess': guesses,
                 'row:family_number': {pid: n for pid, n in numbers.items() if n},
                 'row:year': {'year': _today()[:4]}}
+
+    def _life_decisions(self) -> dict[str, dict]:
+        """`site_decisions`' 'row:life': `_family_life` of everyone with a
+        birth or death on record."""
+        out = {}
+        for (pid,) in self.conn.execute(
+                'SELECT DISTINCT cp.person_id FROM claims c JOIN claim_persons cp '
+                "ON cp.claim_id = c.id WHERE c.type IN ('birth', 'death') AND c.status = 'accepted'"
+                ).fetchall():
+            life = {k: list(v) for k, v in self._family_life(pid).items() if v}
+            if life:
+                out[pid] = life
+        return out
+
+    def charts_parted(self, before: dict[str, dict], changed: set[str]) -> set[str]:
+        """Whose "who shares records" chart may gain or lose someone, now
+        that the dates of those `changed` are known otherwise than `before`
+        ('row:life' of the last build): the two of them share a record, and
+        whether their lives met has changed."""
+        people_of, sources_of = self._shared_record_people()
+        out: set[str] = set()
+        for pid in changed:
+            mates = set().union(*(people_of.get(sid, ()) for sid in sources_of.get(pid, ()))) - {pid}
+            apart = {other for other in mates
+                     if _lived_apart(self._family_life(pid), self._family_life(other))
+                     != _lived_apart(before.get(pid), before.get(other))}
+            out |= apart
+            if apart:
+                out.add(pid)
+        return out
 
     def _place_read_decisions(self) -> dict[str, str]:
         """`site_decisions`' 'row:place_read': for each place a vital claim
@@ -39726,7 +39807,8 @@ def _site_payload(
             # pass's own functions on a connection that is being read.
             again = open_index_db(archive_root, _REQUIRED_TABLES, strict=False)
             if again is not None:
-                conn.close()
+                if conn is not look_conn:
+                    conn.close()
                 conn = again
                 if workbench:
                     _hold_index_still(conn)
@@ -39749,6 +39831,7 @@ def _site_payload(
     # What the last look of a shared build is held against: how things stand
     # now, and from here on what the build reads in files saved meanwhile.
     last_look = not (linked or dry_run)
+    look_conn = conn if last_look else None     # stays open for it, whatever a second pass uses
     started = site_changes.privacy_start(conn) if last_look else {}
     reads = site_changes.keep_reads(archive_root, inputs, started) if last_look else None
     try:
@@ -40098,6 +40181,8 @@ def _site_payload(
         writer.close()
         builder.close()
         conn.close()
+        if look_conn is not None:
+            look_conn.close()
         for twin, twin_conn, spare in twins:
             twin.close()
             twin_conn.close()
