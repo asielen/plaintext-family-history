@@ -172,7 +172,11 @@ from _lib import (
     _indexed_record_file,
     _is_generated_companion_parts,
     _scan_md_entries,
-    is_place_page_file,
+    FILE_KINDS_CACHE,
+    FileScanCache,
+    is_generated_text,
+    is_place_page,
+    person_body_facts,
     delete_fts_rows,
     event_files,
     locate_claim_records,
@@ -306,7 +310,10 @@ CREATE TABLE IF NOT EXISTS persons(
   no_known_children INTEGER DEFAULT 0,
   birth TEXT,                 -- provisional, unsourced birth EDTF (non-load-bearing)
   death TEXT,                 -- provisional, unsourced death EDTF (non-load-bearing)
-  path TEXT NOT NULL
+  path TEXT NOT NULL,
+  draft_waiting INTEGER,      -- 1 while a drafted biography waits for the owner
+  body_cites TEXT             -- the sources and claims the page's words link, as JSON
+                              -- (both `_lib.person_body_facts`; NULL when unread)
 );
 -- person_variants: alternate searchable names from person records.
 CREATE TABLE IF NOT EXISTS person_variants(person_id TEXT, variant TEXT);
@@ -344,8 +351,10 @@ CREATE TABLE IF NOT EXISTS sources(
                           -- paragraph; NULL when absent (`_lib.source_display_note`)
   needs_info TEXT,        -- why the source still waits to be described (SPEC §14
                           -- `needs_info:`); NULL when not (`_lib.source_needs_details`)
-  original TEXT           -- where the original is held (`original:`, SPEC A.6), as
+  original TEXT,          -- where the original is held (`original:`, SPEC A.6), as
                           -- JSON; NULL when none (`_lib.source_original`)
+  files TEXT              -- the `files:` list as written, as JSON; NULL when none.
+                          -- `fha doctor`'s photo checks weigh every line of it
 );
 -- source_copies: each s-id a source's `copy_of:` names (SPEC Appendix A.6), as
 -- written (normalized, not resolved): copies of one record, one piece of
@@ -1513,8 +1522,9 @@ def _index_person(
         conn.execute(
             '''INSERT OR REPLACE INTO persons
                (id, name, surname, sex, living, tier, status, merged_into,
-                no_known_marriages, no_known_children, birth, death, path)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                no_known_marriages, no_known_children, birth, death, path,
+                draft_waiting, body_cites)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (
                 pid, name, surname,
                 # sex: (SPEC §9, optional) - blank must land as '', matching
@@ -1539,6 +1549,7 @@ def _index_person(
                 optional_scalar(meta.get('birth')),
                 optional_scalar(meta.get('death')),
                 str(path.relative_to(archive_root)),
+                *person_body_facts(rec['body']),
             ),
         )
         _index_privacy_facts(conn, path, archive_root,
@@ -1820,8 +1831,8 @@ def _index_source(
            (id, title, source_type, date_edtf, date_min, date_max,
             repository, restricted, source_class, publication_ok,
             status, superseded_by, path, display_title, display_note,
-            needs_info, original)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            needs_info, original, files)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (
             sid, title, source_type, date_edtf, mn, mx,
             # repository:/source_class: are both optional (SPEC §14) - blank
@@ -1840,6 +1851,8 @@ def _index_source(
             source_display_note(meta),
             source_needs_details(meta, rec['claims']),
             json.dumps(original, ensure_ascii=False) if original else None,
+            json.dumps(meta['files'], ensure_ascii=False, default=str)
+            if isinstance(meta.get('files'), list) else None,
         ),
     )
     # The privacy readers skip a source the `restricted` column already
@@ -3270,8 +3283,9 @@ def _require_existing_index(cache_dir: Path) -> bool:
     try:
         conn = sqlite3.connect(str(db_path))
         try:
-            conn.execute('SELECT 1 FROM persons LIMIT 1')
-            conn.execute('SELECT 1 FROM sources LIMIT 1')
+            # The newest columns too: an index without them needs a rebuild.
+            conn.execute('SELECT draft_waiting FROM persons LIMIT 1')
+            conn.execute('SELECT files FROM sources LIMIT 1')
             conn.execute('SELECT 1 FROM claims LIMIT 1')
         finally:
             conn.close()
@@ -3744,6 +3758,7 @@ def _outside_md_snapshot(archive_root: Path) -> tuple[dict[str, list[int]], list
     archive_root = Path(archive_root)
     unreadable: list[Path] = []
     out: dict[str, list[int]] = {}
+    kinds = FileScanCache(archive_root, FILE_KINDS_CACHE)
     for rel, entry in _scan_md_entries(archive_root,
                                        on_error=unreadable_dir_recorder(unreadable)):
         folders = rel.split('/')[:-1] if rel else []
@@ -3752,18 +3767,22 @@ def _outside_md_snapshot(archive_root: Path) -> tuple[dict[str, list[int]], list
         top = folders[0] if folders else ''
         if top in ('sources', 'notes', 'events'):
             continue   # watched by the record manifest
+        key = f'{rel}{entry.name}'
         if top == 'people' and not _is_generated_companion_parts(
-                (*folders, entry.name), entry.path):
+                (*folders, entry.name), entry.path,
+                lambda _p: kinds.judge(key, entry, 'utf-8-sig', is_generated_text)):
             continue
         if top == 'places' and len(folders) == 1:
             path = Path(entry.path)
-            if is_place_note_path(path, archive_root) and is_place_page_file(path):
+            if is_place_note_path(path, archive_root) and kinds.judge(
+                    key, entry, 'utf-8', lambda text: is_place_page(path, text)):
                 continue
         try:
             st = entry.stat()
         except OSError:
             continue
-        out[f'{rel}{entry.name}'] = [st.st_mtime_ns, st.st_size]
+        out[key] = [st.st_mtime_ns, st.st_size]
+    kinds.save()
     return out, unreadable
 
 
@@ -5635,7 +5654,8 @@ def _run_index(args: argparse.Namespace) -> int:
             return EXIT_FAILURE
         if status == 'index_absent':
             print(
-                'ERROR: incremental --source requires an existing full index; run `fha index` first.',
+                'ERROR: --source updates an index that is already complete, and this archive has '
+                'none these tools can use. Run `fha index` first.',
                 file=sys.stderr,
             )
             return EXIT_FAILURE

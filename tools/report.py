@@ -145,8 +145,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
-    biography_draft_waiting,
-    prose_section,
+    files_newer_than_index,
+    person_body_facts,
+    record_path_manifest,
+    token_source_id,
     claim_date_order_sql,
     humanize_edtf,
     is_valid_edtf,
@@ -180,7 +182,6 @@ from _lib import (
     event_candidates,
     load_not_events,
     possible_duplicate_people,
-    cited_source_ids,
     calendar_years_ago_phrase,
     family_calendar_week,
     FhaConfigError,
@@ -1696,7 +1697,18 @@ def _place_text_escalations(candidates: dict | None) -> list[dict]:
 
 # ── Section 7: Working answers & draft queues ──────────────────────────────
 
-def _person_has_draft_queue_backlog(conn, archive_root: Path, person_id: str) -> bool:
+def _body_facts(archive_root: Path, row, newer: set[str] | None) -> tuple[int, str]:
+    """`_lib.person_body_facts` of one profile: from its index row, or from the
+    file when it is among the `newer` ones (None: every one is read)."""
+    if (newer is not None and row['body_cites'] is not None
+            and Path(row['path']).as_posix() not in newer):
+        return row['draft_waiting'], row['body_cites']
+    return person_body_facts(read_record(archive_root / row['path'],
+                                         on_decode_error=lambda _p: None)['body'])
+
+
+def _person_has_draft_queue_backlog(conn, archive_root: Path, person_id: str,
+                                    newer: set[str] | None = None) -> bool:
     """
     True if `person_id` has ≥1 accepted-claim source not cited in their
     profile body - computed live from the index, mirroring exactly what
@@ -1706,18 +1718,15 @@ def _person_has_draft_queue_backlog(conn, archive_root: Path, person_id: str) ->
     not yet re-run), which would make this section silently stale.
     """
     row = conn.execute(
-        "SELECT path FROM person_files WHERE person_id=? AND kind='profile'",
+        'SELECT path, draft_waiting, body_cites FROM persons WHERE id=?',
         (person_id,),
     ).fetchone()
     if not row:
         return False
-    try:
-        rec = read_record(archive_root / row['path'])
-    except OSError:
-        return False
-    body = rec['body']
     # A claim link counts as the source holding the claim.
-    cited_sids = set(cited_source_ids(body, claim_source_lookup(conn)))
+    lookup = claim_source_lookup(conn)
+    cited_sids = {token_source_id(tid, named, lookup)
+                  for tid, named in json.loads(_body_facts(archive_root, row, newer)[1])}
     accepted_sids = {
         normalize_id(r[0]) for r in conn.execute(
             "SELECT DISTINCT c.source_id FROM claim_persons cp "
@@ -1732,22 +1741,19 @@ def _person_has_draft_queue_backlog(conn, archive_root: Path, person_id: str) ->
 _DRAFTS_SHOWN = 5   # the closest few; a briefing, not a backlog dump
 
 
-def _waiting_draft_biographies(conn, archive_root: Path,
-                               pid_to_pos: dict[str, int]) -> list[str]:
+def _waiting_draft_biographies(conn, archive_root: Path, pid_to_pos: dict[str, int],
+                               newer: set[str] | None = None) -> list[str]:
     """P-ids whose `## Biography` holds an AI-DRAFT the owner has not
     accepted (the site leaves it off the page until `fha confirm draft`),
     closest to the home person first: the direct line by Ahnentafel number,
-    then everyone else by name. Read from the files, as the draft-queue
-    backlog is, so a draft written a minute ago counts."""
+    then everyone else by name. Asked of the index, and of the file itself for
+    one saved since (`_body_facts`), so a draft written a minute ago counts."""
     waiting: list[tuple[int, str, str]] = []
-    for row in conn.execute("SELECT id, name, path, status FROM persons"):
+    for row in conn.execute('SELECT id, name, path, status, draft_waiting, body_cites '
+                            'FROM persons'):
         if str(row['status'] or '').lower() == 'merged' or not row['path']:
             continue
-        try:
-            text = (archive_root / row['path']).read_text(encoding='utf-8')
-        except (OSError, UnicodeDecodeError):
-            continue
-        if 'AI-DRAFT' in text and biography_draft_waiting(prose_section(text, 'Biography')):
+        if _body_facts(archive_root, row, newer)[0]:
             pid = row['id']
             waiting.append((pid_to_pos.get(pid, 1 << 30), (row['name'] or '').casefold(), pid))
     return [pid for _pos, _name, pid in sorted(waiting)]
@@ -1778,12 +1784,13 @@ def _section_hypotheses(conn, archive_root: Path,
     else:
         lines.append('No open working answers.')
 
+    newer = files_newer_than_index(archive_root, conn, record_path_manifest(archive_root))
     curated_pids = [
         r[0] for r in conn.execute("SELECT id FROM persons WHERE tier='curated'")
     ]
     backlog_pids = {
         pid for pid in curated_pids
-        if _person_has_draft_queue_backlog(conn, archive_root, pid)
+        if _person_has_draft_queue_backlog(conn, archive_root, pid, newer)
     }
 
     if backlog_pids:
@@ -1796,7 +1803,7 @@ def _section_hypotheses(conn, archive_root: Path,
     # Drafted biographies the owner has not accepted (#839). Said nothing of
     # when there are none: the line is a lead, not a status.
     pid_to_pos = direct_line[0] if direct_line else {}
-    drafts = _waiting_draft_biographies(conn, archive_root, pid_to_pos)
+    drafts = _waiting_draft_biographies(conn, archive_root, pid_to_pos, newer)
     if drafts:
         lines.append(f'**Drafted biographies waiting for review ({len(drafts)}):** '
                      'left off the site until accepted with `fha confirm draft <p-id>`.')

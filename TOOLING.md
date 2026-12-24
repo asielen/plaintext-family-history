@@ -145,7 +145,10 @@ CREATE TABLE persons(id TEXT PRIMARY KEY, name TEXT NOT NULL, surname TEXT, sex 
   tier TEXT NOT NULL, status TEXT DEFAULT 'active', merged_into TEXT,
   no_known_marriages INTEGER DEFAULT 0, no_known_children INTEGER DEFAULT 0,
   birth TEXT, death TEXT,  -- provisional unsourced estimates (§9)
-  path TEXT NOT NULL);
+  path TEXT NOT NULL,
+  draft_waiting INTEGER,  -- 1 while a drafted biography waits for `fha confirm draft`
+  body_cites TEXT);       -- [id, source the link names] of each source or claim the page's words link, as JSON
+                          -- (both `_lib.person_body_facts`; NULL when the file would not read)
 CREATE TABLE person_variants(person_id TEXT, variant TEXT);  -- public name_variants only: a
   -- value any name field marks restricted stays out, even where another repeats it unmarked
   -- (compared by `_lib.same_name_key`: case, Unicode form and doubled spaces ignored)
@@ -160,7 +163,8 @@ CREATE TABLE sources(id TEXT PRIMARY KEY, title TEXT NOT NULL, source_type TEXT,
   display_title TEXT,  -- the title written for relatives (SPEC §14), one line; NULL when none
   display_note TEXT,   -- a sentence or two for relatives (SPEC §14), as one paragraph
   needs_info TEXT,     -- why it still waits to be described (`_lib.source_needs_details`); NULL when not
-  original TEXT);      -- where the original is held (`_lib.source_original`, SPEC A.6), as JSON; NULL when none
+  original TEXT,       -- where the original is held (`_lib.source_original`, SPEC A.6), as JSON; NULL when none
+  files TEXT);         -- the `files:` list as written, as JSON, for `fha doctor`'s photo checks; NULL when none
 CREATE TABLE source_copies(source_id TEXT, copy_of TEXT);  -- each s-id copy_of: names, as written (SPEC A.6)
 CREATE TABLE source_named_as(source_id TEXT, person_id TEXT, position INTEGER,
   as_written TEXT,      -- the name as the record prints it (SPEC §14 named_as:)
@@ -451,6 +455,8 @@ E011 has no lint fix mode; `fha reconcile` is the fixer.
 - **Records changed since.** Comparing the file times, from folder listings, gives the record files saved, added, moved or deleted since. A finding is left out when its own file is one of them, or when it is about a record that one of them holds or names: a death accepted in a source closes a gap told of the person. A changed file in `notes/` counts for the claims it names and one in `places/` for the places, since those files name half the archive and settle nothing else. Only the changed files are opened; a name written without its id is looked up in the index. The changed records are not checked again, because the checks need every record read to be right. The report says how many records changed and how many findings are left out, and the vitals gaps and contradictions say it in place too, so an empty list never reads as "none".
 - **What is new since last time.** The report's snapshot takes everything the last whole check found, the left-out findings included. So a gap counts as closed only once a whole check says so, never because one run read a kept check and the next ran its own.
 
+**Files opened.** With a kept check, neither the report nor doctor opens more files because the archive holds more. What they ask of a profile's words (a draft waiting, the sources it cites), of a source's `files:` and, in doctor, of the privacy markers comes from the index. A file is opened only when its row may not say what it says now (`_lib.files_newer_than_index`: saved since the index read it, waiting for a full rebuild, or not read cleanly), and all are when other tools built the index. The questions in research files (`.cache/research_questions.json`) and which files are generated companions or place pages (`.cache/file_kinds.json`) are kept under each file's size and time (`_lib.FileScanCache`). `tests/test_last_check.py` counts the files opened on two sizes of archive.
+
 **Timings** (`--timings`): after the report, the seconds each group of checks took, once, on stderr (so `--json` output stays one document).
 
 **Speed.** A check that asks a question per person or per claim reads the archive once into an index and looks the answer up (the accepted claims naming each person, the kin claims naming each person, the question blocks, the resolved asset roots and folders). It never walks every claim again for each person.
@@ -506,7 +512,7 @@ One read-only command answering "what is wrong with this archive?". Run it first
 | `originals_backup` | below |
 | `backup` | info: last backup from `.cache/last_backup.json` (§13e) or "no backup recorded" naming the command; then always the paths a full backup must cover (archive root and every asset root) |
 
-**Counts** come from a fresh index, else a scan. A non-UTF-8 record is skipped, never crashed on; since these are privacy counts, a "counted low" line names how many went unread (lint W128). Unopenable folders add a similar line.
+**Counts** come from a fresh index, else a scan that opens the files the index has not read as they are now. A non-UTF-8 record is skipped, never crashed on; since these are privacy counts, a "counted low" line names how many went unread (lint W128). Unopenable folders add a similar line.
 
 **`originals_backup` (§13f):** on (ok, names the folder); set but unusable (warn with the guard's sentence: malformed, inside the archive or an asset root, or a file where a folder should be; every keyword write is refused until fixed); not set up (info, with a paste-ready line suggesting `<archive>-originals`, else beside the photos root, checked by the same guard). Unset is info because safety copies are opt-in, and amber on every fresh archive trains people to ignore amber.
 

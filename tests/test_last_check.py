@@ -41,7 +41,7 @@ import packet  # noqa: E402
 import report  # noqa: E402
 import set_aside  # noqa: E402
 import test_index_update_cost as made_up  # noqa: E402
-from index_equivalence import assert_matches_full_rebuild  # noqa: E402
+from index_equivalence import assert_matches_full_rebuild, index_table_rows  # noqa: E402
 
 THOMAS = 'p-de957bcda1'
 THOMAS_GAP = f'Curated person {THOMAS} missing vital(s): death'
@@ -61,7 +61,7 @@ sys.addaudithook(_note_open)
 
 
 def files_opened(root: Path, top: str, run) -> int:
-    """How many times `run` opens an .md file under `root/top`."""
+    """How many times `run` opens an .md file under `root/top`, `.cache` left out."""
     global _watching
     _opened.clear()
     _watching = True
@@ -69,7 +69,8 @@ def files_opened(root: Path, top: str, run) -> int:
         run()
     finally:
         _watching = False
-    return sum(1 for p in _opened if p.suffix == '.md' and p.is_relative_to(root / top))
+    return sum(1 for p in _opened if p.suffix == '.md' and p.is_relative_to(root / top)
+               and not p.is_relative_to(root / '.cache'))
 
 
 def quietly(run, *args, **kwargs):
@@ -85,35 +86,151 @@ def alter(root: Path, sql: str, *values) -> None:
 
 
 class CostTests(unittest.TestCase):
-    """With a kept check the check itself opens no record, however many."""
+    """With a kept check, neither command opens more records because the
+    archive holds more."""
 
-    def counts(self, sources: int) -> dict:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            made_up.make_archive(root, sources)
-            config = {'name': 'Cost test'}
-            quietly(report.run_report, root, config)
-            quietly(lint.run_lint, root, config)
-            path = root / last_check.CHECK_FILE
-            if path.exists():      # the tools before this kept none
-                alter(root, 'UPDATE run SET seconds = 600')
-            # The report reads each person for a waiting draft, and doctor each
-            # source for its photos: neither is the check, so each is counted
-            # in the folder that only the check would read.
-            out = {'report': files_opened(
-                       root, 'sources', lambda: quietly(report.run_report, root, config)),
-                   'doctor': files_opened(
-                       root, 'people', lambda: quietly(doctor.run_doctor, root, config))}
-            out['nothing changed'] = files_opened(root, '.', lambda: last_check.load(root))
-            made_up._write(root, made_up._person_rel(3), '---\nid: x\n---\n')
-            os.utime(root / made_up._person_rel(3))
-            out['one changed'] = files_opened(root, '.', lambda: last_check.load(root))
-            return out
+    CONFIG = {'name': 'Cost test'}
 
-    def test_no_record_is_opened_for_the_check(self) -> None:
-        want = {'report': 0, 'doctor': 0, 'nothing changed': 0, 'one changed': 1}
-        self.assertEqual(self.counts(8), want)
-        self.assertEqual(self.counts(40), want)
+    def archive(self, sources: int) -> Path:
+        """Made-up records, one person in four curated, each of those with a
+        research file and a tool-made timeline, and a check that "took" long."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        made_up.make_archive(root, sources)
+        for n in range(0, sources * 4, 4):
+            rel, rid = made_up._person_rel(n), made_up._rid('p', n)
+            text = (root / rel).read_text(encoding='utf-8')
+            made_up._write(root, rel, text.replace('tier: stub', 'tier: curated'))
+            made_up._write(root, rel.replace(f'_{rid}', f'_research_{rid}'),
+                           f'# Notes\n\n## Q: Where was Test{n} born?\n- status: open\n'
+                           f'- ask: Aunt Rose\n- refs: {rid}\n')
+            made_up._write(root, rel.replace(f'_{rid}', f'_view_timeline_{rid}'),
+                           f'{_lib.GENERATED_PREFIX} by fha views -->\n')
+        quietly(report.run_report, root, self.CONFIG)
+        quietly(doctor.run_doctor, root, self.CONFIG)
+        # The first quick update of an index notes the id lines of every file
+        # (`index._IdLineCache`), once.
+        self.edit(root, 1_700_000_050)
+        quietly(report.run_report, root, self.CONFIG)
+        path = root / '.cache' / 'findings.sqlite'
+        if path.exists():      # the tools before this kept none
+            quietly(lint.run_lint, root, self.CONFIG)
+            alter(root, 'UPDATE run SET seconds = 600')
+        return root
+
+    def edit(self, root: Path, when: int) -> None:
+        """A line added by hand to three people and two sources."""
+        for n in range(5):
+            path = root / (made_up._person_rel(n) if n < 3 else made_up._source_rel(n))
+            path.write_text(path.read_text(encoding='utf-8') + '\nOne more line.\n',
+                            encoding='utf-8', newline='\n')
+            os.utime(path, (when, when))
+
+    def opened_by(self, root: Path) -> tuple[int, int]:
+        """Files opened by doctor, then by the report."""
+        return tuple(files_opened(root, '.', lambda: quietly(run, root, self.CONFIG))
+                     for run in (doctor.run_doctor, report.run_report))
+
+    def test_the_count_does_not_grow_with_the_archive(self) -> None:
+        small, large = self.archive(8), self.archive(40)
+        self.assertEqual(self.opened_by(small), (0, 0))
+        self.assertEqual(self.opened_by(large), (0, 0))
+        self.edit(small, 1_700_000_100)
+        self.edit(large, 1_700_000_100)
+        counts = self.opened_by(small)
+        self.assertEqual(counts, self.opened_by(large))
+        self.assertLess(max(counts), 40)
+
+
+class FileFactsTests(unittest.TestCase):
+    """What the index says of a page's words is what the file says."""
+
+    PERSON = 'people/stubs/hartley__ada_p-0000000001.md'
+    SOURCE = 'sources/photos/farm_s-0000000001.md'
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        made_up._write(self.root, 'fha.yaml', 'name: Facts\n')
+        self.person('A plain life.')
+        self.source('front')
+        quietly(index.build_index, self.root, {})
+
+    def person(self, words: str, tier: str = 'curated') -> None:
+        (self.root / self.PERSON).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / self.PERSON).write_text(
+            f'---\nid: p-0000000001\nname: Ada Hartley\nliving: false\ntier: {tier}\n---\n\n'
+            f'# Ada Hartley\n\n## Biography\n\n{words}\n', encoding='utf-8', newline='\n')
+
+    def source(self, main: str) -> None:
+        files = ''.join(f'  - file: photos/farm{end}.jpg\n    is_primary: {str(name == main).lower()}\n'
+                        for name, end in (('front', ''), ('back', '-back')))
+        (self.root / self.SOURCE).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / self.SOURCE).write_text(
+            '---\nid: s-0000000001\ntitle: The farm\nsource_type: photo\nfiles:\n' + files
+            + '---\n\n## Claims\n```yaml\n- value: Ada lived in Fairview\n  id: c-0000000001\n'
+            '  type: residence\n  persons: [p-0000000001]\n  status: accepted\n```\n',
+            encoding='utf-8', newline='\n')
+
+    def hypotheses(self) -> str:
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        conn.row_factory = sqlite3.Row
+        try:
+            return '\n'.join(report._section_hypotheses(conn, self.root))
+        finally:
+            conn.close()
+
+    def test_a_draft_and_a_citation_count_before_and_after_the_index_reads_them(self) -> None:
+        draft = 'She kept bees.\n<!-- AI-DRAFT 2026-07-01 -->'
+        self.assertNotIn('waiting for review', self.hypotheses())
+        self.assertIn('uncited accepted claims', self.hypotheses())
+        for reads in (lambda: None, lambda: index.update_index(self.root, {}, changed=True)):
+            self.person(f'{draft}\n\nShe lived in Fairview [[c-0000000001]].')
+            quietly(reads)
+            self.assertIn('waiting for review (1)', self.hypotheses())
+            self.assertNotIn('uncited accepted claims', self.hypotheses())
+            self.person('A plain life.')
+            quietly(reads)
+            self.assertNotIn('waiting for review', self.hypotheses())
+            self.assertIn('uncited accepted claims', self.hypotheses())
+            quietly(index.build_index, self.root, {})
+        self.person(draft)
+        quietly(index.update_index, self.root, {}, changed=True)
+        assert_matches_full_rebuild(self, self.root, {})
+
+    def test_a_page_the_tools_refreshed_keeps_its_facts_right(self) -> None:
+        self.person('She lived in Fairview [[c-0000000001]].')
+        _lib.resync_person_profile_rows(self.root, [self.root / self.PERSON])
+        self.assertNotIn('uncited accepted claims', self.hypotheses())
+        rows = index_table_rows(self.root / '.cache' / 'index.sqlite')['persons']
+        quietly(index.build_index, self.root, {})
+        self.assertEqual(rows, index_table_rows(self.root / '.cache' / 'index.sqlite')['persons'])
+
+    def test_doctor_sees_the_main_image_as_the_file_has_it(self) -> None:
+        def said() -> bool:
+            return any(c['id'] == 'wrong_main_image'
+                       for c in quietly(doctor.run_doctor, self.root, {}).data['checks'])
+        self.assertFalse(said())
+        self.source('back')
+        self.assertTrue(said())                                  # the index has not read it
+        index.update_index(self.root, {}, changed=True)
+        self.assertTrue(said())                                  # and now it has
+        assert_matches_full_rebuild(self, self.root, {})
+        self.source('front')
+        self.assertFalse(said())
+
+    def test_updating_one_source_in_an_older_index_says_what_to_run(self) -> None:
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        with conn:
+            conn.execute('ALTER TABLE sources DROP COLUMN files')
+        conn.close()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = index._standalone_main(['--source', 's-0000000001', '--root', str(self.root)])
+        self.assertEqual(code, _lib.EXIT_FAILURE)
+        self.assertIn('Run `fha index` first', err.getvalue())
 
 
 class ExampleCase(unittest.TestCase):

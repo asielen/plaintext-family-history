@@ -111,7 +111,9 @@ from _lib import (
     is_working_copy,
     jpeg_filing_name,
     load_fha_yaml,
+    files_newer_than_index,
     record_freshness_snapshot,
+    sqlite_readonly_uri,
     normalize_id,
     parse_filename,
     parse_media_filename,
@@ -158,6 +160,7 @@ configure_utf8_stdout()
 #  Count helpers
 #    _is_restricted_value      - restricted marker predicate (mirrors index.py)
 #    _counts_from_index        - SQL queries against the fresh index
+#    _index_rows               - the index rows that say what their files say
 #    _counts_from_scan         - quick file walk when index is absent or stale
 #
 #  Git-asked checks (never a hand-rolled parser - precedent commit 0f92e0a)
@@ -168,6 +171,7 @@ configure_utf8_stdout()
 #                               (PR #60 review, finding 1)
 #
 #  Orphaned back-scan check (#113)
+#    _source_records           - every source's file list, from the index where it can
 #    _check_orphaned_back_photos - an unlisted -back/_back sibling on disk
 #                               beside a photo a source DOES list; its local
 #                               _find_back_on_disk scans the directory via
@@ -296,9 +300,10 @@ def _format_unreadable_dirs(unreadable: list[Path], archive_root: Path) -> list[
     return sorted(shown)
 
 
-def _index_freshness(archive_root: Path) -> tuple[str, str, list[str]]:
+def _index_freshness(archive_root: Path, snapshot=None) -> tuple[str, str, list[str]]:
     """
-    Check .cache/index.sqlite against the newest record mtime.
+    Check .cache/index.sqlite against the newest record mtime. `snapshot` is a
+    `record_freshness_snapshot` the caller already has.
 
     Returns (status, detail, unreadable_dirs):
       'fresh'  → detail = '', unreadable_dirs = []
@@ -330,7 +335,7 @@ def _index_freshness(archive_root: Path) -> tuple[str, str, list[str]]:
     if schema_status in {'unreadable', 'old-schema'}:
         return (schema_status, schema_detail, [])
 
-    snapshot = record_freshness_snapshot(archive_root)
+    snapshot = snapshot or record_freshness_snapshot(archive_root)
     record_mtime, unreadable = snapshot.newest, snapshot.unreadable
     unreadable_dirs = _format_unreadable_dirs(unreadable, archive_root)
     if record_mtime != 0.0 and mtime < record_mtime:
@@ -412,9 +417,33 @@ def _counts_from_index(archive_root: Path) -> dict | None:
         return None
 
 
-def _counts_from_scan(archive_root: Path) -> dict:
+def _index_rows(archive_root: Path, now: dict[str, float] | None, sql: str) -> dict[str, tuple]:
+    """{record file: the rest of its row} for the rows `sql` gives, the path
+    first, so that doctor need not open every record of a big archive again.
+    Only rows that say what the file says (`_lib.files_newer_than_index`): a
+    file left out is one to read. `now` is the record files and their times;
+    empty without it, or without an index these tools can use."""
+    if now is None:
+        return {}
+    try:
+        conn = sqlite3.connect(
+            sqlite_readonly_uri(archive_root / '.cache' / 'index.sqlite'), uri=True)
+        try:
+            newer = files_newer_than_index(archive_root, conn, now)
+            if newer is None:
+                return {}
+            rows = {Path(path).as_posix(): tuple(rest) for path, *rest in conn.execute(sql)}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    return {rel: row for rel, row in rows.items() if rel not in newer}
+
+
+def _counts_from_scan(archive_root: Path, now: dict[str, float] | None = None) -> dict:
     """
-    Quick-scan counts when the index is absent or stale.  Parses only
+    Quick-scan counts when the index is absent or stale. With `now`, a file the
+    index has read as it is now is counted from its row (`_index_rows`).  Parses only
     frontmatter of profile files (skips companion files to avoid double-counting
     person records that share a P-id with timeline/research/etc. companions).
 
@@ -434,7 +463,12 @@ def _counts_from_scan(archive_root: Path) -> dict:
 
     sources_dir = archive_root / 'sources'
     if sources_dir.is_dir():
+        rows = _index_rows(archive_root, now, 'SELECT path, restricted FROM sources')
         for p in sources_dir.rglob('*.md'):
+            row = rows.get(p.relative_to(archive_root).as_posix())
+            if row is not None:
+                restricted += row[0]
+                continue
             rec = read_record(p, on_decode_error=note_unread)
             if rec['undecodable']:
                 continue
@@ -446,14 +480,19 @@ def _counts_from_scan(archive_root: Path) -> dict:
 
     people_dir = archive_root / 'people'
     if people_dir.is_dir():
+        rows = _index_rows(archive_root, now, 'SELECT path, living FROM persons')
         for p in people_dir.rglob('*.md'):
             parsed = parse_filename(p)
             if not parsed or parsed.get('kind') != 'profile':
                 continue
-            rec = read_record(p, on_decode_error=note_unread)
-            if rec['undecodable']:
-                continue
-            living_val = str(rec['meta'].get('living', '')).lower()
+            row = rows.get(p.relative_to(archive_root).as_posix())
+            if row is not None:
+                living_val = row[0]
+            else:
+                rec = read_record(p, on_decode_error=note_unread)
+                if rec['undecodable']:
+                    continue
+                living_val = str(rec['meta'].get('living', '')).lower()
             if living_val == 'true':
                 living_true += 1
             elif living_val == 'unknown':
@@ -654,8 +693,27 @@ def _classify_gitignore_source(gi_file: str) -> str:
 
 # ── Orphaned back-scan check (#113) ─────────────────────────────────────────
 
+def _source_records(archive_root: Path, now: dict[str, float] | None = None,
+                    ) -> list[tuple[Path, dict]]:
+    """Every source file with the parts of its record the photo checks read
+    (`id`, `source_type`, `files`), in path order: from the index where its row
+    can be trusted (`_index_rows`), else from the file."""
+    rows = _index_rows(archive_root, now, 'SELECT path, id, source_type, files FROM sources')
+    out = []
+    for path in sorted((archive_root / 'sources').rglob('*.md')):
+        row = rows.get(path.relative_to(archive_root).as_posix())
+        if row is None:
+            out.append((path, read_record(path, on_decode_error=lambda p: None)))
+        else:
+            sid, kind, files = row
+            out.append((path, {'meta': {'id': sid, 'source_type': kind,
+                                        'files': json.loads(files) if files else None}}))
+    return out
+
+
 def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
-                                 lines: list[str], checks: list[dict]) -> int:
+                                 lines: list[str], checks: list[dict],
+                                 records: list[tuple[Path, dict]] | None = None) -> int:
     """#113: flag a `-back`/`_back` photo sibling sitting on disk, unlisted,
     beside a photo a source's `files:` DOES list.
 
@@ -866,8 +924,8 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
     # ALREADY lists a back is not the same situation as a group with no back
     # at all - see `duplicate_back_photos` below.
     n_needs_investigation = 0
-    records = [(rp, read_record(rp, on_decode_error=lambda p: None))
-               for rp in sorted(sources_dir.rglob('*.md'))]
+    if records is None:
+        records = _source_records(archive_root)
     # Every photos-root file ANY source lists. A back already filed on its
     # own record (print B's back on print B's source) is not an orphan of
     # this one, even when the names line up (#209 audit).
@@ -1182,8 +1240,8 @@ def _what_the_scan_is(parsed) -> str:
     return 'another scan of the photo'
 
 
-def _check_wrong_main_image(archive_root: Path, lines: list[str],
-                            checks: list[dict]) -> int:
+def _check_wrong_main_image(archive_root: Path, lines: list[str], checks: list[dict],
+                            records: list[tuple[Path, dict]] | None = None) -> int:
     """#200: a source record that names a photo's back (or a copy) as its
     main image, when the front scan is listed right beside it.
 
@@ -1233,8 +1291,7 @@ def _check_wrong_main_image(archive_root: Path, lines: list[str],
     # ID (#210 audit). Also the next step when that is the only finding.
     lint_fix = f'{_LAUNCHER} lint --fix-ids --root "{archive_root}"'
     needs_id = 0
-    for record_path in sorted(sources_dir.rglob('*.md')):
-        rec = read_record(record_path, on_decode_error=lambda p: None)
+    for record_path, rec in _source_records(archive_root) if records is None else records:
         if rec.get('undecodable') or rec.get('parse_errors'):
             continue                # unreadable/malformed - lint's job, not this check's
         entries = (rec.get('meta') or {}).get('files')
@@ -1338,7 +1395,8 @@ _ONCE_TAKEN_FOR_DOCUMENTS = JPEG_ALIAS_SUFFIXES | {'.webp'}
 
 
 def _check_photos_filed_as_documents(archive_root: Path, fha_config: dict, lines: list[str],
-                                     checks: list[dict]) -> int:
+                                     checks: list[dict],
+                                     records: list[tuple[Path, dict]] | None = None) -> int:
     """A photo saved from a website that sits in the documents folder.
 
     `fha process` once took a `.webp`, `.jfif` or `.jpe` for a document, so a
@@ -1350,8 +1408,7 @@ def _check_photos_filed_as_documents(archive_root: Path, fha_config: dict, lines
     """
     findings: list[str] = []
     commands: list[str] = []
-    for record_path in sorted((archive_root / 'sources').rglob('*.md')):
-        rec = read_record(record_path, on_decode_error=lambda p: None)
+    for record_path, rec in _source_records(archive_root) if records is None else records:
         meta = rec.get('meta') or {}
         if (rec.get('undecodable') or rec.get('parse_errors') or not isinstance(meta.get('files'), list)
                 or str(meta.get('source_type') or '').strip().lower() != 'photo'):
@@ -2130,14 +2187,18 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
 
     # #113: a -back/_back photo sibling sitting on disk but not in its
     # source's files: - see _check_orphaned_back_photos for the full case.
-    worst = max(worst, _check_orphaned_back_photos(archive_root, fha_config, lines, checks))
+    snapshot = record_freshness_snapshot(archive_root)
+    records = _source_records(archive_root, snapshot.manifest)
+    worst = max(worst, _check_orphaned_back_photos(
+        archive_root, fha_config, lines, checks, records))
 
     # #200: a record that names a photo's back as its main image while the
     # front is listed beside it - see _check_wrong_main_image.
-    worst = max(worst, _check_wrong_main_image(archive_root, lines, checks))
+    worst = max(worst, _check_wrong_main_image(archive_root, lines, checks, records))
 
     # A .webp or .jfif photo an earlier fha filed with the documents.
-    worst = max(worst, _check_photos_filed_as_documents(archive_root, fha_config, lines, checks))
+    worst = max(worst, _check_photos_filed_as_documents(
+        archive_root, fha_config, lines, checks, records))
 
     # #193/#179 followup, round 4, finding 4: a mid-graduation research
     # companion whose frontmatter id: resolves to no profile anywhere - a
@@ -2372,7 +2433,7 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
     # cannot stand behind), so "run fha index" alone would be an instruction
     # to loop; when the index reads fresh, that same rule guarantees every
     # record folder opened, so `unreadable_dirs` is always `[]` there.
-    idx_status, idx_delta, unreadable_dirs = _index_freshness(archive_root)
+    idx_status, idx_delta, unreadable_dirs = _index_freshness(archive_root, snapshot)
     idx_path = archive_root / '.cache' / 'index.sqlite'
     unreadable_cause = ''
     if unreadable_dirs:
@@ -2630,12 +2691,12 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
     if idx_status == 'fresh':
         counts = _counts_from_index(archive_root)
         if counts is None:
-            counts = _counts_from_scan(archive_root)
+            counts = _counts_from_scan(archive_root, snapshot.manifest)
             label = 'counts (scanned - index unreadable):'
         else:
             label = 'counts (from index):'
     else:
-        counts = _counts_from_scan(archive_root)
+        counts = _counts_from_scan(archive_root, snapshot.manifest)
         label = 'counts (scanned - index not fresh):'
 
     lines.append(label)
