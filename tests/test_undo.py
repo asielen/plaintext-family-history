@@ -19,6 +19,7 @@ import random
 import re
 import shlex
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -34,9 +35,12 @@ for folder in (HERE.parent, HERE.parent / 'tools', HERE):
         sys.path.insert(0, str(folder))
 
 import fha  # noqa: E402
+import photoindex  # noqa: E402
 import serve  # noqa: E402
 import undo  # noqa: E402
-from _lib import Result, result_fail, shell_quote  # noqa: E402
+from _lib import (  # noqa: E402
+    PUBLISH_KEYWORD, Result, load_fha_yaml, photoindex_status, result_fail, shell_quote,
+)
 from index_equivalence import assert_matches_full_rebuild  # noqa: E402
 from test_undo_commands import (  # noqa: E402
     CAESAR, CAESAR_RECORD, CENSUS, CENSUS_RECORD, JAMES_RECORD, SET_ASIDE, SUGGESTED, THOMAS,
@@ -243,6 +247,42 @@ class TestAfterwards(Undo):
         for words in ('lint', 'views refresh'):
             self.assertNotIn('changed by hand', self.fha(words))
         self.assertNotIn(died, self.text(JAMES_RECORD))
+
+    def test_a_photo_he_took_back_from_the_family_site(self):
+        """It gets the date back that the photo catalog has for it. The catalog
+        reads it again all the same, and is not used until then."""
+        photo = self.path('photos/lake.jpg')
+        photo.write_bytes(b'a picture')
+
+        def write(path, *, add, **_more) -> None:            # in place of exiftool
+            with open(path, 'ab') as fh:
+                fh.write(''.join(add).encode())
+
+        def read(paths, _fields=None) -> list[dict]:
+            return [{'SourceFile': str(p), 'Keywords':
+                     [PUBLISH_KEYWORD] * p.read_bytes().endswith(PUBLISH_KEYWORD.encode())}
+                    for p in paths]
+
+        def assert_marked(marked: bool) -> None:
+            self.assertEqual(photoindex_status(self.archive, load_fha_yaml(self.archive))[0], 'stale')
+            self.fha('photoindex')
+            with contextlib.closing(sqlite3.connect(self.path('.cache/photos.sqlite'))) as catalog:
+                self.assertEqual(catalog.execute('SELECT keyword FROM photo_keywords WHERE path=?',
+                                                 ('photos/lake.jpg',)).fetchall(),
+                                 [(PUBLISH_KEYWORD,)] * marked)
+        with (mock.patch.object(photoindex, '_run_exiftool', read),
+              mock.patch.object(photoindex, 'write_embedded_keywords', write)):
+            self.fha('photoindex')
+            self.fha('photoindex publish photos/lake.jpg', 'y\n', gives=0)
+            for words, marked in (('undo --yes', False), ('undo --redo --yes', True),
+                                  ('undo --yes', False)):
+                with self.subTest(words):
+                    self.assertIn('photoindex` to refresh the photo catalog', self.fha(words, gives=0))
+                    assert_marked(marked)
+            # and with nothing between the two
+            for words in ('undo --redo --yes', 'undo --yes', 'undo --redo --yes'):
+                self.fha(words, gives=0)
+            assert_marked(True)
 
     def test_a_command_that_only_wrote_lists_points_at_the_change_before_it(self):
         self.fha(SEX)

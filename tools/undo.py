@@ -139,6 +139,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -169,6 +170,7 @@ from _lib import (  # noqa: E402
     is_generated_text,
     is_working_copy,
     load_fha_yaml,
+    path_to_alias,
     pid_is_running,
     process_start_time,
     resolve_path,
@@ -361,6 +363,23 @@ class _Places:
         """Whether a file is in the folder the photo catalog is made from."""
         top = os.path.realpath(resolve_path('photos', self._config, self.archive_root))
         return _below(path, top) is not None
+
+    def read_again(self, items: list['_Item']) -> list[str]:
+        """Have the photo catalog forget the dates of these photos. They are
+        about to get the ones that it has noted, so it would take them for read,
+        and a photo that he took back from the family site would still go out on
+        it. Returns what to tell him when the catalog cannot be written."""
+        catalog = self.archive_root / '.cache' / 'photos.sqlite'
+        photos = [(path_to_alias(i.path, 'photos', self._config, self.archive_root),)
+                  for i in items if self.is_photo(i.path)]
+        if photos and catalog.exists():
+            try:
+                with contextlib.closing(sqlite3.connect(catalog)) as db, db:
+                    db.executemany('UPDATE photos SET mtime=NULL WHERE path=?', photos)
+            except sqlite3.Error as e:
+                return [f'The photo catalog could not be told of this ({e}). Run `{fha_launcher()} '
+                        'photoindex --full`, which reads every photo again.']
+        return []
 
     def shown(self, path: str) -> str:
         """The name he sees for a path: the archive's own way of saying it."""
@@ -3898,6 +3917,7 @@ def _carry(history: _History, n: int, redo: bool) -> list[str]:
         why = str(_unread(e) if isinstance(e, OSError) else e)
         raise _Refused(settled + why.replace('Nothing was', 'Nothing else was') if settled
                        else why) from e
+    more = history.places.read_again(log.changed())
     recorder = _Recorder(['undo', str(n)], archive_root=history.archive_root, undo_of=n,
                          ending='.redo' if redo else '.undo')
     try:
@@ -3911,7 +3931,7 @@ def _carry(history: _History, n: int, redo: bool) -> list[str]:
     except BaseException as e:
         if not recorder.ended:
             raise _Failed('\n'.join([_put_right(recorder, e), *stayed_then])) from e
-    return stayed                             # (the others were wanted again, and are in use)
+    return stayed + more                      # (the others were wanted again, and are in use)
 
 
 def _put_right(recorder: _Recorder, e: BaseException) -> str:
