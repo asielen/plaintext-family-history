@@ -1935,7 +1935,7 @@
     {
       "path": ".fha/tools/cooccur.py",
       "category": "operating",
-      "sha256": "75df63929413ebf2425f7cd3aa85789b49bc8f8ff44c04960279b7633eb3b009",
+      "sha256": "0edc41c54a0dc78ec641df58f99a7644067978ac3dc36e4f43b46bed2e9e056d",
       "spec_version": "2.98",
       "src": "tools/cooccur.py"
     },
@@ -2327,7 +2327,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "7c98ef5d35c8b070a467390b4af240db8925c7bb02d12b3a80c9e4f750d60fed",
+      "sha256": "1a7bcc4592e98b3c2cb2d1e1eea1b464868ea83082efe0916e03022002a08197",
       "spec_version": "2.98",
       "src": "tools/serve.py"
     },
@@ -2838,7 +2838,7 @@
     {
       "path": ".fha/tools/templates/review.html",
       "category": "operating",
-      "sha256": "5114dcbe5d23c55a821f0dbd045db64a43d1ec119f9816eb76fa4c186a8919dd",
+      "sha256": "fec67c4a5e7744481a6f2561a8c43e4409d6fe095116b646bb625021a9eba44b",
       "spec_version": "2.98",
       "src": "tools/templates/review.html"
     },
@@ -3132,7 +3132,7 @@
     {
       "path": ".fha/tools/templates/workbench/review_together.html",
       "category": "operating",
-      "sha256": "aa49dd84152adfde7e08c6b90508d42e0a96094295f4d7147683cfb7f5658756",
+      "sha256": "46ee69fe5cc62fc374bbf8c1d4e7cea8647a3ff58f8501e79e051f4ed3603ea0",
       "spec_version": "2.98",
       "src": "tools/templates/workbench/review_together.html"
     },
@@ -3294,7 +3294,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "adbfa110c878cc1db426aac700a00c27f4d42c489b87e9cb61a7ef183a87a67f",
+      "sha256": "3cbee0b0bb84bdf3c7b8df0f83ad3816a84a604a2db8c937ba46c7a50d5eb079",
       "spec_version": "2.98",
       "src": "TOOLING.md"
     },

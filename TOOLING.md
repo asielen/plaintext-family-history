@@ -673,7 +673,7 @@ Every open fact, for the owner and for an assistant he asks "what is still open?
 - The first line counts the facts and their records. Then each record's title and id, and under it each fact: id, kind, value, date, place, people by name, confidence, note, and "looked at on DATE, left open".
 - `--around ID` takes people and sources, as `fha xref --around` does, and follows a merged one. `--limit N` shows the first N and ends with how many more there are.
 - `--json` prints one object: `total`, `records`, `looked_at`, `shown`, `more`, `around` and `facts`, each fact with every field. `more` above 0 means a limit cut the list. Messages go to stderr.
-- It reads the index alone, with the same check for a stale one as every reading command, and writes nothing. `claim.read_open_facts` and `claim.count_open_facts` are the one reader; the workbench's Review page uses them too. The lookup `idx_claims_open` holds only the open facts, in record order, so the question costs what is open and not what the archive holds.
+- It reads the index alone, with the same check for a stale one as every reading command, and changes no record. `claim.read_open_facts` and `claim.count_open_facts` are the one reader; the workbench's Review page uses them too. The lookup `idx_claims_open` holds only the open facts, in record order, so the question costs what is open and not what the archive holds.
 
 The `review-claims` skill (§16) and `fha report` drive `fha claim`; the accept is always the human's. Detection write-backs (§14a/§14a2/§15a) live in `fha confirm`.
 
@@ -2680,6 +2680,8 @@ Read-only, like `fha places candidates`; consumed through the report. Writes bel
 3. **Entity hubs.** Named entities in claim values (employers in `occupation`, units in `military`, clubs in `event`/`note`) recurring across N or more people or sources: "Plains Junction Railroad - 4 people, 6 sources." Organizations stay claim values; no record type.
 
 In all three, copies of one record joined by `copy_of:` (`_lib.source_copy_groups`, SPEC A.6) are one source: a pair named on a certificate filed in two copies is named in one source, and a shared place needs two records that are not copies of each other. `fha find --related` counts a person's shared sources and a relationship's sources the same way.
+
+`run_cooccur(people_only=True)` works out the first alone, for the workbench's page of people who keep appearing together. Shared places compare every two claims of one town, which is nearly all of the work where a family lived in one place; the other two outputs are then absent from `data`, not empty.
 
 All three feed the report and render in the FAN view as dashed provisional edges.
 

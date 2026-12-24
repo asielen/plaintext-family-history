@@ -1210,7 +1210,7 @@ def _cached_review_data(state: ServeState, wait: float | None = None) -> dict:
 
 def _cached_together(state: ServeState, wait: float | None = None) -> dict:
     """The people who keep appearing together (`gather_together`), kept as the
-    review queue is: working them out can take minutes. A lock of its own, so
+    review queue is: it reads the people of every record. A lock of its own, so
     that /review never waits for it."""
     return _kept(state, '_together_memo', state._together_compute_lock,
                  lambda: gather_together(state), wait)
@@ -1729,13 +1729,14 @@ _TOGETHER_SHOWN = 25
 
 def gather_together(state: ServeState) -> dict:
     """People the records keep naming together, from `cooccur.run_cooccur`, the
-    engine of `fha cooccur`. It goes through the whole archive, so it runs only
-    when the page is opened, and the answer is kept (`_cached_together`).
+    engine of `fha cooccur`, asked for the pairs of people alone. It goes through
+    the people of every record, so it runs only when the page is opened, and the
+    answer is kept (`_cached_together`).
     'total' is how many pairs there are."""
     root = state.archive_root
     items: list[dict] = []
     with records_already_checked():
-        found = cooccur.run_cooccur(root, threshold=2)
+        found = cooccur.run_cooccur(root, threshold=2, people_only=True)
         conn = open_index_db(root, ('sources',), strict=False)
     if found.get('migrated_legacy_dismissed'):
         # The one write `fha cooccur` can make on its own (#48) - a

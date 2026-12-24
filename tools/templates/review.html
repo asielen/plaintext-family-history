@@ -87,8 +87,7 @@
       <a href="{{ root_prefix }}/review?show=parked">see {{ 'it' if parked_count == 1 else 'them' }}</a>.</p>
     {% endif %}
     <p><a href="{{ root_prefix }}/review/pairs">Records that agree or conflict</a>, person by person.</p>
-    <p><a href="{{ root_prefix }}/review/together">People who keep appearing together</a>. This one goes through
-      the whole archive, which can take some minutes in a large one.</p>
+    <p><a href="{{ root_prefix }}/review/together">People who keep appearing together</a>, with no tie between them yet.</p>
   </div>
   {% endif %}
   {{ remembered_decisions(remembered) }}

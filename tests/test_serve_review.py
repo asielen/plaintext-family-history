@@ -217,7 +217,6 @@ class TogetherPageTests(_DraftCase):
             self.page('/review/together')
             self.assertEqual(asked.call_count, 1)
             self.assertIn('Record relationship', page)
-            self.assertIn('some minutes', page)
             args = json.loads(re.search(
                 r"data-wb-verb=\"confirm.dismiss\"[^>]*?data-wb-args='([^']+)'", page, re.S).group(1))
             self.post_run('confirm.dismiss', args, False)
@@ -226,6 +225,14 @@ class TogetherPageTests(_DraftCase):
         self.assertEqual(len(_items(after)), len(_items(page)) - 1)
         self.assertIn('Remembered decisions (1)', after)
         self.assertIn('data-wb-verb="confirm.undismiss"', after)
+
+    def test_only_the_pairs_of_people_are_worked_out(self) -> None:
+        with mock.patch.object(serve.cooccur, '_place_cooccurrence', side_effect=AssertionError), \
+                mock.patch.object(serve.cooccur, '_org_recurrence', side_effect=AssertionError):
+            page = self.page('/review/together')
+        self.assertIn('Record relationship', page)
+        for path in ('/review', '/review/together'):
+            self.assertNotIn('some minutes', self.page(path))
 
     def test_review_does_not_wait_while_it_is_worked_out(self) -> None:
         with self.state._together_compute_lock:
