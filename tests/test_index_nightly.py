@@ -586,6 +586,41 @@ class OutOfReachTests(ArchiveCase):
         self.assertEqual({p.name: p.read_bytes() for p in (self.root / '.cache').iterdir()}, kept)
 
 
+class StoppedJobTests(ArchiveCase):
+    """The nightly job has stopped, or never gets to the end of a look."""
+
+    SAID = 'The nightly job last finished its look through the document folders'
+
+    def report(self, **how) -> str:
+        return quietly(report.run_report, self.root, self.config, **how)['markdown']
+
+    def test_the_report_says_when_the_job_last_finished(self) -> None:
+        self.assertNotIn(self.SAID, self.report())      # it was never set up
+        self.catch_up()
+        self.assertNotIn(self.SAID, self.report())
+        then = time.time() - 40 * DAY
+        _lib.note_index_rounds(self.root, documents=then)
+        lines = [line for line in self.report().splitlines() if self.SAID in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn(f'{self.SAID} {last_check.when_text(then)}, ', lines[0])
+        self.assertNotIn(self.SAID, self.report(live=True))
+        self.catch_up()
+        self.assertNotIn(self.SAID, self.report())
+
+    def test_a_job_that_a_missing_drive_stops_each_night(self) -> None:
+        self.catch_up()
+        then = time.time() - 40 * DAY
+        _lib.note_index_rounds(self.root, documents=then)
+        away = self.root.parent / 'never'
+        self.edit('fha.yaml', '\n  photos: photos\n', f'\n  photos: {away.as_posix()}\n')
+        self.config = load_fha_yaml(self.root)
+        for _night in range(2):
+            _code, text = self.catch_up()
+        self.assertIn(f'photos ({away.as_posix()})', text)
+        self.assertNotIn('document folders.', text)
+        self.assertIn(f'{self.SAID} {last_check.when_text(then)}, ', self.report())
+
+
 class RebuildReminderTests(ArchiveCase):
     """One line when the last full rebuild of the index is long ago."""
 
