@@ -620,6 +620,51 @@ class TestARecordTheCommandMade(Undo):
         self.assert_as_it_was()
 
 
+class TestTheClockWasSetBack(Undo):
+    """The computer went by another time for a while. The numbers of two changes
+    say which is the newer one, whatever the clock said then."""
+    NOTE = f'person note {THOMAS} --section stories --text "He kept %s."'
+
+    def fha_earlier(self, words: str) -> None:
+        now, before = time.time, tree(self.archive)
+        with mock.patch.object(time, 'time', lambda: now() - 300):
+            self.fha(words)
+        for name, what in tree(self.archive).items():
+            if what not in ('folder', before.get(name)):
+                os.utime(self.path(name), (now() - 300, now() - 300))
+
+    def test_a_record_that_names_what_goes(self):
+        self.fha(ROSE)
+        rose = re.search(r'p-[0-9a-z]{10}', next(p.name for p in self.path('people').rglob('tillman__rose_*'))).group()
+        self.fha_earlier(f'claim new --source {CENSUS} --type residence --persons {rose} --value "Lived in Easton"')
+        self.assertRegex(self.fha('undo 1 --yes', gives=2),
+                         r'A newer fha command did that\. Take that back first:\n  \S*fha undo 2    \(')
+        self.fha('undo --yes', gives=0)
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_several_in_the_right_order(self):
+        self.fha(self.NOTE % 'bees')
+        self.fha(self.NOTE % 'horses')
+        self.fha_earlier(self.NOTE % 'sheep')
+        self.fha_earlier(self.NOTE % 'geese')
+        self.assertRegex(self.fha('undo 1 --yes', gives=2),
+                         r'Take these back first, from the top down:\n  \S*fha undo 4 .+\n  \S*fha undo 3 .+\n'
+                         r'  \S*fha undo 2 ')
+        for _n in range(4):
+            self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_a_hand_edit_after_that(self):
+        """The change before it is no newer one."""
+        self.fha(self.NOTE % 'bees')
+        self.fha_earlier(self.NOTE % 'horses')
+        self.write(THOMAS_RECORD, self.text(THOMAS_RECORD) + '\nMine.\n')
+        said = self.fha('undo --yes', gives=2)
+        self.assertIn('Somebody changed these by hand or with another program', said)
+        self.assertNotIn('newer fha command', said)
+
+
 class TestHeMovedAFileSince(Undo):
     """He sorts what fha has filed, as the help tells him to, or gives it a
     better name, and wants the filing undone after that. An undo that does not

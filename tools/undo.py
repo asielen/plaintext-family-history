@@ -541,15 +541,27 @@ class _History:
     def newer_than(self, change: _Kept) -> list[_Kept]:
         """What was done since a change (or an undo), and still stands: every
         change made after it or while it was being made, and of an older one that
-        was taken back since, the log of that. The one that ended last is last."""
+        was taken back since, the log of that. The one that ended last is last.
+        Of two changes the higher number began later, also when the clock says
+        otherwise, because somebody has set that back."""
         out, began, turned = [], change.head['at'], {*self.touched, *self.again}
+        last, latest = began, began           # when the ones so far began, and when they ended
         for n in self.numbers:
             if n == change.number or (n < change.number and n not in turned and self._written(n) + 2 < began):
                 continue                      # (that one had ended by then: no need to open it)
             entry, ending = self.glance(n), '.change'
-            if entry and entry['state'] == 'taken back' and entry['at'] < began:
+            later = n > change.number and not change.is_undo
+            if entry and entry['state'] == 'taken back' and entry['at'] < began and not later:
                 entry, ending = {'end': _began(self.path(n, '.undo'))}, '.undo'
-            if entry and entry.get('state') != 'taken back' and (ended := self._ended(entry)) > began:
+            if not entry or entry.get('state') == 'taken back' or (
+                    n < change.number and n not in turned and entry['at'] > began):
+                continue
+            ended = self._ended(entry)
+            if later:
+                if entry['at'] < last:        # set back since the one before it
+                    ended = max(ended, latest)
+                last, latest = max(last, entry['at']), max(latest, ended)
+            if later or ended > began:
                 with contextlib.suppress(_Refused):
                     out.append((ended, n, self.change(n, ending)))
         return [c for _ended, _n, c in sorted(out, key=lambda it: it[:2])]
@@ -1594,7 +1606,7 @@ def _refuse_named_since(history: _History, change: _Kept) -> list[str]:
     newer = history.newer_than(change)
     done = change.end['end'] if change.end else change.path.stat().st_mtime
     named, notes = [], {}
-    for rel, path in _records_since(history.archive_root, done):
+    for rel, path in _records_since(history.archive_root, done, newer):
         item = change.by_key.get(change.key('', rel))
         if item is not None and change.is_changed(item):
             continue
@@ -1662,11 +1674,18 @@ def _files_in(top: str, but: frozenset[str] = frozenset()):
                     waiting.append(path)
 
 
-def _records_since(archive_root: Path, at: float):
-    """The record files written since then: (name in the archive, path)."""
+def _records_since(archive_root: Path, at: float, newer: list[_Kept]) -> list[tuple[str, str]]:
+    """The record files written since then: (name in the archive, path). What
+    `newer` changes wrote is among them whatever its date."""
+    found = {}
     for path, st in _files_in(str(archive_root), _NOT_KEPT | {'photos', 'tools', 'docs'}):
         if path.lower().endswith(_RECORD_SUFFIXES) and _since_then(st.st_mtime_ns, at):
-            yield _below(path, str(archive_root)), _long(path)
+            rel = _below(path, str(archive_root))
+            found[_fold(rel)] = rel, _long(path)
+    for item in (i for c in newer for i in c.changed() if not i.base and i.rel.lower().endswith(_RECORD_SUFFIXES)):
+        if _fold(item.rel) not in found and _look(item.path)[0] == 'file':
+            found[_fold(item.rel)] = item.rel, _long(item.path)
+    return list(found.values())
 
 
 def _after_the_log(history: _History, change: _Kept) -> list[str]:
