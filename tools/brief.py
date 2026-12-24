@@ -13,6 +13,7 @@ fourteen commands for one record. This one answers them together, for one
 record or for a pile of up to 100 (TOOLING §7e).
 
 It reads and shows; it never chooses, and it writes nothing, not even a cache.
+What it leaves out it counts: a fact missing here becomes a wrong fact there.
 The rules are the ones of the single commands: `find.py` decides who carries a
 name, who sounds like it and which place it is; `compare.py` decides which
 claims are about a person's fact; `_lib`'s date rules (lint W163 to W168) say
@@ -29,8 +30,10 @@ CODE MAP
   _Brief: answers about one record at a time
     .people, ._entry: who carries a name, who sounds alike, a wife by her married name
     ._misfit: why a person cannot be the one meant (dead before, not born yet)
+    .named_in: records that name somebody who has no person file
     .places: the registered places a place's wording may mean
     .said, .clashes: what is claimed already, and what cannot be true beside it
+    .marks: who is living, and which people, facts and records are restricted
     .here: the same page, the same event, other records of that time
     .events, .questions: events to add to, open questions
   _Pages: the web addresses the records hold
@@ -48,6 +51,7 @@ import re
 import sqlite3
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -92,28 +96,35 @@ from _lib import (
     person_surname,
     place_within_chain,
     plausibility_input_from_claims,
+    privacy_stat_key,
     question_ref_ids,
     question_state,
+    read_record_privacy_facts,
     read_restriction_marker,
     read_text_or_report,
     resolve_path,
     resolve_root_arg,
+    source_copy_groups,
     spouse_parties,
     strip_generational_suffix,
     strip_trailing_note,
+    _decode_privacy_row,
+    _export_marker_withholds,
 )
 
 configure_utf8_stdout()
 
 _TABLES = find._SEARCH_REQUIRED_TABLES + (
     'person_variants', 'claim_persons', 'relationships', 'source_people', 'person_files',
-    'hypothesis_persons', 'events', 'event_people', 'event_claims', 'record_privacy')
+    'hypothesis_persons', 'events', 'event_people', 'event_claims', 'record_privacy',
+    'names_in_sources', 'names_in_links', 'source_copies')
 _KEYS = ('who', 'place', 'year', 'date', 'kind', 'page')
 MAX_RECORDS = 100
 # How many of each the brief shows; the rest are counted, with the command that lists them.
 SHOWN = {'people': 4, 'alike': 3, 'places': 3, 'said': 4, 'here': 3, 'open': 3, 'clashes': 4}
-# How many people of one name what is said, and what clashes, is worked out for.
-_FOLLOWED = 3
+# The facts of everyone who fits are looked at. Research files are opened one by
+# one, so for a very common name only this many are, and the answer says so.
+_RESEARCH_READ = 50
 # Records the add-on's memory of addresses does not hold yet are read, this many in a run.
 _PAGES_READ, _NEAR_READ = 200, 10
 
@@ -123,6 +134,7 @@ _PAGES_READ, _NEAR_READ = 200, 10
 _SAME_KIND = {'census': ('census', 'residence'), 'residence': ('residence', 'census')}
 _ONCE = ('birth', 'baptism', 'death', 'burial')      # these happen once in a life
 _COUPLE = ('marriage', 'divorce')
+_LEFT_OUT = ('rejected', 'superseded')
 _NEW, _GUESS, _PARTNER = 'new-record', 'estimate', 'p-zzzzzzzzzz'   # stand-ins in the date rules
 _VERB = {'birth': 'born', 'baptism': 'baptised', 'death': 'died', 'burial': 'buried'}
 
@@ -237,6 +249,13 @@ class _Lists:
 
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.survivors = index_merge_survivors(conn)
+        self.merged: dict[str, list[str]] = {}      # who stays -> the records merged into them
+        for old, stays in sorted(self.survivors.items()):
+            self.merged.setdefault(stays, []).append(old)
+        self.copy_group = source_copy_groups(conn)  # copies of one record (`copy_of:`) share a key
+        self.copies: dict[str, list[str]] = {}
+        for sid, key in sorted(self.copy_group.items()):
+            self.copies.setdefault(key, []).append(sid)
         self.persons = {r['id']: r for r in conn.execute(
             'SELECT id, name, surname, sex, living, birth, death, path FROM persons')}
         self.everyone = find._sounds_like_candidates(conn)
@@ -244,6 +263,7 @@ class _Lists:
         # (folded name, name, id): what `fha find --json` looks through.
         self.names: dict[str, list[tuple[str, str, str]]] = {'p': [], 'l': []}
         rows = [(r['alias'], r['canonical_id']) for r in conn.execute('SELECT alias, canonical_id FROM aliases')]
+        self.unfiled = self._names_of_nobody(conn, rows)
         rows += [(text, pid) for pid, r in self.persons.items() for text in (r['name'], r['surname'])]
         rows += [(r['name'], lid) for lid, r in self.places.items()]
         rows += [(r['alt_name'], r['place_id']) for r in conn.execute('SELECT place_id, alt_name FROM place_names')]
@@ -280,8 +300,26 @@ class _Lists:
         for r in conn.execute('SELECT hp.person_id, h.id, h.question, h.status, h.path FROM hypothesis_persons hp '
                               'JOIN hypotheses h ON h.id = hp.hypothesis_id'):
             if question_state(r['status']) == 'open':
-                self.answers.setdefault(r['person_id'], []).append(
+                self.answers.setdefault(self.survivors.get(r['person_id'], r['person_id']), []).append(
                     {'question': r['question'], 'id': r['id'], 'file': _posix(r['path'])})
+
+    def _names_of_nobody(self, conn: sqlite3.Connection, aliases: list[tuple]) -> list[tuple[set, str, str, str]]:
+        """(its words, name, source id, file) for each name a record gives that leads
+        to no one record: `[[Zebedee Unknown]]` with no person file, or a
+        name that two people have. The index ties such a name to nobody."""
+        meant: dict[str, set[str]] = {}
+        for alias, rid in aliases:
+            meant.setdefault(alias, set()).add(self.survivors.get(rid, rid))
+        an_id = '[a-z]-' + '[0-9a-z]' * 10
+        rows = [(r['name'], r['source_id'], '') for r in conn.execute(
+            'SELECT name, source_id FROM names_in_sources WHERE name NOT GLOB ? ORDER BY source_id, name', (an_id,))]
+        rows += [(r['name'], '', r['path']) for r in conn.execute(
+            'SELECT name, path FROM names_in_links WHERE name NOT GLOB ? ORDER BY path, name', (an_id,))]
+        return [(_words(name), name, sid, path) for name, sid, path in rows if len(meant.get(name, ())) != 1]
+
+    def one_record_with(self, sid: str) -> list[str]:
+        """The other copies of the same record, each filed as its own source."""
+        return [s for s in self.copies.get(self.copy_group.get(sid, ''), ()) if s != sid]
 
     def holding(self, kind: str, typed: str) -> dict[str, tuple]:
         """{id: rank} for every person ('p') or place ('l') one of whose names
@@ -306,12 +344,30 @@ class _Lists:
         return found
 
 
+def _words(name: str) -> set[str]:
+    return set(re.split(r'[\W_]+', find.fold_typed(name))) - {''}
+
+
+def _in_quotes(text: str) -> str:
+    """Text as it goes between the double quotes of a command to run. What a
+    shell would act on is left out; both searches read past such marks."""
+    return ' '.join(re.sub(r'["`$\\]', ' ', text).split())
+
+
 def _posix(path: object) -> str:
     return str(path or '').replace('\\', '/')
 
 
 def _bounds(row: dict) -> tuple:
     return row['date_min'], row['date_max']
+
+
+def _years_off(a: tuple, b: tuple) -> int:
+    """Years between two spans of dates: 0 when they meet, 9999 with no date."""
+    if not (claim_has_dates(*a) and claim_has_dates(*b)):
+        return 9999
+    (a_lo, a_hi), (b_lo, b_hi) = ((int(lo[:4]), int(hi[:4])) for lo, hi in (a, b))
+    return max(0, a_lo - b_hi, b_lo - a_hi)
 
 
 # ── The web addresses the records hold ────────────────────────────────────────
@@ -366,7 +422,7 @@ class _Pages:
                 self._hold(self.root / rel, facts)
 
     def look(self, page: str, near: list[str]) -> dict:
-        """`{'asked', 'found': [{source, file, address}], 'not_looked': n}`."""
+        """`{'asked', 'found': [{source, file, address}], 'not_looked': n, 'show_all': command}`."""
         self._read(near[:_NEAR_READ])
         is_address = '//' in page or '.' in page.split('/')[0] and '/' in page
         address = self.capture._normalize_source_url(page if '//' in page else f'//{page}') if is_address else ''
@@ -375,7 +431,10 @@ class _Pages:
         for href, plain, facts, rel in self.held:
             if plain == address if address else number.search(href):
                 found[rel] = {'source': normalize_id(str(facts.get('source') or '')), 'file': rel, 'address': href}
-        return {'asked': page, 'found': list(found.values()), 'not_looked': len(self.unread)}
+        # One address is written in several ways (http, www, what follows a "?"); its path is in them all.
+        path = urlsplit(address).path.strip('/') if address else page
+        return {'asked': page, 'found': list(found.values()), 'not_looked': len(self.unread),
+                'show_all': f'fha find --text "{_in_quotes(path if len(path) > 4 else page)}"'}
 
 
 # ── One record ────────────────────────────────────────────────────────────────
@@ -391,6 +450,9 @@ class _Brief:
         self.pages: _Pages | None = None
         self.shared_questions: list[dict] | None = None
         self._claims: dict[str, list[dict]] = {}
+        self._left_out: dict[str, list[dict]] = {}
+        self._privacy: dict[str, tuple[bool, set[str]]] = {}
+        self._sources: dict[str, dict | None] = {}
         self._public: dict[str, tuple | None] = {}
         self._card: dict[str, dict] = {}
 
@@ -399,12 +461,71 @@ class _Brief:
     def claims_of(self, pid: str) -> list[dict]:
         """Every claim naming this person that nobody rejected, with its people."""
         if pid not in self._claims:
-            rows = self.conn.execute(
+            rows = [{**dict(r), 'people': compare._claim_people(self.conn, r['id'])} for r in self.conn.execute(
                 'SELECT c.* FROM claims c WHERE c.id IN (SELECT claim_id FROM claim_persons WHERE person_id = ?) '
-                f'AND c.status IN ({",".join("?" * len(compare._DEFAULT_STATUSES))})',
-                (pid, *compare._DEFAULT_STATUSES)).fetchall()
-            self._claims[pid] = [{**dict(r), 'people': compare._claim_people(self.conn, r['id'])} for r in rows]
+                'ORDER BY c.id', (pid,))]
+            self._claims[pid] = [c for c in rows if c['status'] in compare._DEFAULT_STATUSES]
+            self._left_out[pid] = [c for c in rows if c['status'] in _LEFT_OUT]
         return self._claims[pid]
+
+    def left_out_of(self, pid: str) -> list[dict]:
+        """The rejected and superseded ones, which are counted and not shown."""
+        self.claims_of(pid)
+        return self._left_out[pid]
+
+    # What is private.
+
+    def privacy(self, path: str) -> tuple[bool, set[str]]:
+        """Is the record at this index path marked `restricted:`, and which
+        of its claims are. The index's note of it is used while the file is the
+        one it was made from; otherwise the file is read. One that cannot be
+        read counts as restricted (`read_restriction_marker`'s rule)."""
+        if path not in self._privacy:
+            row = self.conn.execute('SELECT path, mtime_ns, size, marker, meta_marker, restricted_names, claim_markers '
+                                    'FROM record_privacy WHERE path = ?', (path,)).fetchone()
+            file, facts = self.root / path, None
+            if row and (row['mtime_ns'], row['size']) == privacy_stat_key(file):
+                try:
+                    facts = _decode_privacy_row(tuple(row))
+                except ValueError:
+                    facts = None
+            if facts is None:
+                read = read_record_privacy_facts(file)
+                facts = read[1] if read else None
+            self._privacy[path] = (True, set()) if facts is None else (
+                _export_marker_withholds(facts.marker),
+                {normalize_id(cid) for cid, value in facts.claim_markers if _export_marker_withholds(value)})
+        return self._privacy[path]
+
+    def restricted(self, pid: str) -> bool:
+        """A mark on a record merged into this person still counts for them
+        (`_lib.carry_to_survivors`)."""
+        return any(self.privacy(self.lists.persons[p]['path'])[0]
+                   for p in (pid, *self.lists.merged.get(pid, ())) if p in self.lists.persons)
+
+    def living(self, pid: str) -> str:
+        """'true', 'false' or 'unknown'; `living: true` on a merged record
+        carries over (`_lib.living_carried_to_survivors`)."""
+        said = [str(self.lists.persons[p]['living']) for p in (pid, *self.lists.merged.get(pid, ()))
+                if p in self.lists.persons]
+        return 'true' if 'true' in said else said[0]
+
+    def source(self, sid: str) -> dict | None:
+        """One source as the answer shows it, with the other copies of its record."""
+        if sid not in self._sources:
+            r = self.conn.execute('SELECT id, title, source_type, date_edtf, restricted, path FROM sources '
+                                  'WHERE id = ?', (sid,)).fetchone()
+            self._sources[sid] = {
+                'source': r['id'], 'title': r['title'], 'type': r['source_type'], 'date': r['date_edtf'],
+                'restricted': bool(r['restricted']) or self.privacy(r['path'])[0], 'file': _posix(r['path']),
+                'copies': self.lists.one_record_with(sid)} if r else None
+        return self._sources[sid]
+
+    def claim_restricted(self, claim: dict) -> bool:
+        """The claim's own mark; its source's is told with the source."""
+        r = self.conn.execute('SELECT restricted, path FROM sources WHERE id = ?', (claim['source_id'],)).fetchone()
+        # The index keeps no note of the claims of a restricted source, and none is needed.
+        return bool(r) and not r['restricted'] and claim['id'] in self.privacy(r['path'])[1]
 
     def public(self, pid: str) -> tuple[str, list[str]] | None:
         """The names that may be shown, from the person's own record (`find`'s
@@ -428,9 +549,8 @@ class _Brief:
                                    "AND rel IN ('parent', 'spouse', 'child') ORDER BY rel, other_id", (pid,)):
             other = self.lists.persons.get(r['other_id'])
             if other is not None:
-                family[r['rel']].append({'id': r['other_id'], 'name': other['name'], 'living': other['living']})
-        marker = self.conn.execute('SELECT marker FROM record_privacy WHERE path = ?', (row['path'],)).fetchone()
-        marked = json.loads(marker['marker']) if marker else read_restriction_marker(self.root / row['path'])[0]
+                family[r['rel']].append({'id': r['other_id'], 'name': other['name'], 'living': self.living(r['other_id']),
+                                         'restricted': self.restricted(r['other_id'])})
         known = self.lists.places      # a claim with no wording of its own gives the place's id: show its name
         places = [(known[label]['name'] or label) if label in known else label
                   for label in (str(p['label']) for p in find._person_places(self.conn, pid, None))]
@@ -438,10 +558,37 @@ class _Brief:
             'id': pid, 'name': self.name(pid), 'sex': row['sex'] or '',
             'years': find._sounds_like_years(self.conn, [pid]).get(pid, ''),
             'family': {'parents': family['parent'], 'spouses': family['spouse'], 'children': family['child']},
-            'places': places, 'records': find._person_source_count(self.conn, pid),
-            'living': row['living'], 'restricted': marked not in (None, False, ''),
+            'places': places, 'records': self._records(pid),
+            'living': self.living(pid), 'restricted': self.restricted(pid),
         }
         return self._card[pid]
+
+    def _records(self, pid: str) -> int:
+        """How many records name this person, copies of one record counted once."""
+        rows = self.conn.execute(
+            'SELECT c.source_id FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id WHERE cp.person_id = ? '
+            'UNION SELECT source_id FROM source_people WHERE person_id = ?', (pid, pid))
+        return len({self.lists.copy_group.get(r[0], r[0]) for r in rows})
+
+    # Which claims say the same kind of thing.
+
+    def _same_fact(self, pid: str, claim: dict, record: dict) -> tuple[bool, bool]:
+        """(is the claim about the fact the record is about, for this person;
+        can the dates be of one event). With no kind asked, or an event or a note,
+        the first is every claim dated at that time."""
+        kind, new = record['kind'], edtf_bounds(record['date']) if record['date'] else None
+        near = bool(new) and claim_has_dates(*_bounds(claim)) and not dates_are_two_events(*_bounds(claim), *new)
+        if not kind or kind in ('event', 'note'):
+            return near, near
+        types = _SAME_KIND.get(kind) or compare._FACT_TYPES.get(compare._fact_of_type(kind), (kind,))
+        return claim['type'] in types and compare.claim_about_fact(
+            pid, compare._fact_of_type(claim['type']), claim['type'], claim['people']), near
+
+    def _may_be_it(self, claim: dict, record: dict, near: bool) -> bool:
+        """Can a claim about that fact be this very event?"""
+        kind = record['kind']
+        return bool(kind) and not claim['negated'] and (near or (not record['date'] and kind in _ONCE + _COUPLE)) and (
+            kind not in _ONCE or claim['type'] == kind)
 
     # Who.
 
@@ -491,6 +638,9 @@ class _Brief:
             known = facts[kind]
             if dates_are_two_events(known.lo or '0001-01-01', known.hi or '9999-12-31', *edtf_bounds(date)):
                 return self._told('', known.claims)
+        elif part == 'own' and kind in ('birth', 'death') and row[kind] and is_valid_edtf(str(row[kind])):
+            if claim_dates_rule_out(*edtf_bounds(str(row[kind])), *edtf_bounds(date)):
+                return f'{_VERB[kind]} {humanize_edtf(str(row[kind]))} by the estimate on the record', []
         data = plausibility_input_from_claims([*claims, new], {pid: {'sex': row['sex']}}, None)
         for problem in one_person_problems(data) + family_problems(data):
             sides = [c for side in problem.claims for c in side]
@@ -503,29 +653,73 @@ class _Brief:
         dates = ' or '.join(dict.fromkeys(f'{_VERB.get(c.ctype, c.ctype)} {humanize_edtf(c.date)}' for c in claims))
         return ', '.join(filter(None, (why, dates))), [c.claim_id for c in claims if c.claim_id != _GUESS]
 
+    def _another_date(self, pid: str, record: dict) -> tuple[int, list[str], str] | None:
+        """(years between, claims, words) when this person's own birth, baptism,
+        death or burial is on file under another date. Years in records
+        often differ by one, so that date is shown and never hidden."""
+        claims = [c for c in self.claims_of(pid) if self._same_fact(pid, c, record)[0]
+                  and not c['negated'] and claim_has_dates(*_bounds(c))]
+        new = edtf_bounds(record['date'])
+        if claims:
+            claims.sort(key=lambda c: (_years_off(_bounds(c), new), c['id']))
+            return (_years_off(_bounds(claims[0]), new), [c['id'] for c in claims],
+                    ' or '.join(dict.fromkeys(f'{_VERB[c["type"]]} {_when(c)}{_at(c)}' for c in claims)))
+        fact = compare._fact_of_type(record['kind'])
+        guess = str(self.lists.persons[pid][fact] or '')
+        if guess and is_valid_edtf(guess):
+            return (_years_off(edtf_bounds(guess), new), [],
+                    f'{_VERB[fact]} {humanize_edtf(guess)} by the estimate on the record')
+        return None
+
+    def _dates_agree(self, pid: str, record: dict, part: str) -> bool:
+        """For somebody the date fits: does anything on file bear it out? For a birth
+        or a death that fact at that date; for any other a known birth or death."""
+        if not record['date']:
+            return False
+        row, claims = self.lists.persons[pid], [
+            c for c in self.claims_of(pid) if not c['negated'] and c['status'] != 'disputed']
+        if part == 'own' and record['kind'] in _ONCE:
+            asked = edtf_bounds(record['date'])     # a year off may be the same event, and still does not agree
+            own = [_bounds(c) for c in claims if self._same_fact(pid, c, record)[0] and claim_has_dates(*_bounds(c))]
+            return any(not claim_dates_rule_out(*b, *asked) for b in own) or (
+                not own and bool(row[compare._fact_of_type(record['kind'])]))
+        return bool(row['birth'] or row['death']) or any(
+            c['type'] in _ONCE and claim_has_dates(*_bounds(c)) and compare.claim_about_fact(
+                pid, c['type'], c['type'], c['people']) for c in claims)
+
     def _entry(self, pid: str, record: dict, part: str, place: dict | None, match: str, written: str = '') -> dict:
         why, because = self._misfit(pid, record, part)
+        once = part == 'own' and record['kind'] in _ONCE
+        another = self._another_date(pid, record) if why and once else None
         there = [c for c in self.claims_of(pid) if place and (c['place_id'] or c['place_text'])
                  and self.places_reader.compare(c, place) == PLACES_AGREE]
         years = sorted({y for c in there for y in re.findall(r'\d{4}', c['date_edtf'] or '')})
-        return {'id': pid, 'match': match, 'written': written, 'fits': not why, 'why_not': why, 'because': because,
+        same_event = part == 'own' and not why and any(
+            about and self._may_be_it(c, record, near)
+            for c in self.claims_of(pid) for about, near in [self._same_fact(pid, c, record)])
+        return {'id': pid, 'match': match, 'written': written, 'sure': False, 'fits': not why, 'why_not': why,
+                'because': because, 'same_event': same_event,
+                'another_date': {'years_off': another[0], 'claims': another[1], 'text': another[2]} if another else None,
                 'in_place': bool(there), 'years_there': years[:1] + years[1:][-1:]}
 
     def people(self, name: str, record: dict, part: str, place: dict | None) -> dict:
         """Who one name may be. `carry` has the name, whole, as part of a longer
         one, or its first name and surname; `by_marriage` is the wife of a man
         of that surname, whose married name nobody wrote down; `alike` only
-        sounds like it. Whoever fits the year, then the place, comes first."""
+        sounds like it. Whoever fits the date comes first, then whoever has
+        this very event on file, then the place; after them, those whose own
+        birth or death is on file under another date, the nearest first."""
         lists = self.lists
         found: dict[str, tuple[int, str, str]] = {}
-        for pid, rank in lists.holding('p', name).items():
+        holding = lists.holding('p', name)
+        for pid, rank in holding.items():
             pid = lists.survivors.get(pid, pid)
             tier = rank[0] * 2      # leaves room for "first name and surname" before "part of a longer name"
             if pid in lists.everyone and (pid not in found or tier < found[pid][0]):
-                found[pid] = (tier, ('whole name', 'start of a longer name', 'part of a longer name')[rank[0]], '')
+                found[pid] = (tier, 'part of the name' if tier else 'same name', '')
         short = _short_name(name)
         terms, refusal = find._sounds_like_terms(short)
-        alike = {}
+        alike, heard = {}, set()
         readings = [] if refusal else find._sounds_like_readings(short, terms)
         for pid in lists.sounding(readings):
             if find._best_sound_match(lists.everyone[pid]['names'], readings, lists.word_codes) is None:
@@ -534,41 +728,101 @@ class _Brief:
             best = public and find._best_sound_match(public[1], readings, lists.word_codes)
             if not best:
                 continue
+            heard.add(pid)
             written = '' if best[2] == public[0] else best[2]
             if pid in found:
                 found[pid] = (*found[pid][:2], written)
             elif _written_in(terms, best[2]) and len(terms) == len(name_sound_words(short)):
-                found[pid] = (3, 'first name and surname', written)
+                left_off = len(name_sound_words(name)) > len(terms)      # a middle name nobody compared
+                found[pid] = (3, 'part of the name' + (f': {" and ".join(best[0])}' if left_off else ''), written)
             else:
                 # "T. Hartley" is asked by surname alone: whoever has the initial comes first.
                 other_initial = public[0][:1].lower() != short[:1].lower() if len(name_sound_words(short)[0]) == 1 else False
-                alike[pid] = ((other_initial, -best[1]), 'sounds alike', written)
-        married = {pid: (0, f'wife of {self.name(man)}', '') for pid, man in self._wives(short).items()
+                alike[pid] = ((other_initial, -best[1]), self._how_alike(readings, best), written)
+        married = {pid: (0, f'married name, wife of {self.name(man)}', '') for pid, man in self._wives(short).items()
                    if pid not in found}
 
         def ranked(group: dict) -> list[dict]:
             entries = [(self._entry(pid, record, part, place, match, written), rank)
                        for pid, (rank, match, written) in group.items()]
-            entries.sort(key=lambda e: (not e[0]['fits'], not e[0]['in_place'], e[1],
-                                        lists.persons[e[0]['id']]['name'].lower(), e[0]['id']))
-            return [e for e, _rank in entries]
 
-        count = len(found) + len(alike)
+            def order(entry: tuple) -> tuple:
+                e, rank = entry
+                another = e['another_date']
+                return (0 if e['fits'] else 1 if another else 2, another['years_off'] if another else 0,
+                        not e['same_event'], not e['in_place'], rank, lists.persons[e['id']]['name'].lower(), e['id'])
+            return [e for e, _rank in sorted(entries, key=order)]
+
+        held = {lists.survivors.get(pid, pid) for pid in holding}
+        carry = [{**e, 'held': e['id'] in held} for e in ranked(found)]
+        by_marriage = ranked(married)
+        # One person of exactly that name whose dates bear it out is more than "may be".
+        sure = [e for e in carry if e['match'] == 'same name' and e['fits'] and self._dates_agree(e['id'], record, part)]
+        if len(sure) == 1:
+            sure[0]['sure'] = True
+            carry.sort(key=lambda e: not e['sure'])
         sounding = ranked({p: v for p, v in alike.items() if p not in married})
-        out = {'asked': name, 'part': part, 'carry': ranked(found), 'by_marriage': ranked(married),
-               'alike': [e for e in sounding if e['fits']], 'alike_misfits': sum(not e['fits'] for e in sounding),
-               'cannot_compare': refusal or '',
-               'show_all': f'fha find --sounds-like "{short}"' + (f' --limit {count}' if count > 50 else '')}
-        fitting = [[e for e in out[group] if e['fits']] for group in ('carry', 'by_marriage', 'alike')]
-        out['followed'] = [e['id'] for e in next(filter(None, fitting), [])[:_FOLLOWED]]
+        # Somebody who only sounds alike and does not fit is counted, unless nobody else is
+        # near the name and what does not fit is the very date asked about.
+        kept = [e for e in sounding if e['fits'] or (e['another_date'] and not carry and not by_marriage)]
+        out = {'asked': name, 'part': part, 'carry': carry, 'by_marriage': by_marriage, 'alike': kept,
+               'alike_misfits': len(sounding) - len(kept), 'named_in': self.named_in(name, short),
+               'cannot_compare': refusal or ''}
+        fitting = [[e['id'] for e in group if e['fits']] for group in (carry, by_marriage, kept)]
+        out['followed'] = next(filter(None, fitting), [])
+        out['also'] = [p for group in fitting for p in group if p not in out['followed']]
+        # The commands that list everyone: `holding` is what the one finds, `heard` the other.
+        by_text = f'fha find --json "{_in_quotes(name)}" --kind person --limit {max(20, len(holding))}'
+        by_sound = f'fha find --sounds-like "{_in_quotes(short)}"' + (f' --limit {len(heard)}' if len(heard) > 50 else '')
+        rest = {e['id'] for e in carry[SHOWN['people']:]}
+        out['show_all'] = {'carry': by_text if rest <= holding.keys() else by_sound if rest <= heard
+                           else f'{by_text} and {by_sound}', 'alike': by_sound}
         return out
+
+    def _how_alike(self, readings: list[list[dict]], best: tuple) -> str:
+        """How a name that is not spelled so still matched: by a nickname or a
+        form in another language, by its sound, or both."""
+        nickname = sound = False
+        for terms in readings:
+            match = find._match_name(best[2], terms, self.lists.word_codes)
+            if match and match[1] == best[1]:
+                for term, word in zip(terms, match[0], strict=True):
+                    if find._fold_word(word) == find._fold_word(term['word']):
+                        continue
+                    form = find._fold_word(word) in {find._fold_word(f) for f in term['equivalents']}
+                    nickname, sound = nickname or form, sound or not form
+                break
+        return ', '.join(filter(None, ('nickname or other form' if nickname else '',
+                                       'sounds alike' if sound or not nickname else '')))
+
+    def named_in(self, name: str, short: str) -> list[dict]:
+        """The records that give this name to somebody they do not tie to one
+        person on file: `{name, source, title, file, restricted}` each. The index
+        keeps such names apart from the people (`names_in_sources`, `names_in_links`)."""
+        asked = _words(name)
+        if len(asked) > 2:      # a middle name the record may leave out
+            asked = _words(short)
+        found: dict[str, dict] = {}
+        for words, written, sid, path in self.lists.unfiled if asked else ():
+            if asked <= words:
+                source = self.source(sid) if sid else None
+                file = source['file'] if source else _posix(path)
+                if file and file not in found:
+                    found[file] = {'name': written, 'source': sid, 'title': source['title'] if source else '',
+                                   'file': file, 'restricted': source['restricted'] if source else self._file_marked(path)}
+        return list(found.values())
+
+    def _file_marked(self, path: str) -> bool:
+        """The mark on a file that need not be a record: a note with no header has none."""
+        if str(path).startswith(('people', 'sources')):
+            return self.privacy(path)[0]
+        return _export_marker_withholds(read_restriction_marker(self.root / path)[0])
 
     def _by_private_name(self, asked: str, entry: dict) -> bool:
         """Does no name that may be shown hold what was asked? `fha find --json`
         finds a person by a private name too, and shows the public one."""
         public = self.public(entry['id'])
-        return bool(public) and entry['match'] != 'first name and surname' and (
-            find._Typed(asked).rank(public[0], *public[1]) is None)
+        return bool(public) and entry['held'] and find._Typed(asked).rank(public[0], *public[1]) is None
 
     def _wives(self, short: str) -> dict[str, str]:
         """{wife: husband} for "Margaret Hartley" when no record writes her so:
@@ -613,7 +867,7 @@ class _Brief:
             rows.sort(key=lambda r: (*r[:3], r[3]['id']))
             shown = [r[3] for r in rows if best or r[1][0] == 0]
             out.update(looked_up=part, candidates=shown, more=len(rows) - len(shown),
-                       show_all=f'fha find --json "{part}" --kind place --limit {max(20, len(rows))}')
+                       show_all=f'fha find --json "{_in_quotes(part)}" --kind place --limit {max(20, len(rows))}')
             break
         return out
 
@@ -629,8 +883,8 @@ class _Brief:
         named = {p for p, _role in claim['people']}
         if claim['type'] in _COUPLE:
             named = set(spouse_parties(claim['people'])) or named
-            return all(named & set(w['followed']) for w in own)
-        return any(named & set(w['followed']) for w in own)
+            return all(named & {*w['followed'], *w['also']} for w in own)
+        return any(named & {*w['followed'], *w['also']} for w in own)
 
     def _known(self, record: dict, own: list[dict]) -> list[dict]:
         """The names somebody may be meant by. A couple counts only whole: a
@@ -638,79 +892,85 @@ class _Brief:
         known = [w for w in own if w['followed']]
         return [] if record['kind'] in _COUPLE and len(known) < len(own) else known
 
-    def said(self, record: dict, own: list[dict]) -> list[dict]:
-        """The claims about the same kind of fact for the people the names may
-        mean. `same_event` is set on one that can be this very event."""
-        kind, date = record['kind'], record['date']
-        new = edtf_bounds(date) if date else None
-        types = _SAME_KIND.get(kind) or compare._FACT_TYPES.get(compare._fact_of_type(kind), (kind,))
+    def _dated_otherwise(self, own: list[dict]) -> list[dict]:
+        """Those of the name whose own birth or death is on file under another
+        date, the nearest first, whoever else fits."""
+        entries = {e['id']: e for w in own for group in ('carry', 'by_marriage', 'alike') for e in w[group]
+                   if e['another_date']}
+        return sorted(entries.values(), key=lambda e: e['another_date']['years_off'])
+
+    def said(self, record: dict, own: list[dict]) -> tuple[list[dict], list[dict]]:
+        """(the claims about the same kind of fact, the rejected and superseded
+        ones). They are those of everyone who has the name and fits, and of
+        whoever has a birth or a death on file under another date. When some have the
+        name, those who only sound alike or married into it count with what can be
+        this very event. `same_event` is set on a claim that can be."""
+        new = edtf_bounds(record['date']) if record['date'] else None
+        followed = dict.fromkeys(p for w in own for p in w['followed'])
+        also = dict.fromkeys(p for w in own for p in w['also'] if p not in followed)
+        otherwise = dict.fromkeys(e['id'] for e in self._dated_otherwise(own))
         found: dict[str, dict] = {}
-        for pid in dict.fromkeys(p for w in own for p in w['followed']):
-            for c in self.claims_of(pid):
-                near = bool(new) and claim_has_dates(*_bounds(c)) and not dates_are_two_events(*_bounds(c), *new)
-                if kind and kind not in ('event', 'note'):
-                    if c['type'] not in types or not compare.claim_about_fact(
-                            pid, compare._fact_of_type(c['type']), c['type'], c['people']):
-                        continue
-                elif not near:
+        left_out: dict[str, dict] = {}
+        for pid in dict.fromkeys([*followed, *also, *otherwise]):
+            for c in self.claims_of(pid) + self.left_out_of(pid):
+                about, near = self._same_fact(pid, c, record)
+                may_be = pid not in otherwise and self._may_be_it(c, record, near) and self._together(c, own)
+                if not about or (pid in also and not may_be):
                     continue
-                item = found.setdefault(c['id'], {**c, 'about': [], 'same_event': False})
+                into = left_out if c['status'] in _LEFT_OUT else found
+                item = into.setdefault(c['id'], {**c, 'about': [], 'same_event': False,
+                                                 'restricted': self.claim_restricted(c),
+                                                 'copies': self.lists.one_record_with(c['source_id'])})
                 item['about'].append(pid)
-                item['same_event'] = bool(kind) and not c['negated'] and self._together(c, own) and (
-                    near or (not new and kind in _ONCE + _COUPLE)) and (kind not in _ONCE or c['type'] == kind)
-        year = int(new[0][:4]) if new else 0
-        return sorted(found.values(), key=lambda c: (not c['same_event'], abs(int((c['date_min'] or '0001')[:4]) - year),
-                                                     c['date_min'] or '', c['id']))
+                item['same_event'] = item['same_event'] or may_be
+        return sorted(found.values(), key=lambda c: (
+            not c['same_event'], _years_off(_bounds(c), new) if new else 0, c['date_min'] or '', c['id'])), [
+            left_out[cid] for cid in sorted(left_out)]
 
     def clashes(self, record: dict, who: list[dict], said: list[dict], place: dict | None) -> list[dict]:
-        """What cannot be true together with this record: nobody of the name
-        could have been there, or a claim about the same fact says another date
-        or place (`_lib.fact_rules_out`, the test of `fha compare`)."""
+        """What cannot be true together with this record: a claim about the same
+        fact with another date or place (`_lib.fact_rules_out`, the test of `fha
+        compare`), a birth or a death of somebody of the name under another date,
+        and everyone of the name when nobody could have been there."""
         out = []
-        for w in who:
-            near = w['carry'] or w['by_marriage']
-            if near and not any(e['fits'] for e in near):
-                out += [{'person': e['id'], 'claims': e['because'], 'text': f'{self.name(e["id"])}: {e["why_not"]}'}
-                        for e in near[:_FOLLOWED]]
-        if record['kind'] not in VITAL_TYPES | {'divorce'}:
-            return out
         own = [w for w in who if w['part'] == 'own']
         lo, hi = edtf_bounds(record['date'] or None)
-        for c in said:
+        for c in said if record['kind'] in VITAL_TYPES | {'divorce'} else ():
             if c['type'] != record['kind'] or not self._together(c, own):
                 continue
             couple = frozenset(spouse_parties(c['people']))
             new = {'type': record['kind'], 'couple': couple, 'date_min': lo, 'date_max': hi,
                    'place_id': (place or {}).get('place_id'), 'place_text': (place or {}).get('place_text')}
+            # Beside the others about the same person, which may give its place in full.
             facts = [new, *({**s, 'couple': frozenset(spouse_parties(s['people']))} for s in said
-                            if s['type'] == c['type'])]
+                            if s['type'] == c['type'] and set(s['about']) & set(c['about']))]
             old = next(f for f in facts[1:] if f['id'] == c['id'])
+            text = ''
             if c['negated']:
-                text = '' if claim_dates_rule_out(*_bounds(c), lo, hi) else 'says it did not happen'
+                if not claim_dates_rule_out(*_bounds(c), lo, hi):
+                    text = f'a record says the {c["type"]} did not happen'
             elif fact_rules_out(self.conn, facts, self.places_reader)(new, old):
-                text = f'says {_when(c)}{_at(c)}'
-            else:
-                text = ''
+                text = f'{_VERB.get(c["type"], c["type"])} {_when(c)}{_at(c)}'
             if text:
                 out.append({'person': c['about'][0], 'claims': [c['id']], 'text': text})
-        return out
+        dated = self._dated_otherwise(own)
+        out += [{'person': e['id'], 'claims': e['another_date']['claims'], 'text': e['another_date']['text']}
+                for e in dated]
+        told = {e['id'] for e in dated}
+        for w in who:
+            near = w['carry'] or w['by_marriage']
+            if near and not any(e['fits'] for e in near):
+                out += [{'person': e['id'], 'claims': e['because'], 'text': e['why_not']}
+                        for e in near if e['id'] not in told]
+        # Naming somebody opens their record, so only those that are printed are named.
+        return [{**c, 'name': self.name(c['person']) if n < SHOWN['clashes'] else ''} for n, c in enumerate(out)]
 
     def here(self, record: dict, own: list[dict], said: list[dict]) -> dict:
         """The same page, the records of the same event, and other records that
         name these people at that time (filed, perhaps not drafted from yet)."""
         out: dict = {'page': None, 'same_event': [], 'same_time': []}
-        rows: dict[str, dict] = {}
-
-        def source(sid: str) -> dict | None:
-            if sid not in rows:
-                r = self.conn.execute('SELECT id, title, source_type, date_edtf, restricted, path FROM sources '
-                                      'WHERE id = ?', (sid,)).fetchone()
-                rows[sid] = {'source': r['id'], 'title': r['title'], 'type': r['source_type'], 'date': r['date_edtf'],
-                             'restricted': bool(r['restricted']), 'file': _posix(r['path'])} if r else None
-            return rows[sid]
-
         same = dict.fromkeys(c['source_id'] for c in said if c['same_event'])
-        out['same_event'] = [s for s in map(source, same) if s]
+        out['same_event'] = [s for s in map(self.source, same) if s]
         own = self._known(record, own)
         if record['date'] and own:
             lo, hi = edtf_bounds(record['date'])
@@ -720,14 +980,16 @@ class _Brief:
                 'JOIN claims c ON c.id = cp.claim_id JOIN sources s ON s.id = c.source_id WHERE cp.person_id = ? '
                 'AND s.date_min <= ? AND s.date_max >= ?', (pid, f'{hi[:4]}-12-31', f'{lo[:4]}-01-01') * 2)}
                 for w in own]
-            out['same_time'] = [s for s in map(source, sorted(set.intersection(*naming) - same.keys())) if s]
+            out['same_time'] = [s for s in map(self.source, sorted(set.intersection(*naming) - same.keys())) if s]
         if record['page']:
             if self.pages is None:
                 self.pages = _Pages(self.root, self.config)
             out['page'] = self.pages.look(record['page'],
                                           [s['file'] for s in out['same_event'] + out['same_time']])
             for hit in out['page']['found']:
-                hit['title'] = (source(hit['source']) or {}).get('title', '')
+                source = self.source(hit['source'])
+                hit.update({k: source[k] for k in ('title', 'restricted', 'copies')} if source else {
+                    'title': '', 'restricted': self._file_marked(hit['file']), 'copies': []})
         return out
 
     # Events and questions.
@@ -747,27 +1009,78 @@ class _Brief:
         return [{k: self.lists.events[e][k] for k in ('id', 'title', 'kind', 'date_edtf', 'restricted')}
                 for e in sorted(ids) if e in self.lists.events]
 
-    def questions(self, pids: list[str]) -> list[dict]:
-        """Open questions about these people: `notes/questions.md` (read once), their
-        own research files, and any other file's question that has a working answer."""
+    def questions(self, pids: list[str]) -> tuple[list[dict], int]:
+        """(open questions about these people, how many research files were not
+        read): `notes/questions.md` (read once), their own research files, and any
+        other file's question that has a working answer. What still names a
+        record merged into one of them is about that person."""
         if self.shared_questions is None:
             self.shared_questions = self._open_in(self.root / 'notes' / 'questions.md')
         found: dict[tuple, dict] = {}
+        opened = unread = 0
         for pid in pids:
-            row = self.conn.execute("SELECT path FROM person_files WHERE person_id = ? AND kind = 'research'",
-                                    (pid,)).fetchone()
-            theirs = self._open_in(self.root / row['path']) if row else []
+            theirs = []
+            for one in (pid, *self.lists.merged.get(pid, ())):
+                row = self.conn.execute("SELECT path FROM person_files WHERE person_id = ? AND kind = 'research'",
+                                        (one,)).fetchone()
+                if row and opened < _RESEARCH_READ:
+                    opened += 1
+                    theirs += self._open_in(self.root / row['path'])
+                elif row:
+                    unread += 1
             theirs += [q for q in self.shared_questions if pid in q['refs']]
             for q in theirs + self.lists.answers.get(pid, []):
                 found.setdefault((q['question'], q['file']),
                                  {'person': pid, **{k: q[k] for k in ('question', 'id', 'file')}})
-        return list(found.values())
+        return list(found.values()), unread
 
     def _open_in(self, path: Path) -> list[dict]:
         text = read_text_or_report(path) if path.exists() else None
-        return [{'question': heading, 'id': q['id'], 'refs': question_ref_ids(q['refs']),
+        return [{'question': heading, 'id': q['id'],
+                 'refs': {self.lists.survivors.get(r, r) for r in question_ref_ids(q['refs'])},
                  'file': _posix(path.relative_to(self.root))}
                 for heading, q in parse_question_blocks(text or '').items() if question_state(q['status']) == 'open']
+
+    # Marks.
+
+    def marks(self, who: list[dict], here: dict, said: list[dict], clashes: list[dict], events: list[dict],
+              places: list[dict]) -> list[dict]:
+        """Who is living, and what is restricted, among everything the answer
+        shows: `{id, name, mark, of}`. The people asked about come first, then
+        whatever is restricted, then the rest; the printed answer cuts only the rest."""
+        persons = self.lists.persons
+        shown = {e['id']: e for w in who for group in ('carry', 'by_marriage', 'alike') for e in w[group]}
+        others = {p for w in who for p in w['followed'] + w['also']} | {p for c in said for p in c['about']} | {
+            c['person'] for c in clashes}
+        kin = {k['id'] for e in shown.values() for group in e['family'].values() for k in group}
+        out = []
+        for of, pids in (('asked', shown), ('same name', sorted(others - shown.keys())),
+                         ('family', sorted(kin - others - shown.keys()))):
+            for pid in pids:
+                name, living = shown[pid]['name'] if pid in shown else persons[pid]['name'], self.living(pid)
+                if living in ('true', 'unknown'):
+                    out.append({'id': pid, 'name': name, 'mark': 'living' if living == 'true' else 'may be living', 'of': of})
+                if self.restricted(pid):
+                    out.append({'id': pid, 'name': name, 'mark': 'restricted', 'of': of})
+        out += [{'id': e['id'], 'name': e['name'], 'mark': f'"{w["asked"]}" is kept private on the record of', 'of': 'asked'}
+                for w in who for e in w['carry'] if self._by_private_name(w['asked'], e)]
+        # The claims named, as what is said or as why somebody does not fit, and every record behind them.
+        ids = dict.fromkeys([c for clash in clashes for c in clash['claims']] + [c for e in shown.values() for c in e['because']])
+        about = {c['person'] for c in clashes} | shown.keys()
+        claims = {c['id']: c for c in said} | {c['id']: c for p in about for c in self.claims_of(p) if c['id'] in ids}
+        out += [{'id': c['id'], 'name': _fact(c), 'mark': 'restricted', 'of': 'claim'}
+                for c in claims.values() if self.claim_restricted(c)]
+        records = [s for s in here['same_event'] + here['same_time'] + [self.source(c['source_id']) for c in claims.values()] if s]
+        named = [n for w in who for n in w['named_in']] + (here['page'] or {}).get('found', [])
+        copies = [self.source(sid) for s in records + (here['page'] or {}).get('found', []) for sid in s['copies']]
+        for s in records + named + [c for c in copies if c]:
+            if s['restricted']:
+                out.append({'id': s['source'] or s['file'], 'name': s['title'], 'mark': 'restricted', 'of': 'source'})
+        out += [{'id': e['id'], 'name': e['title'], 'mark': 'restricted', 'of': 'event'} for e in events if e['restricted']]
+        out += [{'id': p['id'], 'name': p['name'], 'mark': 'restricted', 'of': 'place'} for p in places if p['restricted']]
+        unique = list({(m['id'], m['mark']): m for m in reversed(out)}.values())[::-1]
+        private = {m['id'] for m in unique if m['mark'] == 'restricted'}
+        return sorted(unique, key=lambda m: 0 if m['of'] == 'asked' else 1 if m['id'] in private else 2)
 
     def answer(self, record: dict) -> dict:
         """Everything about one record, as fields."""
@@ -779,53 +1092,55 @@ class _Brief:
             place = {'place_id': sure[0]['id'] if alone else '', 'place_text': record['place']}
         who = [self.people(name, record, self._part(record, n), place) for n, name in enumerate(record['who'])]
         own = [w for w in who if w['part'] == 'own']
-        said = self.said(record, own)
+        said, left_out = self.said(record, own)
         here = self.here(record, own, said)
         events = self.events(record, own, said)
         clashes = self.clashes(record, who, said, place)
         for w in who:
+            w['rest'] = {}
             for group, limit in (('carry', 'people'), ('by_marriage', 'people'), ('alike', 'alike')):
-                w[f'more_{group}'] = max(0, len(w[group]) - SHOWN[limit])
+                w['rest'][group] = [e['id'] for e in w[group][SHOWN[limit]:]]
+                w[f'more_{group}'] = len(w['rest'][group])
                 if group == 'alike':
                     w['more_alike'] += w.pop('alike_misfits')
                 w[group] = [{**e, **self.card(e['id'])} for e in w[group][:SHOWN[limit]]]
-        shown = {e['id']: e for w in who for group in ('carry', 'by_marriage', 'alike') for e in w[group]}
+        shown = [e['id'] for w in who for group in ('carry', 'by_marriage', 'alike') for e in w[group]]
         followed = list(dict.fromkeys(p for w in who for p in w['followed']))
-        kin = {k['id']: k for e in shown.values() for group in e['family'].values() for k in group}
-        marks = [{'id': i, 'name': r['name'], 'mark': 'living' if r['living'] == 'true' else 'may be living'}
-                 for i, r in {**kin, **shown}.items() if r['living'] in ('true', 'unknown')]
-        marks += [{'id': e['id'], 'name': e['name'], 'mark': f'"{w["asked"]}" is kept private on the record of'}
-                  for w in who for e in w['carry'] if self._by_private_name(w['asked'], e)]
-        marks += [{'id': e['id'], 'name': e['name'], 'mark': 'restricted'} for e in shown.values() if e['restricted']]
-        marks += [{'id': s['source'], 'name': s['title'], 'mark': 'restricted'}
-                  for s in here['same_event'] + here['same_time'] if s['restricted']]
-        marks += [{'id': e['id'], 'name': e['title'], 'mark': 'restricted'} for e in events if e['restricted']]
-        marks += [{'id': p['id'], 'name': p['name'], 'mark': 'restricted'}
-                  for p in (where or {}).get('candidates', []) if p['restricted']]
-        keep = ('id', 'type', 'date_edtf', 'place_id', 'place_text', 'value', 'status', 'source_id', 'about', 'same_event')
+        questions, unread = self.questions(followed or list(dict.fromkeys(shown)))
+        marks = self.marks(who, here, said, clashes, events, (where or {}).get('candidates', []))
+        for w in who:
+            for e in w['carry']:
+                del e['held']
+        keep = ('id', 'type', 'date_edtf', 'place_id', 'place_text', 'value', 'status', 'source_id', 'about', 'same_event',
+                'restricted', 'copies')
         return {'asked': record, 'here': here, 'who': who, 'where': where,
                 'said': [{**{k: c[k] for k in keep}, 'negated': bool(c['negated'])} for c in said],
-                'events': events, 'clashes': clashes, 'marks': marks, 'open': self.questions(followed or list(shown))}
+                'left_out': [{k: c[k] for k in ('id', 'type', 'status', 'source_id', 'about', 'restricted')} for c in left_out],
+                'events': events, 'clashes': clashes, 'marks': marks, 'open': questions, 'research_not_read': unread}
 
 
 def run_brief(archive_root: Path, fha_config: dict, records: list[dict]) -> Result:
     """The brief for each record, in the order given: `data` is `{'as_of',
-    'records': [...]}`. Exit 0, or 3 when there is no index to read (the
+    'index_behind', 'index_note', 'records': [...]}`. Exit 0, or 3 when there is no index to read (the
     message is already printed, as for `fha find --json`)."""
-    conn = open_index_db(archive_root, _TABLES)
-    if conn is None:
-        return Result(ok=False, exit_code=EXIT_FAILURE)
+    behind: list[str] = []
+    conn = None
     try:
+        conn = open_index_db(archive_root, _TABLES, behind=behind)
+        if conn is None:
+            return Result(ok=False, exit_code=EXIT_FAILURE)
         as_of = datetime.datetime.fromtimestamp((archive_root / '.cache' / 'index.sqlite').stat().st_mtime)
         brief = _Brief(conn, archive_root, fha_config)
         answers = [brief.answer(r) for r in records]
-    except sqlite3.OperationalError:
+    except sqlite3.DatabaseError:
         return Result(ok=False, exit_code=EXIT_FAILURE).add(
-            'error', 'The search index is out of date and cannot be read. Run `fha index` to rebuild it, then ask again.',
-            next_step='fha index')
+            'error', 'The search index is damaged, in use or out of date, and cannot be read. Run `fha index` to '
+                     'rebuild it, then ask again.', next_step='fha index')
     finally:
-        conn.close()
-    return Result(data={'as_of': as_of.strftime('%Y-%m-%d %H:%M'), 'records': answers})
+        if conn is not None:
+            conn.close()
+    return Result(data={'as_of': as_of.strftime('%Y-%m-%d %H:%M'), 'index_behind': bool(behind),
+                        'index_note': ' '.join(behind), 'records': answers})
 
 
 # ── Printing ──────────────────────────────────────────────────────────────────
@@ -853,14 +1168,25 @@ def _cut(text: str, limit: int = 90) -> str:
     return text if len(text) <= limit else text[:limit - 3].rstrip() + '...'
 
 
+def _ids(ids: list[str]) -> str:
+    """Two ids, and the number of the others."""
+    return ', '.join(ids[:2]) + (f' and {len(ids) - 2} more' if ids[2:] else '')
+
+
+def _more(n: int, what: str = '') -> list[str]:
+    return [f'and {n} more{what}, listed by --json'] if n > 0 else []
+
+
 def _person_line(e: dict, place: str) -> str:
-    """`p-… Thomas Edward Hartley, born about 1840, son of …, in Fairview 1880`."""
-    parts = [f'{e["id"]} {e["name"]}' + (f' (also written {e["written"]})' if e['written'] else '')]
+    """`p-… Thomas Edward Hartley (part of the name), born about 1840, son of …, in Fairview 1880`."""
+    how = '; '.join(filter(None, ('' if e['sure'] else e['match'], e['written'] and f'also written {e["written"]}')))
+    parts = [f'{e["id"]} {e["name"]}' + (f' ({how})' if how else '')]
+    if e['another_date']:
+        return f'{parts[0]}, {e["another_date"]["text"]}'      # its claims stand under Clashes
     if e['years']:
         parts.append(e['years'])
     if not e['fits']:       # why not is enough about somebody the record cannot mean
-        return ', '.join(parts) + f'. Does not fit: {e["why_not"]}' + (
-            f' ({", ".join(e["because"][:2])})' if e['because'] else '')
+        return ', '.join(parts) + f'. Does not fit: {e["why_not"]}' + (f' ({_ids(e["because"])})' if e['because'] else '')
     family = e['family']
     for group in ('parents', 'spouses'):
         names = [k['name'] for k in family[group]]
@@ -879,23 +1205,43 @@ def _person_line(e: dict, place: str) -> str:
 
 
 def _who_lines(w: dict, place: str) -> list[str]:
-    lines = [f'{w["asked"]} = {_person_line(e, place)}' if not n and e['fits']
-             else f'  {"or" if e["fits"] else "not"} {_person_line(e, place)}' for n, e in enumerate(w['carry'])]
-    if w['carry'] and not w['carry'][0]['fits']:
-        lines.insert(0, f'{w["asked"]}: nobody of that name fits')
-    if w['more_carry']:
-        lines.append(f'  and {w["more_carry"]} more of that name: {w["show_all"]}')
-    if not lines:
-        others = w['by_marriage'] or w['alike']
-        lines.append(f'{w["asked"]}: nobody of that name' + ('' if others or w['more_alike'] else ', a new person'))
-    lines += [f'  by marriage: {_person_line(e, place)}' for e in w['by_marriage']]
+    """The people one name may be. "=" is said of one person only, of that very
+    name and with dates that agree (`_Brief.people`); of anyone else, "may be"
+    and how the name matched."""
+    lines, asked = [], w['asked']
+    if not w['carry']:
+        lines.append(f'{asked}: nobody of that name')
+    elif not w['carry'][0]['fits']:
+        lines.append(f'{asked}: nobody of that name fits')
+    named = [f'  named in {n["source"] or n["file"]}' + (f' {_cut(n["title"], 60)}' if n['title'] else '')
+             + (f' as "{n["name"]}"' if _words(n['name']) != _words(asked) else '')
+             + (' (tied to none of them)' if w['carry'] else ' (no person on file)') for n in w['named_in']]
+    fitting = 0
+    for group in ('carry', 'by_marriage', 'alike'):
+        for e in w[group]:
+            if e['fits']:
+                word = '  or' if fitting else f'{asked} =' if e['sure'] else '  may be' if lines else f'{asked} may be'
+                fitting += 1
+            else:
+                word = '  under another date:' if e['another_date'] else '  not'
+            lines.append(f'{word} {_person_line(e, place)}')
+        if group == 'carry':
+            if w['more_carry']:
+                lines.append(f'  and {w["more_carry"]} more of that name: {w["show_all"]["carry"]}')
+            lines += named[:SHOWN['here']] + [f'  {m}' for m in _more(len(named) - SHOWN['here'], ' that name them')]
+        elif group == 'by_marriage':
+            lines += [f'  {m}' for m in _more(w['more_by_marriage'], ' by marriage')]
     if w['cannot_compare']:
         lines.append(f'  sounds not compared: {w["cannot_compare"]}')
-    lines += [f'  sounds alike: {_person_line(e, place)}' for e in w['alike']]
     if w['more_alike']:
         lines.append(f'  and {w["more_alike"]} more who sound alike'
-                     + ('' if w['alike'] else ' but do not fit') + f': {w["show_all"]}')
+                     + ('' if w['alike'] else ' but do not fit') + f': {w["show_all"]["alike"]}')
     return lines
+
+
+def _copies(item: dict) -> str:
+    """Two copies of one record are one piece of evidence (SPEC §8.5)."""
+    return f', one record with {" and ".join(item["copies"])}' if item['copies'] else ''
 
 
 def _here_lines(answer: dict) -> list[str]:
@@ -905,17 +1251,21 @@ def _here_lines(answer: dict) -> list[str]:
         lines.append('this page: not asked')
     elif page['found']:
         lines += [f'THIS PAGE: {h["source"] or "waiting in the inbox"} {h["title"]} ({h["file"]}), {_cut(h["address"])}'
-                  for h in page['found'][:SHOWN['here']]]
+                  + _copies(h) for h in page['found'][:SHOWN['here']]] + _more(len(page['found']) - SHOWN['here'])
     elif page['not_looked']:
         lines.append(f'this page: not found, but {page["not_looked"]} records were not looked at. '
-                     f'fha find --text "{page["asked"]}" reads them all')
+                     f'{page["show_all"]} reads them all')
     else:
         lines.append('this page: no')
+    told: set[str] = set()
     for word, group in ((f'may be the same {kind}', here['same_event']), ('of them, that year', here['same_time'])):
+        records = []        # a record filed in two copies is told once
+        for s in group:
+            if s['source'] not in told:
+                told |= {s['source'], *s['copies']}
+                records.append(s)
         lines += [f'{word}: {s["source"]} {_cut(s["title"], 70)}' + (f', {humanize_edtf(s["date"])}' if s['date'] else '')
-                  for s in group[:SHOWN['here']]]
-        if len(group) > SHOWN['here']:
-            lines.append(f'and {len(group) - SHOWN["here"]} more, listed by --json')
+                  + _copies(s) for s in records[:SHOWN['here']]] + _more(len(records) - SHOWN['here'])
     if not here['same_event'] and kind:
         lines.append(f'the same {kind}: none found')
     return lines
@@ -940,18 +1290,33 @@ def _where_lines(where: dict | None) -> list[str]:
     return lines
 
 
+def _said_rest(claims: list[dict], kind: str) -> str:
+    """Where to read the claims that were cut: `fha compare` when at most two
+    of its tables hold them all, else the same question with --json."""
+    # With no kind asked a claim may only name somebody, and no table lists that.
+    tables = {(c['about'][0], compare._fact_of_type(c['type'])) for c in claims}
+    if kind in ('', 'event', 'note') or len(tables) > 2:
+        return ', listed by --json'
+    return ': ' + ' and '.join(f'fha compare {pid} --fact {fact}' for pid, fact in sorted(tables))
+
+
 def _said_lines(answer: dict) -> list[str]:
     said, kind = answer['said'], answer['asked']['kind']
-    several = any(len(w['followed']) > 1 for w in answer['who'])
+    several = len({p for c in said for p in c['about']} | {p for w in answer['who'] for p in w['followed']}) > len(answer['who'])
     lines = [f'{"NOT " if c["negated"] else ""}{_fact(c)}: {c["id"]}, {c["status"]}, '
-             f'{c["source_id"]}' + (f', about {" and ".join(c["about"])}' if several else '') for c in said[:SHOWN['said']]]
-    if len(said) > SHOWN['said']:
-        pid, fact = said[0]['about'][0], compare._fact_of_type(kind)
-        show = f'fha compare {pid} --fact {fact}' if kind else f'fha find --related {pid}'
-        lines.append(f'and {len(said) - SHOWN["said"]} more: {show}')
+             f'{c["source_id"]}{_copies(c)}' + (', restricted' if c['restricted'] else '')
+             + (f', about {" and ".join(c["about"])}' if several else '') for c in said[:SHOWN['said']]]
+    rest = said[SHOWN['said']:]
+    if rest:
+        lines.append(f'and {len(rest)} more{_said_rest(rest, kind)}')
     lines += [f'event {e["id"]} {e["title"]}, {humanize_edtf(e["date_edtf"])}: add the new record to it'
               for e in answer['events'][:SHOWN['here']]]
-    return lines or ['nothing']
+    lines += _more(len(answer['events']) - SHOWN['here'], ' events')
+    lines = lines or ['nothing']
+    counts = [(status, sum(c['status'] == status for c in answer['left_out'])) for status in _LEFT_OUT]
+    if answer['left_out']:
+        lines.append('left out: ' + ', '.join(f'{n} {status}' for status, n in counts if n) + ', listed by --json')
+    return lines
 
 
 def _print_section(title: str, lines: list[str]) -> None:
@@ -968,18 +1333,33 @@ def _print_answer(answer: dict) -> None:
     _print_section('Who', names or ['not asked'])
     _print_section('Where', _where_lines(where))
     _print_section('Said already', _said_lines(answer))
-    clashes = [f'{c["text"]} ({", ".join([c["person"], *c["claims"][:2]])})'
+    clashes = [f'{c["name"]}: {c["text"]} ({", ".join(filter(None, [c["person"], _ids(c["claims"])]))})'
                for c in answer['clashes']]
     _print_section('Clashes', _some(clashes, 'clashes') or ['none'])
-    _print_section('Marks', _some([f'{m["mark"]}: {m["id"]} {m["name"]}' for m in answer['marks']], 'people')
-                   or ['nobody living, nothing restricted'])
-    _print_section('Open', _some([f'{q["question"]} ({q["id"] or q["file"]}, about {q["person"]})'
-                                  for q in answer['open']], 'open') or ['no question written down'])
+    _print_section('Marks', _mark_lines(answer['marks']) or ['nobody living, nothing restricted'])
+    unread = answer['research_not_read']
+    _print_section('Open', (_some([f'{q["question"]} ({q["id"] or q["file"]}, about {q["person"]})'
+                                   for q in answer['open']], 'open') or ['no question written down'])
+                   + ([f'research files read for {_RESEARCH_READ} of {_RESEARCH_READ + unread}'] if unread else []))
+
+
+def _mark_lines(marks: list[dict]) -> list[str]:
+    """One line for each person or thing. The people asked about and whatever is
+    restricted are never cut; only the living around them are."""
+    grouped: dict[tuple, list[dict]] = {}
+    for m in marks:         # living and restricted go on one line, a private name on its own
+        grouped.setdefault((m['id'], 'kept private' in m['mark']), []).append(m)
+    lines, rest = [], []
+    for group in grouped.values():
+        first = group[0]
+        into = lines if first['of'] == 'asked' or any(m['mark'] == 'restricted' for m in group) else rest
+        into.append(f'{", ".join(m["mark"] for m in group)}: {first["id"]} {_cut(first["name"], 70)}'.rstrip())
+    return lines + _some(rest, 'people')
 
 
 def _some(lines: list[str], limit: str) -> list[str]:
     n = SHOWN[limit]
-    return lines[:n] + ([f'and {len(lines) - n} more, listed by --json'] if len(lines) > n else [])
+    return lines[:n] + _more(len(lines) - n)
 
 
 def _cmd_brief(result: Result, as_json: bool) -> int:
@@ -1001,7 +1381,8 @@ def _cmd_brief(result: Result, as_json: bool) -> int:
         _print_answer(answer)
         if len(answers) > 1:
             print()
-    _print_section('As of', [f'index {result.data["as_of"]}'])
+    _print_section('As of', [f'index {result.data["as_of"]}'
+                             + (f'. {result.data["index_note"]}' if result.data['index_behind'] else '')])
     return result.exit_code
 
 
