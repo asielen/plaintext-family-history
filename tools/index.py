@@ -80,6 +80,7 @@ from _lib import (
     pending_rebuild_path,
     pending_rebuild_read,
     INDEX_PENDING_TARGET,
+    FolderListings,
     index_pending_count,
     index_pending_note,
     index_merge_survivors,
@@ -3880,19 +3881,16 @@ class _AttachedFiles:
     size, answered from one listing per folder.
 
     A rebuild asks `Path.exists()` of every attached file, and asking it
-    again of tens of thousands of files would cost seconds. A name in its
-    folder's listing that is not a link is there, and the listing carries
-    its time and size. Anything else (a link, a name that differs only in
-    case, a folder that lists with an error other than "not there") is
-    asked of `os.path.exists` / `os.stat`, so each answer is the one the
-    rebuild would get. Paths are worked out as `resolve_path` does, with
-    each root resolved once."""
+    again of tens of thousands of files would cost seconds. What the listing
+    cannot say for sure (`_lib.FolderListings`) is asked of `os.path.exists`
+    / `os.stat`, so each answer is the one the rebuild would get. Paths are
+    worked out as `resolve_path` does, with each root resolved once."""
 
     def __init__(self, archive_root: Path, fha_config: dict) -> None:
         self._root = archive_root
         self._config = fha_config
         self._bases: dict[str, str] = {}
-        self._folders: dict[str, dict[str, os.DirEntry] | None | bool] = {}
+        self._listings = FolderListings()
 
     def path(self, file_path: str) -> str:
         """`os.fspath(resolve_path(file_path, ...))`, by the same rule."""
@@ -3908,55 +3906,17 @@ class _AttachedFiles:
             return os.fspath(Path(base, rest))
         return base + os.sep + rest.replace('/', os.sep)
 
-    def _entry(self, text: str):
-        """(DirEntry or None, whether that answer can be trusted)."""
-        folder, name = os.path.split(text)
-        if name in ('', '.', '..'):
-            return None, False
-        if folder not in self._folders:
-            try:
-                with os.scandir(folder or '.') as entries:
-                    self._folders[folder] = {os.path.normcase(e.name): e
-                                             for e in entries}
-            except (FileNotFoundError, NotADirectoryError):
-                self._folders[folder] = False   # no folder, so no file in it
-            except OSError:
-                self._folders[folder] = None    # ask each file
-        listing = self._folders[folder]
-        if listing is False:
-            return None, True
-        if listing is None:
-            return None, False
-        entry = listing.get(os.path.normcase(name))
-        if entry is None:
-            return None, False
-        try:
-            plain = not entry.is_symlink() and not (
-                getattr(entry, 'is_junction', lambda: False)())
-        except OSError:
-            plain = False
-        return (entry, True) if plain else (None, False)
-
     def exists(self, file_path: str) -> bool:
         text = self.path(file_path)
-        entry, sure = self._entry(text)
+        entry, sure = self._listings.entry(text)
         if sure:
             return entry is not None
         return os.path.exists(text)
 
     def stat_key(self, file_path: str) -> list[int] | None:
         text = self.path(file_path)
-        entry, sure = self._entry(text)
-        try:
-            if sure and entry is None:
-                return None
-            if sure and entry.is_file(follow_symlinks=False):
-                st = entry.stat()   # a folder's listed size is not os.stat's
-            else:
-                st = os.stat(text)
-        except OSError:
-            return None
-        return [st.st_mtime_ns, st.st_size]
+        state = self._listings.state(text)
+        return state and [state.mtime_ns, state.size]
 
 
 def _stat_key(path) -> list[int] | None:

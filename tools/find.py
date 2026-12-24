@@ -134,7 +134,7 @@ from _lib import (
     read_places_registry,
     open_index_db,
     print_index_pending_note,
-    path_to_alias,
+    path_to_alias_mapper,
     PHOTO_EXTENSIONS,
     photoindex_status,
     read_record,
@@ -1460,9 +1460,10 @@ def _find_text(
     # A folder that will not list turns "no results" into a wrong answer the
     # human has no way to question, so it is reported (as in the id scan).
     text_unreadable: list[Path] = []
+    alias_of = path_to_alias_mapper('documents', fha_config or {}, archive_root)
     for _folder, in_documents, files in searched_folders(
             archive_root, fha_config, on_error=unreadable_dir_recorder(text_unreadable)):
-        named = ((p, searched_name(p, archive_root, in_documents)) for p in files)
+        named = ((p, searched_name(p, archive_root, in_documents), state) for p, state in files)
         for p, rel, text in words.look_through(
                 (file for file in named if file[1] not in seen_paths),
                 words.read_words):
@@ -1471,14 +1472,14 @@ def _find_text(
                 continue
             # The index keys a transcript by its alias-form path
             # ('documents/charts/…', forward slashes) whichever drive the
-            # documents root is on. path_to_alias gives that name, so a
+            # documents root is on. alias_of gives that name, so a
             # transcript the full-text pass above already listed is not listed
             # a second time under its disk path, and an archive whose
             # documents live on another drive gets the same marker as one that
             # keeps them inside.
             key = rel
             if in_documents:
-                key = path_to_alias(p, 'documents', fha_config or {}, archive_root)
+                key = alias_of(p)
                 if key in seen_paths:
                     continue
             # The transcript's own text is already in hand from the read
@@ -1491,12 +1492,14 @@ def _find_text(
     # lists the tools keep on the page, so a name that is only in a list is
     # not a hit here. Each hit says which place the page is for.
     page_ids: dict[str, str] = {}
-    place_names = {p: str(p.relative_to(archive_root)) for p in place_files(archive_root)}
+    listed = place_files(archive_root)
+    place_names = {p: str(p.relative_to(archive_root)) for p, _state in listed}
     for p, rel in place_names.items():
         if rel in seen_paths and is_place_page_file(p):
             page_ids[rel] = place_page_id(p)
     for p, _name, text in words.look_through(
-            ((p, place_list_name(p)) for p, rel in place_names.items() if rel not in seen_paths),
+            ((p, place_list_name(p), state) for p, state in listed
+             if place_names[p] not in seen_paths),
             read_place_words):
         context = words_around(text)
         if context is not None:

@@ -752,6 +752,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    walk_files                - rglob replacement WITH that error seam
 #    read_ahead                - the same files in the same order, read ahead by helper threads
 #    walk_documents            - walk_files over a documents root, its _set-aside/ folder left out
+#    FileState / list_files    - the files under a folder with their size and time, as the
+#                                folder listing gives them (no question for each file)
+#    FolderListings            - the same for single files, each folder listed once
 #    unreadable_dir_hold_mtimes - times to hold a cache behind so it reads 'stale'
 #
 #  Archive freshness
@@ -15364,13 +15367,14 @@ def scan_caches_read_only():
 _FILE_SCAN_RACY_NS = 3_000_000_000
 
 
-def _scan_entries(root: str, keep_name, skip_top: frozenset[str] = frozenset()):
+def _scan_entries(root: str, keep_name, skip_top: frozenset[str] = frozenset(),
+                  on_error=None):
     """Yield (archive-relative POSIX path, DirEntry) for each file under
     `root` whose name `keep_name` accepts, by `os.walk`'s rules: a folder
     symlink is listed but not entered, a junction is entered, and a folder
-    that will not list is skipped whole. `skip_top` names folders directly
-    under `root` that are not entered. The entry carries the file's size and
-    time from the folder listing (`FileScanCache`)."""
+    that will not list is skipped whole, and given to `on_error`. `skip_top`
+    names folders directly under `root` that are not entered. The entry
+    carries the file's size and time from the folder listing (`FileScanCache`)."""
     stack = [(root, '')]
     while stack:
         top, rel = stack.pop()
@@ -15384,11 +15388,13 @@ def _scan_entries(root: str, keep_name, skip_top: frozenset[str] = frozenset()):
                     except OSError:
                         is_dir = False
                     if is_dir:
-                        if rel or entry.name not in skip_top:
+                        if rel or os.path.normcase(entry.name) not in skip_top:
                             dirs.append(entry)
                     elif keep_name(entry.name):
                         files.append(entry)
-        except OSError:
+        except OSError as error:
+            if on_error is not None:
+                on_error(error)
             continue
         for entry in files:
             yield f'{rel}{entry.name}', entry
@@ -17036,27 +17042,32 @@ class PageTextCache:
             self._start_afresh()   # SQLite read a damaged part of the file
             return None
 
-    def is_fresh(self, path: Path) -> bool:
+    def is_fresh(self, path: Path, state: FileState | None = None) -> bool:
         """Is this page's text already kept, unchanged since it was read?
 
-        Leaves the text itself on the disk: it is most of the cache file."""
-        try:
-            st = Path(path).stat()
-        except (OSError, ValueError):   # ValueError: a mistyped path no system can open
+        `state` is the page's size and time from a folder listing. Without it
+        the disk is asked. Leaves the text itself on the disk: it is most of
+        the cache file."""
+        state = state or file_state(path)
+        if state is None:
             return True   # a page that cannot be read costs no parsing
         return self._execute('SELECT mtime_ns, size FROM page_text WHERE path = ?',
-                             (os.path.abspath(path),)) == (st.st_mtime_ns, st.st_size)
+                             (os.path.abspath(path),)) == (state.mtime_ns, state.size)
 
-    def text(self, path: Path) -> str:
-        """The page's searchable text, parsed only when it changed. Raises OSError."""
-        st = Path(path).stat()   # before reading: a save in between reads as changed
+    def text(self, path: Path, state: FileState | None = None) -> str:
+        """The page's searchable text, parsed only when it changed. Raises
+        OSError. `state` as for `is_fresh`: it is from before the page is read,
+        so that a page saved in between counts as changed."""
+        if state is None:
+            st = Path(path).stat()
+            state = FileState(st.st_size, st.st_mtime_ns)
         key = os.path.abspath(path)
         row = self._execute('SELECT mtime_ns, size, text FROM page_text WHERE path = ?', (key,))
-        if row and row[:2] == (st.st_mtime_ns, st.st_size):
+        if row and row[:2] == (state.mtime_ns, state.size):
             return row[2] or ''
         text = read_searchable_text(path)
         self._execute('INSERT OR REPLACE INTO page_text VALUES (?, ?, ?, ?)',
-                      (key, st.st_mtime_ns, st.st_size, text))
+                      (key, state.mtime_ns, state.size, text))
         return text
 
     def unsaved_images(self) -> dict[str, tuple[int, int, int]]:
@@ -17127,14 +17138,14 @@ class _KeptUnsavedImages:
         self._new: dict[str, tuple[int, int, int]] = {}
         self._asked: set[str] = set()
         self._gone: set[str] = set()
+        self._listings = FolderListings()   # one question a folder, not one a file
 
     def answer(self, path: Path) -> bool:
         if self._cache is None:
             self._cache = PageTextCache(self._root)
             self._kept = self._cache.unsaved_images()
-        try:
-            st = Path(path).stat()   # before reading: a save in between reads as changed
-        except (OSError, ValueError):
+        state = self._listings.state(path)   # before reading: a save in between reads as changed
+        if state is None:
             return False   # a file that cannot be read proves nothing
         key = os.path.abspath(path)
         try:
@@ -17143,14 +17154,14 @@ class _KeptUnsavedImages:
             return site_data_says_image_unsaved(path)   # a name the cache cannot hold
         self._asked.add(key)
         kept = self._kept.get(key)
-        if kept and kept[:2] == (st.st_mtime_ns, st.st_size) and kept[2] in (0, 1):
+        if kept and kept[:2] == (state.mtime_ns, state.size) and kept[2] in (0, 1):
             return bool(kept[2])
         try:
             raw = Path(path).read_bytes()
         except OSError:
             return False   # not kept: another program may hold it only for now
         unsaved = _site_data_bytes_say_image_unsaved(raw)
-        self._new[key] = (st.st_mtime_ns, st.st_size, int(unsaved))
+        self._new[key] = (state.mtime_ns, state.size, int(unsaved))
         return unsaved
 
     def forget_others(self) -> None:
@@ -17194,19 +17205,23 @@ def warm_page_text_cache(
     if not docs.is_dir():
         return 0
     whole = only is None
-    pages = [p for p in (walk_documents(docs) if whole else only) if is_markup_text_file(p)]
+    # Each page with its size and time, from the folder listings; the few of a
+    # quick update are asked for by name.
+    listed = (list_files(docs, tuple(_MARKUP_TEXT_SUFFIXES), documents=True) if whole
+              else ((p, None) for p in only))
+    pages = {p: state for p, state in listed if is_markup_text_file(p)}
     cache = PageTextCache(archive_root, check_whole=whole) if pages or (whole and (
         Path(archive_root) / '.cache' / 'page-text.sqlite').exists()) else None
     if cache is None or cache.conn is None:
         return 0
     read = 0
     try:
-        unread = [p for p in pages if not cache.is_fresh(p)]
+        unread = [p for p, state in pages.items() if not cache.is_fresh(p, state)]
         if on_many is not None and len(unread) > many:
             on_many(len(unread))
         for page in unread:
             try:
-                cache.text(page)
+                cache.text(page, pages[page])
                 read += 1
             except OSError:
                 continue
@@ -27965,6 +27980,111 @@ def walk_documents(documents_root: Path, suffix: str | None = None, on_error=Non
     them as unlisted. A backup still copies them (it walks the root itself)."""
     return walk_files(documents_root, suffix=suffix, on_error=on_error,
                       skip_top=(DOCUMENTS_SET_ASIDE_DIR,))
+
+
+class FileState(NamedTuple):
+    """The size and time a file had when it was looked at, to tell later
+    whether it has changed since."""
+    size: int
+    mtime_ns: int
+
+
+def list_files(root: Path, suffixes: tuple[str, ...], on_error=None, documents: bool = False
+               ) -> Iterator[tuple[Path, FileState | None]]:
+    """The files under `root` whose name ends in one of `suffixes` (lower
+    case), each with its size and time: the files of `walk_files`, or of
+    `walk_documents` when `root` is the `documents` folder, in no fixed order.
+
+    The size and time come from the folder's own listing. On Windows that is
+    no further question to the disk. Asking for each file by its name is one,
+    and on a hard disk 100,000 of them take up to half a minute.
+
+    What a listing says can be late there: while another program has the file
+    open for writing, and for a file with two names (a hard link) that was
+    changed under the other one. Keep what a listing said and compare it with
+    what a later listing says, as the index does (`record_path_manifest`).
+    The listing is right again once the program closes the file, and the file
+    counts as changed then. For the other name it is right again once the file
+    is opened under this one.
+
+    None stands for a size and time that cannot be had: a link to nothing."""
+    if not root.is_dir():
+        return
+    skip = frozenset({os.path.normcase(DOCUMENTS_SET_ASIDE_DIR)} if documents else ())
+    for _rel, entry in _scan_entries(os.fspath(root), lambda name: name.lower().endswith(suffixes),
+                                     skip, on_error):
+        yield Path(entry.path), _entry_state(entry)
+
+
+def _entry_state(entry: os.DirEntry) -> FileState | None:
+    st = _entry_stat(entry)
+    return None if st is None else FileState(st.st_size, st.st_mtime_ns)
+
+
+def file_state(path: str | Path) -> FileState | None:
+    """The size and time of one file, asked of the disk by its name; None when
+    it is not there. For many files, `list_files` or `FolderListings`."""
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):   # ValueError: a mistyped path no system can open
+        return None
+    return FileState(st.st_size, st.st_mtime_ns)
+
+
+class FolderListings:
+    """What the listing of its folder says about a file, for a caller that
+    has the names of many files: each folder is listed once, when the first of
+    its files is asked about.
+
+    A name in the listing that is not a link is there, and the listing carries
+    its size and time (`list_files` says when those can be late). Anything
+    else (a link, a name that differs from the listed one, a folder that
+    lists with an error other than "not there") is asked of the disk by its
+    name, so the answer is the one that would give."""
+
+    def __init__(self) -> None:
+        self._folders: dict[str, dict[str, os.DirEntry] | None | bool] = {}
+
+    def entry(self, text: str) -> tuple[os.DirEntry | None, bool]:
+        """(DirEntry or None, whether that answer can be trusted)."""
+        folder, name = os.path.split(text)
+        if name in ('', '.', '..'):
+            return None, False
+        if folder not in self._folders:
+            try:
+                with os.scandir(folder or '.') as entries:
+                    self._folders[folder] = {os.path.normcase(e.name): e
+                                             for e in entries}
+            except (FileNotFoundError, NotADirectoryError):
+                self._folders[folder] = False   # no folder, so no file in it
+            except (OSError, ValueError):       # ValueError: a mistyped path
+                self._folders[folder] = None    # ask each file
+        listing = self._folders[folder]
+        if listing is False:
+            return None, True
+        if listing is None:
+            return None, False
+        entry = listing.get(os.path.normcase(name))
+        if entry is None:
+            return None, False
+        try:
+            plain = not entry.is_symlink() and not (
+                getattr(entry, 'is_junction', lambda: False)())
+        except OSError:
+            plain = False
+        return (entry, True) if plain else (None, False)
+
+    def state(self, path: str | Path) -> FileState | None:
+        """The file's size and time, or None when it is not there."""
+        text = os.fspath(path)
+        entry, sure = self.entry(text)
+        if not sure:
+            return file_state(text)
+        if entry is None:
+            return None
+        # A folder's listed size is not the one asked for by its name.
+        plain_file = entry.is_file(follow_symlinks=False)
+        return _entry_state(entry) if plain_file else file_state(text)
 
 
 # `walk_files`/`unreadable_dir_recorder` close the "a folder that would not

@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import sys
 import tracemalloc
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 _WHO = ('father', 'mother', 'son', 'daughter', 'infant')
@@ -151,3 +153,31 @@ def most_memory(call) -> tuple[object, int]:
         return result, tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
+
+
+@contextlib.contextmanager
+def files_asked_about():
+    """The files whose size, time or presence is asked of the disk by name, in
+    a list. What a folder listing says of its files (`DirEntry`) is not
+    counted, though Linux asks the disk again for it: on Windows the listing
+    carries the answer, so the count means the same on every system.
+
+    One call can be listed twice, since `os.path.getmtime` asks `os.stat`. So
+    compare two counts, and do not read one as an exact number."""
+    asked: list[str] = []
+
+    def noting(real):
+        def ask(path, *args, **kwargs):
+            asked.append(str(path))
+            return real(path, *args, **kwargs)
+        return ask
+
+    with contextlib.ExitStack() as patches:
+        for module, names in ((os, ('stat', 'lstat')),
+                              (Path, ('stat', 'lstat')),
+                              (os.path, ('getmtime', 'getsize', 'exists', 'lexists',
+                                         'isfile', 'isdir', 'islink'))):
+            for name in names:
+                patches.enter_context(
+                    mock.patch.object(module, name, noting(getattr(module, name))))
+        yield asked

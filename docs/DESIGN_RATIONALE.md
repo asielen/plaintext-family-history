@@ -933,3 +933,16 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Moving the index's code into a file of its own.** The same functions serve every tool, and a file kept pure by habit is a rule somebody has to remember.
 - **Keeping the answer in `manifest.json`.** An installed archive has the tools and no manifest. A file beside the tools arrives with them.
 - **Following the code while it runs, to list what it calls.** A run sees only what one archive needs. It is the test of the list, not the list.
+
+---
+
+## 48. A search asks the folders which files have changed, not each file
+
+**The rule.** A text search compares the size and time of every file with those it kept, and takes both from the listing of the folder (TOOLING §4a). Only a link, or a name the folder does not list as written, is asked about by itself.
+
+**Why.** On a Windows PC with a hard disk, asking for 100,000 files one by one takes a quarter to half a minute, at every search, while the listing that finds new files already carries the answer. The index and the other kept lists read it there too.
+
+**Rejected.**
+
+- **Asking about each file that may be out of date.** Windows can give the old size and time while another program has the file open for writing, and for a file with two names. The listing does not say which files those are, so all of them would have to be asked. The first kind puts itself right when the program closes the file.
+- **Trusting the index's last run.** A letter corrected a minute ago would not be found until the next `fha index`.

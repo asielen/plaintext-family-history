@@ -16,7 +16,9 @@ The list never answers a question itself. It only says which files cannot.
 
 A new file, or one whose size or time has changed, is opened whatever is
 typed, and the list is put right. The folders are listed at every search, so
-a file saved a second ago is found.
+a file saved a second ago is found. The size and time come from that listing
+(`_lib.list_files`): asking the disk for each file by name would take longer
+than the search itself.
 
 The files are kept in batches of a thousand or so. A batch is a set of rows
 in the table `pieces`, each holding some of its pieces with the numbers of the
@@ -50,14 +52,14 @@ from _lib import (
     _PAGE_TEXT_CACHE_VERSION,
     EVENTS_DIR,
     TEXT_SEARCH_SUFFIXES,
+    FileState,
     PageTextCache,
     fold_typed,
     is_markup_text_file,
     is_place_page,
+    list_files,
     place_page_search_text,
     read_searchable_text,
-    walk_documents,
-    walk_files,
 )
 
 # ── CODE MAP ──────────────────────────────────────────────────────────────────
@@ -98,7 +100,7 @@ def _documents_folder(archive_root: Path, fha_config: dict) -> Path:
 
 def searched_folders(archive_root: Path, fha_config: dict, on_error=None):
     """Each folder a text search reads, as (folder, is it the documents
-    folder, its files in order).
+    folder, its files in order, each with its size and time as listed).
 
     The documents folder is read for every plain-text kind a source can hold
     (TEXT_SEARCH_SUFFIXES): transcripts, a family tree exported as a GEDCOM, a
@@ -115,9 +117,13 @@ def searched_folders(archive_root: Path, fha_config: dict, on_error=None):
     ):
         if folder.is_dir():
             # The documents folder without its `_set-aside/` folder (SPEC §12.1).
-            walk = walk_documents if folder == documents else walk_files
             yield folder, folder == documents, sorted(
-                f for f in walk(folder, on_error=on_error) if f.name.lower().endswith(suffixes))
+                list_files(folder, suffixes, on_error, documents=folder == documents),
+                key=_path_of)
+
+
+def _path_of(file: tuple[Path, FileState | None]) -> Path:
+    return file[0]
 
 
 def searched_name(path: Path, archive_root: Path, in_documents: bool) -> str:
@@ -135,13 +141,13 @@ def searched_name(path: Path, archive_root: Path, in_documents: bool) -> str:
         return str(path)
 
 
-def place_files(archive_root: Path) -> list[Path]:
-    """The files in places/ that may be a place's page."""
-    try:
-        return sorted(p for p in (archive_root / 'places').iterdir()
-                      if p.suffix.lower() == '.md' and p.is_file())
-    except OSError:
-        return []
+def place_files(archive_root: Path) -> list[tuple[Path, FileState | None]]:
+    """The files in places/ that may be a place's page, in order, each with
+    its size and time as listed. A page sits directly in places/, never in a
+    folder there."""
+    places = archive_root / 'places'
+    return sorted((file for file in list_files(places, ('.md',))
+                   if file[0].parent == places and file[0].suffix), key=_path_of)
 
 
 def place_list_name(path: Path) -> str:
@@ -150,7 +156,7 @@ def place_list_name(path: Path) -> str:
     return f'place page: {path.name}'
 
 
-def read_place_words(path: Path) -> str | None:
+def read_place_words(path: Path, _state: FileState | None) -> str | None:
     """The owner's own words on a place's page, or None when the file is not
     one (a generated note, a file of his own). Raises OSError."""
     text = path.read_text(encoding='utf-8', errors='ignore')
@@ -266,39 +272,39 @@ class WordList:
             if self._delete():
                 self._open()
 
-    def look_through(self, files: Iterable[tuple[Path, str]], read
+    def look_through(self, files: Iterable[tuple[Path, str, FileState | None]], read
                      ) -> Iterator[tuple[Path, str, str]]:
-        """Open those of `files`, each (path, its name in the list), that can
-        hold what was typed: yields (path, name, words). `read(path)` gives a
-        file's words, or None when they are not for a search. New and changed
-        files are listed on the way, and a long wait for them is announced on
-        stderr, so that it does not look like a hang."""
+        """Open those of `files`, each (path, its name in the list, its size
+        and time), that can hold what was typed: yields (path, name, words).
+        `read(path, state)` gives a file's words, or None when they are not for
+        a search. New and changed files are listed on the way, and a long wait
+        is announced on stderr, so that it does not look like a hang."""
         to_open = []
-        for path, name in files:
-            state = _file_state(path)
+        for path, name, state in files:
             known = self.may_hold(name, state)
             if known is None or (known and not self._only_new):
                 to_open.append((path, name, state, known))
-        new = [path for path, _name, _state, known in to_open if known is None]
-        pages = [path for path in new if is_markup_text_file(path)]
-        unread = sum(1 for path in pages if not self._page_cache().is_fresh(path))
+        unread = sum(1 for path, _name, state, known in to_open if known is None
+                     and is_markup_text_file(path) and not self._page_cache().is_fresh(path, state))
         if unread > _MANY_FILES:
             print(f'Reading {unread} saved web pages for the first time; '
                   'later searches are fast.', file=sys.stderr, flush=True)
-        if self.conn is not None and len(new) - len(pages) > _MANY_FILES:
-            print(f'Reading {len(new) - len(pages)} new or changed files; '
+        new = sum(1 for path, _name, _state, known in to_open
+                  if known is None and not is_markup_text_file(path))
+        if self.conn is not None and new > _MANY_FILES:
+            print(f'Reading {new} new or changed files; '
                   'later searches are fast.', file=sys.stderr, flush=True)
         for path, name, state, known in to_open:
             try:
-                words = read(path)
+                words = read(path, state)
             except OSError:
                 continue
             if known is None:
-                self.add(name, state, words or '')
+                self.add(name, state, words or '')   # `state` is from before the reading
             if words is not None:
                 yield path, name, words
 
-    def may_hold(self, name: str, state: tuple[int, int] | None) -> bool | None:
+    def may_hold(self, name: str, state: FileState | None) -> bool | None:
         """Can the file hold what was typed? None when the list does not know
         the file as it is now (`state`: its size and time), so it must be
         opened, and then listed (`add`)."""
@@ -350,7 +356,7 @@ class WordList:
                 break
         return found or set()
 
-    def read_words(self, path: Path) -> str:
+    def read_words(self, path: Path, state: FileState | None) -> str:
         """A file's words. Raises OSError.
 
         A saved page is read by what it shows and a site's data by its values
@@ -359,14 +365,14 @@ class WordList:
         parsed once, not every search."""
         if not is_markup_text_file(path):
             return read_searchable_text(path)
-        return self._page_cache().text(path)
+        return self._page_cache().text(path, state)
 
     def _page_cache(self) -> PageTextCache:
         if self._pages is None:
             self._pages = PageTextCache(self._root)
         return self._pages
 
-    def add(self, name: str, state: tuple[int, int] | None, text: str) -> None:
+    def add(self, name: str, state: FileState | None, text: str) -> None:
         """List a file by its words. `state` is from before it was read, so that
         a file saved in between counts as changed."""
         if self.conn is None or state is None:
@@ -420,16 +426,19 @@ class WordList:
                 SELECT batch FROM batches b WHERE NOT EXISTS (
                     SELECT 1 FROM files f WHERE f.batch = b.batch))''')
 
-    def forget_gone(self) -> None:
+    def forget_gone(self, there: set[str]) -> None:
         """Drop the files that are no longer on the disk, and those of batches
         that make every search slower: a great many small ones, or a batch
         most of whose files have changed since. The caller lists the files that
-        are still there again, together."""
+        are still there again, together. `there` holds the names the folders
+        gave. The disk is asked about the others only: a file in a folder that
+        would not open is not gone."""
         if self.conn is None:
             return
         try:
             gone = [(name,) for name, in self.conn.execute('SELECT name FROM files')
-                    if not os.path.lexists(self._root / str(name).replace('place page: ', 'places/'))]
+                    if name not in there and not os.path.lexists(
+                        self._root / str(name).replace('place page: ', 'places/'))]
             self.conn.execute('BEGIN IMMEDIATE')
             self.conn.executemany('DELETE FROM files WHERE name = ?', gone)
             self.conn.execute('''DELETE FROM files WHERE batch IN (
@@ -465,32 +474,26 @@ def fill_word_list(archive_root: Path, fha_config: dict) -> None:
     words = WordList(archive_root, None)
     if words.conn is None:
         return
-    if _documents_folder(archive_root, fha_config).is_dir():
-        words.forget_gone()
 
-    def list_files(files, read) -> None:
-        def read_or_leave(path: Path) -> str | None:
+    def leaving_errors(read):
+        def read_or_leave(path: Path, state: FileState | None) -> str | None:
             try:
-                return read(path)
+                return read(path, state)
             except Exception as e:   # the search meets the same file, and answers for it
                 raise OSError(str(e)) from e
-        for _file in words.look_through(files, read_or_leave):
-            pass
+        return read_or_leave
 
     try:
-        for _folder, in_documents, files in searched_folders(archive_root, fha_config):
-            list_files(((p, searched_name(p, archive_root, in_documents)) for p in files),
-                       words.read_words)
-        list_files(((p, place_list_name(p)) for p in place_files(archive_root)),
-                   read_place_words)
+        # The folders are listed once, for what is gone and for what is new.
+        groups = [([(p, searched_name(p, archive_root, in_documents), state) for p, state in files],
+                   words.read_words)
+                  for _folder, in_documents, files in searched_folders(archive_root, fha_config)]
+        groups.append(([(p, place_list_name(p), state) for p, state in place_files(archive_root)],
+                       read_place_words))
+        if _documents_folder(archive_root, fha_config).is_dir():
+            words.forget_gone({name for files, _read in groups for _p, name, _state in files})
+        for files, read in groups:
+            for _file in words.look_through(files, leaving_errors(read)):
+                pass
     finally:
         words.close()
-
-
-def _file_state(path: Path) -> tuple[int, int] | None:
-    """A file's size and time, or None when it cannot be asked for."""
-    try:
-        st = path.stat()
-    except (OSError, ValueError):
-        return None
-    return st.st_size, st.st_mtime_ns
