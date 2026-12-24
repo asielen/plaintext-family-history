@@ -174,9 +174,7 @@ class WhatIsOpened(ArchiveBase):
         def preview() -> None:
             args = process.argparse.ArgumentParser()
             process._add_arguments(args)
-            # The scan for ids already given out reads the archive by itself (`scan_ids_in_tree`).
-            with mock.patch.object(process, 'scan_ids_in_tree', return_value=set()), \
-                    mock.patch.object(process, '_read_many_keywords', lambda ps: {p: [] for p in ps}), \
+            with mock.patch.object(process, '_read_many_keywords', lambda ps: {p: [] for p in ps}), \
                     mock.patch.object(process, '_run_exiftool_read_keywords', lambda p: []):
                 self.assertEqual(process._cmd_process(args.parse_args(
                     [*map(str, paths), '--dry-run', '--root', str(self.root)])), EXIT_CLEAN)
