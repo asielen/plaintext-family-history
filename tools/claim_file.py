@@ -547,8 +547,8 @@ class _Drafts:
             self.not_elsewhere(fields['id'], noted, f'on {record.sid}')
         new_claim = functools.partial(
             self.new_claim, self.root, source_id=record.sid, claim_type=kind, **given, persons=persons,
-            roles=roles, negated=negated, status='suggested', claim_id=noted)
-        made = new_claim(dry_run=self.dry_run, _in_hand=hand)
+            roles=roles, negated=negated, status='suggested')
+        made = new_claim(claim_id=noted, dry_run=self.dry_run, _in_hand=hand)
         if not made.ok:
             raise _Mistake(node, made.messages[-1].text)
         self.remember(made.data['claim'])

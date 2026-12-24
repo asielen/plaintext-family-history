@@ -1185,6 +1185,49 @@ class WhatItSaysTests(_Case):
                 self.assertIn('would not read as it does now', said)
 
 
+# ── A couple who are close family ────────────────────────────────────────────
+
+class CoupleOrFamilyTests(_Case):
+    """A marriage that only lists two people makes them the couple. Nobody
+    ends up married to a recorded parent, child, brother or sister without a
+    line that says so."""
+    PEOPLE = '  new_people:\n    father: {name: Ellis Reed}\n    girl: {name: Nell Reed}\n'
+    MARRIED = '    - {type: marriage, value: Married, persons: [girl, father]}\n'
+    FIRST = f'- source: {BIBLE}\n{PEOPLE}  facts:\n{MARRIED}'
+    HER_BIRTH = (f'- source: {CENSUS}\n  facts:\n    - {{type: birth, value: Born, '
+                 f'role: {{child: {BIBLE}/girl, parent: {BIBLE}/father}}}}\n')
+
+    def both_ways(self, path: Path) -> tuple[int, str]:
+        """The preview, then the run: the same records wait, for the same reasons."""
+        waits = []
+        for more in (['--dry-run'], []):
+            rc, said = self.run_file(path, *more, '--json')
+            waits.append((rc, [(r['source_id'], [re.sub('line [0-9]+|[pc]-[0-9a-z]{10}', '', w['text']) for w in r['why']])
+                               for r in json.loads(said)['data']['records']]))
+        self.assertEqual(*waits)
+        return rc, said
+
+    def mend(self, path: Path, old: str, new: str) -> None:
+        text = path.read_text(encoding='utf-8')
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding='utf-8')
+
+    def test_a_stopped_run_is_finished_when_a_marriage_only_lists_two(self) -> None:
+        path, real, count = self.drafts(CENSUS_RECORD + self.FIRST), claim_file.write_text_exact_atomic, [0]
+
+        def write(target, text):
+            real(target, text)
+            count[0] += 1
+            if count[0] == 1:                           # the ids are noted, and nothing else is written
+                raise KeyboardInterrupt
+        with mock.patch.object(claim_file, 'write_text_exact_atomic', write):
+            self.run_file(path)
+        self.assertIn('id: c-', path.read_text(encoding='utf-8'))
+        rc, said = self.run_file(path)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.values(BIBLE).count('Married'), 1)
+
+
 # ── One look, one index update ───────────────────────────────────────────────
 
 class OneLookTests(unittest.TestCase):
