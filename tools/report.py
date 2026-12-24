@@ -2870,15 +2870,15 @@ def run_report(
         documents_note = '' if documents_seen is None else (
             'Transcripts and attached files were last looked through '
             f'{last_check.when_text(documents_seen)}. To look again now: `fha report --live`.')
-        # The nightly job has stopped, or something stands in its way: without
+        # The daily look has stopped, or something stands in its way: without
         # this line nobody would know why the mornings are slow again.
         old_look = None if live or documents_seen else index.last_finished_look(archive_root)
         if old_look:
             documents_note = (
-                'The nightly job last finished its look through the document folders '
+                'The daily look through the document folders last finished '
                 f'{last_check.when_text(old_look)}, so this report looked through them itself, '
-                'which takes longer. `fha index --catch-up` finishes the look now, or names what '
-                'stands in its way.')
+                'which takes longer. `fha helper` says whether the helper runs. '
+                '`fha index --catch-up` finishes the look now, or names what stands in its way.')
         import helper
         closing_note = '\n\n'.join(filter(None, (index_rebuild_reminder(archive_root),
                                                  helper.trouble(archive_root))))

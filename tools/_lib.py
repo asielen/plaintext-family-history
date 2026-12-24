@@ -44807,7 +44807,7 @@ def index_rebuild_reminder(archive_root: str | Path) -> str:
 
 def index_put_right_text(count: int) -> str:
     """One line for the files whose rows the nightly job found wrong."""
-    return ('The nightly job read part of your records again, and put the index right for '
+    return ('The daily look read part of your records again, and put the index right for '
             f'{count} file{"s" if count != 1 else ""} it did not match.')
 
 
