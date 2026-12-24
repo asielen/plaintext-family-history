@@ -88,14 +88,11 @@ Two *source* records that are one piece of evidence (an index entry and the docu
 
 5. **Verify, once after the last merge or split of the session.**
    ```
-   fha index --changed                   # only when something was edited by hand; the commands above keep the index current
-   fha views timeline <p-survivor>       # the relink moved a whole life onto the survivor, so
-   fha views sources-index <p-survivor>  # regenerate its views; they key on person_id (sources-index
-   fha views draft-queue <p-survivor>    # refreshes the survivor's own ## Sources section in place),
-                                          # so the relinked claims and sources appear only after a refresh
-   fha lint --changed                    # plain `fha lint` in an archive without Git
+   fha index --changed                         # only when something was edited by hand; the commands above keep the index current
+   fha views refresh --around <p-id> <p-id> …  # every survivor of a merge and both people of every split
+   fha lint --changed                          # plain `fha lint` in an archive without Git
    ```
-   After a split, refresh both people in one run instead: `fha views refresh --around <p-id> <p-id>`. If the survivor is a stub, skip `timeline` and `draft-queue` (stubs carry no companion views for those, SPEC §16), but still run `sources-index`: it works on a stub too, so the relinked sources show up in its `## Sources` section right away instead of waiting for promotion. Confirm **no new W107** beyond the expected gradual-cleanup list (no claim names the merged person directly, because the relink moved every one, and only the loose prose mentions remain), and **no new W115** (a `relationships:` entry stranded on the tombstone, or a folded kin edge missing from the survivor's block). Report plainly: "I merged the duplicate into Thomas's record. His file is the one home for him, the old file is kept and marked as merged, and nothing new points at the old ID."
+   Name them all in the one refresh, those of the first merge of the session too: a merge moves a whole life onto the survivor, and the timeline and the list of sources show it only after a refresh. It works for a stub as well. Confirm **no new W107** beyond the expected gradual-cleanup list (no claim names the merged person directly, because the relink moved every one, and only the loose prose mentions remain), and **no new W115** (a `relationships:` entry stranded on the tombstone, or a folded kin edge missing from the survivor's block). Report plainly: "I merged the duplicate into Thomas's record. His file is the one home for him, the old file is kept and marked as merged, and nothing new points at the old ID."
 
 ## Guardrails
 
