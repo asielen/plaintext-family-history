@@ -686,7 +686,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    GENERATED_PREFIX, is_generated_text, is_generated_file - GENERATED-header ownership test
 #    generated_marker_date, generated_text_differs - the date in a GENERATED marker
 #                                 means "last changed": a rewrite differing only there is skipped
-#    notes_fts_rowids_by_path, delete_notes_fts_path - drop one file's search rows by rowid
+#    fts_rowids, delete_fts_rows - find or drop one file's search rows by row id
 #
 #  Restricted places (SPEC §15): no page, link or pin for a private address
 #    place_marker_text         - a registry `restricted:` value as the index keeps it
@@ -27917,7 +27917,7 @@ def refresh_research_log_text(conn: sqlite3.Connection, log_path: Path, log_rel:
     An index without that table (an old or partial one) is left alone."""
     try:
         content = log_path.read_text(encoding='utf-8')
-        conn.execute('DELETE FROM notes_fts WHERE path=?', (log_rel,))
+        delete_fts_rows(conn, 'notes_fts', log_rel)
         conn.execute('INSERT INTO notes_fts(path, content) VALUES (?,?)', (log_rel, content))
     except (sqlite3.Error, OSError, UnicodeDecodeError):
         pass
@@ -38641,37 +38641,30 @@ def _index_tables_with_path_column(conn: sqlite3.Connection) -> list[str]:
     return out
 
 
-def notes_fts_rowids_by_path(conn: sqlite3.Connection) -> dict[str, list[int]]:
-    """Every `notes_fts` row id, grouped by the file path it holds text for.
+def fts_rowids(conn: sqlite3.Connection, table: str, value: str,
+               column: int = 0) -> list[int]:
+    """The rows of a full-text table (`notes_fts`, `transcripts_fts`) whose
+    column number `column` is exactly `value`: one file's text, or one source's
+    transcripts.
 
-    `notes_fts` is an FTS5 table, and FTS5 keeps no index on an ordinary
-    column, so `DELETE ... WHERE path=?` reads the whole table, text and all,
-    every time. On a large archive that one statement, run once per profile,
-    was most of a several-minute `fha views refresh`. Reading the ids once and
-    deleting by rowid (which FTS5 does index) turns each delete into a lookup.
-    Pass the result to `delete_notes_fts_path` for each file.
-
-    The caller must already hold the write lock (`BEGIN IMMEDIATE` inside its
-    `with conn:` block) before calling this. Otherwise an `fha index` rebuild
-    in another process, the workbench beside the CLI for one, can renumber
-    the rows between this read and the deletes, and a stale id would delete
-    another file's search text."""
-    out: dict[str, list[int]] = {}
-    for rowid, path in conn.execute('SELECT rowid, path FROM notes_fts'):
-        out.setdefault(path, []).append(rowid)
-    return out
+    A full-text table keeps no index on an ordinary column, so `WHERE path=?`
+    on it reads the text of every record in the archive. FTS5 keeps the same
+    rows, under the same row ids, in the plain table `<table>_content` with the
+    columns named c0, c1, ..., and `fha index` puts a lookup on the ones asked
+    here (`index._DDL`)."""
+    return [row[0] for row in conn.execute(
+        f'SELECT id FROM {table}_content WHERE c{column}=?', (value,))]
 
 
-def delete_notes_fts_path(
-    conn: sqlite3.Connection, rowids: dict[str, list[int]], rel: str,
-) -> None:
-    """Delete one file's `notes_fts` rows, found by exact path in `rowids`
-    (from `notes_fts_rowids_by_path`), and forget them there so a second call
-    for the same path in one pass deletes nothing twice. A caller that then
-    inserts the file's new text records the new row id with
-    `rowids.setdefault(rel, []).append(cursor.lastrowid)`."""
-    for rowid in rowids.pop(rel, ()):
-        conn.execute('DELETE FROM notes_fts WHERE rowid=?', (rowid,))
+def delete_fts_rows(conn: sqlite3.Connection, table: str, value: str) -> None:
+    """Delete the rows of a full-text table whose first column is `value`: a
+    file's search text (`notes_fts`) or a source's transcripts
+    (`transcripts_fts`). See `fts_rowids`.
+
+    The caller already holds the write lock, so no `fha index` in another
+    window can renumber the rows between the look and the delete."""
+    for rowid in fts_rowids(conn, table, value):
+        conn.execute(f'DELETE FROM {table} WHERE rowid=?', (rowid,))
 
 
 def relocate_person_in_index(
@@ -38736,6 +38729,12 @@ def relocate_person_in_index(
                 if old_rel == new_rel:
                     continue
                 for table in tables:
+                    if table in ('notes_fts', 'transcripts_fts'):
+                        column = 0 if table == 'notes_fts' else 1
+                        for rowid in fts_rowids(conn, table, old_rel, column):
+                            conn.execute(f'UPDATE {table} SET path=? WHERE rowid=?',
+                                         (new_rel, rowid))
+                        continue
                     conn.execute(
                         f'UPDATE "{table}" SET path=? WHERE path=?', (new_rel, old_rel))
                 manifest_updates[Path(old).relative_to(archive_root).as_posix()] = None
@@ -38755,7 +38754,7 @@ def relocate_person_in_index(
                     body = read_record(new_research).get('body') or ''
                 except Exception:
                     body = ''
-                delete_notes_fts_path(conn, notes_fts_rowids_by_path(conn), rel)
+                delete_fts_rows(conn, 'notes_fts', rel)
                 if body.strip():
                     conn.execute(
                         'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, body))
@@ -38892,23 +38891,21 @@ def sync_generated_view_rows(
         try:
             with conn:
                 # Write lock first: the row ids must not change before the
-                # deletes (see `notes_fts_rowids_by_path`).
+                # deletes (see `delete_fts_rows`).
                 conn.execute('BEGIN IMMEDIATE')
-                fts_rowids = notes_fts_rowids_by_path(conn)
                 for rel, _pid, _kind in targets_removed:
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     conn.execute('DELETE FROM person_files WHERE path=?', (rel,))
                 for row in targets_written:
                     rel = row['rel']
                     # Delete before rewrite: notes_fts is an FTS5 table with no
                     # unique key, so a plain insert would stack a second body
                     # row for the same path on every regeneration.
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     if row['body'].strip():
-                        cur = conn.execute(
+                        conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)',
                             (rel, row['body']))
-                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
                     if row['is_person_record']:
                         # Her `person_files` row says 'profile' and must keep
                         # saying it: person_files is keyed by (person_id, kind,
@@ -38990,9 +38987,8 @@ def resync_person_profile_rows(
         try:
             with conn:
                 # Write lock first: the row ids must not change before the
-                # deletes (see `notes_fts_rowids_by_path`).
+                # deletes (see `delete_fts_rows`).
                 conn.execute('BEGIN IMMEDIATE')
-                fts_rowids = notes_fts_rowids_by_path(conn)
                 for path in paths:
                     try:
                         rel = str(path.relative_to(archive_root))
@@ -39020,12 +39016,11 @@ def resync_person_profile_rows(
                     # Delete before rewrite: notes_fts is an FTS5 table with no
                     # unique key, so a plain insert would stack a second body
                     # row for the same path on every refresh.
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     if body.strip():
-                        cur = conn.execute(
+                        conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)',
                             (rel, body))
-                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
                     try:
                         resynced_mtimes[Path(rel).as_posix()] = path.stat().st_mtime
                     except OSError:
@@ -39135,7 +39130,6 @@ def resync_place_page_rows(
         try:
             with conn:
                 conn.execute('BEGIN IMMEDIATE')
-                fts_rowids = notes_fts_rowids_by_path(conn)
                 alias_map = resolve_map_from_aliases(conn)
                 for path in removed:
                     try:
@@ -39143,7 +39137,7 @@ def resync_place_page_rows(
                     except ValueError:
                         had_error = True
                         continue
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
                     mtimes[Path(rel).as_posix()] = None
                 for path in paths:
@@ -39153,7 +39147,7 @@ def resync_place_page_rows(
                     except (ValueError, OSError, UnicodeDecodeError):
                         had_error = True
                         continue
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
                     if not is_place_page(path, text):
                         # No longer a page (its `aliases:` lost the ID): its
@@ -39162,9 +39156,8 @@ def resync_place_page_rows(
                         continue
                     search = place_page_search_text(text)
                     if search:
-                        cur = conn.execute(
+                        conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, search))
-                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
                     rows = citation_rows(place_page_prose_lines(text), alias_map)
                     conn.executemany(
                         'INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',

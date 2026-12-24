@@ -168,12 +168,11 @@ from _lib import (
     _is_generated_companion_parts,
     _scan_md_entries,
     is_place_page_file,
-    delete_notes_fts_path,
+    delete_fts_rows,
     event_files,
     locate_claim_records,
     manifest_diff,
     record_freshness_snapshot,
-    notes_fts_rowids_by_path,
     read_path_manifest,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
@@ -634,6 +633,38 @@ CREATE INDEX IF NOT EXISTS idx_source_people_person_id ON source_people(person_i
 -- `fha report` asks for each lead's past searches, and the site for each
 -- person's: thousands of questions on a big archive.
 CREATE INDEX IF NOT EXISTS idx_search_log_person_id ON search_log(person_id);
+-- The quick update (`update_index`) forgets and reads again the rows of a few
+-- changed files. These find a file's or a record's rows, so that saving one
+-- record reads that record's rows and not every table whole.
+CREATE INDEX IF NOT EXISTS idx_persons_path ON persons(path);
+CREATE INDEX IF NOT EXISTS idx_persons_merged_into ON persons(merged_into)
+  WHERE merged_into IS NOT NULL AND merged_into != '';
+CREATE INDEX IF NOT EXISTS idx_person_files_path ON person_files(path);
+CREATE INDEX IF NOT EXISTS idx_person_variants_person_id ON person_variants(person_id);
+CREATE INDEX IF NOT EXISTS idx_person_face_tags_person_id ON person_face_tags(person_id);
+CREATE INDEX IF NOT EXISTS idx_person_external_person_id ON person_external(person_id);
+CREATE INDEX IF NOT EXISTS idx_sources_path ON sources(path);
+CREATE INDEX IF NOT EXISTS idx_source_places_source_id ON source_places(source_id);
+-- A place page asks for the sources at its place; it reads every source's
+-- places for that when only the lookup above is there.
+CREATE INDEX IF NOT EXISTS idx_source_places_place_id ON source_places(place_id);
+CREATE INDEX IF NOT EXISTS idx_source_copies_source_id ON source_copies(source_id);
+CREATE INDEX IF NOT EXISTS idx_source_named_as_source_id ON source_named_as(source_id);
+CREATE INDEX IF NOT EXISTS idx_claim_role_people_claim_id ON claim_role_people(claim_id);
+CREATE INDEX IF NOT EXISTS idx_claim_links_claim_id ON claim_links(claim_id);
+CREATE INDEX IF NOT EXISTS idx_aliases_alias ON aliases(alias);
+CREATE INDEX IF NOT EXISTS idx_aliases_canonical_id ON aliases(canonical_id);
+CREATE INDEX IF NOT EXISTS idx_citations_path ON citations(path);
+CREATE INDEX IF NOT EXISTS idx_citations_token ON citations(token);
+CREATE INDEX IF NOT EXISTS idx_search_log_path ON search_log(path);
+CREATE INDEX IF NOT EXISTS idx_hypotheses_path ON hypotheses(path);
+-- A full-text table finds words, not files: asked for one file's rows, it reads
+-- the text of every record. FTS5 keeps that text in a plain table beside it,
+-- `<name>_content`, whose columns c0, c1, ... are the full-text table's own in
+-- order, and an ordinary index on it answers at once (`_lib.fts_rowids`).
+CREATE INDEX IF NOT EXISTS idx_notes_fts_path ON notes_fts_content(c0);
+CREATE INDEX IF NOT EXISTS idx_transcripts_fts_source_id ON transcripts_fts_content(c0);
+CREATE INDEX IF NOT EXISTS idx_transcripts_fts_path ON transcripts_fts_content(c1);
 """
 
 # One home for the vocabulary: `_lib.SOCIAL_TIE_SUBTYPES` is both the set of
@@ -769,6 +800,11 @@ _TABLES = (
 )
 _REBUILD_WAIT_SECONDS = 600
 
+# Memory for the pages of the index a build or update has open, in KB. SQLite's
+# own choice is 2 MB, so on an index of several GB it wrote pages out and read
+# them back over and over. Only what is used is taken.
+_INDEX_CACHE_KB = 256 * 1024
+
 
 def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
     """The index, open, with every table it needs.
@@ -781,6 +817,7 @@ def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
     cache_dir.mkdir(parents=True, exist_ok=True)
     db_path = cache_dir / 'index.sqlite'
     conn = sqlite3.connect(str(db_path))
+    conn.execute(f'PRAGMA cache_size=-{_INDEX_CACHE_KB}')
     if start_over:
         # It waits for another command's update, which can take minutes too. It
         # asks once a second, so Ctrl+C is heard.
@@ -2298,8 +2335,10 @@ def _clear_event_rows(conn: sqlite3.Connection) -> None:
     `upsert_source` can re-read the events after a source's claims change:
     a member claim that now names another person must show on the event at
     once, as it would after a full rebuild."""
-    conn.execute('DELETE FROM notes_fts WHERE path IN (SELECT path FROM events)')
-    conn.execute("DELETE FROM aliases WHERE canonical_id LIKE 'e-%'")
+    for (path,) in conn.execute('SELECT path FROM events').fetchall():
+        delete_fts_rows(conn, 'notes_fts', path)
+    # GLOB, not LIKE: LIKE ignores letter case, so it cannot use the lookup.
+    conn.execute("DELETE FROM aliases WHERE canonical_id GLOB 'e-*'")
     for table in ('events', 'event_people', 'event_sources', 'event_claims'):
         conn.execute(f'DELETE FROM {table}')
 
@@ -3211,7 +3250,7 @@ def upsert_source(
             conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))
             if source_path:
                 conn.execute('DELETE FROM citations WHERE path=?', (source_path,))
-                conn.execute('DELETE FROM notes_fts WHERE path=?', (source_path,))
+                delete_fts_rows(conn, 'notes_fts', source_path)
                 conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?',
                              (source_path,))
             conn.execute('DELETE FROM sources WHERE id=?', (sid,))
@@ -3234,7 +3273,7 @@ def upsert_source(
             conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
             # Forward-safety: drop any transcript rows for this source so a future
             # transcript-indexing pass cannot leave stale FTS content behind.
-            conn.execute('DELETE FROM transcripts_fts WHERE source_id=?', (sid,))
+            delete_fts_rows(conn, 'transcripts_fts', sid)
 
             # Resolve map for this source's name-first frontmatter links and
             # claims. Persons/places are unchanged on an upsert, so the
@@ -4319,7 +4358,7 @@ def _forget_working_answers(conn: sqlite3.Connection, rel_paths) -> None:
         conn.execute('DELETE FROM search_log WHERE path=?', (rel,))
 
 
-def _forget_person_file(conn: sqlite3.Connection, rel: str, fts_rowids) -> None:
+def _forget_person_file(conn: sqlite3.Connection, rel: str) -> None:
     """Drop every row a person file put in the index (`_index_person`), by
     its stored path. Its citations go with the citation re-scan."""
     row = conn.execute('SELECT id FROM persons WHERE path=?', (rel,)).fetchone()
@@ -4331,15 +4370,13 @@ def _forget_person_file(conn: sqlite3.Connection, rel: str, fts_rowids) -> None:
         conn.execute('DELETE FROM persons WHERE id=?', (pid,))
     conn.execute('DELETE FROM person_files WHERE path=?', (rel,))
     conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?', (rel,))
-    delete_notes_fts_path(conn, fts_rowids, rel)
+    delete_fts_rows(conn, 'notes_fts', rel)
     _forget_working_answers(conn, (rel,))
 
 
-def _forget_source_file(conn: sqlite3.Connection, rel: str, fts_rowids,
-                        transcript_sids: list[str]) -> None:
+def _forget_source_file(conn: sqlite3.Connection, rel: str) -> None:
     """Drop every row a source file put in the index (`_index_source`), by
-    its stored path. Its transcript rows are dropped in one pass afterwards
-    (`transcript_sids`), its citations with the citation re-scan."""
+    its stored path. Its citations go with the citation re-scan."""
     row = conn.execute('SELECT id FROM sources WHERE path=?', (rel,)).fetchone()
     if row:
         sid = row[0]
@@ -4352,9 +4389,9 @@ def _forget_source_file(conn: sqlite3.Connection, rel: str, fts_rowids,
                       'source_copies', 'source_named_as'):
             conn.execute(f'DELETE FROM {table} WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
-        transcript_sids.append(sid)
+        delete_fts_rows(conn, 'transcripts_fts', sid)
     conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path=?', (rel,))
-    delete_notes_fts_path(conn, fts_rowids, rel)
+    delete_fts_rows(conn, 'notes_fts', rel)
 
 
 def _index_note_file(conn: sqlite3.Connection, path: Path, archive_root: Path,
@@ -4693,7 +4730,6 @@ def _apply_targeted(
     # Claim aliases are re-registered from every citation at the end, as the
     # full rebuild does; until then the maps below must not see them.
     conn.execute("DELETE FROM aliases WHERE kind = 'claim'")
-    fts_rowids = notes_fts_rowids_by_path(conn)
 
     # 0. Places: the whole list, read again as a rebuild reads it. A name or
     # alternate name that changed then shows in the alias maps below, so the
@@ -4705,7 +4741,7 @@ def _apply_targeted(
         for table in ('places', 'place_names', 'place_history'):
             conn.execute(f'DELETE FROM {table}')
         # `_index_places` files its notes under this literal path.
-        delete_notes_fts_path(conn, fts_rowids, 'places/places.yaml')
+        delete_fts_rows(conn, 'notes_fts', 'places/places.yaml')
         places_printed: list[str] = []
         place_warnings = _index_places(conn, root, places_printed)
         printed.extend(places_printed)
@@ -4716,7 +4752,7 @@ def _apply_targeted(
     if by_kind['place_page']:
         pages = set(place_page_files(root))
         for rel in by_kind['place_page']:
-            delete_notes_fts_path(conn, fts_rowids, _native(rel))
+            delete_fts_rows(conn, 'notes_fts', _native(rel))
             citation_paths.add(rel)
             path = root / rel
             if path not in pages:
@@ -4747,7 +4783,7 @@ def _apply_targeted(
 
     # 1. People: forget each file's rows, then read the file again.
     for rel in by_kind['person']:
-        _forget_person_file(conn, _native(rel), fts_rowids)
+        _forget_person_file(conn, _native(rel))
         citation_paths.add(rel)
     known_people = dict(conn.execute('SELECT id, path FROM persons'))
     known_files = {(p, k): path for p, k, path in conn.execute(
@@ -4773,7 +4809,6 @@ def _apply_targeted(
     # 2. Sources: the changed ones, plus every source that mentions a name or
     # id whose meaning the people and places above changed (a rename, a new
     # namesake, an alias, a merge, a deletion).
-    transcript_sids: list[str] = []
     new_pl = _alias_map_without_claims(conn, ('P', 'L'))
     new_survivors = _merge_survivors(conn)
     moved = {p for p in old_survivors.keys() | new_survivors.keys()
@@ -4802,12 +4837,8 @@ def _apply_targeted(
         referrers.append(rel)
     kin_touched = _holds_kin_claims(conn, by_kind['source'] + referrers)
     for rel in by_kind['source'] + referrers:
-        _forget_source_file(conn, _native(rel), fts_rowids, transcript_sids)
+        _forget_source_file(conn, _native(rel))
         citation_paths.add(rel)
-    for start in range(0, len(transcript_sids), 500):
-        chunk = transcript_sids[start:start + 500]
-        conn.execute('DELETE FROM transcripts_fts WHERE source_id IN '
-                     f'({",".join("?" * len(chunk))})', chunk)
     known_sources = dict(conn.execute('SELECT id, path FROM sources'))
     known_claims = {r[0] for r in conn.execute('SELECT id FROM claims')}
     for rel in by_kind['source'] + referrers:
@@ -4837,7 +4868,7 @@ def _apply_targeted(
     # research log are re-read whole, as `_index_notes` reads them.
     if by_kind['note']:
         for rel in by_kind['note']:
-            delete_notes_fts_path(conn, fts_rowids, _native(rel))
+            delete_fts_rows(conn, 'notes_fts', _native(rel))
             citation_paths.add(rel)
         _forget_working_answers(conn, ('notes/questions.md',
                                        _native('notes/research-log.md')))

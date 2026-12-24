@@ -1,0 +1,394 @@
+"""
+Saving one record costs the same in a small archive and in a large one.
+
+A quick update (`index.update_index`) after one small change should touch only
+the rows that change concerns. These tests count what it does, never how long
+it takes: the steps SQLite carries out (`set_progress_handler`), and the record
+files opened. Each count is taken on a made-up archive and on one several times
+as large, whose extra records have nothing to do with the change, and must not
+grow with the archive.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import _lib  # noqa: E402
+import index  # noqa: E402
+from index_equivalence import (  # noqa: E402
+    assert_matches_full_rebuild, index_differences, index_table_rows,
+)
+
+SMALL, LARGE = 40, 320
+STEP = 20   # count SQLite's steps in twenties: enough detail, little overhead
+
+
+def _rid(kind: str, n: int) -> str:
+    """The nth made-up id of a kind: `s-000000007x` and so on."""
+    return f'{kind}-{n:08d}zz'
+
+
+def _person_rel(n: int) -> str:
+    return f'people/stubs/hartley__test{n}_{_rid("p", n)}.md'
+
+
+def _source_rel(n: int) -> str:
+    return f'sources/other/record-{n}_{_rid("s", n)}.md'
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode('utf-8'))
+    os.utime(path, (1_700_000_000, 1_700_000_000))
+
+
+def _source_text(n: int) -> str:
+    """Record n: its own four people, a birth, a marriage, a death and a plain
+    fact about them, named by name and by id, and links in its notes."""
+    a, b, c, d = (n * 4 + k for k in range(4))
+    return f"""---
+id: {_rid('s', n)}
+aliases: [{_rid('s', n)}, record-{n}]
+title: Record {n}
+source_type: other
+people: ["[[Test{a} Hartley]]", {_rid('p', b)}, Test{c} Hartley]
+created: 2026-12-04
+---
+
+## Claims
+```yaml
+- value: Test{a} was born to Test{b} and Test{c}
+  id: {_rid('c', n * 4)}
+  type: birth
+  persons: ["[[Test{a} Hartley]]", {_rid('p', b)}, Test{c} Hartley]
+  roles: {{child: {_rid('p', a)}, parent: [{_rid('p', b)}, Test{c} Hartley]}}
+  date: 1900
+  status: accepted
+- value: Test{b} married Test{c}
+  id: {_rid('c', n * 4 + 1)}
+  type: marriage
+  persons: [{_rid('p', b)}, {_rid('p', c)}]
+  roles: {{spouse: [{_rid('p', b)}, {_rid('p', c)}]}}
+  date: 1899
+  status: accepted
+- value: Test{b} died
+  id: {_rid('c', n * 4 + 2)}
+  type: death
+  persons: [{_rid('p', b)}]
+  date: 1950
+  status: accepted
+- value: Test{d} lived in Fairview
+  id: {_rid('c', n * 4 + 3)}
+  type: residence
+  persons: ["[[Test{d} Hartley]]"]
+  date: 1910
+  status: suggested
+```
+
+## Notes
+About [[Test{d} Hartley]]; see [[{_rid('c', n * 4)}]] and [[record-{n}]].
+"""
+
+
+def make_archive(root: Path, sources: int) -> None:
+    """An archive of `sources` records and four people for each."""
+    _write(root, 'fha.yaml', 'name: Cost test\n')
+    _write(root, 'places/places.yaml', '[]\n')
+    for n in range(sources * 4):
+        _write(root, _person_rel(n), f"""---
+id: {_rid('p', n)}
+name: Test{n} Hartley
+living: false
+tier: stub
+---
+
+# Test{n} Hartley
+
+A made-up person.
+""")
+    for n in range(sources):
+        _write(root, _source_rel(n), _source_text(n))
+
+
+class _CountingConnection(sqlite3.Connection):
+    steps = 0
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if 'index.sqlite' in str(args[0]):
+            self.set_progress_handler(self._count, STEP)
+
+    @staticmethod
+    def _count() -> int:
+        _CountingConnection.steps += 1
+        return 0
+
+
+@contextlib.contextmanager
+def counted():
+    """Count, inside the block, SQLite's steps on the index and the `.md`
+    files opened: `{'steps': n, 'files': n}`, filled in at the end."""
+    out: dict[str, int] = {'steps': 0, 'files': 0}
+    real_connect, real_open = sqlite3.connect, Path.open
+    real_builtin = open
+
+    def connect(*args, **kwargs):
+        kwargs.setdefault('factory', _CountingConnection)
+        return real_connect(*args, **kwargs)
+
+    def path_open(path, *args, **kwargs):
+        out['files'] += path.suffix == '.md'
+        return real_open(path, *args, **kwargs)
+
+    def plain_open(file, *args, **kwargs):
+        out['files'] += str(file).endswith('.md')
+        return real_builtin(file, *args, **kwargs)
+
+    _CountingConnection.steps = 0
+    with mock.patch.object(sqlite3, 'connect', connect), \
+            mock.patch.object(Path, 'open', path_open), \
+            mock.patch('builtins.open', plain_open):
+        yield out
+    out['steps'] = _CountingConnection.steps * STEP
+
+
+class UpdateCostTests(unittest.TestCase):
+    """Each test makes the same change in both archives and compares."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.template: dict[int, Path] = {}
+        for size in (SMALL, LARGE):
+            root = Path(cls._tmp.name) / f'template-{size}'
+            make_archive(root, size)
+            index.build_index(root, {})
+            # The noted `id:` lines, so that the update reads no other file for
+            # them (`index._IdLineCache`).
+            for top in ('people', 'sources'):
+                index._files_declaring(root, top, ['s-0000000000'])
+            cls.template[size] = root
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def setUp(self) -> None:
+        self._own = tempfile.TemporaryDirectory()
+        self.addCleanup(self._own.cleanup)
+
+    def cost(self, change) -> dict[int, dict[str, int]]:
+        """{archive size: what the update after `change(root)` cost}. `change`
+        returns the paths it wrote. The larger archive's index is compared
+        with a full rebuild."""
+        out: dict[int, dict[str, int]] = {}
+        for size, template in self.template.items():
+            root = Path(self._own.name) / str(size)
+            shutil.copytree(template, root)
+            paths = change(root)
+            with counted() as cost:
+                result = index.update_index(root, {}, paths=paths)
+            self.assertIsNone(result.data['fallback'])
+            out[size] = dict(cost)
+        assert_matches_full_rebuild(self, root, {})
+        return out
+
+    def assert_flat(self, cost: dict[int, dict[str, int]], what: str,
+                    allow: float = 1.3) -> None:
+        """Eight times the archive: no more than `allow` times the work (a
+        lookup in a bigger table takes a step or two more)."""
+        small, large = cost[SMALL][what], cost[LARGE][what]
+        self.assertLessEqual(large, small * allow + 200, f'{what}: {cost}')
+
+    @staticmethod
+    def edit(root: Path, rel: str, old: str, new: str) -> list[Path]:
+        path = root / rel
+        text = path.read_text(encoding='utf-8')
+        assert old in text, old
+        path.write_bytes(text.replace(old, new).encode('utf-8'))
+        return [path]
+
+    # ── Finding one file's rows ──────────────────────────────────────────────
+
+    def rows_cost(self, forget) -> dict[int, dict[str, int]]:
+        """{archive size: the steps `forget(conn)` took}, rolled back after."""
+        out = {}
+        for size, template in self.template.items():
+            with counted() as cost:
+                conn = sqlite3.connect(str(template / '.cache' / 'index.sqlite'))
+                conn.execute('BEGIN IMMEDIATE')
+                before = conn.total_changes
+                forget(conn)
+                self.assertGreater(conn.total_changes, before)
+                conn.rollback()
+                conn.close()
+            out[size] = dict(cost)
+        return out
+
+    def test_forgetting_a_file_reads_only_its_own_rows(self) -> None:
+        person, source = (index._native(r) for r in (_person_rel(3), _source_rel(3)))
+        self.assert_flat(self.rows_cost(
+            lambda conn: index._forget_person_file(conn, person)), 'steps')
+        self.assert_flat(self.rows_cost(
+            lambda conn: index._forget_source_file(conn, source)), 'steps')
+
+    def test_the_lookup_and_the_full_text_table_agree(self) -> None:
+        conn = sqlite3.connect(str(self.template[SMALL] / '.cache' / 'index.sqlite'))
+        self.addCleanup(conn.close)
+        rows = conn.execute('SELECT rowid, path FROM notes_fts').fetchall()
+        self.assertGreater(len(rows), SMALL)
+        for rowid, path in rows:
+            self.assertEqual(_lib.fts_rowids(conn, 'notes_fts', path), [rowid])
+
+    def test_moving_a_person_reads_only_their_rows(self) -> None:
+        cost = {}
+        for size, template in self.template.items():
+            root = Path(self._own.name) / str(size)
+            shutil.copytree(template, root)
+            old = root / _person_rel(3)
+            new = root / 'people' / old.name
+            os.replace(old, new)
+            with counted() as cost[size]:
+                self.assertEqual(_lib.relocate_person_in_index(
+                    root, _rid('p', 3), [(old, new)]), 'indexed')
+        self.assert_flat(cost, 'steps')
+        assert_matches_full_rebuild(self, root, {})
+
+    def test_reading_one_profile_again_reads_only_its_rows(self) -> None:
+        cost = {}
+        for size, template in self.template.items():
+            root = Path(self._own.name) / str(size)
+            shutil.copytree(template, root)
+            paths = self.edit(root, _person_rel(3), 'A made-up', 'An invented')
+            with counted() as cost[size]:
+                self.assertEqual(_lib.resync_person_profile_rows(root, paths), 'indexed')
+        self.assert_flat(cost, 'steps')
+        # This function keeps the search text only, so only that is compared.
+        db = root / '.cache' / 'index.sqlite'
+        quick = index_table_rows(db)['notes_fts']
+        index.build_index(root, {})
+        self.assertEqual(quick, index_table_rows(db)['notes_fts'])
+
+    def test_people_who_share_a_name_are_listed_in_the_order_they_were_read(self) -> None:
+        # `fha person aka` names them; a lookup must not put them in id order.
+        import person
+        root = Path(self._own.name) / 'names'
+        for n, folder in ((5, 'a'), (2, 'b'), (9, 'c')):
+            _write(root, f'people/{folder}/hartley__sam_{_rid("p", n)}.md',
+                   f'---\nid: {_rid("p", n)}\nname: Sam Hartley\nliving: false\n---\n')
+        _write(root, 'fha.yaml', 'name: Names\n')
+        index.build_index(root, {})
+        conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+        order = [r[0] for r in conn.execute('SELECT id FROM persons ORDER BY rowid')]
+        conn.close()
+        self.assertEqual([c.split(' ')[0].lower() for c in
+                          person._aka_clash(root, _rid('p', 1), 'Sam Hartley')], order)
+
+
+class MixedChangesTests(unittest.TestCase):
+    """One change after another on the same index, each one read by the quick
+    update alone. After each, every table is what a full rebuild (into a
+    folder of its own, so the quick index is never repaired by it) writes."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / 'archive'
+        make_archive(self.root, 8)
+        index.build_index(self.root, {})
+        self._clock = 1_700_000_100
+
+    def write(self, rel: str, text: str) -> None:
+        self._clock += 10   # a time of its own, so `--changed` sees each edit
+        _write(self.root, rel, text)
+        os.utime(self.root / rel, (self._clock, self._clock))
+
+    def edit(self, rel: str, *pairs: tuple[str, str]) -> None:
+        text = (self.root / rel).read_text(encoding='utf-8')
+        for old, new in pairs:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        self.write(rel, text)
+
+    def check(self, what: str) -> None:
+        with self.subTest(what):
+            result = index.update_index(self.root, {}, changed=True)
+            self.assertIsNone(result.data.get('fallback'))
+            self.assertFalse(result.data.get('nothing'), 'the change was not seen')
+            self.assert_same_as_rebuild()
+
+    def assert_same_as_rebuild(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            index.build_index(self.root, {}, cache_dir=Path(tmp))
+            want = index_table_rows(Path(tmp) / 'index.sqlite')
+        got = index_table_rows(self.root / '.cache' / 'index.sqlite')
+        for rows in (got, want):   # `roots` and the warnings list are compared elsewhere
+            rows.pop('meta')
+        self.assertFalse(index_differences(got, want))
+
+    def test_records_come_change_and_go(self) -> None:
+        self.write(_source_rel(20), _source_text(20))
+        self.check('a new record')
+        self.edit(_source_rel(20), ('Record 20', 'The twentieth record'),
+                  ('persons: [' + _rid('p', 81) + ']', 'persons: [' + _rid('p', 4) + ']'))
+        self.check('an edited record')
+        os.replace(self.root / _source_rel(20),
+                   self.root / f'sources/renamed_{_rid("s", 20)}.md')
+        self.check('a record filed under another name')
+        aside = self.root / 'set-aside' / 'record-3.md'
+        aside.parent.mkdir()
+        os.replace(self.root / _source_rel(3), aside)
+        self.check('a record set aside')
+        os.replace(aside, self.root / _source_rel(3))
+        self.check('the record put back')
+        (self.root / _source_rel(4)).unlink()
+        self.check('a deleted record')
+
+    def test_an_event_and_a_transcript(self) -> None:
+        event = f'events/wedding_{_rid("e", 1)}.md'
+        self.write(event, f"""---
+id: {_rid('e', 1)}
+title: The Hartley wedding
+kind: wedding
+date: 1899
+subjects: ["[[Test9 Hartley]]", {_rid('p', 10)}]
+people: ["[[Test8 Hartley]]"]
+claims: ["[[{_rid('c', 9)}]]"]
+created: 2026-12-04
+---
+
+## Story
+[[Test11 Hartley]] played the fiddle.
+""")
+        self.check('a new event')
+        self.edit(_source_rel(2), ('type: marriage\n  persons: [' + _rid('p', 9),
+                                   'type: marriage\n  persons: [' + _rid('p', 12)))
+        self.check('a claim of the event names someone else')
+        self.edit(event, ('played the fiddle', 'sang'))
+        self.check('the story changed')
+        self.write('documents/letter.txt', 'Dear sister, the harvest is in.')
+        self.edit(_source_rel(5), ('created: 2026-12-04', 'created: 2026-12-04\n'
+                                   'files:\n  - {file: documents/letter.txt, role: transcript}'))
+        self.check('a transcript attached')
+        self.write('documents/letter.txt', 'Dear sister, the harvest failed.')
+        self.edit(_source_rel(5), ('title: Record 5', 'title: Letter 5'))
+        self.check('the transcript corrected')
+        (self.root / event).unlink()
+        self.check('the event deleted')
+
+
+if __name__ == '__main__':
+    unittest.main()

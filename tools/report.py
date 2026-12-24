@@ -843,7 +843,7 @@ def _section_search_log(conn, current: dict) -> list[str]:
     )
     lead_pids.update(
         row[0] for row in conn.execute(
-            "SELECT DISTINCT cp.person_id FROM claim_links cl "
+            "SELECT cp.person_id FROM claim_links cl "
             "JOIN claim_persons cp ON cp.claim_id = cl.claim_id WHERE cl.rel = 'contradicts'"
         )
     )
