@@ -371,6 +371,7 @@ class ServeState:
         # missing `.built` marker as unconditionally stale before this is
         # ever consulted, so None here never needs its own special case.
         self._snapshot_manifest: dict[str, float] | None = None
+        self._snapshot_newest = 0.0   # the newest time among them, folders included
         self._manifest_memo: tuple[float, dict] | None = None
         # Whether this session has built the pages on disk. Kept apart from
         # the `.built` marker, which every save deletes to force a rebuild:
@@ -691,7 +692,10 @@ def snapshot_is_stale(state: ServeState) -> bool:
         return True
     if datetime.date.fromtimestamp(built) != datetime.date.today():
         return True
-    if _newest_input_mtime_cached(state) > built:
+    # Newer than the pages, and than anything they were built from: a record
+    # a wrong clock dated in the future stays newer than every build, and
+    # the listing below sees each change to it.
+    if _newest_input_mtime_cached(state) > max(built, state._snapshot_newest):
         return True
     current_manifest = _snapshot_input_manifest_cached(state)
     return manifest_has_changed(manifest_diff(state._snapshot_manifest, current_manifest))
@@ -912,6 +916,7 @@ def _build_once(state: ServeState) -> Result | None:
             # Listed after the build, as it was, the edit was taken in and
             # lost.
             write_gen = state.write_gen
+            newest = _newest_input_mtime(state)
             manifest = _snapshot_input_manifest(state)
             # A record edited outside serve (a text editor save, a git checkout)
             # is exactly what makes `snapshot_is_stale` true in the first place -
@@ -956,6 +961,7 @@ def _build_once(state: ServeState) -> Result | None:
             try:
                 if result is not None and result.ok and result.data.get('status') != 'working-copy':
                     _show_new_pages(state, out_dir, write_gen, manifest, stamp, counts)
+                    state._snapshot_newest = newest
             finally:
                 held.close()
     return result
@@ -999,7 +1005,7 @@ def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int,
 _FOLDER_NOTES = ('.built', '.session')
 # How often in a row a quick build begins again because a record was saved
 # while it worked out what to draw, before every page is built instead.
-_MAX_QUICK_RESTARTS = 20
+_MAX_QUICK_RESTARTS = 3
 
 
 def _build_snapshot_pages(state: ServeState, out_dir: Path) -> Result:

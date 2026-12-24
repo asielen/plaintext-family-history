@@ -402,9 +402,12 @@ def index_is_stale(archive_root: Path) -> bool:
 
 
 def records_moved(archive_root: Path, inputs: dict) -> bool:
-    """Was a record saved since `inputs` was listed, or is one newer than
-    the index (a save whose index update has not finished)?"""
-    return scan_inputs(archive_root) != inputs or index_is_stale(archive_root)
+    """Was a record saved since `inputs` was listed, or since the index read
+    it (a save whose index update has not finished)? Each file's time is
+    held against the one the index kept for it, never against the index's
+    own: a record dated in the future by a wrong clock would otherwise look
+    newer than every index."""
+    return scan_inputs(archive_root) != inputs or record_manifest_is_stale(archive_root)
 
 
 def build_mode(linked: bool, workbench: bool) -> str:

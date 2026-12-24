@@ -39527,7 +39527,9 @@ def _site_payload(
             both.donations.started = began
         else:
             both.donations.check(began)
-    index_stale = (changed or unfinished) and linked and site_changes.index_is_stale(archive_root)
+    # The workbench asks more closely, once it has a plan (`records_moved`).
+    index_stale = ((changed or unfinished) and linked and not workbench
+                   and site_changes.index_is_stale(archive_root))
 
     # A quick build with nothing to do stops here (`site_noop`): the folder
     # is already what a build would make of it. Anything changed, missing or
@@ -39676,7 +39678,7 @@ def _site_payload(
                          builder, manifest, inputs, mode=mode, tools=tools,
                          decisions=decisions, out_dir=out_dir, archive_root=archive_root,
                          photos_state=(builder.photos_sig, builder.photos_digest)))
-            if workbench and (index_stale or site_changes.records_moved(archive_root, inputs)):
+            if workbench and site_changes.records_moved(archive_root, inputs):
                 # Serve goes on saving while it builds. A save that landed
                 # since this build listed the records could be half in the
                 # plan: serve asks again, before anything is written.

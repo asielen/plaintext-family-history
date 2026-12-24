@@ -413,6 +413,45 @@ class StoppedAndOverlappingTests(_QuickCase):
         self.assert_quick()
         self.assert_like_a_full_build()
 
+    def test_a_record_dated_in_the_future(self):
+        # A computer whose clock was wrong: the record, and its folder, stay
+        # newer than every build of the pages.
+        self.edit(OBITUARY, lambda t: re.sub(r'(?m)^title: .*', 'title: Hartley notice', t))
+        path = self.root / OBITUARY
+        later = time.time() + 7 * 86400
+        for p in (path, path.parent):
+            os.utime(p, (later, later))
+        with self.counting_builds() as statuses:
+            self.build()
+            self.assertEqual(statuses, ['ok'])
+            self.assert_quick()
+            self.assertIsNone(_quiet(serve.ensure_snapshot, self.state, 300))   # the next page
+            self.edit(OBITUARY, lambda t: t.replace('Hartley notice', 'Hartley obituary'))
+            os.utime(path, (later, later + 1))
+            self.changed('changed again, and dated in the future again')
+
+    def test_records_that_never_settle_build_every_page_after_three_attempts(self):
+        self.save('home.edit', text='# Home\n\nOne.\n')
+        with mock.patch.object(site_changes, 'records_moved', lambda *_args: True), \
+                self.counting_builds() as statuses:
+            self.build()
+        self.assertEqual(statuses, ['records-moving'] * 3 + ['ok'])
+        self.assertIsNone(self.result['rebuilt'])
+        self.assert_like_a_full_build()
+
+    @contextlib.contextmanager
+    def counting_builds(self):
+        """The status of every build asked for meanwhile, abandoned ones too."""
+        statuses, run = [], self.state.site_mod.run_site
+
+        def noted(*args, **kwargs):
+            result = run(*args, **kwargs)
+            if args[1] != self.root / '.cache' / 'serve' / 'full':
+                statuses.append(result['status'])
+            return result
+        with mock.patch.object(self.state.site_mod, 'run_site', noted):
+            yield statuses
+
     def test_a_copy_that_fails_builds_every_page(self):
         self.save('home.edit', text='# Home\n\nOne.\n')
         with mock.patch.object(site_journal, 'copy_site', side_effect=PermissionError('in use')):
