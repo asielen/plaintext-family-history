@@ -17,9 +17,12 @@ cases. The random ones start from a fixed number, so a failure repeats.
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import os
 import random
+import shutil
+import sqlite3
 import sys
 import tempfile
 import time
@@ -439,6 +442,48 @@ class BackScanFolderTests(_Archives):
         self.assertIn('ambiguous back scan', said)
         self.assertNotIn('hartley-00003-back', said)
         self.assertNotIn('hartley-00004b-back', said)
+
+
+# ── This week in the family ──────────────────────────────────────────────────
+
+class CalendarReadOnceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        root = Path(tmp.name) / 'archive'
+        shutil.copytree(ROOT / 'example-archive', root,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        _quiet(index_mod.build_index, root, _lib.load_fha_yaml(root))
+        cls.conn = sqlite3.connect(str(root / '.cache' / 'index.sqlite'))
+        cls.conn.row_factory = sqlite3.Row
+        cls.addClassCleanup(cls.conn.close)
+
+    def _reads(self, call) -> int:
+        said: list[str] = []
+        self.conn.set_trace_callback(said.append)
+        try:
+            call()
+        finally:
+            self.conn.set_trace_callback(None)
+        return sum('FROM claims c' in s for s in said)
+
+    def test_every_claim_is_read_once_however_many_days_are_asked_for(self) -> None:
+        start = datetime.date(2026, 12, 24)
+        for days in (7, 70):
+            self.assertEqual(self._reads(
+                lambda: _lib.family_calendar_week(self.conn, start, days=days)), 1)
+        self.assertEqual(self._reads(lambda: _lib.family_calendar_year(self.conn, 2026)), 1)
+
+    def test_a_long_week_holds_what_each_day_holds(self) -> None:
+        start = datetime.date(2026, 7, 1)
+        one_by_one = []
+        for offset in range(366):
+            day = start + datetime.timedelta(days=offset)
+            one_by_one += _lib.family_calendar_events(
+                self.conn, month=day.month, day=day.day, this_year=day.year)
+        self.assertTrue(one_by_one)
+        self.assertEqual(_lib.family_calendar_week(self.conn, start, days=366), one_by_one)
 
 
 if __name__ == '__main__':

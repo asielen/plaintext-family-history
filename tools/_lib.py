@@ -38849,9 +38849,29 @@ def _calendar_subjects(claim_type: str, pairs: list[tuple[str, Any]]) -> list[st
     return people
 
 
+def _calendar_rows(conn: sqlite3.Connection, statuses: tuple[str, ...]) -> tuple[list, dict]:
+    """What `family_calendar_events` reads of every claim and every person,
+    whatever the day asked for: (claim rows, {person id: row})."""
+    status_ph = ','.join('?' * len(statuses))
+    type_ph = ','.join('?' * len(CALENDAR_EVENT_TYPES))
+    rows = conn.execute(
+        f"""SELECT c.id, c.type, c.status, c.date_edtf, c.source_id, c.place_text,
+                   p.name AS place_name, COALESCE(s.restricted, 0) AS restricted
+            FROM claims c
+            LEFT JOIN places p ON p.id = c.place_id
+            LEFT JOIN sources s ON s.id = c.source_id
+            WHERE LOWER(c.type) IN ({type_ph}) AND c.status IN ({status_ph})
+              AND COALESCE(c.negated, 0) = 0""",
+        (*CALENDAR_EVENT_TYPES, *statuses)).fetchall()
+
+    persons = {r['id']: r for r in conn.execute('SELECT id, name, living FROM persons')}
+    return rows, persons
+
+
 def family_calendar_events(
     conn: sqlite3.Connection, *, month: int, day: int | None = None,
     statuses: tuple[str, ...] = ('accepted',), this_year: int | None = None,
+    read: tuple[list, dict] | None = None,
 ) -> list[dict]:
     """Family events falling in `month` (and on `day`, when given), by day
     and then oldest first.
@@ -38871,21 +38891,12 @@ def family_calendar_events(
     (an accepted month-only record stays beside a suggested-only dated one),
     and is its own line otherwise. Nothing from the left-off record joins the dated line. A day
     view leaves out events known only to the month. Negated claims (a
-    confirmed absence) are never events."""
-    year_now = this_year if this_year is not None else datetime.date.today().year
-    status_ph = ','.join('?' * len(statuses))
-    type_ph = ','.join('?' * len(CALENDAR_EVENT_TYPES))
-    rows = conn.execute(
-        f"""SELECT c.id, c.type, c.status, c.date_edtf, c.source_id, c.place_text,
-                   p.name AS place_name, COALESCE(s.restricted, 0) AS restricted
-            FROM claims c
-            LEFT JOIN places p ON p.id = c.place_id
-            LEFT JOIN sources s ON s.id = c.source_id
-            WHERE LOWER(c.type) IN ({type_ph}) AND c.status IN ({status_ph})
-              AND COALESCE(c.negated, 0) = 0""",
-        (*CALENDAR_EVENT_TYPES, *statuses)).fetchall()
+    confirmed absence) are never events.
 
-    persons = {r['id']: r for r in conn.execute('SELECT id, name, living FROM persons')}
+    `read` is `_calendar_rows(conn, statuses)`, for a caller that asks about
+    several days or months."""
+    year_now = this_year if this_year is not None else datetime.date.today().year
+    rows, persons = read if read is not None else _calendar_rows(conn, statuses)
     events: dict[tuple, dict] = {}
     for r in rows:
         parts = calendar_date_parts(r['date_edtf'])
@@ -38972,11 +38983,12 @@ def family_calendar_week(
     workbench home page read this, so the two cannot disagree about a week.
     Privacy is the caller's, as for `family_calendar_events`."""
     events: list[dict] = []
+    read = _calendar_rows(conn, statuses)
     for offset in range(max(0, int(days))):
         day = start + datetime.timedelta(days=offset)
         events.extend(family_calendar_events(
             conn, month=day.month, day=day.day, statuses=statuses,
-            this_year=day.year))
+            this_year=day.year, read=read))
     return events
 
 
@@ -38994,11 +39006,12 @@ def family_calendar_year(
     to the 28th and carries `leap_moved: True`, so the page can say so beside
     the name. Privacy is the caller's, as for `family_calendar_events`."""
     months = []
+    read = _calendar_rows(conn, statuses)
     for month in range(1, 13):
         days: dict[int, list[dict]] = {}
         month_only: list[dict] = []
         for ev in family_calendar_events(conn, month=month, statuses=statuses,
-                                         this_year=year):
+                                         this_year=year, read=read):
             if ev['day'] is None:
                 month_only.append(ev)
                 continue
