@@ -279,6 +279,22 @@ class TestTheLongCommands(WithRecords):
         self.assertIn('The gatepost was red.',
                       _lib.find_source_record_path(self.archive, CENSUS_1880).read_text(encoding='utf-8'))
 
+    def test_somebody_in_the_facts_is_taken_back_meanwhile(self):
+        """That record waits and says why, and no fact names nobody. Somebody
+        who only gets another name is found all the same."""
+        walter, emma = (re.search(r'p-\w{10}', run(self.archive, f'person new "{name}"')[1])[0]
+                        for name in ('Walter Finch', 'Emma Finch'))
+        drafts = self.drafts()
+        drafts.write_text(drafts.read_text(encoding='utf-8').replace(THOMAS, walter, 1).replace(
+            f'bees\n      persons: [{THOMAS}]', f'bees\n      persons: [{THOMAS}, {emma}]'), encoding='utf-8')
+        [made, _emma] = re.findall(r'^ +(\d+) .* fha person new ', run(self.archive, 'undo --list')[1], re.M)[::-1]
+        with self.waiting(f'undo {made} --yes', f'person rename {emma} "Emma Lee Finch"'):
+            code, said = run(self.archive, self.FROM_A_FILE)
+        self.assertEqual((code, self.facts_in()), (1, ['hens', 'bees']), said)
+        self.assertIn('\n1 record waits, and no fact of it was written:\n', said)
+        self.assertIn(f'  line 3: {walter} was taken out of the archive while this ran. Bring them back, or name '
+                      'somebody else.\n', said)
+
     def test_a_refresh_of_everybodys_page(self):
         with self.waiting(note('gatepost'), note('weathervane')):
             code, said = run(self.archive, 'views refresh')

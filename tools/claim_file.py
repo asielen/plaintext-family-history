@@ -283,6 +283,23 @@ class _Drafts:
         if self._index is not None and self._index[0] is not None:
             self._index[0].close()
 
+    def somebody_gone(self, record: _Record) -> bool:
+        """Wait when somebody whom the facts name is not in the archive any
+        more. Others have written since the record was worked out, and one of
+        them may have taken back the command that made that person."""
+        new = {person['id'] for r in (record, *record.leans_on) for person in r.people if person['new']}
+        named = {pid: fact['line'] for fact in reversed(record.facts) if fact['new']
+                 for pid in claim_person_pids(fact['claim']) if pid not in new}
+        for pid, line in named.items():
+            path = find_person_record_path(self.root, pid)
+            if path is None or not path.is_file():      # another name for them is another file
+                path = find_person_record_path(self.root, pid, unreadable=[])
+                list_person_file(self.root, pid, path)
+            if path is None:
+                record.wait(f'{pid} was taken out of the archive while this ran. Bring them back, or name '
+                            'somebody else.', line)
+        return record.state == 'waits'
+
     # Reading an entry. A mistake goes on the list, so one run names them all.
 
     def mistake(self, node: yaml.Node, why: str) -> None:
@@ -870,7 +887,7 @@ def _count_lines_again(records: list[_Record], noted: list[tuple[yaml.Node, str]
             fact['line'] = now(fact['line'])
 
 
-def _write(record: _Record, changed: list[str]) -> None:
+def _write(record: _Record, drafts: _Drafts, changed: list[str]) -> None:
     """One whole record: its new people, then the source with all its facts.
     The one place a run writes to the archive. When it cannot be finished the
     new people are taken out again, and the message names them. The source is
@@ -883,7 +900,7 @@ def _write(record: _Record, changed: list[str]) -> None:
                     'nothing was added. Run the same command again.')
         return True
 
-    if record.wait_with_others():
+    if record.wait_with_others() or drafts.somebody_gone(record):
         return
     made: list[Path] = []
     try:
@@ -1012,7 +1029,7 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
         for record in ready:
             if refused := between_two_parts():
                 break
-            _write(record, result.changed)
+            _write(record, drafts, result.changed)
     except KeyboardInterrupt:
         if not writing:
             return result_fail(result, 'stopped', 'Stopped. Nothing was written.', exit_code=EXIT_WARNINGS)
