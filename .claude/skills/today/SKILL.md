@@ -22,7 +22,7 @@ Session start, or "what should I work on?", "what's new?", "where do things stan
 
 ## The contract for this skill
 
-- **Reads by default.** The skill computes nothing and writes nothing on its own. `fha report` does its own refresh (incremental photoindex, index rebuild, lint) as step one, so you do **not** re-run those. One narrow exception lives inside that refresh: if the archive still has an un-migrated `.cache/cooccur_dismissed.json`, §8's `fha cooccur` call moves it to `notes/cooccur_dismissed.json` the first time it reads it. That moves a decision the human already made, and the report names it in §8 whenever it happens.
+- **Reads by default.** The skill computes nothing and writes nothing on its own. `fha report` does its own refresh (incremental photoindex, index) as step one and reads the last whole check, or runs one when that takes seconds, so you do **not** re-run those. One narrow exception lives inside that refresh: if the archive still has an un-migrated `.cache/cooccur_dismissed.json`, §8's `fha cooccur` call moves it to `notes/cooccur_dismissed.json` the first time it reads it. That moves a decision the human already made, and the report names it in §8 whenever it happens.
 - **The only writes it can make** are the human acting on the briefing, each through its deterministic verb and never by hand: "yes, log that win" → `fha confirm discovery`; "yes, connect those two" → `fha confirm cooccur` (minted `suggested` unless his answer is the review; see step 6); "stop suggesting that pair" → `fha confirm dismiss`; "those two are different people" (a §4b pair) → `fha confirm dismiss --not-same-person`; "that was a mistake, suggest it again" → `fha confirm undismiss`; "yes, note that birth year" (a §3b guess) → `fha person estimate`; "yes, make that one record" (a §6c event candidate, once he has said whose event it is) → `fha confirm event`, and "that wasn't one event" → `fha confirm event --dismiss`. Each is echoed with `--dry-run` first and applied only on his confirmation.
 - **Speak the report in plain words** (_STANDARD.md §4). No lint codes, no c-ids, no "W101" said to the human without a plain gloss.
 
@@ -32,7 +32,7 @@ Session start, or "what should I work on?", "what's new?", "where do things stan
    ```
    fha report
    ```
-   It refreshes state and prints sections 0–8 (TOOLING.md §15a, the research feed). Read all of it; you narrate it, you don't recompute it. If the human wants the complete picture instead of the changes since last session, `fha report --full` ignores the since-last-session snapshot.
+   It refreshes state and prints sections 0–8 (TOOLING.md §15a, the research feed). Read all of it; you narrate it, you don't recompute it. If the human wants the complete picture instead of the changes since last session, `fha report --full` ignores the since-last-session snapshot. When it opens with "Last whole check:", tell him in a few words how old the check is and what it left out, and when it says a new one is due, offer to run `fha lint`.
 
 2. **Narrate discoveries first (§0).** Lead with **Discoveries since last session**: questions answered, contradictions resolved, a claim that just gained its first independent second source, a profile that just became vitals-complete, a confirmed connection. Say these as wins, in plain words: *"Since last time: Margaret's birth year is backed by a second source. The 1871 marriage notice agrees with the census."*
 
@@ -92,7 +92,7 @@ Session start, or "what should I work on?", "what's new?", "where do things stan
 - **Never** confirm or dismiss a pair the human didn't explicitly rule on. Silence, a change of subject, or "interesting" is not a decision. Never use `--accept` for a hedged answer.
 - The step 2 discovery offer is made **once per run**, right after narrating §0. Don't make it once per item, and don't repeat it if he already declined or ignored it earlier in the conversation. Silence on the offer is treated like silence on a §8 candidate: no decision, so nothing is written.
 - **Never** hand-edit `notes/discoveries.md`; the only write path is `fha confirm discovery`, and only on an explicit human decision.
-- Don't recompute what `fha report` already computed. The report refreshes the index and runs lint, so skip a separate `fha index` / `fha lint`. `fha xref` belongs to `review-claims`, not this briefing.
+- Don't recompute what `fha report` already computed. The report refreshes the index and reads the last whole check, so skip a separate `fha index`, and run `fha lint` only when the report says a new check is due and he agrees. `fha xref` belongs to `review-claims`, not this briefing.
 - Give a briefing with one clear next step instead of reading out every section.
 - Any record ID in the text of a confirmed discovery is `[[ ]]`-wrapped, `[[id|Name]]` preferred. The structured `--refs` list takes bare IDs, but IDs *inside the sentence* follow _STANDARD.md §11.
 - The text of a confirmed discovery keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).

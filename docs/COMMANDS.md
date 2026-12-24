@@ -585,6 +585,7 @@ Archive health check: what is wrong with this archive?
 Check that the tools, dependencies, and file paths are all wired correctly.
 
   fha doctor
+  fha doctor --live    Check every record now, however long it takes
 
 Run this when something's broken, or when setting up on a new machine. Safe on a
 fresh archive: missing caches are warnings, not errors.
@@ -593,6 +594,7 @@ fresh archive: missing caches are warnings, not errors.
 | Argument | What it does |
 |---|---|
 | `--root` `PATH` | Archive root |
+| `--live` | Check every record now instead of showing what the last whole check found |
 
 ## `fha find`
 
@@ -1050,12 +1052,15 @@ Your session briefing: what's new and what to work on next.
   fha report                    The research feed (discoveries first, chores next)
   fha report --full             Everything, not just the highlights
   fha report --section NAME     Just one section
+  fha report --live             Check every record now, however long it takes
   fha report --section questions-to-ask
                                 Before a call or visit: your open questions,
                                 by who to ask (their ask: line), high first
 
-Refreshes the index, runs the checks, and compares against last session. Usually
-you'll hear this narrated by asking "what should I work on?".
+Refreshes the index and compares against last session. When checking every
+record takes long, it shows what the last whole check (fha lint) found and says
+when that was. Usually you'll hear this narrated by asking "what should I work
+on?".
 ```
 
 | Argument | What it does |
@@ -1063,6 +1068,7 @@ you'll hear this narrated by asking "what should I work on?".
 | `--root` `PATH` | Archive root (overrides auto-detection) |
 | `--full` | Ignore the snapshot baseline (everything looks new) |
 | `--section` `NAME` | Print only this section (still refreshes and records the full snapshot) |
+| `--live` | Check every record now instead of showing what the last whole check found |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha packet`
