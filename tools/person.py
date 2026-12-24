@@ -275,6 +275,7 @@ import contextlib
 import csv
 import datetime
 import difflib
+import os
 import re
 import sqlite3
 import sys
@@ -4077,8 +4078,9 @@ def run_rename(
     id_suffix = f'_{fmt_id_display(pid)}.md'.lower()
     # The name first: people/stubs/ can hold tens of thousands of files, and only
     # the one or two with this id are worth asking the disk about.
-    for candidate in sorted(p for p in path.parent.iterdir()
-                            if p.name.lower().endswith(id_suffix) and p.is_file()):
+    named_so = [path.parent / name for name in os.listdir(path.parent)
+                if name.lower().endswith(id_suffix)]
+    for candidate in sorted(p for p in named_so if p.is_file()):
         if candidate in (path, old_research_path):
             continue
         if is_generated_file(candidate):
