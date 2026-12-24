@@ -295,10 +295,18 @@ class NothingComesOutTests(_Case):
         for step in ('before', 'after'):
             if step == 'after':
                 self.set_aside(*argv)
-            self.a.reindex()
-            self.scan()
-            self.build()
-            self.assertEqual((step, self.where(PHOTO), self.photo_pages()), (step, set(), 0))
+            self.is_nowhere(step)
+
+    def is_nowhere(self, step: str) -> None:
+        self.a.reindex()
+        self.scan()
+        self.build()
+        self.assertEqual((step, self.where(PHOTO), self.where(PICNIC), self.photo_pages()),
+                         (step, set(), set(), 0))
+
+    def she_goes(self) -> None:
+        code, _out, err = self.a.cli(NORA, '--despite-tie', '--reason', REASON, '--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
 
     def test_a_typed_page_that_named_somebody_living(self) -> None:
         self.edit(NORA_FILE, 'living: false', 'living: true')
@@ -316,6 +324,30 @@ class NothingComesOutTests(_Case):
         # catalog takes everyone in a record's `people:` to be in its photos.
         self.of_her('occupation', [EDWIN], {'subject': [EDWIN]})
         self.nowhere()
+
+    # So she was named in the record of the marriage too, which lists the
+    # photo. With nothing accepted in it, it had no page for its own photo,
+    # the picnic.
+
+    def the_marriage_has_the_picnic(self) -> None:
+        self.of_her('occupation', [EDWIN], {'subject': [EDWIN]})
+        self.edit(MARRIAGE, 'status: accepted', 'status: suggested')
+        self.lists(MARRIAGE, PICNIC)
+        self.picture(PICNIC, EDWIN, 'PUBLISH: Family Site')
+
+    def test_another_photo_of_a_record_that_lists_it(self) -> None:
+        self.the_marriage_has_the_picnic()
+        self.nowhere()
+        self.she_goes()
+        self.is_nowhere('she goes too')
+
+    def test_and_that_record_goes_as_well(self) -> None:
+        self.the_marriage_has_the_picnic()
+        self.lists(alone_fixture.CENSUS, PICNIC)
+        self.nowhere()
+        code, _out, err = self.a.cli(MARRIAGE_SRC, '--alone', '--reason', REASON, '--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.is_nowhere('the marriage goes too')
 
     def test_the_record_of_her_own_birth(self) -> None:
         self.of_her('birth', [NORA, EDWIN], {'child': [NORA], 'father': [EDWIN]})
@@ -359,12 +391,8 @@ class NothingComesOutTests(_Case):
         self.set_aside()
         self.a.reindex()
         self.scan()
-        code, _out, err = self.a.cli(NORA, '--despite-tie', '--reason', REASON, '--apply')
-        self.assertEqual(code, EXIT_CLEAN, err)
-        self.a.reindex()
-        self.scan()
-        self.build()
-        self.assertEqual((self.where(PHOTO), self.photo_pages()), (set(), 0))
+        self.she_goes()
+        self.is_nowhere('she goes too')
 
     # She is living, and the claim that would give the notes a page is not in
     # the index as an accepted one.
@@ -697,7 +725,7 @@ class HeldForHerTests(_Case):
         self.assertEqual(code, EXIT_CLEAN, err)
         self.assertFalse((self.a.root / alone_fixture.apply_fixture.MARRIAGE_JPG).exists())
         self.read_again()
-        self.build()
+        self.assertEqual(self.shown(), set())
         self.assertEqual(self.said(), '')
 
     def test_lines_on_the_list_that_fit_no_photo(self) -> None:

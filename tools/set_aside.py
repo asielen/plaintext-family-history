@@ -241,6 +241,8 @@ from _lib import (  # noqa: E402
     _relationship_block_items,
     _held_ids,
     live_record_ids,
+    read_set_aside,
+    set_aside_photo_people,
     NARRATIVES_REL,
 )
 
@@ -1220,6 +1222,11 @@ class _Photos:
                 # The code of a record since joined to another means the one that was kept.
                 said[group].add(word if kind == 1 else self.arch.canon(
                     related_keyword_target(word) or normalize_id(word or '')))
+        # The code of a record set aside before still says who is in the photo.
+        for path, people in set_aside_photo_people(
+                self.conn, self.arch.root, read_set_aside(self.arch.root)).items() if self.conn else ():
+            said[at[path.casefold()][1]].update(map(self.arch.person, people))
+            shows[path.casefold()].update(map(self.arch.person, people))
         theirs = withheld & going
         keeps = theirs | {name for name, people in by_face_name.items() if people & theirs}
         for sid in self.arch.sources:

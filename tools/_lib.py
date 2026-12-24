@@ -446,6 +446,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    read_held_photos, held_photo_line - the photos each set-aside folder keeps off the
 #                                shared site (SPEC §21), whoever of it is back, and the line
 #                                in its MANIFEST.md for one of them
+#    set_aside_photo_people    - whom the photos with the code of a record set aside show:
+#                                the people that record names (SPEC §21)
 #    set_aside_manifest_block  - the manifest's YAML block, the shape read_set_aside reads
 #    live_record_ids           - ids the live records hold (id:, claim ids, aliases:): a
 #                                set-aside id one of them holds was put back
@@ -15780,6 +15782,30 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
         live = live_record_ids(archive_root)
         out = {rid: entry for rid, entry in out.items() if rid not in live}
     return out
+
+
+def set_aside_photo_people(conn: sqlite3.Connection, archive_root: str | Path,
+                           aside: dict[str, SetAside]) -> dict[str, list[str]]:
+    """{photo, as a record writes its path: the people, as written, in the
+    `people:` of a set-aside record whose code is in the photo or in another
+    version of it}, from a photo catalog and what `read_set_aside` gives.
+
+    `fha photoindex` takes the people of a record to be in its photos, and no
+    longer does once the record is set aside. The code stays in the photo, so
+    the shared site (SPEC §21) and the plan of `fha set-aside` still know who
+    is in it. Otherwise the photo, or a record that lists it, would be free
+    to show as soon as that record went."""
+    if not aside:
+        return {}
+    rows = conn.execute('SELECT path, COALESCE(group_id, path), source_id FROM photos').fetchall()
+    people: dict[str, list[str]] = {}
+    for group, sid in {(group, normalize_id(sid)) for _path, group, sid in rows if sid}:
+        entry = aside.get(sid)
+        if entry and entry.path:
+            with contextlib.suppress(Exception):    # one that will not read names nobody
+                people.setdefault(group, []).extend(link_field_refs(read_record(
+                    Path(archive_root) / entry.folder / entry.path)['meta'].get('people')))
+    return {path.removeprefix('MISSING:'): people[group] for path, group, _sid in rows if group in people}
 
 
 def set_aside_words(entry: SetAside) -> str:
