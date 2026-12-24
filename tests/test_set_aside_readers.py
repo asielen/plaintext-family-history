@@ -171,28 +171,30 @@ class ReadSetAsideTests(_SetAsideArchive):
                    _person(EDWIN, 'Edwin Pryor'))
         self.assertEqual(_lib.read_set_aside(self.root)[EDWIN].date, '2026-12-20')
 
-    def test_the_photos_held_go_with_the_people(self) -> None:
-        # The shared site keeps these home while the folder is there. A list
-        # that cannot be read is None, so the site can say so.
-        photo = 'photos/pryor/nora.jpg'
-        for extra, held in (({'photos_held': [photo]}, (photo,)), ({'photos_held': photo}, None),
+    def test_the_photos_each_folder_keeps_off_the_shared_site(self) -> None:
+        # A list that cannot be read is None, so the site can say so. Nora is
+        # back in the archive, which ends no list.
+        self.write(f'people/curated/pryor__nora_{NORA}.md', _person(NORA, 'Nora Pryor'))
+        manifest, photo = f'{FOLDER}/MANIFEST.md', 'photos/pryor/nora.jpg'
+        for extra, held in (({'photos_held': [photo, None]}, (photo,)), ({'photos_held': photo}, None),
                             ({'photos_held': None}, ()), ({}, ())):
             with self.subTest(extra):
-                self.write(f'{FOLDER}/MANIFEST.md', _lib.set_aside_manifest_block(
+                self.write(manifest, _lib.set_aside_manifest_block(
                     '2026-12-14', 'No family of ours', f'fha set-aside {NORA}',
-                    [{'id': NORA}, {'id': NOTES_SRC}], [{'id': C_LEFT, 'source': CENSUS_SRC}],
-                    extra=extra))
-                self.assertEqual(
-                    {rid: gone.photos_held for rid, gone in _lib.read_set_aside(self.root).items()},
-                    {EDWIN: held, NORA: held, NOTES_SRC: (), C_LEFT: (), C_NOTES: ()})
-        self.write(f'{FOLDER}/MANIFEST.md', '```yaml\nphotos_held: [\n```\n')
-        self.assertIsNone(_lib.read_set_aside(self.root)[EDWIN].photos_held)
-        (self.root / FOLDER / 'MANIFEST.md').unlink()
-        self.assertEqual(_lib.read_set_aside(self.root)[EDWIN].photos_held, ())
+                    [{'id': NORA}, {'id': NOTES_SRC}], extra=extra))
+                self.assertEqual(_lib.read_held_photos(self.root), {manifest: (held, {NORA})})
+        self.write(manifest, '```yaml\nphotos_held: [\n```\n')
+        self.assertEqual(_lib.read_held_photos(self.root), {manifest: (None, set())})
+        # With no manifest, a folder that holds people may have had a list.
+        (self.root / manifest).unlink()
+        self.assertEqual(_lib.read_held_photos(self.root), {manifest: (None, set())})
+        shutil.rmtree(self.root / FOLDER / 'people')
+        self.assertEqual(_lib.read_held_photos(self.root), {})
 
     def test_no_folder_is_nothing_set_aside(self) -> None:
         shutil.rmtree(self.root / 'set-aside')
         self.assertEqual(_lib.read_set_aside(self.root), {})
+        self.assertEqual(_lib.read_held_photos(self.root), {})
 
     def test_the_one_wording(self) -> None:
         self.assertEqual(_lib.set_aside_words(_lib.read_set_aside(self.root)[EDWIN]),

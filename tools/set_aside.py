@@ -3436,8 +3436,8 @@ def _held_words(data: dict, where: str = '') -> list[str]:
     or `where` they are listed; nothing when there are none."""
     held = data['photos_held']
     more = f' and {len(held) - 10} more. MANIFEST.md lists them all' if len(held) > 10 else ''
-    return ['Photos and scans that stay off the shared site because of them, for as long as they '
-            f"are set aside ({len(held)}): {where or ', '.join(held[:10]) + more}"] if held else []
+    return ['Photos and scans that stay off the shared site because of them, until `fha set-aside '
+            f"--undo` puts them back ({len(held)}): {where or ', '.join(held[:10]) + more}"] if held else []
 
 
 def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
@@ -3456,6 +3456,7 @@ def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
     kept = 'Nothing was deleted except generated views, which `fha views refresh` makes again.'
     claims_by_hand = ('put each claim under `claims:` back at the end of its source\'s '
                       '`## Claims` block, ')
+    photos_by_hand = ', then take out the lines under `photos_held:`' if data['photos_held'] else ''
     if data['alone']:
         one = len(data['sources_going']) == 1
         lead = (f"{_and([label(s['id']) for s in data['sources_going']])} "
@@ -3476,7 +3477,8 @@ def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
            f'Command: `{command}`', '',
            f'To put it all back: `{fha_launcher()} set-aside --undo {name}`. By hand: move each '
            f'file under `moves:` below back to its `from:` path, {claims_by_hand}and in each '
-           'file under `edits:` put the `before:` lines back where the `after:` lines are.', '',
+           'file under `edits:` put the `before:` lines back where the `after:` lines '
+           f'are{photos_by_hand}.', '',
            '## What went', '']
     if people:
         out.append(f'- People ({len(people)}): ' + ', '.join(people))
@@ -4611,6 +4613,7 @@ def _undo_plan(archive_root: Path, config: dict, given: str) -> dict:
         'claims_appended': claims_appended, 'hand': hand, 'edited': edited,
         'views_people': views_people, 'documents_root': documents_root,
         'alone': data.get('alone') is True,
+        'photos_held': bool(data.get('photos_held')),
         'generated_views': [v for v in views_naming if isinstance(v, str)]
                            if isinstance(views_naming, list) else [],
     }
@@ -4684,7 +4687,9 @@ def _undo_note(plan: dict, copies: dict[str, str]) -> str:
               f"block of {c['file']}, because the lines it stood among were changed."
               for c in plan['claims_appended'] if c['file'] in hand_files]
     lines += ['', f"When you have copied back what you want, delete this folder "
-              f"({plan['folder']}/)."]
+              f"({plan['folder']}/)."
+              + (' Until then the photos and scans listed in its MANIFEST.md stay off the shared site.'
+                 if plan['photos_held'] else '')]
     return '\n'.join(lines) + '\n'
 
 

@@ -634,6 +634,7 @@ from _lib import (
     TYPED_MARKS,
     read_record,
     read_restriction_marker,
+    read_held_photos,
     read_set_aside,
     read_text_or_report,
     replace_with_retry,
@@ -11250,13 +11251,12 @@ class _SiteBuilder:
         # Photo groups held back because a version belongs to a withheld
         # source (`_group_withheld`), and what is read to tell when a photo
         # is one of a record that was set aside: those records, the photos
-        # they list, the photos each MANIFEST.md keeps home (None when that
-        # list cannot be read), and the photos the records with pages here
-        # list.
+        # they list, the photos each MANIFEST.md keeps home, and the photos
+        # the records with pages here list.
         self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
         self._set_aside_ids: dict = {}
         self._set_aside_photos: dict[str, list[str]] | None = None
-        self._held_lists: dict[str, tuple[str, ...] | None] = {}
+        self._held_lists: dict = {}
         self._held_by_name: dict[str, list[tuple[str, Path]]] = {}
         self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
         self._listed_photos: set[str] | None = None
@@ -26132,11 +26132,10 @@ class _SiteBuilder:
         if self._set_aside_photos is None:
             self._set_aside_photos = {}
             self._set_aside_ids = read_set_aside(self.archive_root)
-            self._held_lists = {entry.manifest: entry.photos_held for rid, entry
-                                in sorted(self._set_aside_ids.items()) if rid.startswith('p-')}
-            for manifest, photos in self._held_lists.items():
+            self._held_lists = read_held_photos(self.archive_root)
+            for manifest, held in self._held_lists.items():
                 self._set_aside_codes[manifest] = False, self.archive_root / manifest
-                for photo in photos or ():
+                for photo in held.photos or ():
                     was = resolve_path(photo, self.fha_config, self.archive_root)
                     self._held_by_name.setdefault(was.name.casefold(), []).append((manifest, was))
                     self._set_aside_photos.setdefault(same_photo_key(photo), []).append(manifest)
@@ -26166,15 +26165,29 @@ class _SiteBuilder:
     def _warn_held_photos(self) -> None:
         """Say when this site cannot keep to a list of the photos that stay
         home for the people set aside (`photos_held:`): one that cannot be
-        read keeps none home, and a listed photo that is gone from its place
-        keeps home every photo with its file name (`_aside_with`)."""
+        read, or is gone with its MANIFEST.md, keeps none home, and a listed
+        photo that is gone from its place keeps home every photo with its
+        file name (`_aside_with`). Say too when a list still keeps photos
+        home though everyone it was made for is back, since he may not know
+        why they are missing."""
+        def first_ten(photos) -> str:
+            return ', '.join(photos[:10]) + (f' and {len(photos) - 10} more' if len(photos) > 10 else '')
         self._photos_listed_aside()
-        for manifest, photos in self._held_lists.items():
+        for manifest, (photos, people) in self._held_lists.items():
             if photos is None:
+                trouble, mend = (
+                    (f'the list of photos that stay home (`photos_held:`) in {manifest} cannot be read',
+                     'Correct that list, or put') if (self.archive_root / manifest).is_file() else
+                    (f'{manifest} is missing, and with it the list of photos that stay home (`photos_held:`)',
+                     'Put'))
                 self.messages.append(
-                    f'WARNING: the list of photos that stay home (`photos_held:`) in {manifest} cannot be read, '
-                    'so a photo of somebody living who was set aside there may be on this site. Correct that '
-                    'list, or put the file back from your backup, then build again before you share the site.')
+                    f'WARNING: {trouble}, so a photo of somebody living who was set aside there may be on this '
+                    f'site. {mend} the file back from your backup, then build again before you share the site.')
+            elif photos and people and all(pid in self.person_meta for pid in people):
+                self.messages.append(
+                    f'NOTE: {manifest} still keeps photos off this site ({len(photos)}), though everyone set '
+                    f'aside there is back. To end that, run `fha set-aside --undo {manifest.split("/")[1]}`, or '
+                    f'take their lines out from under `photos_held:`: {first_ten(photos)}.')
             gone = {posixpath.basename(photo).casefold(): photo for photo in photos or ()
                     if not resolve_path(photo, self.fha_config, self.archive_root).is_file()}
             if not gone:
@@ -26186,10 +26199,9 @@ class _SiteBuilder:
                     if (was := gone.get(posixpath.basename(path).casefold()))
                     and resolve_path(path, self.fha_config, self.archive_root).is_file()]
             if held:
-                more = f' and {len(held) - 10} more' if len(held) > 10 else ''
                 self.messages.append(
                     f'NOTE: {manifest} lists a photo to stay home that is no longer where it says, so every '
-                    f'photo with its file name stays off the shared site: {", ".join(held[:10])}{more}. Under '
+                    f'photo with its file name stays off the shared site: {first_ten(held)}. Under '
                     '`photos_held:` in that file, write where the listed photo is now, or take its line out '
                     'if it was deleted. The others can then show again.')
 

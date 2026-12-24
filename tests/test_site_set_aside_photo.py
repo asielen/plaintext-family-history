@@ -17,9 +17,9 @@ someone living.
 
 So does a photo that a living person keeps home, when they are set aside and
 its record stays, whoever else keeps it home too. The plan says how many
-there are, MANIFEST.md lists them, and once the folder is put back their own
-record decides again. One he moves to another folder is known by its file
-name.
+there are, MANIFEST.md lists them, and once the folder is put back with
+`--undo` their own record decides again. One he moves to another folder is
+known by its file name.
 
 The archive is test_set_aside_plan.py's Pryor example (example-archive
 names): the photo of Edwin and Nora carries the code of the Pryor family
@@ -331,8 +331,8 @@ class HeldForHerTests(_Case):
         self.assertEqual(self.shown(), {
             NOTES_SRC, MARRIAGE_SRC, 'people', 'photos', 'profiles', 'thumbs'})
 
-    HELD = ('Photos and scans that stay off the shared site because of them, for as long as '
-            'they are set aside ')
+    HELD = ('Photos and scans that stay off the shared site because of them, until `fha '
+            'set-aside --undo` puts them back ')
 
     def test_the_plan_and_the_manifest_list_it(self) -> None:
         self.read_again()
@@ -408,6 +408,58 @@ class HeldForHerTests(_Case):
         self.read_again()
         self.assertEqual(self.shown(), set())
 
+    def test_her_file_dragged_back_by_hand(self) -> None:
+        # The records that named her still do not, so without the list
+        # nothing says that she is in the photo.
+        self.read_again()
+        self.she_goes('--apply')
+        first = self.a.name = self.a.folder().name
+        gone = self.a.root / 'set-aside' / first / NORA_FILE
+        gone.rename(self.a.root / NORA_FILE)
+        self.read_again()
+        self.assertEqual(self.shown(), set())
+        # The build says why, and how to end it.
+        said = next(m for m in self.messages.split('\n') if f'set-aside/{first}/MANIFEST.md' in m)
+        for part in (PHOTO, f'`fha set-aside --undo {first}`', '`photos_held:`'):
+            self.assertIn(part, said)
+        # Set aside again she has a second list, with nothing on it.
+        self.she_goes('--apply')
+        second = next(f for f in (self.a.root / 'set-aside').iterdir() if f.name != first)
+        self.assertIn('\nphotos_held: []\n', (second / 'MANIFEST.md').read_text(encoding='utf-8'))
+        self.read_again()
+        self.assertEqual(self.shown(), set())
+        self.assertNotIn(first, self.messages)
+        (second / NORA_FILE).rename(self.a.root / NORA_FILE)
+        code, _out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.edit(NORA_FILE, 'living: true', 'living: false')
+        self.read_again()
+        self.assertIn(MARRIAGE_SRC, self.shown())
+
+    def test_an_undo_that_leaves_him_a_line_to_put_back(self) -> None:
+        # He changed the line above her name, so she is back and the record
+        # still does not name her. The folder is kept, and its list with it.
+        record = 'sources/other/picnic_s-p1cn1c0001.md'
+        self.picture(PICNIC, EDWIN)
+        self.a.write(record, alone_fixture.plan_fixture._source(
+            's-p1cn1c0001', 'A picnic', [EDWIN, NORA], ['[]\n'], files=[(PICNIC, 'original')]))
+        self.read_again()
+        self.she_goes('--apply')
+        self.a.name = self.a.folder().name
+        self.edit(record, '|Edwin Pryor]]', '|Edwin, with the basket]]')
+        code, out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertIn('is kept, with PUT-BACK-BY-HAND.md', out)
+        self.read_again()
+        self.build()
+        self.assertEqual(self.where(PICNIC), set())
+        note = (self.a.folder() / 'PUT-BACK-BY-HAND.md').read_text(encoding='utf-8')
+        self.assertTrue(note.endswith(f'delete this folder (set-aside/{self.a.name}/). Until then the photos '
+                                      'and scans listed in its MANIFEST.md stay off the shared site.\n'))
+        shutil.rmtree(self.a.folder())
+        self.build()
+        self.assertEqual(self.where(PICNIC), {'s-p1cn1c0001', 'people', 'thumbs'})
+
     def test_a_list_that_cannot_be_read_is_said(self) -> None:
         self.read_again()
         self.she_goes('--apply')
@@ -423,8 +475,16 @@ class HeldForHerTests(_Case):
             with self.subTest(why):
                 manifest.write_text(text.replace(listed, written), encoding='utf-8', newline='\n')
                 self.assertNotEqual(self.shown(), set())        # nothing keeps it home now
-                self.assertEqual([m for m in self.messages.split('\n') if m.startswith('WARNING')
-                                  and f'set-aside/{self.a.folder().name}/MANIFEST.md' in m] != [], said)
+                self.assertEqual(self.warned(), said)
+        with self.subTest('the file is gone'):
+            manifest.unlink()
+            self.assertNotEqual(self.shown(), set())
+            self.assertTrue(self.warned())
+
+    def warned(self) -> bool:
+        """Did the build warn, naming the manifest of the one set-aside?"""
+        return any(m.startswith('WARNING') and f'set-aside/{self.a.folder().name}/MANIFEST.md' in m
+                   for m in self.messages.split('\n'))
 
     def test_a_portrait_he_chose_shows_with_the_reason_it_had(self) -> None:
         # Edwin's own code is on it, so nothing else would keep it home.

@@ -441,6 +441,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    scan_ids_in_tree          - full-tree scan used by id mint for collision checking
 #    read_set_aside            - {id: SetAside} from set-aside/*/MANIFEST.md (SPEC §9), the
 #                                readers' one view of what the owner set aside
+#    read_held_photos          - the photos each set-aside folder keeps off the shared site
+#                                (SPEC §21), whoever of it is back
 #    set_aside_manifest_block  - the manifest's YAML block, the shape read_set_aside reads
 #    live_record_ids           - ids the live records hold (id:, claim ids, aliases:): a
 #                                set-aside id one of them holds was put back
@@ -15462,9 +15464,7 @@ class SetAside(NamedTuple):
     `date` is `yyyy-mm-dd`, or '' when neither the manifest nor the folder
     name gives one; `name` and `path` are the manifest's, '' when not given;
     `has_manifest` is False for a folder with no MANIFEST.md; `source` is a
-    claim's source id, '' for a record or when not known; `photos_held` are,
-    for a person, the photos the shared site keeps home while the folder is
-    there, None when that list cannot be read."""
+    claim's source id, '' for a record or when not known."""
     id: str
     folder: str
     date: str
@@ -15473,7 +15473,16 @@ class SetAside(NamedTuple):
     path: str = ''
     has_manifest: bool = True
     source: str = ''
-    photos_held: tuple[str, ...] | None = ()
+
+
+class HeldPhotos(NamedTuple):
+    """What one folder in `set-aside/` keeps off the shared site (SPEC §21).
+
+    `photos` are the paths its MANIFEST.md lists under `photos_held:`, None
+    when that cannot be told; `people` are the ids of the people it says were
+    set aside there."""
+    photos: tuple[str, ...] | None
+    people: frozenset[str]
 
 
 def set_aside_manifest_block(date: str, reason: str, command: str,
@@ -15484,8 +15493,8 @@ def set_aside_manifest_block(date: str, reason: str, command: str,
     known, `name` and `path`; `claims` dicts with `id` and `source`.
 
     `extra` holds the further keys `fha set-aside --apply` writes
-    (`photos_held`, which `read_set_aside` reads too, then its moves and
-    edits, which only the undo reads), after these. A text that runs over
+    (`photos_held`, which `read_held_photos` reads, and its moves and edits,
+    which only the undo reads), after these. A text that runs over
     several lines (a claim as it was written) is written as a `|` block, so
     a person reading the manifest sees it line for line."""
     _require_yaml()
@@ -15614,6 +15623,43 @@ def live_record_ids(archive_root: str | Path) -> set[str]:
     return found
 
 
+def _set_aside_manifests(archive_root: str | Path) -> list[tuple[Path, str, dict | None]]:
+    """(folder, the archive-relative path of its MANIFEST.md, what the YAML
+    block in it says or None with no such file) for each folder in
+    `set-aside/`, by name. [] when there is none, or it will not open."""
+    try:
+        folders = sorted(p for p in (Path(archive_root) / SET_ASIDE_DIR).iterdir()
+                         if p.is_dir() and not p.name.startswith('.'))
+    except OSError:
+        return []
+    return [(folder, f'{SET_ASIDE_DIR}/{folder.name}/{SET_ASIDE_MANIFEST}',
+             _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST)
+             if (folder / SET_ASIDE_MANIFEST).is_file() else None) for folder in folders]
+
+
+def read_held_photos(archive_root: str | Path) -> dict[str, HeldPhotos]:
+    """{path of its MANIFEST.md: HeldPhotos} for each folder in `set-aside/`.
+
+    Whether anybody in it is back in the archive is not asked, as
+    `read_set_aside` does: the records that named her may not name her again,
+    and then nothing else says that she is in the photo. So a list ends when
+    its lines are taken out, or with its folder, which `--undo` takes away.
+    A folder that holds people and has no MANIFEST.md has lost its list, and
+    one whose block will not read cannot say, so their photos are None."""
+    held: dict[str, HeldPhotos] = {}
+    for folder, manifest, data in _set_aside_manifests(archive_root):
+        if data is None and next(walk_files(folder / 'people', suffix='.md'), None) is None:
+            continue
+        photos = data.get('photos_held') or [] if data else None
+        records = data.get('records') if data else None
+        ids = [normalize_id(str(entry.get('id'))) for entry in records if isinstance(entry, dict)] \
+            if isinstance(records, list) else []
+        held[manifest] = HeldPhotos(
+            tuple(str(photo) for photo in photos if photo) if isinstance(photos, list) else None,
+            frozenset(rid for rid in ids if rid.startswith('p-')))
+    return held
+
+
 def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
     """{id: SetAside} for every person, source, event and claim set aside.
 
@@ -15629,27 +15675,17 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
     alike: lint, find, the photo catalog, stubs, reconcile and gedcom
     import. Never raises: no `set-aside/` folder, or one that will not
     open, is {}."""
-    base = Path(archive_root) / SET_ASIDE_DIR
-    try:
-        folders = sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith('.'))
-    except OSError:
-        return {}
     dated: list[tuple[str, str, dict[str, SetAside]]] = []
-    for folder in folders:
-        rel = f'{SET_ASIDE_DIR}/{folder.name}'
-        manifest = f'{rel}/{SET_ASIDE_MANIFEST}'
-        has_manifest = (folder / SET_ASIDE_MANIFEST).is_file()
-        data = _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST) if has_manifest else {}
+    for folder, manifest, said in _set_aside_manifests(archive_root):
+        rel, has_manifest, data = f'{SET_ASIDE_DIR}/{folder.name}', said is not None, said or {}
         m = _SET_ASIDE_DATE_RE.match(folder.name)
         date = _set_aside_day(data.get('date'), m.group(1) if m else '')
-        held = data.get('photos_held') or ([] if data or not has_manifest else None)
-        held = tuple(map(str, held)) if isinstance(held, list) else None
         here: dict[str, SetAside] = {}
 
         def add(rid: str, name: str = '', path: str = '', source: str = '') -> None:
             if rid and is_valid_id(rid) and rid not in here:
                 here[rid] = SetAside(rid, rel, date, manifest, name, path, has_manifest,
-                                     source, held if rid.startswith('p-') else ())
+                                     source)
 
         for key in ('records', 'claims'):
             entries = data.get(key)
