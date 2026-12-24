@@ -14,6 +14,7 @@ plays random ones with trouble on the way.
 import contextlib
 import io
 import itertools
+import json
 import os
 import random
 import re
@@ -43,7 +44,7 @@ from _lib import (  # noqa: E402
 )
 from index_equivalence import assert_matches_full_rebuild  # noqa: E402
 from test_undo_commands import (  # noqa: E402
-    CAESAR, CAESAR_RECORD, CENSUS, CENSUS_RECORD, JAMES_RECORD, SET_ASIDE, SUGGESTED, THOMAS,
+    CAESAR, CAESAR_RECORD, CALVIN, CENSUS, CENSUS_RECORD, JAMES_RECORD, SET_ASIDE, SUGGESTED, THOMAS,
     THOMAS_RECORD, Keyboard, act, make_archive, run, somebody_new, tree,
 )
 from test_undo_random import Trouble  # noqa: E402
@@ -263,6 +264,23 @@ class TestAfterwards(Undo):
                 self.fha(words, gives=0)
                 self.assertEqual(('HIS OWN LINE' in self.text(THOMAS_RECORD),
                                   'changed by hand' in self.fha('lint')), (his, his))
+
+    def test_the_pairs_he_had_dismissed_long_ago(self):
+        """An older archive has them in .cache/, and the next `fha confirm
+        dismiss` moves them to notes/. There is no other list of them."""
+        old, new = (self.path(f'{folder}/cooccur_dismissed.json') for folder in ('.cache', 'notes'))
+        new.unlink(missing_ok=True)
+        old.write_text(json.dumps({'pairs': [[THOMAS, CALVIN]]}), encoding='utf-8')
+
+        def lists() -> list:
+            return [path.read_bytes() if path.exists() else None for path in (old, new)]
+        before = lists()
+        self.fha(f'confirm dismiss {THOMAS} {CAESAR}', gives=0)
+        after = lists()
+        self.assertIsNone(after[0])
+        for words, wanted in (('undo --yes', before), ('undo --redo --yes', after)):
+            self.fha(words, gives=0)
+            self.assertEqual(lists(), wanted)
 
     def test_a_photo_he_took_back_from_the_family_site(self):
         """It gets the date back that the photo catalog has for it. The catalog

@@ -144,7 +144,7 @@ _BESIDE = _lib.EXIFTOOL_TMP_SUFFIX            # exiftool makes the new version i
 _MADE_FOR_HIM = frozenset({'generated', 'out'})
 _NOT_KEPT = _MADE_FOR_HIM | {'.cache', '.git', '.fha'}
 _KEPT_ANYWAY = ('.fha/design/custom.css', '.fha/design/css/', '.fha/obsidian-bases.txt',
-                '.cache/convert_mapping.csv')
+                '.cache/convert_mapping.csv', '.cache/cooccur_dismissed.json')
 _KEPT_FOLDERS = ('.fha', '.fha/design', '.fha/design/css')    # those files' own folders, if new
 
 # Commands that bring files in from somewhere else. They are watched, so
