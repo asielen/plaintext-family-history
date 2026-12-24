@@ -251,7 +251,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    photoindex_config_fingerprint - the fha.yaml settings a photo catalog is built from
 #    photoindex_config_drift   - plain words for how those settings changed since
 #    photoindex_status         - classify .cache/photos.sqlite freshness for find/doctor
-#    photo_people_stamp        - what the photo catalog takes from the records, as one short value
+#    photo_people_from_records - what the photo catalog takes from the records (PhotoPeopleFromRecords)
 #    photo_reconcile_route     - can `fha reconcile` find a moved photo here, and how
 #    catalog_photo_named       - the cataloged photo a written reference means (s-id, path, file name)
 #    open_photo_catalog        - the photo catalog read as it stands, or None
@@ -7184,24 +7184,36 @@ def photo_retie_candidates(
             + (f'; and {len(ranked) - 8} more' if len(ranked) > 8 else '') + '. ')
 
 
-# In the catalog's `meta`: `photo_people_stamp` as of the last time the people
-# of the photos were worked out.
+# In the catalog's `meta`: the stamp of `photo_people_from_records` as of the
+# last time the people of the photos were worked out.
 PHOTOINDEX_PEOPLE_KEY = 'people_from_records'
 
 
-def photo_people_stamp(archive_root: str | Path, catalog: sqlite3.Connection,
-                       records: dict[str, float] | None = None) -> str | None:
-    """What the photo catalog takes from the records, as one short value: whom
-    each name on a face stands for, the people each photographed source lists,
-    and which of the people named in a photo or such a source have a record.
+class PhotoPeopleFromRecords(NamedTuple):
+    """What the photo catalog takes from the records (`photo_people_from_records`)."""
+    tags: list[tuple[str, str]]     # (name on a face, whose `face_tags:` has it)
+    names: list[tuple[str, str]]    # (name on a face, who has that name or variant)
+    listed: list[tuple[str, str]]   # (photographed source, whom it lists), in the record's order
+    known: list[tuple[str]]         # who of the people named or listed has a record
+
+    def stamp(self) -> str:
+        """All of it as one short value, to see later whether any of it changed."""
+        return hashlib.sha256(json.dumps(self).encode('utf-8')).hexdigest()
+
+
+def photo_people_from_records(archive_root: str | Path, catalog: sqlite3.Connection,
+                              records: dict[str, float] | None = None) -> PhotoPeopleFromRecords | None:
+    """What the photo catalog takes from the records: whom each name on a face
+    stands for, the people each photographed source lists, and which of the
+    people named in a photo or such a source have a record.
 
     A fact accepted, or a person added who is on no photo, leaves it as it was,
     and the owner can go on searching the captions (`photoindex_status`).
 
     The answer comes from the index, so there is none (None) while the index
     may not hold what the records say: other tools made it, or it has not read
-    a person's record or a record in sources/photos as it is now. `records` is
-    `photoindex_record_manifest`, for a caller that has it."""
+    a person's record or the record of a photographed source as it is now.
+    `records` is `photoindex_record_manifest`, for a caller that has it."""
     archive_root = Path(archive_root)
     db_path = archive_root / '.cache' / 'index.sqlite'
     if sqlite_cache_schema_status(db_path, INDEX_SCHEMA_VERSION, (
@@ -7215,10 +7227,6 @@ def photo_people_stamp(archive_root: str | Path, catalog: sqlite3.Connection,
             return None                 # gone, and the index still has it
     try:
         with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
-            unread = files_newer_than_index(archive_root, conn, records)
-            if unread is None or not unread.isdisjoint(records):
-                return None
-
             def rows(sql: str, values) -> list[tuple]:
                 values, out = sorted(values), []
                 for start in range(0, len(values), 500):
@@ -7226,23 +7234,31 @@ def photo_people_stamp(archive_root: str | Path, catalog: sqlite3.Connection,
                     out += conn.execute(sql.format(','.join('?' * len(some))), some)
                 return out
 
+            photographed = {normalize_id(sid) for (sid,) in catalog.execute(
+                'SELECT DISTINCT source_id FROM photos') if sid}
+            # A scanned letter is filed under sources/letters, not sources/photos.
+            elsewhere = {Path(path).as_posix() for (path,) in rows(
+                'SELECT path FROM sources WHERE id IN ({})', photographed)} - records.keys()
+            records = records | {rel: (archive_root / rel).stat().st_mtime for rel in elsewhere}
+            unread = files_newer_than_index(archive_root, conn, records)
+            if unread is None or not unread.isdisjoint(records):
+                return None
+
             faces = {name for (name,) in catalog.execute('SELECT DISTINCT name FROM photo_face_regions') if name}
-            by_tag = rows('SELECT tag, person_id FROM person_face_tags WHERE tag IN ({})', faces)
-            by_name = (rows('SELECT name, id FROM persons WHERE name IN ({})', faces)
-                       + rows('SELECT variant, person_id FROM person_variants WHERE variant IN ({})', faces))
+            tags = rows('SELECT tag, person_id FROM person_face_tags WHERE tag IN ({})', faces)
+            names = (rows('SELECT name, id FROM persons WHERE name IN ({})', faces)
+                     + rows('SELECT variant, person_id FROM person_variants WHERE variant IN ({})', faces))
             # In the order in which a record lists them, as the catalog keeps them.
-            listed = sorted(rows(
+            listed = sorted((row for row in rows(
                 'SELECT source_id, person_id FROM source_people WHERE source_id IN ({}) ORDER BY rowid',
-                {normalize_id(sid) for (sid,) in catalog.execute('SELECT DISTINCT source_id FROM photos') if sid}),
-                key=lambda row: row[0])
+                photographed) if id_type_of(row[1]) == 'P'), key=lambda row: row[0])
             named = {normalize_id(word.strip()) for (word,) in catalog.execute(
                 "SELECT DISTINCT keyword FROM photo_keywords WHERE keyword LIKE '%p-%'")
                 if id_type_of(word.strip()) == 'P'}
             known = rows('SELECT id FROM persons WHERE id IN ({})', named | {pid for _sid, pid in listed})
-    except sqlite3.Error:
+    except (sqlite3.Error, OSError):
         return None
-    taken = [sorted(set(by_tag)), sorted(set(by_name)), listed, sorted(known)]
-    return hashlib.sha256(json.dumps(taken).encode('utf-8')).hexdigest()
+    return PhotoPeopleFromRecords(sorted(set(tags)), sorted(set(names)), listed, sorted(known))
 
 
 def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, float]:
@@ -7254,7 +7270,7 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
       'stale'      → older than the newest catalogued photo or folder in the
                      photos root (non-photo files never count, #202), OR than a
                      record or the index, unless the people of the photos are
-                     as they were (`photo_people_stamp`), OR the #48
+                     as they were (`photo_people_from_records`), OR the #48
                      path manifest disagrees with a fresh listing (lag = seconds
                      behind when there is a meaningful watermark to measure
                      against; a manifest-only deletion has no later mtime to
@@ -7338,8 +7354,8 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
     # But nearly every command writes the index and a record, and hardly any of
     # them touches who is on a photo. So when something is newer, what counts is
     # whether the people of the photos would come out as they are now
-    # (`photo_people_stamp`). Without that, every accepted fact took the
-    # captions out of his searches until the next `fha photoindex`.
+    # (`photo_people_from_records`), so that his searches go on reading the
+    # captions while he accepts facts.
     index_mtime = db_mtime(archive_root / '.cache' / 'index.sqlite') or 0.0
     records, shut = _photo_records(archive_root)
     stored_manifest = read_path_manifest(photoindex_manifest_path(archive_root))
@@ -7500,7 +7516,8 @@ def _photo_people_as_scanned(archive_root: Path, db_path: Path, records: dict[st
         return False
     try:
         with contextlib.closing(sqlite3.connect(str(db_path))) as catalog:
-            return photo_people_stamp(archive_root, catalog, records) == then
+            now = photo_people_from_records(archive_root, catalog, records)
+            return now is not None and now.stamp() == then
     except sqlite3.Error:
         return False
 

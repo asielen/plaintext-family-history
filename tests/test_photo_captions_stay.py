@@ -213,19 +213,67 @@ class CaptionsStayTests(unittest.TestCase):
         self.assert_out_of_date_until_scanned(before)
         self.assertIn(('photos/portrait.jpg', RUTH), self.people())
 
-    def test_the_people_of_a_photograph_filed_elsewhere(self) -> None:
-        # A photo can belong to a source outside sources/photos/. Its record
-        # is not watched there, so it counts from when the index has read it.
+    def test_somebody_added_to_a_photograph_who_is_on_another(self) -> None:
+        before = self.people()
+        self.fha('source', 'set', PORTRAIT, '--add-person', RUTH)
+        self.assert_out_of_date_until_scanned(before)
+
+    def filed_as_a_letter(self) -> str:
+        """A photo can belong to a source outside sources/photos/."""
         self.fha('claim', 'c-1111111111', '--status', 'accepted')
         record = self.root / f'sources/photos/portrait_{PORTRAIT}.md'
         (self.root / 'sources/letters').mkdir()
         record.rename(self.root / 'sources/letters' / record.name)
         self.fha('index')
         self.assertEqual(self.status(), 'fresh')
-        before = self.people()
-        self.edit(f'sources/letters/{record.name}', f'people: ["{MARGARET}"]', f'people: ["{RUTH}"]')
+        return f'sources/letters/{record.name}'
+
+    def test_the_people_of_a_photograph_filed_elsewhere(self) -> None:
+        # Its record is not watched there, so it counts from when the index
+        # has read it.
+        letter, before = self.filed_as_a_letter(), self.people()
+        self.edit(letter, f'people: ["{MARGARET}"]', f'people: ["{RUTH}"]')
         self.fha('index', '--changed')
         self.assert_out_of_date_until_scanned(before)
+
+    def test_a_photograph_filed_elsewhere_that_the_index_has_not_read(self) -> None:
+        self.edit(self.filed_as_a_letter(), f'people: ["{MARGARET}"]', f'people: ["{RUTH}"]')
+        self.fha('claim', 'c-2222222222', '--status', 'accepted')
+        self.assertEqual(self.status(), 'stale')
+
+    def test_a_photograph_filed_elsewhere_whose_claims_were_damaged_for_a_while(self) -> None:
+        letter, before = self.filed_as_a_letter(), self.people()
+        self.edit(letter, '  type: residence\n', '  type: [residence\n')
+        self.fha('index', '--changed')
+        self.fha('photoindex')
+        self.edit(letter, '  type: [residence\n', '  type: residence\n')
+        self.fha('index', '--changed')
+        self.assertEqual(self.status(), 'stale')
+        self.fha('photoindex')
+        self.assertEqual((self.status(), self.people()), ('fresh', before))
+
+    # ── The scan and the index read a record the same way ────────────────────
+
+    def test_a_photograph_that_lists_somebody_by_a_merged_record(self) -> None:
+        self.put(f'people/stubs/hartley__maggie_{EDITH}.md',
+                 _person(EDITH, 'Maggie Hartley', status='merged', merged_into=MARGARET))
+        self.edit(f'sources/photos/portrait_{PORTRAIT}.md', f'people: ["{MARGARET}"]', f'people: ["{EDITH}"]')
+        self.fha('index', '--changed')
+        self.fha('photoindex')
+        self.assertIn(('photos/portrait.jpg', MARGARET), self.people())
+        self.fha('source', 'set', PORTRAIT, '--add-person', MARGARET, '--remove-person', EDITH)
+        self.assert_captions_searched()
+        self.assertIn(('photos/portrait.jpg', MARGARET), self.people())
+
+    def test_a_link_typed_without_quotes(self) -> None:
+        self.edit(f'sources/photos/portrait_{PORTRAIT}.md', f'people: ["{MARGARET}"]', 'people: [[Ruth Cole]]')
+        self.fha('index', '--changed')
+        self.fha('photoindex')
+        self.assertIn(('photos/portrait.jpg', RUTH), self.people())
+        self.edit(f'sources/photos/portrait_{PORTRAIT}.md', 'people: [[Ruth Cole]]', 'people: ["[[Ruth Cole]]"]')
+        self.fha('index', '--changed')
+        self.assert_captions_searched()
+        self.assertIn(('photos/portrait.jpg', RUTH), self.people())
 
     def test_a_person_who_is_no_longer_there(self) -> None:
         before = self.people()
@@ -259,6 +307,17 @@ class CaptionsStayTests(unittest.TestCase):
         self.fha('photoindex')
         self.edit(f'sources/photos/portrait_{PORTRAIT}.md', f'people: ["{RUTH}"]', f'people: ["{MARGARET}"]')
         self.fha('index', '--changed')
+        self.assertEqual(self.status(), 'stale')
+
+    def test_an_index_other_tools_made(self) -> None:
+        self.fha('claim', 'c-2222222222', '--status', 'accepted')
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+            conn.execute("UPDATE meta SET value = 'others' WHERE key = 'tools_fingerprint'")
+        self.assertEqual(self.status(), 'stale')
+
+    def test_an_index_that_no_longer_says_what_it_read(self) -> None:
+        self.fha('claim', 'c-2222222222', '--status', 'accepted')
+        _lib.index_manifest_path(self.root).unlink()
         self.assertEqual(self.status(), 'stale')
 
     def test_an_index_that_is_gone(self) -> None:
