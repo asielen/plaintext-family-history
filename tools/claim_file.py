@@ -158,7 +158,8 @@ def _one_spouse(claim: dict, one: str, other: str, part: str) -> str:
         people = [resolve_typed_ref(ref, None, want='P') for ref in link_field_refs(value)]
         if not all(people):
             return ''
-        word = role_near_miss(word) or re.sub(r'[\s-]+', '_', clean_role_word(word).lower())
+        meant = role_near_miss(word)            # a brother on a marriage stays a brother
+        word = meant if meant not in (None, 'sibling') else re.sub(r'[\s-]+', '_', clean_role_word(word).lower())
         married = role_meaning(word) == 'spouse'
         roles.setdefault(word, []).extend(p for p in people if not (married and p == other))
     if not any(one in people for word, people in roles.items() if role_meaning(word) == 'spouse'):
