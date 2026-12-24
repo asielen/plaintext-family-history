@@ -43,7 +43,6 @@ import zlib
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import TextIO
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -267,13 +266,13 @@ class WordList:
             if self._delete():
                 self._open()
 
-    def look_through(self, files: Iterable[tuple[Path, str]], read,
-                     say: TextIO) -> Iterator[tuple[Path, str, str]]:
+    def look_through(self, files: Iterable[tuple[Path, str]], read
+                     ) -> Iterator[tuple[Path, str, str]]:
         """Open those of `files`, each (path, its name in the list), that can
         hold what was typed: yields (path, name, words). `read(path)` gives a
         file's words, or None when they are not for a search. New and changed
         files are listed on the way, and a long wait for them is announced on
-        `say`, so that it does not look like a hang."""
+        stderr, so that it does not look like a hang."""
         to_open = []
         for path, name in files:
             state = _file_state(path)
@@ -285,10 +284,10 @@ class WordList:
         unread = sum(1 for path in pages if not self._page_cache().is_fresh(path))
         if unread > _MANY_FILES:
             print(f'Reading {unread} saved web pages for the first time; '
-                  'later searches are fast.', file=say, flush=True)
+                  'later searches are fast.', file=sys.stderr, flush=True)
         if self.conn is not None and len(new) - len(pages) > _MANY_FILES:
             print(f'Reading {len(new) - len(pages)} new or changed files; '
-                  'later searches are fast.', file=say, flush=True)
+                  'later searches are fast.', file=sys.stderr, flush=True)
         for path, name, state, known in to_open:
             try:
                 words = read(path)
@@ -475,7 +474,7 @@ def fill_word_list(archive_root: Path, fha_config: dict) -> None:
                 return read(path)
             except Exception as e:   # the search meets the same file, and answers for it
                 raise OSError(str(e)) from e
-        for _file in words.look_through(files, read_or_leave, say=sys.stdout):
+        for _file in words.look_through(files, read_or_leave):
             pass
 
     try:

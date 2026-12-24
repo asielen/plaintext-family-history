@@ -1464,7 +1464,7 @@ def _find_text(
         named = ((p, searched_name(p, archive_root, in_documents)) for p in files)
         for p, rel, text in words.look_through(
                 (file for file in named if file[1] not in seen_paths),
-                words.read_words, say=sys.stderr):
+                words.read_words):
             context = words_around(text)
             if context is None or rel in seen_paths:
                 continue
@@ -1496,7 +1496,7 @@ def _find_text(
             page_ids[rel] = place_page_id(p)
     for p, _name, text in words.look_through(
             ((p, place_list_name(p)) for p, rel in place_names.items() if rel not in seen_paths),
-            read_place_words, say=sys.stderr):
+            read_place_words):
         context = words_around(text)
         if context is not None:
             hits.append((place_names[p], context, False))
