@@ -7,8 +7,9 @@ index.py - fha index: build the SQLite query surface.
                              that name them (update_index)
   fha index --changed        Targeted update of every file changed since the
                              index last read it (the path manifest)
-  fha index --catch-up       The nightly job: --changed, and a look through the
-                             document folders so `fha report` need not (_catch_up)
+  fha index --catch-up       The nightly job: --changed, a look through the
+                             document folders so `fha report` need not (_catch_up),
+                             and a thirtieth of the records proven (_prove_part)
   fha index --source S-xxxx  Upsert one source (incremental, sub-second)
   fha index --schedule-help  Print the nightly Task Scheduler / cron setup
 
@@ -51,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import math
 import os
@@ -61,6 +63,7 @@ import stat
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -84,6 +87,7 @@ from _lib import (
     INDEX_PENDING_TARGET,
     index_pending_count,
     index_pending_note,
+    index_put_right_text,
     index_rounds,
     note_index_rounds,
     index_merge_survivors,
@@ -260,6 +264,12 @@ configure_utf8_stdout()
 #                              then events, citations and relationships once;
 #                              falls back to build_index (#658)
 #    upsert_person           - update_index for one person
+#
+#  Refresh for the report, and the nightly job
+#    refresh_index           - `fha report`: what changed, with a full rebuild's warnings
+#    _outside_now / _refresh_plan - what changed outside the record files
+#    _catch_up               - the nightly look through the document folders
+#    _prove_part             - a thirtieth of the records read again and compared
 #
 #  CLI
 #    register                - attach 'index' to the main fha parser
@@ -4090,6 +4100,177 @@ def _note_documents_seen(archive_root: Path, fha_config: dict, began: float,
         note_index_rounds(archive_root, documents=began)
 
 
+# ── The rows proven a part at a time ──────────────────────────────────────────
+#
+# A quick update reads what it can tell has changed. For what it cannot tell,
+# and for a fault in the tools themselves, the nightly job reads a thirtieth of
+# the record files again each night and looks whether their rows change.
+
+_PARTS = 30
+
+# The tables that hold more of a person, a source and a claim, by its id.
+_PERSON_TABLES = ('person_variants', 'person_face_tags', 'person_external')
+_SOURCE_TABLES = ('source_files', 'source_people', 'source_places', 'source_copies',
+                  'source_named_as', 'names_in_sources')
+_CLAIM_TABLES = ('claim_persons', 'claim_role_people', 'claim_links')
+
+# The rows a record file puts in the index: by its path, and by the id of the
+# record it holds.
+_ROWS_BY_PATH = (
+    'SELECT * FROM person_files WHERE path=?',
+    f'SELECT * FROM {RECORD_PRIVACY_TABLE} WHERE path=?',
+    'SELECT * FROM search_log WHERE path=?',
+    'SELECT * FROM hypotheses WHERE path=?',
+    'SELECT * FROM hypothesis_persons WHERE hypothesis_id IN '
+    '(SELECT id FROM hypotheses WHERE path=?)',
+    'SELECT * FROM citations WHERE path=?',
+    'SELECT * FROM names_in_links WHERE path=?',
+    'SELECT c0, c1 FROM notes_fts_content WHERE c0=?',
+)
+_ROWS_BY_ID = {
+    'persons': tuple(f'SELECT * FROM {table} WHERE person_id=?' for table in _PERSON_TABLES),
+    'sources': (
+        *(f'SELECT * FROM {table} WHERE source_id=?' for table in ('claims', *_SOURCE_TABLES)
+          if table != 'source_files'),
+        # Without the fingerprint, which is filled in later (`fill_fingerprints`).
+        'SELECT path, role, copy, derived, original_filename, date_edtf, exists_on_disk, '
+        'in_inventory, is_primary, size, mtime_ns FROM source_files WHERE source_id=?',
+        *(f'SELECT * FROM {table} WHERE claim_id IN (SELECT id FROM claims WHERE source_id=?)'
+          for table in _CLAIM_TABLES),
+        'SELECT c0, c1, c2 FROM transcripts_fts_content WHERE c0=?'),
+    'events': tuple(f'SELECT * FROM {table} WHERE event_id=?' for table in
+                    ('event_people', 'event_sources', 'event_claims')),
+}
+_ROWS_OF_PLACES = ('SELECT * FROM places', 'SELECT * FROM place_names',
+                   'SELECT * FROM place_history',
+                   'SELECT * FROM aliases WHERE canonical_id IN (SELECT id FROM places)')
+
+# Rows whose person, source or claim is not in the index. A right index has
+# none. Reading a file again finds what to take out by the record's own row, so
+# without that row these would stay and stand twice.
+_LEFT_OVER = (
+    *(f'DELETE FROM {table} WHERE person_id NOT IN (SELECT id FROM persons)'
+      for table in _PERSON_TABLES),
+    *(f'DELETE FROM {table} WHERE source_id NOT IN (SELECT id FROM sources)'
+      for table in ('claims', *_SOURCE_TABLES)),
+    *(f'DELETE FROM {table} WHERE claim_id NOT IN (SELECT id FROM claims)'
+      for table in _CLAIM_TABLES),
+    'DELETE FROM transcripts_fts WHERE rowid IN (SELECT id FROM transcripts_fts_content '
+    'WHERE c0 NOT IN (SELECT id FROM sources))',
+    'DELETE FROM aliases WHERE canonical_id NOT IN (SELECT id FROM persons UNION ALL '
+    'SELECT id FROM sources UNION ALL SELECT id FROM places UNION ALL SELECT id FROM events)',
+)
+
+
+def _rows_of_files(db_path: Path, rels) -> dict[str, bytes]:
+    """{file: a short digest of all its rows}, a small version of what
+    `tests/index_equivalence.py` compares. The order of the rows does not
+    count, and a row that is there twice counts twice."""
+    digests: dict[str, bytes] = {}
+    conn = sqlite3.connect(str(db_path))
+    try:
+        # The family ties of a source's claims: read once for all the files,
+        # since no lookup finds a tie by its claim.
+        paths = {_native(rel) for rel in rels}
+        ties: dict[str, list[tuple]] = {
+            sid: [] for sid, path in conn.execute('SELECT id, path FROM sources') if path in paths}
+        for sid, *row in conn.execute('SELECT c.source_id, r.* FROM relationships r '
+                                      'JOIN claims c ON c.id = r.claim_id'):
+            if sid in ties:
+                ties[sid].append(tuple(row))
+        for rel in rels:
+            # places.yaml's notes are kept under this spelling on Windows too.
+            path = rel if rel == 'places/places.yaml' else _native(rel)
+            found = [(sql, row) for sql in _ROWS_BY_PATH for row in conn.execute(sql, (path,))]
+            for table, queries in _ROWS_BY_ID.items():
+                for record in conn.execute(f'SELECT * FROM {table} WHERE path=?', (path,)).fetchall():
+                    rid = record[0]
+                    found.append((table, record))
+                    found += [(sql, row) for sql in
+                              (*queries, 'SELECT * FROM aliases WHERE canonical_id=?')
+                              for row in conn.execute(sql, (rid,))]
+                    found += [('relationships', row) for row in ties.get(rid, ())]
+            if rel == 'places/places.yaml':
+                found += [(sql, row) for sql in _ROWS_OF_PLACES for row in conn.execute(sql)]
+            text = '\n'.join(sorted(map(repr, found)))
+            digests[rel] = hashlib.sha256(text.encode('utf-8', 'backslashreplace')).digest()
+    finally:
+        conn.close()
+    return digests
+
+
+def _part_of(rel: str) -> int:
+    """Which of the thirty parts a file is in. It goes by the file's name
+    alone, so a file stays in its part whatever is added or taken away
+    meanwhile, and thirty rounds in a row reach every file."""
+    return zlib.crc32(rel.encode('utf-8', 'backslashreplace')) % _PARTS
+
+
+def _next_part(archive_root: Path) -> int:
+    return int(index_rounds(archive_root).get('part', 0)) % _PARTS
+
+
+def _tonights_part(archive_root: Path, part: int) -> tuple[dict, dict]:
+    """The record files whose turn it is, and those that every update reads
+    whole (the events, the questions and the research log), each as {file: its
+    time and size}. Left out are a file that changed since the index read it (the next quick update
+    reads it), one that will not open now, and one whose id another file holds
+    too: only a full rebuild settles those rows, and lint names both files."""
+    listed = read_path_manifest(index_manifest_path(archive_root)) or {}
+    conn = sqlite3.connect(str(archive_root / '.cache' / 'index.sqlite'))
+    try:
+        shared = json.loads(_meta_value(conn, _SHARED_IDS_KEY) or '[]')
+    finally:
+        conn.close()
+    doubled = {_posix(path.relative_to(archive_root))
+               for top, kinds in (('people', 'P'), ('sources', 'SC'))
+               for path in _files_declaring(
+                   archive_root, top, [rid for rid in shared if id_type_of(rid) in kinds])}
+    always = {rel: stamp for rel, stamp in listed.items() if rel.startswith('events/')
+              or rel in ('notes/questions.md', 'notes/research-log.md')}
+    return {rel: stamp for rel, stamp in sorted(listed.items())
+            if _part_of(rel) == part and rel not in doubled
+            and _targeted_kind(rel)[0] not in (None, 'links', 'settings', 'capture')
+            and file_stamp(archive_root / rel) == stamp
+            and _opens(archive_root / rel, archive_root, [])}, always
+
+
+def _prove_part(archive_root: Path, fha_config: dict) -> int:
+    """Read tonight's part of the record files again, as a quick update reads
+    changed ones, and return how many had other rows in the index than that
+    gives. The update has then put them right, with whatever follows from
+    them. How far the rounds have come is noted last: a round stopped half way
+    changes nothing, and the next night does the same part.
+
+    A file saved while this runs is not counted: its rows were right until
+    then, and the list of read files says whether they are now."""
+    part = _next_part(archive_root)
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    files, always = _tonights_part(archive_root, part)
+    compared = files | always
+    before = _rows_of_files(db_path, compared)
+    try:
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn, conn:
+            for sql in _LEFT_OVER:
+                conn.execute(sql)
+        result = update_index(archive_root, fha_config, paths=list(files))
+    except (OSError, sqlite3.OperationalError):
+        return 0      # another program holds a file, or the index: tomorrow again
+    if result.exit_code == EXIT_FAILURE:
+        return 0
+    wrong = 0
+    if result.data.get('mode') != 'full':
+        after = _rows_of_files(db_path, compared)
+        wrong = sum(before[rel] != after[rel] and file_stamp(archive_root / rel) == stamp
+                    for rel, stamp in compared.items())
+    notes = {'part': (part + 1) % _PARTS,
+             'put_right': index_rounds(archive_root).get('put_right', 0) + wrong}
+    if part == _PARTS - 1:
+        notes['proven'] = time.time()
+    note_index_rounds(archive_root, **notes)
+    return wrong
+
+
 # Top-level record folders a targeted update re-reads, and what each holds.
 _TARGETED_KINDS = {'people': 'person', 'sources': 'source', 'notes': 'note',
                    'events': 'event'}
@@ -4674,7 +4855,7 @@ def _forget_person_file(conn: sqlite3.Connection, rel: str) -> None:
     row = conn.execute('SELECT id FROM persons WHERE path=?', (rel,)).fetchone()
     if row:
         pid = row[0]
-        for table in ('person_variants', 'person_face_tags', 'person_external'):
+        for table in _PERSON_TABLES:
             conn.execute(f'DELETE FROM {table} WHERE person_id=?', (pid,))
         conn.execute('DELETE FROM aliases WHERE canonical_id=?', (pid,))
         conn.execute('DELETE FROM persons WHERE id=?', (pid,))
@@ -4690,13 +4871,12 @@ def _forget_source_file(conn: sqlite3.Connection, rel: str) -> None:
     row = conn.execute('SELECT id FROM sources WHERE path=?', (rel,)).fetchone()
     if row:
         sid = row[0]
-        for table in ('claim_persons', 'claim_role_people', 'claim_links'):
+        for table in _CLAIM_TABLES:
             conn.execute(f'DELETE FROM {table} WHERE claim_id IN '
                          '(SELECT id FROM claims WHERE source_id=?)', (sid,))
         conn.execute('DELETE FROM claims WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM sources WHERE id=?', (sid,))
-        for table in ('source_files', 'source_people', 'source_places',
-                      'source_copies', 'source_named_as', 'names_in_sources'):
+        for table in _SOURCE_TABLES:
             conn.execute(f'DELETE FROM {table} WHERE source_id=?', (sid,))
         conn.execute('DELETE FROM aliases WHERE canonical_id=?', (sid,))
         delete_fts_rows(conn, 'transcripts_fts', sid)
@@ -5633,7 +5813,9 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
   fha index --catch-up       --changed, and a look through the document folders
                              for changed transcripts and files; or a full
                              rebuild when a quick update left something waiting
-                             for one (the nightly task)
+                             for one. Then a thirtieth of the records is read
+                             again and compared with the index, so in thirty
+                             nights all are (the nightly task)
   fha index --schedule-help  Show how to have --catch-up, and a whole check
                              (fha lint) after it, run by themselves every
                              night, with this archive's folder filled in
@@ -5840,7 +6022,18 @@ def _run_index(args: argparse.Namespace) -> int:
         args.changed = True
         code = _run_targeted(args, archive_root, fha_config)
         if not getattr(args, 'dry_run', False):
+            # What the update left for a full rebuild gets one tomorrow, and
+            # that reads every file.
+            if code != EXIT_FAILURE and not any(index_pending_count(archive_root)):
+                wrong = _prove_part(archive_root, fha_config)
+                if wrong:
+                    print(index_put_right_text(wrong))
             fill_fingerprints(archive_root, fha_config)
+        elif code != EXIT_FAILURE and (archive_root / '.cache' / 'index.sqlite').is_file():
+            with scan_caches_read_only():
+                files, _always = _tonights_part(archive_root, _next_part(archive_root))
+            print(f'Would also read {len(files)} record file(s) that have not changed again, '
+                  'and compare them with the index.')
         return code
     if (getattr(args, 'ids', None) or getattr(args, 'changed', False)
             or (getattr(args, 'source', None) and getattr(args, 'dry_run', False))):

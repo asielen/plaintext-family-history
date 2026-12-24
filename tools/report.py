@@ -198,7 +198,10 @@ from _lib import (
     id_type_of,
     open_index_db,
     index_pending_note,
+    index_put_right_text,
     index_rebuild_reminder,
+    index_rounds,
+    note_index_rounds,
     parse_questions,
     question_priority,
     question_state,
@@ -2507,6 +2510,7 @@ def _render_report(
     place_escalation_matches: list[dict] | None = None,
     check_note: str = '',
     documents_note: str = '',
+    put_right_note: str = '',
     closing_note: str = '',
 ) -> str:
     """Assemble the report markdown: title, archive notes (when any), sections.
@@ -2515,7 +2519,8 @@ def _render_report(
     when the check ran for this report. It stands first, on filtered runs too:
     it is what the rest is to be read by. `documents_note` says when the
     document folders were last looked through, when that was not for this
-    report, and stands under it. `closing_note` is the last line: that the
+    report, and stands under it, then `put_right_note`: how many files the
+    nightly job put right in the index, said once. `closing_note` is the last line: that the
     index has not been rebuilt in full for long (`index_rebuild_reminder`).
 
     `archive_notes` are the refresh's own warnings (build_index's
@@ -2575,6 +2580,8 @@ def _render_report(
         lines += [check_note, '']
     if documents_note:
         lines += [documents_note, '']
+    if put_right_note:
+        lines += [put_right_note, '']
     if archive_notes:
         lines.append('**Archive notes from this refresh:**')
         lines.extend(f'- {note}' for note in archive_notes)
@@ -2823,15 +2830,18 @@ def run_report(
             'Transcripts and attached files were last looked through '
             f'{last_check.when_text(documents_seen)}. To look again now: `fha report --live`.')
         closing_note = index_rebuild_reminder(archive_root)
+        put_right = index_rounds(archive_root).get('put_right', 0)
+        put_right_note = index_put_right_text(put_right) if put_right else ''
         full_md = _render_report(generated, bodies, section_filter=None,
                                  check_note=check_note, documents_note=documents_note,
-                                 closing_note=closing_note,
+                                 put_right_note=put_right_note, closing_note=closing_note,
                                  archive_notes=archive_notes,
                                  place_escalation_lines=place_escalation_lines,
                                  place_escalation_matches=place_escalation_matches)
         printed_md = full_md if not section else _render_report(
             generated, bodies, section_filter=section, check_note=check_note,
-            documents_note=documents_note, closing_note=closing_note,
+            documents_note=documents_note, put_right_note=put_right_note,
+            closing_note=closing_note,
             archive_notes=archive_notes,
             place_escalation_lines=place_escalation_lines,
             place_escalation_matches=place_escalation_matches)
@@ -2841,6 +2851,8 @@ def run_report(
         report_path = cache_dir / f'report_{generated}.md'
         report_path.write_text(full_md, encoding='utf-8')
         _write_snapshot(archive_root, current)
+        if put_right:
+            note_index_rounds(archive_root, put_right=0)
         snapshot_path = cache_dir / 'last_report.json'
     finally:
         conn.close()

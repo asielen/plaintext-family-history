@@ -122,7 +122,9 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
   fha index --catch-up       --changed, and a look through the document folders
                              for changed transcripts and files; or a full
                              rebuild when a quick update left something waiting
-                             for one (the nightly task)
+                             for one. Then a thirtieth of the records is read
+                             again and compared with the index, so in thirty
+                             nights all are (the nightly task)
   fha index --schedule-help  Show how to have --catch-up, and a whole check
                              (fha lint) after it, run by themselves every
                              night, with this archive's folder filled in

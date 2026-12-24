@@ -34,7 +34,9 @@ import lint  # noqa: E402
 import made_up_archive  # noqa: E402
 import report  # noqa: E402
 from _lib import index_manifest_path, load_fha_yaml  # noqa: E402
-from index_equivalence import assert_matches_full_rebuild  # noqa: E402
+from index_equivalence import (  # noqa: E402
+    assert_matches_full_rebuild, index_differences, index_table_rows,
+)
 
 THOMAS = 'p-de957bcda1'
 THOMAS_FILE = ('people/040 Thomas Edward Hartley [Calvin + Ethel + Frances]/'
@@ -209,6 +211,7 @@ class DocumentLookTests(ArchiveCase):
         _code, text = self.catch_up('--dry-run')
         self.assertIn(f'{CENSUS}: it, or a file attached to it, changed since the last look', text)
         self.assertIn('START_HERE.md: added, edited or deleted since the last look', text)
+        self.assertRegex(text, r'Would also read \d+ record file\(s\) that have not changed again')
         self.assertEqual({p.name: p.read_bytes() for p in (self.root / '.cache').iterdir()}, kept)
 
     def test_the_report_leaves_the_documents_until_the_look_is_two_days_old(self) -> None:
@@ -368,6 +371,209 @@ class RebuildReminderTests(ArchiveCase):
         conn.close()
         quietly(index.update_index, self.root, self.config, changed=True, dry_run=True)
         self.assertGreater(time.time() - _lib.index_rounds(self.root)['rebuilt'], 69 * DAY)
+
+
+class PartEachNightTests(ArchiveCase):
+    """Each night a thirtieth of the records is read again and compared with
+    the index; a difference is put right, and the next report says so once."""
+
+    SAID = 'The nightly job read part of your records again'
+
+    def rounds(self, count: int = index._PARTS) -> int:
+        return sum(quietly(index._prove_part, self.root, self.config) for _ in range(count))
+
+    def spoil(self, sql: str, *values) -> None:
+        """Make the index wrong behind the tools' back."""
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        with conn:
+            self.assertGreater(conn.execute(sql, values).rowcount, 0, sql)
+        conn.close()
+
+    def turn_of(self, rel: str) -> None:
+        """Make it this file's turn tonight."""
+        _lib.note_index_rounds(self.root, part=index._part_of(rel))
+
+    def test_a_right_index_is_left_as_it_is(self) -> None:
+        before = index_table_rows(self.root / '.cache' / 'index.sqlite')
+        self.assertEqual(self.rounds(), 0)
+        self.assertEqual(index_differences(index_table_rows(
+            self.root / '.cache' / 'index.sqlite'), before), [])
+        self.assertNotIn('put_right', {k for k, v in _lib.index_rounds(self.root).items() if v})
+
+    def test_a_right_index_after_a_mix_of_changes(self) -> None:
+        self.edit(THOMAS_FILE, 'name: Thomas Edward Hartley', 'name: Thomas Edwin Hartley')
+        self.edit(CENSUS, 'status: accepted', 'status: disputed')
+        self.edit('places/places.yaml', 'name: ', 'name: Old ')
+        (self.root / 'notes' / 'a-note.md').write_text(f'[[{THOMAS}]]\n', encoding='utf-8')
+        next((self.root / 'events').glob('*_e-*.md')).unlink()
+        self.catch_up()
+        self.assertEqual(self.rounds(), 0)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_every_file_has_its_turn_whatever_is_added(self) -> None:
+        there = set(_lib.record_path_manifest(self.root)) - {'fha.yaml'}
+        read: set[str] = set()
+        real = index.update_index
+
+        def update(*args, **kwargs):
+            read.update(kwargs.get('paths', ()))
+            return real(*args, **kwargs)
+        with mock.patch.object(index, 'update_index', update):
+            for night in range(index._PARTS):
+                (self.root / 'notes' / f'added-{night}.md').write_text('New.\n', encoding='utf-8')
+                self.catch_up()
+        self.assertEqual(there - read, set())
+
+    def test_every_table_is_compared(self) -> None:
+        db = self.root / '.cache' / 'index.sqlite'
+        files = [rel for rel in _lib.record_path_manifest(self.root) if rel != 'fha.yaml']
+        right, seen = index._rows_of_files(db, files), 0
+        kept = db.read_bytes()
+        for table in index._TABLES:
+            if table == 'meta':
+                continue          # about the index, and in no file
+            if not self.ask(f'SELECT COUNT(*) FROM {table}')[0][0]:
+                continue
+            with self.subTest(table):
+                key = {'notes_fts': 'rowid', 'transcripts_fts': 'rowid'}.get(table)
+                if key:
+                    self.spoil(f"UPDATE {table} SET content='spoilt' WHERE rowid="
+                               f'(SELECT MIN(rowid) FROM {table})')
+                else:
+                    columns = [row[1] for row in self.ask(f'PRAGMA table_info({table})')]
+                    where = ' AND '.join(f'{c} IS ?' for c in columns)
+                    # Any one row that a watched file put there will do.
+                    self.spoil(f'DELETE FROM {table} WHERE {where}', *next(
+                        row for row in self.ask(f'SELECT * FROM {table}')
+                        if 'START_HERE.md' not in row and 'inbox' not in str(row)
+                        and '_view_' not in str(row) and '.html' not in str(row)))
+                wrong = index._rows_of_files(db, files)
+                self.assertNotEqual(wrong, right)
+                seen += 1
+                for name in ('index.sqlite-wal', 'index.sqlite-shm'):
+                    (db.parent / name).unlink(missing_ok=True)
+                db.write_bytes(kept)
+        self.assertGreater(seen, 25)
+
+    def test_a_missing_row_comes_back_and_nothing_stands_twice(self) -> None:
+        # Without its own row, a record's other rows are not found by its id.
+        rows = {'persons': THOMAS_FILE, 'sources': CENSUS, 'claims': CENSUS,
+                'places': 'places/places.yaml'}
+        for table, rel in rows.items():
+            with self.subTest(table):
+                where = {'claims': 'source_id=(SELECT id FROM sources WHERE path=?)',
+                         'places': "? != ''"}.get(table, 'path=?')
+                self.spoil(f'DELETE FROM {table} WHERE id=(SELECT MIN(id) FROM {table} '
+                           f'WHERE {where})', str(Path(rel)))
+                self.turn_of(rel)
+                self.assertEqual(self.rounds(1), 1)
+                assert_matches_full_rebuild(self, self.root)
+
+    def test_an_event_is_counted_whichever_part_is_read(self) -> None:
+        # Every update reads all events, so the first round puts them right.
+        self.spoil('DELETE FROM event_people WHERE rowid=(SELECT MIN(rowid) FROM event_people)')
+        self.assertEqual(self.rounds(1), 1)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_what_a_quick_update_missed_is_put_right_and_said_once(self) -> None:
+        # The file says living; its size, its time and so the list say nothing.
+        path = self.root / THOMAS_FILE
+        st = path.stat()
+        path.write_bytes(path.read_bytes().replace(b'living: false', b'living: true ', 1))
+        self.assertEqual(path.stat().st_size, st.st_size)
+        os.utime(path, ns=(st.st_mtime_ns, st.st_mtime_ns))
+        self.spoil("DELETE FROM claims WHERE id=(SELECT MIN(id) FROM claims WHERE source_id="
+                   '(SELECT id FROM sources WHERE path=?))', str(Path(CENSUS)))
+        quietly(index.update_index, self.root, self.config, changed=True)
+        self.assertEqual(self.living(), 'false')
+        for rel in (THOMAS_FILE, CENSUS):
+            self.turn_of(rel)
+            _code, text = self.catch_up()
+            self.assertIn(f'{self.SAID}, and put the index right for 1 file it did not match.', text)
+        self.assertEqual(self.living(), 'true')
+        first = quietly(report.run_report, self.root, self.config, section='review-queue')['markdown']
+        self.assertEqual([line for line in first.splitlines() if self.SAID in line],
+                         [f'{self.SAID}, and put the index right for 2 files it did not match.'])
+        self.assertNotIn(self.SAID, quietly(report.run_report, self.root, self.config)['markdown'])
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_round_stopped_half_way_is_done_again(self) -> None:
+        self.spoil("UPDATE persons SET living='unknown' WHERE id=?", THOMAS)
+        self.turn_of(THOMAS_FILE)
+        with mock.patch.object(index, '_index_events', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.rounds(1)
+        self.assertEqual(self.living(), 'unknown')
+        self.assertEqual(self.rounds(1), 1)
+        self.assertEqual(self.living(), 'false')
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_missed_night_leaves_no_part_out(self) -> None:
+        # The part goes by the rounds done, never by the date.
+        self.rounds(3)
+        with mock.patch.object(time, 'time', return_value=time.time() + 9 * DAY):
+            self.rounds(1)
+        self.assertEqual(_lib.index_rounds(self.root)['part'], 4)
+
+    def test_a_claim_saved_during_the_round_is_no_fault_of_the_index(self) -> None:
+        real, done = index._index_events, []
+
+        def meanwhile(*args, **kwargs):
+            if not done:
+                done.append(True)
+                self.edit(CENSUS, 'status: accepted', 'status: disputed')
+            return real(*args, **kwargs)
+        self.turn_of(CENSUS)
+        with mock.patch.object(index, '_index_events', meanwhile):
+            self.assertEqual(self.rounds(1), 0)
+        self.assertTrue(done)
+        self.assertTrue(_lib.record_manifest_is_stale(self.root))
+        quietly(index.refresh_index, self.root, self.config)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_claim_saved_just_before_the_round_reads_it(self) -> None:
+        real = index.update_index
+
+        def update(*args, **kwargs):
+            self.edit(CENSUS, 'status: accepted', 'status: disputed')
+            return real(*args, **kwargs)
+        self.turn_of(CENSUS)
+        with mock.patch.object(index, 'update_index', update):
+            self.assertEqual(self.rounds(1), 0)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_file_another_program_holds_keeps_its_rows(self) -> None:
+        self.turn_of(THOMAS_FILE)
+        real = index._opens
+        with mock.patch.object(index, '_opens', lambda path, *more:
+                               path.name != Path(THOMAS_FILE).name and real(path, *more)):
+            self.assertEqual(self.rounds(1), 0)
+        self.assertEqual(self.living(), 'false')
+        self.turn_of(THOMAS_FILE)
+        with mock.patch.object(index, 'read_record', side_effect=PermissionError):
+            self.assertEqual(self.rounds(1), 0)
+        self.assertEqual(_lib.index_rounds(self.root)['part'], index._part_of(THOMAS_FILE))
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_two_files_with_one_id_cost_no_rebuild_each_month(self) -> None:
+        copy = Path(CENSUS).with_name('a-copy_s-4f5f215e60.md')
+        shutil.copy(self.root / CENSUS, self.root / copy)
+        quietly(index.build_index, self.root, self.config)
+        before = index_table_rows(self.root / '.cache' / 'index.sqlite')
+        self.assertEqual(self.rounds(), 0)
+        self.assertEqual(index_differences(index_table_rows(
+            self.root / '.cache' / 'index.sqlite'), before), [])
+        self.assertEqual(_lib.index_pending_count(self.root), (0, False))
+
+    def test_the_rounds_take_the_place_of_a_full_rebuild(self) -> None:
+        long_ago = time.time() - 90 * DAY
+        _lib.note_index_rounds(self.root, rebuilt=long_ago)
+        self.rounds(index._PARTS - 1)
+        self.assertTrue(_lib.index_rebuild_reminder(self.root))
+        self.rounds(1)
+        self.assertEqual(_lib.index_rebuild_reminder(self.root), '')
+        _lib.note_index_rounds(self.root, proven=time.time() - 61 * DAY)   # the job has stopped
+        self.assertIn('90 days ago', _lib.index_rebuild_reminder(self.root))
 
 
 _asked: list[Path] = []

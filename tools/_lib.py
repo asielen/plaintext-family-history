@@ -783,6 +783,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 for the next full build (last section)
 #    index_rounds / note_index_rounds - when the rounds of the whole archive were last done
 #    index_rebuild_reminder    - one line when the last full rebuild is long ago
+#    index_put_right_text      - one line for the files the nightly job put right
 #    INDEX_PENDING_TARGET / index_pending_count / index_pending_note /
 #    print_index_pending_note  - the index's log, and the one-line note a
 #                                 reader prints while it holds entries (#699)
@@ -43616,6 +43617,9 @@ def index_pending_note(archive_root: str | Path) -> str | None:
 # done again.
 #   documents - when the nightly job last looked through all document folders
 #   rebuilt   - when the last full rebuild began
+#   part      - which of the thirty parts of the records the nightly job reads next
+#   proven    - when it last came to the end of the thirtieth
+#   put_right - how many files' rows it put right since the last report
 _INDEX_ROUNDS_FILE = 'index_rounds.json'
 _REBUILD_OLD_DAYS = 60
 
@@ -43644,15 +43648,24 @@ def note_index_rounds(archive_root: str | Path, **notes: float) -> None:
 def index_rebuild_reminder(archive_root: str | Path) -> str:
     """One plain line when the last full rebuild of the index is more than
     sixty days old, else ''. A quick update can miss a change nobody thought
-    of, and only a full rebuild reads every record again."""
-    rebuilt = index_rounds(archive_root).get('rebuilt')
+    of, and only a full rebuild reads every record again; or the nightly job,
+    a part each night: nothing is said while it has gone through all of them
+    in those sixty days."""
+    notes = index_rounds(archive_root)
+    rebuilt = notes.get('rebuilt')
     if rebuilt is None:
         return ''
     age = time.time() - rebuilt
-    if age <= _REBUILD_OLD_DAYS * 86400:
+    if min(age, time.time() - notes.get('proven', 0)) <= _REBUILD_OLD_DAYS * 86400:
         return ''
     return (f'The index was last rebuilt in full {int(age // 86400)} days ago, on '
             f'{datetime.date.fromtimestamp(rebuilt).isoformat()}. Run `fha index` when convenient.')
+
+
+def index_put_right_text(count: int) -> str:
+    """One line for the files whose rows the nightly job found wrong."""
+    return ('The nightly job read part of your records again, and put the index right for '
+            f'{count} file{"s" if count != 1 else ""} it did not match.')
 
 
 def print_index_pending_note(archive_root: str | Path) -> None:
