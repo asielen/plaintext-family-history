@@ -74,12 +74,12 @@ class SavedPageCase(unittest.TestCase):
     def counted(self):
         """Pages looked at in the cache, pages parsed, and statements run on it."""
         seen = {'looked': [], 'parsed': [], 'sql': [], 'walks': 0}
-        walk = _lib.walk_documents
+        walk = _lib.list_files
         fresh, read, connect = _lib.PageTextCache.is_fresh, _lib.read_searchable_text, sqlite3.connect
 
-        def is_fresh(cache, path):
+        def is_fresh(cache, path, *state):
             seen['looked'].append(Path(path).name)
-            return fresh(cache, path)
+            return fresh(cache, path, *state)
 
         def walking(*args, **kwargs):
             seen['walks'] += 1
@@ -97,7 +97,7 @@ class SavedPageCase(unittest.TestCase):
 
         with mock.patch.object(_lib.PageTextCache, 'is_fresh', is_fresh), \
                 mock.patch.object(_lib, 'read_searchable_text', read_text), \
-                mock.patch.object(_lib, 'walk_documents', walking), \
+                mock.patch.object(_lib, 'list_files', walking), \
                 mock.patch.object(sqlite3, 'connect', connecting):
             yield seen
 
