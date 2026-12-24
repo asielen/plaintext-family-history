@@ -39872,14 +39872,23 @@ def _site_payload(
         builder.timings.end()
         missing_line = builder._missing_people_message()
         if dry_run:
+            # What a real rebuild would first clear from the output dir -
+            # the preview half of _reset_output's delete (never a warning,
+            # so it lives beside 'messages', not in it).
+            reset_preview = builder.reset_preview()
+            # Counting the pages works out lists that copy their pictures. A
+            # dry run writes nothing in the site's folder, so those go into a
+            # folder of their own, deleted here.
+            spare = Path(tempfile.mkdtemp(prefix='fha-site-dry-run-'))
+            try:
+                builder._set_out_dir(spare / 'site')
+                pages = builder._page_count()
+            finally:
+                shutil.rmtree(spare, ignore_errors=True)
             return {
                 'status': 'dry-run', 'out_dir': out_dir,
                 'messages': builder.messages + ([missing_line] if missing_line else []),
-                'pages': builder._page_count(),
-                # What a real rebuild would first clear from the output dir -
-                # the preview half of _reset_output's delete (never a warning,
-                # so it lives beside 'messages', not in it).
-                'reset_preview': builder.reset_preview(),
+                'pages': pages, 'reset_preview': reset_preview,
             }
         try:
             site_css.css_names()
