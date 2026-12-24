@@ -839,8 +839,10 @@ def _section_search_log(conn, current: dict, not_checked: str = '') -> list[str]
     permanent unread backlog) at least keeps them in view until `fha
     process` resolves the stub into a real record.
 
-    `not_checked` is added to "none", as in `_section_discoveries`: a gap in
-    a record changed since the kept check is no lead here yet.
+    Somebody whose gap the kept check left out is still a lead: logging a
+    search saves their record, and the search must show all the same.
+    `not_checked` is added to "none", as in `_section_discoveries`: a gap that
+    is new in a record changed since the check is no lead here yet.
     """
     lead_pids: set[str] = set(current['vitals_gap_person_ids'])
     lead_pids.update(
@@ -2784,8 +2786,7 @@ def run_report(
             'loose-ends': _section_loose_ends(conn, direct_line, ctx),
             'contradictions': _section_contradictions(check),
             'possible-duplicates': _section_possible_duplicates(duplicates),
-            'search-log': _section_search_log(
-                conn, {'vitals_gap_person_ids': _vitals_gap_pids(check.findings)}, not_checked),
+            'search-log': _section_search_log(conn, current, not_checked),
             'answerable-questions': _section_answerable_questions(conn, archive_root),
             'records-to-get': _section_records_to_get(conn, archive_root),
             'questions-to-ask': _section_questions_to_ask(conn, archive_root),

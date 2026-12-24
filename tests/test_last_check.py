@@ -33,11 +33,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _lib  # noqa: E402
 import backup  # noqa: E402
+import confirm  # noqa: E402
 import doctor  # noqa: E402
 import index  # noqa: E402
 import last_check  # noqa: E402
 import lint  # noqa: E402
 import packet  # noqa: E402
+import person  # noqa: E402
 import report  # noqa: E402
 import set_aside  # noqa: E402
 import test_index_update_cost as made_up  # noqa: E402
@@ -388,6 +390,18 @@ class ChangedSinceTests(ExampleCase):
         live = self.report(live=True)
         self.assertIn(THOMAS_GAP, self.gaps(live))
         self.assertNotIn('vital-complete', live['markdown'])
+
+    def test_a_search_logged_since_shows_for_somebody_whose_record_changed(self) -> None:
+        self.keep()
+        charley = 'p-ajnng40q36'
+        quietly(confirm.run_confirm_search, self.root, charley, repository='FamilySearch',
+                result='nil')
+        note = quietly(person.run_note, self.root, charley, 'research', 'Ask Aunt Rose.')
+        self.assertTrue(note.ok)
+        result = self.report()
+        self.assertNotIn(charley, self.gaps(result))   # left out until the next check
+        self.assertIn('- Charley Layng [p-ajnng40q36], FamilySearch: already searched',
+                      '\n'.join(result['sections']['search-log']))
 
     def test_a_contradiction_is_left_out_once_a_question_names_it(self) -> None:
         self.edit(NOTES, '  id: c-fc0000001a\n',
