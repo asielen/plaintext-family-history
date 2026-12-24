@@ -157,7 +157,6 @@ from _lib import (  # noqa: E402
     is_catalogued_photo_name,
     is_generated_text,
     is_merged_meta,
-    is_publish_keyword,
     is_valid_id,
     is_working_copy,
     kin_graph,
@@ -194,7 +193,6 @@ from _lib import (  # noqa: E402
     safe_load_yaml,
     same_photo_key,
     sentence_spans,
-    site_photo_settings,
     slugify,
     split_yaml_comment,
     spouse_parties,
@@ -1197,11 +1195,11 @@ class _Photos:
         """The photos and scans that the people going keep off the shared
         site as it stands (`_shared_site`), whoever and whatever else does
         too: each has their code, or a name on a face that can mean one of
-        them, or a record that names them and has no page there. Only those
-        with a place there: a record that stays, or a `PUBLISH:` mark and
-        somebody, something or an album it belongs to. What is `said` of one
-        version of a photo (its codes and marks, the names on its faces, the
-        records that list it) goes for all of them."""
+        them, or a record that names them and has no page there. One that has
+        no place there is listed all the same, since he may mark it for the
+        site later. What is `said` of one version of a photo (its codes and
+        marks, the names on its faces, the records that list it) goes for all
+        of them."""
         at, said, shows = {}, collections.defaultdict(set), collections.defaultdict(set)
         # First its codes and marks (0), then the names on its faces (1): the
         # code of one of the people a name can mean says whose face it is. A
@@ -1226,13 +1224,8 @@ class _Photos:
                 named |= shows[path.casefold()]     # a record names whoever its pictures show
             if named & theirs and no_page(sid, named):
                 keeps.add(sid)
-        gone, every = going.union(self.sources), site_photo_settings(self.config)[0] == 'all'
         return sorted(path for path, group in at.values()
-                      if is_catalogued_photo_name(path) and said[group] & keeps
-                      and (said[group] & self.arch.sources.keys() - gone
-                           or (every or any(map(is_publish_keyword, said[group])))
-                           and any(id_type_of(word) or word.startswith('album:')
-                                   or by_face_name.get(word, set()) - going for word in said[group] - gone)))
+                      if is_catalogued_photo_name(path) and said[group] & keeps)
 
     def not_read(self) -> list[str]:
         """The photos the records list that the catalog does not hold, so
@@ -2411,6 +2404,9 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         held = [] if alone else files.held_for(*shared, by_face_name, going)
         photos_read = None if alone or shared[0].isdisjoint(going) else files.last_read()
     documents, documents_staying, photos = _plan_files(arch, going_sources, folder)
+    # A scan that moves away with its record has left the site with it.
+    moved_off = {d['from'].casefold() for d in documents}
+    held = [photo for photo in held if photo.casefold() not in moved_off]
     bare_events = _events_left_bare(arch, event_edits)
 
     result.data.update({
@@ -3435,12 +3431,13 @@ def _and(items: list[str]) -> str:
     return f"{', '.join(items[:-1])} and {items[-1]}" if len(items) > 1 else ''.join(items)
 
 
-def _held_words(data: dict) -> list[str]:
-    """The photos that stay home for the people who go, as the plan and the
-    manifest list them; nothing when there are none."""
+def _held_words(data: dict, where: str = '') -> list[str]:
+    """How many photos stay home for the people who go, and the first of them
+    or `where` they are listed; nothing when there are none."""
     held = data['photos_held']
+    more = f' and {len(held) - 10} more. MANIFEST.md lists them all' if len(held) > 10 else ''
     return ['Photos and scans that stay off the shared site because of them, for as long as they '
-            f"are set aside ({len(held)}): {', '.join(held)}"] if held else []
+            f"are set aside ({len(held)}): {where or ', '.join(held[:10]) + more}"] if held else []
 
 
 def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
@@ -3502,7 +3499,8 @@ def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
     if data['photos']:
         out.append(f"- Photos left where they are ({len(data['photos'])}): "
                    + ', '.join(p['path'] for p in data['photos']))
-    out += [f'- {line}' for line in _held_words(data)]
+    out += [f'- {line}' for line in _held_words(
+        data, 'one on each line under `photos_held:` below. Take a line out to let that photo show.')]
     if edited:
         out += ['', '## Records that stay, changed', '']
         out += [f"- {e['rel']}" for e in edited]

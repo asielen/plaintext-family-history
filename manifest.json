@@ -2066,7 +2066,7 @@
     {
       "path": ".fha/tools/set_aside.py",
       "category": "operating",
-      "sha256": "d01a5735fb2f3f8396bf7053ceeb8d5ca1a99963ee4f7b11bc54786eb153cd0a",
+      "sha256": "1aefe49d9247f5eb861ae09de2087af24008c707aa53db8570422c49c3d62001",
       "spec_version": "2.97",
       "src": "tools/set_aside.py"
     },
@@ -2956,7 +2956,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "9345e73d926fbf05edd3a511d0d9d6abae15f8ed98a7f9acdde9ded9cc517281",
+      "sha256": "8e43a13766fe0ae084d5bb3440f8dd80539a7ccda9485f60958806d3147e0949",
       "spec_version": "2.97"
     },
     {
@@ -2998,14 +2998,14 @@
     {
       "path": "docs/SPEC.md",
       "category": "operating",
-      "sha256": "697c39cde767c21bac241fdfcccad851b4e7e5688e276024abd675f1194268e5",
+      "sha256": "b5a6eee56fd1965530700074c5138189b95a175a6ad3e7ec5700575b5f447352",
       "spec_version": "2.97",
       "src": "SPEC.md"
     },
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "0c6f06a5b46ce7df15cb799c03daff791dc7de0765b27c8f63f8cd36deab9a21",
+      "sha256": "d0d035a5275d13da697b72135724f83cfe534905f933445f31a4a7bb151dc84b",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },

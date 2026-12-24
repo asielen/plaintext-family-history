@@ -41,11 +41,13 @@ import sqlite3
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
+import _lib  # noqa: E402
 import set_aside  # noqa: E402
 from _lib import EXIT_CLEAN, load_fha_yaml, same_photo_key  # noqa: E402
 from site_equivalence import site_files  # noqa: E402
@@ -329,16 +331,51 @@ class HeldForHerTests(_Case):
         self.assertEqual(self.shown(), {
             NOTES_SRC, MARRIAGE_SRC, 'people', 'photos', 'profiles', 'thumbs'})
 
+    HELD = ('Photos and scans that stay off the shared site because of them, for as long as '
+            'they are set aside ')
+
     def test_the_plan_and_the_manifest_list_it(self) -> None:
         self.read_again()
         scan = alone_fixture.apply_fixture.MARRIAGE_JPG
-        line = ('Photos and scans that stay off the shared site because of them, for as long as '
-                f'they are set aside (2): {scan}, {PHOTO}')
-        self.assertIn(f'\n  {line}\n', self.she_goes())
-        self.assertIn(f'\n  {line}\n', self.she_goes('--apply'))
-        manifest = (self.a.folder() / 'MANIFEST.md').read_text(encoding='utf-8')
-        self.assertIn(f'\n- {line}\n', manifest)
+        line = f'\n  {self.HELD}(2): {scan}, {PHOTO}\n'
+        self.assertIn(line, self.she_goes())
+        self.assertIn(line, self.she_goes('--apply'))
         self.assertEqual(self.a.manifest_data()['photos_held'], [scan, PHOTO])
+
+    def test_a_photo_he_marks_for_the_site_later(self) -> None:
+        self.picture(PICNIC, EDWIN, NORA)
+        self.read_again()
+        self.she_goes('--apply')
+        self.picture(PICNIC, EDWIN, NORA, 'PUBLISH: Family Site')
+        self.read_again()
+        self.build()
+        self.assertEqual(self.where(PICNIC), set())
+
+    def test_somebody_who_is_in_many_photos(self) -> None:
+        # MANIFEST.md has one on each line, the plan names the first ten, and
+        # the photo catalog is asked no more often than for one.
+        def asked() -> int:
+            questions: list[str] = []
+
+            def opened(root: Path):
+                conn = _lib.open_photo_catalog(root)
+                conn.set_trace_callback(questions.append)
+                return conn
+            with mock.patch.object(set_aside, 'open_photo_catalog', opened):
+                self.held()
+            return len(questions)
+        self.read_again()
+        for_one = asked()
+        for n in range(30):
+            self.picture(f'photos/pryor/garden-{n:02d}.jpg', NORA)
+        self.scan()
+        self.assertEqual(asked(), for_one)
+        self.assertIn('photos/pryor/garden-07.jpg and 22 more. MANIFEST.md lists them all\n',
+                      self.she_goes('--apply').split(f'{self.HELD}(32): ')[1])
+        listed = (self.a.folder() / 'MANIFEST.md').read_text(encoding='utf-8').split('\n')
+        for n in range(30):
+            self.assertEqual([line for line in listed if f'garden-{n:02d}' in line],
+                             [f'- photos/pryor/garden-{n:02d}.jpg'])
 
     def test_nothing_is_said_when_nothing_is_held(self) -> None:
         self.edit(NORA_FILE, 'living: true', 'living: false')
@@ -430,11 +467,13 @@ class HeldForHerTests(_Case):
 
 
 class WhatIsHeldTests(_Case):
-    """The list for Nora is each photo that she keeps off the shared site and
-    that has a place there, whoever or whatever else keeps it off too. Edwin is
-    dead, and Walter is living. The site is the measure: built before she goes,
-    and built once she is gone, Walter has died, no record is private and no
-    photo has the code of a lost record, with the list and without it."""
+    """The list for Nora is each photo that she keeps off the shared site,
+    whoever or whatever else keeps it off too, and one that nobody has marked
+    for the site as well. Edwin is dead, and Walter is living. The site is the
+    measure: built before she goes, and built once she is gone, Walter has
+    died, no record is private, no photo has the code of a lost record and
+    every photo is marked for the site and in an album, with the list and
+    without it."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -526,8 +565,8 @@ class WhatIsHeldTests(_Case):
 
     # A private record that names only Edwin keeps these home.
     HIS = {'photos/pryor/private-his.jpg', 'documents/letter/private-his-scan.jpg'}
-    # And one that went with her keeps this one home by itself too.
-    HERS = {'photos/pryor/shared-hers.jpg'}
+    # And one that went with her keeps each of these home by itself too.
+    HERS = {'photos/pryor/of-her.jpg', 'photos/pryor/shared-hers.jpg'}
 
     def add(self, name: str, *words: str) -> str:
         photo = f'documents/letter/{name}.jpg' if name.endswith('-scan') else f'photos/pryor/{name}.jpg'
@@ -573,7 +612,11 @@ class WhatIsHeldTests(_Case):
         self.edit(f'people/stubs/pryor__old_{OLD_EDWIN}.md', 'living: unknown', 'living: false')
         for rel in self.private:
             self.edit(rel, '\nrestricted: true\n', '\n')
-        self.add('lost-record', EDWIN, NORA, 'PUBLISH: Family Site')
+        self.words['lost-record.jpg'].remove('SOURCE: s-0000000001')
+        for photo in self.photos:
+            if photo.startswith('photos/'):
+                self.picture(photo, *{
+                    *self.words[Path(photo).name], 'PUBLISH: Family Site', 'ALBUM: Reunions'})
         self.a.reindex()
         self.others = set(self.on_site()) - before
         manifest = self.a.folder() / 'MANIFEST.md'
@@ -592,11 +635,14 @@ class WhatIsHeldTests(_Case):
                 self.words[photo].append(code)
         self.edit(NORA_FILE, 'living: false', 'living: true')
         held = self.held()
-        for name in ('marked', 'named', 'hers-album', 'pages', 'pages-plain', 'by-hand',
-                     'with-walter', 'private', 'private-face', 'lost-record', 'shared-hers'):
+        for name in ('marked', 'unmarked', 'named', 'hers', 'hers-album', 'pages', 'pages-plain',
+                     'by-hand', 'with-walter', 'private', 'private-face', 'lost-record',
+                     'of-her', 'shared-hers'):
             self.assertIn(f'photos/pryor/{name}.jpg', held)
-        for name in ('unmarked', 'named-told', 'hers', 'by-hand-plain'):
+        for name in ('named-told', 'by-hand-plain'):
             self.assertNotIn(f'photos/pryor/{name}.jpg', held)
+        # The scan of a record that names only her has moved away with it.
+        self.assertNotIn('documents/letter/of-her-scan.jpg', held)
         self.assertEqual(self.others, {'photos/pryor/walter.jpg', *self.HIS})
         for name in ('census', 'denied', 'poem'):       # its page showed it
             self.assertNotIn(f'documents/letter/{name}-scan.jpg', held)
