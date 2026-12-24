@@ -205,7 +205,8 @@ class CostTests(unittest.TestCase):
         self.cost('claim', _rid('c', 3), '--status', 'accepted', sources=1, people=0)
 
     def test_one_filed_document(self) -> None:
-        self.cost('process', 'inbox/letter-0.txt', '--type', 'letter', sources=1, people=1)
+        # The second walk is the look for a copy that he has already, as in a pile.
+        self.cost('process', 'inbox/letter-0.txt', '--type', 'letter', sources=2, people=1)
 
     def test_a_pile_of_five(self) -> None:
         self.cost('process', *(f'inbox/letter-{n}.txt' for n in range(5)), '--type', 'letter',

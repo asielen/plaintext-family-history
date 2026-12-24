@@ -595,7 +595,7 @@ class SharedPhotoTestCase(unittest.TestCase):
             self.assertEqual(codes[0], EXIT_CLEAN)
             self.assertIn(f'is another version of the same Ancestry photo ({photo_name}), which is already filed '
                           f'as source {sid}; nothing was changed.', codes[1])
-            command = (f'`fha process "photos/_from-archive/{photo_name}" --more "{_rel_posix(bundle_dir / photo_name, archive)}" '
+            command = (f'`fha process photos/_from-archive/{photo_name} --more {_rel_posix(bundle_dir / photo_name, archive)} '
                        f'front:b`, then delete the folder {_rel_posix(bundle_dir, archive)}: its photo is then with '
                        f'source {sid}.')
             self.assertIn(command, codes[1])
