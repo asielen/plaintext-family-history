@@ -801,7 +801,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    file_stamp / same_file_stamp - a file's (time, size), and whether it is still that
 #    record_path_manifest      - {path: (mtime, size)} counterpart to newest_record_mtime
 #    person_profile_path_manifest - {path: mtime} counterpart to newest_person_record_mtime
-#    source_record_path_manifest - {path: mtime} counterpart to newest_source_record_mtime
+#    source_record_path_manifest - {path: (time, size)} counterpart to newest_source_record_mtime
 #    photoindex_record_manifest - the people/ + sources/photos/ half of the photo manifest
 #    read_path_manifest / write_path_manifest - load/store (JSON beside the cache file)
 #    update_path_manifest      - incremental patch (upsert_source, reconcile, tag-person, set-summary)
@@ -30255,17 +30255,13 @@ def person_profile_manifest_keys(manifest: dict[str, float]) -> dict[str, float]
 
 def source_record_path_manifest(
     archive_root: str | Path, subdir: str | None = None,
-) -> dict[str, float]:
+) -> dict[str, tuple[float, int]]:
     """The #48 path-set counterpart to `newest_source_record_mtime`: the same
     scope (all of sources/, or just sources/<subdir>/ when given), as
-    `{path: mtime}` instead of one max.
+    `{path: (time, size)}` instead of one max. An edit can leave the time as it
+    was, and the size tells then.
     """
-    archive_root = Path(archive_root)
-    sources_dir = archive_root / 'sources'
-    if subdir:
-        sources_dir = sources_dir / subdir
-    files, _unreadable = _md_file_mtimes([sources_dir])
-    return {_manifest_relpath(p, archive_root): m for p, m in files}
+    return _md_stamps(Path(archive_root), {f'sources/{subdir}/' if subdir else 'sources/': None})[0]
 
 
 def photoindex_record_manifest(archive_root: str | Path) -> dict[str, tuple[float, int]]:
@@ -30289,13 +30285,20 @@ def photoindex_record_manifest(archive_root: str | Path) -> dict[str, tuple[floa
 
 
 def _photo_records(archive_root: Path) -> tuple[dict[str, tuple[float, int]], bool]:
-    """`photoindex_record_manifest`, and whether a folder would not open. Each
-    file's time and size come from the folder listing, as the index notes them
+    """`photoindex_record_manifest`, and whether a folder would not open."""
+    return _md_stamps(archive_root, {'people/': _is_person_profile_path, 'sources/photos/': None})
+
+
+def _md_stamps(archive_root: Path, tops: dict[str, Callable[[Path], bool] | None],
+               ) -> tuple[dict[str, tuple[float, int]], bool]:
+    """{record: (time, size)} for each `.md` file under these folders that the
+    filter of its folder keeps, and whether a folder would not open. Time and
+    size come from the folder listing, as the index notes them
     (`record_freshness_snapshot`)."""
     stamps: dict[str, tuple[float, int]] = {}
     shut: list[Path] = []
     on_error = unreadable_dir_recorder(shut)
-    for top, keep in (('people/', _is_person_profile_path), ('sources/photos/', None)):
+    for top, keep in tops.items():
         for folder, entry in _scan_md_entries(archive_root / top, on_error):
             if keep is not None and not keep(Path(entry.path)):
                 continue

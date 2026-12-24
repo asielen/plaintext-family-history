@@ -586,6 +586,17 @@ class WhoListsIt(SharedBase):
         new = self.write_record(f'mill_{THIRD}', f'  - file: {SCAN}\n')
         self.assertEqual(sorted(name for name, _spelled in self.found()), sorted([self.b.name, late.name, new.name]))
 
+    def test_a_record_with_another_size_and_its_old_time_is_opened(self):
+        """A drive that counts time in whole seconds, or a program that keeps the old one."""
+        self.two_records()
+        other = self.write_record('other_s-4d5e6f7g81', '  - file: documents/census/1.txt\n')
+        self.make_index()
+        then = other.stat()
+        self.write_record('other_s-4d5e6f7g81', f'  - file: {SCAN}\n')
+        os.utime(other, ns=(then.st_atime_ns, then.st_mtime_ns))
+        self.assertNotEqual(other.stat().st_size, then.st_size)
+        self.assertEqual(sorted(name for name, _spelled in self.found()), sorted([self.b.name, other.name]))
+
     def make_index(self):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             index.build_index(self.archive, _lib.load_fha_yaml(self.archive))

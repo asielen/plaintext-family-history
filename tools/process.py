@@ -127,7 +127,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _notes_it_would_lose / _notes_come_first - a set that cannot be one source yet
 #    _command_to_file / _what_he_saw / _typed_again - the command a preview ends with, which
 #                                files what it showed and nothing else (`--yes --expect LIST`)
-#    _fha                      - a command for him to run, with the `--root` he typed
+#    _fha / _fha_to_paste      - a command for him to run, with the `--root` he typed
 #    _command_for / _that_hold - the command for one item: every option he typed that holds for it
 #    _command_for_all_in / _into_another_folder - the same for a folder's files, and with a free --dest
 #    _run_batch_item           - one item through `_run_process`, its printing held back
@@ -482,9 +482,14 @@ _TYPED_ROOT: str | None = None
 def _fha(words: str) -> str:
     """`fha <words>`, a command for him to run, with the `--root` he typed: from
     another folder the same command would miss this archive."""
-    if _TYPED_ROOT is None:
-        return f'fha {words}'
-    return f'{fha_launcher()} {words} --root {shell_quote(_TYPED_ROOT)}'
+    return f'fha {words}' if _TYPED_ROOT is None else _fha_to_paste(words)
+
+
+def _fha_to_paste(words: str) -> str:
+    """The same for a command with a path in it, which he pastes: it starts the
+    way his shell needs it (`_lib.fha_launcher`)."""
+    root = '' if _TYPED_ROOT is None else f' --root {shell_quote(_TYPED_ROOT)}'
+    return f'{fha_launcher()} {words}{root}'
 
 
 def _lint_names_it() -> str:
@@ -2116,7 +2121,7 @@ def _relocate_from_inbox(
         raise ProcessError(
             f'{file_path.name} is in {_rel(inbox_root / _INBOX_PROCESSED_DIRNAME, archive_root)}/ - '
             'this is the kept original of something already filed, not a new item. Run '
-            f'`{_fha(f"find {shell_quote(file_path.stem)}")}` to see its source. To file it as a new item, copy '
+            f'`{_fha_to_paste(f"find {shell_quote(file_path.stem)}")}` to see its source. To file it as a new item, copy '
             'it into the inbox under a new name first. Nothing was changed.')
 
     # A stated source_type overrides the extension heuristic: a record image
@@ -4418,7 +4423,7 @@ def _photo_already_filed_message(archive_root: Path, fha_config: dict, dest: Pat
         return (f'this photo ({dest.name}) is already in your photo library, filed as {where}. '
                 f'{shown} is a second copy of the same photo. Delete that folder if it adds '
                 f'nothing; if it holds a file the source lacks, attach that file to the source with '
-                f'`{_fha(f"process {shell_quote(alias)} --more <file> ROLE")}`. Nothing was changed.')
+                f'`{_fha_to_paste(f"process {shell_quote(alias)} --more <file> ROLE")}`. Nothing was changed.')
     if _ANCESTRY_PHOTO_NAME_RE.match(dest.name) and dest.name.lower() == src.name.lower():
         # The next print letter the photo library does not hold yet: a
         # third version must not be offered the second one's name.
@@ -4428,7 +4433,7 @@ def _photo_already_filed_message(archive_root: Path, fha_config: dict, dest: Pat
             return (f'{src_shown} is another version of the same Ancestry photo ({dest.name}), which is '
                     f'already filed as {where}, with every print letter already used; nothing was changed. '
                     f'If it adds nothing, delete the folder {shown}.')
-        keep = _fha(f'process {shell_quote(alias)} --more {shell_quote(src_shown)} front:{letter}')
+        keep = _fha_to_paste(f'process {shell_quote(alias)} --more {shell_quote(src_shown)} front:{letter}')
         return (f'{src_shown} is another version of the same Ancestry photo ({dest.name}), which is '
                 f'already filed as {where}; nothing was changed. To keep this version with that source, '
                 f'run `{keep}`, then delete the folder '
@@ -8660,8 +8665,8 @@ def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, 
         except ProcessError as e:
             return f'{why}. {e}'
         add = ', then '.join(
-            '`' + _fha(f'process {sid} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
-                       f'{_variation_role_copy(copy, False)[0]}') + '`' for copy in loose)
+            '`' + _fha_to_paste(f'process {sid} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
+                                f'{_variation_role_copy(copy, False)[0]}') + '`' for copy in loose)
         return (f'{why}. {" and ".join(copy.name for copy in loose)} has no source yet, so add it to the source of '
                 f'the other: {add}')
     if item.noted:
@@ -8706,8 +8711,9 @@ def _file_the_copies(args: argparse.Namespace, item: _BatchItem, copies: list[Pa
     steps = [_command_for(args, [main], archive_root, fha_config, variants=None)]
     for copy in others:
         role, letter = _variation_role_copy(parts[copy], False)
-        steps.append(_fha(f'process {source} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
-                          f'{role}{f":{letter}" if letter else ""}'))
+        steps.append(_fha_to_paste(
+            f'process {source} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
+            f'{role}{f":{letter}" if letter else ""}'))
     return (f'The copies you have, {" and ".join(_rel(copy, archive_root) for copy in copies)}, have no source yet, '
             'so file those instead: ' + ', then '.join(f'`{step}`' for step in steps)
             + ('' if stays else ', with the s-id that the first one shows'))
@@ -8800,8 +8806,7 @@ def _to_paste(text: str) -> str:
     """One line, with every command in it as it has to be typed: a reason is
     worded for one file by itself, and PowerShell refuses a bare `fha`. One
     that _lib worded has no `--root` yet."""
-    return re.sub('`fha ([^`]*)`', lambda said: '`' + (
-        _fha(said[1]) if _TYPED_ROOT else f'{fha_launcher()} {said[1]}') + '`', ' '.join(text.split()))
+    return re.sub('`fha ([^`]*)`', lambda said: f'`{_fha_to_paste(said[1])}`', ' '.join(text.split()))
 
 
 def _list_with_reasons(rows: list[tuple[str, str]]) -> None:

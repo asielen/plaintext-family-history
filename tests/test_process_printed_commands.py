@@ -549,6 +549,18 @@ class FromAnotherFolder(PrintedBase):
             _code, _out, err = self.as_it_stands_here(['refile', LOST, '--to', 'photos'])
         self.assertIn(f'`fha find {LOST}`', err)
 
+    def test_without_it_a_command_with_a_path_starts_as_his_shell_needs(self):
+        """He pastes that one, and PowerShell, a Mac and Linux refuse a bare `fha`."""
+        self.lay('documents/letter', {'alpha.txt': b'the deed', 'omega.pdf': PDF})
+        self.lay('inbox', {'deed.txt': b'the deed', 'deed-back.pdf': PDF})
+        self.lay('inbox/processed', LETTER)
+        with contextlib.chdir(self.archive):
+            _code, out, _err = self.as_it_stands_here(['inbox/deed.txt', '--dry-run'])
+            _code, _out, err = self.as_it_stands_here(['inbox/processed/will.txt', '--dry-run'])
+        self.assertEqual([len(re.findall(rf'`{re.escape(start)} process [^`]*{name}', out)) for start in
+                          (fha_launcher(), 'fha') for name in ('alpha.txt', 'omega.pdf')], [1, 1, 0, 0], out)
+        self.assertIn(f'`{fha_launcher()} find {shell_quote("will")}`', err)
+
     def as_it_stands_here(self, words):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
