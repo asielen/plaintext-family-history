@@ -744,6 +744,10 @@ class NearNamesTests(unittest.TestCase):
             who = self.ask(who=['Anne Tolley'], year='1889', kind='burial')['who'][0]
         self.assertEqual((_ids(who['alike']), who['rest']['alike']), ([ANN], [ANNA]))
 
+    def test_another_day_of_the_same_year_is_near(self) -> None:
+        a = self.ask(who=['Anne Tolley'], date='1888-09-09', kind='death')
+        self.assertEqual((_ids(a['who'][0]['alike']), [c['person'] for c in a['clashes']]), ([ANN], [ANN]))
+
     def test_of_many_near_deaths_the_nearest_are_listed_and_the_rest_counted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = _near_names(tmp)
@@ -754,16 +758,16 @@ class NearNamesTests(unittest.TestCase):
                 _claim(30 + n, 'death', 'Ann died', f'deceased: {pid}', str(year))
                 for n, (pid, year) in enumerate(years.items())])
             _index(root)
-            with mock.patch.dict(brief.SHOWN, alike=1, near=2):
+            with mock.patch.dict(brief.SHOWN, alike=0, near=1):
                 who = _ask(root, {'who': ['Anne Tolley'], 'year': '1889', 'kind': 'death'})[0]['who'][0]
                 code, out, _err = _quietly(fha.main, ['brief', '--root', str(root), '--who', 'Anne Tolley',
                                                       '--year', '1889', '--kind', 'death'])
-        # A year alone may be one off and still fit (1888, 1889, 1890). Of the others the nearest comes first.
-        self.assertEqual(_ids(who['alike']), ['p-b000000002', 'p-b000000004', 'p-b000000005'])
-        self.assertEqual(who['rest']['alike'], [ANN, 'p-b000000001', 'p-b000000003'])
-        self.assertEqual((who['more_alike'], who['more_near']), (4, 3))      # and Anna, thirty years off
+        # The one of 1889, though the one of 1890 fits too and stands before them; then a year off, then two.
+        self.assertEqual(_ids(who['alike']), ['p-b000000004'])
+        self.assertEqual(who['rest']['alike'], ['p-b000000002', 'p-b000000005', ANN, 'p-b000000001', 'p-b000000003'])
+        self.assertEqual((who['more_alike'], who['more_near']), (6, 5))      # and Anna, thirty years off
         self.assertEqual(code, 0)
-        self.assertIn('  and 4 more who sound alike, 3 of them with a birth or a death within 2 years of that date: '
+        self.assertIn('  and 6 more who sound alike, 5 of them with a birth or a death within 2 years of that date: '
                       'fha find --sounds-like "Anne Tolley"', out)
 
     def test_equals_is_not_said_while_a_namesake_fits(self) -> None:

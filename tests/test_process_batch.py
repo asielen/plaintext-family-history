@@ -207,7 +207,7 @@ class OnePreviewOneYes(BatchBase):
         self.file('inbox/ash.txt', b'ash')
         self.file('inbox/elm.txt', b'ash')                  # the same file twice
         _rc, out, _err = self.run_cli('inbox/*')
-        for command in ('process "inbox/farm.png" --type photo --dest', f'process {QUOTE}inbox/loose/*{QUOTE}',
+        for command in ('process inbox/farm.png --type photo --dest', f'process {QUOTE}inbox/loose/*{QUOTE}',
                         'process inbox/elm.txt', 'photoindex`'):
             self.assertIn(f'`{FHA} {command}', out)
         self.assertNotIn('`fha ', out)
@@ -487,7 +487,7 @@ class WhatIsOneItem(BatchBase):
         for extra in ([], ['--type', 'letter']):
             rc, _out, err = self.run_cli('inbox/farm', *extra)
             self.assertEqual(rc, EXIT_ERRORS)
-            self.assertIn('fha process "inbox/farm/*"', err)
+            self.assertIn(f'process {QUOTE}inbox/farm/*{QUOTE}', err)
 
     def test_what_cannot_be_filed_is_named_and_the_rest_goes_in(self):
         self.three_letters()
@@ -650,17 +650,20 @@ class Doubles(BatchBase):
         self.assertIn('fha process inbox/b/IMG_1.png --type photo --dest b', out)
 
     def test_a_command_for_one_item_keeps_what_he_typed(self):
-        """`--dest` does not fit a copy that lies in the library, nor `--variants` a document."""
+        """`--dest` does not fit a copy that lies in the library, nor `--dest` and `--variants` a document."""
         self.file('photos/1880/barn.png', _png(3, b'a caption'))
         self.catalog('photos/1880/barn.png')
         self.file('inbox/barn.png', _png(3))
         self.file('inbox/loose/ash.txt', b'ash')
+        self.file('inbox/mixed/elm.txt', b'elm')
+        self.file('inbox/mixed/elm.png', _png(7))
         for number, name in enumerate(('a/farm.png', 'a/farm-back.png', 'b/farm.png', 'b/farm-back.png')):
             self.file(f'inbox/{name}', _png(100 + number))
         _rc, out, _err = self.run_cli('inbox/*', 'inbox/a/*', 'inbox/b/*', '--dest', 'Trip', '--date', '1901',
                                       '--variants', 'one', '--dry-run')
         for command in ('photos/1880/barn.png --date 1901 --variants one',
-                        f'{QUOTE}inbox/loose/*{QUOTE} --date 1901 --dest Trip --variants one',
+                        f'{QUOTE}inbox/loose/*{QUOTE} --date 1901',
+                        f'{QUOTE}inbox/mixed/*{QUOTE} --date 1901 --dest Trip --variants one',
                         'inbox/b/farm.png inbox/b/farm-back.png --type photo --date 1901 --dest b --variants one'):
             self.assertIn(f'`{FHA} process {command}`', out)
         for name in ('a/will.txt', 'b/will.txt'):

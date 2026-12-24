@@ -1122,6 +1122,30 @@ class WordsTests(_Archive):
                 self.assertIn(f'--role {right}:', said)
                 self.assertFalse(read_record(self.source)['claims'])
 
+    def test_a_brother_is_asked_about_on_a_relationship_and_kept_elsewhere(self) -> None:
+        for word in ('brother', 'sister', 'sibbling'):
+            with self.subTest(word=word):
+                code, said = self.mint('relationship', '--role', f'{word}:{ADA},{JOHN}')
+                self.assertEqual(code, EXIT_FAILURE, said)
+                self.assertIn('--role sibling:', said)
+                self.assertNotIn('family tie', said)
+                self.assertFalse(read_record(self.source)['claims'])
+        for ctype, whose in (('death', 'deceased'), ('census', 'head'), ('event', 'sitter')):
+            with self.subTest(ctype=ctype):
+                self.holding('')
+                code, said = self.mint(ctype, '--role', f'{whose}:{ADA}', '--role', f'brother:{JOHN}')
+                self.assertEqual(code, EXIT_CLEAN, said)
+                self.assertEqual(self.roles(), {whose: [ADA], 'brother': [JOHN]})
+
+    def test_a_fact_that_names_a_brother_is_still_corrected(self) -> None:
+        """A marriage with his brother on it, typed by hand years ago."""
+        self.holding(_claim(f'  roles:\n    brother: [{JOHN}]\n', ctype='marriage', people=(MARGARET, THOMAS, JOHN)))
+        code, said = self.run_cli(CID, '--role', f'spouse:{MARGARET},{THOMAS}')
+        self.assertIn(f'--role brother:{JOHN}', said)       # what John would lose, in a command to paste
+        code, said = self.run_cli(CID, '--role', f'spouse:{MARGARET},{THOMAS}', '--role', f'brother:{JOHN}')
+        self.assertEqual(code, EXIT_CLEAN, said)
+        self.assertEqual(self.roles(), {'spouse': [MARGARET, THOMAS], 'brother': [JOHN]})
+
     def test_another_word_is_kept_and_said_to_make_no_tie(self) -> None:
         code, said = self.mint('birth', '--role', f'child:{ADA}', '--role', f'godparent:{JOHN}')
         self.assertEqual(code, EXIT_CLEAN, said)
