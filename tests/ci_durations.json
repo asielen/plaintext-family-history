@@ -72,6 +72,7 @@
  "test_index_freshness.py": 0.3,
  "test_index_pending.py": 1.9,
  "test_index_targeted.py": 44.8,
+ "test_index_update_cost.py": 17.7,
  "test_kinship.py": 2.8,
  "test_lib_duplicates.py": 3.4,
  "test_lib_edtf_humanize.py": 0.0,
