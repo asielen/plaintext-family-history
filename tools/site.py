@@ -28802,10 +28802,12 @@ class _SiteBuilder:
         (`_lib.catalog_photo_named`): an S-id, the stored path, then the file
         name. An S-id means the picture its record's page opens with
         (`_lib.picture_shown` tells `fha set-aside` and a merge the same)."""
-        source = None
+        source = listed = None
         if id_type_of(ref) == 'S':
             source = self._kept_source(normalize_id(ref))
-            ref = self._noted_picture(ref) or next(iter(self._listed_pictures(source)), source)
+            noted = self._noted_picture(ref)
+            listed = None if noted else next(iter(self._listed_pictures(source)), None)
+            ref = noted or listed or source
         if self.photos_conn is None:
             # By its file name, which is how the catalog finds a moved file, or
             # by the S-id of a record that lists no picture.
@@ -28814,7 +28816,18 @@ class _SiteBuilder:
             elif ref.strip():
                 self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
-        return catalog_photo_named(self.photos_conn, ref, source=source)
+        found = catalog_photo_named(self.photos_conn, ref, source=source)
+        if listed and (found or _MISSING_PREFIX).startswith(_MISSING_PREFIX) \
+                and not self._is_on_disk(listed):
+            # Renamed in a photo program: the code in the file still finds it.
+            found = catalog_photo_named(self.photos_conn, source) or found
+        return found
+
+    def _is_on_disk(self, path: str) -> bool:
+        try:
+            return resolve_path(path, self.fha_config, self.archive_root).is_file()
+        except Exception:  # noqa: BLE001 - a path under no known folder is not there
+            return False
 
     def _photo_is_public(self, path: str) -> bool:
         """Standalone gate for a single photo: its source (if any) must be

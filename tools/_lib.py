@@ -13177,11 +13177,10 @@ def scan_rank(is_primary, role) -> int:
     pasted over a thumbnail of the page, as the main image, but the item
     is small there and the clipping is what the reader came for), then the
     image the record names as its main one (`is_primary`), then its front,
-    then the rest in the record's order (the caller keeps that order), a
-    back last."""
+    then the rest in the record's order (the caller keeps that order)."""
     base = scan_variant(role)[0]
     return (0 if base == 'clipping' else 1 if is_primary
-            else 2 if base == 'front' else 4 if base == 'back' else 3)
+            else 2 if base == 'front' else 3)
 
 
 def scan_order(files) -> list[int]:
@@ -13189,15 +13188,18 @@ def scan_order(files) -> list[int]:
     `files` (pairs of `is_primary` and `role`): by `scan_rank`, so a clipping
     first, then the main image the owner chose, then the front; and among
     the rest, when every role carries a page number (`page-10`), by that
-    number, a page before its rescans and copies, else the record's order.
+    number, a page before its rescans and copies, else the record's order,
+    where a back is never the first while there is another picture.
     The viewer's pages, the picture a list shows for the record, the one its
     code shows (`picture_shown`) and the one the site makes full size all take
     the first of these, so they agree."""
     ranks = [scan_rank(p, r) for p, r in files]
     pages = [re.fullmatch(r'page-?(\d+)', scan_variant(r)[0]) for _p, r in files]
     by_page = bool(files) and all(pages) and min(ranks) >= 3
-    return sorted(range(len(files)), key=lambda i: (
+    order = sorted(range(len(files)), key=lambda i: (
         ranks[i], (int(pages[i].group(1)), scan_variant(files[i][1])[1]) if by_page else (0, 0), i))
+    opens = next((i for i in order if ranks[i] < 3 or scan_variant(files[i][1])[0] != 'back'), None)
+    return sorted(order, key=lambda i: i != opens)
 
 
 # ── Where a source's documents belong (SPEC §12.1) ────────────────────────────

@@ -323,6 +323,17 @@ class PlacedPictureTests(unittest.TestCase):
         self.scan()
         self.assertEqual(self.shown(catalog=True), {self.A: self.PORCH, self.B: self.HOUSE})
 
+    def test_a_photo_renamed_in_a_photo_program(self) -> None:
+        """The record still has the old name. `fha photoindex` has read the
+        code in the file, so that is the photo, not its back."""
+        rose, back, renamed = 'photos/rose.jpg', 'photos/rose-back.jpg', 'photos/mary.jpg'
+        self.archive({self.A: [rose, back]}, {rose: self.A, back: self.A},
+                     said={rose: 'is_primary: true', back: 'role: back'})
+        (self.root / rose).rename(self.root / renamed)
+        self.carried[renamed] = self.carried.pop(rose)
+        self.scan()
+        self.assertEqual(self.shown(catalog=True), {self.A: rose})
+
     def test_the_shared_site_leaves_it_out(self) -> None:
         """Nothing is shown then, never another picture under its caption."""
         self.joined()
@@ -369,7 +380,7 @@ class PlacedPictureTests(unittest.TestCase):
         """The notes had no picture. Their page now opens with the photo, as
         the photo's own page did, and so does either code."""
         notes, rose, back = 'documents/other/notes.md', 'photos/rose.jpg', 'photos/rose-back.jpg'
-        self.assertEqual(scan_order([(False, 'back'), (False, '')]), [1, 0])
+        self.assertEqual(scan_order([(False, 'back'), (False, ''), (False, 'envelope')]), [1, 0, 2])
         for main, other, role in ((rose, back, 'back'), (self.PORCH, self.HOUSE, 'page-2')):
             with self.subTest(main=main):
                 self.archive({self.A: [notes], self.B: [other, main]}, {main: self.B, other: self.B}, scanned=False,
