@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
-from _lib import EXIT_CLEAN, fha_launcher, read_record, shell_quote
+from _lib import EXIT_CLEAN, EXIT_ERRORS, fha_launcher, read_record, shell_quote
 from tests.test_loose_files import _png
 from tests.test_process_batch import BatchBase
 from tests.test_process_more_and_people import THOMAS
@@ -163,6 +163,14 @@ class PrintedCommands(BatchBase):
                                                                      name: first[name] for name in files})],
                            add=self.its_dest)
 
+    def test_the_folder_offered_is_free_after_the_pile_is_filed(self):
+        self.file('inbox/a/farm.png', OTHER)
+        self.file('inbox/b/farm.png', FRONT)
+        _rc, out, _err = self.run_cli('inbox/a/*', 'inbox/b/*', '--dest', 'b', '--yes')
+        [command] = self.printed(out)
+        self.assertEqual(self.its_dest(command), ['--dest', 'b-2'])
+        self.assertEqual((self.run_cli(*command)[0], self.waiting()), (EXIT_CLEAN, []))
+
     # ── A set, and a back that is a document ─────────────────────────────────
 
     def test_a_photo_and_its_back(self):
@@ -182,6 +190,35 @@ class PrintedCommands(BatchBase):
         self.assertEqual(self.run_cli(*command)[0], EXIT_CLEAN)
         self.assertEqual([(str(r[2]), [f['file'] for f in r[-1]]) for r in self.new_records(set())],
                          [('1901', ['photos/Farm visit/farm-back.png']), ('1901', ['photos/Farm visit/farm.png'])])
+
+    def test_one_source_is_offered_only_when_the_notes_allow_it(self):
+        notes = b'---\ntitle: Farm\n---\nIn the hand of Margaret Hartley.\n'
+        for back, command in (('png', ['inbox/farm.png', 'inbox/farm-back.png', '--variants', 'separate']),
+                              ('pdf', None)):
+            for names in (['inbox/farm*'], ['inbox']):
+                if names == ['inbox'] and back == 'pdf':
+                    continue
+                with self.subTest(back=back, names=names):
+                    self.fresh(lambda: self.lay('inbox', {'farm.png': FRONT, f'farm-back.{back}': BACK,
+                                                          'farm-back.notes.md': notes}))
+                    _rc, out, err = self.run_cli(*names)
+                    found = [c for c in self.printed(out + err) if '*' not in c[0]]
+                    self.assertEqual([c[:2] + c[-2:] for c in found], [command] if command else [])
+                    if names != ['inbox']:
+                        self.assertIn('Copy what they say into farm.notes.md', out)
+                    for words in found:
+                        self.assertEqual(self.run_cli(*words)[0], EXIT_CLEAN)
+                        self.assertEqual((len(self.records()), self.waiting()), (2, []))
+
+    def test_a_photo_filed_alone_names_the_back_that_was_left(self):
+        for answer in ('one', 'separate'):
+            for more in (['--dry-run'], []):
+                with self.subTest(answer=answer, more=more):
+                    self.fresh(lambda: self.lay('inbox', PAIR))
+                    _rc, out, _err = self.run_cli('inbox/farm.png', '--variants', answer, *more)
+                    self.assertIn('Note: this is farm.png alone. farm-back.png beside it in the inbox was not filed',
+                                  out)
+                    self.assertNotIn('no variations were found', out)
 
     def test_a_back_that_is_a_document(self):
         for option in EACH[:-1]:
@@ -244,17 +281,21 @@ class PrintedCommands(BatchBase):
                 self.assertIn('rename this one in the inbox', out)
 
     def test_a_set_of_which_only_the_front_is_filed(self):
-        """The back in his library is not a source of its own."""
-        self.file('photos/1880/house.png', FRONT)
+        """The back in his library joins the source of its front."""
+        self.lay('photos/1880', {'house.png': FRONT})
         self.person()
         self.assertEqual(self.run_cli('photos/1880/house.png')[0], EXIT_CLEAN)
-        self.file('photos/1880/house-back.png', BACK)
+        self.lay('photos/1880', {'house-back.png': BACK})
         self.catalog('photos/1880/house.png', 'photos/1880/house-back.png')
         self.lay('inbox/visit', PAIR)
-        _rc, out, _err = self.run_cli('inbox/visit/*', *TYPED, '--variants', 'one')
-        [command] = self.printed(out)
+        for typed in ([], ['--variants', 'one']):
+            _rc, out, _err = self.run_cli('inbox/visit/*', *TYPED, *typed)
+            [command] = self.printed(out)
         rc, out, err = self.run_cli(*command)
-        self.assertEqual((rc, self.waiting()), (EXIT_CLEAN, []), f'{command}\n{out}{err}')
+        self.assertEqual(rc, EXIT_CLEAN, f'{command}\n{out}{err}')
+        [record] = self.records()
+        self.assertEqual([(f['file'], f.get('role')) for f in read_record(record)['meta']['files']],
+                         [('photos/1880/house.png', None), ('photos/1880/house-back.png', 'back')])
 
     # ── A copy in his library with no source yet ─────────────────────────────
 
@@ -276,6 +317,51 @@ class PrintedCommands(BatchBase):
                 self.check(lambda: self.lay('inbox/visit', files), copy, pile=['inbox/visit/*'], typed=typed,
                            each=each, names=[f'{folder}/*'], clear=[lambda: self.lay('inbox/visit', files), copy],
                            add=lambda command: one)
+
+    def test_a_pair_he_has_is_said_before_he_is_asked_what_it_is(self):
+        """The command to file the copies in the inbox as one source would make a second of each."""
+        for folder, names in (('photos/1880', PAIR), ('photos/1880', {'farm.png': FRONT, 'farm-back.pdf': PDF})):
+            with self.subTest(names=list(names)):
+                self.fresh(lambda: self.lay('inbox', names))
+                for name, data in names.items():
+                    self.lay('documents/letter' if name.endswith('.pdf') else folder, {name: data})
+                (self.archive / '.cache/photos.sqlite').unlink(missing_ok=True)
+                self.catalog(*(f'{folder}/{name}' for name in names if name.endswith('.png')))
+                _rc, out, _err = self.run_cli('inbox/farm*', *TYPED, '--dry-run')
+                self.assertIn('which you already have', out)
+                self.assertNotIn('may be one photo', out)
+                for command in self.printed(out):
+                    self.assertFalse(command[0].startswith('inbox/'), command)
+                    self.assertEqual(self.run_cli(*command, '--yes')[0], EXIT_CLEAN)
+                self.assertEqual(self.waiting(), sorted(f'inbox/{name}' for name in names))
+                if names is PAIR:           # now that they have a source, a note is enough
+                    rc, out, _err = self.run_cli(
+                        'inbox/farm.png', 'inbox/farm-back.png', '--variants', 'one', '--yes')
+                    self.assertEqual((rc, out.count('which you already have')), (EXIT_CLEAN, 2), out)
+
+    def test_a_pair_that_is_filed_already_and_has_notes_on_its_back(self):
+        """One source for it would be refused, so that is not what he is given."""
+        self.filed(PAIR)()
+        self.lay('inbox', PAIR | {'farm-back.notes.md': b'---\ntitle: Farm\n---\nIn the hand of Ada.\n'})
+        for typed in ([], ['--variants', 'one']):
+            _rc, out, _err = self.run_cli('inbox/farm*', *typed)
+            self.assertIn('which you already have', out)
+            self.assertEqual([c[-2:] for c in self.printed(out)], [['--variants', 'separate']])
+
+    def test_naming_both_does_not_file_a_pair_whose_copies_have_no_source(self):
+        self.lay('photos/1880', PAIR)
+        self.catalog(*(f'photos/1880/{name}' for name in PAIR))
+        self.lay('inbox', PAIR)
+        rc, out, _err = self.run_cli('inbox/farm.png', 'inbox/farm-back.png', '--variants', 'one', '--yes')
+        self.assertEqual((rc, self.records()), (EXIT_ERRORS, []), out)
+        self.assertEqual(self.printed(out), [['photos/1880/farm.png', '--variants', 'one']])
+
+    def test_what_he_has_of_a_pair_is_said_with_the_question(self):
+        self.lay('photos/1880', {'house.png': FRONT})
+        self.catalog('photos/1880/house.png')
+        self.lay('inbox', PAIR)
+        _rc, out, _err = self.run_cli('inbox/farm*')
+        self.assertIn('farm.png is the same file as photos/1880/house.png, which you already have; the names say', out)
 
     # ── A folder of separate files ───────────────────────────────────────────
 

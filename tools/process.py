@@ -121,6 +121,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _sides_filed_apart        - two files named front and back that would be two records
 #    _preview_and_ask / _read_ahead - the preview, and what it reads first
 #    _look_for_copies / _why_a_double - what he has already, and what to do about it
+#    _notes_it_would_lose / _notes_come_first - a set that cannot be one source yet
 #    _command_to_file / _what_he_saw / _typed_again - the command a preview ends with, which
 #                                files what it showed and nothing else (`--yes --expect LIST`)
 #    _command_for / _that_hold - the command for one item: every option he typed that holds for it
@@ -7916,6 +7917,9 @@ class _BatchItem:
     moved: dict = dataclasses.field(default_factory=dict)           # `_BatchRun.moved`, from its preview
     why: str = ''                                                   # why it was not filed
     by_itself: bool = False     # a set, and he named its files and nothing else: as one file named by itself
+    waits: str = ''             # what he has to say or do first, when it is not one he has already
+    noted: bool = False         # and that is about the notes of its back, or of another of the set
+    parts: list[_BatchItem] = dataclasses.field(default_factory=list)   # a photo and its back that is a document
 
     @property
     def name(self) -> str:
@@ -8097,10 +8101,11 @@ def _batch_items(
                 continue
             if (back := back_documents.get((folder, stem))) in items and (front := next(
                     (items[key] for key in keys if _may_have_a_back(items[key].path)), None)) is not None:
-                skipped.append((', '.join(items[key].shown for key in [*keys, back]),
-                                _back_of_another_kind(args, front, items[back], archive_root, fha_config)))
-                for key in [*keys, back]:
-                    del items[key]
+                waits = _back_of_another_kind(args, front, items[back], archive_root, fha_config)
+                parts = [items.pop(key) for key in [*keys, back]]
+                items[os.path.normcase(front.path)] = _BatchItem(
+                    front.path, front.shown, files=[front.path, *(i.path for i in parts if i is not front)],
+                    waits=waits, parts=parts)
                 continue
             if len(keys) == 1:
                 continue
@@ -8109,23 +8114,12 @@ def _batch_items(
             item = next(i for i in group if i.path == lead)
             item.members = [i.path for i in group if i is not item]
             item.files = [item.path, *item.members]
-            if args.variants is None:
-                skipped.append((', '.join(i.shown for i in group), _variants_question(
-                    args, item.files, item.files, archive_root, fha_config)))
-                continue
-            theirs = [(i, notes) for i in group if i is not item for notes in i.others]
-            noted = [(i, notes) for i, notes in theirs if _notes_say_something(
-                notes, i.path, source_type or _sidecar_hinted_source_type(_find_sidecar(item.path)))]
-            if noted:
-                separate = _command_for(args, item.files, archive_root, fha_config, variants='separate')
-                skipped.append((', '.join(i.shown for i in group), '; '.join(
-                    f'{i.shown} has notes of its own' for i, _notes in noted) + ', which one source for the set '
-                    f'would lose. Copy what they say into {item.path.stem}.notes.md, beside the main photo, delete '
-                    f'{" and ".join(notes.name for _i, notes in noted)}, and run this again. Or give them a '
-                    f'source each: `{separate}`'))
-                continue
-            item.empty = [notes for _i, notes in theirs]
+            item.empty = [notes for i in group if i is not item for notes in i.others]
             items[os.path.normcase(item.path)] = item
+            if noted := _notes_it_would_lose(item.path, item.members, source_type):
+                item.noted, item.waits = True, _notes_come_first(args, item, noted, archive_root, fha_config)
+            elif args.variants is None:
+                item.waits = _variants_question(args, item.files, item.files, archive_root, fha_config)
     # What lies in his library goes first: of a photo there and a copy of it in
     # the inbox, the copy is the one left out.
     inbox = resolve_path('inbox', fha_config, archive_root)
@@ -8134,6 +8128,28 @@ def _batch_items(
         item.by_itself = (item.kind == 'set' and len(items) == 1 and not skipped
                           and len(args.file) == len(item.files) > 1)
     return sorted(items.values(), key=lambda i: _is_under(i.path, inbox)), skipped
+
+
+def _notes_it_would_lose(main: Path, others: list[Path], source_type: str | None) -> list[tuple[Path, Path]]:
+    """Each of the `others` of a set, with its notes, when those say something:
+    one source for the set takes its words from the notes of the main photo."""
+    stated = source_type or _sidecar_hinted_source_type(_find_sidecar(main))
+    return [(path, notes) for path in others
+            if (notes := _find_sidecar(path)) is not None and _notes_say_something(notes, path, stated)]
+
+
+def _notes_come_first(args: argparse.Namespace, item: _BatchItem, noted: list[tuple[Path, Path]],
+                      archive_root: Path, fha_config: dict) -> str:
+    """Why a set cannot be one source yet. The only command is the one that
+    would run now."""
+    names = '' if args.variants else (f'the names say {" and ".join(p.name for p in item.files)} may be one photo '
+                                      f'({_batch_type(item.files)[1]}), but ')
+    separate = _command_for(args, item.files, archive_root, fha_config, variants='separate')
+    return (names + '; '.join(f'{_typed_path(path, fha_config, archive_root)} has notes of its own'
+                              for path, _notes in noted)
+            + f', which one source for the set would lose. Copy what they say into {item.path.stem}.notes.md, '
+            f'beside the main photo, delete {" and ".join(notes.name for _path, notes in noted)}, and run this '
+            f'again. Or give them a source each: `{separate}`')
 
 
 def _variants_question(args: argparse.Namespace, files: list[Path], waiting: list[Path],
@@ -8151,7 +8167,13 @@ def _variants_question(args: argparse.Namespace, files: list[Path], waiting: lis
 def _back_of_another_kind(args: argparse.Namespace, front: _BatchItem, back: _BatchItem,
                           archive_root: Path, fha_config: dict) -> str:
     """Why a photo waits with the back that would be filed as a document. The
-    command names the front alone, since `--type` holds for every file named."""
+    command names the front alone, since `--type` holds for every file named.
+    It is not given while something about the back would stop it."""
+    try:
+        _find_back_sibling(front.path, 'letter')
+    except _BackNotJoined as e:
+        return (f'{front.path.name} would be filed as a photo and {back.path.name} as a document, so the two sides '
+                f'would be two sources, and they cannot be filed as one yet: {e}')
     command = _command_for(args, [front.path], archive_root, fha_config, source_type='letter')
     return (f'{front.path.name} would be filed as a photo and {back.path.name} as a document, so the two sides '
             f'would be two sources. To file them as one, run `{command}`, with what it is in place of letter if it '
@@ -8267,6 +8289,22 @@ def _same_as_words(path: Path, copy: Path, going: dict[Path, str], archive_root:
                          else f'{_rel(copy, archive_root)}, which you already have')
 
 
+def _which_he_has(item: _BatchItem, going: dict[Path, str], archive_root: Path) -> str:
+    """The files of an item that he has already, and where."""
+    return '; '.join(f'{path.name if len(item.files) > 1 else "it"} is '
+                     f'{_same_as_words(path, copy, going, archive_root)}' for path, copy in item.copies.items())
+
+
+def _copies_with_no_source(item: _BatchItem, going: dict[Path, str], fha_config: dict,
+                           archive_root: Path) -> list[Path]:
+    """The copies he has of an item that no source lists yet. When exiftool
+    cannot read one it is not known, and none is named."""
+    with contextlib.suppress(ProcessError, RuntimeError):
+        return [copy for copy in item.copies.values()
+                if copy not in going and _source_id_of(copy, fha_config, archive_root) is None]
+    return []
+
+
 def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, str], fha_config: dict,
                   archive_root: Path, told: set[str]) -> str:
     """Why an item he has already is left out, and what he can do.
@@ -8275,8 +8313,7 @@ def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, 
     filing this one would put a second copy beside it. Else he can file this
     one all the same, or is told what stands in the way of that.
     """
-    said = {path: _same_as_words(path, copy, going, archive_root) for path, copy in item.copies.items()}
-    why = '; '.join(f'{path.name if len(said) > 1 else "it"} is {words}' for path, words in said.items())
+    why = _which_he_has(item, going, archive_root)
     if item.others:
         why += (f'. It has notes of its own, in {" and ".join(notes.name for notes in item.others)}, so read '
                 'those before you delete it')
@@ -8284,12 +8321,22 @@ def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, 
     for copy in copies:
         if (photo := photo_of_exiftool_tmp(copy)) is not None:
             return leftover_words(photo, f' and file {photo.name}')
-    with contextlib.suppress(ProcessError, RuntimeError):           # exiftool cannot read it: not known
-        if copies and item.kind != 'folder' and all(
-                _source_id_of(copy, fha_config, archive_root) is None for copy in copies):
-            command = _command_for(args, copies[:1], archive_root, fha_config,
-                                   variants='one' if len(item.files) > 1 else args.variants)
-            return f'{why}. The copy you have has no source yet, so file that one instead: `{command}`'
+    loose = _copies_with_no_source(item, going, fha_config, archive_root) if item.kind != 'folder' else []
+    if loose and len(loose) == len(copies):
+        command = _command_for(args, copies[:1], archive_root, fha_config,
+                               variants='one' if len(item.files) > 1 else args.variants)
+        return f'{why}. The copy you have has no source yet, so file that one instead: `{command}`'
+    if loose:
+        sid = next(sid for copy in copies if (sid := _source_id_of(copy, fha_config, archive_root)))
+        add = ', then '.join(
+            f'`{fha_launcher()} process {sid} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
+            f'{_variation_role_copy(copy, False)[0]}`' for copy in loose)
+        return (f'{why}. {" and ".join(copy.name for copy in loose)} has no source yet, so add it to the source of '
+                f'the other: {add}')
+    if item.noted:
+        return f'{why}. It cannot be filed as it is: {item.waits}'
+    if item.members:
+        args = argparse.Namespace(**{**vars(args), 'variants': 'one'})
     held = _that_hold(args, item.path, archive_root, fha_config)
     if _run_batch_item(held, item, dry_run=True, told=told) != EXIT_CLEAN:
         return f'{why}. It cannot be filed as it is: {item.why}'
@@ -8560,19 +8607,27 @@ def _preview_and_ask(
             held.turn_over(item.files)
             # A double only when he has every file of it: a folder that brings
             # one new page beside a scan he has is still filed.
-            if item.files and len(item.copies) == len(item.files) and not item.by_itself:
-                doubles.append(item)
+            if item.files and len(item.copies) == len(item.files) and not (
+                    item.by_itself and not _copies_with_no_source(item, going, fha_config, archive_root)):
+                for part in item.parts:
+                    part.copies = {path: item.copies[path] for path in part.files}
+                doubles += item.parts or [item]
+                continue
+            has = f'{_which_he_has(item, going, archive_root)}; ' if item.copies else ''
+            if item.waits:
+                skipped.append((item.name, has + item.waits))
                 continue
             rc = _run_batch_item(args, item, dry_run=True, told=told)
             if rc == EXIT_CLEAN and _RUN.no_exiftool and any(
                     _is_under(dest, photos) for _old, dest in item.report['files']):
                 item.why, rc = _RUN.no_exiftool, EXIT_FAILURE       # a photo cannot take its id
             if rc != EXIT_CLEAN:
-                skipped.append((item.name, item.why))
+                skipped.append((item.name, has + item.why))
                 continue
             item.moved = _RUN.moved
             if (taken := _taken_by_another(item, item.moved)) is not None:
-                skipped.append((item.name, _same_name_in_batch(args, item, *taken, archive_root, fha_config)))
+                skipped.append((item.name, has + _same_name_in_batch(
+                    args, item, *taken, archive_root, fha_config)))
                 continue
             claimed.update(dict.fromkeys(map(os.path.normcase, _places_it_takes(item, item.moved)), item))
             if (first := item.report.get('first_move')) and claimed.setdefault(
@@ -9037,6 +9092,8 @@ def _triage_folder_refusal(
                 main, source_type, fha_config, archive_root)) == 'document':
             files = [main]
         variants = args.variants or ('one' if len(files) > 1 else None)
+        if variants == 'one' and _notes_it_would_lose(main, files[1:], source_type):
+            variants = 'separate'           # as one it would be refused
         command = _command_for(args, files, archive_root, fha_config, variants=variants)
         # It keeps what was said: an explicit --type, or a stub's own type
         # hint, is never replaced with `--type photo`.
@@ -9717,7 +9774,12 @@ def _run_process(args: argparse.Namespace) -> int:
                             real_paths[at] = member
                         if before := names_before[member] or _name_before_filing(member, at):
                             original_names[at] = before
-                if variants and alone and len(siblings) == 1:
+                left = [p.name for p in _photo_variation_siblings(pre_move_path) if p != pre_move_path] if (
+                    variants and item is None and file_path != pre_move_path) else []
+                if left:
+                    print(f'Note: this is {pre_move_path.name} alone. {" and ".join(left)} beside it in the inbox '
+                          f'{"was" if len(left) == 1 else "were"} not filed with it.')
+                elif variants and alone and len(siblings) == 1:
                     print(f'Note: --variants {variants} has nothing to decide - no '
                           f'variations were found beside {file_path.name}, so it is '
                           'processed on its own.')
