@@ -1205,7 +1205,7 @@ def public_name_variants(raw: Any) -> list[str]:
             val = v.get('value')
             if val and v.get('restricted') in (None, False, '', 'false'):
                 out.append(str(val))
-        elif v:
+        elif v and not isinstance(v, list):
             out.append(str(v))
     return out
 
@@ -5854,7 +5854,7 @@ def _fha_loader(base: Any) -> Any:
     PyYAML's own SafeLoader, which other code may share, is left as it is."""
     cls = _FHA_LOADERS.get(base)
     if cls is None:
-        python_parser = base is yaml.SafeLoader
+        python_parser = base in (yaml.SafeLoader, yaml.BaseLoader)
         cls = _FHA_LOADERS[base] = type(
             f'_Fha{base.__name__}', (_YamlErrorsOnly, base) if python_parser else (base,), {})
         cls.add_constructor('tag:yaml.org,2002:timestamp', _timestamp_or_text)
@@ -30759,7 +30759,7 @@ def text_fields_cut_by_hash(block: str, fields: dict, *,
     try:
         # The pure-Python composer, so marks are character offsets into
         # `block` (libyaml's are not guaranteed to be).
-        root = yaml.compose(block, Loader=yaml.SafeLoader)
+        root = yaml.compose(block, Loader=_fha_loader(yaml.SafeLoader))
     except yaml.YAMLError:
         return []
     if claims and not isinstance(root, yaml.SequenceNode):
@@ -30795,7 +30795,7 @@ def scalar_line_comment(line: str) -> str:
     if yaml is None:
         return ''
     try:
-        root = yaml.compose(line, Loader=yaml.SafeLoader)
+        root = yaml.compose(line, Loader=_fha_loader(yaml.SafeLoader))
     except yaml.YAMLError:
         if "'" in line or '"' in line:
             return ''
@@ -31799,7 +31799,7 @@ def read_household(body: str | None) -> tuple[dict | None, list[str]]:
     try:
         # Read as plain text: an enumerator's "Yes", "No" or "010" stays as
         # written, never True, False or 8.
-        data = yaml.load(block.group(1), Loader=yaml.BaseLoader)
+        data = yaml.load(block.group(1), Loader=_fha_loader(yaml.BaseLoader))
     except yaml.YAMLError as e:
         mark = getattr(e, 'problem_mark', None)
         where = f' near line {mark.line + 1} of the block' if mark is not None else ''

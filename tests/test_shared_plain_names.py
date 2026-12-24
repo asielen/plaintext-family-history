@@ -226,6 +226,19 @@ class OneOfThemAskedToBeLeftOutTests(_Archive):
             restricted=lambda p: p == TWIN), CLAIM_WITHHELD)
 
 
+class APrivateNameInAListTests(_Archive):
+    """His own page never shows a private birth name, however it is written."""
+    living = 'false'
+    extra = ('name_at_birth:\n  - {value: Zebulon Yak, restricted: true}\n'
+             'married_name: [Cal Moore, C. G. Moore]\n')
+
+    def test_it_is_on_no_page(self) -> None:
+        self.assertEqual(self.pages_with('Zebulon Yak'), [])
+        page = (self.out / 'persons' / f'{TWIN}.html').read_text(encoding='utf-8')
+        self.assertIn('later Cal Moore', page)
+        self.assertIn('later C. G. Moore', page)
+
+
 class NoNameAtAllTests(_Archive):
     """`people: 1912` or a number on a claim may be anybody."""
     build_site = False

@@ -215,6 +215,15 @@ class YamlTests(unittest.TestCase):
                 self.assertEqual(caught.exception.problem_mark.line, 1)
 
 
+    def test_a_household_block_with_one_is_said_to_be_unreadable(self) -> None:
+        for bad in ('"\\ud83d"', '"\\UFFFFFFFF"'):
+            with self.subTest(bad=bad):
+                rows, problems = _lib.read_household(
+                    f'## Household\n```yaml\ncolumns: [Name]\nrows:\n  - answers: [{bad}]\n```\n')
+                self.assertIsNone(rows)
+                self.assertIn('not readable', problems[0])
+
+
 class CarefulAnswerTests(unittest.TestCase):
     def test_only_a_plain_true_lets_a_source_out(self) -> None:
         for rights, wanted in ((None, None), ({'holder': 'x'}, None),
@@ -242,6 +251,10 @@ class CarefulAnswerTests(unittest.TestCase):
                            ([{'Thomas Hartley': 'farmer'}], 1)):
             with self.subTest(value=value):
                 self.assertEqual(len(_lib.unreadable_names(value)), bad)
+
+    def test_a_list_among_the_names_is_no_name(self) -> None:
+        self.assertEqual(_lib.public_name_variants(['T. E. Hartley', [{}], {'value': 'Tom'}]),
+                         ['T. E. Hartley', 'Tom'])
 
     def test_an_empty_line_in_a_list_is_nobody(self) -> None:
         self.assertEqual(_lib.link_field_refs(['Thomas Hartley', None]), ['Thomas Hartley'])

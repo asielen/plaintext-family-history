@@ -18389,32 +18389,25 @@ class _SiteBuilder:
         seen = {display_name.strip().lower()}
         alts: list[str] = []
 
-        def norm(x) -> tuple[str, bool]:
-            """(name, is_restricted). A variant may be a plain string or a
-            `{value, restricted}` mapping - e.g. a deadname carrying `restricted`."""
-            if isinstance(x, dict):
-                v = x.get('value')
-                r = str(x.get('restricted', '')).strip().lower() not in ('', 'false', 'none', '0')
-                return (str(v).strip() if v else ''), r
-            return (str(x).strip() if x else ''), False
-
-        def add(label: str, value) -> None:
-            v, item_restricted = norm(value)
+        def add(label: str, v: str, marker) -> None:
             k = v.lower()
-            if not v or k in seen:
+            if k in seen:
                 return
-            if self._withholds(lambda: same_name_key(v) in restricted or item_restricted,
+            if self._withholds(lambda: same_name_key(v) in restricted or _is_restricted_value(marker),
                                'restricted name'):
                 return          # a restricted variant (deadname) never leaves a standalone build
             seen.add(k)
             alts.append(f'{label} {v}'.strip())
 
-        add('né' if (row['sex'] or '').strip().lower() == 'm' else 'née', meta.get('name_at_birth'))
-        add('later', meta.get('married_name'))
-        for key in ('also_known_as', 'name_variants'):
-            val = meta.get(key)
-            for a in (val if isinstance(val, list) else ([val] if val else [])):
-                add('', a)
+        # Each field may be one name, a list, or `{value, restricted}` entries
+        # (a deadname): `_lib.person_other_name_entries` reads them all.
+        entries = person_other_name_entries(meta)
+        for key, label in (
+                ('name_at_birth', 'né' if (row['sex'] or '').strip().lower() == 'm' else 'née'),
+                ('married_name', 'later'), ('also_known_as', ''), ('name_variants', '')):
+            for field, name, marker in entries:
+                if field == key:
+                    add(label, name, marker)
         raw = meta.get('tags')
         tags = ([str(t).strip() for t in raw if str(t).strip()] if isinstance(raw, list)
                 else [raw.strip()] if isinstance(raw, str) and raw.strip() else [])
@@ -31027,7 +31020,8 @@ class _SiteBuilder:
             return
         self._page_label = '404.html'
         site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
-        folder = str(site_cfg.get('base_path') or '').strip().strip('/')
+        folder = site_cfg.get('base_path')
+        folder = '' if isinstance(folder, (list, dict)) else str(folder or '').strip().strip('/')
         root = f'/{folder}' if folder else '/.'
         icon = self._symbol_href('page-home', self.out_dir)
         self._write_page(self.out_dir / '404.html', '404.html',
