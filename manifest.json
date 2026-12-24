@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "a1a17c08ae7192e163df9fb517b6d4222389ca2c9f23e33c0d77cd896c8b833b",
+      "sha256": "2c96b10568fbaec31ba61b928cc856675b038dddb2b1c693be1a69ffd32ade0e",
       "spec_version": "2.99",
       "src": "tools/_lib.py"
     },
@@ -1914,14 +1914,14 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "35abf1ba78c72d580b98c3c420b687c6fd9414f45eb4d5bf5da8288f71782cfb",
+      "sha256": "d665c10dcf4a458ed24a1391d37c02b6d4692d16d1272fd8eb5200b4eb17c53c",
       "spec_version": "2.99",
       "src": "tools/claim.py"
     },
     {
       "path": ".fha/tools/claim_file.py",
       "category": "operating",
-      "sha256": "5a6bfb53f7ae82410dc3e9ceca32710a8229bef1c8b9b722d6a5302dc32e6c1e",
+      "sha256": "b91328c1c6b355cbb1112c0644485c716fe202341e737bab4697ae061043d081",
       "spec_version": "2.99",
       "src": "tools/claim_file.py"
     },
@@ -2026,7 +2026,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "2cdb266c16babfdcf1f33dfe8cef52988b9125f87eae4e00a97e34b62b52642f",
+      "sha256": "053618ed208a4303b5d9c2fe03b26a84f3ff421d9c984191e7912cf2f0f8e1e8",
       "spec_version": "2.99",
       "src": "tools/index_code.json"
     },
@@ -3174,21 +3174,21 @@
     {
       "path": ".fha/tools/turns.py",
       "category": "operating",
-      "sha256": "d311a1ed81b2cd238502b07b05e373f18907d7af86dc7ab909ae2dc8a464cbd9",
+      "sha256": "0100b0765f938ad685d6ce9ea3a8cc859dddc4f955afc8052d1ba4af2829a144",
       "spec_version": "2.99",
       "src": "tools/turns.py"
     },
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "e9f0a11516f728c46cfe536858b118d8eb795673a59c2dc84438a06e736a2fa2",
+      "sha256": "f873c84712024799ea5f8b47cd789a2532320fad3b725d4b6eb40e193a65d5e9",
       "spec_version": "2.99",
       "src": "tools/undo.py"
     },
     {
       "path": ".fha/tools/undo_log.py",
       "category": "operating",
-      "sha256": "136b10d0c29ffb4a2c7911f293189a42c1e0f223c20b98718e30c9dd03ede82d",
+      "sha256": "f9557d6035779f4314fca0a7dd134c882ce02a98c8074c2a01b3de3577886a61",
       "spec_version": "2.99",
       "src": "tools/undo_log.py"
     },
@@ -3343,7 +3343,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "f71daeace56e7a08b6223a1b155982aefdc88c33add8e89d571d4c646724bae1",
+      "sha256": "ff08ebddd51249fee0d8b92fa075a0219c1bb5d8238dfe80701f81c591ce0554",
       "spec_version": "2.99",
       "src": "TOOLING.md"
     },

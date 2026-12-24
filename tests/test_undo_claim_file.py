@@ -1,0 +1,174 @@
+"""`fha undo` after `fha claim new --from-file` (tools/claim_file.py).
+
+What the owner gets: an assistant puts the facts of a whole day into the
+archive with one command, and that is one thing to take back. When it was cut
+off half way, both ways are open: the same command finishes it, or `fha undo`
+takes back what it did. The file of drafts may have been mended, moved or
+deleted by then. It is no part of his archive.
+"""
+
+import contextlib
+import io
+import itertools
+import os
+import random
+import re
+import shlex
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+TOOLS = HERE.parent / 'tools'
+for folder in (TOOLS, HERE):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import claim  # noqa: E402
+import fha  # noqa: E402
+import undo  # noqa: E402
+from test_undo_random import Trouble, photograph  # noqa: E402
+
+THOMAS, CENSUS, NOTICE = 'p-de957bcda1', 's-4f5f215e60', 's-ea61339378'
+
+
+def a_source(sid: str, title: str) -> str:
+    return (f'---\nid: {sid}\ntitle: {title}\nsource_type: other\npeople: ["{THOMAS}"]\ncreated: 2026-12-04\n'
+            '---\n\n## Claims\n```yaml\n```\n\n## Notes\nNothing more.\n')
+
+
+ARCHIVE = {
+    'fha.yaml': 'archive_name: Hartley\n',
+    'places/places.yaml': '[]\n',
+    'notes/research.md': 'Asked about the farm.\n',
+    f'people/hartley__thomas_{THOMAS}.md': f'---\nid: {THOMAS}\nname: Thomas Hartley\nliving: false\n---\n\n'
+                                           '# Thomas Hartley\n',
+    f'sources/census_{CENSUS}.md': a_source(CENSUS, 'Census of 1850'),
+    f'sources/notice_{NOTICE}.md': a_source(NOTICE, 'Notice of 1871'),
+}
+DRAFTS = f"""\
+- source: {CENSUS}
+  new_people:
+    boarder: {{name: Rose Tillman, sex: F, birth: about 1830}}
+  facts:
+    - {{type: residence, value: Rose Tillman lived in Easton, date: 1850, persons: [boarder]}}
+- source: {NOTICE}
+  facts:
+    - {{type: occupation, value: Thomas Hartley kept bees, persons: [{THOMAS}]}}
+"""
+MORE = f'    - {{type: residence, value: Thomas Hartley lived in Easton, persons: [{THOMAS}]}}\n'
+
+
+class TestDrafts(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory(prefix='fha-undo-test-', ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve() / 'archive'
+        self.start_again()
+        self.before = self.look()
+        for where, name, fake in (
+                (claim, 'index_after_write', lambda result, *_args, **_more: result),
+                (undo, 'pid_is_running', lambda _pid: False),      # (what was cut off is this very program)
+                (os, 'fsync', lambda _fd: None)):
+            patch = mock.patch.object(where, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def start_again(self, drafts: str = '../drafts.yaml') -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+        for name, text in {**ARCHIVE, drafts: DRAFTS}.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8', newline='\n')
+            os.utime(path, (1.7e9, 1.7e9))
+
+    def look(self) -> dict:
+        return {name: what for name, what in photograph(self.root).items() if not name.endswith('drafts.yaml')}
+
+    def says(self) -> dict[str, str]:
+        """What is in every file, whatever new ids are in it. (A power cut may
+        leave one behind that was only begun.)"""
+        return {re.sub(r'(?<=_p-)\w+', '', name): re.sub(r'\b[pc]-\w{10}\b', '', what[0].decode())
+                for name, what in self.look().items() if what != 'folder' and not name.endswith('.tmp')}
+
+    def fha(self, words: str, gives: int | None = 0) -> str:
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said), contextlib.chdir(self.root):
+            code = fha.main([*shlex.split(words), '--root', str(self.root)])
+        if gives is not None:
+            self.assertEqual(code, gives, said.getvalue())
+        return said.getvalue()
+
+    def test_the_file_may_be_mended_or_gone(self) -> None:
+        """It keeps the new ids when the run is taken back, so the same command
+        gives everybody the same one again."""
+        for where, becomes in itertools.product(
+                ('../drafts.yaml', 'notes/drafts.yaml', 'drafts.yaml'),
+                (lambda _path: None, lambda path: path.write_text(noted + MORE, encoding='utf-8'), Path.unlink)):
+            with self.subTest(where=where, becomes=becomes.__name__):
+                self.start_again(where)
+                drafts, again = self.root / where, f'claim new --from-file {where}'
+                self.fha(again)
+                noted, after = drafts.read_text(encoding='utf-8'), self.look()
+                self.assertEqual(noted.count('id: '), 3)
+                becomes(drafts)
+                self.fha('undo --yes')
+                self.assertEqual(self.look(), self.before)
+                self.fha('undo --redo --yes')
+                self.assertEqual(self.look(), after)
+                self.fha('undo --yes')
+                drafts.write_text(noted, encoding='utf-8')
+                self.fha(again)
+                self.assertEqual({name: what[0] for name, what in self.look().items()},
+                                 {name: what[0] for name, what in after.items()})
+
+    def cut_off(self, how: str, at: int, early: bool) -> Trouble:
+        """Have it stopped at the `at`th thing that it does to the disk."""
+        self.start_again()
+        with Trouble(how, random.Random(at), at) as trouble:
+            trouble.early, trouble.in_the_log, trouble.cuts = early, False, False
+            with contextlib.suppress(KeyboardInterrupt):
+                self.fha('claim new --from-file ../drafts.yaml', gives=None)
+        return trouble
+
+    def take_it_back(self, most: int) -> None:
+        """`fha undo`, for each time that the command did something."""
+        history = undo._History(self.root)
+        numbers = [n for n in history.numbers if history.glance(n)]
+        self.assertLessEqual(len(numbers), most)
+        for n in reversed(numbers):
+            done = undo.run_undo(self.root, n)
+            self.assertTrue(done.ok, done.messages)
+        self.assertEqual(self.look(), self.before)
+
+    def test_cut_off_anywhere_both_ways_are_open(self) -> None:
+        again = 'claim new --from-file ../drafts.yaml'
+        self.fha(again)
+        whole = self.says()
+        for how in ('ctrl-c', 'off'):
+            cut = 0
+            for at in itertools.count(1):
+                for early in (True, False):
+                    trouble = self.cut_off(how, at, early)
+                    if not trouble.came or self.look() == self.before and (
+                            (self.root / '../drafts.yaml').read_text(encoding='utf-8') == DRAFTS):
+                        break                   # so far it only looks
+                    cut += 1
+                    with self.subTest(how=how, at=at, early=early, doing=trouble.last):
+                        self.take_it_back(1)
+                        self.cut_off(how, at, early)
+                        self.fha(again)
+                        self.assertEqual(self.says(), whole)
+                        self.take_it_back(2)
+                    if trouble.last[0] != 'open':
+                        break                   # there is no middle of a move
+                if not trouble.came:
+                    break
+            self.assertGreater(cut, 12)
+
+
+if __name__ == '__main__':
+    unittest.main()

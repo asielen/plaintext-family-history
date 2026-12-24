@@ -734,7 +734,7 @@ def _listen(recorder: '_Recorder'):
         _listening = True
     watchers = {'outside_write_watcher': recorder.outside_write, 'where_whole': recorder.where_whole,
                 'part_watcher': recorder.one_part, 'minted_watcher': recorder.minted,
-                'others_watcher': recorder.others}
+                'others_watcher': recorder.others, 'look_away': recorder._ours}
     before = {name: getattr(_lib, name) for name in watchers}
     vars(_lib).update(watchers)
     _recorder = recorder

@@ -26,6 +26,8 @@ for folder in (HERE.parent, TOOLS, HERE):
         sys.path.insert(0, str(folder))
 
 import _lib  # noqa: E402
+import claim  # noqa: E402
+import claim_file  # noqa: E402
 import process  # noqa: E402
 import turns  # noqa: E402
 import undo  # noqa: E402
@@ -33,7 +35,7 @@ import undo_log  # noqa: E402
 import views  # noqa: E402
 from test_turns import WithRecords  # noqa: E402
 from test_undo_commands import (  # noqa: E402
-    CALEB, MARGARET, THOMAS, THOMAS_RECORD, Keyboard, change, run)
+    CALEB, CENSUS, CENSUS_1880, MARGARET, POEM, THOMAS, THOMAS_RECORD, Keyboard, change, run)
 from test_undo_parts import LETTERS, Letters, file_one  # noqa: E402
 from test_undo_random import MadeUpCommand, photograph  # noqa: E402
 
@@ -222,6 +224,61 @@ class TestTheLongCommands(WithRecords):
         self.assertNotIn('WARNING', said)
         self.assertEqual(len(list((self.archive / 'inbox').glob('*.pdf'))), 3)
 
+    KEPT = {CENSUS: 'geese', CENSUS_1880: 'hens', POEM: 'bees'}
+    FROM_A_FILE = 'claim new --from-file ../drafts.yaml'
+
+    def drafts(self) -> Path:
+        """A file with the facts of three records."""
+        path = self.archive.with_name('drafts.yaml')
+        path.write_text(''.join(
+            f'- source: {sid}\n  facts:\n    - type: occupation\n      value: Thomas kept {what}\n'
+            f'      persons: [{THOMAS}]\n' for sid, what in self.KEPT.items()), encoding='utf-8')
+        self.addCleanup(path.unlink, missing_ok=True)
+        return path
+
+    def facts_in(self) -> list[str]:
+        return [what for sid, what in self.KEPT.items() if f'Thomas kept {what}' in
+                _lib.find_source_record_path(self.archive, sid).read_text(encoding='utf-8')]
+
+    def test_facts_from_a_file(self):
+        """Notes come in while it works them out and between two records, and
+        nobody would have to wait while the index catches up either."""
+        self.drafts()
+        heard, work_out, index = [], claim_file._Drafts.work_out, claim.index_after_write
+
+        def look(*args):
+            heard.append(self.would_wait())
+            return work_out(*args)
+
+        def update(*args, **more):
+            heard.append(self.would_wait())
+            return index(*args, **more)
+        with (self.waiting(note('gatepost'), note('weathervane'), note('wheelbarrow')),
+              mock.patch.object(claim_file._Drafts, 'work_out', look),
+              mock.patch.object(claim, 'index_after_write', update)):
+            code, said = run(self.archive, self.FROM_A_FILE)
+        self.assertEqual((code, self.facts_in(), heard), (0, [*self.KEPT.values()], [None] * 4), said)
+        self.assert_kept('gatepost', 'weathervane', 'wheelbarrow')
+        [facts] = re.findall(r'^ +(\d+) .* fha claim new ', run(self.archive, 'undo --list')[1], re.M)
+        code, said = run(self.archive, f'undo {facts}', 'y\n')
+        self.assertEqual((code, self.facts_in()), (0, []), said)
+        self.assert_kept('gatepost', 'weathervane', 'wheelbarrow')
+        code, said = run(self.archive, self.FROM_A_FILE)
+        self.assertEqual((code, self.facts_in()), (0, [*self.KEPT.values()]), said)
+
+    def test_somebody_changes_one_of_its_records_meanwhile(self):
+        """That change stays, and the same command adds what is left out."""
+        self.drafts()
+        notes = f'source note {CENSUS_1880} --text "The gatepost was red."'
+        with self.waiting(lambda: None, notes):
+            code, said = run(self.archive, self.FROM_A_FILE)
+        self.assertEqual((code, self.facts_in()), (1, ['geese', 'bees']), said)
+        self.assertIn('was changed while this ran. That change is kept', said)
+        code, said = run(self.archive, self.FROM_A_FILE)
+        self.assertEqual((code, self.facts_in()), (0, [*self.KEPT.values()]), said)
+        self.assertIn('The gatepost was red.',
+                      _lib.find_source_record_path(self.archive, CENSUS_1880).read_text(encoding='utf-8'))
+
     def test_a_refresh_of_everybodys_page(self):
         with self.waiting(note('gatepost'), note('weathervane')):
             code, said = run(self.archive, 'views refresh')
@@ -278,6 +335,21 @@ class TestTheLongCommands(WithRecords):
         self.assertEqual(code, 1, said)
         self.assertRegex(said, f'WARNING: it stopped there, .* is still in .*saved\\. {self.NOBODY}run')
         self.assertIn('Ingested 1 bundle(s).', said)
+
+    def test_facts_from_a_file_stop(self):
+        nobody, drafts = self.NOBODY.removesuffix(' Then '), self.drafts()
+        before = drafts.read_text(encoding='utf-8')
+        with self.waiting(self.a_question_nobody_answers()):
+            code, said = run(self.archive, self.FROM_A_FILE)
+        self.assertEqual((code, self.facts_in(), drafts.read_text(encoding='utf-8')), (3, [], before), said)
+        self.assertRegex(said, rf'Nothing was changed\. {self.NOBODY}try again\.')
+        self.doCleanups()
+        self.drafts()
+        with self.waiting(note('gatepost'), note('weathervane'), self.a_question_nobody_answers()):
+            code, said = run(self.archive, self.FROM_A_FILE)
+        self.assertEqual((code, self.facts_in()), (1, ['geese']), said)
+        self.assertRegex(said, rf'Stopped\. 2 records were not reached\. {nobody}\n'
+                               'Run the same command again: what is in is left alone')
 
     def test_a_refresh_stops(self):
         """While it is at the places, and while it is at the people."""

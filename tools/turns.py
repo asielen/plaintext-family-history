@@ -134,13 +134,20 @@ def archive_in(words: list[str]) -> Path | None:
     """The archive a typed command works on: its `--root` (which argparse also
     takes cut short), else the one it was run in."""
     found = None
+    for given in typed_after('--root', words):
+        if given and (Path(given) / 'fha.yaml').is_file():
+            found = Path(given).resolve()
+    return found or find_archive_root()
+
+
+def typed_after(option: str, words: list[str]) -> list[str]:
+    """What was typed after an option, each time that it is there."""
+    out = []
     for i, word in enumerate(words):
         name, equals, value = word.partition('=')
-        if len(name) > 2 and '--root'.startswith(name):
-            given = value if equals else (words[i + 1] if i + 1 < len(words) else '')
-            if given and (Path(given) / 'fha.yaml').is_file():
-                found = Path(given).resolve()
-    return found or find_archive_root()
+        if len(name) > 2 and option.startswith(name):
+            out.append(value if equals else words[i + 1] if i + 1 < len(words) else '')
+    return out
 
 
 def writes(words: list[str]) -> bool:

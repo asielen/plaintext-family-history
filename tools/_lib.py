@@ -9191,6 +9191,15 @@ others_watcher: Callable[[], Any] | None = None
 # And where a photo that exiftool stopped in is whole: 'scan' for a copy of one that
 # is, 'kept' when `fha undo` has it as it was before, else '' (`_after_failed_write`).
 where_whole: Callable[[Path], str] | None = None
+# And what keeps a write out of the change (`not_for_undo`).
+look_away: Callable[[], Any] | None = None
+
+
+def not_for_undo():
+    """Goes around writing a file that `fha undo` is to leave as it is, because
+    it is no part of the archive but what the command works from: the file of
+    drafts, say, in which `fha claim new --from-file` notes how far it is."""
+    return contextlib.nullcontext() if look_away is None else look_away()
 
 
 def one_part(name: str, of: int, files: Iterable[str | Path] = ()):

@@ -34,7 +34,11 @@ HOW A RUN GOES, in `run_claims_from_file`:
   6. Write each record (`_write`): its new people, then the source.
 
 Step 5 is what makes a second run safe. Whatever stops step 6, the ids are in
-the file, and the next run leaves alone what the archive has under them.
+the file, and the next run leaves alone what the archive has under them. The
+same goes for a run that was taken back: `fha undo` leaves the file as it is.
+
+A long run holds nobody up (`_lib.let_others_in`): other commands write while
+it works the records out, and every few seconds between two that it writes.
 
 Only the owner accepts a fact, so everything here is `suggested`.
 
@@ -69,6 +73,7 @@ from _lib import (
     prepare_place_registry, read_path_manifest, read_places_registry, read_text_exact, reapply_newline,
     record_display_names, recorded_kin_between, resolve_typed_ref, result_fail, role_meaning, role_near_miss,
     safe_load_yaml, same_file_stamp, scan_ids_in_tree, shell_flag, unreadable_people_note, walk_files, write_text_exact_atomic,
+    between_two_parts, have_turn_back, let_others_in, not_for_undo,
 )
 from find import close_names, close_to_each_other
 from person import NewPeople, run_new
@@ -951,11 +956,11 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
     `claim.SourceInHand`. Exit codes as for `fha process` with many files: 0
     when everything is in, 1 when some records wait or were not reached, 3
     when none could go in. `data` is {'status': 'ok'|'waits'|'stopped'|
-    'refused', 'dry_run', 'records': [{'source_id', 'title', 'line', 'status':
-    'written'|'would-write'|'already-in'|'waits'|'not-reached', 'people',
-    'facts', 'notes', 'why'}], 'index_behind': the files in the archive already
-    that the caller has the index read too}. An id that is in no record yet is
-    None.
+    'refused'|'busy' (another command does not end), 'dry_run', 'records':
+    [{'source_id', 'title', 'line', 'status': 'written'|'would-write'|
+    'already-in'|'waits'|'not-reached', 'people', 'facts', 'notes', 'why'}],
+    'index_behind': the files in the archive already that the caller has the
+    index read too}. An id that is in no record yet is None.
     """
     result = Result(data={'status': None, 'dry_run': dry_run, 'records': []})
     path = Path(file_path)
@@ -978,8 +983,9 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
     if not records:
         return refuse(f'{path.name} holds no record. Each starts with `- source: s-…`, then its `facts`.')
 
-    writing = False
+    writing, refused = False, None
     try:
+        let_others_in()                                 # until the ids are noted it only looks
         with tempfile.TemporaryDirectory(prefix='fha-new-people-') as staging:
             drafts = _Drafts(archive_root, text, path, records, Path(staging), new_claim, in_hand, dry_run)
             with contextlib.closing(drafts):
@@ -988,19 +994,24 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
                 drafts.couples_again()
                 drafts.couples_who_are_family()
                 unchecked = drafts.close_names()
+        if refused := have_turn_back():
+            return result_fail(result, 'busy', refused)
         ready = [] if dry_run else [r for r in records if r.state == 'new']
         noted = [pair for record in ready for pair in record.ids]
         if noted:
             try:
                 if read_text_exact(path) != text:
                     raise OSError('it was changed while this ran')
-                write_text_exact_atomic(path, _with_ids(text, noted))
+                with not_for_undo():
+                    write_text_exact_atomic(path, _with_ids(text, noted))
             except (OSError, UnicodeDecodeError) as e:
                 return refuse(f'The new ids could not be noted in {path} ({e}), and without them a second '
                               'run would write everything twice. Put the file where it can be changed, and '
                               'run this again.')
         writing = True
         for record in ready:
+            if refused := between_two_parts():
+                break
             _write(record, result.changed)
     except KeyboardInterrupt:
         if not writing:
@@ -1010,7 +1021,7 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
     if unchecked:
         result.add('warning', unchecked)
     _count_lines_again(records, noted)
-    _report(result, records, path.name, dry_run)
+    _report(result, records, path.name, dry_run, refused)
     if not dry_run:
         written = set(result.changed)
         behind = [str(p) for p in _index_behind(archive_root, records) if str(p) not in written]
@@ -1048,8 +1059,9 @@ def _person_line(person: dict) -> str:
     return f'new person `{person["label"]}`: {", ".join(said)}'
 
 
-def _report(result: Result, records: list[_Record], name: str, dry_run: bool) -> None:
-    """A line for each record, then what waits and why; the same in `data`."""
+def _report(result: Result, records: list[_Record], name: str, dry_run: bool, refused: str | None) -> None:
+    """A line for each record, then what waits and why; the same in `data`.
+    `refused` is what kept it from going on, when that was another command."""
     drafted = {entry['id']: entry['line'] for r in records if r.state not in ('written', 'in')
                for entry in [*r.people, *r.facts] if entry['new']}
     for r in records:
@@ -1107,7 +1119,8 @@ def _report(result: Result, records: list[_Record], name: str, dry_run: bool) ->
     elif not waits and not left:
         result.add('info', '\nEverything in this file is in the archive already. Nothing was written.')
     if left:
-        result.add('warning', f'\nStopped. {_count(len(left), "record was", "records were")} not reached.')
+        result.add('warning', f'\nStopped. {_count(len(left), "record was", "records were")} not reached.'
+                              f'{f" {refused}" if refused else ""}')
         for r in left:
             for line, why in r.why:
                 result.add('warning', f'  line {line}: {why}')

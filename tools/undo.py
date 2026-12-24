@@ -1579,12 +1579,12 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
         return {made[rid] for m in ID_RE.finditer(text) if (rid := m.group().lower()) in made} | {
             shown for folder, files in filed.items() if folder in low
             for name, shown in files.items() if name in low}
-    newer = history.newer_than(change)
+    newer, drafts = history.newer_than(change), _drafts_of(change)
     done = change.end['end'] if change.end else change.path.stat().st_mtime
     named = []
     for rel, path in _records_since(history.archive_root, done):
         item = change.by_key.get(change.key('', rel))
-        if item is not None and change.is_changed(item):
+        if item is not None and change.is_changed(item) or _fold(Path(rel).name) in drafts:
             continue
         text = _text_of(_read(path))
         found = named_in(text)
@@ -1617,6 +1617,15 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
         out.append('Take those mentions out first, then run this again.')
     out.append('Nothing was changed.')
     raise _Refused('\n'.join(out))
+
+
+def _drafts_of(change: _Kept) -> set[str]:
+    """The name of the file that `fha claim new --from-file` worked from. It
+    has noted the new IDs there as well, and that is no part of the change
+    (`_lib.not_for_undo`)."""
+    words = change.head['words']
+    return {_fold(Path(name).name) for name in turns.typed_after('--from-file', words)
+            if turns.verb_in(words) == 'claim'}
 
 
 def _text_of(data) -> str:
