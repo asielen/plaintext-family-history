@@ -1988,7 +1988,7 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
              nowhere)] * bool(nowhere),
         staying=[_stays(change, *it) for it in plan.staying] if plan and not redo else [],
         nothing_left=plan is not None and not (plan.steps or plan.staying) and all(
-            step[0] == 'as' and _look(step[1])[3:] == step[2][3:] for step in plan.tidy),
+            step[0] == 'as' and _look(step[1])[3:] == step[2][3:] for step in plan.tidy), nowhere=nowhere,
         passed_over=[] if redo or number else history.passed_over(entry.get('end', entry['at'])))
     return result
 
@@ -2256,7 +2256,8 @@ def _print_plan(data: dict) -> None:
     for folder in data['staying']:
         print(f'  {folder}')
     if data['nothing_left']:
-        print('  That has been done already, so this only notes it.')
+        print('  ' + ('There is nothing else to put back' if data['nowhere'] else 'That has been done already')
+              + ', so this only notes it.')
 
 
 def _print_list(data: dict) -> None:

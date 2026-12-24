@@ -714,6 +714,8 @@ class TestHeMovedAFileSince(Undo):
             self.assertIn(f' fha does not find {made} any more: if you moved it, it stays where it is now. '
                           'Every other file is as it was before ', said)
             self.assertNotIn('Every file', said)
+            self.assertNotIn('That has been done already', said)
+            self.assertEqual('  There is nothing else to put back, so this only notes it.\n' in said, words != MERGE)
             if words != MERGE:
                 self.assert_as_it_was()
 
