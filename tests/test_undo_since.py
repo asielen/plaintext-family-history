@@ -353,14 +353,14 @@ class TestHeWroteTheRecordHimself(Since):
         for spelled in ('photos/1962/letter.jpg', 'Photos\\1962\\Letter.jpg')[:1 + (os.name == 'nt')]:
             with self.the_computer_goes_off() as now:
                 self.file_it(now)
-            self.his.write_text(f'title: A letter\nfiles:\n- file: {spelled}\n', encoding='utf-8')
+            self.his.write_text(f'---\ntitle: A letter\nfiles:\n- file: {spelled}\n---\n', encoding='utf-8')
             self.assert_it_waits_for('photos/1962/letter.jpg')
             self.start_again()
 
     def test_with_a_link_to_the_file(self):
         with self.the_computer_goes_off() as now:
             self.file_it(now)
-        self.his.write_text(f'See [[letter_{self.sid}|the letter]].\n', encoding='utf-8')
+        self.his.write_text(f'---\nid: s-7k2m9q4w1e\n---\n\nSee [[letter_{self.sid}|the letter]].\n', encoding='utf-8')
         self.assert_it_waits_for(self.sid)
 
     def test_the_command_had_finished(self):
@@ -368,8 +368,17 @@ class TestHeWroteTheRecordHimself(Since):
         self.file_it()
         self.assert_undone_and_redone()
         self.assertEqual(self.take_back(redo=True), '')
-        self.his.write_text('See photos/1962/letter.jpg.\n', encoding='utf-8')
+        self.his.write_text('---\nid: s-7k2m9q4w1e\n---\n\nSee photos/1962/letter.jpg.\n', encoding='utf-8')
         self.assert_it_waits_for('photos/1962/letter.jpg')
+
+    def test_a_note_of_his_is_no_record(self):
+        self.file_it()
+        self.his.write_text('See photos/1962/letter.jpg.\n', encoding='utf-8')
+        done = undo.run_undo(self.root, 1)
+        self.assertIn('sources/letter.md still names photos/1962/letter.jpg, and stays as it is.',
+                      [message.text for message in done.messages])
+        self.his.unlink()
+        self.assertEqual(self.look(), self.before)
 
     def test_a_record_from_before_is_no_obstacle(self):
         self.his.write_text('It should be in photos/1962/letter.jpg\n', encoding='utf-8')

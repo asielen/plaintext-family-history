@@ -1617,15 +1617,27 @@ def _is_drafts(text: str) -> bool:
     return not FRONT_RE.match(text) and all(key.search(text) for key in _DRAFTS_RE)
 
 
+def _what_ties(rel: str, text: str) -> str:
+    """The part of a file that ties something to the IDs and places in it: all
+    of a record, which has an `id:` of its own at the top, and of a YAML file.
+    Any other text only mentions them (a note, the log of tool problems, what
+    one assistant hands over to the next), unless it is in the lists above it."""
+    front, his_note = FRONT_RE.match(text), _fold(rel).startswith('notes/')
+    lists = front.group() if front else ''
+    if his_note or rel.lower().endswith('.md') and not _ID_LINE_RE.search(
+            lists or re.split(r'\n\s*\n', text, maxsplit=1)[0]):
+        return lists
+    return text
+
+
 def _refuse_named_since(history: _History, change: _Kept) -> list[str]:
     """Stop when something the command made is named by another record now:
     taking it back would leave that record pointing at nothing.
 
     That is a record it made, by its ID, and a photo or scan it filed, by its
     place. An ID it had only begun to use counts as well: when a filing was cut
-    short, he may have written the record himself. The text of a note ties
-    nothing to it, unlike the lists above the text. So that stops nobody, and
-    what to say of those notes is returned."""
+    short, he may have written the record himself. A file that only mentions it
+    (`_what_ties`) stops nobody, and what to say of those is returned."""
     made = {rid: rid for rid in change.ids}   # id -> how he knows it
     filed: dict[str, dict[str, str]] = {}     # folder -> {a file that is new in it: its name for him}
     before = set()
@@ -1674,7 +1686,7 @@ def _refuse_named_since(history: _History, change: _Kept) -> list[str]:
             if (other.kept and 'pieces' not in other.kept and not _since_then(other.was[2], done)
                     and named_in(_text_of(c.earlier(other)))):
                 continue
-        if _fold(rel).startswith('notes/') and not ((front := FRONT_RE.match(text)) and named_in(front.group())):
+        if not named_in(_what_ties(rel, text)):
             notes[rel] = found
             continue
         named.append((rel, sorted(found), max((c.number for c, _other in since), default=None)))

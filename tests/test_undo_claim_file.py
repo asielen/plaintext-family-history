@@ -142,8 +142,9 @@ class TestDrafts(unittest.TestCase):
             return self.fha('undo --yes', gives=gives)
 
     def test_a_note_that_names_the_new_ids(self) -> None:
-        """An assistant writes down what it has done. That is no reason to keep
-        it, and he hears where it says so. A story about somebody is one."""
+        """An assistant writes down what it has done, or a tool problem that it
+        met with this person. That is no reason to keep them, and he hears
+        where it says so. A story about somebody is one."""
         self.fha('claim new --from-file ../drafts.yaml')
         [rose] = (path.stem.rpartition('_')[2] for path in (self.root / 'people').rglob('tillman*'))
         claims = [m for sid in (CENSUS, NOTICE) for m in re.findall(
@@ -156,20 +157,47 @@ class TestDrafts(unittest.TestCase):
         self.assertIn(' cannot be taken back, because other records name what it made:\n'
                       f'  notes/narratives/easton.md {names}  notes/narratives/rose.md {names}', self.undo_in_any_order(2))
         shutil.rmtree(stories)
-        for notes, still in (({'handover.md': f'Made Rose Tillman ({rose}).\n'},
-                              f'notes/handover.md still names Rose Tillman ({rose}), and stays as it is.\n'),
-                             ({'handover.md': f'Made {rose} and {claims}.\n',
-                               'questions.md': f'## Q: Who was she?\n- refs: [{rose}]\n'},
-                              'notes/handover.md, notes/questions.md still name Rose Tillman '
-                              f'({rose}), {", ".join(sorted(claims))}, and stay as they are.\n')):
+        issue = f'# Tool issues\n\n## The age of a boarder\n\n- id: {rose}\n- `fha find {rose}` says 20.\n'
+        for notes, still in (
+                *(({name: issue}, f'{name} still names Rose Tillman ({rose}), and stays as it is.\n')
+                  for name in ('notes/handover.md', 'TOOL_ISSUES.md', 'people/to do.md')),
+                ({'inbox/handover.md': f'---\ndone: 2026-12-04\n---\n\nMade {rose} and {claims}.\n',
+                  'notes/questions.md': f'## Q: Who was she?\n- refs: [{rose}]\n'},
+                 f'inbox/handover.md, notes/questions.md still name Rose Tillman ({rose}), '
+                 f'{", ".join(sorted(claims))}, and stay as they are.\n')):
+            (self.root / 'inbox').mkdir()
             for name, text in notes.items():
-                (self.root / 'notes' / name).write_text(text, encoding='utf-8')
+                (self.root / name).write_text(text, encoding='utf-8')
             self.assertIn(f'\n  {still}', self.fha('undo --dry-run'))
             self.assertIn(f'\n{still}', self.undo_in_any_order(0))
             for name in notes:
-                (self.root / 'notes' / name).unlink()
+                (self.root / name).unlink()
+            (self.root / 'inbox').rmdir()
             self.assertEqual(self.look(), self.before)
             self.fha('undo --redo --yes')
+
+    def test_a_record_or_a_list_that_names_them(self) -> None:
+        """Those would point at nobody afterwards: the text of a record too, one
+        that he is in the middle of typing, what waits beside a scan, and a setting."""
+        self.fha('claim new --from-file ../drafts.yaml')
+        [rose] = (path.stem.rpartition('_')[2] for path in (self.root / 'people').rglob('tillman*'))
+        (self.root / 'inbox').mkdir()
+        for name, text in (('sources/letter.md', f'---\nid: s-7k2m9q4w1e\ntitle: A letter\n---\n\nTo [[{rose}|Rose]].\n'),
+                           ('sources/letter.md', f'---\nid: s-7k2m9q4w1e\ntitle: A letter\n\nTo [[{rose}|Rose]].\n'),
+                           ('inbox/farm.notes.md', f'---\ntitle: The farm\npeople: [{rose}]\n---\n'),
+                           ('fha.yaml', f'archive_name: Hartley\nroot_person: {rose}\n')):
+            with self.subTest(name, text=text):
+                path = self.root / name
+                earlier = shutil.copy2(path, self.root.parent / 'earlier') if path.exists() else None
+                path.write_text(text, encoding='utf-8')
+                self.assertIn(' cannot be taken back, because other records name what it made:\n'
+                              f'  {name} names Rose Tillman ({rose})\n', self.fha('undo --yes', gives=2))
+                path.unlink()
+                if earlier:
+                    shutil.move(earlier, path)
+        (self.root / 'inbox').rmdir()
+        self.fha('undo --yes')
+        self.assertEqual(self.look(), self.before)
 
     def cut_off(self, how: str, at: int, early: bool, drafts: str = '../drafts.yaml') -> Trouble:
         """Have it stopped at the `at`th thing that it does to the disk."""
