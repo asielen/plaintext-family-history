@@ -861,6 +861,7 @@ class ArchiveToolsIgnoreTheFolder(unittest.TestCase):
                                           text=True, encoding='utf-8', errors='replace')
                     outs.append((proc.returncode, proc.stdout))
                 return outs
+            run_both()      # the first index also reads the filed pictures, and says so once
             without = run_both()
             shutil.copytree(ROOT / 'seen-it', archive / 'extensions' / 'seen-it')
             self.assertEqual(run_both(), without)

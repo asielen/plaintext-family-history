@@ -100,9 +100,9 @@ Extending an existing biography keeps the register already on the page unless th
    fha views draft-queue <p-id>
    ```
 
-7. **Lint.** In an archive whose `fha.yaml` says `links: obsidian`, first point the new links at their files with `fha normalize-links --write` (_STANDARD.md §11).
+7. **Lint, once for every life written this session.** In an archive whose `fha.yaml` says `links: obsidian`, first point the new links at their files with `fha normalize-links --write` (_STANDARD.md §11).
    ```
-   fha lint
+   fha lint --changed     # plain `fha lint` in an archive without Git
    ```
    Confirm no dangling links (E004) and report plainly ("I drafted three paragraphs on Thomas, each fact sourced. They're marked as my draft until you accept them.").
 

@@ -1293,6 +1293,17 @@ class DisposabilityTests(_ServeCase):
 
 
 class PreflightTests(_ServeCase):
+    def test_an_index_made_before_an_update_of_the_tools_is_rebuilt_at_the_start(self):
+        db = self.root / '.cache' / 'index.sqlite'
+        key = "SELECT value FROM meta WHERE key='tools_fingerprint'"
+        with contextlib.closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute("UPDATE meta SET value='older' WHERE key='tools_fingerprint'")
+        result = serve.run_serve_preflight(self.root, port=0)
+        self.assertEqual((result.ok, result.data['index_built']), (True, True), result.messages)
+        with contextlib.closing(sqlite3.connect(str(db))) as conn:
+            self.assertNotEqual(conn.execute(key).fetchone()[0], 'older')
+        self.assertFalse(serve.run_serve_preflight(self.root, port=0).data['index_built'])
+
     def test_preflight_ok(self):
         r = serve.run_serve_preflight(self.root, port=0)
         self.assertTrue(r.ok)

@@ -85,6 +85,7 @@ import sys
 import textwrap
 import unicodedata
 from itertools import islice
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -259,6 +260,8 @@ configure_utf8_stdout()
 #    _sounds_like_candidates:     every active person and every name the index holds
 #    _record_public_names:        the names of one person that may be shown
 #    _match_name:                 does one name sound like every query word?
+#    close_names:                 the same question for many names at once (`fha claim new --from-file`)
+#    close_to_each_other:         and among those names themselves
 #    _sounds_like_years:          "born about 1840, died 1923" from own accepted vitals
 #    run_find_sounds_like:        the engine: ranked, grouped people in a Result
 #    _sounds_like_code_line:      one query word's D-M and census Soundex codes
@@ -3262,7 +3265,13 @@ def run_find_json(
     verbatim - the sentence already opens with its own "Note:" and is the
     identical text the human search prints, and running it through the
     message-level prefixes would emit "NOTE: Note: …".
+
+    `data['cut_at']` is `limit` when more matched than the list holds, else
+    None. The search is asked for one hit more than wanted, which tells the two
+    apart without counting every match. A list cut short in silence reads as
+    the whole answer, and the record wanted may be the one left out.
     """
+    limit = max(0, limit)
     conn = open_index_db(archive_root, _SEARCH_REQUIRED_TABLES)
     if conn is None:
         # open_index_db already printed the plain ERROR/WARNING to stderr -
@@ -3270,7 +3279,8 @@ def run_find_json(
         return Result(ok=False, exit_code=EXIT_FAILURE)
     try:
         try:
-            results = _ranked_search(conn, query, kinds, limit)
+            found = _ranked_search(conn, query, kinds, limit + 1 if limit else 0)
+            results = found[:limit]
             coverage_note = _searchable_text_note(
                 conn, found_something=bool(results), index_only=True)
         except sqlite3.OperationalError:
@@ -3283,7 +3293,8 @@ def run_find_json(
     finally:
         conn.close()
     return Result(ok=True, exit_code=EXIT_CLEAN,
-                  data={'results': results, 'coverage_note': coverage_note})
+                  data={'results': results, 'coverage_note': coverage_note,
+                        'cut_at': limit if len(found) > limit else None})
 
 
 def _cmd_find_json(result: Result) -> int:
@@ -3313,11 +3324,19 @@ def _cmd_find_json(result: Result) -> int:
     trailer on the JSON, and only when there is something to caveat: an
     archive whose sources all hold text emits nothing on stderr at all,
     because a warning that always fires is a warning nobody reads.
+
+    A list cut at `--limit` says so on stderr too, as `--sounds-like --json`
+    does, for the same reason: the array has no room for it.
     """
     if 'results' in result.data:
         note = result.data.get('coverage_note')
         if note:
             print(note, file=sys.stderr)
+        cut_at = result.data.get('cut_at')
+        if cut_at:
+            print(f'NOTE: the list stops at {cut_at} and more match. Add --limit '
+                  f'{max(500, cut_at * 2)}, or use more exact words, to see the rest.',
+                  file=sys.stderr)
         print(json.dumps(result.data['results']))
         return result.exit_code
     for m in result.messages:
@@ -3559,6 +3578,16 @@ def _stem_display(stem: str) -> str:
     return ' '.join(w[:1].upper() + w[1:] for w in re.sub(r'_+', ' ', stem).split())
 
 
+def _name_units(name: str) -> list[tuple[str, str]]:
+    """The words of a name to compare, as (as written, as one word): each word
+    longer than an initial, and each surname prefix with the word after it (Van
+    Deusen as Vandeusen, O Brien as OBrien, Van der Meer as Vandermeer;
+    `_prefix_spans`)."""
+    words = name_sound_words(name)
+    units = [(w, w) for w in words if len(w) > 1]
+    return units + [(' '.join(words[i:end]), ''.join(words[i:end])) for i, end in _prefix_spans(words)]
+
+
 def _match_name(name: str, terms: list[dict],
                 word_codes: dict[str, set[str]]) -> tuple[list[str], int] | None:
     """Does this one name sound like every query word? Returns (the name's
@@ -3566,12 +3595,9 @@ def _match_name(name: str, terms: list[dict],
     word's exact spelling), or None. A query word takes the name word with
     its own spelling when there is one, else the first that shares a code.
 
-    A surname prefix and the word after it also count as one word (Van
-    Deusen as Vandeusen, O Brien as OBrien, Van der Meer as Vandermeer;
-    `_prefix_spans`), shown as written."""
-    words = name_sound_words(name)
-    units = [(w, w) for w in words if len(w) > 1]
-    units += [(' '.join(words[i:end]), ''.join(words[i:end])) for i, end in _prefix_spans(words)]
+    A surname prefix and the word after it also count as one word
+    (`_name_units`), shown as written."""
+    units = _name_units(name)
     matched: list[str] = []
     exact = 0
     for term in terms:
@@ -3744,6 +3770,118 @@ def run_find_sounds_like(archive_root: Path, fha_config: dict, query: str,
             f'No one in the archive has a name that sounds like "{query.strip()}". '
             'Names are compared as written in the Latin or Cyrillic alphabet.')
     return Result(ok=True, exit_code=EXIT_CLEAN, data=data)
+
+
+def _readings_of(names: Iterable[str]) -> dict[str, list[list[dict]]]:
+    """The ways to read each name (`_sounds_like_readings`), without the names
+    that cannot be compared: initials alone, another script, a placeholder."""
+    asked: dict[str, list[list[dict]]] = {}
+    for name in dict.fromkeys(names):
+        terms, refusal = _sounds_like_terms(name)
+        if not refusal and not is_placeholder_name(name):
+            asked[name] = _sounds_like_readings(name, terms)
+    return asked
+
+
+def _sound_matches(asked: dict[str, list[list[dict]]], names_of: dict[str, list[str]],
+                   word_codes: dict[str, set[str]]) -> Iterator[tuple[str, list[tuple[int, str]]]]:
+    """For each name asked about, who sounds like it: (words spelled the same,
+    who). `names_of` holds everybody's names. `word_codes` is filled here.
+
+    Going through everybody again for each name would cost names times people.
+    So everybody's names are gone through once, and each of their words noted
+    under its sound codes and its spelling. A name then looks only at those
+    who have its rarest word."""
+    having: dict[str, set[str]] = {}            # a sound code or a spelling -> who has such a word
+    for who, names in names_of.items():
+        for written in names:
+            for _shown, word in _name_units(written):
+                if word not in word_codes:
+                    word_codes[word] = name_sound_codes(word)
+                for key in (*word_codes[word], _fold_word(word)):
+                    having.setdefault(key, set()).add(who)
+
+    def who_may_match(terms: list[dict]) -> set[str]:
+        sets = sorted(([having[key] for key in {*term['codes'], _fold_word(term['word'])} if key in having]
+                       for term in terms), key=lambda found: sum(map(len, found)))
+        if not sets:
+            return set()
+        return {who for who in set().union(*sets[0])
+                if all(any(who in found for found in more) for more in sets[1:])}
+
+    for name, readings in asked.items():
+        matches = []
+        for who in set().union(*map(who_may_match, readings)):
+            best = _best_sound_match(names_of[who], readings, word_codes)
+            if best is not None:
+                matches.append((best[1], who))
+        yield name, matches
+
+
+def close_to_each_other(names: dict[str, str]) -> dict[str, set[str]]:
+    """Which of these names sound alike, by the comparison of `close_names`:
+    `{key: the keys of the others}` for `names` as `{key: name}`. A longer name
+    is not found by asking for it ("Orrin Bartholomew Kemp" is not what
+    "Orrin Kemp" says), only by asking for the shorter one, so a pair counts
+    whichever of the two finds the other."""
+    out: dict[str, set[str]] = {}
+    keys: dict[str, list[str]] = {}
+    for key, name in names.items():
+        keys.setdefault(name, []).append(key)
+    asked = _readings_of(names.values())
+    for name, matches in _sound_matches(asked, {key: [name] for key, name in names.items()}, {}):
+        for key in keys[name]:
+            for _exact, other in matches:
+                if other != key:
+                    out.setdefault(key, set()).add(other)
+                    out.setdefault(other, set()).add(key)
+    return out
+
+
+def close_names(archive_root: Path, conn: sqlite3.Connection, names: list[str],
+                limit: int) -> dict[str, dict]:
+    """`fha find --sounds-like` for many names at once: `{name: {'people':
+    [{'id', 'name', 'years', 'written'}], 'more'}}`, best first, without the
+    names nobody sounds like. `more` says that there are others beyond `limit`.
+    A name that cannot be compared (initials alone, another script) has no
+    entry. `conn` is an open index with `_SOUNDS_LIKE_REQUIRED_TABLES`.
+
+    The names in the index are gone through once (`_sound_matches`), and only
+    the records of the people a name lists are read. As there, the index only
+    says whose record to read, and the names shown are the public ones in it."""
+    asked = _readings_of(names)
+    if not asked:
+        return {}
+    was, conn.row_factory = conn.row_factory, sqlite3.Row
+    try:
+        people = _sounds_like_candidates(conn)
+        word_codes: dict[str, set[str]] = {}
+        records: dict[str, tuple[str, list[str]] | None] = {}
+        out: dict[str, dict] = {}
+        names_of = {pid: person['names'] for pid, person in people.items()}
+        for name, matches in _sound_matches(asked, names_of, word_codes):
+            readings = asked[name]
+            kept: list[dict] = []
+            for _exact, _name, pid in sorted(
+                    (-exact, str(people[pid]['name']).lower(), pid) for exact, pid in matches):
+                if pid not in records:
+                    records[pid] = _record_public_names(archive_root, people[pid])
+                label, public = records[pid] or ('', [])
+                best = _best_sound_match(public, readings, word_codes)
+                if best is not None:
+                    kept.append({'id': pid, 'name': label, 'written': '' if best[2] == label else best[2]})
+                if len(kept) > limit:
+                    break
+            if kept:
+                out[name] = {'people': kept[:limit], 'more': len(kept) > limit}
+        listed = list(dict.fromkeys(p['id'] for found in out.values() for p in found['people']))
+        years = _sounds_like_years(conn, listed)
+        for found in out.values():
+            for person in found['people']:
+                person['years'] = years.get(person['id'], '')
+        return out
+    finally:
+        conn.row_factory = was
 
 
 def _sounds_like_code_line(term: dict) -> str:

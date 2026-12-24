@@ -437,7 +437,7 @@ class FrozenConsole(unittest.TestCase):
             encoding = 'utf-8'
 
             def write(self, text):
-                gate.wait(3)
+                gate.wait(30)
                 return len(text)
         return Frozen()
 
@@ -455,11 +455,13 @@ class FrozenConsole(unittest.TestCase):
                 rep.unit_started('x')
                 rep.unit_done()
             took = time.perf_counter() - began
-            time.sleep(0.4)
-            later = ss.read_status(root)['updated']
+            until = time.monotonic() + 10        # a busy computer writes later
+            while ((later := ss.read_status(root)['updated']) <= first + 0.2
+                   and time.monotonic() < until):
+                time.sleep(0.05)
             gate.set()
             rep.finish('finished', pages=1)
-        self.assertLess(took, 0.5)
+        self.assertLess(took, 5)                   # a build held up would wait 30 seconds
         self.assertGreater(later, first + 0.2)
 
     def test_finish_ends_even_if_the_draw_is_stuck(self):

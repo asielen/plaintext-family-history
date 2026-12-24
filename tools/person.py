@@ -273,6 +273,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import dataclasses
 import datetime
 import difflib
 import re
@@ -2694,12 +2695,22 @@ def _normalize_sex_input(value: str | None) -> str | None:
     return stripped
 
 
+@dataclasses.dataclass
+class NewPeople:
+    """What `fha claim new --from-file` looks up once for all its new people,
+    and where their records go until their facts are checked too."""
+    ids: set[str]                                   # every id in the archive, and those drawn since
+    same_name: Callable[[str], list[dict]]          # who has this name (`find_people_by_name`)
+    keep: Callable[[Path, str], None]               # takes the record instead of writing it
+
+
 def run_new(
     archive_root: Path, name: str, sex: str | None = None, gender: str | None = None,
     birth: str | None = None, death: str | None = None, dry_run: bool = False,
     person_id: str | None = None,
     birth_place: str | None = None, death_place: str | None = None,
     surname: str | None = None, force: bool = False,
+    _together: NewPeople | None = None,
 ) -> Result:
     """Mint one P-id, render its stub, and write it under people/stubs/;
     return a Result.
@@ -2776,6 +2787,9 @@ def run_new(
     exists, the claims most likely mean that person - the human should see
     that before a second record is filed beside the first. Dry runs refuse
     identically, so the preview never promises a write the apply refuses.
+
+    `_together` is for a run that makes many people at once (`NewPeople`): it
+    answers what this looks up, and takes the finished record.
     """
     result = Result(data={'status': None, 'person_id': None, 'path': None, 'name': None,
                           'duplicates': []})
@@ -2837,7 +2851,7 @@ def run_new(
     # draws an id.
     unreadable: list[str] = []
     if not force:
-        duplicates = find_people_by_name(
+        duplicates = _together.same_name(clean_name) if _together else find_people_by_name(
             archive_root, [clean_name], unreadable=unreadable).get(clean_name, [])
         if duplicates:
             result.data['duplicates'] = duplicates
@@ -2846,7 +2860,7 @@ def run_new(
                 duplicate_person_name_message(clean_name, duplicates)
                 + ' Nothing was minted.')
     if not person_id:
-        pid = mint_ids('P', 1, archive_root)[0].lower()
+        pid = mint_ids('P', 1, archive_root, existing=_together and _together.ids)[0].lower()
     filename = stub_filename(clean_name, pid, surname=surname)
     path = stubs_dir / filename
     result.data['person_id'] = fmt_id_display(pid)
@@ -2913,6 +2927,11 @@ def run_new(
         ):
             result.add('info', dline)
         result.add('info', '[dry-run] No file written. Re-run without --dry-run to apply.')
+        return result
+
+    if _together:
+        _together.keep(path, content)
+        result.data['status'] = 'ok'
         return result
 
     try:

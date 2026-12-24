@@ -57,7 +57,7 @@ fha places candidates --include-suggested
 
 Ask his full name, and in the same breath: *"And for the tree's numbering: are you male, female, intersex, or would you rather I leave that blank?"* (`sex:` is what the Ahnentafel derivation reads to place a parent in the father or mother slot. Missing on the owner himself, it quietly throws off the whole tree's numbering.) A rough birth year is welcome but optional.
 
-- **Resolve first, never assume a blank slate:** run `fha find "<his name>"`. A session may be resuming, or he may already have a stub from other work. A clear match → confirm it's him and reuse that `p-id` for every step below. Several candidates → show them and let him pick. No match → mint on his confirmation:
+- **Resolve first, never assume a blank slate:** run `fha find --sounds-like "<first given name> <surname>"` and `fha find --json "<first given name> <surname>" --kind person`, both every time. When neither finds him, run both once more with the surname alone and read the notes of anyone there who could be him, because a nickname may stand only in the notes. A session may be resuming, or he may already have a stub from other work. A clear match → confirm it's him and reuse that `p-id` for every step below. Several candidates → show them and let him pick. No match → mint on his confirmation:
   ```
   fha person new "<Full Name>" --sex <M|F|intersex|unknown> --birth "<rough year, if given>" --dry-run
   fha person new "<Full Name>" --sex <M|F|intersex|unknown> --birth "<rough year, if given>"
@@ -91,7 +91,7 @@ root_generation: children   # only if he chose that
 
 Ask, in plain sentences, and accept "I don't know" or "skip that one" at any point (_STANDARD.md §5): his **parents**, his **spouse(s)** (past or present; none is a fine answer), and his **children** (none is a fine answer). For each person: name, sex (for the same numbering reason as step 1; ask, don't assume), a rough birth year if he has one, and whether they're still living. If how he describes a parent isn't a straightforward biological tie ("she raised me but isn't my birth mother", "my dad adopted me at three"), translate that into the right `subtype:` (`adoptive`, `step`, `foster`, `social`, …, SPEC §8.2) rather than defaulting silently to `biological`.
 
-1. **Resolve every name first**, exactly as in step 1: `fha find "<name>"` before minting anything. Several candidates go to him as a pick, the same as an ambiguous name anywhere else in this archive.
+1. **Resolve every name first**, exactly as in step 1, with the same searches, before minting anything. Several candidates go to him as a pick, the same as an ambiguous name anywhere else in this archive.
 2. **Summarize the whole list back once** ("So: your parents are Richard and Linda Sample, your wife is Jane, and you have two kids, Emily and Michael. Everyone is still living except your dad, who passed away in 2015. Is that right?") and mint on that one confirmation, not a separate yes/no per person for a short list:
    ```
    fha person new "<Name>" [--surname <override>] --sex <M|F|intersex|unknown> --birth "<rough>" --dry-run
@@ -153,7 +153,7 @@ The page is his file from then on: `fha update-tools` never overwrites it, and h
 
 ### 5. Hand off to the gate
 
-Say plainly what happens next: *"That's everything. I've drafted N facts from what you told me, but they're only proposals until you say yes to each. Let's go through them."* Then hand off to [`review-claims`](../review-claims/SKILL.md) for this source, exactly as `process-source` does at its own Stage C. Don't duplicate its close-out here: `fha index --changed` for the lines written by hand, `fha xref`, the view refresh, and `fha lint` all belong to that hand-off.
+Say plainly what happens next: *"That's everything. I've drafted N facts from what you told me, but they're only proposals until you say yes to each. Let's go through them."* Then hand off to [`review-claims`](../review-claims/SKILL.md) for this source, exactly as `process-source` does at its own Stage C. Don't duplicate its close-out here: `fha index --changed` for the lines written by hand, `fha xref --around` this source, the view refresh, and the lint check all belong to that hand-off.
 
 ## Guardrails
 

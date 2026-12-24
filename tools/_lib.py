@@ -405,6 +405,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    grouping_stem / variant_role / bundle_role / select_variation_primary -
 #                                 the variation-group key, a member's role, a bundle
 #                                 file's role, and the group's main image (#200)
+#    parts_of_one_item         - `front.jpg` and `back.jpg` of one folder, read as its parts
 #    files_entry_is_main / main_files_entry / files_entry_role - read a source's
 #                                 main-file mark (`is_primary: true`, SPEC §14)
 #    scan_order / scan_rank / scan_variant - the order a source's pictures take
@@ -460,6 +461,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    _person_files / keep_person_names - the names in every person file, kept between runs
 #                                 in .cache/person_names.json
 #    listing_people_once       - for one command: people/ is walked once, whoever is asked about
+#    list_person_file          - inside it: a person's record that is not in people/ yet
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    source_id_held / lost_source_words - does any source have this id; what to do about
 #                                files that carry one no source has (W218)
@@ -4557,6 +4559,14 @@ PICTURE_SUFFIXES: frozenset[str] = JPEG_SUFFIXES | {
 PHOTO_EXTENSIONS: frozenset[str] = PICTURE_SUFFIXES | CAMERA_RAW_SUFFIXES
 
 
+# What `fha capture` writes as the notes of a photo or scan that came with none.
+BARE_FILE_BODY = '*(no notes came with this file)*'
+
+# Why `fha capture` marks an item `needs_info: true` (SPEC §14).
+NEEDS_INFO_BARE = 'filed from a bare file; no title, date or people recorded'
+NEEDS_INFO_NO_TITLE = 'came in without a title, so its file name stands in for one'
+
+
 def jpeg_filing_name(path: str | Path) -> str:
     """The name a file coming into the archive is filed under.
 
@@ -5078,9 +5088,9 @@ def _heavy_run_key(path: Path) -> str:
     return os.path.normcase(os.path.abspath(str(path)))
 
 
-def heavy_run_lock_path(archive_root: str | Path) -> Path:
+def heavy_run_lock_path(archive_root: str | Path, name: str = HEAVY_RUN_LOCK_NAME) -> Path:
     """Where the heavy-run lock lives: inside the archive's gitignored .cache/."""
-    return Path(archive_root) / '.cache' / HEAVY_RUN_LOCK_NAME
+    return Path(archive_root) / '.cache' / name
 
 
 def _heavy_run_read(path: Path) -> tuple[bytes | None, dict | None]:
@@ -5268,8 +5278,9 @@ def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
 
 @contextlib.contextmanager
 def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
-                   out=None):
-    """Hold the archive's heavy-run lock for the body of a `with` block.
+                   out=None, name: str = HEAVY_RUN_LOCK_NAME):
+    """Hold the archive's heavy-run lock for the body of a `with` block, or
+    the lock file `name` in its place, for runs that only wait for each other.
 
     Re-entrant within one process: an inner `with` (a guarded command calling
     another) passes straight through. Released on return, on an error and on
@@ -5277,7 +5288,7 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     holds it. A lock whose process has ended is cleared with a one-line note.
     """
     out = sys.stderr if out is None else out
-    path = heavy_run_lock_path(archive_root)
+    path = heavy_run_lock_path(archive_root, name)
     key = _heavy_run_key(path)
     with _HEAVY_RUN_GUARD:
         depth = _HEAVY_RUN_DEPTH.get(key, 0)
@@ -5371,7 +5382,7 @@ HEAVY_RUN_STOPPED_TEXT = 'Stopped waiting; nothing was done.'
 
 @contextlib.contextmanager
 def heavy_run_lock_or_refusal(archive_root: str | Path, command: str, *,
-                              wait: bool = True, out=None):
+                              wait: bool = True, out=None, name: str = HEAVY_RUN_LOCK_NAME):
     """Take the heavy-run lock for a `with` block, or say plainly why not.
 
     Yields None with the lock held, or the one line to show instead with
@@ -5379,7 +5390,7 @@ def heavy_run_lock_or_refusal(archive_root: str | Path, command: str, *,
     HEAVY_RUN_STOPPED_TEXT when Ctrl+C ends the wait. For a command that
     takes the lock part-way through (after a question, at start-up) rather
     than at entry, where `heavy_command` would hold it too long."""
-    lock = heavy_run_lock(archive_root, command, wait=wait, out=out)
+    lock = heavy_run_lock(archive_root, command, wait=wait, out=out, name=name)
     try:
         lock.__enter__()
     except HeavyRunBusy as busy:
@@ -12982,11 +12993,41 @@ def bundle_role(parsed: ParsedName) -> str | None:
     return parsed.freeform_role
 
 
-def _extends_name(name: str, root: str) -> bool:
+def is_second_version(parsed: ParsedName) -> bool:
+    """Is this a crop, a cleaned copy or a second print of another scan?"""
+    return parsed.is_crop or parsed.is_restored or parsed.variant_id not in (None, 'a')
+
+
+def extends_name(name: str, root: str) -> bool:
     """True when `name` is `root` plus a separator and more ('portrait-
     envelope' extends 'portrait'), compared without regard to case."""
     name, root = name.casefold(), root.casefold()
     return len(name) > len(root) and name.startswith(root) and name[len(root)] in '-_'
+
+
+def parts_of_one_item(members: list, parsed_of) -> dict:
+    """{member: its parsed name} for the files of one item, a folder of them
+    or the photos of one source.
+
+    `front.jpg`, `back.jpg`, `page-1.jpg` say only which part of the item each
+    is (docs/CONTRIBUTING_SOURCES.md asks relatives for such a folder). Each
+    is read as if the item's own name stood before it, but not a `front.jpg`
+    that is the only one named so: among photos of a house it is the front of
+    the house. An `envelope.jpg` or a `note.jpg` beside anything else is what
+    was kept with it. A `cover.jpg` is read as it is, and opens a book."""
+    names = {m: parsed_of(m) for m in members}
+    sides, kept_with = {}, {}
+    for m, name in names.items():
+        if name.part_kind not in ('none', 'front', 'back') or name.base_id.casefold() == 'cover':
+            continue
+        side = '' if name.part_kind == 'none' else f'-{name.part_kind}'
+        whole = parse_media_filename(f'item-{name.base_id}{side}')
+        if whole.base_id == 'item' and whole.part_kind != 'none':
+            (kept_with if whole.part_kind == 'attached' else sides)[m] = dataclasses.replace(
+                whole, variant_id=name.variant_id, is_crop=name.is_crop, is_restored=name.is_restored)
+    only_front = [name.part_kind for name in sides.values()] == ['front']
+    return (names | (kept_with if len(kept_with) < len(names) else {})
+            | (sides if len(names) > 1 and not only_front else {}))
 
 
 def select_variation_primary(members: list, parsed_of) -> object:
@@ -13016,6 +13057,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
     's' reads as a copy letter) is the picture, '...-1950s-back.jpg' is not,
     though '-' sorts first (#209 audit). The lowest copy letter wins.
     """
+    parsed_of = parts_of_one_item(members, parsed_of).__getitem__
     plain = [
         m for m in members
         if parsed_of(m).variant_id is None
@@ -13028,7 +13070,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
     # 'portrait.jpg' (#209 review).
     roots = [
         m for m in plain
-        if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+        if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                    for o in members)
     ]
     if roots:
@@ -13044,7 +13086,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         # Same attachment rule ('portrait-envelope-front' is the envelope's).
         front_roots = [
             m for m in fronts
-            if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+            if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                        for o in members)
         ]
         return min(front_roots or fronts)
@@ -13058,7 +13100,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         # review). Only when every candidate is an attachment does one win.
         picture_roots = [
             m for m in picture_side
-            if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+            if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                        for o in members)
         ]
         # A restored copy is still the picture, but the original scan wins
@@ -13067,9 +13109,11 @@ def select_variation_primary(members: list, parsed_of) -> object:
                    key=lambda m: (parsed_of(m).is_restored, parsed_of(m).variant_id or '', m))
     # Anything of the photo's own - a back, a negative, a page, a crop -
     # beats what was kept with it: a negative stored in its envelope stays
-    # the main image, whatever the names sort to (SPEC §13).
+    # the main image, whatever the names sort to (SPEC §13). Of a document's
+    # pages the first comes first, before its back.
     own = [m for m in members if parsed_of(m).part_kind != 'attached']
-    return min(own or members)
+    return min(own or members, key=lambda m: (
+        is_second_version(parsed_of(m)), parsed_of(m).page_num is None, parsed_of(m).page_num or 0, m))
 
 
 # The family-site photo keywords (SPEC §20 rule 9). A photo that is not a
@@ -13261,6 +13305,11 @@ SOURCE_FOLDER_MIN_FILES = 2
 
 # A documents filename carrying a source id (`{slug}_{s-id}.ext`, SPEC §13).
 _DOCUMENTS_NAME_SID_RE = re.compile(r'_(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
+
+
+def documents_folder_sid(name: str) -> bool:
+    """Whether a folder under `documents/` is one source's own: its name ends in a source id."""
+    return _DOCUMENTS_NAME_SID_RE.search(name) is not None
 
 
 def source_documents_type_folder(source_type: str) -> str:
@@ -15415,10 +15464,13 @@ def _entry_stat(entry: os.DirEntry) -> os.stat_result | None:
         return None
 
 
-def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
+def scan_ids_in_tree(archive_root: str | Path, *, but: str | Path | None = None) -> set[str]:
     """
     Scan the archive tree for all ID strings (case-normalized).
     Used by id mint to verify non-existence without a built index.
+
+    `but` is one file to pass by: the list of drafts a command is working
+    from, whose noted ids say nothing of what is in the archive.
 
     Every mint pays for this scan, so it skips the archive-root folders
     that never hold a record's own ID (issue #291: in a large archive it
@@ -15452,6 +15504,8 @@ def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
     for rel, entry in _scan_entries(
             root, lambda name: os.path.splitext(name)[1] in _ID_SCAN_SUFFIXES,
             _ID_SCAN_SKIP_DIRS):
+        if but is not None and entry.name == Path(but).name and os.path.samefile(entry.path, but):
+            continue
         st = _entry_stat(entry)
         hit, ids = cache.get(rel, st)
         if hit and isinstance(ids, str):
@@ -17089,7 +17143,9 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str], key: s
     created just before the closing frontmatter `---`; an inline-list value
     (`files: [...]`) is normalized to block form with its existing items
     preserved. `entry_lines` are already indented (two spaces for the
-    `- file:` line). Moved here from process.py so `fha source extract` can
+    `- file:` line) and are moved to where the dashes of the list stand: YAML
+    reads a list with its dashes at the left margin or further in, but not one
+    whose dashes do not line up. Moved here from process.py so `fha source extract` can
     append its derived-artifact entry through the same single pathway.
     """
     lines = record_text.split('\n')
@@ -17131,10 +17187,15 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str], key: s
             lines[files_idx + 1:files_idx + 1] = preserved_lines
             end += len(preserved_lines)
 
+    first = next((ln for ln in lines[files_idx + 1:end] if ln.strip() and not ln.lstrip().startswith('#')), '')
+    dash = re.match(r'( *)-(?=\s|$)', first)
+    if dash:
+        entry_lines = [dash[1] + ln[2:] for ln in entry_lines]
     block_end = end
     for i in range(files_idx + 1, end):
         stripped = lines[i]
-        if stripped and not stripped[0].isspace():
+        if stripped and not stripped[0].isspace() and not (
+                dash and not dash[1] and re.match(r'-(?=\s|$)', stripped)):
             block_end = i
             break
     return '\n'.join(lines[:block_end] + entry_lines + lines[block_end:])
@@ -23916,9 +23977,18 @@ _RUNNING_FINGERPRINT = fingerprint_of_tools(Path(__file__).resolve().parent)
 def tools_fingerprint() -> str:
     """`fingerprint_of_tools` for the tools that are running, whatever has
     become of their files since. Every stamp and every check uses this, so an
-    index an older program wrote is rebuilt by the next command of the new
-    tools."""
+    index an older program wrote is rebuilt when a command of the new tools
+    next updates it, or when `fha serve` next starts."""
     return _RUNNING_FINGERPRINT
+
+
+def index_has_our_rules(conn: sqlite3.Connection) -> bool:
+    """Whether the index behind `conn` was built by the rules the running
+    tools have. One without a stamp was not made by `fha index`, and is
+    taken as it is."""
+    stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
+                         (TOOLS_FINGERPRINT_KEY,)).fetchone()
+    return stamp is None or stamp[0] == tools_fingerprint()
 
 
 class RecordPrivacyFacts(NamedTuple):
@@ -28355,6 +28425,12 @@ def index_manifest_path(archive_root: str | Path) -> Path:
     return Path(archive_root) / '.cache' / 'index_manifest.json'
 
 
+def loose_files_path(archive_root: str | Path) -> Path:
+    """Where `fha index` notes the files in filed sources' folders that no
+    record lists: {`documents/...` path: size} (`index._note_loose_files`)."""
+    return Path(archive_root) / '.cache' / 'index_loose_files.json'
+
+
 def photoindex_manifest_path(archive_root: str | Path) -> Path:
     """Where the #48 path manifest for `.cache/photos.sqlite` lives. See
     `index_manifest_path` for why this is a sibling JSON file, not a table."""
@@ -29084,6 +29160,13 @@ def _people_files(archive_root: str | Path) -> dict[str, list[Path]]:
     if kept is not None:
         kept[root] = files
     return files
+
+
+def list_person_file(archive_root: str | Path, person_id: str, path: Path | None) -> None:
+    """Inside `listing_people_once`: count `path` as this person's record too,
+    or, with None, no longer. For `fha claim new --from-file`, whose new people
+    lie in a temporary folder while the facts about them are checked."""
+    _people_files(archive_root)[normalize_id(person_id)] = [] if path is None else [path]
 
 
 def find_person_record_path(
@@ -40746,13 +40829,16 @@ VENDOR_DIR = '.fha'
 class Finding:
     """A single lint finding (error or warning)."""
 
-    __slots__ = ('severity', 'code', 'path', 'message')
+    __slots__ = ('severity', 'code', 'path', 'message', 'missing')
 
-    def __init__(self, severity: str, code: str, path: str | Path, message: str):
+    def __init__(self, severity: str, code: str, path: str | Path, message: str,
+                 missing: str | Path = ''):
         self.severity = severity   # 'E' or 'W'
         self.code = code           # e.g. 'E001', 'W101'
         self.path = str(path)
         self.message = message
+        # The file it says is not on the disk: it is over once that is back.
+        self.missing = str(missing)
 
     def __str__(self) -> str:
         return f'{self.severity} {self.code} {self.path}: {self.message}'
@@ -41175,7 +41261,8 @@ def _is_index_reminder(msg: Message) -> bool:
 
 
 def index_after_write(result: Result, archive_root: str | Path | None, *,
-                      command: str, dry_run: bool = False) -> Result:
+                      command: str, dry_run: bool = False,
+                      also: Iterable[str | Path] = ()) -> Result:
     """Fold write-through indexing into a write command's Result (the `_cmd_*`
     layer calls this between the engine and the renderer).
 
@@ -41184,15 +41271,17 @@ def index_after_write(result: Result, archive_root: str | Path | None, *,
     to date. Busy: those reminders give way to WRITE_THROUGH_BUSY_TEXT.
     Stopped (Ctrl+C): the same, with WRITE_THROUGH_STOPPED_TEXT. Otherwise
     the Result is returned as it was. A dry run wrote nothing, so it updates
-    nothing.
+    nothing. `also` are records this run did not write but found the index
+    behind on, left so by a run that was killed; they are read with the rest.
 
     The exit code changes in one case only: an engine whose own in-place
     index update failed (`fha person promote`, status 'ok-index-stale') exits
     1 for that alone, and once the write-through has read the records the
     index is right after all, so the write counts as the success it was."""
-    if dry_run or archive_root is None or not result.changed:
+    also = list(also)
+    if dry_run or archive_root is None or not (result.changed or also):
         return result
-    status, line, warnings = write_through_index(archive_root, command, result.changed)
+    status, line, warnings = write_through_index(archive_root, command, [*result.changed, *also])
     if status == 'updated':
         result.messages = [m for m in result.messages if not _is_index_reminder(m)]
         if result.data.get('status') == 'ok-index-stale' and not any(
@@ -41685,11 +41774,12 @@ class HeldFiles:
     documents folder of its own is not even listed when the index has read its
     record: the index keeps the size, the time and the picture fingerprint of
     each file a record lists, and the folder is opened only when one of them
-    may be the file asked for (`_open_likely`). Those rows only pick where to
-    look; the files as they are now decide. So a file laid by hand into such a
-    folder, which no record lists, is found only when the folder is opened for
-    another file, and a file changed or replaced by hand goes by its old size
-    and picture until `fha index` or `fha report` has seen it. The photo
+    may be the file asked for (`_open_likely`). A file no record lists counts
+    too, as the last full `fha index` or `fha report` found it there. Those
+    rows only pick where to look; the files as they are now decide. So a file
+    laid by hand into such a folder since then, and a filed file edited or
+    replaced by hand, goes by what the index saw until one of those two has
+    run (TOOLING §6 "How a copy is looked for"). The photo
     library may be large and slow, so outside the filing folder only a photo
     the catalog or a record points to is read there. `notes` says what could
     not be checked.
@@ -41827,7 +41917,7 @@ class HeldFiles:
             root, *parts = [part for part in str(alias).replace('\\', '/').split('/') if part not in ('', '.')] or ['']
             if root not in roots or not parts or '..' in parts:
                 return None
-            own = next((n for n, part in enumerate(parts[:-1], 1) if _DOCUMENTS_NAME_SID_RE.search(part)), 0)
+            own = next((n for n, part in enumerate(parts[:-1], 1) if documents_folder_sid(part)), 0)
             return (os.path.normcase(os.path.join(roots[root], *parts)),
                     os.path.normcase(os.path.join(roots[root], *parts[:own])) if own and root == 'documents' else '',
                     os.path.join(*parts[own:]))
@@ -41847,6 +41937,19 @@ class HeldFiles:
             self._filed_folders.setdefault(folder, []).append(name)
         for folder in unsure | {''}:
             self._filed_folders.pop(folder, None)
+        # What lay in those folders at the last full `fha index` and is in no record.
+        for alias, size in self._loose_files().items():
+            found = place(alias)
+            if found and found[1] in self._filed_folders and found[0] not in self._filed and isinstance(size, int):
+                self._filed[found[0]] = (size, 0, None)
+                self._filed_folders[found[1]].append(found[2])
+
+    def _loose_files(self) -> dict[str, int]:
+        try:
+            loose = json.loads(loose_files_path(self.archive_root).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+        return loose if isinstance(loose, dict) else {}
 
     def _from_index(self, folder: Path) -> list[tuple[int, Path]]:
         """What `_list` gives for a source's own folder, from the index, with the folder left unopened."""

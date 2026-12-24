@@ -1507,6 +1507,29 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(files[1]['role'], 'back')
         self.assertEqual(files[1]['original_filename'], 'x-00300-back.pdf')
 
+    def test_the_back_of_a_document_named_front_goes_with_it(self) -> None:
+        folder = self.archive / 'documents' / 'letter'
+        folder.mkdir(parents=True)
+        for name in ('ada-front.pdf', 'ada-back.pdf'):
+            (folder / name).write_bytes(name.encode())
+        self.assertEqual(self._run([str(folder / 'ada-front.pdf'), '--type', 'letter']), EXIT_CLEAN)
+        [record] = (self.archive / 'sources' / 'letter').glob('*_s-*.md')
+        files = read_record(record)['meta']['files']
+        self.assertEqual([(f['original_filename'], f.get('role'), f.get('is_primary')) for f in files],
+                         [('ada-front.pdf', None, 'true'), ('ada-back.pdf', 'back', None)])
+        # Beside a plain scan of the letter, the back is that one's.
+        for name in ('tom.pdf', 'tom-front.pdf', 'tom-back.pdf'):
+            (folder / name).write_bytes(name.encode())
+        self.assertIsNone(process._find_back_sibling(folder / 'tom-front.pdf'))
+        self.assertEqual(process._find_back_sibling(folder / 'tom.pdf'), folder / 'tom-back.pdf')
+        # Notes beside the back would stay behind, so nothing is filed.
+        (folder / 'tom-back.notes.md').write_text('---\ntitle: The back\n---\n', encoding='utf-8')
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out):
+            self.assertNotEqual(self._run([str(folder / 'tom.pdf'), '--type', 'letter']), EXIT_CLEAN)
+        self.assertIn('tom-back.pdf has notes of its own', out.getvalue())
+        self.assertTrue((folder / 'tom.pdf').exists())
+
     def test_document_copy_letter_primary_does_not_pull_back(self) -> None:
         # Scope guard: only a PLAIN scan auto-pulls a back sibling - a
         # copy-letter print processed on its own must not reach for a back
@@ -3525,6 +3548,67 @@ class ProcessTestCase(unittest.TestCase):
         self.assertTrue(any(path.endswith('.mp3') for path in filed))
         self.assertTrue(any(path.endswith('.md') for path in filed))
 
+    def test_a_letter_opens_with_its_front_not_its_back(self) -> None:
+        """`letter-back.jpg` sorts first. The main file of a folder is what the
+        record's page opens with: the front, or the first page of several. The
+        names in docs/CONTRIBUTING_SOURCES.md are `front.jpg` and `back.jpg`."""
+        self._install_photo_store()
+        roles = {'letter-back': 'back', 'back': 'back', 'letter-envelope': 'envelope', 'envelope': 'envelope',
+                 'envelope-back': 'envelope-back', 'will-back': 'back', 'album-back': 'back',
+                 'note-back': 'back', 'book-cover-back': 'cover-back'}
+        for n, (kind, main, others) in enumerate((
+                ('letter', 'letter-front', ('letter-back', 'letter-envelope', 'letter-front-b')),
+                ('letter', 'letter-front', ('letter-back', 'envelope-front', 'envelope-back')),
+                ('letter', 'letter', ('envelope',)),
+                ('letter', 'front', ('back', 'envelope', 'front-b', 'front-crop')),
+                ('photo', 'front', ('back', 'envelope', 'front-b', 'front-crop')),
+                ('letter', 'will-page-2', ('will-page-3', 'will-page-10', 'will-back')),
+                ('photo', 'album-page-2', ('album-page-3', 'album-page-10', 'album-back')),
+                ('photo', 'page-1', ('page-1-crop', 'page-2', 'page-10')),
+                ('letter', 'note', ('note-b', 'note-back', 'note-crop')),
+                ('interview', 'talk.m4a', ('talk-transcript.txt',)),
+                # What was right before: a book opens with its cover, and a
+                # file is compared with the parts of its own item only.
+                ('letter', 'book-cover', ('book-page-1', 'book-page-2')),
+                ('letter', 'book-cover-front', ('book-cover-back', 'book-page-1')),
+                ('letter', 'cover', ('page-1', 'page-2')),
+                ('photo', 'cover', ('page-1', 'page-2')),
+                ('photo', 'front', ('kitchen',)),
+                ('letter', 'Deed_Book_12_page_345', ('Deed_Book_12_page_345_transcript.txt',)),
+                ('letter', 'census-1900-page-14', ('transcript.txt',)),
+                ('letter', 'letters-1880s', ('list.txt',)),
+                # A typed copy, an envelope or a crop is named after the whole
+                # item, and the scans after its parts: the first scan opens it.
+                ('letter', 'letter-1', ('letter-2', 'letter.txt')),
+                ('interview', 'interview-1.m4a', ('interview-2.m4a', 'interview.txt')),
+                ('interview', 'talk.wav', ('talk.txt', 'talk-notes.txt')),
+                ('letter', 'will-1', ('will-2', 'will-envelope', 'transcript.txt')),
+                ('letter', 'letter-1', ('letter-2', 'letter-crop')),
+                ('letter', 'deed-one', ('deed-two', 'deed-crop')),
+                ('letter', 'deed-two', ('deed-b', 'deed-list.txt', 'deed-transcript.txt')),
+                ('letter', 'letter-p1', ('letter-p2', 'letter-envelope')),
+                ('letter', 'letter.txt', ('letter-list.txt',)),
+                # One side alone beside the item is still its back.
+                ('letter', 'letter', ('back',)),
+                ('photo', 'photo', ('back',)),
+                ('letter', 'letter', ('a-note', 'negative')),
+        )):
+            with self.subTest(kind=kind, main=main, others=others):
+                bundle = self.archive / 'inbox' / f'item-{n}'
+                bundle.mkdir(parents=True)
+                (bundle / 'notes.md').write_text(f'---\ntitle: Item {n}\nsource_type: {kind}\n---\n', encoding='utf-8')
+                on_disk = {name: name if '.' in name else f'{name}.jpg' for name in (main, *others)}
+                for name in on_disk.values():
+                    (bundle / name).write_bytes(f'{n} {name}'.encode())
+                self.assertEqual(self._run([str(bundle), '--dest', f'album-{n}'] if kind == 'photo' else [str(bundle)]),
+                                 EXIT_CLEAN)
+                [record] = (self.archive / 'sources').rglob(f'item-{n}_s-*.md')
+                files = read_record(record)['meta']['files']
+                named = {str(f.get('original_filename') or Path(f['file']).name): f for f in files}
+                self.assertEqual([name for name, f in named.items() if f.get('is_primary')], [on_disk[main]])
+                for name in roles.keys() & set(others):
+                    self.assertEqual(named[on_disk[name]]['role'], roles[name])
+
     def test_bundle_uses_role_hints_from_notes_frontmatter(self) -> None:
         bundle = self.archive / 'inbox' / 'recording-bundle'
         bundle.mkdir(parents=True)
@@ -3702,16 +3786,19 @@ class ProcessTestCase(unittest.TestCase):
 
     def test_a_web_address_joins_the_ones_he_typed_himself(self) -> None:
         # However he wrote his own, they stay as they are, his comment too.
-        # Where fha cannot add to them, the new one is in the Notes.
+        # An address belongs in external_links:, so it goes there wherever the
+        # dashes of his list stand. Only where fha cannot add to the list
+        # without losing something he typed is the new one in the Notes.
         new = {'url': 'https://example.org/film?i=12'}
         for typed, listed in (
                 ('external_links: https://example.org/a\n', ['https://example.org/a', new]),
                 ('external_links: [https://example.org/a]\n', ['https://example.org/a', new]),
-                ('external_links:   # the pages of it\n    - https://example.org/a\n', None),
+                ('external_links:   # the pages of it\n    - https://example.org/a\n', ['https://example.org/a', new]),
                 ('external_links:   # the pages of it\n  - https://example.org/a\n', ['https://example.org/a', new]),
                 ('external_links: [https://example.org/a]   # the page of it\n', None),
                 ('external_links: [https://example.org/a,\n  https://example.org/b]\n', None),
-                ('external_links:\n- url: https://example.org/a\n', None)):
+                ('external_links:\n- url: https://example.org/a\n', [{'url': 'https://example.org/a'}, new]),
+                ('external_links:\n- https://example.org/a\n# his own line\n', ['https://example.org/a', new])):
             with self.subTest(typed):
                 record, sid = self._filed_film_source()
                 text = record.read_text(encoding='utf-8').replace('files:\n', f'{typed}files:\n', 1)
@@ -3723,6 +3810,9 @@ class ProcessTestCase(unittest.TestCase):
                 self.assertEqual(after['meta']['external_links'], listed or before)
                 self.assertEqual(f'external_links: {new["url"]}\n' in after['body'], listed is None)
                 self.assertEqual('of it' in typed, '   # the page' in record.read_text(encoding='utf-8'))
+                if listed is None or '\n' in typed.rstrip():     # every line he typed, as it was
+                    lines = record.read_text(encoding='utf-8').split('\n')
+                    self.assertEqual([ln for ln in lines if ln in typed.splitlines()], typed.splitlines())
             shutil.rmtree(self.archive)
             _make_archive(self.archive.parent)
 
