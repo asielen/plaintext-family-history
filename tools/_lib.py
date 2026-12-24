@@ -431,7 +431,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    is_nonspec_photo_date_keyword - is this DATE: keyword outside the §20 grammar?
 #
 #  ID utilities
-#    mint_ids                  - mint collision-checked Crockford IDs
+#    mint_ids                  - mint Crockford IDs no record or note uses yet
+#    IdsInUse                  - what a mint checks: the index, or the tree without one
+#    locate_source_record      - one source's file, by the index and then the folders
+#    ids_in_use                - exactly which of some handed-over ids stand in the archive
 #    normalize_id              - lowercase for consistent set/dict keying
 #    is_valid_id               - syntactic validity check
 #    id_type_of                - extract P/S/C/L/H/E type prefix
@@ -29500,11 +29503,18 @@ _CLAIM_ID_IN_BYTES_RE = re.compile(rb'(?=(c-[0-9a-hjkmnp-tv-z]{10}))')
 
 
 def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tuple[Path, dict]]:
-    """One pass over `sources/` finding every claim id in `targets`.
+    """The source file each claim id in `targets` stands in, and the claim.
 
     Targets are normalized ids (`normalize_id`). Shared by `fha claim` and
-    `fha confirm`, which both locate claims by scanning the `.md` files (archive
-    truth - never the index, so a stale index can't misdirect a write).
+    `fha confirm`, whose writes go where this points, so a file always
+    decides. The index names the file that should hold a claim, that file is
+    opened, and the claim counts only when it is in there
+    (`_claims_in_the_files_indexed`). The ids left over, and all of them
+    without a usable index, are looked for in one pass over `sources/`.
+
+    Returns {normalized id: (path, claim)} for each id found, in sorted path
+    order. An id written in two files gives the first of them, when the index
+    has read both or the pass looks.
 
     The rest of this is about that pass.
 
@@ -29543,6 +29553,10 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     found: dict[str, tuple[Path, dict]] = {}
     sources_dir = archive_root / 'sources'
     if not remaining or not sources_dir.is_dir():
+        return found
+    found = _claims_in_the_files_indexed(archive_root, remaining)
+    remaining -= found.keys()
+    if not remaining:
         return found
     known = (FileScanCache(archive_root, 'id_scan.json')
              if all(ID_RE.fullmatch(t) for t in remaining) else None)
@@ -29587,7 +29601,71 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     if learned > _CLAIM_SCAN_SAVE_AFTER:
         known.keep_unseen()
         known.save()
-    return found
+    return _in_path_order(found)
+
+
+def _in_path_order(found: dict[str, tuple[Path, dict]]) -> dict[str, tuple[Path, dict]]:
+    """`found` in the order the pass over sources/ meets the files
+    (`_entry_order`), whichever way each claim was found."""
+    def key(item) -> list[str]:
+        path = os.fspath(item[1][0])
+        return (path.lower() if os.name == 'nt' else path).split(os.sep)
+    return dict(sorted(found.items(), key=key))
+
+
+def _source_ids_shared(conn: sqlite3.Connection, archive_root: str | Path) -> set[str] | None:
+    """The ids the index knows two files hold, of which it keeps one file: those
+    the last full rebuild noted (`INDEX_SHARED_IDS_KEY`). None when it cannot
+    say, or while a source waits for a rebuild because it shares some id with
+    another file: then no source or claim should be looked up in it."""
+    row = conn.execute('SELECT value FROM meta WHERE key = ?', (INDEX_SHARED_IDS_KEY,)).fetchone()
+    header, waiting = pending_rebuild_read(
+        pending_rebuild_path(archive_root, INDEX_PENDING_TARGET))
+    if row is None or header.get(PENDING_REBUILD_DAMAGED) or any(
+            why == PENDING_DUPLICATE and entry.startswith('sources') for entry, why in waiting):
+        return None
+    return set(json.loads(row[0]))
+
+
+def _claims_in_the_files_indexed(
+    archive_root: Path, targets: Collection[str],
+) -> dict[str, tuple[Path, dict]]:
+    """{claim id: (path, claim)} for each of `targets` that stands in the file
+    the index names for it, in path order. One open per file, and no folder is
+    listed. This suits a long list too: the pass over sources/ opens the same
+    files, and lists every folder besides. An id two files hold is left out, so
+    that the pass picks the first as it always does (`_source_ids_shared`)."""
+    conn = _open_index_for_lookup(archive_root, ('sources', 'claims'))
+    if conn is None:
+        return {}
+    by_file: dict[str, list[str]] = {}
+    try:
+        with contextlib.closing(conn):
+            shared = _source_ids_shared(conn, archive_root)
+            if shared is None:
+                return {}
+            for cid in targets:
+                hit = conn.execute(
+                    'SELECT s.id, s.path FROM claims c JOIN sources s ON s.id = c.source_id '
+                    'WHERE c.id = ?', (cid,)).fetchone()
+                if hit and cid not in shared and hit[0] not in shared:
+                    by_file.setdefault(str(hit[1]), []).append(cid)
+    except (sqlite3.Error, ValueError, TypeError):
+        return {}
+    found: dict[str, tuple[Path, dict]] = {}
+    for rel, cids in by_file.items():
+        path = Path(archive_root) / rel
+        if Path(rel).parts[0] != 'sources':
+            continue
+        try:
+            blob = path.read_bytes().lower()
+        except OSError:
+            continue
+        # The two tests the pass makes: the text names the id, a claim has it.
+        named = [c for c in cids if not c.isascii() or c.encode('ascii') in blob]
+        claims = record_claims_by_id(path) if named else {}
+        found.update((c, (path, claims[c])) for c in named if c in claims)
+    return _in_path_order(found)
 
 
 # How many files `locate_claim_records` reads anew before it saves what it
@@ -29739,6 +29817,27 @@ def find_source_record_path(
         if parsed.get('id_type') == 'S':
             return path
     return None
+
+
+def locate_source_record(archive_root: str | Path, source_id: str) -> Path | None:
+    """`find_source_record_path` without listing sources/ when the index names
+    the record's file and that file is still there under the id. Otherwise the
+    folders decide."""
+    sid = normalize_id(source_id)
+    conn = _open_index_for_lookup(archive_root, ('sources',))
+    if conn is not None:
+        row = None
+        with contextlib.closing(conn), contextlib.suppress(sqlite3.Error, ValueError, TypeError):
+            shared = _source_ids_shared(conn, archive_root)
+            if shared is not None and sid not in shared:
+                row = conn.execute('SELECT path FROM sources WHERE id = ?', (sid,)).fetchone()
+        if row is not None and Path(row[0]).parts[:1] == ('sources',):
+            path = Path(archive_root) / row[0]
+            parsed = parse_filename(path)
+            if (parsed and parsed.get('id_str') == sid and parsed.get('id_type') == 'S'
+                    and path.is_file()):
+                return path
+    return find_source_record_path(archive_root, sid)
 
 
 def source_id_held(archive_root: str | Path, source_id: str) -> bool:
@@ -43429,6 +43528,10 @@ def pending_rebuild_logs(archive_root: str | Path, kind: str) -> list[Path]:
 # catch-up, `fha report`, the workbench) could not settle on its own, for the
 # next full `fha index`, which clears it. Lint W205 reads it.
 INDEX_PENDING_TARGET = 'index'
+# In that log: two files hold one id, and the index kept the one it had.
+PENDING_DUPLICATE = 'duplicate'
+# The index's `meta` key for the ids two files held at the last full rebuild.
+INDEX_SHARED_IDS_KEY = 'shared_ids'
 
 _INDEX_PENDING_NOTED = False
 

@@ -91,6 +91,8 @@ from _lib import (
     EXIT_WARNINGS,
     ID_RE,
     INDEX_SCHEMA_VERSION,
+    INDEX_SHARED_IDS_KEY,
+    PENDING_DUPLICATE,
     person_public_variants,
     TEXT_COMPANION_ROLES,
     TRANSCRIPT_TEXT_SUFFIXES,
@@ -3413,10 +3415,10 @@ _ROOTS_KEY = 'roots'
 # file is deleted or renumbered nothing in the tables says which were its own.
 # So a quick update looks at these ids first, and reads the files that remain
 # again when no two of them share an id any more (`_settled_ids`).
-_SHARED_IDS_KEY = 'shared_ids'
+_SHARED_IDS_KEY = INDEX_SHARED_IDS_KEY
 
 # Reasons the index's pending-rebuild log gives (one word each).
-PENDING_DUPLICATE = 'duplicate'     # two files hold one id: the index keeps one
+# (`_lib.PENDING_DUPLICATE`: two files hold one id, and the index keeps one)
 PENDING_UNREADABLE = 'unreadable'   # a folder would not open
 PENDING_CAPTURE = 'capture'         # the old capture log changed
 PENDING_UNKNOWN = 'unknown'         # an id of a kind the update cannot place

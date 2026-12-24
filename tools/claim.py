@@ -378,7 +378,7 @@ from _lib import (
     claims_in_text,
     find_person_record_path,
     listing_people_once,
-    find_source_record_path,
+    locate_source_record,
     fmt_id_display,
     convert_written_links,
     yaml_list_link_text,
@@ -1602,7 +1602,8 @@ _locate_claims = locate_claim_records
 
 def _find_claim_record(archive_root: Path, claim_id: str, *,
                        hint: Path | None = None) -> tuple[Path, dict] | None:
-    """Scan `sources/` for the record whose `## Claims` block holds `claim_id`.
+    """The source record whose `## Claims` block holds `claim_id`, as
+    `(path, claim_dict)`, or None.
 
     The `.md` files are archive truth. The index may name the file, but the
     claim counts only when it is read there, and sources/ is searched when it
@@ -1611,7 +1612,7 @@ def _find_claim_record(archive_root: Path, claim_id: str, *,
 
     `hint` is a record a caller already located the claim in (a batch's
     existence gate, #225): that one file is re-read - so the claim dict is
-    fresh even after an earlier write in the same batch - and the full scan
+    fresh even after an earlier write in the same batch - and the search
     runs only if the claim is no longer there.
     """
     target = normalize_id(claim_id)
@@ -3360,7 +3361,7 @@ def run_claim(
     # which source to refresh. Derived from the record's `_{S-id}.md` filename
     # suffix (`parse_filename`) rather than a second `read_record` parse of the
     # frontmatter: the suffix is the same identity convention
-    # `find_source_record_path` locates the file by, so it is both cheaper (pure
+    # `locate_source_record` locates the file by, so it is both cheaper (pure
     # string work, no re-parse) and reliable for any file that lives under
     # `sources/` at all. A record with no S-id suffix leaves the field None.
     parsed_name = parse_filename(record_path)
@@ -4561,7 +4562,7 @@ def run_claim_new(
     if refusal is not None:
         return refusal
 
-    source_path = find_source_record_path(archive_root, sid)
+    source_path = locate_source_record(archive_root, sid)
     if source_path is None:
         return _notfound(
             result,
