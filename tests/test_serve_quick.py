@@ -712,12 +712,7 @@ class PagesDrawnTests(_QuickCase):
         # broken and mended in the middle.
         line = [self.pid(f, i) for f in range(4) for i in range(3)]
         for n, (parent, child) in enumerate(zip(line, line[1:])):
-            (self.root / 'sources' / 'census' / f'tie_s-90000000{n:02d}.md').write_text(
-                f'---\nid: s-90000000{n:02d}\ntitle: Tie {n}\nsource_type: other\n---\n\n'
-                f'## Claims\n```yaml\n- value: child\n  id: c-90000000{n:02d}\n'
-                f'  type: relationship\n  subtype: biological\n  persons: [{child}, {parent}]\n'
-                f'  roles:\n    child: [{child}]\n    parent: [{parent}]\n  status: accepted\n'
-                '  reviewed: 2026-06-12\n  confidence: high\n```\n', encoding='utf-8')
+            self.child_of(n, child, parent)
         self.edit('sources/census/census_s-0000000034.md', lambda t: re.sub(
             r'persons: .*', f'persons: [{line[0]}, {line[-1]}]', t))
         self.changed('the line')
@@ -725,6 +720,30 @@ class PagesDrawnTests(_QuickCase):
             self.save('claim.review', claim_id='c-9000000005', status=status)
             self.changed(status)
             self.assertIn(line[-1], self.drawn)
+
+    def child_of(self, n: int, child: str, parent: str) -> None:
+        (self.root / 'sources' / 'census' / f'tie_s-90000000{n:02d}.md').write_text(
+            f'---\nid: s-90000000{n:02d}\ntitle: Tie {n}\nsource_type: other\n---\n\n'
+            f'## Claims\n```yaml\n- value: child\n  id: c-90000000{n:02d}\n'
+            f'  type: relationship\n  subtype: biological\n  persons: [{child}, {parent}]\n'
+            f'  roles:\n    child: [{child}]\n    parent: [{parent}]\n  status: accepted\n'
+            '  reviewed: 2026-06-12\n  confidence: high\n```\n', encoding='utf-8')
+
+    def test_a_grandfather_merged_into_another_record_and_renamed(self):
+        # His ties still name the old code; no record names him and the child.
+        child, father, old, kept = [self.pid(f, i) for f, i in ((0, 2), (1, 1), (2, 0), (3, 0))]
+        self.child_of(0, child, father)
+        self.child_of(1, father, old)
+        self.edit(f'people/stubs/thomas_{old}.md',
+                  lambda t: t.replace('living:', f'merged_into: {kept}\nliving:'))
+        self.changed('merged')
+        _quiet(person_mod.run_rename, self.root, kept, 'Abel Webb')
+        self.assertIn(b'Abel Webb', self.changed('renamed')[f'persons/{child}.html'])
+        # The record merged away keeps a page of its own, with his facts.
+        self.edit('places/places.yaml', lambda t: t.replace('name: Farm 2\n', 'name: Harbury\n'))
+        self.assertIn(b'Harbury', self.changed('his farm renamed')[f'persons/{old}.html'])
+        self.save('claim.review', claim_id='c-9000000001', status='disputed')
+        self.changed('his tie set aside')
 
     def test_a_place_of_another_kind_changes_how_long_people_lived_elsewhere(self):
         # Thomas is on Farm 0 in 1850 and 1880 and on Farm 1 in between.

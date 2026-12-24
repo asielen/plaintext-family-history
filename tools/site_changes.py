@@ -522,14 +522,15 @@ def _pages_showing_words(builder, records: dict[str, str]):
             "LEFT JOIN claim_persons cp ON cp.claim_id = c.id WHERE c.value LIKE '%[%'"):
         units = facts.setdefault(normalize_id(str(sid)), set())
         if pid:
-            units.add(f'p:{builder._merge_survivor(pid)}')
+            units.update(f'p:{one}' for one in _both_ids(builder, pid))
         units.update(f'l:{one}' for one in _with_larger_places(builder, lid))
 
     def pages(rel) -> set[str]:
         rel = str(rel or '').replace('\\', '/')
         rid = records.get(rel) or (_id_in_name(rel, 'l') if rel.startswith('places/') else None)
         units = {f'{rid[:1].lower()}:{rid}'} if rid else set()
-        units.update(f'p:{pid}' for pid in builder.question_refs.get(rel, ()))
+        units.update(f'p:{one}' for pid in builder.question_refs.get(rel, ())
+                     for one in _both_ids(builder, pid))
         return units | facts.get(rid, set())
     return pages
 
@@ -771,8 +772,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                     "JOIN claim_persons cp ON cp.claim_id = c.id "
                     "WHERE COALESCE(c.place_id, '') = ? AND COALESCE(c.place_text, '') = ?",
                     (lid, text)):
-                if pid in builder.person_pages:
-                    extra.add(f'p:{pid}')
+                extra.update(f'p:{one}' for one in _both_ids(builder, pid))
     # A place whose name, alternate names, hierarchy, `within:` or history
     # changed can read differently beside the other records of a fact, even
     # a record that only writes the place in words: the pages of everyone
@@ -811,7 +811,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     guesses = [old.get('row:guess') or {}, decisions.get('row:guess') or {}]
     for pid in changed_in('row:guess'):
         people.update(other for ties in guesses for _group, other in ties.get(pid, ()))
-    extra |= {f'p:{pid}' for pid in changed_in('row:search_log') | changed_in('row:family_number')}
+    extra |= {f'p:{one}' for pid in changed_in('row:search_log') | changed_in('row:family_number')
+              for one in _both_ids(builder, pid)}
     extra |= _pages_with_people_of(builder, changed_in('row:surname_groups'))
     # A place moved out of a larger one: that one's page, and every place
     # above it then, no longer counts its people and records.
@@ -1056,11 +1057,18 @@ def _pages_with_people_of(builder, pids: set[str]) -> set[str]:
     for pid, lid in builder.conn.execute(
             'SELECT DISTINCT cp.person_id, c.place_id FROM claims c '
             'JOIN claim_persons cp ON cp.claim_id = c.id WHERE c.place_id IS NOT NULL'):
-        while pid in pids and lid and f'l:{lid}' not in out:
+        about = bool(pids & _both_ids(builder, pid))
+        while about and lid and f'l:{lid}' not in out:
             lid = normalize_id(str(lid))
             out.add(f'l:{lid}')
             lid = builder.place_meta[lid]['within'] if lid in builder.place_meta else None
     return out
+
+
+def _both_ids(builder, pid: str) -> set[str]:
+    """A person's id and, merged into another record, that one's: what the
+    old id's facts and ties say is on both their pages."""
+    return {pid, builder._merge_survivor(pid)}
 
 
 def _with_merged(builder, pids: set[str]) -> set[str]:
@@ -1096,10 +1104,11 @@ def _people_at(builder, places: set[str], written: set[tuple[str, str]]) -> set[
             row = builder.place_meta.get(lid)
             lid = normalize_id(str(row['within'])) if row is not None and row['within'] else None
         return False
-    return {pid for pid, lid, text in builder.conn.execute(
+    return {one for pid, lid, text in builder.conn.execute(
         "SELECT DISTINCT cp.person_id, COALESCE(c.place_id, ''), COALESCE(c.place_text, '') "
         'FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id')
-        if (lid, text) in written or inside(normalize_id(str(lid)))}
+        if (lid, text) in written or inside(normalize_id(str(lid)))
+        for one in _both_ids(builder, pid)}
 
 
 def _place_reading_pages(builder, keys: set[str]) -> set[str]:
@@ -1107,20 +1116,22 @@ def _place_reading_pages(builder, keys: set[str]) -> set[str]:
     baptism or burial at one of these places ("l-id|words", as
     `site_decisions` keys 'row:place_read') is held against another record
     of the same person's."""
-    out: set[str] = set()
     facts: set[tuple[str, str]] = set()
     for key in keys:
         lid, text = key.split('|', 1)
-        facts.update((pid, ctype) for pid, ctype in builder.conn.execute(
+        facts.update((one, ctype) for pid, ctype in builder.conn.execute(
             "SELECT DISTINCT cp.person_id, c.type FROM claims c "
             "JOIN claim_persons cp ON cp.claim_id = c.id "
             "WHERE COALESCE(c.place_id, '') = ? AND COALESCE(c.place_text, '') = ? "
-            "AND c.type IN ('birth', 'death', 'marriage', 'baptism', 'burial')", (lid, text)))
-    for pid, ctype in facts:
-        out.add(f'p:{builder._merge_survivor(pid)}')
-        out.update(f's:{normalize_id(str(sid))}' for (sid,) in builder.conn.execute(
-            'SELECT DISTINCT c.source_id FROM claims c JOIN claim_persons cp ON cp.claim_id = c.id '
-            'WHERE cp.person_id = ? AND c.type = ?', (pid, ctype)))
+            "AND c.type IN ('birth', 'death', 'marriage', 'baptism', 'burial')", (lid, text))
+            for one in _both_ids(builder, pid))
+    out = {f'p:{pid}' for pid, _ctype in facts}
+    if facts:
+        out.update(f's:{normalize_id(str(sid))}' for sid, pid, ctype in builder.conn.execute(
+            'SELECT DISTINCT c.source_id, cp.person_id, c.type FROM claims c '
+            'JOIN claim_persons cp ON cp.claim_id = c.id '
+            "WHERE c.type IN ('birth', 'death', 'marriage', 'baptism', 'burial')")
+            if any((one, ctype) in facts for one in _both_ids(builder, pid)))
     return out
 
 
@@ -1377,22 +1388,24 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
 
     parents: dict[str, set[str]] = {}
     neighbours: dict[str, set[str]] = {}
+
+    def tie(a: str, rel: str, b: str) -> None:
+        # A merged person's ties are drawn as the survivor's too.
+        for x in _both_ids(builder, a):
+            for y in _both_ids(builder, b):
+                neighbours.setdefault(x, set()).add(y)
+                neighbours.setdefault(y, set()).add(x)
+                if rel == 'parent':
+                    parents.setdefault(x, set()).add(y)
+                elif rel == 'child':
+                    parents.setdefault(y, set()).add(x)
     for a, rel, b in conn.execute('SELECT person_id, rel, other_id FROM relationships'):
-        neighbours.setdefault(a, set()).add(b)
-        neighbours.setdefault(b, set()).add(a)
-        if rel == 'parent':
-            parents.setdefault(a, set()).add(b)
-        elif rel == 'child':
-            parents.setdefault(b, set()).add(a)
+        tie(a, rel, b)
     # The owner's own guesses, which the workbench draws as family too.
     for ties in guesses:
         for a, found in ties.items():
             for group, b in found:
-                neighbours.setdefault(a, set()).add(b)
-                neighbours.setdefault(b, set()).add(a)
-                if group in ('parents', 'children'):
-                    child, parent = (a, b) if group == 'parents' else (b, a)
-                    parents.setdefault(child, set()).add(parent)
+                tie(a, {'parents': 'parent', 'children': 'child'}.get(group, ''), b)
 
     def with_family(pids: set[str]) -> set[str]:
         found = frontier = set(pids)
@@ -1462,7 +1475,7 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
 
     def events_of(reaches) -> None:
         for guests, _records, held_at in reaches:
-            persons.update(builder._merge_survivor(p) for p in guests)
+            persons.update(one for p in guests for one in _both_ids(builder, p))
             event_places.update(held_at)
     all_events = [*(old_reach.get('events') or {}).values(), *new_reach['events'].values()]
     events_of([e for e in all_events
@@ -1488,9 +1501,9 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
                 f'ON cp.claim_id = c.id WHERE c.place_id IN ({marks})', args):
             sources.add(normalize_id(str(sid)))
             if pid:
-                persons.add(builder._merge_survivor(pid))
+                persons |= _both_ids(builder, pid)
                 if ctype in _FAMILY_FACTS:
-                    born_there.add(builder._merge_survivor(pid))
+                    born_there |= _both_ids(builder, pid)
         for (sid,) in conn.execute(
                 f'SELECT DISTINCT source_id FROM source_places WHERE place_id IN ({marks})', args):
             sources.add(normalize_id(str(sid)))
