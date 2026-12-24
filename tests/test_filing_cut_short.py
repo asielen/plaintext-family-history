@@ -242,6 +242,28 @@ class EveryStep(CutShortBase):
                 kept = held.partition(MARK)[0] in now
                 self.assertTrue(kept or name.endswith('notes.md') and 'Mine.' in words, name)
 
+    def test_the_command_for_it_keeps_what_holds_for_it(self):
+        """The pile passes `--variants` over for a letter, which by itself is refused with it."""
+        for names, typed, only in ((['will.pdf', 'elm.pdf'], ['--physical-location', 'Aunt Ruth'], 'Aunt Ruth'),
+                                   (['farm.png', 'elm.png'], ['--dest', 'Farm'], None)):
+            with self.subTest(names[0]):
+                self.setUp()
+                for number, name in enumerate(names):
+                    self.file(f'inbox/{name}', b'%PDF-1 ' + name.encode() if name.endswith('pdf') else _png(number))
+                before = self.bytes_of_all()
+                self.cut_at(1, False, *(f'inbox/{name}' for name in names), '--date', '1901', '--variants', 'one',
+                            *typed, only='_write_new_record')
+                self.answer = 'n'
+                said = self.notice('inbox/*')
+                self.as_told(said)
+                self.assertEqual(self.bytes_of_all(), before)
+                rc, _out, err = self.run_cli(*self.commands(said)[0])
+                self.assertEqual(rc, EXIT_CLEAN, err)
+                meta = self.record()['meta']
+                self.assertEqual((str(meta['source_date']), (meta.get('physical_location') or {}).get('holder')),
+                                 ('1901', only))
+                self.assertEqual(meta['files'][0]['file'].startswith('photos/Farm/'), only is None)
+
     def test_a_photo_with_notes(self):
         def make():
             self.person()
