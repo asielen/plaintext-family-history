@@ -149,6 +149,10 @@ If neither is whole, take the photo from your backup, or from the folder `origin
 
 **Fix.** Tell the assistant: *"These two people are the same, merge them,"* and name the two records. It walks you through the merge: one record is kept, the other's claims, sources and relationships move onto it, and the old ID is left pointing at the new one so nothing that linked to it breaks. Review the result before you accept it. Let the assistant do this rather than editing the two files by hand.
 
+**If the merge was the mistake.** The old record, whose file name now starts with `MERGED-INTO-`, lists everything the merge moved under `merge_moved:`: which claims were his, which named both men, and any line that was reworded, as it was. Tell the assistant: *"That merge was wrong, take it apart using the note on the old record."*
+
+**Not sure they are one man?** Run `fha compare P-… P-…` with both IDs, or ask the assistant *"are these the same person?"* It sets the two side by side: first what cannot both be true of one person, then what the records agree on, then what only one of them has. If they turn out to be two men, the last line gives the command that notes it, and the report stops offering them as one.
+
 ---
 
 ## The same document was filed twice
@@ -156,6 +160,18 @@ If neither is whole, take the photo from your backup, or from the folder `origin
 **What happened.** One record became two sources: an index entry and the document it indexes, the same record saved from two websites, or a better scan processed on its own before anyone noticed.
 
 **Fix.** Tell the assistant: *"These two sources are the same record, merge them,"* and say which one to keep. It runs `fha source merge <keep> <other> --dry-run` first and shows you what will move, then merges on your yes. The other source's files join the kept one (documents are renamed for it; photos keep their names and only the hidden source tag inside them changes), its facts and notes move over, and its record file is removed. Its old ID still finds the kept source, so nothing that linked to it breaks, and the kept record notes what was merged and when. If the two sources' accepted facts are about different people, the merge is refused: check that they really are the same record.
+
+---
+
+## A record turned out to be someone else's
+
+**What happened.** You filed a census page or a newspaper notice for Thomas, and it proves to be another Thomas's, no relation. Its facts are on his page, and his life story may cite it.
+
+**Fix.** Tell the assistant: *"That census page is another man's, take it out,"* or run `fha set-aside S-… --alone --reason "another man's page"`. It writes nothing yet. It shows which facts and family ties no other record gives as fully, with what the nearest other record says instead, so you see what each page would lose, then every place that mentions the record and what happens there: a citation comes out of its sentence, which you see as it will read, with how many records are still behind it; any other link becomes plain words; and an entry in a list comes off. A question you marked answered from it is named too, for you to open again if the answer went with it. If his portrait is a photo from that record, it comes off his page, unless another record has the same photo. The photo itself is never changed, so one that carries his code still counts as a photo of him, and the plan gives you the command that takes the code off. Add `--apply` to do it. The record and its files move to a dated folder, everyone it names stays, and `fha set-aside --undo` with that folder's name puts everything back.
+
+If another record in the archive has the same photo or document, the plan names that record first, with the command that joins the two. When they are two records of one thing, that is the better way: every link and caption stays.
+
+If only one fact on the record is wrong, leave the record in and reject that fact instead: [I accepted a claim by mistake](#i-accepted-a-claim-by-mistake).
 
 ---
 

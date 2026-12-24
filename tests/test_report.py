@@ -2020,7 +2020,7 @@ class PossibleDuplicatesSectionTests(unittest.TestCase):
                       report.SECTIONS)
         self.assertEqual(keys.index('possible-duplicates'), keys.index('contradictions') + 1)
 
-    def test_a_pair_renders_with_reasons_and_the_two_people_command(self) -> None:
+    def test_a_pair_renders_with_reasons_and_its_commands(self) -> None:
         (a, b), = self._twins(1)
         result = self._run()
         self.assertIn('## 4b. Possible duplicate people', result['markdown'])
@@ -2028,6 +2028,7 @@ class PossibleDuplicatesSectionTests(unittest.TestCase):
         line = next(x for x in body if x.startswith('- '))
         self.assertIn(f'Ada Hartley [{a}] and Ada Hartley [{b}]', line)
         self.assertIn('same name, both born 1860', line)
+        self.assertIn(f'`{FHA} compare {a} {b}`', line)
         self.assertIn('are these the same person?', line)
         self.assertIn(f'`{FHA} confirm dismiss {a} {b} --not-same-person`', line)
         # No score is ever shown: the only digits are dates and ids.

@@ -28,7 +28,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `backup.py` | fha backup: a dated zip snapshot of the archive |
 | `capture.py` | fha capture: bring web records into the inbox (TOOLING §13b) |
 | `claim.py` | fha claim: human-directed claim review + minting (AGENTS.md, SPEC §8) |
-| `compare.py` | fha compare: every record about one fact of one person, side by side (TOOLING §7d). Flags: `--fact`, `--accepted-only`, `--include-rejected`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 shown, 1 no such person or no records for that fact, 2 bad ID or a name that matches several people, 3 index missing |
+| `compare.py` | fha compare: every record about one fact of one person, side by side, or with a second person the two of them side by side (TOOLING §7d). Flags: `--fact` (one person only), `--accepted-only`, `--include-rejected`, `--json`, `--root` all ✓ implemented; read-only, so no `--dry-run`. Exit codes 0 shown, 1 no such person, no records for that fact or one record named twice, 2 bad ID, a name that matches several people or `--fact` with two people, 3 index missing |
 | `confirm.py` | fha confirm: human-directed write-back for detection candidates; `confirm discovery` also lists, edits and removes a logged entry |
 | `convert_mining.py` | fha convert-mining: convert an older transcript-mining output into sources and claims |
 | `cooccur.py` | fha cooccur: connection candidate detection over the claim index |
@@ -59,7 +59,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `report.py` | fha report: the session report (research feed) |
 | `scaffold.py` | fha install / fha update-tools: vendor the operating layer into an archive; also writes manifest.json |
 | `serve.py` | fha serve: the local browser workbench (TOOLING_INTERFACE §1b) |
-| `set_aside.py` | fha set-aside: take people and records that do not belong out of the archive, plan first, then `--apply`, and put them back (SPEC §9, TOOLING §3g). Flags: `--group-of`, `--from-file`, `--reason`, `--despite-tie`, `--apply`, `--undo FOLDER` (put a set-aside back: a plan, then `--apply`), `--list` (every set-aside folder and the command that puts it back), `--resume-undo`, `--no-wait`, `--json`, `--root` all ✓ implemented |
+| `set_aside.py` | fha set-aside: take people and records that do not belong out of the archive, plan first, then `--apply`, and put them back (SPEC §9, TOOLING §3g). Flags: `--group-of`, `--from-file`, `--alone` (a record filed by mistake, out by itself with its claims: the people it names stay, and the plan says which facts and ties no other record gives), `--reason`, `--despite-tie`, `--apply`, `--undo FOLDER` (put a set-aside back: a plan, then `--apply`), `--list` (every set-aside folder and the command that puts it back), `--resume-undo`, `--no-wait`, `--json`, `--root` all ✓ implemented |
 | `site.py` | fha site: the static-HTML family explorer (TOOLING §12). `--both` (the shareable site and the private preview in one run, each exactly as built alone; refuses `--linked`, `--out`, `--swap`, `--dry-run` and `fha site pictures`) ✓ implemented |
 | `site_both.py` | `fha site --both`: counting every read that could differ between the two sites while the family site's build works out a record page, and handing a page found the same to the preview's build (TOOLING §12) |
 | `site_pictures.py` | The Pictures step: which web copies a page could ask for, and saving the ones the picture cache lacks (`fha site pictures`; TOOLING §12) |

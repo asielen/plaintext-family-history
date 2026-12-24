@@ -19,12 +19,14 @@ Also covers two hand-edit hardening contracts:
 """
 
 import argparse
+import contextlib
 import io
 import json
 import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
@@ -885,9 +887,91 @@ class WorkingAnswersFromQuestionsTests(unittest.TestCase):
                                   ('h-2222222222', 'p-aaaaaaaaaa')])
 
 
+class FullRebuildIsOneStepTests(unittest.TestCase):
+    """While a full rebuild runs (minutes on a big archive), and after one that
+    was cut short, search still answers from the index as it was. The tables
+    used to be emptied first, so `fha find Thomas` found nobody and `fha xref`
+    had no pairs to offer, as if the archive held nothing."""
+
+    ASKED = ('persons', 'sources', 'claims')
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db = self.root / '.cache' / 'index.sqlite'
+        for folder in ('people', 'sources/other', 'notes'):
+            (self.root / folder).mkdir(parents=True)
+        self.thomas = self.root / 'people' / 'hartley__thomas_p-aaaaaaaaaa.md'
+        _write(self.thomas, '---\nid: p-aaaaaaaaaa\nname: Thomas Hartley\nliving: false\n---\n')
+        _write(self.root / 'sources' / 'other' / 'letter_s-1111111111.md',
+               '---\nid: s-1111111111\ntitle: A letter\nsource_type: other\n---\n\n## Claims\n')
+
+    def seen(self) -> tuple[str, list[str]]:
+        """What another command gets: whether it may use the index, and the names in it."""
+        status, _detail = sqlite_cache_schema_status(self.db, index.INDEX_SCHEMA_VERSION, self.ASKED)
+        if status != 'fresh':
+            return status, []
+        with contextlib.closing(sqlite3.connect(str(self.db))) as conn:
+            return status, [name for (name,) in conn.execute('SELECT name FROM persons')]
+
+    def rebuild(self, then) -> None:
+        """A full rebuild that calls `then` once the people are in it."""
+        real = index._index_source
+
+        def look(*args, **kwargs):
+            then()
+            return real(*args, **kwargs)
+        with unittest.mock.patch.object(index, '_index_source', look):
+            index.build_index(self.root, {})
+
+    def test_others_read_it_as_it_was_until_it_is_done(self) -> None:
+        index.build_index(self.root, {})
+        _write(self.thomas, self.thomas.read_text(encoding='utf-8').replace('Thomas', 'Tom'))
+        during = []
+        self.rebuild(lambda: during.append(self.seen()))
+        self.assertEqual(during, [('fresh', ['Thomas Hartley'])])
+        self.assertEqual(self.seen(), ('fresh', ['Tom Hartley']))
+
+    def test_one_that_is_cut_short_leaves_it(self) -> None:
+        index.build_index(self.root, {})
+
+        def stop():
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.rebuild(stop)
+        self.assertEqual(self.seen(), ('fresh', ['Thomas Hartley']))
+
+    def test_it_waits_for_another_command_and_says_so(self) -> None:
+        index.build_index(self.root, {})
+        _write(self.thomas, self.thomas.read_text(encoding='utf-8').replace('Thomas', 'Tom'))
+        other = sqlite3.connect(str(self.db), check_same_thread=False)
+        self.addCleanup(other.close)
+        other.execute('BEGIN IMMEDIATE')
+        done = threading.Timer(1.5, other.rollback)
+        done.start()
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            index.build_index(self.root, {})
+        done.join()
+        self.assertEqual(said.getvalue().count('Waiting for it to finish'), 1)
+        self.assertEqual(self.seen(), ('fresh', ['Tom Hartley']))
+
+    def test_no_index_yet_or_an_older_one_is_never_taken_for_an_empty_archive(self) -> None:
+        self.db.parent.mkdir()
+        for sql in ('', _OLD_SCHEMA_STAMP_SQL):
+            with self.subTest(older=bool(sql)):
+                self.db.unlink(missing_ok=True)
+                with contextlib.closing(sqlite3.connect(str(self.db))) as conn:
+                    conn.executescript(sql)
+                during = []
+                self.rebuild(lambda: during.append(self.seen()))
+                self.assertEqual(during, [('old-schema', [])])
+                self.assertEqual(self.seen(), ('fresh', ['Thomas Hartley']))
+
+
 class FullRebuildClearsStaleRowsTests(unittest.TestCase):
     """A full rebuild must not leave stale hypotheses/search_log rows behind
-    once an entry is removed from disk - _drop_tables already lists both
+    once an entry is removed from disk - index._TABLES already lists both
     tables, so build_index's drop+rebuild sequence should already cover this;
     this test exercises it end-to-end rather than just trusting the DDL list."""
 
@@ -1736,8 +1820,9 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # places.restricted bumped 18 -> 19; claims.value_org bumped 19 -> 20;
         # places.kind bumped 20 -> 21; record_privacy bumped 21 -> 22;
         # claim_role_people bumped 22 -> 23; claims.reviewed_by bumped 23 -> 24; the
-        # reader fields, copies and names as written (SPEC §14, A.6) bumped 24 -> 25.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 25)
+        # reader fields, copies and names as written (SPEC §14, A.6) bumped 24 -> 25;
+        # an index left empty by a rebuild that was cut short bumped 25 -> 26.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 26)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(
@@ -2242,10 +2327,8 @@ class ExtractedTextIndexingTests(unittest.TestCase):
     def test_malformed_utf8_companion_does_not_empty_the_index(self) -> None:
         # A non-UTF-8 extracted-text companion (hand-edited or corrupted) must NOT
         # abort the build. UnicodeDecodeError is a ValueError, not an OSError, so
-        # without the guard it escapes and, on a full rebuild, rolls back over an
-        # already-dropped index - leaving an empty current-schema cache that later
-        # readers accept as fresh. The malformed dump is skipped; the source and
-        # the rest of the index survive.
+        # without the guard it escapes and no full rebuild can finish. The
+        # malformed dump is skipped; the source and the rest of the index survive.
         dump = (self.root / 'documents' / 'book'
                 / f'county-history-extracted-text_{_EXTRACT_SID}.md')
         dump.write_bytes(b'\xff\xfe not valid utf-8 \x80\x81')

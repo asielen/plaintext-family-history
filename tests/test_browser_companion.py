@@ -64,7 +64,8 @@ class ManifestTestCase(unittest.TestCase):
         # The §5.4 least-privilege set (sidePanel added for the panel UX - see the
         # browser-companion README "Deviations" note).
         self.assertEqual(
-            perms, {'activeTab', 'scripting', 'downloads', 'storage', 'sidePanel'})
+            perms, {'activeTab', 'scripting', 'downloads', 'storage',
+                    'unlimitedStorage', 'sidePanel'})
         # nativeMessaging stays OPTIONAL - the seamless host (§5.7) is opt-in.
         self.assertEqual(self.manifest.get('optional_permissions'), ['nativeMessaging'])
 

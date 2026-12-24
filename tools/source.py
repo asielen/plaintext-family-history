@@ -206,10 +206,13 @@ CODE MAP
   _accepted_claim_people      - everyone named in a record's accepted claims
   _extend_frontmatter_list    - add items to one frontmatter list, as text
   _merge_claims_text          - copy the retiree's claim items into the keeper's
-  _merged_file_role / _placed_by_a_tool / _merged_file_slug - a moved file's
-                                role, whether it may move, its own name kept
+  _merged_file_role / _placed_by_a_tool / _merged_file_slug /
+  _merged_file_keywords       - a moved file's role, whether it may move, its
+                                own name kept, its SOURCE: keyword changed
   _plan_merge_files           - each retiree file: new place and name, role,
                                 keyword, entry; the keeper's own first move
+  _protection_gap             - two records kept out of shared output in different ways
+  _same_protection_command    - the one command that would make them agree, if any
   _merge_notes_paragraph / _differing_fields - the dated Notes paragraph
   run_source_merge            - fold one source into another; returns a Result
   _emit / _cmd_source_note / _cmd_source_edit_note / _cmd_source_extract /
@@ -329,8 +332,11 @@ from _lib import (
     OriginalBackup,
     parse_frontmatter_strict,
     PHOTO_EXTENSIONS,
+    PICTURE_SUFFIXES,
     files_entry_is_main,
+    open_photo_catalog,
     parse_media_filename,
+    picture_shown,
     PYPDF_REQUIREMENT,
     pip_command,
     read_keyword_row,
@@ -2252,6 +2258,54 @@ def _merged_file_slug(src: Path, retired: frozenset[str], role: str, copy: str) 
     return cut or None
 
 
+def _merged_file_keywords(src: Path, alias: str, *, keeper_sid: str, retiree_sid: str,
+                          warnings: list[str]) -> tuple[list[str], list[str]]:
+    """The keywords to put into and take out of one of the retiree's files
+    (`alias`, at `src`) so that its `SOURCE:` names the keeper. Both lists are
+    empty when it already does, or when the file is of a kind that holds none.
+
+    Read before any write, so what cannot go ahead is refused in time: a
+    photo whose keywords cannot be read, and a file that carries a third
+    source's keyword, since it belongs to that source. A document whose
+    keywords cannot be read goes ahead with a warning."""
+    keeper_shown = fmt_id_display(keeper_sid)
+    is_photo = alias.split('/', 1)[0] == 'photos'
+    if not is_photo and src.suffix.lower() not in EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES:
+        return [], []
+    try:
+        existing = _merge_read_keywords(src)
+    except RuntimeError as e:
+        if is_photo:
+            missing = isinstance(e, ExiftoolUnavailableError)
+            raise _MergeRefused(
+                f'could not read the keywords inside {alias} ({e}). A photo is tied '
+                'to its source by its SOURCE: keyword alone, so the merge needs to '
+                'change it. '
+                + ('Install exiftool (`fha doctor` checks for it), '
+                   if missing else 'Check the file opens, ')
+                + 'then run the merge again. Nothing was written.',
+                next_step='fha doctor')
+        warnings.append(
+            f'{alias}: its SOURCE: keyword could not be read ({e}), so the keyword inside it '
+            f'is left as it is. Nothing is lost: the record of {keeper_shown} lists the file, '
+            f'and its old id still finds {keeper_shown} through aliases:.')
+        return [], []
+    found = _source_ids_in(existing)
+    strangers = sorted({sid for _, sid in found if sid not in (keeper_sid, retiree_sid)})
+    if strangers:
+        shown = fmt_id_display(strangers[0])
+        raise _MergeRefused(
+            f'{alias} carries SOURCE: {shown} inside the file, so it belongs to '
+            f'that source, not to {fmt_id_display(retiree_sid)}. Run '
+            f'`fha find {shown}` to see that record, and settle which source '
+            'the file belongs to before merging. Nothing was written.',
+            next_step=f'fha find {shown}')
+    canonical = f'SOURCE: {keeper_shown}'
+    written = [kw for kw, _ in found]
+    return ([] if canonical in written else [canonical],
+            [kw for kw in written if kw != canonical])
+
+
 def _plan_merge_files(
     archive_root: Path, fha_config: dict, *, keeper_sid: str, retiree_sid: str,
     keeper_meta: dict, keeper_path: Path, keeper_text: str, retiree_meta: dict,
@@ -2262,8 +2316,9 @@ def _plan_merge_files(
     Returns (plans, first_move). One plan entry per `files:` entry: where the
     file is (`src`), where it goes and what it is called (`dest`; the same
     for a photo), the role it takes and why, the keyword change, and the
-    keeper `files:` entry it becomes. `first_move` is the keeper's own one
-    flat file moving into the keeper's new folder (SPEC §12.1), or None.
+    keeper `files:` entry it becomes (None for a file the keeper lists too).
+    `first_move` is the keeper's own one flat file moving into the keeper's
+    new folder (SPEC §12.1), or None.
 
     The rules, all from SPEC §12.1/§13 and `fha process --more`:
       - a documents-root file goes where `--more` would put a new page of the
@@ -2277,14 +2332,16 @@ def _plan_merge_files(
         `{own name}[-{copy}][-{role}]_{keeper}.{ext}` (the keeper's slug only
         when its own name is nothing but an id); its first name stays on
         record as `original_filename:`;
+      - a file both records list stays as the keeper has it, its name, its
+        place and its entry. `said` is what the retiree's entry says of it
+        that the keeper's does not (a role, a copy letter), for the Notes;
       - it keeps its role; a text file joining a source that holds the
         document as a picture becomes `role: transcript`; otherwise no role is guessed
         (`_merged_file_role`), and a role-less file that is not the
         retiree's main file gets a warning saying how to give it one;
       - a photos-root file is never renamed or moved;
       - a file that can hold an embedded keyword gets `SOURCE: {keeper}` in
-        place of the retiree's; a file carrying a third source's keyword
-        refuses the merge, since it belongs to that source;
+        place of the retiree's (`_merged_file_keywords`);
       - the retiree's main file stops being the main file (the keeper's
         stays), and a file whose role (and copy label) the keeper already
         has, or whose name is already taken, takes the next free copy
@@ -2306,7 +2363,7 @@ def _plan_merge_files(
                       if isinstance(keeper_files, list) else [])
     # The same file can be spelled two ways (capitals on Windows, `./`, a
     # doubled slash), so files are compared as the file on disk they name.
-    listed = {_file_key(resolve_path(str(e.get('file') or ''), fha_config, archive_root))
+    listed = {_file_key(resolve_path(str(e.get('file') or ''), fha_config, archive_root)): e
               for e in keeper_entries if str(e.get('file') or '').strip()}
     seen: dict[str, str] = {}
     keeper_shown = fmt_id_display(keeper_sid)
@@ -2316,8 +2373,10 @@ def _plan_merge_files(
     retired = frozenset({retiree_sid, keeper_sid})
 
     # ── First pass: what each entry is, refusing anything that cannot move ──
+    # The retiree's main file comes first, so a kept record that had no picture
+    # opens with the one the retiree's page opened with, not with its back.
     items: list[dict] = []
-    for raw in entries:
+    for raw in sorted(entries, key=lambda e: not files_entry_is_main(e)):
         entry = _entry_as_dict(raw)
         alias = str(entry.get('file') or '').strip().replace('\\', '/')
         if not alias:
@@ -2326,11 +2385,6 @@ def _plan_merge_files(
                 'Fix or remove it by hand, then run the merge again. Nothing was written.')
         root_alias = alias.split('/', 1)[0]
         key = _file_key(resolve_path(alias, fha_config, archive_root))
-        if key in listed:
-            raise _MergeRefused(
-                f'{alias} is listed on both records (perhaps spelled differently). Remove it '
-                f'from {fmt_id_display(retiree_sid)} by hand (it belongs on the keeper), then '
-                'run the merge again. Nothing was written.')
         if key in seen:
             raise _MergeRefused(
                 f'{fmt_id_display(retiree_sid)} lists the same file twice ({seen[key]} and '
@@ -2350,14 +2404,14 @@ def _plan_merge_files(
                 f'{alias} is listed on {fmt_id_display(retiree_sid)} but is not on disk, '
                 'so it cannot be moved over. Run `fha reconcile` to find it, then run the '
                 'merge again. Nothing was written.', next_step='fha reconcile')
-        renamed = root_alias == 'documents' and not placeholder
+        renamed = root_alias == 'documents' and not placeholder and key not in listed
         # A file another record lists too belongs to none of them alone
         # (SPEC §12.1): renaming or moving it would break that record's
         # files: line, so it keeps its name and its place.
         shared = renamed and listed_by_another_record(archive_root, alias, retiree_path)
         items.append({'entry': entry, 'alias': alias, 'root': root_alias, 'src': src,
                       'placeholder': placeholder, 'renamed': renamed and not shared,
-                      'shared': shared,
+                      'shared': shared, 'keeper_entry': listed.get(key),
                       'moves': (renamed and not shared
                                 and _placed_by_a_tool(src, documents_root, retiree_sid))})
 
@@ -2378,6 +2432,18 @@ def _plan_merge_files(
     for it in items:
         entry, alias, src, root_alias = it['entry'], it['alias'], it['src'], it['root']
         placeholder = it['placeholder']
+        add, remove = ([], []) if placeholder else _merged_file_keywords(
+            src, alias, keeper_sid=keeper_sid, retiree_sid=retiree_sid, warnings=warnings)
+        plan = {'alias': alias, 'src': src, 'root': root_alias, 'add': add, 'remove': remove,
+                'placeholder': placeholder, 'shared': it['shared'], 'record': keeper_path.name}
+        mine = it['keeper_entry']
+        if mine is not None:
+            plans.append({
+                **plan, 'new_alias': str(mine['file']), 'dest': src, 'entry': None, 'role': '',
+                'copy': '', 'how': 'both', 'new_folder': False,
+                'said': {k: v for k, v in entry.items() if k not in ('file', 'is_primary')
+                         and v not in (None, '') and mine.get(k) != v}})
+            continue
         role, how = _merged_file_role(entry, src, keeper_entries)
         copy = str(entry.get('copy') or '').strip()
         new_entry = {k: v for k, v in entry.items() if k != 'is_primary'}
@@ -2452,52 +2518,9 @@ def _plan_merge_files(
                 f'add a line such as `role: page-2` under its file: entry in {keeper_path.name} '
                 '(SPEC §13 lists the roles), then run `fha lint`.')
 
-        # The keyword: read now, so a refusal comes before any write.
-        add: list[str] = []
-        remove: list[str] = []
-        if not placeholder and (root_alias == 'photos'
-                                or src.suffix.lower() in EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES):
-            try:
-                existing = _merge_read_keywords(src)
-            except RuntimeError as e:
-                if root_alias == 'photos':
-                    missing = isinstance(e, ExiftoolUnavailableError)
-                    raise _MergeRefused(
-                        f'could not read the keywords inside {alias} ({e}). A photo is tied '
-                        'to its source by its SOURCE: keyword alone, so the merge needs to '
-                        'change it. '
-                        + ('Install exiftool (`fha doctor` checks for it), '
-                           if missing else 'Check the file opens, ')
-                        + 'then run the merge again. Nothing was written.',
-                        next_step='fha doctor')
-                warnings.append(
-                    f'{alias}: its SOURCE: keyword could not be read ({e}), so it is renamed '
-                    'without changing the keyword inside it. Nothing is lost: its new name '
-                    f'and the record tie it to {keeper_shown}, and its old id still finds '
-                    f'{keeper_shown} through aliases:.')
-                existing = None
-            if existing is not None:
-                found = _source_ids_in(existing)
-                strangers = sorted({sid for _, sid in found
-                                    if sid not in (keeper_sid, retiree_sid)})
-                if strangers:
-                    shown = fmt_id_display(strangers[0])
-                    raise _MergeRefused(
-                        f'{alias} carries SOURCE: {shown} inside the file, so it belongs to '
-                        f'that source, not to {fmt_id_display(retiree_sid)}. Run '
-                        f'`fha find {shown}` to see that record, and settle which source '
-                        'the file belongs to before merging. Nothing was written.',
-                        next_step=f'fha find {shown}')
-                canonical = f'SOURCE: {keeper_shown}'
-                remove = [kw for kw, _ in found if kw != canonical]
-                if canonical not in [kw for kw, _ in found]:
-                    add = [canonical]
         plans.append({
-            'alias': alias, 'new_alias': new_alias, 'src': src, 'dest': dest,
-            'root': root_alias, 'entry': _ordered_entry(new_entry),
-            'add': add, 'remove': remove, 'placeholder': placeholder,
-            'role': role, 'copy': copy, 'how': how, 'shared': it['shared'],
-            'record': keeper_path.name,
+            **plan, 'new_alias': new_alias, 'dest': dest, 'entry': _ordered_entry(new_entry),
+            'role': role, 'copy': copy, 'how': how, 'said': {},
             'new_folder': dest.parent != src.parent and not same_dir(dest.parent, src.parent),
         })
     if first_move is not None and not any(p['new_folder'] for p in plans):
@@ -2505,20 +2528,52 @@ def _plan_merge_files(
     return plans, first_move
 
 
+def _pictures_by_id(archive_root: Path, records: tuple, plans: list[dict],
+                    first_move: dict | None) -> dict[str, str]:
+    """`pictures:` of the merge note (SPEC §14): the picture a portrait or a
+    picture in a story placed by each id of the two records shows while each
+    still has its own (`_lib.picture_shown`), by its path after the merge. The
+    kept record then has the pictures of both, and nothing else in it would say
+    which one his caption was under. The ids of records joined to either before
+    are noted again, so this note is the only one to read. {} when there is
+    only one picture."""
+    now = {p['alias'].casefold(): p['new_alias'] for p in plans}
+    if first_move is not None:
+        now[first_move['old_alias'].casefold()] = first_move['new_alias']
+
+    def after(path: str) -> str:
+        return now.get(path.casefold(), path)
+    conn = open_photo_catalog(archive_root)
+    try:
+        shown = {fmt_id_display(code): after(path) for sid, meta in records
+                 for code in [sid, *map(normalize_id, map(str, _as_list(meta.get('aliases'))))]
+                 if id_type_of(code) == 'S' and (path := picture_shown(meta, code, conn))}
+    finally:
+        if conn is not None:
+            conn.close()
+    listed = [after(str(_entry_as_dict(f).get('file')).replace('\\', '/'))
+              for _sid, meta in records for f in _as_list(meta.get('files'))]
+    pictures = {p.casefold() for p in [*shown.values(), *listed]
+                if PurePosixPath(p).suffix.lower() in PICTURE_SUFFIXES}
+    return shown if len(pictures) > 1 else {}
+
+
 def _merge_notes_paragraph(
     *, retiree_label: str, retiree_shown: str, date: str, n_files: int, n_claims: int,
     differences: list[tuple[str, object]], comments: list[tuple[str, str]] = (),
+    both: list[str] = (),
 ) -> str:
     """The paragraph the keeper's Notes gains, saying what was merged in and
     keeping whatever the retiree's record said that the keeper's does not:
     fields that differ, and every comment a person wrote in its frontmatter
     (`comments`, as (the key it followed or '', the comment text)), since the
-    retiree's record file is about to be removed."""
+    retiree's record file is about to be removed. `both` is the files both
+    records listed, which an undo by hand leaves on this one too."""
     files = f'{n_files} file' + ('' if n_files == 1 else 's')
     claims = f'{n_claims} claim' + ('' if n_claims == 1 else 's')
     text = (f'Merged in from {retiree_label} on {date} with `fha source merge`: its {files} '
             f'and {claims} now belong to this source, and links to {retiree_shown} still '
-            'find it here.')
+            'find it here.' + (f' Both records listed {", ".join(both)}.' if both else ''))
     if differences:
         lines = [text, '', f'Where the record of {retiree_shown} said something this one '
                  'does not, it read:']
@@ -2710,9 +2765,33 @@ def _protection_gap(keeper_meta: dict, retiree_meta: dict) -> tuple[dict, dict] 
     protections he meant the merged record to have."""
     mine = _privacy_markers(keeper_meta)
     theirs = _privacy_markers(retiree_meta)
-    if not theirs or mine == theirs:
+    if not theirs or _with_dna_marker(mine) == _with_dna_marker(theirs):
         return None
     return mine, theirs
+
+
+def _with_dna_marker(markers: dict) -> dict:
+    """A record filed as DNA is `restricted: dna` whether or not it has the
+    line: `fha source set --type dna` writes both, and an old one may lack it."""
+    return {'restricted': 'dna', **markers} if 'source_type' in markers else markers
+
+
+def _restricted_as_dna(mark: str | None) -> str:
+    """The `restricted:` a record gets when he files it as DNA: `dna`, unless
+    he keeps it `by-request` already (SPEC §19)."""
+    return 'by-request' if mark == 'by-request' else 'dna'
+
+
+def _same_protection_command(shown: str, has: dict, other: dict) -> str | None:
+    """The one command that gives the record `shown`, which carries `has`,
+    the protection of the other one; None when no command does."""
+    as_dna = has if 'source_type' in has else {     # DNA already: the command changes nothing
+        **has, 'source_type': 'dna', 'restricted': _restricted_as_dna(has.get('restricted'))}
+    for after, verb in ((as_dna, f'set {shown} --type dna'),
+                        ({'restricted': 'true', **has}, f'restrict {shown}')):
+        if after == _with_dna_marker(other):
+            return f'{fha_launcher()} source {verb}'
+    return None
 
 
 def _markers_shown(markers: dict) -> str:
@@ -2768,8 +2847,9 @@ def run_source_merge(
       - files (see `_plan_merge_files`): documents moved into the keeper's
         own folder (made, with the keeper's file moved in, when the keeper
         was one flat file) under their own names in the keeper's grammar,
-        with a role; photos never renamed; every embedded `SOURCE:` keyword
-        changed to the keeper's;
+        with a role; photos never renamed; a file both records list left as
+        the keeper lists it; every embedded `SOURCE:` keyword changed to the
+        keeper's;
       - claims, ids unchanged, into the keeper's `## Claims`;
       - `## Notes`, `## Stories` and any other section, appended to the
         keeper's section of the same name, with a dated paragraph in Notes
@@ -2787,9 +2867,9 @@ def run_source_merge(
     accepted claims whose people do not overlap at all (a merged person
     counts as its survivor; likely two different records, and the people are
     named), a retiree carrying a privacy marker the keeper does not carry the
-    same way (`_protection_gap`), a claim id on both, a file listed on both,
-    twice on the retiree, in neither asset root or missing from disk, a file
-    carrying a third source's keyword, a photo whose keyword cannot be read.
+    same way (`_protection_gap`), a claim id on both, a file listed twice on
+    the retiree, in neither asset root or missing from disk, a file carrying
+    a third source's keyword, a photo whose keyword cannot be read.
 
     Transaction: renames, keyword writes, the keeper's rewrite and the
     retiree's removal run in that order, each with its undo step; any
@@ -2890,13 +2970,16 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
     gap = _protection_gap(keeper_meta, retiree_meta)
     if gap is not None:
         mine, theirs = gap
+        command = (_same_protection_command(keeper_shown, mine, theirs)
+                   or _same_protection_command(retiree_shown, theirs, mine))
         raise _MergeRefused(
             f'the two records are protected differently from shared output: '
             f'{keeper_label} has {_markers_shown(mine)}, and {retiree_label} has '
             f'{_markers_shown(theirs)}. A merge cannot choose between them for you. Decide '
-            'which protection the merged record should carry, write those same lines on '
-            f'both records ({keeper_path.name} and {retiree_path.name}), then run the merge '
-            'again. Nothing was written.')
+            'which protection the merged record should carry and give both records the same ('
+            + (f'`{command}` makes them agree' if command else
+               f'write the same lines in {keeper_path.name} and {retiree_path.name}')
+            + '), then run the merge again. Nothing was written.')
     keeper_cids = [normalize_id(str(c.get('id'))) for c in keeper_claims
                    if isinstance(c, dict) and c.get('id')]
     retiree_cids = [normalize_id(str(c.get('id'))) for c in retiree_claims
@@ -2919,6 +3002,9 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
         archive_root, fha_config, keeper_sid=keeper_sid, retiree_sid=retiree_sid,
         keeper_meta=keeper_meta, keeper_path=keeper_path, keeper_text=keeper_text,
         retiree_meta=retiree_meta, retiree_path=retiree_path, warnings=warnings)
+
+    pictures = _pictures_by_id(archive_root, ((retiree_sid, retiree_meta), (keeper_sid, keeper_meta)),
+                               plans, first_move)
 
     # ── The keeper's new text, built and checked before anything is written ──
     today = _merge_today()
@@ -2950,7 +3036,7 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
                                  _as_list(retiree_meta.get('external_links')), _url_key),
         'ai_passes': _union(_as_list(keeper_meta.get('ai_passes')),
                             _as_list(retiree_meta.get('ai_passes')), repr),
-        'files': [p['entry'] for p in plans],
+        'files': [p['entry'] for p in plans if p['entry']],
         'merged_from': [*_as_list(retiree_meta.get('merged_from')), {
             'source': retiree_shown,
             'title': str(retiree_meta.get('title') or ''),
@@ -2961,6 +3047,7 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
                       if first_move is not None else [])
                      + [{'from': p['alias'], 'to': p['new_alias']} for p in plans],
             'claims': [fmt_id_display(c) for c in retiree_cids],
+            **({'pictures': pictures} if pictures else {}),
         }],
     }
     planned_meta = dict(keeper_meta)
@@ -2973,6 +3060,8 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
         planned_meta[key] = all_items
 
     lines = _merge_claims_text(lines, retiree_text.split('\n'), cr)
+    differences = _differing_fields(keeper_meta, retiree_meta) + [
+        (p['alias'], p['said']) for p in plans if p['said']]
 
     span = frontmatter_fence_span(lines)
     body_start = span[1] + 1
@@ -2985,8 +3074,8 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
     paragraph = _merge_notes_paragraph(
         retiree_label=retiree_label, retiree_shown=retiree_shown, date=today.isoformat(),
         n_files=len(plans), n_claims=len(retiree_cids),
-        differences=_differing_fields(keeper_meta, retiree_meta),
-        comments=_frontmatter_comment_pairs(retiree_lines))
+        differences=differences, comments=_frontmatter_comment_pairs(retiree_lines),
+        both=[p['new_alias'] for p in plans if not p['entry']])
     lines, _, _ = append_paragraph_to_section(
         lines, body_start, 'Notes', paragraph, cr, is_placeholder=source_notes_is_unfilled)
     for piece in private_pieces:
@@ -3086,7 +3175,10 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
         keyword = (f', and set its SOURCE: keyword to {keeper_shown}'
                    if p['add'] or p['remove'] else '')
         role = _role_said(p)
-        if p['placeholder']:
+        if not p['entry']:
+            result.add('info', f'  leave {p["alias"]} where it is, name unchanged (both records '
+                               f'list it){keyword}')
+        elif p['placeholder']:
             result.add('info', f'  list {p["alias"]} (a placeholder, not on disk) on '
                                f'{keeper_shown}{role}')
         elif p['dest'] != p['src']:
@@ -3120,8 +3212,7 @@ def _run_source_merge(archive_root: Path, fha_config: dict, keeper_id: str,
                        'still find it) and add a merged_from: entry'
                        + (', and add ' + ', '.join(gained) if gained else ''))
     result.add('info', f"  write in the Notes of {keeper_shown} what was merged"
-                       + (' and where the two records differ'
-                          if _differing_fields(keeper_meta, retiree_meta) else '')
+                       + (' and where the two records differ' if differences else '')
                        + ('; add ' + ', '.join(moved_sections) + f' from {retiree_shown} to '
                           f'the same sections of {keeper_shown}' if moved_sections else ''))
     result.add('info', f'  remove the record {retiree_path.name}')
@@ -4024,7 +4115,7 @@ def run_source_set(
             expected['source_type'] = source_type
             said.append(f'type: {old_type or "(none)"} -> {source_type}')
             mark = _restricted_marker(meta)
-            if source_type == 'dna' and mark not in ('dna', 'by-request'):
+            if source_type == 'dna' and mark != _restricted_as_dna(mark):
                 # DNA never goes into anything shared (SPEC §19, lint E017), so
                 # the mark `fha process --type dna` writes is written here too.
                 put('restricted', ['restricted: dna'])

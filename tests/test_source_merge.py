@@ -10,9 +10,10 @@ its notes, people, links and AI passes; it lists the retiree's id in
 
 Covered here: the documents-root happy path, where each moved file lands
 (the kept source's folder, its own name, its role: #819), the photos-root
-keyword-only path, each refusal (with nothing written, and the same refusal under
---dry-run), --dry-run writing nothing, and a failure part-way through rolling
-everything back.
+keyword-only path, a file both records list, each refusal (with nothing written,
+and the same refusal under --dry-run), --dry-run writing nothing, and a failure
+part-way through rolling everything back; and what his pages and questions
+mean when they still name the record that went.
 
 exiftool is never called: a fake keyword store, keyed by each file's bytes so
 it follows a rename, stands in for `source._merge_read_keywords` and
@@ -25,6 +26,8 @@ import contextlib
 import datetime
 import io
 import os
+import re
+import shlex
 import sys
 import tempfile
 import unittest
@@ -33,9 +36,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
+import claim
+import index
+import lint
 import source
+import views
+import wikitree
 from _lib import (EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS,
-                  ExiftoolUnavailableError, apply_private_fence, read_record)
+                  ExiftoolUnavailableError, apply_private_fence, fha_launcher, load_fha_yaml,
+                  read_record)
 
 KEEP = 's-2b3c4d5e6f'
 RETIRE = 's-7q2x9c4m1k'
@@ -372,6 +381,92 @@ class PhotosMergeTests(MergeTestCase):
         self.assertEqual(self._snapshot(), before)
 
 
+class FileOnBothRecordsTests(MergeTestCase):
+    """Two records of one photo, or of one document, each list the same file.
+    The file stays as the kept record has it, and only the code inside it
+    changes. Before, the merge refused and asked him to take it off one of
+    the records by hand first."""
+
+    PHOTO = 'photos/1880/portrait.jpg'
+    MINE = {'file': PHOTO, 'role': 'front', 'is_primary': 'true'}
+
+    def _one_photo(self, *, on_retiree: str = '', keywords=(f'SOURCE: {RETIRE}', THOMAS)) -> tuple[Path, Path, Path]:
+        photo = self._put(self.photos / '1880' / 'portrait.jpg', b'\xff\xd8 one', list(keywords))
+        keeper = self._write(f'sources/photos/cabinet-card_{KEEP}.md', _record(
+            KEEP, title='Cabinet card', citation='Portrait, family album.', files=[
+                f'  - file: {self.PHOTO}', '    role: front', '    is_primary: true'], claims=[], people=[THOMAS]))
+        retiree = self._write(f'sources/photos/studio-portrait_{RETIRE}.md', _record(
+            RETIRE, title='Studio portrait', citation='Portrait, family album.', files=[
+                f'  - file: {self.PHOTO}', '    is_primary: true', *on_retiree.splitlines()],
+            claims=[], people=[THOMAS]))
+        return keeper, retiree, photo
+
+    def _files(self, keeper: Path) -> list[dict]:
+        return [{k: str(v).lower() if k == 'is_primary' else v for k, v in f.items()}
+                for f in read_record(keeper)['meta']['files']]
+
+    def test_a_photo_stays_and_takes_the_kept_records_code(self) -> None:
+        keeper, retiree, photo = self._one_photo()
+        rc, out, err = self._run(KEEP, RETIRE, '--dry-run')
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertIn(f'  leave {self.PHOTO} where it is, name unchanged (both records list it), and set '
+                      f'its SOURCE: keyword to {KEEP}\n', out)
+        self.assertTrue(retiree.exists())
+
+        rc, out, err = self._run(KEEP, RETIRE)
+
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertFalse(retiree.exists())
+        self.assertEqual(self.kw.of(photo), [THOMAS, f'SOURCE: {KEEP}'])
+        self.assertEqual(self._files(keeper), [self.MINE])
+        self.assertEqual(read_record(keeper)['meta']['merged_from'][0]['files'],
+                         [{'from': self.PHOTO, 'to': self.PHOTO}])
+        # What an undo by hand needs to know: the file was on this record too.
+        self.assertIn(f'Both records listed {self.PHOTO}.', keeper.read_text(encoding='utf-8'))
+
+    def test_what_only_the_other_record_said_of_it_goes_into_the_notes(self) -> None:
+        keeper, _retiree, _photo = self._one_photo(on_retiree='    role: back\n    original_filename: IMG_7.jpg')
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual(self._files(keeper), [self.MINE])
+        self.assertIn(f'- {self.PHOTO}: {{original_filename: IMG_7.jpg, role: back}}\n',
+                      keeper.read_text(encoding='utf-8'))
+        self.assertIn('where the two records differ', out)
+
+    def test_one_that_has_the_kept_records_code_is_not_written_to(self) -> None:
+        self._one_photo(keywords=(f'SOURCE: {KEEP}',))
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertEqual(self.kw.writes, [])
+
+    def test_what_refuses_any_other_file_refuses_this_one(self) -> None:
+        _keeper, _retiree, photo = self._one_photo(keywords=(f'SOURCE: {OTHER}',))
+        for why, says in (('a third record has it', f'fha find {OTHER}'), ('it cannot be read', 'exiftool'),
+                          ('it is not on disk', 'fha reconcile')):
+            with self.subTest(why):
+                self.kw.unavailable = why == 'it cannot be read'
+                if why == 'it is not on disk':
+                    photo.unlink()
+                before = self._snapshot()
+                rc, _out, err = self._run(KEEP, RETIRE)
+                self.assertEqual(rc, EXIT_ERRORS)
+                self.assertIn(says, err)
+                self.assertEqual(self._snapshot(), before)
+
+    def test_a_write_that_fails_puts_the_code_and_the_records_back(self) -> None:
+        keeper, retiree, photo = self._one_photo()
+        before = [path.read_text(encoding='utf-8') for path in (keeper, retiree)]
+
+        def failing(path, text):
+            raise OSError('simulated disk full')
+        source.write_text_exact_atomic = failing
+        rc, _out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_FAILURE)
+        self.assertIn('everything was put back', err)
+        self.assertEqual(sorted(self.kw.of(photo)), sorted([f'SOURCE: {RETIRE}', THOMAS]))
+        self.assertEqual([path.read_text(encoding='utf-8') for path in (keeper, retiree)], before)
+
+
 class RefusalTests(MergeTestCase):
     """Every refusal comes before the first write, the same under --dry-run."""
 
@@ -621,6 +716,54 @@ class PrivacyMarkerTests(MergeTestCase):
         self._set(retiree, 'source_type: letter', 'source_type: dna')
         self.assertIn('source_type: dna', self._refused())
 
+    def _named(self, verb: str) -> str:
+        """Run the `fha source` command of this verb the refusal names, then
+        the merge, which goes ahead. Returns the command."""
+        found = re.search(rf'`{re.escape(fha_launcher())} (source {verb} [^`]+)`', self._refused())
+        self.assertIsNotNone(found)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = source._standalone_main([*shlex.split(found.group(1))[1:],
+                                          '--root', str(self.archive)])
+        self.assertEqual(rc, EXIT_CLEAN)
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        return found.group(1)
+
+    def test_a_letter_merges_with_a_dna_record_once_it_is_filed_as_one(self) -> None:
+        # The DNA record is an old one, with no `restricted:` line of its own.
+        keeper, retiree = self._letters()
+        self._set(retiree, 'source_type: letter', 'source_type: dna')
+        self.assertEqual(self._named('set'), f'source set {KEEP} --type dna')
+        meta = read_record(self.archive / 'sources' / 'dna' / keeper.name)['meta']
+        self.assertEqual((meta['source_type'], meta['restricted']), ('dna', 'dna'))
+
+    def test_a_letter_merges_with_a_restricted_one_once_it_is_restricted(self) -> None:
+        keeper, retiree = self._letters()
+        self._set(retiree, 'created:', 'restricted: true\ncreated:')
+        self.assertEqual(self._named('restrict'), f'source restrict {KEEP}')
+        self.assertIn(read_record(keeper)['meta']['restricted'], (True, 'true'))
+
+    def test_a_letter_kept_by_request_stays_so_when_it_is_filed_as_dna(self) -> None:
+        keeper, retiree = self._letters()
+        self._set(keeper, 'created:', 'restricted: by-request\ncreated:')
+        self._set(retiree, 'source_type: letter', 'source_type: dna\nrestricted: by-request')
+        self.assertEqual(self._named('set'), f'source set {KEEP} --type dna')
+        meta = read_record(self.archive / 'sources' / 'dna' / keeper.name)['meta']
+        self.assertEqual((meta['source_type'], meta['restricted']), ('dna', 'by-request'))
+
+    def test_a_command_that_would_not_make_them_agree_is_not_named(self) -> None:
+        # Filing it as DNA leaves `by-request` on the first, and changes
+        # nothing on the second, which is DNA already.
+        keeper, retiree = self._letters()
+        self._set(retiree, 'source_type: letter', 'source_type: dna\nrestricted: dna')
+        plain = keeper.read_text(encoding='utf-8')
+        for mine in ('source_type: letter\nrestricted: by-request', 'source_type: dna\nrestricted: true'):
+            with self.subTest(mine):
+                keeper.write_text(plain.replace('source_type: letter', mine, 1), encoding='utf-8')
+                err = self._refused()
+                self.assertNotIn(' source ', err)
+                self.assertIn(f'write the same lines in {keeper.name} and {retiree.name}', err)
+
     def test_not_for_publication_retiree(self) -> None:
         _keeper, retiree = self._letters()
         self._set(retiree, 'created:', 'rights:\n  publication_ok: false\ncreated:')
@@ -637,6 +780,7 @@ class PrivacyMarkerTests(MergeTestCase):
         self.assertIn('`restricted: dna`', err)
         self.assertIn('`restricted: true`', err)
         self.assertNotIn('Add `', err)
+        self.assertNotIn('source restrict', err)
 
     def test_an_unmarked_retiree_takes_the_keepers_protection(self) -> None:
         keeper, _retiree = self._letters()
@@ -656,19 +800,28 @@ class PrivacyMarkerTests(MergeTestCase):
 class FileIdentityTests(MergeTestCase):
     """One file spelled two ways is still one file."""
 
-    def test_keepers_file_listed_on_the_retiree_in_other_capitals(self) -> None:
+    def test_a_document_both_list_in_other_capitals_stays_as_the_keeper_has_it(self) -> None:
         if os.path.normcase('A') == os.path.normcase('a'):
             spelled = f'documents/letter/Letter-from-aunt_{KEEP}.pdf'
         else:
             spelled = f'documents/letter/./letter-from-aunt_{KEEP}.pdf'
-        _keeper, retiree = self._letters()
+        keeper, retiree = self._letters()
+        mine = read_record(keeper)['meta']['files'][0]
         retiree.write_text(retiree.read_text(encoding='utf-8').replace(
             'files:\n', f'files:\n  - file: {spelled}\n    role: copy\n', 1), encoding='utf-8')
-        before = self._snapshot()
         rc, out, err = self._run(KEEP, RETIRE)
-        self.assertEqual(rc, EXIT_ERRORS, out + err)
-        self.assertIn('listed on both records', err)
-        self.assertEqual(self._snapshot(), before)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        self.assertIn(f'leave {spelled} where it is, name unchanged (both records list it)', out)
+        files = read_record(keeper)['meta']['files']
+        self.assertEqual(files[0], mine)
+        # The three files only the other record had, beside it.
+        self.assertEqual([f['file'] for f in files[1:]], [
+            f'documents/letter/{name}' for name in (
+                f'aunt-letter-copy-b_{KEEP}.pdf', f'aunt-letter-copy-page-2_{KEEP}.jpg',
+                f'aunt-letter-copy-transcript_{KEEP}.md')])
+        for f in files:
+            self.assertTrue((self.docs / str(f['file']).removeprefix('documents/')).is_file(), f)
+        self.assertIn(f'- {spelled}: {{role: copy}}\n', keeper.read_text(encoding='utf-8'))
 
     def test_one_file_listed_twice_on_the_retiree_refuses_in_the_dry_run_too(self) -> None:
         if os.path.normcase('A') == os.path.normcase('a'):
@@ -1159,6 +1312,64 @@ class FilePlacementTests(MergeTestCase):
         rc, out, err = self._run(KEEP, RETIRE)
         self.assertEqual(rc, EXIT_CLEAN, out + err)
         self.assertEqual(codes() - before, set())
+
+
+class OldCodeTests(MergeTestCase):
+    """His own pages and questions still name the record that went. Every
+    command takes its code for the record that was kept (SPEC §9)."""
+
+    HOME, DEATH = 'c-1a2b3c4d5e', 'c-6f7g8h9jka'
+
+    def join(self, status: str = 'accepted', marker: str = '') -> None:
+        """The second letter says when Thomas died, and is folded into the
+        first. His page cites it in the summary and in the biography."""
+        keeper, retiree = self._letters()
+        for path in (keeper, retiree):
+            path.write_text(path.read_text(encoding='utf-8').replace(
+                'status: accepted', f'status: {status}').replace(
+                'created: 2026', f'{marker}created: 2026').replace(
+                '  id: c-6f7g8h9jka\n  type: residence\n',
+                '  id: c-6f7g8h9jka\n  type: death\n  date: 1912-04-20\n'), encoding='utf-8')
+        self._write(f'people/hartley__thomas_edward_{THOMAS}.md', (
+            f'---\nid: {THOMAS}\nname: Thomas Edward Hartley\nsex: M\nliving: false\ntier: curated\n---\n\n'
+            f'# Thomas Edward Hartley\n\n**Died:** 20 April 1912 [[{RETIRE}]]\n\n## Biography\n'
+            f'He wrote home from Fairview, and died on 20 April 1912 [[{RETIRE}]].\n'))
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_CLEAN, out + err)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index.build_index(self.archive, load_fha_yaml(self.archive))
+
+    def test_a_fact_his_page_cites_by_it_is_not_offered_again(self) -> None:
+        self.join()
+        with contextlib.redirect_stdout(io.StringIO()):
+            views.run_draft_queue(self.archive, person_id=THOMAS)
+        [queue] = (self.archive / 'people').glob('*_draft-queue_*.md')
+        self.assertIn('All accepted claims are cited in the profile.', queue.read_text(encoding='utf-8'))
+
+    def test_his_summary_line_is_still_backed_by_the_record(self) -> None:
+        self.join()
+        findings, _registry = lint._run_lint_core(self.archive, load_fha_yaml(self.archive))
+        self.assertEqual([f.message for f in findings if f.code == 'W104'], [])
+
+    def test_the_wikitree_text_gives_the_citation_of_the_record_that_was_kept(self) -> None:
+        self.join()
+        text = wikitree.run_wikitree(self.archive, THOMAS)['text']
+        self.assertIn(f'died on 20 April 1912 <ref name="{KEEP}"/>.', text)
+        self.assertIn(f'<ref name="{KEEP}">Letter, family collection.</ref>', text)
+        self.assertNotIn('not found', text)
+
+    def test_the_wikitree_text_stops_at_a_restricted_record_cited_by_it(self) -> None:
+        self.join(marker='restricted: true\n')
+        self.assertEqual(wikitree.run_wikitree(self.archive, THOMAS)['status'], 'restricted-sources')
+
+    def test_a_death_an_open_question_doubts_is_not_accepted_with_the_others(self) -> None:
+        self.join('suggested')
+        (self.archive / 'notes').mkdir()
+        self._write('notes/questions.md', (
+            '# Open Questions\n\n## Q: Is the Thomas who died in 1912 ours?\n- status: open\n'
+            f'- refs: [{THOMAS}, {RETIRE}]\n'))
+        result = claim.run_claim_batch(self.archive, claim_ids=[self.HOME, self.DEATH], status='accepted')
+        self.assertEqual(result.data['held'], [self.DEATH])
 
 
 class MergedPersonTests(MergeTestCase):
