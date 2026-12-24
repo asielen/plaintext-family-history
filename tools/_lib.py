@@ -2647,10 +2647,15 @@ class PlaceReader:
     A registered place is read by its whole path (`_registered_place_parts`)
     and by each path its `history:` records, a written-out one by its words.
     Reads `places` (id, name, hierarchy, within) and, when the index has
-    them, `place_names` and `place_history`."""
+    them, `place_names` and `place_history`.
+
+    Weighing the records of one fact also asks which source a derivative
+    was made from, and that is read from the source's own file: `obtained`
+    remembers it, so a batch opens each such file once."""
 
     def __init__(self, conn: Any):
         self.conn = conn
+        self.obtained = _index_source_obtained(conn)
         self._chains: dict[str, list[str]] = {}
         self._paths: dict[str, list[tuple[str, ...]]] = {}
         self._history: dict[str, list[tuple[str, ...]]] | None = None
@@ -3287,8 +3292,8 @@ def vital_pick_order(conn: Any, rows: Any,
     `person_id`; each person's facts are weighed apart. Weigh exactly the
     rows the caller will pick from, so a withheld record never tips the
     pick. `obtained` reads the source a derivative was made from (its s-id
-    -> the original's s-id or ''); by default it reads the derivative's
-    record file. `copy_groups` is `source_copy_groups(conn)` when the
+    -> the original's s-id or ''); by default `places` reads the
+    derivative's record file. `copy_groups` is `source_copy_groups(conn)` when the
     caller has it already (a site build asks once per person), and `places`
     its `PlaceReader`; by default each is read from the index.
 
@@ -3297,7 +3302,8 @@ def vital_pick_order(conn: Any, rows: Any,
     """
     rows = list(rows)
     recs = _vital_support_records(conn, rows)
-    reader = obtained or _index_source_obtained(conn)
+    places = places or PlaceReader(conn)
+    reader = obtained or places.obtained
     couples: dict[str, frozenset] = {}
     groups: dict[tuple[str, Any], dict[str, dict]] = {}
     for r in rows:
@@ -3322,7 +3328,6 @@ def vital_pick_order(conn: Any, rows: Any,
         groups.setdefault((person, rec.get('type')), {})[cid] = rec
     # Copies of one record (`copy_of:`) weigh as one (`fact_evidence_key`).
     fill_copy_groups(conn, recs.values(), copy_groups)
-    places = places or PlaceReader(conn)
 
     ranks: dict[tuple[str, str], int] = {}
     for (person, _ctype), by_id in groups.items():
@@ -9867,9 +9872,14 @@ def yaml_edtf(value: str) -> str:
 
 
 def _coerce_yaml(obj: Any) -> Any:
-    """Recursively coerce YAML scalars to types the index expects."""
+    """Recursively coerce YAML scalars to types the index expects.
+
+    The field names (`value`, `persons`, ...) are the same few words in every
+    record, so all records share one copy of each: `fha lint` holds every
+    claim of the archive at once."""
     if isinstance(obj, dict):
-        return {k: _coerce_yaml(v) for k, v in obj.items()}
+        return {sys.intern(k) if type(k) is str else k: _coerce_yaml(v)
+                for k, v in obj.items()}
     if isinstance(obj, list):
         return [_coerce_yaml(v) for v in obj]
     if isinstance(obj, bool):
@@ -15928,6 +15938,11 @@ def site_data_says_image_unsaved(path: Path) -> bool:
         data = json.loads(_decode_text_file(Path(path).read_bytes()))
     except (OSError, ValueError):
         return False
+    return _parsed_site_data_says_image_unsaved(data)
+
+
+def _parsed_site_data_says_image_unsaved(data: Any) -> bool:
+    """`site_data_says_image_unsaved` for a file already read and parsed."""
     if not isinstance(data, dict):
         return False
     rec = data.get('record')
@@ -15942,13 +15957,15 @@ def site_data_says_image_unsaved(path: Path) -> bool:
         for p in photos)
 
 
-def unsaved_image_checker(archive_root: Path, fha_config: dict):
+def unsaved_image_checker(archive_root: Path, fha_config: dict,
+                          known: dict[str, bool] | None = None):
     """An `image_unsaved(role, path)` for files_carry_searchable_text.
 
     Reads a `.json` entry (resolved through the archive's roots) only when
-    asked, and only once.
+    asked, and only once. `known` holds the answers a `site_data_reader`
+    noted while it had the files open, so those are not opened again.
     """
-    seen: dict[str, bool] = {}
+    seen: dict[str, bool] = {} if known is None else known
 
     def image_unsaved(role: str, path: str) -> bool:
         if _entry_suffix(path) != '.json':
@@ -16567,19 +16584,36 @@ def source_site_collection(meta: dict, read_site_data) -> tuple[str, str] | None
     return next(iter(found)) if len(found) == 1 else None
 
 
-def site_data_reader(archive_root: Path, fha_config: dict):
+def site_data_reader(archive_root: Path, fha_config: dict,
+                     image_unsaved: dict[str, bool] | None = None):
     """A `read_site_data(path)` for source_site_collection: a `.json` entry,
-    resolved through the archive's roots, read once; None when unreadable."""
+    resolved through the archive's roots, read once; None when unreadable.
+
+    It keeps the data of every file it read, about 50 KB each, so make a new
+    one for each source: kept for a whole archive they fill the memory.
+    `image_unsaved` collects, for each file read, what
+    `site_data_says_image_unsaved` answers for it."""
     seen: dict[str, dict | None] = {}
 
     def read(path: str):
         if _entry_suffix(path) != '.json':
             return None
         if path not in seen:
+            seen[path] = None
             try:
-                seen[path] = json.loads(resolve_path(path, fha_config, archive_root).read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                seen[path] = None
+                raw = resolve_path(path, fha_config, archive_root).read_bytes()
+            except (OSError, ValueError):   # ValueError: a mistyped path no system can open
+                return None
+            loose = None
+            try:
+                seen[path] = loose = json.loads(raw.decode('utf-8'))
+            except ValueError:
+                # Not UTF-8: no data for this reader. The other question also
+                # reads a file saved in an older encoding.
+                with contextlib.suppress(ValueError):
+                    loose = json.loads(_decode_text_file(raw))
+            if image_unsaved is not None:
+                image_unsaved[path] = _parsed_site_data_says_image_unsaved(loose)
         return seen[path]
 
     return read
@@ -16794,23 +16828,32 @@ class PageTextCache:
     Disposable like everything in `.cache/`: delete it and the next search
     rebuilds it. A missing, read-only or damaged cache only costs speed - the
     page is parsed as before and the search answers the same.
+
+    A damaged cache is noticed where the bad part is read, and started afresh
+    then. `check_whole=True` reads the whole file through once to look for
+    damage: minutes on a large archive, so only the full `fha index` asks.
     """
 
-    def __init__(self, archive_root: Path) -> None:
+    def __init__(self, archive_root: Path, check_whole: bool = False) -> None:
         self.conn: sqlite3.Connection | None = None
-        path = Path(archive_root) / '.cache' / 'page-text.sqlite'
+        self._path = Path(archive_root) / '.cache' / 'page-text.sqlite'
+        self._started_afresh = False
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.parent.mkdir(parents=True, exist_ok=True)
         except OSError:
             return
+        self._open(check_whole)
+
+    def _open(self, check_whole: bool = False) -> None:
         # A damaged cache file (a crash mid-write, a bad disk sector) would
         # otherwise make every search re-read every page, forever. It is
         # disposable, so it is deleted and started afresh, once.
+        path = self._path
         for _attempt in range(2):
             conn = None
             try:
                 conn = sqlite3.connect(str(path))
-                self._prepare(conn)
+                self._prepare(conn, check_whole)
                 self.conn = conn
                 return
             except sqlite3.OperationalError:
@@ -16829,9 +16872,9 @@ class PageTextCache:
                     return
 
     @staticmethod
-    def _prepare(conn: sqlite3.Connection) -> None:
-        """Check the file is a sound cache of this version, or make it one."""
-        if conn.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
+    def _prepare(conn: sqlite3.Connection, check_whole: bool) -> None:
+        """Check the file is a cache of this version, or make it one."""
+        if check_whole and conn.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
             raise sqlite3.DatabaseError('page-text cache is damaged')
         if conn.execute('PRAGMA user_version').fetchone()[0] != _PAGE_TEXT_CACHE_VERSION:
             conn.execute('DROP TABLE IF EXISTS page_text')
@@ -16840,41 +16883,56 @@ class PageTextCache:
             'CREATE TABLE IF NOT EXISTS page_text ('
             'path TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, text TEXT)')
 
-    def _cached(self, path: Path, st: os.stat_result) -> str | None:
+    def _start_afresh(self) -> None:
+        """Delete a cache file found damaged while in use and begin a new one.
+        Once per run: damaged again, the disk is bad, and the rest of the run
+        reads its pages with no cache."""
+        self.conn.close()
+        self.conn = None
+        if self._started_afresh:
+            return
+        self._started_afresh = True
+        try:
+            for name in (self._path.name, self._path.name + '-journal'):
+                self._path.with_name(name).unlink(missing_ok=True)
+        except OSError:
+            return   # another program has it open (Windows)
+        self._open()
+
+    def _execute(self, sql: str, values: tuple) -> tuple | None:
+        """Run one statement and return its first row; None when there is no
+        row or the cache cannot be used."""
         if self.conn is None:
             return None
         try:
-            row = self.conn.execute(
-                'SELECT mtime_ns, size, text FROM page_text WHERE path = ?',
-                (os.path.abspath(path),)).fetchone()
-        except sqlite3.Error:
+            return self.conn.execute(sql, values).fetchone()
+        except sqlite3.OperationalError:
+            return None   # read-only, locked or full: the page is parsed instead
+        except sqlite3.DatabaseError:
+            self._start_afresh()   # SQLite read a damaged part of the file
             return None
-        if row and row[0] == st.st_mtime_ns and row[1] == st.st_size:
-            return row[2] or ''
-        return None
 
     def is_fresh(self, path: Path) -> bool:
-        """Is this page's text already kept, unchanged since it was read?"""
+        """Is this page's text already kept, unchanged since it was read?
+
+        Leaves the text itself on the disk: it is most of the cache file."""
         try:
-            return self._cached(path, Path(path).stat()) is not None
-        except OSError:
+            st = Path(path).stat()
+        except (OSError, ValueError):   # ValueError: a mistyped path no system can open
             return True   # a page that cannot be read costs no parsing
+        return self._execute('SELECT mtime_ns, size FROM page_text WHERE path = ?',
+                             (os.path.abspath(path),)) == (st.st_mtime_ns, st.st_size)
 
     def text(self, path: Path) -> str:
         """The page's searchable text, parsed only when it changed. Raises OSError."""
         st = Path(path).stat()   # before reading: a save in between reads as changed
         key = os.path.abspath(path)
-        cached = self._cached(path, st)
-        if cached is not None:
-            return cached
+        row = self._execute('SELECT mtime_ns, size, text FROM page_text WHERE path = ?', (key,))
+        if row and row[:2] == (st.st_mtime_ns, st.st_size):
+            return row[2] or ''
         text = read_searchable_text(path)
-        if self.conn is not None:
-            try:
-                self.conn.execute(
-                    'INSERT OR REPLACE INTO page_text VALUES (?, ?, ?, ?)',
-                    (key, st.st_mtime_ns, st.st_size, text))
-            except sqlite3.Error:
-                pass   # read-only or full: the answer is unchanged, only slower
+        self._execute('INSERT OR REPLACE INTO page_text VALUES (?, ?, ?, ?)',
+                      (key, st.st_mtime_ns, st.st_size, text))
         return text
 
     def forget_all_but(self, keep: set[str]) -> None:
@@ -16903,16 +16961,24 @@ class PageTextCache:
 
 def warm_page_text_cache(
     archive_root: Path, fha_config: dict, on_many=None, many: int = 20,
+    only: list[Path] | None = None,
 ) -> int:
     """Read every new or changed saved page into the page cache. Returns how many.
+
+    `only` names the files to look at, for a quick update that knows which
+    sources changed: no other source's page is looked at, the cache is not
+    checked for damage as a whole, and no page is dropped from it. Nothing is
+    lost by that. A search takes its pages from the documents folder and
+    compares each one's size and date, so a page replaced by hand is read
+    again then, and the words of a deleted one are never found.
 
     The `fha index` command runs this (`fha serve` and `fha report` rebuild
     through build_index and do not), and the capture and filing skills run
     `fha index` afterwards, so the first search after a batch of captured
     records is as fast as the next one
     rather than spending half a minute reading the new pages while the person
-    at the keyboard wonders whether it has hung. Pages no longer in the
-    documents folder are dropped from the cache. Quiet, and never a failure:
+    at the keyboard wonders whether it has hung. Without `only`, pages no
+    longer in the documents folder are dropped from the cache. Quiet, and never a failure:
     a missing documents folder or a read-only `.cache/` just leaves the work
     to the search. `on_many(n)` is called first when more than `many` pages
     need reading, so the caller can say why this run takes longer.
@@ -16920,9 +16986,10 @@ def warm_page_text_cache(
     docs = resolve_path('documents', fha_config, archive_root)
     if not docs.is_dir():
         return 0
-    pages = [p for p in walk_documents(docs) if is_markup_text_file(p)]
-    cache = PageTextCache(archive_root) if pages or (
-        Path(archive_root) / '.cache' / 'page-text.sqlite').exists() else None
+    whole = only is None
+    pages = [p for p in (walk_documents(docs) if whole else only) if is_markup_text_file(p)]
+    cache = PageTextCache(archive_root, check_whole=whole) if pages or (whole and (
+        Path(archive_root) / '.cache' / 'page-text.sqlite').exists()) else None
     if cache is None or cache.conn is None:
         return 0
     read = 0
@@ -16936,7 +17003,8 @@ def warm_page_text_cache(
                 read += 1
             except OSError:
                 continue
-        cache.forget_all_but({os.path.abspath(p) for p in pages})
+        if whole:
+            cache.forget_all_but({os.path.abspath(p) for p in pages})
     finally:
         cache.close()
     return read
@@ -32620,7 +32688,13 @@ def kin_graph(conn: sqlite3.Connection,
     subtype, source_id and status (the last three from the backing claim; None
     when the claim is not in the index). Each pair from a half-sibling claim
     is asked too, as a row with rel 'sibling'. Works whatever the
-    connection's row_factory is."""
+    connection's row_factory is.
+
+    Reads every person and every tie in the index, so a run that asks about
+    many people builds one and passes it along (`kin=`). It is a copy, right
+    only until the `persons`, `relationships`, `claims` or `claim_persons`
+    rows change: keep it for one run over one unchanged index, and never on
+    anything that outlives the run (`fha serve` answers for days)."""
     def _dicts(cur) -> list[dict]:
         cols = [d[0] for d in cur.description]
         # A dict-like row (a caller's own row_factory) gives its keys when
@@ -37996,9 +38070,8 @@ def family_life_events(
     the rule `fha relate` uses); a caller building many pages passes one
     built once with the same edge test, else one is built here.
     `obtained` reads the source a derivative record was made from, for
-    weighing the records of one fact (`vital_pick_order`); a caller
-    building many pages passes one that caches, else one is made here and
-    reads each source once per call. `family` is `close_family`'s answer for
+    weighing the records of one fact (`vital_pick_order`); by default
+    `places` reads each such source once. `family` is `close_family`'s answer for
     the person under the same tests, when the caller already has it.
     `places` holds the records' places against each other; a caller building
     many pages passes one, so the registry is read once.
@@ -38052,8 +38125,8 @@ def family_life_events(
             out.append(r)
         return out
 
-    reader = obtained or _index_source_obtained(conn)
     places = places or PlaceReader(conn)
+    reader = obtained or places.obtained
 
     # A dated record he accepted is picked over a parked one, however exact
     # the parked date: in his private preview the birth he accepted must not
