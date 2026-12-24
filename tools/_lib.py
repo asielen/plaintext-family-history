@@ -29972,7 +29972,10 @@ def fold_accents(text: str) -> str:
     `name:` always keeps the full spelling (SPEC §13 - "the filename is only
     a sort handle").
     """
-    folded = unicodedata.normalize('NFKD', str(text or '').translate(ACCENT_FOLD))
+    text = str(text or '')
+    if text.isascii():      # no accents to fold, as in most names
+        return text
+    folded = unicodedata.normalize('NFKD', text.translate(ACCENT_FOLD))
     return ''.join(c for c in folded if not unicodedata.combining(c))
 
 
