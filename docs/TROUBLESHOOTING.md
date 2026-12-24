@@ -45,6 +45,8 @@ If the computer is often off or asleep at that time, right-click the task in the
 
 That runs it every night at 2:30 a.m. If it never seems to run, use the line `fha index --schedule-help` prints instead: it also tells cron where your Python is. On a Mac, an archive in Documents or Desktop also needs cron to have Full Disk Access (System Settings, Privacy & Security, Full Disk Access; click **+**, press Command+Shift+G and type `/usr/sbin/cron`).
 
+**Have the whole archive checked at night too.** On a big archive `fha report` shows what the last whole check found, so to have a new one every morning on Windows, make a second task the same way, half an hour later, with `lint` in the **Add arguments** box. On a Mac or Linux, add a second line in `crontab -e`: `0 3 * * * cd "/Users/you/Family Archive" && ./fha lint >/dev/null 2>&1`.
+
 **When another command is running.** `--no-wait` means that if another fha command is working on the archive at that moment (a website build you left running, say), the nightly run does nothing that night instead of waiting in line. The next night picks up every change.
 
 **How to check it ran.** Run `fha doctor`. Its `index` line says `fresh` when the index has caught up with your files. On Windows, the **Task Scheduler Library** also shows the task's **Last Run Result**: `(0x0)` means it ran; `(0x1)` means it ran but something in a record needs a look, and running `fha index` yourself names it; `(0x3)` means it was skipped or could not start, and running `fha index --catch-up --no-wait` yourself says why. A task set up earlier with `--changed` still works; change it to `--catch-up` to have the full rebuild happen overnight too.

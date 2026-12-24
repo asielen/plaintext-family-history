@@ -12586,7 +12586,12 @@ def parse_questions(archive_root: Path, *, on_decode_error=None) -> dict[str, di
 
     people_root = archive_root / 'people'
     if people_root.exists():
-        for rpath in sorted(people_root.rglob('*.md')):
+        # What each research file asks is kept between runs (`FileScanCache`),
+        # so only the files saved since are read.
+        cache = FileScanCache(archive_root, 'research_questions.json')
+        for folder, entry in sorted(_scan_md_entries(people_root), key=_entry_order):
+            rpath = Path(entry.path)
+            rel = f'{folder}{entry.name}'
             # Two passes on purpose. The filename can only ever NARROW this set
             # (nothing outside SPEC §13's kind slot is a research file), so the
             # record is read only for the handful of files that could be one -
@@ -12598,16 +12603,24 @@ def parse_questions(archive_root: Path, *, on_decode_error=None) -> dict[str, di
             # relatives; question entries live in the research companion).
             if not is_person_file_kind(rpath, 'research'):
                 continue
-            try:
-                meta = read_record(rpath)['meta']
-            except Exception:
-                meta = {}
-            if not is_person_file_kind(rpath, 'research', meta):
-                continue
-            text = read_text_or_report(rpath, on_decode_error=on_decode_error)
-            if text is None:
-                continue
-            _merge(rpath, text)
+            st = _entry_stat(entry)
+            hit, found = cache.get(rel, st)
+            if not (hit and isinstance(found, list)):
+                text = read_text_or_report(rpath, on_decode_error=on_decode_error)
+                if text is None:
+                    continue   # never kept: its warning is due every time
+                try:
+                    meta = read_record(rpath)['meta']
+                except Exception:
+                    meta = {}
+                # Pairs, in the order he wrote them.
+                found = ([list(pair) for pair in parse_question_blocks(text).items()]
+                         if is_person_file_kind(rpath, 'research', meta) else [])
+                cache.put(rel, st, found)
+            for heading, info in found:
+                out[f'people/{rel} :: {heading}'] = {
+                    **info, 'heading': heading, 'file': f'people/{rel}'}
+        cache.save()
 
     return out
 
@@ -15284,6 +15297,20 @@ class FileScanCache:
         if st is not None and st.st_mtime_ns < self._recent_ns:
             self._new[rel] = [st.st_mtime_ns, st.st_size, answer]
             self._stored = True
+
+    def judge(self, rel: str, entry: os.DirEntry, encoding: str,
+              rule: Callable[[str], bool]) -> bool:
+        """`rule` of the file's text, read only when its size or time changed.
+        A file that will not open is False, and never kept: it may open next time."""
+        st = _entry_stat(entry)
+        hit, answer = self.get(rel, st)
+        if not (hit and isinstance(answer, bool)):
+            try:
+                answer = rule(Path(entry.path).read_text(encoding=encoding, errors='ignore'))
+            except OSError:
+                return False
+            self.put(rel, st, answer)
+        return answer
 
     def keep_unseen(self) -> None:
         """Before `save`: also keep the entries of files this scan did not
@@ -18616,6 +18643,17 @@ def claim_source_lookup(conn: Any) -> Callable[[str], str | None]:
             cache[rid] = normalize_id(str(rows[0][0])) if len(rows) == 1 and rows[0][0] else None
         return cache[rid]
     return lookup
+
+
+def person_body_facts(body: str) -> tuple[int, str]:
+    """What the report asks of a person's own words, for the `persons` columns
+    `draft_waiting` and `body_cites`: whether a drafted biography waits for the
+    owner, and each source or claim linked, as a JSON list of [id, the source
+    the link was written against]."""
+    cites = {(tid, named) for tid, _d, _f, _span, named in extract_link_tokens(body)
+             if id_type_of(tid) in ('S', 'C')}
+    return (int(biography_draft_waiting(prose_section(body, 'Biography'))),
+            json.dumps(sorted(cites, key=str)))
 
 
 def token_source_id(tid: str, named_source: str | None,
@@ -27909,12 +27947,18 @@ def _is_generated_companion(path: Path, archive_root: Path) -> bool:
     return _is_generated_companion_parts(rel_parts, path)
 
 
-def _is_generated_companion_parts(rel_parts, path) -> bool:
+# What each file that may be a generated companion or a place page was found to
+# be, kept between runs (`FileScanCache`): every command that reads the index
+# asks it of the same files, and opening each one again is slow on a big archive.
+FILE_KINDS_CACHE = 'file_kinds.json'
+
+
+def _is_generated_companion_parts(rel_parts, path, is_generated=is_generated_file) -> bool:
     """`_is_generated_companion` once the archive-relative parts are known.
 
     The freshness walk already knows them from the folders it went through,
     so it asks here directly instead of paying for `relative_to` on every
-    one of thousands of files."""
+    one of thousands of files. `is_generated` answers for the file's text."""
     if not rel_parts or rel_parts[0] != 'people':
         return False
 
@@ -27932,7 +27976,7 @@ def _is_generated_companion_parts(rel_parts, path) -> bool:
         if not parsed or parsed.get('kind') not in GENERATED_COMPANION_KINDS:
             return False
 
-    return is_generated_file(path)
+    return is_generated(path)
 
 
 _GENERATED_COMPANION_MARKERS = tuple(f'_{kind}_' for kind in sorted(GENERATED_COMPANION_KINDS))
@@ -28102,26 +28146,32 @@ def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
     unreadable: list[Path] = []
     on_error = unreadable_dir_recorder(unreadable)
     manifest: dict[str, float] = {}
+    kinds = FileScanCache(archive_root, FILE_KINDS_CACHE)
     for top in INDEXED_RECORD_DIRS:
         for rel, entry in _scan_md_entries(archive_root / top, on_error=on_error):
             name = entry.name
+            key = f'{top}/{rel}{name}'
             if top == 'places':
                 # A place page sits directly in places/ (`is_place_note_path`).
                 if rel:
                     continue
                 path = Path(entry.path)
                 if not (is_place_note_path(path, archive_root)
-                        and is_place_page_file(path)):
+                        and kinds.judge(key, entry, 'utf-8',
+                                        lambda text: is_place_page(path, text))):
                     continue
             elif top == 'people':
                 parts = ('people', *rel.split('/')[:-1], name)
-                if _is_generated_companion_parts(parts, entry.path):
+                if _is_generated_companion_parts(
+                        parts, entry.path,
+                        lambda _p: kinds.judge(key, entry, 'utf-8-sig', is_generated_text)):
                     continue
             try:
                 mtime = entry.stat().st_mtime
             except OSError:
                 continue
-            manifest[f'{top}/{rel}{name}'] = mtime
+            manifest[key] = mtime
+    kinds.save()
     newest = max(manifest.values(), default=0.0)
     if unreadable:
         newest = max(newest, time.time())
@@ -28937,6 +28987,31 @@ def record_manifest_is_stale(archive_root: str | Path,
     if current is None:
         current = record_path_manifest(archive_root)
     return manifest_has_changed(manifest_diff(stored, current))
+
+
+def files_newer_than_index(archive_root: str | Path, conn: sqlite3.Connection,
+                           now: dict[str, float]) -> set[str] | None:
+    """The record files (as `now`, a `record_path_manifest`, names them) whose
+    rows in the index may not be what the file says: saved since it was read,
+    waiting for a full rebuild, or not read cleanly. A reader opens these and
+    trusts the rows of the rest. None when no row can be trusted: other tools
+    built the index, or there is no record of what it read."""
+    archive_root = Path(archive_root)
+    stored = read_path_manifest(index_manifest_path(archive_root))
+    try:
+        meta = dict(conn.execute('SELECT key, value FROM meta'))
+        warned = json.loads(meta['rebuild_warn_files'])
+    except (sqlite3.Error, KeyError, ValueError):
+        return None
+    if stored is None or meta.get('tools_fingerprint') != tools_fingerprint():
+        return None
+    _header, waiting = pending_rebuild_read(
+        pending_rebuild_path(archive_root, INDEX_PENDING_TARGET))
+    waiting_for = {entry for entry, _why in waiting}
+    if '*' in waiting_for:
+        return None
+    return ({rel for rel, mtime in now.items() if stored.get(rel) != mtime}
+            | waiting_for | set(warned))
 
 
 def scan_person_record_ids(archive_root: str | Path) -> set[str]:
@@ -39993,9 +40068,10 @@ def resync_person_profile_rows(
     `notes_fts` holds.
 
     Deliberately narrow: only what the index holds of the file's words, links
-    and privacy facts is touched. `person_files` needs no
+    and privacy facts is touched, and the two `persons` columns that hold
+    facts about the body (`person_body_facts`). `person_files` needs no
     update (the profile's path and kind never change - only its body did),
-    and `persons` holds structured frontmatter fields this edit never
+    and the rest of `persons` holds frontmatter fields this edit never
     touches. Returns 'indexed', 'index_absent' (no usable index to update -
     the caller advises `fha index`), or 'index_error' (index present but the
     write failed, OR a profile's body could not be re-read - see below - so
@@ -40075,6 +40151,8 @@ def resync_person_profile_rows(
                         conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)',
                             (rel, body))
+                    conn.execute('UPDATE persons SET draft_waiting=?, body_cites=? WHERE path=?',
+                                 (*person_body_facts(body), rel))
                     try:
                         resynced_mtimes[Path(rel).as_posix()] = path.stat().st_mtime
                     except OSError:
@@ -40682,13 +40760,16 @@ VENDOR_DIR = '.fha'
 class Finding:
     """A single lint finding (error or warning)."""
 
-    __slots__ = ('severity', 'code', 'path', 'message')
+    __slots__ = ('severity', 'code', 'path', 'message', 'missing')
 
-    def __init__(self, severity: str, code: str, path: str | Path, message: str):
+    def __init__(self, severity: str, code: str, path: str | Path, message: str,
+                 missing: str | Path = ''):
         self.severity = severity   # 'E' or 'W'
         self.code = code           # e.g. 'E001', 'W101'
         self.path = str(path)
         self.message = message
+        # The file it says is not on the disk: it is over once that is back.
+        self.missing = str(missing)
 
     def __str__(self) -> str:
         return f'{self.severity} {self.code} {self.path}: {self.message}'
