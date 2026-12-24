@@ -1392,6 +1392,16 @@ files:
 
 Matching variations with unrelated names by a vision pass is not built (idea, see BACKLOG.md).
 
+### A file that another record lists too
+
+Two records may list one file (one DNA inventory for several kits, SPEC §12.1). When `refile` moves such a file, or `--more`, a filing by name, a pile or a folder with a `notes.md` gives a file that lies in the archive already a new name or place, the `files:` line of every other record that lists it changes in the same step (`_records_that_follow`). A record left with the old path would show no scan, and if it is restricted, nothing would hold the scan back from the shared site.
+
+- The preview names each of those records. All are written or none: an error puts each back, and when the file itself cannot go back, all of them point at its new place. `fha undo` takes back the whole.
+- Paths are compared without regard to letter case, `./`, and doubled or back slashes. On a drive that tells capitals apart, a line that names another file that is there is left alone. The comment after the path stays.
+- When one of the records cannot be read or written, lists the file twice, or has a line that cannot be changed safely, nothing moves and the message names it.
+- `_lib.records_listing` finds them, asked once for all the files of a command or a pile. A record that the index has read as it is now is opened only when it lists a file of that name; every other record is looked through, and without an index that is all of them.
+- What stays where it is instead: a back that a record lists (above), and in a retype, `--more`'s first file, `fha source set --type`, `fha source merge`, `fha set-aside` and `fha reorganize`, a file that another record lists.
+
 ### Folder mode
 
 Runs the triage scorer (§15b), lists ranked candidates with signals, processes those selected. It keywords photos in place, so an inbox folder of photos without `notes.md` is refused up front with `fha process "inbox/<folder>/*"` (Several at once) and `fha process "inbox/<folder>/<photo>" --type photo --dest <folder>` (naming the photo's variations too, with `--variants one`; triage-folder prefix dropped; the plain command when an `intake_defaults` rule makes them records). `--dest` on a triage folder is refused.
@@ -1465,7 +1475,7 @@ Moves one of a source's files to the other root.
 3. **Into photos:** into `--dest`, else the library's filing folder (both validated as above, created if absent; the output names the filing folder). The file regains `original_filename`, else loses its `_{s-id}`/role/copy suffixes, and a `.jfif` or `.jpe` that is a JPEG becomes `.jpg`; then `SOURCE:` is embedded (no exiftool or non-photo format: warn, proceed).
 4. **Into documents:** confirm `[y/N]` (breaks the catalog link) or `--yes`; non-interactive without `--yes` refuses. Renamed into §13 grammar, into `--dest`, else the source's own folder when it has one, else `documents/{type}/`. Keyword kept.
 5. **`--type TYPE`:** rewrites `source_type:` value-exactly and moves the record to `sources/{type}/`, planned first (collision at either end refuses, nothing changed). Required into documents while typed `photo` (refusal, also in `--dry-run`, names the flag with an example); `--type photo` there is honoured. The source's other documents-root files move to the new type's folder in the same transaction (SPEC §12.1): flat ones flat, ones in its own folder with that folder. Files in a folder the human made, files without the s-id in their name, and files another record also lists stay. A taken name at the new place refuses the whole refile.
-6. Rewrite the `file:` line value-exactly, append a dated provenance paragraph to `## Notes`, keep line endings. Transactional; `--dry-run` previews.
+6. Rewrite the `file:` line value-exactly, here and in every other record that lists the file ("A file that another record lists too" above), append a dated provenance paragraph to `## Notes`, keep line endings. Transactional; `--dry-run` previews.
 7. Follow-ups: `fha photoindex`; the index catches up in the same run (write-through, §2), and says to run `fha index` when it could not.
 
 Exit: 0 ok/dry-run; 1 not found/working copy; 3 refusals. Same-root moves belong to reconcile.

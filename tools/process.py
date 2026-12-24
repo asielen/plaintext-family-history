@@ -104,10 +104,11 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _id_to_file_again / _say_which_id - an id no source has is filed under again (W218)
 #
 #  A source's own documents folder (SPEC §12.1; the name from _lib.source_documents_folder)
-#    (the first four live in _lib, shared with `fha source merge`; aliased here)
+#    (some live in _lib, shared with `fha source merge`; aliased here)
 #    _same_dir                 : do two paths name one folder?
 #    _make_folder_for          : mkdir with an undo that removes what it made
-#    _listed_by_another_record : a shared file stays flat
+#    _who_lists / _records_that_follow / _write_records_that_follow : the other records that
+#                                 list a file that moves, and their new files: lines
 #    _documents_home_for_existing_source : where --more / attach_to files go, and the
 #                                 flat first file that moves into a new folder
 #    _main_file_of_source      : --more given an s-id finds that source's main file
@@ -147,7 +148,8 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _document_keyword_undo      - the undo step that restores those bytes
 #    _refuse_half_written       - a photo an earlier change left half written stays put
 #    _refuse_if_document_belongs_elsewhere - the embedded-ID preflight for companions
-#    _refuse_listed_back       - a back that another record lists stays where it is
+#    _listing_in_documents / _refuse_listed_back - who lists a file filed where it lies already;
+#                                  a back that another record lists stays where it is
 #    _open_backup                - the run's safety-copy policy, announced (TOOLING §13f)
 #    _flush_backup_messages      - print its notices (warnings to stderr)
 #    _read_source_keyword        - the FIRST S-id embedded in a photo, or None
@@ -252,7 +254,7 @@ import sys
 import tempfile
 import textwrap
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import yaml
@@ -394,7 +396,8 @@ from _lib import (
     same_dir,
     make_folder_for,
     remove_empty_dirs,
-    listed_by_another_record,
+    records_listing,
+    _refuse_unwritable_target,
     documents_home_for_existing_source,
     split_file_line_value,
     rewrite_file_line,
@@ -461,7 +464,6 @@ def _record_subdir(source_type: str) -> str:
 # attached here and a file that comes over in a merge land in the same place.
 _same_dir = same_dir
 _make_folder_for = make_folder_for
-_listed_by_another_record = listed_by_another_record
 _documents_home_for_existing_source = documents_home_for_existing_source
 
 
@@ -480,6 +482,96 @@ def _fha(words: str) -> str:
 
 def _lint_names_it() -> str:
     return f'`{_fha("lint")}` names a file that is left without its record (W218), and how to file it again.'
+
+
+def _who_lists(archive_root: Path, aliases: Iterable[str],
+               but_not: Path | None = None) -> dict[str, list[tuple[Path, list[str] | None]]]:
+    """{each of these files: the records but `but_not` that list it, and how
+    each spells it} (`_lib.records_listing`). It may open every record, so a
+    command asks once, for all its files, and a batch once for all its items."""
+    if _RUN is not None:
+        return _RUN.who_lists(aliases)
+    found: dict[str, list] = {alias: [] for alias in aliases}
+    for record, alias, spelled in records_listing(archive_root, found, but_not):
+        found[alias].append((record, spelled))
+    return found
+
+
+@dataclasses.dataclass
+class _AlsoLists:
+    """Another record that lists a file about to move, and its text before and after."""
+    path: Path
+    shown: str
+    old: str
+    new: str
+
+
+def _records_that_follow(archive_root: Path, fha_config: dict, listing: dict,
+                         moves: list[tuple[str, Path, str]]) -> list[_AlsoLists]:
+    """The other records whose `files:` lines have to follow these moves, each
+    (path as listed, the file, its new path as listed), with the text each gets.
+
+    A record left with the old path would show no scan, and if it is
+    restricted nothing would hold the moved scan back from the shared site. So
+    one that cannot be read, or not be edited with certainty, is named and
+    refused here, before anything moves. `listing` is from `_who_lists`."""
+    follow: dict[Path, _AlsoLists] = {}
+    for alias, src, new_alias in moves:
+        for path, spelled in listing.get(alias, ()):
+            shown = _rel(path, archive_root)
+            again = (f'Open {shown} and put that right by hand (`{_fha("lint")}` names what is wrong in it), '
+                     'then run this again. Nothing was moved.')
+            if spelled is None:
+                raise ProcessError(f'{shown} may list {alias} too, but it cannot be read, so it could be left '
+                                   f'pointing at a file that is gone. {again}')
+            # On a drive that tells capitals apart it may name another file.
+            spelled = [s for s in spelled if not _is_another_file(resolve_path(s, fha_config, archive_root), src)]
+            if not spelled:
+                continue
+            if len(spelled) > 1:
+                raise ProcessError(f'{shown} lists {alias} too, on more than one files: line, so it is not '
+                                   f'clear which one should follow the move. {again}')
+            try:
+                _refuse_unwritable_target(path)
+                old = follow[path].old if path in follow else read_text_exact(path)
+            except (OSError, UnicodeDecodeError) as e:
+                raise ProcessError(f'{shown} lists {alias} too, and its new place could not be written there '
+                                   f'({e}). If that record is read-only or open in another program, change that, '
+                                   'then run this again. Nothing was moved.') from e
+            one = follow.get(path) or _AlsoLists(path, shown, old, old)
+            text, matched = _rewrite_file_line(one.new, spelled[0], new_alias)
+            meta = parse_frontmatter_strict(text) if matched == 1 else None
+            files = [str(e.get('file', '')) for e in (meta or {}).get('files') or [] if isinstance(e, dict)]
+            if (files.count(new_alias) != 1 or spelled[0] in files
+                    or _file_line_count(text) != _file_line_count(one.old)
+                    or (claims_edit_problem(one.old) is None and claims_edit_problem(text) is not None)):
+                raise ProcessError(f'{shown} lists {alias} too, and that line cannot be changed safely to '
+                                   f'{new_alias}. {again}')
+            one.new = text
+            follow[path] = one
+    return list(follow.values())
+
+
+def _is_another_file(place: Path, src: Path) -> bool:
+    """Whether there is a file at `place`, and it is not `src`."""
+    try:
+        return not os.path.samefile(place, src)
+    except OSError:
+        return False
+
+
+def _write_records_that_follow(follow: list[_AlsoLists], undo: list) -> None:
+    """Give each its new text, with an undo step that puts the earlier one back."""
+    for one in follow:
+        write_text_exact_atomic(one.path, reapply_newline(one.new, one.old))
+        undo.append((f'put back the files: line of {one.shown}',
+                     lambda one=one: write_text_exact_atomic(one.path, one.old)))
+
+
+def _say_who_follows(follow: list[_AlsoLists], *, dry_run: bool) -> None:
+    for one in follow:
+        print(f'[dry-run] Would change the files: line in {one.shown} too, which lists the same file' if dry_run
+              else f'Changed the files: line in {one.shown} too, which lists the same file')
 
 
 def _moved_into_source_folder(raw: str, archive_root: Path, fha_config: dict) -> Path | None:
@@ -565,6 +657,7 @@ def _retype_document_moves(
     sid: str,
     old_type: str,
     new_type: str,
+    listing: dict,
 ) -> list[dict]:
     """The documents-root files that follow a source to its new type's folder.
 
@@ -577,7 +670,8 @@ def _retype_document_moves(
     s-id, and a file another record also lists all stay where they are.
     A file whose new place is already taken refuses the whole retype, so
     nothing is ever overwritten. `skip` is the entry the caller moves
-    itself. Returns `{'src', 'dest', 'old_alias', 'new_alias'}` per move.
+    itself, and `listing` says who else lists a file (`_who_lists`).
+    Returns `{'src', 'dest', 'old_alias', 'new_alias'}` per move.
     """
     documents_root = resolve_path('documents', fha_config, archive_root)
     old_dir = documents_root / source_documents_type_folder(old_type)
@@ -602,8 +696,7 @@ def _retype_document_moves(
             dest = new_folder / path.name
         else:
             continue
-        if (_filename_has_source_id(path) != sid.lower()
-                or _listed_by_another_record(archive_root, alias, record_path)):
+        if _filename_has_source_id(path) != sid.lower() or listing.get(alias):
             continue
         if dest.exists() or any(m['dest'] == dest for m in moves):
             raise ProcessError(
@@ -1265,17 +1358,22 @@ def _refuse_if_document_belongs_elsewhere(path: Path, sid: str | None, *, role: 
         f'`{_fha(f"find {shown}")}` to see the record it belongs to. Nothing was changed.')
 
 
-def _refuse_listed_back(archive_root: Path, fha_config: dict, front: Path, back: Path) -> None:
+def _listing_in_documents(archive_root: Path, fha_config: dict, paths: Iterable[Path]) -> dict:
+    """`_who_lists`, by path as listed, for those of `paths` that lie in the
+    documents folder. What still waits in the inbox is on no record."""
+    documents = resolve_path('documents', fha_config, archive_root)
+    aliases = [path_to_alias(p, 'documents', fha_config, archive_root) for p in paths if _is_under(p, documents)]
+    return _who_lists(archive_root, aliases) if aliases else {}
+
+
+def _refuse_listed_back(archive_root: Path, fha_config: dict, front: Path, back: Path, listing: dict) -> None:
     """Refuse to take a back out of the documents folder when a record lists it.
 
     The other record would point at nothing once the back is renamed. A record
     typed by hand can list a file that carries no id, in its name or inside it,
-    so the records are asked as well. A back still in the inbox is on no record."""
-    if not _is_under(back, resolve_path('documents', fha_config, archive_root)):
-        return
+    so the records are asked as well (`listing`, from `_listing_in_documents`)."""
     alias = path_to_alias(back, 'documents', fha_config, archive_root)
-    # The front has no record yet, so there is none to leave out of the search.
-    if listed_by_another_record(archive_root, alias, archive_root / 'sources' / 'no-record-yet.md'):
+    if listing.get(alias):
         raise ProcessError(
             f'{alias} looks like the back of {front.name}, but a record lists it already and would lose it. '
             f'To file {front.name} without it, give {front.name} another name first, then file it under '
@@ -3040,6 +3138,7 @@ def process_document(
     back_original_name: str | None = None,
     people: list[str] | None = None,
     make_again: bool = False,
+    listing: dict | None = None,
 ) -> int:
     """Rename a documents-root original and scaffold its source record.
 
@@ -3160,8 +3259,10 @@ def process_document(
         back_sibling = _find_back_sibling(
             on_disk, None if source_type == _DEFAULT_DOCUMENT_TYPE else source_type)
         back_notes = _find_sidecar(back_sibling) if back_sibling is not None else None
-        if back_sibling is not None:
-            _refuse_listed_back(archive_root, fha_config, on_disk, back_sibling)
+    if listing is None:
+        listing = _listing_in_documents(archive_root, fha_config, [p for p in (on_disk, back_sibling) if p])
+    if back_sibling is not None:
+        _refuse_listed_back(archive_root, fha_config, on_disk, back_sibling, listing)
     if back_sibling is not None and back_sibling.exists():
         _refuse_if_document_belongs_elsewhere(back_sibling, again, role='the back scan beside it')
 
@@ -3248,8 +3349,12 @@ def process_document(
         file_entries.append({'file': back_alias, 'role': 'back',
                              'original_filename': back_original_name or back_sibling.name})
 
+    follow = [] if in_place else _records_that_follow(archive_root, fha_config, listing, [
+        (path_to_alias(file_path, 'documents', fha_config, archive_root), on_disk, file_alias)])
+
     if report is not None:
-        report.update(title=final_title, type=source_type, record=record_path, files=[
+        report.update(follow=[one.shown for one in follow],
+                      title=final_title, type=source_type, record=record_path, files=[
             (old, new) for old, new in ((file_path, new_path), (back_sibling, back_new_path))
             if old is not None])
 
@@ -3288,6 +3393,7 @@ def process_document(
                   f'(role: back - found beside {file_path.name})')
         for target in keyword_targets:
             print(f'[dry-run] Would embed SOURCE: {sid} in {target.name}')
+        _say_who_follows(follow, dry_run=True)
         print(f'[dry-run] Would scaffold {_rel(record_path, archive_root)}')
         if people:
             print(f'[dry-run] people: {", ".join(people)}')
@@ -3335,6 +3441,7 @@ def process_document(
             undo.append((f'remove the SOURCE: {sid} keyword from {target.name}',
                          _document_keyword_undo(target, undo_copy)))
 
+        _write_records_that_follow(follow, undo)
         _write_new_record(record_path, text)
         undo.append((f'delete the half-written record {record_path.name}',
                      lambda: record_path.unlink(missing_ok=True)))
@@ -3377,6 +3484,7 @@ def process_document(
         print(f'Embedded SOURCE: {sid} in {target.name}')
     for warning in keyword_warnings:
         print(warning, file=sys.stderr)
+    _say_who_follows(follow, dry_run=False)
     print(f'Scaffolded {_rel(record_path, archive_root)}')
     if people:
         print(f'Listed people: {", ".join(people)}')
@@ -4878,9 +4986,24 @@ def process_bundle(
         if record_path.exists():
             raise ProcessError(f'record already exists: {_rel(record_path, archive_root)}')
 
+    # A folder that is filed where it lies in the archive may hold files that
+    # other records list by hand; the one it joins (`attach_to:`) is not such a one.
+    follow = []
+    if filed_already:
+        moves = [(path_to_alias(item['src'], alias, fha_config, archive_root), item['src'], item['entry']['file'])
+                 for item in plan for alias in ('documents', _PHOTO_DIR)
+                 if item['src'] != item['dest']
+                 and _is_under(item['src'], resolve_path(alias, fha_config, archive_root))]
+        follow = _records_that_follow(
+            archive_root, fha_config, _who_lists(archive_root, [old for old, _src, _new in moves]), moves)
+        if any(one.path == record_path for one in follow):
+            raise ProcessError(f'{_rel(record_path, archive_root)} lists a file of {folder.name} already, where it '
+                               'is now. Take that line out of the record, or that file out of the folder, then '
+                               'process the folder again. Nothing was changed.')
+
     if report is not None:
         joined = parse_frontmatter_strict(attach['old_text']) or {} if attach is not None else {}
-        report.update(source_id=sid, title=joined.get('title') or final_title, type=source_type,
+        report.update(follow=[one.shown for one in follow], source_id=sid, title=joined.get('title') or final_title, type=source_type,
                       record=record_path, joins=attach is not None, first_move=first_move,
                       files=[(item['src'], item['dest']) for item in plan])
 
@@ -4939,6 +5062,7 @@ def process_bundle(
                   f'{_rel(item["dest"], archive_root)}{where}')
         for note in rename_notes:
             print(f'[dry-run] {note}')
+        _say_who_follows(follow, dry_run=True)
         if attach is not None:
             print(f'[dry-run] Would list them in {_rel(record_path, archive_root)} and add {and_link}'
                   'their notes to its Notes')
@@ -4999,6 +5123,7 @@ def process_bundle(
                 if err is not None:
                     raise RuntimeError(f'exiftool could not embed SOURCE keyword in {dest.name}: {err}')
                 embedded.append((dest, item['to_write'], item['new_people']))
+        _write_records_that_follow(follow, undo)
         if attach is not None:
             # Atomic: this REPLACES a complete record, so a failed write must
             # never leave a fragment where it was.
@@ -5075,6 +5200,7 @@ def process_bundle(
                  'of your choosing.' if offer_dest else ''))
     for warning in keyword_warnings:
         print(warning, file=sys.stderr)
+    _say_who_follows(follow, dry_run=False)
     if attach is not None:
         print(f'Listed them in {_rel(record_path, archive_root)} and added {and_link}their notes to its Notes')
     else:
@@ -5601,6 +5727,7 @@ def attach_more(
             more_shown=_typed_path(pre_move_more, fha_config, archive_root),
             more_original_name=(_attached_original_name(pre_move_more, more_file)
                                 or capture_hint.get('original_filename')),
+            was_filed=more_file == pre_move_more,
         )
     except Exception:
         if more_relocate_undo is not None:
@@ -5832,6 +5959,7 @@ def _attach_more_engine(
     more_kind: str | None = None,
     more_shown: str | None = None,
     more_original_name: str | None = None,
+    was_filed: bool = False,
 ) -> int:
     """The `--more` attach logic proper, run against `more_file`'s resolved
     location (`attach_more`'s inbox-relocation wrapper has already moved it,
@@ -5859,6 +5987,8 @@ def _attach_more_engine(
     `more_shown` is the file as the human can type it again after a refusal
     has put it back (`inbox/x/b.jpg`), for the suggested command.
     `more_original_name` is the `.jfif` name of a file filed as `.jpg`.
+    `was_filed` says that `more_file` lay in the documents folder or the photo
+    library already, so another record may list it.
     """
     more_on_disk = more_real_path if more_real_path is not None else more_file
     _refuse_half_written(more_on_disk)
@@ -6279,6 +6409,12 @@ def _attach_more_engine(
             f'`--more "{more_shown or more_file.name}" {_slugify(role)}:b`, then run it '
             'again. Nothing was changed.')
 
+    follow: list[_AlsoLists] = []
+    if was_filed and needs_move:
+        old_alias = path_to_alias(more_file, 'documents', fha_config, archive_root)
+        follow = _records_that_follow(archive_root, fha_config, _who_lists(archive_root, [old_alias], record_path),
+                                      [(old_alias, more_file, new_alias)])
+
     more_dest_display = (new_name if new_path.parent == more_file.parent
                          else _rel(new_path, archive_root))
     takes_keyword = _document_takes_keyword(new_path)
@@ -6313,6 +6449,7 @@ def _attach_more_engine(
             if dna_would_change:
                 print(f'[dry-run] Would set restricted: dna on {_rel(record_path, archive_root)} '
                       '(required for the attached DNA file).')
+        _say_who_follows(follow, dry_run=True)
         print(f'[dry-run] Would add files: entry ({role_said}) to '
               f'{_rel(record_path, archive_root)}')
         if marker_note:
@@ -6378,6 +6515,7 @@ def _attach_more_engine(
                 undo_copies.append(undo_copy)
                 undo.append((f'remove the SOURCE: {sid} keyword from {new_path.name}',
                              _document_keyword_undo(new_path, undo_copy)))
+        _write_records_that_follow(follow, undo)
         # Atomic for the same reason as the photos branch above: an existing
         # source record is being replaced, not created.
         write_text_exact_atomic(record_path, reapply_newline(new_text, old_text))
@@ -6421,6 +6559,7 @@ def _attach_more_engine(
     if dna_restriction_set:
         print(f'Set restricted: dna on {_rel(record_path, archive_root)} '
               '(required for the attached DNA file).')
+    _say_who_follows(follow, dry_run=False)
     print(f'Added files: entry ({role_said}) to {_rel(record_path, archive_root)}')
     if marker_note:
         print(marker_note)
@@ -7197,11 +7336,15 @@ def process_refile(
             suffix = f'-{_slugify(str(copy))}{suffix}'
         new_name = f'{slug}{suffix}_{sid}{src.suffix}'
 
+    # Asked once for every file that may move: it can take opening every record.
+    listing = _who_lists(archive_root, {stored_alias, *(
+        str(e['file']) for e in entries if resolved_type != current_type)}, record_path)
+
     # A retype carries the source's other documents to the new type's folder
     # in the same step, and a file coming into the documents root joins the
     # source's own folder when it has one, so its files stay together.
     retype_moves = (_retype_document_moves(archive_root, fha_config, record_path, entries,
-                                           entry, sid, current_type, resolved_type)
+                                           entry, sid, current_type, resolved_type, listing)
                     if resolved_type != current_type else [])
     if to == 'documents' and not dest:
         own_folder = source_documents_folder(documents_root, resolved_type, record_path.stem)
@@ -7221,6 +7364,7 @@ def process_refile(
             f'destination already exists: {_rel(dest_path, archive_root)} - '
             'move or rename that file first, then re-run.')
     new_alias = path_to_alias(dest_path, to, fha_config, archive_root)
+    follow = _records_that_follow(archive_root, fha_config, listing, [(stored_alias, src, new_alias)])
 
     # Record surgery, computed up front: the value-exact file: line rewrite
     # plus the dated Notes provenance paragraph, as ONE new text.
@@ -7365,6 +7509,7 @@ def process_refile(
                       'the record\'s files: inventory would carry the identity alone.')
         print(f'[dry-run] Would rewrite the files: entry in '
               f'{_rel(record_path, archive_root)}: {stored_alias} -> {new_alias}')
+        _say_who_follows(follow, dry_run=True)
         for move in retype_moves:
             print(f'[dry-run] Would move {move["old_alias"]} -> {move["new_alias"]} '
                   f'(the {resolved_type} folder, with its record)')
@@ -7416,6 +7561,7 @@ def process_refile(
     record_moved = False
     file_moved = False
     retype_moved: list[dict] = []
+    followed: list[tuple] = []          # an undo step for each other record written
     keyword_warning: str | None = None
     keyword_embedded = False
     # One policy object for the whole transaction: the forward keyword write and
@@ -7482,6 +7628,7 @@ def process_refile(
         # transaction (TOOLING §6 refile), so a mid-write failure after the asset has
         # moved must leave the record fully written or untouched, never torn.
         write_text_exact_atomic(record_path, reapply_newline(final_text, old_text))
+        _write_records_that_follow(follow, followed)
 
         # The record's own move comes last: it is the cheapest step to undo
         # (a rename back), and doing it after the text write means the write
@@ -7589,6 +7736,12 @@ def process_refile(
         except Exception:
             record_consistent = False
 
+        # 3a. The other records that list the file say where it is now, as this one does.
+        if file_home != src:
+            followed = [(f'point {one.shown} at the file', lambda one=one: write_text_exact_atomic(
+                one.path, reapply_newline(one.new, one.old))) for one in follow[len(followed):]]
+        follow_failed = _run_undo(followed)
+
         # 3b. A forward move that failed mid-copy can leave a partial destination
         #     file that `_move_file` could not remove (a locked handle on Windows).
         #     It is not `file_moved`, so steps 1-3 never touched it; remove it now,
@@ -7620,6 +7773,9 @@ def process_refile(
                   + ', '.join(retype_stuck) + f', but {rel_record} could not be '
                   f'updated to say so. Once the record is restored, run `{_fha("reconcile")}` '
                   'to re-tie them to it.', file=sys.stderr)
+        if follow_failed:
+            print('WARNING: ' + could_not_undo(follow_failed, 'open each of those records and set its files: line to '
+                                               f'{stored_alias if file_home == src else new_alias}.'), file=sys.stderr)
         if move_back_error is None and record_consistent:
             # File is home AND the record was restored to its pre-refile text:
             # the only state that is truly a clean, complete rollback. Both
@@ -7651,7 +7807,7 @@ def process_refile(
                       f'-XMP-lr:HierarchicalSubject-="SOURCE: {sid}" '
                       f'-overwrite_original_in_place "{rel_home}"`, then re-run.',
                       file=sys.stderr)
-            elif not retype_stuck:
+            elif not retype_stuck and not follow_failed:
                 print(f'Nothing was left changed in {rel_record}.', file=sys.stderr)
             return EXIT_FAILURE
 
@@ -7718,6 +7874,7 @@ def process_refile(
     final_record_path = new_record_path if record_moved else record_path
     print(f'Updated the files: entry and added a Notes line in '
           f'{_rel(final_record_path, archive_root)}')
+    _say_who_follows(follow, dry_run=False)
     if record_moved and new_record_path is not None:
         print(f'Retyped the source {current_type} -> {resolved_type} and moved its '
               f'record to {_rel(new_record_path, archive_root)}')
@@ -7860,6 +8017,7 @@ class _BatchRun:
         self.previewed: set[str] = set()
         self.keywords: dict[str, tuple[int, int, list[str]]] = {}
         self.no_exiftool: str | None = None
+        self.filed_already: list[str] = []          # the items' files in the documents folder, as listed
         self.kept: list[Path] = []                  # where the originals of the item in hand are kept
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
 
@@ -7868,6 +8026,18 @@ class _BatchRun:
         self.turn = turns_had()
         self.names = record_display_names(self.archive_root, self.people)
         self.links = link_writer(self.archive_root, self.fha_config)
+        self.lists: dict[str, list] = {}
+
+    def who_lists(self, aliases: Iterable[str]) -> dict[str, list]:
+        """`_who_lists`, asked once for the files of every item, and again when
+        others had a turn."""
+        self.names_now()
+        aliases = list(aliases)
+        if missing := {a: [] for a in (*self.filed_already, *aliases) if a not in self.lists}:
+            for record, alias, spelled in records_listing(self.archive_root, missing):
+                missing[alias].append((record, spelled))
+            self.lists |= missing
+        return {alias: self.lists[alias] for alias in aliases}
 
     def names_now(self) -> _BatchRun:
         """It, with the names as they are now: somebody may have corrected one
@@ -8367,6 +8537,8 @@ def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
         print(f'       goes to {_rel(dest, archive_root)}')
     if report.get('first_move'):
         print(f'       {_rel(report["first_move"]["src"], archive_root)} moves into that folder too')
+    for shown in report.get('follow', ()):
+        print(f'       {shown} lists that file too, and its files: line follows')
     if not report['files']:
         print('       no file to move: its notes become the record')
     elif not item.moves_to:
@@ -8487,6 +8659,9 @@ def process_batch(args: argparse.Namespace) -> int:
                 print(f'Looking at {files} {"file" if files == 1 else "files"} and comparing '
                       f'{"it" if files == 1 else "them"} with your archive...', flush=True)
             _RUN = _BatchRun(archive_root, fha_config, people)
+            documents = resolve_path('documents', fha_config, archive_root)
+            _RUN.filed_already = [path_to_alias(p, 'documents', fha_config, archive_root)
+                                  for item in items for p in item.files if _is_under(p, documents)]
             answer, ready, told = _preview_and_ask(args, items, skipped, archive_root, fha_config)
             if answer is not None:
                 return answer
@@ -9844,8 +10019,10 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
                 else:
                     back_src = _find_back_sibling(pre_move_path, relocate_type)
                     back_original_name = back_notes = None
+                    listing = _listing_in_documents(
+                        archive_root, fha_config, [p for p in (pre_move_path, back_src) if p])
                     if back_src is not None:
-                        _refuse_listed_back(archive_root, fha_config, pre_move_path, back_src)
+                        _refuse_listed_back(archive_root, fha_config, pre_move_path, back_src, listing)
                         on_disk = real_path or file_path
                         lost = _id_to_file_again(
                             archive_root, fha_config, on_disk, _filename_has_source_id(on_disk)
@@ -9876,7 +10053,7 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
                         ask_physical_location=(physical_location is None and item is None
                                                and _stdin_is_interactive()),
                         original_name=original_name, back_original_name=back_original_name,
-                        people=people, make_again=by_name,
+                        people=people, make_again=by_name, listing=listing,
                     )
         if rc != EXIT_CLEAN:
             put_back()

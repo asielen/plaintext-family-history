@@ -18873,49 +18873,101 @@ def make_folder_for(folder: Path, undo: list) -> None:
                      lambda dirs=created: remove_empty_dirs(dirs)))
 
 
-def listed_by_another_record(archive_root: Path, alias: str, record_path: Path) -> bool:
-    """Whether any source record other than `record_path` lists `alias`.
+def records_listing(archive_root: Path, aliases: Iterable[str],
+                    but_not: Path | None = None) -> Iterator[tuple[Path, str, list[str] | None]]:
+    """The source records that list one of these files: (record, which of
+    `aliases`, that file as the record spells it, once for each line). The
+    spellings are None for a record that cannot be read or parsed and may list it.
+    `but_not` is left out.
 
-    A file several records list (one DNA inventory covering several kits)
-    belongs to none of them alone and stays flat in its type folder (SPEC
-    §12.1), so moving it into one source's folder would break the others'
-    `files:` lines. Each record's bytes are checked for the file's name
-    first, so only the few that mention it are parsed. A record that
-    mentions the name but cannot be read counts as listing it: when in
-    doubt the file stays where it is.
+    A file several records list (one DNA inventory covering several kits, SPEC
+    §12.1) cannot be moved for one of them without the others.
+
+    Every source record may have to be opened, so ask once per command, for all
+    its files. A record is not opened when the index has read it as it is now
+    and has no file of that name in it. Of the others the bytes are looked at
+    first, so only the few that mention the name are parsed.
 
     Paths compare spelling-blind (case, `./`, doubled or back slashes): a
     record hand-typed as `documents/Census/...` names the same file on
-    Windows and macOS, and moving it would leave that record pointing at
-    nothing. On a case-sensitive drive this only keeps a file in place.
+    Windows and macOS. On a case-sensitive drive it can be another file, so
+    whoever changes the record looks at that too.
     """
     def spelling(text: str) -> str:
         return posixpath.normpath(text.replace('\\', '/')).lower()
 
-    want = spelling(alias)
-    needle = PurePosixPath(want).name
+    wanted: dict[str, list[str]] = {}
+    for alias in aliases:
+        wanted.setdefault(spelling(alias), []).append(alias)
+    # An apostrophe is doubled inside a quoted path: 'documents/O''Brien #2.jpg'.
+    needles = {spelled for want in wanted for name in [PurePosixPath(want).name]
+               for spelled in (name, name.replace("'", "''"))}
     sources_dir = archive_root / 'sources'
-    if not sources_dir.is_dir():
-        return False
+    if not wanted or not sources_dir.is_dir():
+        return
+    known = _files_the_index_lists(archive_root)
+    names = {PurePosixPath(want).name for want in wanted}
     for path in sources_dir.rglob('*.md'):
-        if path.name == record_path.name and same_dir(path, record_path):
+        if but_not is not None and path.name == but_not.name and same_dir(path, but_not):
+            continue
+        listed = known.get(_manifest_relpath(path, archive_root))
+        if listed is not None and not names & {PurePosixPath(spelling(file)).name for file in listed}:
             continue
         try:
             raw = path.read_bytes()
         except OSError:
+            if not path.is_dir():
+                yield from ((path, alias, None) for same in wanted.values() for alias in same)
             continue
-        if needle not in raw.decode('utf-8', 'replace').lower():
+        text = raw.decode('utf-8', 'replace').lower()
+        if not any(needle in text for needle in needles):
             continue
         try:
             meta = parse_frontmatter_strict(raw.decode('utf-8'))
         except UnicodeDecodeError:
-            return True
+            meta = None
         if meta is None:
-            return True
-        for entry in meta.get('files') or []:
-            if isinstance(entry, dict) and spelling(str(entry.get('file') or '')) == want:
-                return True
-    return False
+            yield from ((path, alias, None) for want, same in wanted.items() for alias in same
+                        if PurePosixPath(want).name in text.replace("''", "'"))
+            continue
+        found: dict[str, list[str]] = {}
+        files = meta.get('files')
+        for entry in files if isinstance(files, list) else []:
+            if isinstance(entry, dict) and (want := spelling(str(entry.get('file') or ''))) in wanted:
+                found.setdefault(want, []).append(str(entry['file']))
+        yield from ((path, alias, spelled) for want, spelled in found.items() for alias in wanted[want])
+
+
+def _files_the_index_lists(archive_root: Path) -> dict[str, list[str]]:
+    """{source record: the files it lists}, for each record the index has read
+    as it is now. {} when there is no index to go by."""
+    db = archive_root / '.cache' / 'index.sqlite'
+    if sqlite_cache_schema_status(db, INDEX_SCHEMA_VERSION, ('sources', 'source_files'))[0] != 'fresh':
+        return {}
+    try:
+        now = source_record_path_manifest(archive_root)
+        with contextlib.closing(sqlite3.connect(str(db))) as conn:
+            unsure = files_newer_than_index(archive_root, conn, now)
+            rows = conn.execute('SELECT s.path, f.path FROM sources s '
+                                'LEFT JOIN source_files f ON f.source_id = s.id').fetchall()
+    except (OSError, sqlite3.Error):
+        return {}
+    known: dict[str, list[str]] = {}
+    for record, file in rows if unsure is not None else ():
+        record = str(record or '').replace('\\', '/')
+        if record in now and record not in unsure:
+            known.setdefault(record, []).extend([str(file)] if file else [])
+    return known
+
+
+def listed_by_another_record(archive_root: Path, alias: str, record_path: Path) -> bool:
+    """Whether any source record other than `record_path` lists `alias`.
+
+    A file several records list belongs to none of them alone and stays flat
+    in its type folder (SPEC §12.1). A record that may list it but cannot be
+    read counts: when in doubt the file stays where it is.
+    """
+    return any(True for _ in records_listing(archive_root, [alias], record_path))
 
 
 def split_file_line_value(raw: str) -> tuple[str, str]:
