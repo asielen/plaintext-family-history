@@ -22,7 +22,7 @@ Sibling docs (linked absolutely because they are not vendored into an installed 
 
 All tools are subcommands of one CLI, **`fha`**: one Python file per tool under `tools/`, each also runnable standalone (`python tools/lint.py`).
 
-**Imports.** Shared code lives in `tools/_lib.py`, which every tool imports. Leaf tools import only `_lib`. The dispatcher, the workbench or a composing tool may import another tool's module to call its engine: `fha.py` (dispatcher) imports every tool; `serve.py` (workbench) the tools it drives; `report.py`, `doctor.py`, `reorganize.py`, `reconcile.py` the tools they compose (some lazily). `site.py` loads by path via `_lib.load_site_module()` (name clash with stdlib `site`). Never an import cycle.
+**Imports.** Shared code lives in `tools/_lib.py`, which every tool imports. Leaf tools import only `_lib`. The dispatcher, the workbench or a composing tool may import another tool's module to call its engine: `fha.py` (dispatcher) imports every tool; `serve.py` (workbench) the tools it drives; `report.py`, `doctor.py`, `reorganize.py`, `reconcile.py` the tools they compose (some lazily). `claim.py` calls `claim_file.py` (which imports `person.py`) and hands over its own engine. `site.py` loads by path via `_lib.load_site_module()` (name clash with stdlib `site`). Never an import cycle.
 
 **Environment.** Python ≥ 3.14; `PyYAML`, `Jinja2` (site only); binary `exiftool`; else stdlib. No network except the geocoder's optional gazetteer download.
 
@@ -566,6 +566,7 @@ fha claim <c-id> [<c-id> …]
                  [--clear FIELD ...] [--reviewed DATE] [--reviewed-by NAME] [--keep-living] [--confirm-deceased]
                  [--root PATH] [--dry-run]
 
+fha claim new --from-file DRAFTS.yaml [--dry-run] [--json] [--root PATH]
 fha claim new --source s-id --type TYPE --value "…" [--date DATE]
               [--place l-id] [--place-text TEXT] [--persons p-id[,p-id…]]
               [--role PART:p-id[,p-id…] …] [--subtype WORD]
@@ -663,6 +664,35 @@ Mints a claim onto a source's `## Claims`: the workbench "add a claim" button an
 - A `marriage` or `divorce` naming exactly two people, neither given another part, gets `spouse: [both]` unasked, and says so: on every `claim new`, and on an edit that accepts it or changes its people or type (in a batch too). Three or more people must say.
 - **Before it makes two people a couple it asks what the archive already says they are** (`_lib.recorded_kin_between`): the other claims of the same record and the same command, then the index. Parent and child of any nature, or brother and sister by birth or adoption, is refused, naming the claims that say so, with the command for the likely case: the child married and the parent is on the record as `parent`; of a brother and sister, one is a `witness`. With no index, or an old one that shows no tie between them, the couple is written, with a warning that names the two and says it could not be checked. `--role spouse:p-a,p-b` is taken at the owner's word. A negated claim (they never married) gets the parts without the question, since it makes no tie.
 - `--type relationship` needs roles that name both sides of a tie (`_lib.relationship_sides_missing`, the rule lint W159 reads); otherwise it is refused, printing the command. A tie only suspected is `fha person relate` (§3c).
+
+### `fha claim new --from-file`
+
+`fha claim new --from-file DRAFTS.yaml [--dry-run] [--json]` writes the new people and facts of many records in one go (`tools/claim_file.py`). An assistant writes the file:
+
+```yaml
+- source: s-4f5f215e60
+  new_people:
+    bride: {name: Margaret A. Cole, sex: F, birth: about 1850}
+  facts:
+    - type: marriage
+      value: Thomas Hartley married Margaret A. Cole in Fairview
+      date: February 1871
+      place: l-7c1a9f4e22
+      role: {spouse: [p-de957bcda1, bride]}
+      anchor: line 3
+  ai_pass: {by: the model, note: read from the scan}
+```
+
+- **Keys.** A fact has the flags of `fha claim new` as keys, a new person those of `fha person new` (`-` or `_` between words). `persons:` and each part of `role:` take one p-id or a list. The word before a new person (`bride`) stands for them in the facts of that record; a later record calls them `s-4f5f215e60/bride`. `surname: "-"` means no surname. Every value stays as typed, so `1871` and `no` are words. A wrong, doubled, empty or missing key is named with its line, and so is an unquoted value that YAML cuts at ` #`. All mistakes of a record are named in one run.
+- **Only the owner accepts.** Every fact is `suggested`. Another `status:` is refused, with the command that accepts. The flags of one fact cannot be given beside `--from-file` (exit 2).
+- **The same functions.** `person.run_new` and `claim.run_claim_new` make each person and fact, so the checks, defaults and texts are theirs, and so are the files and index rows. They answer from what the run looked up once (`NewPeople`, `SourceInHand`) and write nothing: the new person lies in a temporary folder while the facts are checked, and a fact goes into the source's text in memory. A refusal prints no command, since that would write one fact of the file by itself.
+- **A record goes in whole or waits.** One mistake keeps everything of its record out, and the other records go in. A new person whose name has a record waits with the ids of those who have it; `force: true` says it is somebody else. So does a name that is in the file twice. A record that names a new person of a waiting record waits too. The new people are written first and the source last, and they are taken out again when the source cannot be written.
+- **Twice makes nothing twice.** Before the first record is written, the new ids are noted in the file, as `id:` on each person and fact; every other character of it is kept. A stopped run is finished by the same command. What the archive holds under a noted id is in already and is left alone, whatever the file says now; a fact that says something else there is named. A noted id the archive knows somewhere else (the fact was moved, taken out or set aside) waits, so nothing the owner took out comes back. If the ids cannot be noted, nothing is written.
+- **Beside the owner's edits.** Facts are added to the source as it is at the start of the run. A source saved while the run goes on is left alone and its record waits. So does one that does not read.
+- **One look, one update.** Ids, source files, names, the place list and the index are read once for the run, and the index is brought up to date once at the end, also after Ctrl+C.
+- **`ai_pass:`** (`by`, and optionally `task`, `date`, `note`) is added to the source's `ai_passes:` (SPEC §14) when the record gains a fact; `task` is `claims` and `date` today when left out. A pass that is noted already is not noted again.
+- **What it says.** A line for each record with its title, how many people and facts, and the new ids; warnings with their line; then what waits, and why. Lines are those of the file with the ids noted. `--dry-run` shows every person and fact in words, and no ids, since the real run draws its own. `--json` prints the `Result` (§1).
+- **Exit codes.** 0 everything is in; 1 some records wait, or Ctrl+C stopped the run; 3 no record could go in, or the file does not read.
 
 The `review-claims` skill (§16) and `fha report` drive `fha claim`; the accept is always the human's. Detection write-backs (§14a/§14a2/§15a) live in `fha confirm`.
 
@@ -2861,6 +2891,7 @@ Every command's flags are in `docs/COMMANDS.md`, generated from the commands the
 | Surface | What it is / when |
 |---|---|
 | `fha claim new --source s-id --type … --value "…" […]` (T C) | Mint a brand-new claim directly onto a source, by hand (§3b): the by-hand alternative to an AI draft pass. Defaults to `--status accepted` (typing it IS the review); `--confidence` defaults from the source's `source_type` (SPEC §8.5) when omitted. `--information`/`--evidence`/`--anchor`/`--notes` mint the Mills fields and context note in the same step. `--negated` mints a SPEC §8.6 confirmed absence (writes `negated: true` + `evidence: negative`); a contradicting `--evidence` is refused. `--role PART:p-id[,p-id…]` says who is who (two people on a marriage are both spouses without it, unless the archive has them as parent and child, or brother and sister); `--type relationship` needs it, and a tie only suspected is `fha person relate`. `--dry-run`. |
+| `fha claim new --from-file DRAFTS.yaml` (T C) | Write the new people and facts of many records in one go, all `suggested` (§3b): how an assistant files a day's drafts. A record goes in whole or waits with the reason, and the same command again finishes a stopped run and writes nothing twice. `--dry-run`, `--json`. |
 | `fha confirm <verb> …` (T C) | Act on a detection candidate, report prompt, or confirmed decision: `xref`, `cooccur`, `dismiss`, `undismiss`, `place`, `discovery`, `search`, `draft`, `merge` (§14a3). The deterministic writer for the read-only detectors and the merge-identities skill. Every verb `--dry-run`. |
 | `fha person set-living <p-id> true\|false\|unknown` (T C) | Flip one person's living flag, the switch every export redaction hangs on (§3c). Surgical one-line edit, `--dry-run` previews. The only other writer is the human's own accept of a death/burial claim, which marks the person it names `deceased:` (or the claim's one person) as `false` when they read `unknown`, never a `living: true` (§3b). |
 | `fha person set-profile-photo <p-id> PHOTO` (T C) | Set the record's `profile_photo:` portrait (page hero + tree thumbnail, SPEC §9). Filename/path/s-id written as given, resolved leniently at build time; same surgical-edit guards and `--dry-run` as `set-living`. The workbench picker echoes exactly this command. |
