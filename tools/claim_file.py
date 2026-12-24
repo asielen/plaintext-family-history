@@ -62,13 +62,13 @@ import yaml
 from _lib import (
     EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, FRONT_RE, KIN_INDEX_TABLES, Result, SOURCE_FRONTMATTER_KEY_ORDER,
     VITAL_SUBJECT_ROLES, RecordedKin, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
-    claim_pids_in_role, claim_role_pairs, claim_spouse_pids, claims_in_text, fha_launcher, find_people_by_name,
-    find_person_record_path, format_edtf_error, frontmatter_edit_problem, id_type_of, index_manifest_path,
-    is_placeholder_name, is_valid_id, list_person_file, listing_people_once, normalize_date, normalize_id,
-    open_index_quietly, parse_filename, person_name_key, prepare_place_registry, read_path_manifest,
-    read_places_registry, read_text_exact, reapply_newline, record_display_names, recorded_kin_between, result_fail,
-    role_meaning, role_near_miss, safe_load_yaml, scan_ids_in_tree, shell_flag, unreadable_people_note, walk_files,
-    write_text_exact_atomic,
+    claim_pids_in_role, claim_role_pairs, claim_spouse_pids, claims_in_text, clean_role_word, fha_launcher,
+    find_people_by_name, find_person_record_path, format_edtf_error, frontmatter_edit_problem, id_type_of,
+    index_manifest_path, is_placeholder_name, is_valid_id, link_field_refs, list_person_file, listing_people_once,
+    locate_claim_records, normalize_date, normalize_id, open_index_quietly, parse_filename, person_name_key,
+    prepare_place_registry, read_path_manifest, read_places_registry, read_text_exact, reapply_newline,
+    record_display_names, recorded_kin_between, resolve_typed_ref, result_fail, role_meaning, role_near_miss,
+    safe_load_yaml, scan_ids_in_tree, shell_flag, unreadable_people_note, walk_files, write_text_exact_atomic,
 )
 from find import close_names, close_to_each_other
 from person import NewPeople, run_new
@@ -145,6 +145,27 @@ def _couple(claim: dict) -> list[str]:
     if VITAL_SUBJECT_ROLES.get(claim.get('type')) == 'spouse':
         return sorted(claim_spouse_pids(claim))
     return sorted(claim_pids_in_role(claim, 'spouse')) if claim.get('type') == 'relationship' else []
+
+
+def _one_spouse(claim: dict, one: str, other: str, part: str) -> str:
+    """The `--role` flags that leave a marriage one of its couple and give the
+    other a part. Everybody else is named with theirs, since `--role` replaces
+    all of them. '' when somebody is named without a p-id: a flag cannot."""
+    roles: dict[str, list[str]] = {'spouse': []}
+    if not all(resolve_typed_ref(ref, None, want='P') for ref in link_field_refs(claim.get('persons'))):
+        return ''
+    for word, value in (claim.get('roles') or {}).items():
+        people = [resolve_typed_ref(ref, None, want='P') for ref in link_field_refs(value)]
+        if not all(people):
+            return ''
+        word = role_near_miss(word) or re.sub(r'[\s-]+', '_', clean_role_word(word).lower())
+        married = role_meaning(word) == 'spouse'
+        roles.setdefault(word, []).extend(p for p in people if not (married and p == other))
+    if not any(one in people for word, people in roles.items() if role_meaning(word) == 'spouse'):
+        roles['spouse'].append(one)
+    if part == 'parent' or not any(other in people for people in roles.values()):
+        roles.setdefault(part, []).append(other)
+    return ' '.join(f'--role {word}:{",".join(dict.fromkeys(people))}' for word, people in roles.items() if people)
 
 
 class _Mistake(Exception):
@@ -702,19 +723,30 @@ class _Drafts:
                 kin = None if frozenset((a, b)) in said else self.family(a, b)
                 if kin and (fact['id'] in kin.claims or {a, b} <= set(couple)):
                     said.add(frozenset((a, b)))
-                    record.notes.append((fact['line'], 'warning', self.disagree(kin, a, b, married[a][b], lines)))
+                    marriage = married[a][b]
+                    claim = next((f['claim'] for _record, f in facts if f['id'] == marriage), None) \
+                        or locate_claim_records(self.root, [marriage]).get(marriage, (None, {}))[1]
+                    record.notes.append((fact['line'], 'warning', self.disagree(kin, a, b, marriage, claim, lines)))
 
-    def disagree(self, kin: RecordedKin, a: str, b: str, marriage: str, lines: dict[str, int]) -> str:
+    def disagree(self, kin: RecordedKin, a: str, b: str, marriage: str, claim: dict, lines: dict[str, int]) -> str:
         """What is said of a couple who are family, and what the owner can do."""
         names = record_display_names(self.root, [a, b, *kin.parents])
         one = kin.child or a
+        other = b if one == a else a
         says = kin.said(a, b, lambda pid: f'{names.get(pid, "")} ({pid})'.strip())
         says = re.sub(r'\bc-\w{10}\b', lambda m: (
             f'{m[0]} on line {_line_now(lines[m[0]])}' if m[0] in lines else m[0]),
             f'{says}, but {marriage} has the two as a couple.')
-        return (f'{says} Nothing was held back, since either may be the mistake. If they did not marry each other, say '
-                f'who did: `{fha_launcher()} claim {marriage} --role spouse:{one} '
-                f'--role {"parent" if kin.child else "witness"}:{b if one == a else a}`. If they are not '
+        flags = _one_spouse(claim, one, other, 'parent' if kin.child else 'witness')
+        if claim.get('type') == 'relationship':
+            way = (f'reject that fact with `{fha_launcher()} claim {marriage} --status rejected`, and enter anew what '
+                   'else it says')
+        elif flags:
+            way = f'say who did: `{fha_launcher()} claim {marriage} {flags}`'
+        else:
+            way = f'say who did in {marriage} by hand, since it names somebody without a p-id'
+        return (f'{says} Nothing was held back, since either may be the mistake. If they did not marry each other, '
+                f'{way}. If they are not '
                 f'{"parent and child" if kin.child else "brother and sister"}, correct the fact that says so.')
 
     def indexed_couples(self, pid: str) -> list[dict]:

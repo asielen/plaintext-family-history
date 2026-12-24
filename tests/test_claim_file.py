@@ -14,10 +14,12 @@ from __future__ import annotations
 import collections
 import contextlib
 import io
+import itertools
 import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1270,12 +1272,78 @@ class CoupleOrFamilyTests(_Case):
         for word in (girl, father, marriage, birth['facts'][0]['id'], 'is recorded as a parent of Nell Reed'):
             self.assertIn(word, note['text'])
         self.assertIn(note['text'], self.run_file(path)[1])         # as long as it stands, also after a killed run
-        command = re.search(r'`[^`]*(claim c-[^`]*--role[^`]*)`', note['text'])[1]
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            rc = claim._standalone_main([*command.split()[1:], '--root', str(self.root)])
-        self.assertEqual(rc, 0, out.getvalue())
+        self.take_the_advice(note['text'])
         self.assertNotIn('Nothing was held back', self.run_file(path)[1])
+
+    def take_the_advice(self, said: str) -> None:
+        """Run the command a warning prints, as it stands."""
+        command, out = re.search(r'`[^`]*(claim c-\w{10} --[^`]*)`', said)[1], io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = claim._standalone_main([*shlex.split(command)[1:], '--root', str(self.root)])
+        self.assertEqual(rc, 0, f'{command}\n{out.getvalue()}')
+
+    def test_the_command_of_the_warning_runs_as_it_stands(self) -> None:
+        """Whoever else has a part keeps it, whichever words the marriage uses."""
+        married = {
+            'a witness': f'type: marriage, role: {{spouse: [girl, father], witness: {THOMAS}}}',
+            'other words': f'type: divorce, role: {{husband: father, wife: girl, informant: [father, {FRANCES}]}}',
+            'her mother': f'type: marriage, role: {{spouse: [girl, father], mother: {FRANCES}}}',
+            'one with no part': f'type: marriage, role: {{spouse: [girl, father]}}, persons: [girl, father, {AMY}]',
+            'he is a witness too': f'type: marriage, role: {{spouse: [girl, father], officiant: [father, {THOMAS}]}}',
+            'a relationship': 'type: relationship, role: {spouse: [girl, father]}'}
+        ties = {'parent': '{type: birth, value: Born, role: {child: GIRL, parent: FATHER}}',
+                'sibling': '{type: relationship, subtype: biological, value: One family, role: {sibling: [GIRL, FATHER]}}'}
+        for n, ((what, marriage), (tie, fact)) in enumerate(itertools.product(married.items(), ties.items())):
+            with self.subTest(what, tie=tie):
+                self.root = self.copy(f'advice{n}')
+                path = self.drafts(f'- source: {BIBLE}\n{self.PEOPLE}  facts:\n    - {{value: Married, {marriage}}}\n')
+                self.assertEqual(self.run_file(path)[0], 0)
+                ids = dict(re.findall(r'(girl|father): \{id: (\S+),', path.read_text(encoding='utf-8')))
+                there, = [c for c in _lib.claims_in_text(_lib.read_text_exact(self.source(BIBLE))) if c['value'] == 'Married']
+                more = self.drafts(f'- source: {CENSUS}\n  facts:\n    - ' + fact.replace(
+                    'GIRL', ids['girl']).replace('FATHER', ids['father']) + '\n', 'more.yaml')
+                rc, said = self.run_file(more)
+                self.assertEqual((rc, said.count('Nothing was held back')), (0, 1), said)
+                self.take_the_advice(said)
+                self.assertNotIn('Nothing was held back', self.run_file(more)[1])
+                now, = [c for c in _lib.claims_in_text(_lib.read_text_exact(self.source(BIBLE))) if c['id'] == there['id']]
+                for pid in (THOMAS, FRANCES):           # nobody else gained or lost a part
+                    self.assertEqual(*([word for word, who in c['roles'].items() if pid in str(who)] for c in (there, now)))
+
+    def test_a_marriage_that_names_somebody_without_an_id_gets_a_sentence(self) -> None:
+        _path, girl, father, marriage = self.married()
+        source = self.source(BIBLE)
+        text = _lib.read_text_exact(source)
+        at = text.index(marriage)
+        head, tail = text[:at], text[at:]
+        source.write_text(head + tail.replace('  roles:\n', '  roles:\n    witness: ["Somebody Else"]\n', 1), encoding='utf-8')
+        index.build_index(self.root, _lib.load_fha_yaml(self.root))
+        rc, said = self.run_file(self.drafts(self.HER_BIRTH.replace(f'{BIBLE}/girl', girl).replace(
+            f'{BIBLE}/father', father), 'more.yaml'))
+        self.assertEqual(rc, 0, said)
+        self.assertIn(f'say who did in {marriage} by hand', said)
+        self.assertNotIn(f'claim {marriage} --', said)
+
+    def test_a_misspelled_sibling_is_a_mistake(self) -> None:
+        fact = (f'- source: {CENSUS}\n  facts:\n    - {{type: relationship, subtype: biological, value: One family, '
+                f'role: {{WORD: [{BIBLE}/girl, {BIBLE}/father]}}}}\n')
+        before = self.files()
+        for word in ('sibbling', 'siblings', 'brother', 'sisters', 'brohter'):
+            with self.subTest(word):
+                rc, said = self.both_ways(self.drafts(self.FIRST + fact.replace('WORD', word)))
+                self.assertEqual((rc, self.files()), (3, before), said)
+                self.assertIn('--role sibling:', said)
+                self.assertIn('as siblings, so say who married', said)
+
+    def test_a_mistake_counts_beside_a_good_fact_of_its_record(self) -> None:
+        birth = f'{{type: birth, value: Born, dat: 1871, role: {{child: {BIBLE}/girl, parent: {BIBLE}/father}}}}'
+        good = f'{{type: residence, value: Here, persons: [{THOMAS}]}}'
+        for facts in (f'[{good}, {birth}]', f'[{birth}, {good}]', f'\n    - {good}\n    - {birth}',
+                      f'\n    - {birth}\n    - {good}'):
+            with self.subTest(facts):
+                rc, said = self.both_ways(self.drafts(f'{self.FIRST}- source: {CENSUS}\n  facts: {facts}\n'))
+                self.assertEqual(rc, 3, said)
+                self.assertIn('is recorded as a parent of Nell Reed', said)
 
     def test_a_marriage_that_is_in_counts_while_its_record_waits(self) -> None:
         """Its record has gained a fact with a mistake, and there is no index to ask."""
