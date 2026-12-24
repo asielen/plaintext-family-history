@@ -27,8 +27,9 @@ A record he finds online can vanish, move behind a subscription or change. This 
    fha find --sounds-like "Thomas Hartley"          # who has this name
    fha find --json "Thomas Hartley" --kind person   # who has it as a private name, or in another alphabet
    fha find <p-id>                                 # the records that name him
-   fha find --text "Plains Junction"               # when those leave a doubt: reads every text, minutes in a large archive
+   fha find --text "Plains Junction"               # when those find nothing close, or leave a doubt
    ```
+   **When the first searches find nothing close, or leave a doubt, run the last one once, with a phrase from the page, before you say it is new.** A record can hold a name or a fact only in its notes, where the quick searches do not look. It reads every text, which takes minutes in a large archive, so choose one phrase that another copy would share, such as a name as the page prints it.
    If the archive holds the record, say so and show him. A better picture of it is still worth saving: say in the note which record it belongs to.
 
 2. **Save the page.** The best way that is open to him:
