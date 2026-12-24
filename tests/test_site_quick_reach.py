@@ -152,6 +152,65 @@ class _Changes:
         self.put(PLACES, lambda t: t.replace(f'  within: {MILLTOWN}\n', ''))
         self.assertNotIn(MILL.encode(), self.now('moved out')[f'places/{MILLTOWN}.html'])
 
+    def test_a_place_with_its_people_moved_out_of_a_county(self) -> None:
+        # The county above the town counted them too.
+        county = 'l-m000000003'
+        self.put(PLACES, lambda t: t.replace(
+            '  name: Milltown\n', f'  name: Milltown\n  within: {county}\n')
+            + f'- id: {county}\n  name: Milltown County\n  kind: county\n')
+        self.put('sources/other/wages_s-m000000004.md', lambda _t: _record(
+            's-m000000004', 'Wages', PAUL,
+            _fact('c-m000000005', 'occupation', PAUL, 'miller', f'  place: {MILL}\n')))
+        self.assertIn(PAUL.encode(), self.now('at the mill')[f'places/{county}.html'])
+        self.put(PLACES, lambda t: t.replace(f'  kind: farm\n  within: {MILLTOWN}\n', '  kind: farm\n'))
+        self.assertNotIn(PAUL.encode(), self.now('moved out')[f'places/{county}.html'])
+
+    def test_the_first_person_a_daughters_birth_record_is_about(self) -> None:
+        # Her parents' pages list the record, which does not name them.
+        self.put(f'sources/other/family-bible_{BIBLE}.md', lambda t: t.replace(
+            '```yaml\n', '```yaml\n' + _fact('c-m000000005', 'occupation', PAUL, 'clerk'), 1))
+        self.assertIn(b'About Paul Frost', self.now('filed')[f'persons/{THOMAS}.html'])
+        _quiet(person_mod.run_rename, self.root, PAUL, 'Adam Frost')
+        self.assertIn(b'About Adam Frost', self.now('renamed')[f'persons/{THOMAS}.html'])
+
+    def test_a_death_before_the_others_birth(self) -> None:
+        # Two people one record names in different facts share no more than
+        # that; their lives turn out not to have met.
+        deaths = 'sources/other/deaths_s-m000000006.md'
+
+        def shares(pages: dict) -> bool:
+            return f'{CAESAR}.html"'.encode() in pages[f'persons/{PAUL}.html']
+        self.put('sources/other/directory_s-m000000004.md', lambda _t: _record(
+            's-m000000004', 'Directory', '',
+            _fact('c-m000000005', 'occupation', PAUL, 'clerk')
+            + _fact('c-m000000006', 'occupation', CAESAR, 'miller')))
+        self.put('sources/other/births_s-m000000005.md', lambda _t: _record(
+            's-m000000005', 'Births', '', _fact('c-m000000007', 'birth', PAUL, 'born')))
+        self.put(deaths, lambda _t: _record(
+            's-m000000006', 'Deaths', '',
+            _fact('c-m000000008', 'death', CAESAR, 'died', status='suggested')).replace('1875', '1860'))
+        self.assertTrue(shares(self.now('both named')))
+        self.put(deaths, lambda t: t.replace('status: suggested', 'status: accepted'))
+        self.assertFalse(shares(self.now('he had died')))
+
+    def test_a_listed_record_that_differs_now(self) -> None:
+        # Two records of one house list each other. A better record of a birth
+        # one of them gives makes it differ from the person's page.
+        house = f'  place: {MILL}\n'
+        for sid, pid, more in (('s-m000000004', PAUL, _fact('c-m000000007', 'birth', EDWIN, 'born')),
+                               ('s-m000000005', NORA, '')):
+            self.put(f'sources/other/house_{sid}.md', lambda _t, a=(sid, pid, more): _record(
+                a[0], f'House {a[0][-1]}', '', _fact(f'c-m00000001{a[0][-1]}', 'occupation', a[1],
+                                                    'kept the house', house) + a[2]))
+        listed = 'sources/s-m000000005.html'
+        self.assertNotIn(b'rrow-differ', self.now('two of a house')[listed])
+        self.put('sources/vital-record/birth_s-m000000006.md', lambda _t: _record(
+            's-m000000006', 'Birth record', '',
+            _fact('c-m000000008', 'birth', EDWIN, 'born').replace('date: 1875', 'date: 1861-03-04')
+            .replace('  confidence: high\n', '  confidence: high\n  information: primary\n  evidence: direct\n'))
+            .replace('source_type: other', 'source_type: vital-record\nsource_class: original'))
+        self.assertIn(b'rrow-differ', self.now('a better record')[listed])
+
     def test_a_fact_cited_by_its_code(self) -> None:
         self.put(f'sources/other/family-bible_{BIBLE}.md',
                  lambda t: t.replace('title: Family Bible', 'title: Old Testament'))
