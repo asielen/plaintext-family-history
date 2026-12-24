@@ -26221,13 +26221,14 @@ class _SiteBuilder:
             code = self._kept_source(normalize_id(str(sid))) if sid else ''
             code = '' if code in published else code
             photo = same_photo_key(_live_alias(path)) if code or aside else ''
-            for gone in aside.get(photo, []) + ([code] if code else []):
-                was_open, record = self._set_aside_code(gone)
+            gone = aside.get(photo, []) + ([code] if code else [])
+            for source in gone:
+                was_open, record = self._set_aside_code(source)
                 if record is not None:
                     read.add(record)
                 if not was_open:
                     return True, no_record, read
-            if code and photo not in self._photos_listed_here():
+            if gone and photo not in self._photos_listed_here():
                 no_record.add(photo)
             # The SOURCE: keyword or the file itself, never a name alone.
             try:
@@ -26300,7 +26301,8 @@ class _SiteBuilder:
         if (rec['parse_errors'] or kind == 'dna' or isinstance(rights, dict)
                 and rights.get('publication_ok', True) not in (True, 'true')):
             return False
-        named = link_field_refs(meta.get('people')) + link_field_refs(meta.get('speakers'))
+        named = [*link_field_refs(meta.get('people')), *link_field_refs(meta.get('speakers')),
+                 *self._tagged_on(meta.get('files'))]
         for claim in rec['claims']:
             if isinstance(claim, dict):
                 roles = claim.get('roles') if isinstance(claim.get('roles'), dict) else {}
@@ -26308,6 +26310,19 @@ class _SiteBuilder:
                     named += link_field_refs(who)
         found, no_record = self._resolve_person_refs(named)
         return not no_record and not any(self._pid_is_redacted(pid) for pid in found)
+
+    def _tagged_on(self, files: object) -> list[str]:
+        """Everyone the photo catalog ties to the pictures a record lists,
+        whom a record names too (`_source_extra_named_pids`)."""
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        tagged: list[str] = []
+        for item in files if conn is not None and isinstance(files, list) else ():
+            path = str(item.get('file') or '') if isinstance(item, dict) else ''
+            with contextlib.suppress(sqlite3.DatabaseError):
+                tagged += [str(row[0]) for row in conn.execute(
+                    'SELECT person_ref FROM photo_people WHERE path IN (?, ?)',
+                    (path, _MISSING_PREFIX + path)) if row[0]]
+        return tagged
 
     def _path_may_ship(self, path: str) -> bool:
         """`_group_may_ship` for one catalog path. An automatic face-crop

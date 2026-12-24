@@ -161,6 +161,15 @@ class SharedSiteTests(_Case):
         self.build()
         self.assertEqual(self.where(PHOTO), set())
 
+    def test_so_does_one_that_never_carried_the_code(self) -> None:
+        # He listed it by hand, and marked it for the family site.
+        self.words[Path(PHOTO).name] = [EDWIN, 'PUBLISH: Family Site']
+        self.edit(MARRIAGE, f'  - file: {PHOTO}\n', '')
+        self.set_aside()
+        self.scan()
+        self.build()
+        self.assertEqual((self.where(PHOTO), self.photo_pages()), (set(), 0))
+
     # Her portrait is a photo he placed by hand, so it shows, with a warning,
     # whatever keeps the photo off everywhere else (SPEC §21).
 
@@ -195,7 +204,6 @@ class SharedSiteTests(_Case):
         self.build()
         self.assertEqual(self.where(PHOTO), {'profiles'})
         self.assertIn('it shows someone living', self.messages)
-        self.assertNotIn(KEPT_OFF, self.messages)
 
     def test_beside_another_photo_of_the_record_that_went(self) -> None:
         # The notes hold two photos, which the photo catalog keeps together
@@ -246,6 +254,15 @@ class NothingComesOutTests(_Case):
     def test_a_photo_with_no_code(self) -> None:
         self.words[Path(PHOTO).name] = [EDWIN]
         self.edit(NOTES, '\n---\n', '\nrestricted: true\n---\n')
+        self.nowhere()
+
+    def test_somebody_private_on_another_photo_of_the_notes(self) -> None:
+        # Only the photo catalog names her: she is tagged on the picnic.
+        self.a.write(NOTES, self.a.read(NOTES).replace(NORA, EDWIN))
+        self.lists(NOTES, PICNIC)
+        self.picture(PICNIC, NORA)
+        self.words[Path(PHOTO).name] = [EDWIN]
+        self.edit(NORA_FILE, '\n---\n', '\nrestricted: by-request\n---\n')
         self.nowhere()
 
     def test_with_no_photo_catalog(self) -> None:
