@@ -94,6 +94,23 @@ class BatchHoldsBackTests(unittest.TestCase):
                               status='accepted', reviewed='2026-12-17')
         self.assertEqual(set(self.statuses().values()), {'accepted'})
 
+    def test_someone_merged_into_him_since_is_him(self) -> None:
+        # A merge leaves the old code where it was written, so the question or
+        # the claim may still give it.
+        merged = 'P-bbbbbbbbbb'
+        (self.root / 'people' / f'hartley__tom_{merged}.md').write_text(
+            f'---\nid: {merged}\nname: Tom Hartley\nstatus: merged\n'
+            f'merged_into: {THOMAS}\n---\n', encoding='utf-8')
+        record = self.source.read_text(encoding='utf-8')
+        for asked, named in ((merged, THOMAS), (THOMAS, merged), (merged, merged)):
+            with self.subTest(asked=asked, named=named):
+                self.source.write_text(record.replace(THOMAS, named), encoding='utf-8')
+                self.questions(f'{asked}, {SID}')
+                claim.run_claim_batch(self.root, claim_ids=[DEATH, JOB, BIRTH],
+                                      status='accepted', reviewed='2026-12-17')
+                self.assertEqual(self.statuses(), {
+                    DEATH: 'suggested', JOB: 'accepted', BIRTH: 'suggested'})
+
     def test_dry_run_lists_it_too(self) -> None:
         self.questions(f'{THOMAS}, {SID}')
         result = claim.run_claim_batch(self.root, claim_ids=[DEATH, JOB],
