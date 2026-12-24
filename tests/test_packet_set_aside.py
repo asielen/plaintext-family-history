@@ -214,13 +214,24 @@ class PacketOfEdwinTests(fixture._Case):
         self.left_out(2)
         self.assertIn('files/picnic.dng', self.photos('--include-restricted'))
 
-    def test_with_no_photo_catalog(self) -> None:
-        # A record in the packet lists the photo, so it could go in files/.
+    def test_with_no_photos_folder(self) -> None:
+        # Two records in the packet list the photo, so it could go in files/.
+        # A second one has the code of one of them, which does not list it.
+        self.picture(LAKE, f'SOURCE: {fixture.NOTES_SRC}', EDWIN, NORA)
+        self.read_again()
+        self.assertEqual(self.photos('--no-photos'), IN_FILES)
         self.she_is('restricted: by-request')
+        self.left_out(0, '--no-photos')
+        self.picture('photos/pryor/barn.jpg', EDWIN)
+        self.assertIn('Photo index is stale', self.command()[2])
+        self.left_out(0, '--no-photos')
         self.she_goes()
-        self.assertEqual(self.photos('--no-photos'), [])
-        self.assertEqual(self.said, [
-            f'1 {SAID}', '  - 1 private photo was left out of the packet; it stays in your archive.'])
+        for catalog in ('that is up to date', 'that is not there'):
+            with self.subTest(catalog):
+                self.assertEqual(self.photos('--no-photos'), [])
+                self.assertEqual(self.said, [
+                    f'1 {SAID}', '  - 1 private photo was left out of the packet; it stays in your archive.'])
+            (self.a.root / '.cache' / 'photos.sqlite').unlink(missing_ok=True)
 
     def test_the_undo(self) -> None:
         self.she_is('restricted: true')

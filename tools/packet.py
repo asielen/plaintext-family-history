@@ -322,6 +322,7 @@ from _lib import (
     merged_into_survivor,
     normalize_id,
     open_index_db,
+    open_photo_catalog,
     path_to_alias,
     carried_living_message,
     export_privacy,
@@ -3806,7 +3807,8 @@ def _packet_payload(
     Strict index freshness is required because packet is a derived export
     whose privacy filters come from SQLite. Photoindex absence, unreadability,
     and staleness all block photo-bearing packets per TOOLING §8; --no-photos
-    is the explicit escape hatch.
+    is the explicit escape hatch. Whatever catalog there is still says who is
+    tagged on the photos that go in files/ with their records.
 
     fha.yaml is also loaded strictly: a malformed config must not be silently
     treated as {}, which would fall back external photos/documents roots to
@@ -4093,16 +4095,20 @@ def _packet_payload(
         # whole group with it, and nothing says so. So does one kept home for
         # somebody set aside, and those are counted, in the preview too.
         # Neither goes in files/ with a record that lists it, so every file is
-        # asked about here, a camera's raw file too.
+        # asked about here, a camera's raw file too. With --no-photos those are
+        # all there are, and the catalog need not be up to date to know them.
         on_list = _set_aside_photos(archive_root, fha_config, photo_left_out)
         photos_home = {alias for alias in asset_aliases if on_list(alias)}
-        if not no_photos:
+        pconn = open_photo_catalog(archive_root)
+        if pconn is not None:
             try:
-                with contextlib.closing(sqlite3.connect(archive_root / '.cache' / 'photos.sqlite')) as pconn:
+                with contextlib.closing(pconn):
                     pconn.row_factory = sqlite3.Row
                     photos_home = _left_out_photo_groups(
-                        pconn, _photo_people_paths(pconn, pid) | set(asset_aliases),
+                        pconn, set(asset_aliases) | (set() if no_photos else _photo_people_paths(pconn, pid)),
                         photo_left_out, on_list, set_aside_photo_people(pconn, archive_root, aside))
+                if no_photos:
+                    photos_home &= set(asset_aliases)
             except sqlite3.DatabaseError as e:
                 return {'status': 'write-failed', 'packet_dir': None, 'zip_path': None,
                         'messages': messages + [f'ERROR: packet build failed: {e}']}
