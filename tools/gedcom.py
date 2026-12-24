@@ -918,8 +918,10 @@ def _gedcom_payload(
 
             def withheld(pid: str) -> bool:
                 person = persons.get(pid)
-                return person is not None and _is_redacted(
-                    person, include_living, restricted_persons)
+                if person is None:
+                    # A number with no record counts as living (SPEC §21).
+                    return not include_living
+                return _is_redacted(person, include_living, restricted_persons)
 
             return indexed_claim_verdict(
                 conn, row['id'], row['type'], withheld=withheld,

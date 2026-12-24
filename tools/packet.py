@@ -1802,20 +1802,19 @@ def _other_named_persons(
     cplaceholders = ','.join('?' * len(claim_sources))
     claim_rows = conn.execute(
         f"""
-        SELECT cp.claim_id AS claim_id, p.id, p.name
+        SELECT cp.claim_id AS claim_id, cp.person_id AS id, p.name
         FROM claim_persons cp
         JOIN claims c ON cp.claim_id = c.id
-        JOIN persons p ON p.id = cp.person_id
-        WHERE p.id != ? AND c.source_id IN ({cplaceholders})
+        LEFT JOIN persons p ON p.id = cp.person_id
+        WHERE cp.person_id != ? AND c.source_id IN ({cplaceholders})
         """,
         [pid] + claim_sources,
     ).fetchall() if claim_sources else []
     people_rows = conn.execute(
         f"""
-        SELECT p.id, p.name FROM persons p
-        WHERE p.id != ? AND p.id IN (
-            SELECT person_id FROM source_people WHERE source_id IN ({placeholders})
-        )
+        SELECT DISTINCT sp.person_id AS id, p.name
+        FROM source_people sp LEFT JOIN persons p ON p.id = sp.person_id
+        WHERE sp.person_id != ? AND sp.source_id IN ({placeholders})
         """,
         [pid] + included_source_ids,
     ).fetchall()
@@ -1838,12 +1837,16 @@ def _living_caution_people(conn: sqlite3.Connection, rows, pid: str) -> list[dic
     may be a former name the survivor marked restricted (SPEC §18). A
     duplicate that was merged into the packet's own subject is the subject,
     not another person, so it is not listed. A broken chain has no survivor;
-    the old record is named as it stands."""
+    the old record is named as it stands. A number with no record counts as
+    living (SPEC §21) and is listed by its number."""
     out: list[dict] = []
     for r in rows:
+        chain = person_merge_chain(conn, r['id'])
+        if not chain:
+            out.append({'id': r['id'], 'name': 'Someone with no record in the archive'})
+            continue
         if not person_is_living(conn, r['id']):
             continue
-        chain = person_merge_chain(conn, r['id'])
         shown = merge_survivor(chain) or (chain[0] if chain else r)
         if shown['id'] == pid:
             continue
@@ -1910,12 +1913,15 @@ def _citation_named_persons(
     ids.discard(pid)
     if not ids:
         return []
-    placeholders = ','.join('?' * len(ids))
-    rows = conn.execute(
-        f"SELECT id, name FROM persons WHERE id IN ({placeholders}) ORDER BY name",
-        sorted(ids),
-    ).fetchall()
-    return _living_caution_people(conn, rows, pid)
+    return _living_caution_people(conn, _people_by_id(conn, ids), pid)
+
+
+def _people_by_id(conn: sqlite3.Connection, ids: set[str]) -> list[dict]:
+    """{'id', 'name'} for each of `ids`, the name None when no record has it."""
+    marks = ','.join('?' * len(ids))
+    names = dict(conn.execute(f'SELECT id, name FROM persons WHERE id IN ({marks})',
+                              sorted(ids)).fetchall())
+    return [{'id': pid, 'name': names.get(pid)} for pid in sorted(ids)]
 
 
 def _is_under_root(path: Path, root: Path) -> bool:
@@ -4521,13 +4527,10 @@ def _packet_payload(
                             ).fetchall()
                         }
                         if photo_person_ids:
-                            pplaceholders = ','.join('?' * len(photo_person_ids))
                             # Merges followed (#237): a photo tagged with a
                             # merged duplicate's old id shows the survivor.
-                            for row in _living_caution_people(conn, conn.execute(
-                                f"SELECT id, name FROM persons WHERE id IN ({pplaceholders})",
-                                list(photo_person_ids),
-                            ).fetchall(), pid):
+                            for row in _living_caution_people(
+                                    conn, _people_by_id(conn, photo_person_ids), pid):
                                 other_named_by_id.setdefault(row['id'], row)
                 finally:
                     pconn.close()
