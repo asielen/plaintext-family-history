@@ -564,26 +564,36 @@ def _count_lines_again(records: list[_Record], noted: list[tuple[yaml.Node, str]
 def _write(record: _Record, changed: list[str]) -> None:
     """One whole record: its new people, then the source with all its facts.
     The one place a run writes to the archive. When it cannot be finished the
-    new people are taken out again."""
+    new people are taken out again, and the message names them. The source is
+    read again just before it is written: writing the people takes a moment,
+    and the owner may save it in that moment."""
+    def saved_meanwhile() -> bool:
+        if read_text_exact(record.path) == record.before:
+            return False
+        record.wait(f'{record.path.name} was changed while this ran. That change is kept and '
+                    'nothing was added. Run the same command again.')
+        return True
+
     for other in record.leans_on:
         if other.state not in ('written', 'in'):
             return record.wait(f'it names a new person of {other.sid}, and that record waits.')
     made: list[Path] = []
     try:
-        if read_text_exact(record.path) != record.before:
-            return record.wait(f'{record.path.name} was changed while this ran. That change is kept and '
-                               'nothing was added. Run the same command again.')
+        if saved_meanwhile():
+            return
         for path, content in record.stubs:
             path.parent.mkdir(parents=True, exist_ok=True)
             if path.exists():
                 raise FileExistsError(f'{path.name} is there already')
             made.append(path)
             write_text_exact_atomic(path, content)
+        if saved_meanwhile():
+            return
         write_text_exact_atomic(record.path, record.after)
         record.state = 'written'
     except Exception as e:  # noqa: BLE001 - one record never stops the others
-        record.wait(f'it could not be written ({e}). Nothing of it was kept. Check that the file is not '
-                    'open elsewhere, and run the same command again.')
+        record.wait(f'it could not be written ({e}). Nothing was added to {record.path.name}. Check that '
+                    'the file is not open elsewhere, and run the same command again.')
     finally:
         # Ctrl+C may come just after the source was written: then all of it is in.
         with contextlib.suppress(OSError, UnicodeDecodeError):
@@ -592,9 +602,20 @@ def _write(record: _Record, changed: list[str]) -> None:
         if record.state == 'written':
             changed += [str(path) for path in [*made, record.path] if str(path) not in changed]
         else:
+            names = {path: person['name'] for (path, _text), person in zip(
+                record.stubs, (p for p in record.people if p['new']))}
+            out = []
             for path in made:
-                with contextlib.suppress(OSError):      # one that stays is used by the next run
+                try:
                     path.unlink(missing_ok=True)
+                    out.append(names[path])
+                except OSError as e:                    # the next run uses the one that stays
+                    changed.append(str(path))
+                    record.why.append((record.line, f'{names[path]} was made for it and could not be taken out '
+                                       f'again ({e}). The file {path.name} stays in people/stubs, and the same '
+                                       'command uses it when it is run again.'))
+            if out and record.state == 'waits':
+                record.wait(f'New people made for it, and taken out again: {", ".join(out)}.')
 
 
 def _index_behind(root: Path, records: list[_Record]) -> list[Path]:
@@ -761,7 +782,7 @@ def _report(result: Result, records: list[_Record], name: str, dry_run: bool) ->
     left = [] if dry_run else [r for r in records if r.state == 'new']
     facts = sum(f['new'] for r in went for f in r.facts)
     if waits:
-        result.add('warning', f'\n{_count(len(waits), "record waits", "records wait")}, and nothing of '
+        result.add('warning', f'\n{_count(len(waits), "record waits", "records wait")}, and no fact of '
                               f'{"it" if len(waits) == 1 else "them"} was written:')
         for r in waits:
             result.add('warning', f'{r.title or "A record"}{f" ({r.sid})" if r.title != r.sid else ""}, line {r.line}')
@@ -776,6 +797,9 @@ def _report(result: Result, records: list[_Record], name: str, dry_run: bool) ->
         result.add('info', '\nEverything in this file is in the archive already. Nothing was written.')
     if left:
         result.add('warning', f'\nStopped. {_count(len(left), "record was", "records were")} not reached.')
+        for r in left:
+            for line, why in r.why:
+                result.add('warning', f'  line {line}: {why}')
     if (waits or left) and not dry_run:
         result.add('info', f'{f"Mend {name}, then run" if waits else "Run"} the same command again: '
                            'what is in is left alone.')

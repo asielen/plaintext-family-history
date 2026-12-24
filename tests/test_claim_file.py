@@ -692,6 +692,47 @@ class NotOverSomebodyTests(_Case):
         self.assertEqual(self.run_file(path)[0], 0)
         self.assertIn('Saved just now.', source.read_text(encoding='utf-8'))
 
+    def saved_while_the_people_are_written(self) -> tuple[int, str, Path]:
+        """The owner saves the source after its new person was written."""
+        source, real = self.source(NOTICE), claim_file.write_text_exact_atomic
+        path = self.drafts(MARRIAGE)
+
+        def write(target, text):
+            real(target, text)
+            if 'penrose__nell' in Path(target).name:
+                with source.open('a', encoding='utf-8') as fh:
+                    fh.write('\nSaved just now.\n')
+        with mock.patch.object(claim_file, 'write_text_exact_atomic', write):
+            return *self.run_file(path), path
+
+    def test_a_source_saved_while_its_people_are_written(self) -> None:
+        source = self.source(NOTICE)
+        rc, said, path = self.saved_while_the_people_are_written()
+        self.assertEqual(rc, 3, said)
+        self.assertIn(f'{source.name} was changed while this ran', said)
+        self.assertIn('taken out again: Nell Penrose.', said)
+        self.assertFalse(list(self.root.rglob('penrose__nell*')))
+        self.assertIn('Saved just now.', source.read_text(encoding='utf-8'))
+        self.assertEqual(self.run_file(path)[0], 0)
+        self.assertIn('Saved just now.', source.read_text(encoding='utf-8'))
+        self.assertIn('Nell Penrose lived in Fairview', self.values(NOTICE))
+
+    def test_a_person_who_cannot_be_taken_out_again_is_named(self) -> None:
+        real = Path.unlink
+
+        def unlink(path, *args, **kw):
+            if 'penrose__nell' in path.name:
+                raise PermissionError('it is open elsewhere')
+            real(path, *args, **kw)
+        with mock.patch.object(Path, 'unlink', unlink):
+            rc, said, path = self.saved_while_the_people_are_written()
+        self.assertEqual(rc, 3)
+        stub, = self.root.rglob('penrose__nell*')
+        self.assertIn('Nell Penrose was made for it and could not be taken out again', said)
+        self.assertIn(stub.name, said)
+        self.assertEqual(self.run_file(path)[0], 0)
+        self.assertEqual(list(self.root.rglob('penrose__nell*')), [stub])
+
     def test_a_source_that_does_not_read_waits(self) -> None:
         good = self.source(CENSUS).read_bytes()
         for spoil in (lambda b: b.replace(b'title:', b'title: "', 1), lambda b: b + 'é'.encode('cp1252'),
