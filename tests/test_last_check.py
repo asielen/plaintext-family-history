@@ -224,7 +224,7 @@ class FileFactsTests(unittest.TestCase):
     def test_updating_one_source_in_an_older_index_says_what_to_run(self) -> None:
         conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
         with conn:
-            conn.execute('ALTER TABLE sources DROP COLUMN files')
+            conn.execute('ALTER TABLE sources RENAME COLUMN files TO not_there_yet')
         conn.close()
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
