@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -976,6 +977,8 @@ class TestThePowerGoes(SmallArchive):
         os.utime(self.root / 'people' / 'his.md', (10 ** 9, 10 ** 9))
         before = self.look()['archive']
         with self.command('normalize-links') as recorder:
+            time.sleep(0.05)                  # the clock that files are dated by is a little behind, and
+                                              # a command takes longer than that to load
             for name in 'abcd':
                 self.write(f'people/{name}.md', 'two')
             shutil.copy2(self.photo, self.photos / 'copy.jpg')

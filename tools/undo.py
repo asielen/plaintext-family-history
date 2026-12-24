@@ -1667,7 +1667,8 @@ def _after_the_log(history: _History, change: _Kept) -> list[str]:
             change.is_changed(item) or change.as_before(item, _look(item.path)))
     for base, top in history.places.tops.items():
         for path, st in _files_in(top, frozenset() if base else _NOT_KEPT):
-            # (A copy has the date of what it was made from, and one of its own beside that.)
+            # (A copy has the date of what it was made from, and one of its own beside that. The files
+            # of the part before this one were written just before it began, and are no work of its own.)
             if any(change.head['at'] <= at / 1e9 < change.since + _JUST_AFTER and _since_then(at, change.since)
                    for at in (st.st_mtime_ns, st.st_ctime_ns)):
                 name = history.places.name_of(path)
