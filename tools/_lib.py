@@ -20130,10 +20130,14 @@ class PersonRecords(Mapping):
     def __init__(self, archive_root: str | Path):
         # {P-id: its naming fields}, for `person_alias_map`.
         self.naming: dict[str, dict] = {}
+        # The files that could not be read.
+        self.unread: list[Path] = []
         self._paths: dict[str, Path] = {}
         self._read: dict[str, tuple[Path, dict]] = {}
         for path, parsed, fields, meta in sorted(
                 _person_files(archive_root, records_only=True), key=lambda item: item[0]):
+            if fields is None:
+                self.unread.append(path)
             pid = normalize_id(parsed['id_str'])
             if not fields or pid in self._paths:
                 continue

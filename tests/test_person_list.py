@@ -428,6 +428,24 @@ class PersonRecordsTests(TempArchiveTest):
             self.assertEqual(len(people.items()), 5)
             self.assertNotIn('p-0000000002', set(people))
 
+    def test_a_name_whose_record_holds_an_odd_value_is_said_to_be_left_out(self) -> None:
+        # The claim names Calvin by name, and `0x_` is no number Python knows.
+        root = _archive(self.tmp / 'a')
+        _person(root, 2, 'Calvin Hartley', 'relationships: []\nbox: 0x_\n')
+        code, said = _run(root, 'claim', 'c-0000000001', '--status', 'accepted')
+        self.assertEqual(code, 1, said)
+        self.assertIn('hartley__2_p-0000000002.md could not be read, so any tie', said)
+        # A claim that does not name him says nothing of it.
+        code, said = _run(root, 'claim', 'c-0000000002', '--status', 'accepted')
+        self.assertEqual(code, 0, said)
+        self.assertNotIn('could not be read', said)
+        # The advice works: in quotes, his record is read and the tie added.
+        _person(root, 2, 'Calvin Hartley', 'relationships: []\nbox: "0x_"\n')
+        _run(root, 'index')
+        _run(root, 'lint', '--fix-applied')
+        self.assertIn('c-0000000001', (
+            root / 'people/stubs/hartley__2_p-0000000002.md').read_text(encoding='utf-8'))
+
     def test_a_dry_run_leaves_the_list_alone(self) -> None:
         root = _archive(self.tmp / 'a')
         _run(root, 'person', 'new', 'Edith Bradford', '--dry-run')
