@@ -29,6 +29,8 @@ from test_serve import _ServeCase  # noqa: E402
 from test_xref import _insert_claim, _make_index  # noqa: E402
 
 THOMAS = 'p-de957bcda1'
+MARGARET = 'p-cd795c61e0'
+FAIRVIEW = 'l-7c1a9f4e22'
 LETTER = 's-fa1234567b'      # a record of the example with no birth on it
 
 
@@ -112,6 +114,37 @@ class ReviewPageTests(_DraftCase):
         self.reindex()
         said = re.findall(r'wb-kind[^"]*">([^<]+)<', self.item().split('What other records say')[1])
         self.assertEqual(said, ['Conflicts', 'Agrees', 'Agrees'])
+
+    def test_the_first_three_stand_beside_a_fact(self) -> None:
+        # One that conflicts and four that agree: the one that conflicts is shown.
+        self.cid = self.draft(claim_type='occupation', value='Clerk', date='1870',
+                              place_text='Riverton, Ohio', persons=[THOMAS])
+        for value, extra in [('Never a clerk', {'negated': True}), *((f'Clerk {n}', {}) for n in range(4))]:
+            made = claim.run_claim_new(
+                self.root, source_id='s-a4pr5tpsmt', status='accepted', claim_type='occupation',
+                value=value, date='1870', place_text='Riverton, Ohio', persons=[THOMAS], **extra)
+            self.assertTrue(made.ok, made.messages)
+        self.reindex()
+        item = self.item()
+        said = re.findall(r'wb-kind[^"]*">([^<]+)<', item.split('What other records say')[1])
+        self.assertEqual(said, ['Conflicts', 'Agrees', 'Agrees'])
+        self.assertIn('2 more:', item)
+        # The same three, in the same order, open the page with all five.
+        all_five = [i.split('</dl>')[0] for i in _items(self.page(f'/review/pairs?fact={self.cid}'))]
+        self.assertEqual(len(all_five), 5)
+        shown = re.findall(r'"claim_a": "(c-\w+)", "claim_b": "(c-\w+)", "relation": "contradicts"', item)
+        whole = re.findall(r'"claim_a": "(c-\w+)", "claim_b": "(c-\w+)", "relation": "contradicts"',
+                           self.page(f'/review/pairs?fact={self.cid}'))
+        self.assertEqual(shown, whole[:3])
+
+    def test_a_registered_place_is_shown_by_its_name(self) -> None:
+        self.cid = self.draft(claim_type='residence', value='Lived in town', date='1861',
+                              place=FAIRVIEW, persons=[THOMAS])
+        self.reindex()
+        item = self.item()
+        self.assertRegex(item, r'<p class="queue-meta">residence - date 1861 - Fairview - ')
+        # The form that corrects the fact opens with the name, not with an id.
+        self.assertIn('"place_text": "Fairview"', item)
 
     def test_not_sure_yet_moves_a_fact_to_the_page_of_those_left_open(self) -> None:
         self.assertNotIn('show=parked', self.page('/review'))
@@ -200,6 +233,31 @@ class PairsPageTests(_DraftCase):
         self.assertIn(f'../review/pairs?person={THOMAS}&amp;page=1" rel="prev"', page)
         self.assertIn('Thomas Edward Hartley</a>', page)
 
+    def test_a_fact_about_two_people_lists_each_pair_once(self) -> None:
+        both = dict(claim_type='residence', date='1861', place_text='Riverton, Ohio',
+                    persons=[THOMAS, MARGARET])
+        cid = self.draft(value='Lived in Riverton', **both)
+        for n in range(2):
+            made = claim.run_claim_new(self.root, source_id='s-a4pr5tpsmt', status='accepted',
+                                       value=f'At home in Riverton {n}', **both)
+            self.assertTrue(made.ok, made.messages)
+        self.reindex()
+        # The pairs stand under him and under her.
+        self.assertEqual(len(serve._pairs_around(self.state, [cid])), 4)
+        page = self.page(f'/review/pairs?fact={cid}')
+        self.assertEqual(len(_items(page)), 2)
+        self.assertIn('2 pairs, those that conflict first.', page)
+
+    def test_a_merged_person_is_followed(self) -> None:
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+            conn.execute("INSERT INTO persons(id, name, status, merged_into, path) VALUES "
+                         "('p-2222222222', 'Tom Hartley', 'merged', ?, 'x.md')", (THOMAS,))
+        kept = self.page(f'/review/pairs?person={THOMAS}')
+        self.assertGreater(len(_items(kept)), 0)
+        page = self.page('/review/pairs?person=P-2222222222')
+        self.assertEqual(_items(page), _items(kept))
+        self.assertIn(f'<a href="../persons/{THOMAS}.html">Thomas Edward Hartley</a>', page)
+
     def test_an_id_nobody_has(self) -> None:
         self.assertIn('no person or fact with the id p-zzzzzzzzzz',
                       self.page('/review/pairs?person=p-zzzzzzzzzz'))
@@ -237,6 +295,45 @@ class TogetherPageTests(_DraftCase):
     def test_review_does_not_wait_while_it_is_worked_out(self) -> None:
         with self.state._together_compute_lock:
             self.assertIn('queue-item', self.page('/review'))
+
+
+class AlreadyCheckedTests(_DraftCase):
+    """Drawing a page skips the question whether the index is current. What runs
+    after it on the same thread asks again."""
+
+    def asks_again(self) -> bool:
+        """Whether a reader notices that a record is newer than the index."""
+        with mock.patch.object(_lib, 'record_freshness_snapshot',
+                               side_effect=_lib.record_freshness_snapshot) as asked, \
+                contextlib.redirect_stderr(io.StringIO()):
+            _lib.open_index_db(self.root, ('claims',)).close()
+        return asked.call_count == 1
+
+    def test_after_every_page_and_after_one_that_failed(self) -> None:
+        self.assertTrue(self.asks_again())
+        for what, draw in {
+            'review': lambda: serve.gather_review(self.state),
+            'others': lambda: serve._add_other_records(
+                self.state, [dict(i) for i in serve.gather_review(self.state)['items']]),
+            'pairs': lambda: serve.gather_pairs(self.state),
+            'one person': lambda: serve.gather_pairs_of(self.state, THOMAS, 1),
+            'together': lambda: serve.gather_together(self.state),
+        }.items():
+            with self.subTest(what):
+                with mock.patch.object(_lib, 'record_freshness_snapshot', side_effect=AssertionError):
+                    draw()
+                self.assertTrue(self.asks_again())
+        with mock.patch.object(serve.cooccur, 'run_cooccur', side_effect=ValueError), \
+                self.assertRaises(ValueError):
+            serve.gather_together(self.state)
+        self.assertTrue(self.asks_again())
+
+    def test_one_block_inside_another(self) -> None:
+        with _lib.records_already_checked():
+            with _lib.records_already_checked():
+                self.assertFalse(self.asks_again())
+            self.assertFalse(self.asks_again())
+        self.assertTrue(self.asks_again())
 
 
 class OnePageCostsTheSameTests(unittest.TestCase):

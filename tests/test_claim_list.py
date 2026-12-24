@@ -116,9 +116,40 @@ class ClaimListTests(unittest.TestCase):
         self.assertIn(f'p-2222222222 was merged into {THOMAS}', out)
         self.assertIn('3 open facts', out)
 
+    def test_a_merged_source_is_followed(self) -> None:
+        with contextlib.closing(sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn, conn:
+            conn.execute("INSERT INTO aliases VALUES ('s-2222222222', 's-7k2m9q4w1e', 'stem')")
+        code, out, err = self.cli('--around', 'S-2222222222')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('s-2222222222 was merged into s-7k2m9q4w1e', out)
+        self.assertIn('2 open facts from 1 record around ', out)
+        self.assertEqual(json.loads(self.cli('--json', '--around', 's-2222222222')[1])['around'][0]['id'],
+                         's-7k2m9q4w1e')
+
+    def test_a_registered_place_and_a_search_that_found_nothing(self) -> None:
+        new = dict(source_id='s-7k2m9q4w1e', status='suggested', persons=[THOMAS])
+        lived = claim.run_claim_new(self.root, claim_type='residence', value='Lived in town',
+                                    date='1861', place='l-7c1a9f4e22', **new).data['claim_id'].lower()
+        never = claim.run_claim_new(self.root, claim_type='military', value='On no roster',
+                                    negated=True, **new).data['claim_id'].lower()
+        index.build_index(self.root, load_fha_yaml(self.root))
+        out = self.cli()[1]
+        self.assertIn('date: 1861  |  place: Fairview  |  people: Thomas Edward Hartley',
+                      out[out.index(lived):].splitlines()[1])
+        self.assertEqual(out[out.index(never):].splitlines()[0],
+                         f'{never}  military: On no roster  [searched for, and it did not happen]')
+        self.assertEqual(out.count('it did not happen'), 1)
+        facts = {f['id']: f for f in json.loads(self.cli('--json')[1])['facts']}
+        self.assertEqual((facts[lived]['place_name'], facts[lived]['place_text'], facts[lived]['negated']),
+                         ('Fairview', None, False))
+        self.assertIs(facts[never]['negated'], True)
+
     def test_it_opens_no_record_and_writes_nothing(self) -> None:
         def files():
-            return {p: p.stat().st_mtime_ns for p in self.root.rglob('*') if p.is_file()}
+            # Without `.cache/`: the check whether the index is current keeps there
+            # what it found a file to be.
+            return {p: p.stat().st_mtime_ns for p in self.root.rglob('*')
+                    if p.is_file() and '.cache' not in p.parts}
         before = files()
         read = Path.read_text
         opened: list[str] = []
