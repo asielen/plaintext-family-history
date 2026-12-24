@@ -309,6 +309,7 @@ from _lib import (
     split_transcript_notes,      # a transcript's working notes stay home (SPEC 16c)
     TRANSCRIPT_TEXT_SUFFIXES,    # the typed-text files a source's words are read from
     withhold_private_and_drafts,
+    file_path_key,
     fmt_id_display,
     is_placeholder_name,
     is_working_copy,
@@ -2572,11 +2573,11 @@ def _set_aside_photos(archive_root: Path, fha_config: dict, messages: list[str],
         elif any(map(left_out, people)):
             for photo in photos:
                 if re.match(r'photos[\\/]', photo, re.I):
-                    keys.add(same_photo_key(photo))
+                    keys.add(file_path_key(photo))
                     place = resolve_path(photo, fha_config, archive_root)
                     if not place.is_file():
                         names.add(place.name.casefold())
-    return lambda path: same_photo_key(path) in keys or Path(path).name.casefold() in names
+    return lambda path: file_path_key(path) in keys or Path(path).name.casefold() in names
 
 
 def _name_only_group_aliases(photos_conn: sqlite3.Connection, pid: str) -> set[str]:

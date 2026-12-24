@@ -572,6 +572,39 @@ class HeldForHerTests(_Case):
         self.assertEqual(self.where(PICNIC), set())
         self.assertIn('the photo catalog is out of date', self.messages)
 
+    def front_and_back(self, name: str, *names: str) -> list[str]:
+        """A photo of Edwin and its back, with a record each, so in the photo
+        catalog each is a photo of its own. The back names these people."""
+        files = []
+        for side, people in (('', [EDWIN]), ('_back', names)):
+            photo, sid = f'photos/pryor/{name}{side}.jpg', f's-{len(name):05}{len(files):05}'
+            self.picture(photo, f'SOURCE: {sid}')
+            self.a.write(f'sources/other/photo{side}_{sid}.md', alone_fixture.plan_fixture._source(
+                sid, name, people, ['[]\n'], files=[(photo, 'original')]))
+            files.append(photo)
+        return files
+
+    def test_a_back_with_a_record_of_its_own_leaves_the_front_alone(self) -> None:
+        # One such record stays when she goes, and the other goes with her.
+        fronts, backs = zip(self.front_and_back('porch', EDWIN, NORA), self.front_and_back('garden', NORA))
+        self.read_again()
+        self.build()
+        before = [self.where(photo) for photo in (*fronts, *backs)]
+        self.assertEqual([bool(there) for there in before], [True, True, False, False])
+        self.she_goes('--apply')
+        self.read_again()
+        self.build()
+        self.assertEqual([self.where(photo) for photo in (*fronts, *backs)], before)
+
+    def test_a_back_with_no_record_that_he_scans_later(self) -> None:
+        # The photo catalog has it as one photo with the front, which is listed.
+        back = PHOTO.replace('.jpg', '_back.jpg')
+        self.read_again()
+        self.she_goes('--apply')
+        self.picture(back, EDWIN, 'PUBLISH: Family Site')
+        self.read_again()
+        self.assertEqual(self.shown() | self.where(back), set())
+
     def test_somebody_who_is_in_many_photos(self) -> None:
         # MANIFEST.md has one on each line, the plan names the first ten, and
         # the photo catalog is asked no more often than for one.

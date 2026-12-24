@@ -656,6 +656,7 @@ from _lib import (
     yaml_list_link_text,
     strip_link_wrapper,
     same_name_key,
+    file_path_key,
     same_photo_key,
     scan_order, scan_rank, scan_variant,
     strip_unaccepted_drafts,
@@ -26125,12 +26126,14 @@ class _SiteBuilder:
         return self._listed_photos
 
     def _photos_listed_aside(self) -> dict[str, list[str]]:
-        """{photo (`_lib.same_photo_key`): the records in `set-aside/` that
+        """{file (`_lib.file_path_key`): the records in `set-aside/` that
         list it, and the manifests there that keep it home for somebody
-        (`photos_held:`; `_set_aside_code` answers no for them)}. Read once
-        per build, with what was set aside, and with `_held_by_name`: {file
-        name: (the manifest, the photo as it lists it, its place on disk,
-        whether it is gone from there)}."""
+        (`photos_held:`; `_set_aside_code` answers no for them)}. The other
+        versions of a photo are held by its group in the photo catalog
+        (`_judge_group`), so one that has a record of its own is judged by
+        that. Read once per build, with what was set aside, and with
+        `_held_by_name`: {file name: (the manifest, the photo as it lists
+        it, its place on disk, whether it is gone from there)}."""
         if self._set_aside_photos is None:
             self._set_aside_photos = {}
             self._set_aside_ids = read_set_aside(self.archive_root)
@@ -26149,7 +26152,7 @@ class _SiteBuilder:
                     was = resolve_path(photo, self.fha_config, self.archive_root)
                     self._held_by_name.setdefault(was.name.casefold(), []).append(
                         (manifest, photo, was, not was.is_file()))
-                    self._set_aside_photos.setdefault(same_photo_key(photo), []).append(manifest)
+                    self._set_aside_photos.setdefault(file_path_key(photo), []).append(manifest)
             for sid, entry in self._set_aside_ids.items():
                 if not sid.startswith('s-') or not entry.path:
                     continue
@@ -26161,7 +26164,7 @@ class _SiteBuilder:
                 for item in files if isinstance(files, list) else []:
                     if isinstance(item, dict) and item.get('file'):
                         self._set_aside_photos.setdefault(
-                            same_photo_key(str(item['file'])), []).append(sid)
+                            file_path_key(str(item['file'])), []).append(sid)
         return self._set_aside_photos
 
     def _shown_aside(self) -> dict[str, list[str]]:
@@ -26191,7 +26194,7 @@ class _SiteBuilder:
         file name is taken for it. `read` takes the places looked at."""
         listed, named = self._photos_listed_aside(), self._held_by_name.get(posixpath.basename(path).casefold(), [])
         read.update(was for _manifest, _photo, was, _gone in named)
-        return (listed.get(same_photo_key(path), []) + [manifest for manifest, _photo, _was, gone in named if gone]
+        return (listed.get(file_path_key(path), []) + [manifest for manifest, _photo, _was, gone in named if gone]
                 + list(filter(self._pid_is_redacted, self._shown_aside().get(path, ()))))
 
     def _photos_by_name(self, names: set[str]) -> tuple[dict[str, list[str]], set[str]]:
@@ -26273,7 +26276,7 @@ class _SiteBuilder:
                     + (f' And {len(moved) - 10} more.' if len(moved) > 10 else '') + f' {undo} ends the whole list.')
             # A scan that went into `set-aside/` later, with its record, is not lost.
             lost = [photo for name in old if name not in found for photo in old[name]
-                    if not any(rid in self._set_aside_ids for rid in aside[same_photo_key(photo)])]
+                    if not any(rid in self._set_aside_ids for rid in aside[file_path_key(photo)])]
             if lost:
                 self.messages.append(
                     f'WARNING: {manifest} lists photos to stay home that are not where it says, and the tools know '
@@ -26345,7 +26348,7 @@ class _SiteBuilder:
         found += tagged
         aside = self._photos_listed_aside()
         if (no_record or any(map(self._pid_is_restricted, found + unknown))
-                or any(by in self._held_lists for file in files for by in aside.get(same_photo_key(file), ()))):
+                or any(by in self._held_lists for file in files for by in aside.get(file_path_key(file), ()))):
             return False
         if not unknown and not any(self._pid_is_redacted(pid) for pid in found):
             return True

@@ -187,6 +187,16 @@ class PacketOfEdwinTests(fixture._Case):
         self.read_again()
         self.left_out(0)
 
+    def test_a_back_with_a_record_of_its_own_leaves_the_front_alone(self) -> None:
+        # Only the back names her, and the front is a photo of its own.
+        fixture.HeldForHerTests.front_and_back(self, 'picnic-porch', EDWIN, NORA)
+        self.she_is('restricted: true')
+        front = ['files/picnic-porch.jpg', 'photos/picnic-porch.jpg']
+        self.assertEqual((self.photos(), self.said), (front, []))
+        self.she_goes()
+        self.assertEqual(self.photos(), front)
+        self.assertEqual(self.said[0], f'3 {SAID}')
+
     def test_the_camera_raw_file_that_a_record_lists(self) -> None:
         # The photo catalog holds it, so it is on the list too, and every kind
         # of file that a record lists goes in files/.

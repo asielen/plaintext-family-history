@@ -13158,6 +13158,13 @@ def grouping_stem(parsed: ParsedName) -> str:
     return parsed.base_id.casefold()
 
 
+def file_path_key(path: str) -> str:
+    """One key for a file, whichever slashes and capitals a record, a list or
+    the photo catalog writes its path with. `same_photo_key` is the one that
+    also takes in its other versions."""
+    return str(PurePosixPath(path.replace('\\', '/'))).casefold()
+
+
 def same_photo_key(path: str) -> str:
     """One key for a photo and its other versions (a crop, the back), so a
     record that lists the front and one that lists the back are known to be
