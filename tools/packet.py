@@ -499,6 +499,13 @@ class _LeftOut:
             return any(self.names_one(v) for v in value.values())
         return RESTRICTED_PERSON_LABEL in self.anonymize(str(value))
 
+    def names_person(self, value: Any) -> bool:
+        """`names_one` for a field that names people. A plain name there
+        (`Calvin Hartley`) is read as a link to him is, so one that two people
+        go by counts as naming the one the packet leaves out."""
+        return self.names_one(value) or any(
+            self.names_one(f'[[{ref}]]') for ref in link_field_refs(value))
+
 
 # What a claim kept without a left-out relative keeps (`_left_out_claim`):
 # its structured fields only. Every free-text field can name him.
@@ -535,14 +542,20 @@ def _left_out_claim(claim: dict, left: _LeftOut) -> tuple[str, dict | None]:
     persons = claim.get('persons')
     persons = persons if isinstance(persons, list) else ([] if persons is None else [persons])
     roles = claim.get('roles')
-    named = (left.names_one(persons) or left.names_one(roles)
-             or left.names_one(claim.get('value')) or left.names_one(claim.get('notes')))
+    role_refs = [w for who in (roles.values() if isinstance(roles, dict) else (roles,))
+                 for w in (who if isinstance(who, list) else [who])]
+    in_people = left.names_person(persons) or left.names_person(role_refs)
+    named = (in_people or left.names_one(claim.get('value'))
+             or left.names_one(claim.get('notes')))
     if not named:
         return 'keep', None
     pairs = resolve_claim_persons_with_roles(claim, left.alias_map)
     hidden = {pid for pid, _role in pairs if left.names_one(pid)}
-    in_people = left.names_one(persons) or left.names_one(roles)
     if in_people and not hidden:
+        return 'withhold', None
+    # Named beside him by a name two people go by: which part is his is not known.
+    if any(left.names_person([ref]) and not resolve_typed_ref(ref, left.alias_map, want='P')
+           for ref in link_field_refs(persons) + link_field_refs(role_refs)):
         return 'withhold', None
     verdict = claim_people_verdict(claim.get('type'), pairs,
                                    withheld=lambda p: p in hidden,
@@ -3183,7 +3196,9 @@ def _strip_left_out_people(text: str, anonymize: Callable[[str], str]) -> str | 
         return text
 
     def left(item) -> bool:
-        return RESTRICTED_PERSON_LABEL in anonymize(str(item))
+        # A plain name is read as a link to that person (`_LeftOut.names_person`).
+        return any(RESTRICTED_PERSON_LABEL in anonymize(said)
+                   for said in (str(item), *(f'[[{ref}]]' for ref in link_field_refs(item))))
 
     meta = parse_frontmatter_strict(text)
     people = meta.get('people') if isinstance(meta, dict) else None

@@ -754,6 +754,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    claim_people_verdict      - shown, shown without its wording, or withheld, by
 #                                 who it names: the one rule site, gedcom, wikitree read
 #    indexed_claim_verdict     - the same for one indexed claim
+#    open_name_people          - everyone a plain name on a record can mean, for that rule
 #
 #  Walking a tree that might not open
 #    unreadable_dir_recorder   - os.walk onerror collector: the folders it failed on
@@ -4842,7 +4843,10 @@ _COMPANION_SUFFIXES = tuple(
 # this name"; bump to force the rebuild that fills them. Also source_files.size,
 # mtime_ns and fingerprint, so a batch of new files is compared with the filed
 # ones without opening every source's folder (`HeldFiles`).
-INDEX_SCHEMA_VERSION = 27
+# 28: open_names, the names in `people:` and on claims that mean no one person.
+# A v27 index has none, and a shared site would read that as "no name here can
+# mean a living person"; bump to force the rebuild that fills it.
+INDEX_SCHEMA_VERSION = 28
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -25901,16 +25905,52 @@ def claim_people_verdict(claim_type: Any, persons_with_roles: Iterable[tuple[str
     return CLAIM_UNWORDED if any(pid not in hidden for pid in about) else CLAIM_WITHHELD
 
 
+# Stands for whoever an entry that is no name at all means (`open_name_people`).
+UNREADABLE_PERSON = 'someone nobody can read'
+
+
+def open_name_people(conn: sqlite3.Connection, claim_id: str | None = None,
+                     source_id: str | None = None) -> list[tuple[str, str, str, str | None]]:
+    """(source id, claim id or '', person, role) for everyone a name the
+    records leave open can mean: two people go by "Calvin Hartley", and a birth
+    claim or a source's `people:` names only him. Nothing derives from such a
+    name, but SPEC §21 holds back what a record says of a living person, and
+    nobody can tell it is not her. So whoever shares a copy counts each of
+    these people the copy withholds as named (`indexed_claim_verdict`), and
+    never says it may be one of the others. An entry that is no name
+    (`people: 1912`) gives `UNREADABLE_PERSON`, whom every copy withholds.
+    A name nobody in the archive goes by gives no row.
+
+    `claim_id` asks about one claim, `source_id` about one source and its
+    claims; without either, every one."""
+    asked = [(col, value) for col, value in (('claim_id', claim_id), ('source_id', source_id))
+             if value is not None]
+    where = ' WHERE ' + ' AND '.join(f'o.{col} = ?' for col, _v in asked) if asked else ''
+    args = [value for _col, value in asked]
+    return [(sid, cid, pid if name else UNREADABLE_PERSON, role)
+            for sid, cid, name, pid, role in conn.execute(
+                'SELECT DISTINCT o.source_id, o.claim_id, o.name, a.canonical_id, o.role '
+                'FROM open_names o LEFT JOIN aliases a '
+                "ON a.alias = o.name AND o.name != '' AND a.kind != 'claim'" + where, args)
+            if not name or id_type_of(pid) == 'P']
+
+
 def indexed_claim_verdict(conn: sqlite3.Connection, claim_id: str, claim_type: Any, *,
                           withheld: Callable[[str], bool],
                           restricted: Callable[[str], bool]) -> str:
     """`claim_people_verdict` for one indexed claim, its people and roles read
-    from `claim_persons` in the claim's own order (`claim_role_pairs`)."""
-    pairs = claim_role_pairs(
-        (normalize_id(str(r[0])), r[1]) for r in conn.execute(
-            'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
-            (claim_id,)))
-    return claim_people_verdict(claim_type, pairs, withheld=withheld, restricted=restricted)
+    from `claim_persons` in the claim's own order (`claim_role_pairs`), with
+    everyone withheld whom a name it leaves open can mean (`open_name_people`)."""
+    def held(pid: str) -> bool:
+        return pid == UNREADABLE_PERSON or withheld(pid)
+
+    rows = [(normalize_id(str(r[0])), r[1]) for r in conn.execute(
+        'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
+        (claim_id,))]
+    rows += [(pid, role) for _sid, _cid, pid, role in open_name_people(conn, claim_id)
+             if held(pid) or restricted(pid)]
+    return claim_people_verdict(claim_type, claim_role_pairs(rows), withheld=held,
+                                restricted=restricted)
 
 
 # ── AI-draft prose exclusion (the AGENTS.md AI-pass contract) ─────────────────

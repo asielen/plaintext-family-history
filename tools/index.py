@@ -135,6 +135,7 @@ from _lib import (
     name_items,
     publication_marker,
     readable_place,
+    unreadable_names,
     load_fha_yaml,
     normalize_id,
     note_unsaved_images,
@@ -480,6 +481,18 @@ CREATE TABLE IF NOT EXISTS claim_role_people(
   person_id TEXT,
   role TEXT
 );
+-- open_names: a name in a source's `people:` (claim_id '') or on a claim that
+-- could not be read as one person: two people go by it, or nobody does. Nothing
+-- derives from it, but a shared copy must hold back what it says when one of
+-- the people it can mean is private (SPEC §21, `_lib.open_name_people`, which
+-- looks the name up in `aliases` when asked). `name` is lowercase, as there,
+-- and '' for an entry that is no name at all (`people: 1912`).
+CREATE TABLE IF NOT EXISTS open_names(
+  source_id TEXT,
+  claim_id TEXT,
+  name TEXT,
+  role TEXT
+);
 -- claim_links: links from claims to other claims, sources, or hypotheses.
 CREATE TABLE IF NOT EXISTS claim_links(
   claim_id TEXT,
@@ -749,6 +762,8 @@ CREATE INDEX IF NOT EXISTS idx_source_places_place_id ON source_places(place_id)
 CREATE INDEX IF NOT EXISTS idx_source_copies_source_id ON source_copies(source_id);
 CREATE INDEX IF NOT EXISTS idx_source_named_as_source_id ON source_named_as(source_id);
 CREATE INDEX IF NOT EXISTS idx_claim_role_people_claim_id ON claim_role_people(claim_id);
+CREATE INDEX IF NOT EXISTS idx_open_names_source_id ON open_names(source_id);
+CREATE INDEX IF NOT EXISTS idx_open_names_claim_id ON open_names(claim_id);
 CREATE INDEX IF NOT EXISTS idx_claim_links_claim_id ON claim_links(claim_id);
 CREATE INDEX IF NOT EXISTS idx_aliases_alias ON aliases(alias);
 CREATE INDEX IF NOT EXISTS idx_aliases_canonical_id ON aliases(canonical_id);
@@ -903,7 +918,7 @@ _TABLES = (
     'meta',
     'persons', 'person_variants', 'person_face_tags', 'person_files',
     'person_external', 'sources', 'source_files', 'claims', 'claim_persons',
-    'claim_role_people', 'claim_links', 'source_people', 'source_places',
+    'claim_role_people', 'open_names', 'claim_links', 'source_people', 'source_places',
     'source_copies', 'source_named_as', 'relationships',
     'places', 'place_names', 'place_history', 'search_log', 'hypotheses',
     'hypothesis_persons', 'citations', 'aliases', 'names_in_sources', 'names_in_links',
@@ -1318,6 +1333,17 @@ def _resolve_link_field(value: object, alias_map: dict[str, str] | None) -> list
         elif id_type_of(ref):
             out.append(normalize_id(ref))
     return out
+
+
+def _open_names(value: object, alias_map) -> list[str]:
+    """The names in a people field that mean no one person, as `aliases` holds
+    them, with '' for an entry that is no name (`_lib.unreadable_names`)."""
+    unread = unreadable_names(value)
+    items = value if isinstance(value, list) else [value]
+    names = [strip_link_wrapper(ref).lower()
+             for ref in link_field_refs([item for item in items if item not in unread])
+             if not resolve_typed_ref(ref, alias_map, want='P')]
+    return list(dict.fromkeys(names + ([''] if unread else [])))
 
 
 def _index_places(conn: sqlite3.Connection, archive_root: Path,
@@ -2572,6 +2598,10 @@ def _index_source(
             (sid, pid),
         )
 
+    # Who `people:` leaves open: a name two people go by, or an entry that is
+    # no name at all.
+    open_names = [('', name, None) for name in _open_names(meta.get('people'), alias_map)]
+
     # Places the source involves - optional location half of the graph surface.
     for lid in _resolve_link_field(meta.get('places'), alias_map):
         conn.execute(
@@ -2856,6 +2886,15 @@ def _index_source(
                 (cid, rpid, join_claim_roles(rn for rn, pids in resolved_roles if rpid in pids)),
             )
 
+        # The names nobody could be found for, each with its part when `roles:`
+        # gives the same name one.
+        open_roles: dict[str, list[str]] = {}
+        for role_name, role_val in (roles_map.items() if isinstance(roles_map, dict) else ()):
+            for name in _open_names(role_val, alias_map):
+                open_roles.setdefault(name, []).append(str(role_name))
+        for name in dict.fromkeys([*_open_names(claim.get('persons'), alias_map), *open_roles]):
+            open_names.append((cid, name, join_claim_roles(open_roles.get(name, ()))))
+
         # claim_links - targets are C-ids, possibly wrapped (`[[C-…]]`).
         # ID-shaped only, deliberately: the claim-time alias map carries only
         # person/place targets (the _resolve_map_from_aliases equivalence
@@ -2870,6 +2909,9 @@ def _index_source(
                         'INSERT INTO claim_links(claim_id, rel, target_id) VALUES (?,?,?)',
                         (cid, link_type, tid),
                     )
+
+    conn.executemany('INSERT INTO open_names(source_id, claim_id, name, role) VALUES (?,?,?,?)',
+                     [(sid, *row) for row in open_names])
 
     # OR IGNORE: two files may hold one id until the owner sorts it out.
     conn.executemany('INSERT OR IGNORE INTO names_in_sources(name, source_id) VALUES (?,?)',
@@ -4846,7 +4888,7 @@ _PARTS = 30
 # The tables that hold more of a person, a source and a claim, by its id.
 _PERSON_TABLES = ('person_variants', 'person_face_tags', 'person_external')
 _SOURCE_TABLES = ('source_files', 'source_people', 'source_places', 'source_copies',
-                  'source_named_as', 'names_in_sources')
+                  'source_named_as', 'names_in_sources', 'open_names')
 _CLAIM_TABLES = ('claim_persons', 'claim_role_people', 'claim_links')
 
 # The rows a record file puts in the index: by its path, and by the id of the

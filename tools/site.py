@@ -492,6 +492,7 @@ from _lib import (
     read_events,
     unlink_event_links,
     claim_people_verdict,
+    indexed_claim_verdict,
     PLACE_DERIVED,
     PlaceRestriction,
     SharedPlaceNames,
@@ -599,6 +600,8 @@ from _lib import (
     copy_recording_without_tags,
     publication_marker,
     unreadable_names,
+    UNREADABLE_PERSON,
+    open_name_people,
     recording_ok_marked,
     recording_verdict,
     restricted_with_survivors,
@@ -12043,6 +12046,14 @@ class _SiteBuilder:
             for sid_, pids_ in self._source_extra_named.items():
                 if pids_ & redacted_ids:
                     source_living.add(sid_)
+            # And whoever a name it leaves open can mean, when this site
+            # withholds them (`_lib.open_name_people`): the record then counts
+            # as naming that person.
+            open_people = [row for row in open_name_people(self.conn)
+                           if row[2] in redacted_ids or row[2] == UNREADABLE_PERSON]
+            for sid_, _cid, pid_, _role in open_people:
+                self._source_extra_named.setdefault(sid_, set()).add(pid_)
+                source_living.add(sid_)
             for row in self.conn.execute(
                 "SELECT sp.source_id FROM source_people sp "
                 "WHERE fha_person_redacted(sp.person_id)"
@@ -12101,13 +12112,19 @@ class _SiteBuilder:
             # is still named by the claim, so the verdict counts them too.
             for cid_, pid_, role_ in self._claim_role_people():
                 people.setdefault(cid_, []).append((pid_, role_))
+            # And a birth that names only "Calvin Hartley", when two people go
+            # by that name and one is living, may be the living one's.
+            for _sid, cid_, pid_, role_ in open_people:
+                if cid_:
+                    people.setdefault(cid_, []).append((pid_, role_))
+            hidden_ids = redacted_ids | {UNREADABLE_PERSON}
             types = dict(self.conn.execute('SELECT id, type FROM claims').fetchall())
             negated = {r[0] for r in self.conn.execute(
                 'SELECT id FROM claims WHERE COALESCE(negated, 0) = 1')}
             for cid, rows in people.items():
                 verdict = claim_people_verdict(
                     types.get(cid), claim_role_pairs(rows),
-                    withheld=redacted_ids.__contains__, restricted=restricted_ids.__contains__)
+                    withheld=hidden_ids.__contains__, restricted=restricted_ids.__contains__)
                 if verdict == CLAIM_UNWORDED and cid in negated:
                     # "Thomas did not live in Riverside" is told only by its
                     # wording; shown without it, the page would say he did.
@@ -12115,7 +12132,7 @@ class _SiteBuilder:
                     verdict = CLAIM_WITHHELD
                 if verdict in (CLAIM_UNWORDED, CLAIM_WITHHELD):
                     self._claim_verdicts[cid] = verdict
-            self._hidden_births = self._hidden_birth_claims(people, types, redacted_ids)
+            self._hidden_births = self._hidden_birth_claims(people, types, hidden_ids)
 
             # The source of a kept claim gets its page and its citation,
             # like any other (SPEC §21): the census is part of the dead
@@ -15871,7 +15888,10 @@ class _SiteBuilder:
 
     def _names_withheld_record(self, sid: str) -> bool:
         """Does this source name anyone the shared site withholds who has a
-        record (rather than only numbers with none, `_add_missing_people`)?"""
+        record (rather than only numbers with none, `_add_missing_people`), or
+        hold an entry nobody can read as a name?"""
+        if UNREADABLE_PERSON in self._source_extra_named.get(sid, ()):
+            return True
         named = {r[0] for r in self.conn.execute(
             'SELECT person_id FROM source_people WHERE source_id = ? UNION '
             'SELECT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id '
@@ -35368,12 +35388,8 @@ class _SiteBuilder:
             if row is None or not self._claim_row_is_publishable(
                     row['id'], row['source_id'], row['status']):
                 return False
-            pairs = claim_role_pairs(
-                (normalize_id(str(r['person_id'])), r['role']) for r in self.conn.execute(
-                    'SELECT person_id, role FROM claim_persons WHERE claim_id = ? '
-                    'ORDER BY position', (cid,)))
-            if claim_people_verdict(ev['type'], pairs, withheld=self._pid_is_redacted,
-                                    restricted=self._pid_is_restricted) == CLAIM_WITHHELD:
+            if indexed_claim_verdict(self.conn, cid, ev['type'], withheld=self._pid_is_redacted,
+                                     restricted=self._pid_is_restricted) == CLAIM_WITHHELD:
                 return False
         return True
 

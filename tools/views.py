@@ -143,6 +143,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    open_name_people,
     source_copy_groups,
     tie_date_open_sql,
     claim_date_order_sql,
@@ -7381,6 +7382,8 @@ class _ReportPrivacy:
                 'SELECT person_id FROM source_people WHERE source_id = ? '
                 'UNION SELECT cp.person_id FROM claim_persons cp '
                 'JOIN claims c ON c.id = cp.claim_id WHERE c.source_id = ?', (sid, sid))}
+            # And everyone a name the record leaves open can mean.
+            ids |= {r[2] for r in open_name_people(self.conn, source_id=sid)}
             states = {self.state(i) for i in ids if i}
             citable = public and _PERSON_RESTRICTED not in states and _PERSON_LIVING not in states
             public = public and _PERSON_RESTRICTED not in states
@@ -7402,8 +7405,10 @@ class _ReportPrivacy:
             return False
         if row[2] and not self.source_info(row[2])[0]:
             return False
-        return all(self.state(r[0]) == _PERSON_SHOWN for r in self.conn.execute(
-            'SELECT person_id FROM claim_persons WHERE claim_id = ?', (claim_id,)))
+        named = [r[0] for r in self.conn.execute(
+            'SELECT person_id FROM claim_persons WHERE claim_id = ?', (claim_id,))]
+        named += [r[2] for r in open_name_people(self.conn, claim_id)]
+        return all(self.state(pid) == _PERSON_SHOWN for pid in named)
 
     def ties(self, pid: str, rel: str) -> dict[str, dict]:
         """The ties of one kind a report may walk from `pid`: `{other: {date,

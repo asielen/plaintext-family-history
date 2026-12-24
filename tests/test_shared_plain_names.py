@@ -1,0 +1,248 @@
+"""
+test_shared_plain_names.py - a plain name never lets a living person's facts out.
+
+Two people in the archive are called Calvin George Hartley, and one of them is
+alive. A birth claim or a source that names only "Calvin George Hartley" does
+not say which one it means, so every shared copy treats it as naming the living
+one (SPEC §21). When nobody of that name is living, nothing is held back.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+import gedcom  # noqa: E402
+import index  # noqa: E402
+import packet  # noqa: E402
+import views  # noqa: E402
+import wikitree  # noqa: E402
+from _lib import (  # noqa: E402
+    CLAIM_SHOWN, CLAIM_UNWORDED, CLAIM_WITHHELD, indexed_claim_verdict, load_fha_yaml,
+    load_site_module, open_name_people,
+)
+
+site = load_site_module()
+
+THOMAS, ETHEL, TWIN = 'p-de957bcda1', 'p-c4b26bb4bc', 'p-2wq8r5t7y9'
+REGISTER, LETTER = 's-2wq8r5t7y1', 's-2wq8r5t7y2'
+TWIN_FILE = f'people/stubs/hartley__calvin_george_{TWIN}.md'
+
+_PERSON = '''---
+id: {id}
+aliases: [{id}, Calvin George Hartley]
+name: Calvin George Hartley
+living: {living}
+{extra}tier: stub
+created: 2026-12-24
+---
+
+# Calvin George Hartley
+'''
+
+_SOURCE = '''---
+id: {id}
+title: {title}
+source_type: {kind}
+source_date: 1951-04-17
+people:
+{people}created: 2026-12-24
+---
+
+# {title}
+
+## Claims
+```yaml
+{claims}```
+'''
+
+_CLAIM = '''- value: {value}
+  id: {id}
+  type: {type}
+  persons: [{persons}]
+  date: {date}
+  roles: {roles}
+  status: accepted
+  reviewed: 2026-12-24
+  confidence: high
+  notes: From the register.
+'''
+
+NAME = 'Calvin George Hartley'
+BIRTH, CENSUS, DEATH, PLAIN = 'c-2wq8r5t7a1', 'c-2wq8r5t7a2', 'c-2wq8r5t7a3', 'c-2wq8r5t7a4'
+CLAIMS = ''.join((
+    _CLAIM.format(id=BIRTH, type='birth', value='Calvin George born in Fairview',
+                  persons=NAME, roles='{child: %s}' % NAME, date='1951-04-17'),
+    _CLAIM.format(id=CENSUS, type='residence', value='Thomas and Calvin at the mill house',
+                  persons=f'{THOMAS}, {NAME}', date='1883',
+                  roles='{head: %s, household_member: "[[%s]]"}' % (THOMAS, NAME)),
+    _CLAIM.format(id=DEATH, type='death', value='Ethel Hartley died in Fairview',
+                  persons=f'{ETHEL}, {NAME}', roles='{}', date='1952-06-03'),
+    _CLAIM.format(id=PLAIN, type='residence', value='Thomas boarded in Granton',
+                  persons=THOMAS, roles='{subject: %s}' % THOMAS, date='1868'),
+))
+
+
+def _run(fn, *args, **kw):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return fn(*args, **kw)
+
+
+class _Archive(unittest.TestCase):
+    living = 'true'
+    extra = ''
+    build_site = True
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name) / 'archive'
+        cls.out = Path(tmp.name) / 'site'
+        shutil.copytree(ROOT / 'example-archive', cls.root,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+        cls.write(TWIN_FILE, _PERSON.format(id=TWIN, living=cls.living, extra=cls.extra))
+        cls.write(f'sources/other/register_{REGISTER}.md', _SOURCE.format(
+            id=REGISTER, title='Fairview register', kind='other', claims=CLAIMS,
+            people=f'  - {THOMAS}\n  - {NAME}\n  - Zebulon Penrose\n'))
+        cls.write(f'sources/letter/letter_{LETTER}.md', _SOURCE.format(
+            id=LETTER, title='Letter from the mill', kind='letter', claims='',
+            people=f'  - {NAME}\n'))
+        _run(index.build_index, cls.root, load_fha_yaml(cls.root))
+        if cls.build_site:
+            res = _run(site.run_site, cls.root, cls.out)
+            assert res['status'] == 'ok', res['messages']
+
+    @classmethod
+    def write(cls, rel: str, text: str) -> None:
+        path = cls.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
+    def index_db(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        conn.row_factory = sqlite3.Row
+        self.addCleanup(conn.close)
+        return conn
+
+    def pages_with(self, words: str) -> list[str]:
+        return [p.relative_to(self.out).as_posix() for p in sorted(self.out.rglob('*'))
+                if p.suffix in ('.html', '.js', '.json') and 'vendor' not in p.parts
+                and words in p.read_text(encoding='utf-8')]
+
+    def gedcom_text(self) -> str:
+        out = self.root / 'tree.ged'
+        _run(gedcom._standalone_main, ['--all', '--out', str(out), '--root', str(self.root)])
+        return out.read_text(encoding='utf-8')
+
+
+class OneOfThemIsLivingTests(_Archive):
+    def test_his_birth_is_on_no_page(self) -> None:
+        for words in ('1951-04-17', 'April 17, 1951', 'Apr 17, 1951', '17 April 1951', BIRTH,
+                      'Calvin George born'):
+            with self.subTest(words=words):
+                self.assertEqual(self.pages_with(words), [])
+
+    def test_a_household_with_him_is_kept_without_its_wording(self) -> None:
+        self.assertTrue(self.pages_with('1883'))
+        self.assertEqual(self.pages_with('at the mill house'), [])
+
+    def test_the_record_keeps_its_page_and_lists_neither_plain_name(self) -> None:
+        page = (self.out / 'sources' / f'{REGISTER}.html').read_text(encoding='utf-8')
+        self.assertIn('Thomas boarded in Granton', page)
+        self.assertNotIn(NAME, page)
+        self.assertNotIn('Zebulon', page)
+
+    def test_a_record_that_names_only_him_has_no_page(self) -> None:
+        self.assertFalse((self.out / 'sources' / f'{LETTER}.html').exists())
+        self.assertEqual(self.pages_with('Letter from the mill'), [])
+
+    def test_a_death_that_gives_him_no_part_stays_out_of_gedcom(self) -> None:
+        self.assertNotIn('3 JUN 1952', self.gedcom_text())
+
+    def test_wikitree_and_the_printed_reports_ask_the_same(self) -> None:
+        conn = self.index_db()
+        rules = wikitree.export_privacy(conn, self.root)
+        reader = views._ReportPrivacy(conn, self.root)
+        for cid, kind, wanted in ((BIRTH, 'birth', CLAIM_WITHHELD),
+                                  (CENSUS, 'residence', CLAIM_UNWORDED),
+                                  (PLAIN, 'residence', CLAIM_SHOWN)):
+            with self.subTest(claim=cid):
+                self.assertEqual(wikitree._claim_verdict(conn, rules, cid, kind), wanted)
+                self.assertEqual(reader.claim_shown(cid), wanted == CLAIM_SHOWN)
+        self.assertFalse(reader.source_info(LETTER)[1])
+
+
+class NeitherIsLivingTests(_Archive):
+    living = 'false'
+
+    def test_nothing_is_held_back(self) -> None:
+        self.assertIn(f'sources/{REGISTER}.html', self.pages_with('Calvin George born'))
+        self.assertIn(f'sources/{REGISTER}.html', self.pages_with('at the mill house'))
+        self.assertIn(f'sources/{REGISTER}.html', self.pages_with('Zebulon Penrose'))
+        self.assertTrue((self.out / 'sources' / f'{LETTER}.html').exists())
+        self.assertIn('3 JUN 1952', self.gedcom_text())
+
+    def test_the_quick_build_takes_it_down_when_one_turns_out_to_be_living(self) -> None:
+        old = (self.root / TWIN_FILE).read_text(encoding='utf-8')
+        self.addCleanup(self.write, TWIN_FILE, old)
+        self.write(TWIN_FILE, old.replace('living: false', 'living: true'))
+        _run(index.update_index, self.root, load_fha_yaml(self.root), changed=True)
+        res = _run(site.run_site, self.root, self.out, changed=True)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        self.assertEqual(self.pages_with('Calvin George born'), [])
+        self.assertEqual(self.pages_with('Letter from the mill'), [])
+
+
+class OneOfThemAskedToBeLeftOutTests(_Archive):
+    """A packet stays in the family, so only a restricted relative counts."""
+    living = 'false'
+    extra = 'restricted: by-request\n'
+    build_site = False
+
+    def test_a_packet_copies_neither_his_facts_nor_his_name(self) -> None:
+        out = self.root / 'out'
+        res = _run(packet.run_packet, self.root, THOMAS, out_dir=out, no_photos=True)
+        self.assertEqual(res['status'], 'ok', res['messages'])
+        copy = next(res['packet_dir'].rglob(f'register_{REGISTER}.md')).read_text(encoding='utf-8')
+        self.assertIn('Thomas boarded in Granton', copy)
+        self.assertNotIn(NAME, copy)
+        self.assertNotIn('Calvin George born', copy)
+        self.assertNotIn('mill house', copy)
+
+    def test_a_shared_copy_withholds_the_whole_claim(self) -> None:
+        conn = self.index_db()
+        self.assertEqual(indexed_claim_verdict(
+            conn, CENSUS, 'residence', withheld=lambda _p: False,
+            restricted=lambda p: p == TWIN), CLAIM_WITHHELD)
+
+
+class NoNameAtAllTests(_Archive):
+    """`people: 1912` or a number on a claim may be anybody."""
+    build_site = False
+
+    def test_it_counts_as_somebody_living(self) -> None:
+        self.write(f'sources/letter/letter_{LETTER}.md', _SOURCE.format(
+            id=LETTER, title='Letter from the mill', kind='letter', people='  - 1912\n',
+            claims=_CLAIM.format(id='c-2wq8r5t7a5', type='birth', value='A birth',
+                                 persons='1912', roles='{}', date='1951-04-17')))
+        _run(index.update_index, self.root, load_fha_yaml(self.root), changed=True)
+        conn = self.index_db()
+        self.assertEqual({row[1] for row in open_name_people(conn, source_id=LETTER)},
+                         {'', 'c-2wq8r5t7a5'})
+        self.assertEqual(indexed_claim_verdict(
+            conn, 'c-2wq8r5t7a5', 'birth', withheld=lambda _p: False,
+            restricted=lambda _p: False), CLAIM_WITHHELD)
+
+
+if __name__ == '__main__':
+    unittest.main()
