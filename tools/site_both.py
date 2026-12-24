@@ -92,7 +92,7 @@ NOT_WATCHED = frozenset({
     # Whether to start picture helpers: not on any page.
     '_pool_wanted',
     # Watching, reporting and the build journal: not on any page.
-    'status', 'timings', 'journal', 'journal_decisions', 'unit_log', '_leavings',
+    'status', 'between_pages', 'timings', 'journal', 'journal_decisions', 'unit_log', '_leavings',
     '_memo_effects', 'external_reads', 'photo_name_walks', 'shared_files', 'skipped',
     '_page_failures', '_journal_held', '_journal_links_done', '_related_filled',
     '_menu_worked_out', '_placeholders', '_placeholder_text', 'early_look',

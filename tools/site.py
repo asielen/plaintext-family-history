@@ -11475,6 +11475,8 @@ class _SiteBuilder:
         # On a shared build, each person number no record answers to, with the
         # files that use it (`_add_missing_people`).
         self.missing_people: dict[str, list[str]] = {}
+        # What a shared build does between two pages (`_check_stop`).
+        self.between_pages = None
         self.source_meta: dict[str, dict] = {}
         self._linked_source_ids: set[str] = set()
         self.place_meta: dict[str, sqlite3.Row] = {}
@@ -38853,8 +38855,11 @@ class _SiteBuilder:
 
     def _check_stop(self) -> None:
         """Between units: end the build here when asked to (`fha site
-        --stop`), never inside a unit."""
+        --stop`), never inside a unit; and a shared build's short look at
+        what was saved meanwhile (`site_changes.note_saves`)."""
         self.status.check_stop()
+        if self.between_pages is not None:
+            self.between_pages()
 
     def _stage(self, key: str) -> None:
         """Begin stage `key`: timed, reported, and noted in the journal, so a
@@ -39453,11 +39458,12 @@ def _site_payload(
       'bad-output'  - output dir would clobber archive content, or is a non-empty
                       folder fha site never built into (no .fha-site marker) -
                       the message names the fix in both cases
-      'made-private' - a shared build finished, but someone or something was
-                      made private while it ran (the last look,
-                      `site_changes.privacy_changes`): nothing was put in
-                      place, or, for a quick build, which writes in place,
-                      the folder stays marked not ready to share
+      'made-private' - a shared build finished, but the records changed while
+                      it ran in a way that keeps something off the shared
+                      site (the last look, `site_changes.privacy_changes`):
+                      nothing was put in place, or, for a quick build, which
+                      writes in place, the folder stays marked not ready to
+                      share. `index_first`: `fha index` must run first
       'no-swap'     - `swap`, but no finished build waits in staging, or the
                       records changed since it was made (the message says)
       'dry-run'     - would build N pages; nothing written. Carries an extra
@@ -39644,6 +39650,9 @@ def _site_payload(
                     'messages': [f'ERROR: {exc.plain()}']}
         started = {} if linked else site_changes.privacy_start(conn)
 
+        def between_pages() -> None:
+            site_changes.note_saves(archive_root, inputs, started)
+
         def made_private(in_place: bool) -> dict | None:
             """The last look (`site_changes.privacy_changes`): the payload that
             stops a shared build when something was made private while it ran.
@@ -39654,10 +39663,12 @@ def _site_payload(
                 return None
             if in_place:
                 site_changes.mark_quick_build_started(out_dir, mode)
-            return {'status': 'made-private', 'out_dir': out_dir, 'pages': 0, 'messages': [
-                *builder.messages, site_changes.privacy_stop_message(
-                    archive_root, found, out_dir, _display_path(out_dir, archive_root),
-                    in_place=in_place)]}
+            index_first = site_changes.index_waits(archive_root)
+            return {'status': 'made-private', 'out_dir': out_dir, 'pages': 0,
+                    'index_first': index_first,
+                    'messages': [*builder.messages, site_changes.privacy_stop_message(
+                        found, out_dir, _display_path(out_dir, archive_root),
+                        in_place=in_place, index_first=index_first)]}
 
         tools = site_changes.site_tools_fingerprint()
         config_sig = site_journal.file_sig(archive_root / 'fha.yaml')
@@ -39735,6 +39746,7 @@ def _site_payload(
         def start_journal(made: _SiteBuilder, carried: list[dict]) -> None:
             made.journal = writer
             made.journal_decisions = decisions
+            made.between_pages = None if linked else between_pages
             # The preview can be opened while it builds (staging folder);
             # the shared site never shows a half-built folder.
             made.early_look = staged and linked and not workbench

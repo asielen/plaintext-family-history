@@ -135,7 +135,10 @@ leaves the folder marked; the next build is then a full one.
 THE LAST LOOK (`privacy_changes`). Every shared build, full or quick, lists
 the record folders once more when its pages are done and opens the files that
 changed since it began: when someone or something was made private meanwhile,
-the build stops, says which record, and leaves no build record.
+the build stops, says which record, and leaves no build record. Words that
+were private from the start (a note typed into a fence, a new restricted
+claim or name) stop nothing: `note_saves` looks about once a minute, so words
+that were public for part of the build are not taken for those.
 """
 
 from __future__ import annotations
@@ -145,12 +148,15 @@ import os
 import re
 import sqlite3
 import sys
+import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from _lib import (
     PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT,
-    RECORDING_SUFFIXES, db_mtime, fmt_id_display, merge_pointer, narrative_is_restricted, normalize_id,
+    RECORDING_SUFFIXES, alias_key_text, db_mtime, fmt_id_display, merge_pointer, narrative_is_restricted, normalize_id,
+    person_other_name_entries, place_page_search_text, same_name_key,
     pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path, pending_rebuild_read,
     person_file_kind, person_restricted_names, place_marker_withholds, private_fence_spans,
     public_events, read_event, read_narrative, read_places_registry, read_record,
@@ -374,24 +380,135 @@ def _file_sig(path: str) -> list[int] | None:
 _NOTES_SHOWN = (_HOME_NOTE, 'notes/discoveries.md', 'notes/questions.md', 'notes/surnames/')
 
 
-def _fenced_words(text: str) -> set[str]:
-    """The words inside each private fence of `text`, spacing evened out."""
-    return {' '.join(text[start:end].split()) for start, end in private_fence_spans(text)}
+# Seconds between two looks at the files while a shared build runs.
+LOOK_EVERY = 60.0
+_LINK = re.compile(r'\[\[([^\[\]]+)\]\]')
+
+
+def _split_private(texts: list[str]) -> tuple[Counter, str]:
+    """(the words inside each private fence, a hash of the words outside
+    them), spacing evened out. The fences are counted, so fencing a sentence
+    that already stands in another fence still shows as a new one."""
+    fenced: Counter = Counter()
+    outside = []
+    for text in texts:
+        at, kept = 0, []
+        for start, end in private_fence_spans(text):
+            fenced[' '.join(text[start:end].split())] += 1
+            kept.append(text[at:start])
+            at = end
+        words = ' '.join(''.join([*kept, text[at:]]).split())
+        if words:
+            outside.append(words)
+    return fenced, hashlib.sha256('\n'.join(sorted(outside)).encode('utf-8', 'replace')).hexdigest()
+
+
+_NO_WORDS = _split_private([])[1]
+
+
+def _indexed_prose(rel: str, path: Path) -> list[str]:
+    """The prose of the file `rel`, read at `path` the way `fha index` reads
+    it into `notes_fts`, so the two can be compared. Raises OSError or
+    UnicodeError when the file cannot be read."""
+    if rel == _PLACES_YAML:
+        return [str(row.get('notes') or '').strip()
+                for row in read_places_registry(path.parents[1])[0]]
+    text = read_text_exact(path)
+    if rel.startswith('notes/'):
+        return [text]
+    if rel.startswith('places/'):
+        return [place_page_search_text(text)]
+    if rel.startswith('events/'):
+        event = read_event(path)
+        return [f'{event.title}\n\n{event.body}']
+    return [read_record(path)['body']]
+
+
+def _names_now(meta: dict) -> set[str]:
+    """Every name a person's record holds that is not restricted."""
+    aliases = meta.get('aliases')
+    names = [meta.get('name'), *(aliases if isinstance(aliases, list) else [])]
+    names += [value for _field, value, _marker in person_other_name_entries(meta)]
+    return {same_name_key(alias_key_text(n)) for n in names if n} - person_restricted_names(meta)
+
+
+def _claim_ids(rec: dict, *, restricted: bool) -> set[str]:
+    """The IDs of a source record's claims that are (or are not) restricted."""
+    return {normalize_id(str(claim.get('id') or '')) for claim in rec['claims']
+            if isinstance(claim, dict) and place_marker_withholds(claim.get('restricted')) == restricted}
 
 
 def privacy_start(conn) -> dict:
     """What `privacy_changes` cannot ask the builder later, read from the
-    index as a shared build begins: {'events': {file: id}, 'fences': {file:
-    the words in its private fences}}. The index holds every record's prose,
-    so no file is opened. It is read now because the owner's edit may update
-    the index while the build runs."""
-    fences: dict[str, set[str]] = {}
-    for rel, text in conn.execute(
-            "SELECT path, content FROM notes_fts WHERE content LIKE '%private%'"):
-        fences.setdefault(str(rel).replace('\\', '/'), set()).update(_fenced_words(text))
+    index as a shared build begins, before the owner's edits can update it.
+    The index holds every record's prose, so no file is opened.
+
+    {'events': {file: id}, 'fences': {file: the words in its private fences},
+    'outside': {file: a hash of its words outside them}, 'claims': {source
+    id: its claims' ids}, 'names': {person id: the names on the record}} and,
+    kept by `note_saves`, 'saved' {file: the save last looked at},
+    'reworded' (files whose words outside the fences changed at some point)
+    and 'look_at', when to look next."""
+    fences: dict[str, Counter] = {}
+    outside: dict[str, str] = {}
+    places = []      # places.yaml has a row for each place with notes
+    for rel, text in conn.execute('SELECT path, content FROM notes_fts'):
+        rel = str(rel).replace('\\', '/')
+        if rel == _PLACES_YAML:
+            places.append(text)
+        else:
+            fences[rel], outside[rel] = _split_private([text])
+    fences[_PLACES_YAML], outside[_PLACES_YAML] = _split_private(places)
+    claims: dict[str, set[str]] = {}
+    for cid, sid in conn.execute('SELECT id, source_id FROM claims'):
+        claims.setdefault(sid, set()).add(normalize_id(str(cid)))
+    names: dict[str, set[str]] = {}
+    for name, pid in conn.execute(
+            # A name that also stands in `aliases:` is a 'stem' here.
+            "SELECT alias, canonical_id FROM aliases WHERE kind IN ('stem', 'name', 'variant') "
+            "AND canonical_id LIKE 'p-%'"):
+        names.setdefault(pid, set()).add(same_name_key(name))
     return {'events': {str(rel).replace('\\', '/'): eid
                        for rel, eid in conn.execute('SELECT path, id FROM events')},
-            'fences': fences}
+            'fences': {rel: words for rel, words in fences.items() if words}, 'outside': outside,
+            'claims': claims, 'names': names, 'saved': {}, 'reworded': set(),
+            'look_at': time.monotonic() + LOOK_EVERY}
+
+
+def note_saves(archive_root: Path, began: dict, start: dict) -> None:
+    """A short look between two pages, about once a minute, at the files
+    saved since the shared build began.
+
+    He adds a sentence, the page is built with it, and then he fences it. At
+    the end the file reads as if the sentence had always been private. So
+    what each save showed in public is added to `start` while it is there to
+    see. Only a file with a new save is opened. On a disk so slow that
+    listing the folders takes seconds, the looks come further apart."""
+    if time.monotonic() < start['look_at']:
+        return
+    looked = time.monotonic()
+    root = Path(archive_root)
+    for rel, sig in scan_inputs(root).items():
+        if (sig in (began.get(rel), start['saved'].get(rel))
+                or not (rel.endswith('.md') or rel == _PLACES_YAML)):
+            continue
+        start['saved'][rel] = sig
+        try:
+            outside = _split_private(_indexed_prose(rel, root / rel))[1]
+            rec = (read_record(root / rel) if rel.startswith(('people/', 'sources/'))
+                   else None)
+        except (OSError, UnicodeError):
+            continue    # half saved: the last look says so if it stays that way
+        if outside != start['outside'].get(rel, _NO_WORDS):
+            start['reworded'].add(rel)
+        if rec is not None:
+            rid = normalize_id(str(rec['meta'].get('id') or ''))
+            if rel.startswith('sources/'):
+                start['claims'].setdefault(rid, set()).update(_claim_ids(rec, restricted=False))
+            else:
+                start['names'].setdefault(rid, set()).update(_names_now(rec['meta']))
+    now = time.monotonic()
+    start['look_at'] = now + max(LOOK_EVERY, 20 * (now - looked))
 
 
 def privacy_changes(builder, began: dict, start: dict) -> list[str]:
@@ -406,8 +523,9 @@ def privacy_changes(builder, began: dict, start: dict) -> list[str]:
     is opened and held against what this build decided from it: `living`,
     `restricted` (a record, claim, name or place), a merge, a private fence,
     a story no longer shared, a record that is gone. A file that did not
-    change is never opened. A change that only makes something public, and
-    every other edit, is no reason to stop; the next build brings it in.
+    change is never opened. A change that only makes something public, words
+    that were never public, and every other edit are no reason to stop; the
+    next build brings them in. When it cannot tell, the build stops.
 
     `start` is `privacy_start`'s answer."""
     root = Path(builder.archive_root)
@@ -441,11 +559,11 @@ def privacy_changes(builder, began: dict, start: dict) -> list[str]:
         # private fence in it matters?
         if rel in people:
             who = f"{builder.person_meta[rid]['name'] or 'A person'} ({fmt_id_display(rid)})"
-            why, prose = _person_now_private(builder, rid, path), rid in builder.person_pages
+            why, prose = _person_now_private(builder, rid, path, start), rid in builder.person_pages
         elif rel in sources:
             who = f'"{builder.source_meta[rid]["title"]}" ({fmt_id_display(rid)})'
             prose = rid in builder.source_pages
-            why = _source_now_private(builder, rid, path) if prose else None
+            why = _source_now_private(builder, rid, path, start) if prose else None
         elif rel in start['events']:
             prose = rid in builder.event_views
             who = f'"{builder.event_views[rid].title}" ({fmt_id_display(rid)})' if prose else rel
@@ -455,28 +573,48 @@ def privacy_changes(builder, began: dict, start: dict) -> list[str]:
             who = f'the story "{stories[rel]}" ({rel})' if prose else rel
             why = _story_now_private(path) if prose else None
         elif rel == _PLACES_YAML:
-            who, why, prose = rel, None, True
-            found += _places_now_private(builder, root)
+            places, why = _places_now_private(builder, root)
+            who, prose = rel, True
+            found += places
         else:
             who, prose = rel, rid in builder.place_pages or rel.startswith(_NOTES_SHOWN)
             why = 'was taken away' if prose and path is None and rid else None
         if prose and not why and path is not None:
-            why = _newly_fenced(path, start['fences'].get(rel, set()))
+            why = _newly_fenced(rel, path, start)
         if why:
             found.append(f'{who} {why}')
     return found
 
 
-def _newly_fenced(path: Path, before: set[str]) -> str | None:
-    """Has the owner put words in a private fence that were not in one?"""
+_UNREADABLE = 'can no longer be read'
+_NOT_UTF8 = f'{_UNREADABLE} (open it and save it again as UTF-8 text)'
+
+
+def _newly_fenced(rel: str, path: Path, start: dict) -> str | None:
+    """Has the owner put words that were public into a private fence?
+
+    A new fence whose words were never public leaves the words outside the
+    fences as they were. So the build stops only when a fence is new and the
+    words outside changed too, now or at any look on the way. A fence in a
+    part of the file the index does not keep (the block of fields at the top,
+    a place page's facts) cannot be told apart, and stops it."""
+    before = start['fences'].get(rel, Counter())
     try:
-        fenced = _fenced_words(read_text_exact(path))
-    except (OSError, UnicodeError):
-        return 'can no longer be read'
-    return 'has a new or changed private part' if fenced - before else None
+        everywhere = _split_private([read_text_exact(path)])[0]
+        if not everywhere - before:
+            return None
+        fenced, outside = _split_private(_indexed_prose(rel, path))
+    except UnicodeError:
+        return _NOT_UTF8
+    except OSError:
+        return _UNREADABLE
+    if (fenced == everywhere and outside == start['outside'].get(rel, _NO_WORDS)
+            and rel not in start['reworded']):
+        return None
+    return 'has words that may have been moved into a private part'
 
 
-def _person_now_private(builder, pid: str, path: Path | None) -> str | None:
+def _person_now_private(builder, pid: str, path: Path | None, start: dict) -> str | None:
     """What the person's record says now that keeps more home than the build
     did, in plain words, or None. No record at all counts as living."""
     was = builder.person_meta[pid]
@@ -496,12 +634,29 @@ def _person_now_private(builder, pid: str, path: Path | None) -> str | None:
     # A merged record's `living: true` also hides the person it became.
     if (living != 'false' and not hidden) or (living == 'true' != was['living'] and was['merged_into']):
         return 'is now marked living' if living == 'true' else 'is no longer marked `living: false`'
-    if person_restricted_names(meta) - builder.restricted_names.get(pid, set()):
-        return 'has a name that is now restricted'
+    private = builder.restricted_names.get(pid, set())
+    new = person_restricted_names(meta) - private
+    if new:
+        # One that was never on the record is no reason to stop, unless a
+        # public name went (it is that name, or may be it spelled anew) or a
+        # link somewhere shows it.
+        public = start['names'].get(pid, set()) - private
+        if public - _names_now(meta) or _shown_by_a_link(builder.conn, new):
+            return 'has a name that is now restricted'
     return None
 
 
-def _source_now_private(builder, sid: str, path: Path | None) -> str | None:
+def _shown_by_a_link(conn, names: set[str]) -> bool:
+    """Do the words of any `[[…|link]]` read as one of `names`? The site
+    prints those words, and no longer once the name is restricted."""
+    for (text,) in conn.execute("SELECT content FROM notes_fts WHERE content LIKE '%[[%'"):
+        for link in _LINK.findall(text):
+            if any(same_name_key(part) in names for part in link.split('|')):
+                return True
+    return False
+
+
+def _source_now_private(builder, sid: str, path: Path | None, start: dict) -> str | None:
     """As `_person_now_private`, for a source this build shows."""
     if sid not in builder.source_pages:
         return None
@@ -519,10 +674,14 @@ def _source_now_private(builder, sid: str, path: Path | None) -> str | None:
         return 'is now marked not for publication'
     if (builder.recordings.get(sid) or {}).get('public') and not recording_ok_marked(meta):
         return 'has a recording that may no longer be shared'
-    for claim in rec['claims']:
-        if (isinstance(claim, dict) and place_marker_withholds(claim.get('restricted'))
-                and normalize_id(str(claim.get('id', ''))) not in builder.restricted_claims):
-            return f'has a fact that is now restricted ({claim.get("id")})'
+    # A restricted claim that was never public is no reason to stop, unless a
+    # public claim went (it may be that one, given a new ID).
+    new = _claim_ids(rec, restricted=True) - builder.restricted_claims
+    public = start['claims'].get(sid, set())
+    if new & public:
+        return f'has a fact that is now restricted ({", ".join(sorted(new & public))})'
+    if new and public - _claim_ids(rec, restricted=False) - builder.restricted_claims:
+        return 'has a restricted fact that may stand for one taken out'
     return None
 
 
@@ -546,12 +705,16 @@ def _story_now_private(path: Path | None) -> str | None:
     return None
 
 
-def _places_now_private(builder, root: Path) -> list[str]:
-    """The places this build shows that the registry now restricts, itself or
-    through a place above, or no longer lists."""
-    rows, trouble = read_places_registry(root)
+def _places_now_private(builder, root: Path) -> tuple[list[str], str | None]:
+    """(the places this build shows that the registry now restricts, itself or
+    through a place above, or no longer lists; why the registry cannot be
+    read, or None). An editor may have saved it in Windows' own encoding."""
+    try:
+        rows, trouble = read_places_registry(root)
+    except UnicodeError:
+        return [], _NOT_UTF8
     if trouble:
-        return ['places/places.yaml can no longer be read']
+        return [], f'{_UNREADABLE} (`fha lint` says why)'
     places = {normalize_id(str(row.get('id'))): row for row in rows}
     found = []
     for lid in sorted(builder.place_pages):
@@ -566,10 +729,10 @@ def _places_now_private(builder, root: Path) -> list[str]:
                 found.append(f'{who} is now restricted')
                 break
             up = normalize_id(str(places[up].get('within') or ''))
-    return found
+    return found, None
 
 
-def _index_waits(archive_root: Path) -> bool:
+def index_waits(archive_root: Path) -> bool:
     """Must `fha index` run before the next build? As `index_is_stale`, but
     asked while this build still holds the index open: an index updated
     meanwhile is then in SQLite's `-wal` file beside it, and the index file
@@ -580,11 +743,11 @@ def _index_waits(archive_root: Path) -> bool:
     return snapshot.newest > updated or record_manifest_is_stale(archive_root, snapshot.manifest)
 
 
-def privacy_stop_message(archive_root: Path, found: list[str], out_dir: Path, where: str, *,
-                         in_place: bool) -> str:
+def privacy_stop_message(found: list[str], out_dir: Path, where: str, *,
+                         in_place: bool, index_first: bool) -> str:
     """What the owner reads when the last look stops a shared build: what
     changed, how the site he has now stands, and what to run. `where` is
-    `out_dir` as he knows it."""
+    `out_dir` as he knows it; `index_first` is `index_waits`' answer."""
     listed = '; '.join(found[:10]) + (f'; and {len(found) - 10} more' if len(found) > 10 else '')
     if in_place:
         stands = (f'Some pages in {where} were already rewritten, so that folder is marked as not '
@@ -593,10 +756,10 @@ def privacy_stop_message(archive_root: Path, found: list[str], out_dir: Path, wh
         stands = f'The new site was not put in place, and the site already in {where} was left as it was.'
     else:
         stands = 'The new site was not put in place.'
-    again = ('Run `fha index`, then the same command again' if _index_waits(archive_root)
-             else 'Run the same command again')
-    return (f'ERROR: Something was made private while the shared site was being built: {listed}. '
-            f'{stands} {again}: it builds the site as things stand now.')
+    again = 'Run `fha index`, then the same command again' if index_first else 'Run the same command again'
+    return ('ERROR: Your records changed while the shared site was being built, and the pages may show '
+            f'something you now keep private, merged or took out: {listed}. {stands} {again}: it builds the '
+            'site as things stand now.')
 
 
 def _photo_catalog_sig(archive_root: Path) -> list[int] | None:
