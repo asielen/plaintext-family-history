@@ -405,6 +405,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    grouping_stem / variant_role / bundle_role / select_variation_primary -
 #                                 the variation-group key, a member's role, a bundle
 #                                 file's role, and the group's main image (#200)
+#    parts_of_one_item         - `front.jpg` and `back.jpg` of one folder, read as its parts
 #    files_entry_is_main / main_files_entry / files_entry_role - read a source's
 #                                 main-file mark (`is_primary: true`, SPEC §14)
 #    scan_order / scan_rank / scan_variant - the order a source's pictures take
@@ -4555,6 +4556,14 @@ CAMERA_RAW_SUFFIXES: frozenset[str] = frozenset({'.cr2', '.nef', '.dng', '.arw',
 PICTURE_SUFFIXES: frozenset[str] = JPEG_SUFFIXES | {
     '.png', '.tif', '.tiff', '.bmp', '.gif', '.webp', '.heic', '.heif'}
 PHOTO_EXTENSIONS: frozenset[str] = PICTURE_SUFFIXES | CAMERA_RAW_SUFFIXES
+
+
+# What `fha capture` writes as the notes of a photo or scan that came with none.
+BARE_FILE_BODY = '*(no notes came with this file)*'
+
+# Why `fha capture` marks an item `needs_info: true` (SPEC §14).
+NEEDS_INFO_BARE = 'filed from a bare file; no title, date or people recorded'
+NEEDS_INFO_NO_TITLE = 'came in without a title, so its file name stands in for one'
 
 
 def jpeg_filing_name(path: str | Path) -> str:
@@ -12976,11 +12985,42 @@ def bundle_role(parsed: ParsedName) -> str | None:
     return parsed.freeform_role
 
 
-def _extends_name(name: str, root: str) -> bool:
+def is_second_version(parsed: ParsedName) -> bool:
+    """Is this a crop, a cleaned copy or a second print of another scan?"""
+    return parsed.is_crop or parsed.is_restored or parsed.variant_id not in (None, 'a')
+
+
+def extends_name(name: str, root: str) -> bool:
     """True when `name` is `root` plus a separator and more ('portrait-
     envelope' extends 'portrait'), compared without regard to case."""
     name, root = name.casefold(), root.casefold()
     return len(name) > len(root) and name.startswith(root) and name[len(root)] in '-_'
+
+
+def parts_of_one_item(members: list, parsed_of) -> dict:
+    """{member: its parsed name} for the files of one item, a folder of them
+    or the photos of one source.
+
+    `front.jpg`, `back.jpg`, `page-1.jpg` say only which part of the item each
+    is (docs/CONTRIBUTING_SOURCES.md asks relatives for such a folder). Each
+    is read as if the item's own name stood before it, but not a `front.jpg`
+    when nothing says there is another side or page: among photos of a house
+    it is the front of the house, and so is a crop of it. An `envelope.jpg` or
+    a `note.jpg` beside anything else is what was kept with it. A `cover.jpg`
+    is read as it is, and opens a book."""
+    names = {m: parsed_of(m) for m in members}
+    sides, kept_with = {}, {}
+    for m, name in names.items():
+        if name.part_kind not in ('none', 'front', 'back') or name.base_id.casefold() == 'cover':
+            continue
+        side = '' if name.part_kind == 'none' else f'-{name.part_kind}'
+        whole = parse_media_filename(f'item-{name.base_id}{side}')
+        if whole.base_id == 'item' and whole.part_kind != 'none':
+            (kept_with if whole.part_kind == 'attached' else sides)[m] = dataclasses.replace(
+                whole, variant_id=name.variant_id, is_crop=name.is_crop, is_restored=name.is_restored)
+    only_front = {name.part_kind for name in sides.values()} == {'front'}
+    return (names | (kept_with if len(kept_with) < len(names) else {})
+            | (sides if len(names) > 1 and not only_front else {}))
 
 
 def select_variation_primary(members: list, parsed_of) -> object:
@@ -13010,6 +13050,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
     's' reads as a copy letter) is the picture, '...-1950s-back.jpg' is not,
     though '-' sorts first (#209 audit). The lowest copy letter wins.
     """
+    parsed_of = parts_of_one_item(members, parsed_of).__getitem__
     plain = [
         m for m in members
         if parsed_of(m).variant_id is None
@@ -13022,7 +13063,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
     # 'portrait.jpg' (#209 review).
     roots = [
         m for m in plain
-        if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+        if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                    for o in members)
     ]
     if roots:
@@ -13038,7 +13079,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         # Same attachment rule ('portrait-envelope-front' is the envelope's).
         front_roots = [
             m for m in fronts
-            if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+            if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                        for o in members)
         ]
         return min(front_roots or fronts)
@@ -13052,7 +13093,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
         # review). Only when every candidate is an attachment does one win.
         picture_roots = [
             m for m in picture_side
-            if not any(o is not m and _extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
+            if not any(o is not m and extends_name(parsed_of(m).base_id, parsed_of(o).base_id)
                        for o in members)
         ]
         # A restored copy is still the picture, but the original scan wins
@@ -13061,9 +13102,11 @@ def select_variation_primary(members: list, parsed_of) -> object:
                    key=lambda m: (parsed_of(m).is_restored, parsed_of(m).variant_id or '', m))
     # Anything of the photo's own - a back, a negative, a page, a crop -
     # beats what was kept with it: a negative stored in its envelope stays
-    # the main image, whatever the names sort to (SPEC §13).
+    # the main image, whatever the names sort to (SPEC §13). Of a document's
+    # pages the first comes first, before its back.
     own = [m for m in members if parsed_of(m).part_kind != 'attached']
-    return min(own or members)
+    return min(own or members, key=lambda m: (
+        is_second_version(parsed_of(m)), parsed_of(m).page_num is None, parsed_of(m).page_num or 0, m))
 
 
 # The family-site photo keywords (SPEC §20 rule 9). A photo that is not a
@@ -29737,7 +29780,8 @@ def source_id_held(archive_root: str | Path, source_id: str) -> bool:
 _LOST_FILES_NAMED = 5
 
 
-def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | None = None) -> str:
+def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | None = None,
+                      command: str | None = None) -> str:
     """What to do about files (as aliases) that carry the id of a source that
     is not there, in the words of `fha lint` (W218), `fha reconcile` and
     `fha process`.
@@ -29747,7 +29791,8 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
     lost one would be empty, so getting the record back comes first. The
     commands can be run as they are printed. They take his words from a notes
     file only when it lies beside the file under its name. `folder` names the
-    folder the files are in now, when that is what is filed.
+    folder the files are in now, when that is what is filed. `command` is the
+    whole command, when he was filing them and it has to keep what he typed.
     """
     sid, files = fmt_id_display(source_id), sorted(files)
     several = len(files) > 1
@@ -29769,8 +29814,16 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
             f'record for {it}, get that back first, from a backup, or from git if you use it: it belongs in '
             f'sources, and its name ends in _{sid}.md. If there never was one, because the filing was '
             f'cut short,{first} file {it} under the same id with '
-            + ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED])
+            + (f'`{command}`' if command else
+               ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED]))
             + (', and the others in the same way' if len(commands) > _LOST_FILES_NAMED else '') + '.')
+
+
+def type_of_filed_document(alias: str) -> str | None:
+    """The type a document was filed under, which the folder of its type says."""
+    at = PurePosixPath(alias)
+    return next((t for t in sorted(SOURCE_TYPES) if at.parts[0] != 'photos' and len(at.parts) > 2
+                 and source_documents_type_folder(t) == at.parts[1]), None)
 
 
 def _file_again_commands(sid: str, files: list[str]) -> tuple[str, list[str]]:
@@ -29781,10 +29834,7 @@ def _file_again_commands(sid: str, files: list[str]) -> tuple[str, list[str]]:
     documents = [f for f in files if not f.startswith('photos/')]
     scans = [f for f in documents if PurePosixPath(f).suffix.lower() in EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES]
     main = select_variation_primary(scans or documents or files, parsed.__getitem__)
-    at = PurePosixPath(main)
-    # The folder a tool filed the document in says its type.
-    stype = next((t for t in sorted(SOURCE_TYPES) if documents and len(at.parts) > 2
-                  and source_documents_type_folder(t) == at.parts[1]), None)
+    at, stype = PurePosixPath(main), type_of_filed_document(main)
     of_one_photo = {f for f in files if f != main and not documents and PurePosixPath(f).parent == at.parent
                     and grouping_stem(parsed[f]) == grouping_stem(parsed[main])}
     return main, [shell_quote(main) + (f' --type {stype}' if stype else '')

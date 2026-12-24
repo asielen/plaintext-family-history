@@ -258,6 +258,37 @@ class ProcessTests(PhotoKindBase):
         self.assertEqual(rc, EXIT_CLEAN, err)
         self.assertEqual(self.record()['files'][1]['original_filename'], 'farm-back.jfif')
 
+    def test_a_front_and_back_dropped_in_together_are_filed_as_one(self) -> None:
+        """`fha capture --ingest` writes a notes file beside each, with nothing in it but the file name."""
+        for name in ('letter-front.jpg', 'letter-back.jpg'):
+            self.put(f'inbox/{name}', JPEG + name.encode())
+            self.put(f'inbox/{Path(name).stem}.notes.md', (
+                f'---\ntitle: {Path(name).stem.replace("-", " ")}\nsource_type: photo\nneeds_info: true\n'
+                'needs_info_reason: filed from a bare file; no title, date or people recorded\n---\n\n'
+                '*(no notes came with this file)*\n').encode())
+        for command in ([str(self.inbox / 'letter-front.jpg')], [str(self.inbox / '*.*')]):
+            rc, out, err = self.run_process(*command, '--type', 'letter', '--dry-run')
+            self.assertEqual(rc, EXIT_CLEAN, out + err)
+        rc, _out, err = self.run_process(str(self.inbox / 'letter-front.jpg'), '--type', 'letter')
+        self.assertEqual(rc, EXIT_CLEAN, err)
+        self.assertEqual([f['original_filename'] for f in self.record()['files']], ['letter-front.jpg', 'letter-back.jpg'])
+        self.assertEqual([p.name for p in self.inbox.iterdir()], ['processed'])
+        self.assertEqual(len(list((self.inbox / 'processed').iterdir())), 4)
+        self.assertEqual([p for p in (self.archive / 'documents').rglob('*.md')], [])
+
+    def test_a_back_with_words_of_its_own_is_not_taken_without_them(self) -> None:
+        for front in ('title: Farm back\ncitation: Page 2\n---\n', 'title: The barn in 1912\n---\n',
+                      'title: Farm back\n---\n\nIn the hand of Margaret Cole.\n'):
+            with self.subTest(front):
+                self.setUp()
+                self.put('inbox/farm.jpg', JPEG)
+                self.captured_back()
+                self.put('inbox/farm-back.notes.md', ('---\n' + front).encode())
+                before = self.tree()
+                rc, _out, err = self.run_process(str(self.inbox / 'farm.jpg'), '--type', 'letter')
+                self.assertEqual((rc, self.tree()), (EXIT_ERRORS, before))
+                self.assertIn('farm-back.jpg has notes of its own', err)
+
     def test_a_bundle_folder_made_by_hand_files_its_jfif_as_jpg(self) -> None:
         self.put('inbox/farm/notes.md', b'---\ntitle: Hartley farm\n---\n\nThe farm.\n')
         self.put('inbox/farm/farm.jfif', JPEG)
