@@ -49,6 +49,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import _lib  # noqa: E402
 import set_aside  # noqa: E402
+import site_changes  # noqa: E402
 from _lib import EXIT_CLEAN, load_fha_yaml, same_photo_key  # noqa: E402
 from site_equivalence import site_files  # noqa: E402
 from test_site_changed import (  # noqa: E402
@@ -136,8 +137,8 @@ class _Case(unittest.TestCase):
 
     # - the shared site -
 
-    def build(self) -> None:
-        result = _quiet(site.run_site, self.a.root, self.out)
+    def build(self, **how) -> None:
+        result = _quiet(site.run_site, self.a.root, self.out, **how)
         self.assertEqual(result['status'], 'ok', result['messages'])
         self.messages = '\n'.join(result['messages'])
         self.files = site_files(self.out)
@@ -308,9 +309,9 @@ class HeldForHerTests(_Case):
     def held(self) -> list[str]:
         return self.a.plan([NORA], despite_tie=True).data['photos_held']
 
-    def shown(self) -> set[str]:
+    def shown(self, **how) -> set[str]:
         """Where the photo is on the shared site, built now."""
-        self.build()
+        self.build(**how)
         return self.where(PHOTO) | ({'photos'} if self.photo_pages() else set())
 
     def test_the_photo_stays_home_until_she_is_back(self) -> None:
@@ -458,6 +459,20 @@ class HeldForHerTests(_Case):
         shutil.rmtree(self.a.folder())
         self.build()
         self.assertEqual(self.where(PICNIC), {'s-p1cn1c0001', 'people', 'thumbs'})
+
+    def test_a_folder_put_back_from_a_backup(self) -> None:
+        # No record changes with it, so the quick build has to look there. It
+        # stops at once when nothing has changed, once every scan is a picture.
+        for scan in (alone_fixture.apply_fixture.CENSUS_JPG, alone_fixture.apply_fixture.MARRIAGE_JPG):
+            self.picture(scan)
+        self.read_again()
+        self.she_goes('--apply')
+        self.scan()
+        folder, backup = self.a.folder(), Path(self.a.tmp.name) / 'backup'
+        folder.rename(backup)
+        self.assertNotEqual(self.shown(), set())
+        backup.rename(folder)
+        self.assertEqual(self.shown(changed=True), set())
 
     def test_a_list_that_cannot_be_read_is_said(self) -> None:
         self.read_again()
@@ -1059,6 +1074,20 @@ class QuickBuildTests(_ArchiveCase):
         self.assertNotIn(manifest, '\n'.join(self.quick()['messages']))
         self.assertEqual(self.shown(), set())
         self.assertIn('people', web_copies(site_files(self.out), other))
+
+    def test_a_line_he_puts_in_the_list_and_takes_out_again(self) -> None:
+        # The list was empty, so no page of the site had read it.
+        self.set_aside()
+        write_photo_catalog(self.root)
+        self.assertEqual(_quiet(site.run_site, self.root, self.out)['status'], 'ok')
+        self.assertEqual(self.shown(), {self.CARD_SRC, 'people'})
+        empty, one = 'photos_held: []\n', f'photos_held:\n- {self.PICTURE}\n'
+        for old, new, shown in (empty, one, set()), (one, empty, {self.CARD_SRC, 'people'}):
+            self.edit(f'set-aside/{self.folder}/MANIFEST.md', old, new)
+            said = self.quick()
+            self.assertEqual(self.shown(), shown)
+            self.assert_targeted(said)
+            self.assertIn(site_changes.PRIVACY_WAITING, said['notes'])
 
     def test_a_private_record_that_lists_it_goes(self) -> None:
         # The portrait carries the code of the record that stays. It stays

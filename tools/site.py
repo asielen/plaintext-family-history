@@ -634,6 +634,7 @@ from _lib import (
     TYPED_MARKS,
     read_record,
     read_restriction_marker,
+    SET_ASIDE_DIR,
     held_photo_line,
     read_held_photos,
     read_set_aside,
@@ -26136,6 +26137,10 @@ class _SiteBuilder:
             self._set_aside_photos = {}
             self._set_aside_ids = read_set_aside(self.archive_root)
             self._held_lists = read_held_photos(self.archive_root)
+            # No record changes when he edits a list, or puts a folder back
+            # from a backup, so a quick build has to look at these too.
+            for path in (SET_ASIDE_DIR, *self._held_lists):
+                self._note_external(self.archive_root / path)
             for manifest, held in self._held_lists.items():
                 self._set_aside_codes[manifest] = False, self.archive_root / manifest
                 for photo in held.photos or ():
@@ -38933,9 +38938,10 @@ class _SiteBuilder:
         stage 'before' (after `prepare`, before any page):
           - `privacy:*`: who the shared site withholds and why, withheld and
             unworded claims, restricted persons, sources, claims, names and
-            places, sources naming a living person, which interview quotes
-            and recordings may be shared (with every quote's words) and on
-            whose page, face tags (they put photos on pages);
+            places, the photos each MANIFEST.md in `set-aside/` keeps home,
+            sources naming a living person, which interview quotes and
+            recordings may be shared (with every quote's words) and on whose
+            page, face tags (they put photos on pages);
           - `page:*`: which record pages exist;
           - `row:*`: every person's, source's, place's and event's own facts
             (name, dates, kind, file, alternate names, place history), every
@@ -39010,6 +39016,7 @@ class _SiteBuilder:
                                              if sid not in self.source_pages),
             'privacy:restricted_name': {k: h(sorted(v)) for k, v in self.restricted_names.items()},
             'privacy:place': {k: h(v) for k, v in self.place_restrictions.items()},
+            'privacy:held_photos': {k: h(v.photos) for k, v in self._held_lists.items() if v.photos != ()},
             'privacy:carried': flags(self._living_carried or ()),
             'privacy:recording': {k: h(v) for k, v in self.recordings.items()},
             'privacy:speaker': {k: h(v) for k, v in self.speaker_sources.items()},
