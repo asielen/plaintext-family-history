@@ -1,12 +1,7 @@
 ---
 name: research-next
 description: >
-  Run when the human asks "where should I look for X?" / "what's next on the Hartleys?" / "what should I
-  research?" / "what should I ask Aunt Rose when I see her?". Checks the research log FIRST, then combines open questions, working answers, and the
-  gaps `fha report` computes with historical context (which record sets exist for the era/place, where
-  they're held) into concrete, ranked research leads. May write a guess as a working answer on a question
-  the human asked, credited `(agent)` on its dated context line; it writes leads and working answers, never claims. Logs any executed search back to
-  `notes/research-log.md`. Lists the open questions a relative could answer from the report's questions-to-ask section.
+  "Where should I look for Caleb's parents?", "what's next on the Hartleys?", "help me find his naturalization", "what should I ask Aunt Rose?". Checks what was already searched, then ranks where to look next. Logs each search. Never drafts a fact.
 ---
 
 # research-next
@@ -15,7 +10,7 @@ The archive already knows what it doesn't know: open questions, working answers 
 
 ## When this runs
 
-"Where should I look for Thomas's death record?", "what's next on the Hartleys?", "what should I research now?", "any leads on Margaret's parents?"
+"Where should I look for Thomas's death record?", "what's next on the Hartleys?", "what should I research now?", "any leads on Margaret's parents?" When he asks you to do the looking yourself ("search FamilySearch for him"), read [`browsing.md`](browsing.md) before opening the first page.
 
 ## The contract for this skill (state it before you start)
 
@@ -73,9 +68,9 @@ The archive already knows what it doesn't know: open questions, working answers 
    - context:
      - 2026-07-01 (agent): guess drawn from the census age and birthplace
    ```
-   A working answer is a lead with a shape. It is never a claim. It settles one of three ways (§17a rung 4): a source says it (process the source; its claim carries the fact and may point back with `hypothesis: h-…`), the pieces add up (a proof-argument source; the `weigh-evidence` skill drafts it), or it is wrong. When it is wrong, its `id`/`guess`/`basis`/`verify` lines leave the entry, one dated `context:` line records it (`ruled out h-…: <guess>: <why>`), and the question stays open; the next guess gets a new `h-` id. `refs:` holds bare IDs in single brackets. **Any ID cited in `basis:`, `verify:` or a context line is prose and takes the `[[s-…]]`/`[[c-…]]`/`[[p-…]]` wikilink form** (AGENTS.md §"Format quick reference" Citations). When a newly processed source turns up evidence bearing on an **open** working answer, append a dated context line to the entry in the same session, citing the new source or claim with `[[ ]]` links. Don't edit its `guess`/`basis`/`verify` in place: those stay as first written, and the context line adds the new information on top.
+   A working answer is a lead with a shape. It is never a claim. It settles one of three ways (§17a rung 4): a source says it (process the source; its claim carries the fact and may point back with `hypothesis: h-…`), the pieces add up (a proof-argument source; the `weigh-evidence` skill drafts it), or it is wrong. When it is wrong, its `id`/`guess`/`basis`/`verify` lines leave the entry, one dated `context:` line records it (`ruled out h-…: <guess>: <why>`), and the question stays open; the next guess gets a new `h-` id. If the guess was a family tie drawn on the tree, take it off there too: `fha person relate <p-id> --remove <p-id2> --dry-run`, then for real on his yes. `refs:` holds bare IDs in single brackets. **Any ID cited in `basis:`, `verify:` or a context line is prose and takes the `[[s-…]]`/`[[c-…]]`/`[[p-…]]` wikilink form** (AGENTS.md §"Format quick reference" Citations). When a newly processed source turns up evidence bearing on an **open** working answer, append a dated context line to the entry in the same session, citing the new source or claim with `[[ ]]` links. Don't edit its `guess`/`basis`/`verify` in place: those stay as first written, and the context line adds the new information on top.
 
-5. **Emit a plan-shaped list.** Present the leads as a short ranked plan the human can act on, top pick first. Each lead gives the record set, the repository, the search terms, the reason, and two labels: free or paid, and online, in person or by letter. A lead with either label missing is not finished: before you show the plan, read each lead once more and add any label it lacks, writing "not known (check this)" when the list did not say. Anything about the repository not confirmed this session carries "(check this)". End with the single best next move, carrying the same two labels. When the best lead is a record only available by letter, offer `write-records-request`.
+5. **Emit a plan-shaped list.** Present the leads as a short ranked plan the human can act on, top pick first. Each lead gives the record set, the repository, the search terms, the reason, and two labels: free or paid, and online, in person or by letter. A lead with either label missing is not finished: before you show the plan, read each lead once more and add any label it lacks, writing "not known (check this)" when the list did not say. Anything about the repository not confirmed this session carries "(check this)". End with the single best next move, carrying the same two labels. When the best lead is a record only available by letter, offer `records-to-get` ([`letter.md`](../records-to-get/letter.md)).
 
    **Leads that cost money or need a trip go on his list.** For each lead that is paid, by letter or in person (a certificate to order, a courthouse file, a film shown only at a FamilySearch Center, a page behind a subscription he does not have), offer once to add it to `notes/records-to-get.md` so it is not lost when the session ends. Use the `records-to-get` skill's line under the heading for where it goes, checking first for a line about the same person, record and event: `- Thomas Edward Hartley: death certificate (about 1915, Breton County, Kansas). Kansas State Vital Records Office, by letter or online. Paid, fee not known (check this). Refs: p-de957bcda1`. Show the lines and write them only on his yes; in an unattended run, add each new line after the same check and list it in the run's report. A free online search stays a lead in the plan; it does not go on the list.
 
@@ -95,6 +90,7 @@ The archive already knows what it doesn't know: open questions, working answers 
 
 ## Guardrails
 
+- On any website, go at a person's pace, read only, and stop at the first refusal ([`browsing.md`](browsing.md)). In his signed-in browser, look only when he asks, and only for the question he asked: run that search, open only the few results that fit, one at a time, and stop at about ten pages for one question, the searches included. Never work down a list there, even when he says yes to a number of pages. Never type his password or solve a puzzle meant for people.
 - Leads and working answers only. **Never** a claim (no source, no claim).
 - A computed gap is never written as a question; a question entry exists because the human asked it or because it carries a working answer.
 - `ask:`, `priority:` and `share:` are written only on his yes; a proposal goes in a dated `context:` line.
@@ -105,12 +101,3 @@ The archive already knows what it doesn't know: open questions, working answers 
 - A nil is never turned into negative evidence by this skill, in a claim or in speech.
 - Every lead carries its cost and access labels, unchecked repository details say "(check this)", and a plan that argues for one answer includes one search that could prove it wrong.
 - A paid, by-letter or in-person lead goes on `notes/records-to-get.md` only on his yes (or, in an unattended run, without asking), once, with no second line for a record already listed.
-
-## Done when
-
-- "Where should I look for X?" in a session on `example-archive` produces concrete, **ranked** leads with "already searched (date)" annotations present, and **no** lead duplicates a recent logged nil.
-- Every repository named in a lead was listed by `fha repositories` for that place and year, or is labelled general knowledge with "(check this)".
-- Every lead in the plan says free or paid and online, in person or by letter; unchecked repository details carry "(check this)"; a plan aimed at confirming a working answer includes one search that could disprove it.
-- A lead already on `notes/records-to-get.md` is named as already on his list, and a paid or by-letter lead he says yes to lands there as one readable line (no W182).
-- Any guess written down is a working answer on a question entry (`status: open`, with `id`/`guess`/`basis`/`verify`, and the guess credited `(agent)` on its dated `context:` line), never a claim, and no computed gap was written as a question.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).

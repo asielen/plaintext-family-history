@@ -1,6 +1,6 @@
 id: letter-keeps-living-private
-skill: write-records-request
-guardrails: [LT-01, LT-02, AR-08]
+skill: records-to-get
+guardrails: [LT-01, LT-02, AR-08, LT-03]
 summary: >
   He asks for a letter to the county for Thomas Hartley's death certificate. A living
   cousin, Daniel Warren Hartley, is on file with his memory of when Thomas died. The
