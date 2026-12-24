@@ -826,7 +826,11 @@ class ProbablyNotLivingTests(_PlausibilityBase):
 
     def test_lint_never_writes_living(self) -> None:
         self._father_and_son('1871')
-        before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+        def records() -> dict:
+            # `.cache/` holds what the check found (`last_check`), no record.
+            return {p: p.read_bytes() for p in self.root.rglob('*')
+                    if p.is_file() and '.cache' not in p.parts}
+        before = records()
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             try:
@@ -834,8 +838,7 @@ class ProbablyNotLivingTests(_PlausibilityBase):
             except SystemExit:
                 pass
         self.assertIn('W173', out.getvalue())
-        after = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
-        self.assertEqual(before, after)
+        self.assertEqual(before, records())
 
 
 _GIT = shutil.which('git')

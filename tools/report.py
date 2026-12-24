@@ -4,7 +4,8 @@ report.py - fha report: the session report (research feed).
 
   fha report [--full] [--section NAME]
 
-The "login screen": refreshes the index/photo cache, reads the last whole check, diffs the
+The "login screen": refreshes the index/photo cache, reads the last whole
+check (or runs one when that takes only seconds), diffs the
 result against the last session's snapshot, and assembles a markdown research
 feed - discoveries first, chores second (TOOLING §15a).  Consumed almost
 entirely through the `/today` skill, which narrates this output and offers to
@@ -1071,7 +1072,8 @@ def _section_records_to_get(conn, archive_root: Path) -> list[str]:
     For the owner: an index entry he filed ("Index only: no image") names an
     original held somewhere else. Its source's `original:` says where, so
     this part of the list is read from the index the report has just brought
-    up to date, never from a kept check, and never goes stale: the source drops off once `original:` carries
+    up to date, never from a kept check, and never goes stale: the source
+    drops off once `original:` carries
     `obtained:`. Grouped by the repository as he wrote it; a repository the
     shipped list (`fha repositories`) names exactly gets that list's cost and
     access labels, marked "(check this)" like every repository line. Then the
