@@ -743,6 +743,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    claim_people_verdict      - shown, shown without its wording, or withheld, by
 #                                 who it names: the one rule site, gedcom, wikitree read
 #    indexed_claim_verdict     - the same for one indexed claim
+#    claim_people_with_roles   - everyone a claim in a record names, as that rule takes them
 #    record_keeps_its_page     - may a record that names somebody living keep its page on
 #                                 the shared site (site, set-aside)
 #    creative_work_is_picture, creative_form_is_plural - what a creative work's
@@ -19672,6 +19673,18 @@ def claim_persons_with_roles(
     return [(pid, role)
             for pid in dict.fromkeys(claim_person_pids(claim, alias_map))
             for role in (all_roles.get(pid) or [None])]
+
+
+def claim_people_with_roles(
+    claim: dict, alias_map: dict[str, str] | None = None,
+) -> list[tuple[str, str | None]]:
+    """`claim_persons_with_roles`, then whoever only `roles:` names (lint
+    W133). The record names them all the same, so they count for what a
+    shared copy may show of it (`claim_people_verdict`)."""
+    pairs = claim_persons_with_roles(claim, alias_map)
+    named = {pid for pid, _role in pairs}
+    return pairs + [(pid, role) for pid, roles in claim_all_roles_by_person(claim, alias_map).items()
+                    if pid not in named for role in roles]
 
 
 def claim_spouse_pids(claim: dict, alias_map: dict[str, str] | None = None) -> set[str]:

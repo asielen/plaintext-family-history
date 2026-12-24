@@ -133,6 +133,7 @@ from _lib import (  # noqa: E402
     claim_role_pairs,
     claim_subjects,
     claim_person_pids,
+    claim_people_with_roles,
     claim_persons_with_roles,
     configure_utf8_stdout,
     connected_groups,
@@ -1040,7 +1041,7 @@ def _shared_site(arch: _Archive, conn):
         meta, verdicts = arch.sources[sid]['meta'], []
         for claim in arch.sources[sid]['claims']:
             cid = normalize_id(str(claim.get('id')))
-            people = [(arch.survivor(p), r) for p, r in claim_persons_with_roles(claim, arch.alias_map)]
+            people = [(arch.survivor(p), r) for p, r in claim_people_with_roles(claim, arch.alias_map)]
             if people and cid in told:
                 verdicts.append(claim_people_verdict(
                     claim.get('type'), people, withheld=withheld.__contains__,

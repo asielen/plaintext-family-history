@@ -761,6 +761,8 @@ class WhatIsHeldTests(_Case):
                     'residence', [NORA, WALTER], {'household_member': [NORA, WALTER]})),
                 ('birth', 'vital-record', both, (
                     'birth', [NORA, EDWIN], {'child': [NORA], 'father': [EDWIN]})),
+                ('birth-by-role', 'vital-record', both, (
+                    'birth', [EDWIN], {'child': [NORA], 'father': [EDWIN]})),
                 ('witness', 'letter', both, (
                     'marriage', [*both, WALTER], {'spouse': both, 'witness': [WALTER]})),
                 ('census', 'census', both, ('residence', both, home)),
