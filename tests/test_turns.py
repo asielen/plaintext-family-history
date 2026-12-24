@@ -586,6 +586,30 @@ class TestTheLockItself(Turns):
         self.assertEqual(run(self.archive, 'person set-sex p-0000000000 F')[0], 1)
         self.assertFalse(self.lock.parent.exists())
 
+    def test_ctrl_c_just_then_leaves_nothing_locked(self):
+        """While it has its turn or lets go of it, in a program that goes on
+        after that, as the workbench does."""
+        lock = turns._Turn._lock
+
+        def locks_and_stops(*args, **more):
+            lock(*args, **more)
+            raise KeyboardInterrupt
+        for where, name, stops in ((os, 'unlink', KeyboardInterrupt), (turns._Turn, '_lock', KeyboardInterrupt),
+                                   (turns._Turn, '_lock', locks_and_stops)):
+            ctrl_c, along = mock.patch.object(where, name, side_effect=stops), threading.Lock()
+            with self.subTest(name=name, stops=stops.__name__):
+                turn = turns._Turn(self.archive, f'fha {TAG}')
+                with contextlib.suppress(KeyboardInterrupt), ctrl_c:
+                    turn.take()
+                turn.let_go()
+                with contextlib.suppress(KeyboardInterrupt), contextlib.ExitStack() as afterwards, turns.my_turn(
+                        ['claim'], archive_root=self.archive, at_most=0, along_with=along) as refused:
+                    self.assertIsNone(refused)
+                    afterwards.enter_context(ctrl_c)
+                self.assertFalse(along.locked())
+                with self.somebody_at_work():
+                    pass
+
     def test_where_there_can_be_no_lock_nobody_waits(self):
         with (self.somebody_at_work(), self.clock() as clock,
               mock.patch.object(turns._Turn, '_lock', side_effect=OSError(errno.ENOLCK, 'no locks')),

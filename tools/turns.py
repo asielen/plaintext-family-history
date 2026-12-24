@@ -204,17 +204,17 @@ class _Turn:
             self._lock(fd)
             if os.name != 'nt' and not os.path.samestat(os.fstat(fd), os.stat(self.path)):
                 raise FileNotFoundError
+            self.fd = fd
         except (BlockingIOError, PermissionError):
             self.other = self._read(fd)
-            os.close(fd)
             return False
         except FileNotFoundError:             # the one before has just removed this file
-            os.close(fd)
             return False
         except OSError:
-            os.close(fd)
             return True
-        self.fd = fd
+        finally:                              # (after a Ctrl+C as well, or nobody could have it any more)
+            if self.fd != fd:
+                os.close(fd)
         self.note()
         return True
 
@@ -247,16 +247,21 @@ class _Turn:
                 os.write(self.fd, json.dumps(self.info).encode('ascii'))
 
     def let_go(self) -> None:
-        """Let go of the lock, and leave no file behind. While somebody waits
-        Windows will not delete it; the last one to have a turn does."""
+        """Let go of the lock, whatever comes in the middle of that, and leave
+        no file behind. While somebody waits Windows will not delete it; the
+        last one to have a turn does."""
         fd, self.fd = self.fd, -1
         if fd >= 0:
-            if os.name != 'nt':               # first, or it could be the next one's
-                with contextlib.suppress(OSError):
-                    os.unlink(self.path)
-            with contextlib.suppress(OSError):
-                self._lock(fd, take=False)
-            os.close(fd)
+            try:
+                if os.name != 'nt':           # first, or it could be the next one's
+                    with contextlib.suppress(OSError):
+                        os.unlink(self.path)
+            finally:
+                try:
+                    with contextlib.suppress(OSError):
+                        self._lock(fd, take=False)
+                finally:
+                    os.close(fd)
             if os.name == 'nt':               # there an open file cannot be deleted
                 with contextlib.suppress(OSError):
                     os.unlink(self.path)
@@ -407,9 +412,11 @@ def my_turn(words, *, archive_root: str | Path | None = None, command: str = '',
         builtins.input = ask
         _lib._this_turn.now = before
         del mine[key]
-        turn.let_go()
-        if along_with is not None:
-            along_with.release()
+        try:
+            turn.let_go()
+        finally:
+            if along_with is not None:
+                along_with.release()
 
 
 def _noting_questions(turn: _Turn, ask):
