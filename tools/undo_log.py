@@ -356,6 +356,12 @@ class _Item:
             return self.path
         return f'{self.base}/{self.rel}' if self.base else self.rel
 
+    @property
+    def only_a_folder(self) -> bool:
+        """Whether only a folder came or went here. When that is all, the
+        command did nothing: it made the folder for a file it had no room for, say."""
+        return not self.spelled and {self.was[0], self.now[0]} == {'none', 'folder'}
+
     def final(self) -> dict:
         """The line of the log that says how the command left it."""
         return {'final': self.n, 'now': [self.now, self.holds, self.edits], 'sha': self.sha,
@@ -1262,7 +1268,8 @@ class _Recorder(_Change):
         any of them is not as it was then."""
         items = [self.items[n - 1] for n in sorted(self._since)]
         self.look_over(items)
-        left = {i.n: self.is_changed(i) and (i.sha or i.now, i.holds, i.edits, i.spelled) for i in items}
+        left = {i.n: self.is_changed(i) and not i.only_a_folder
+                and (i.sha or i.now, i.holds, i.edits, i.spelled) for i in items}
         changed = any(how != self._then.get(n, False) for n, how in left.items())
         self._then |= left
         return items, changed
@@ -1793,7 +1800,7 @@ class _Recorder(_Change):
         # (Of a file that somebody wrote just before, size and date have to do
         # when nothing was kept: `_outcome`.)
         changed = [i for i in self.changed() if not self.stub or i.now != i.was or i.spelled]
-        if not changed and not self._missed_one and self.undo_of is None:
+        if all(i.only_a_folder for i in changed) and not self._missed_one and self.undo_of is None:
             if self.log is not None:
                 self.log.remove()
                 self.log = None

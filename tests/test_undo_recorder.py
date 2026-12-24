@@ -754,11 +754,12 @@ class TestNothingHereStopsHisCommand(SmallArchive):
         self.assertIn('No space left on device', kept.notice)
 
     def test_a_drive_so_full_that_the_command_does_nothing(self):
-        """Then nothing is said of a change, for there is none."""
+        """Then nothing is said of a change, for there is none. An empty folder,
+        made for a scan that there was no room for, does not count."""
         full = OSError(errno.ENOSPC, 'No space left on device')
         write, record = undo_log._Log._write, self.root / 'people' / 'a.md'
-        for room in range(80):                # the log runs out of it after so many lines
-            left = [room]
+        for room, folder in itertools.product(range(80), (None, self.root / 'documents')):
+            left = [room]                     # the log runs out of it after so many lines
 
             def fills_up(log, data):
                 if not left[0]:
@@ -770,16 +771,21 @@ class TestNothingHereStopsHisCommand(SmallArchive):
                 os.close(fd)
                 raise full
 
-            with self.subTest(room=room):
+            with self.subTest(room=room, folder=folder):
                 with (mock.patch.object(undo_log._Log, '_write', fills_up),
                       mock.patch.object(os, 'fdopen', no_room), self.command() as kept):
                     for name in ('one', 'two'):
-                        with undo_log._recorder.one_part(name, 2), self.assertRaises(OSError):
-                            _lib.write_text_exact_atomic(record, 'one\n')
+                        with undo_log._recorder.one_part(name, 2) as not_put_back:
+                            if folder:
+                                folder.mkdir(exist_ok=True)
+                            with self.assertRaises(OSError):
+                                _lib.write_text_exact_atomic(record, 'one\n')
+                            asked = not_put_back()
                         _lib.let_others_in()
-                self.assertIsNone(kept.notice)
-                self.assertEqual(kept.way_back, '')
-                self.assertEqual(self.look(), self.before)
+                if folder:
+                    folder.rmdir()
+                self.assertEqual((asked, kept.notice, kept.way_back), (False, None, ''))
+                self.assertEqual((self.numbers(), self.look()), ([], self.before))
         self.assertGreater(left[0], 0)        # room enough at last
 
     def test_a_drive_that_is_nearly_full(self):
