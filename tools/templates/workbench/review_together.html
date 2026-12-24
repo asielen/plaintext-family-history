@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}People who keep appearing together - {{ site_title }}{% endblock %}
+{% from "workbench/_review_items.html" import queue_item, remembered_decisions with context %}
+
+{% block content %}
+<article class="review">
+  <h1>People who keep appearing together</h1>
+  <p class="ids"><a href="{{ root_prefix }}/review">&larr; Review</a></p>
+  <p class="ids">Two or more records name these people together, and the archive holds no tie between them.
+  They may be family, neighbors or friends. Working this out goes through the whole archive, which can
+  take some minutes in a large one. The answer is kept until the next change.</p>
+  {% if items %}
+  <p class="ids">{% if total > items|length %}The first {{ items|length }} of {{ total }} pairs, those with the most
+    records first. Decide on one and the next comes up.{% else %}{{ total }} pair{{ '' if total == 1 else 's' }}.{% endif %}</p>
+  <div>{% for item in items %}{{ queue_item(item) }}{% endfor %}</div>
+  {% else %}
+  <p class="empty">Nobody: every two people whom two records name together already have a tie, or you
+    said they have none.</p>
+  {% endif %}
+  {{ remembered_decisions(remembered) }}
+</article>
+{% endblock %}

@@ -1437,13 +1437,18 @@ def run_list_dismissed(archive_root: Path) -> Result:
     noted = load_not_same_person(archive_root)
 
     names: dict[str, str] = {}
+    paired = {normalize_id(pid) for pair in (*pairs, *noted) for pid in pair}
     # Names are a nicety: a missing or stale index must not print its own
     # warning into a plain listing, the id stands in.
-    with contextlib.redirect_stderr(io.StringIO()):
-        conn = open_index_db(archive_root, ('persons',), strict=False)
+    conn = None
+    if paired:
+        with contextlib.redirect_stderr(io.StringIO()):
+            conn = open_index_db(archive_root, ('persons',), strict=False)
     if conn is not None:
         try:
-            for pid, name in conn.execute('SELECT id, name FROM persons'):
+            for pid, name in conn.execute(
+                    'SELECT id, name FROM persons WHERE id IN (SELECT value FROM json_each(?))',
+                    (json.dumps(sorted(paired)),)):
                 names[normalize_id(pid)] = str(name or '')
         except sqlite3.Error:
             pass

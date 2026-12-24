@@ -92,6 +92,19 @@ a.wb-add:hover { border-color: var(--accent); }
 .wb-later { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--muted);
   margin-left: var(--space-2); }
 
+/* beside an open fact: what other records already say */
+.wb-others { border-left: 3px solid var(--rule-strong); padding-left: var(--space-4);
+  margin: var(--space-3) 0; max-width: var(--measure); }
+.wb-others-head { font-family: var(--font-sans); font-size: var(--text-sm); font-weight: 600; margin: 0 0 var(--space-2); }
+.wb-others ul { list-style: none; margin: 0; padding: 0; }
+.wb-others li { margin: 0 0 var(--space-4); }
+.wb-others li p { margin: 0; }
+.wb-others .wb-actions { margin-top: var(--space-2); }
+.wb-conflict { border-color: var(--accent); color: var(--accent); }
+.wb-more { font-family: var(--font-sans); font-size: var(--text-sm); }
+.wb-elsewhere { margin-top: var(--space-6); font-family: var(--font-sans); font-size: var(--text-sm); }
+.wb-elsewhere p { margin: 0 0 var(--space-2); }
+
 .wb-research-links { list-style: none; padding-left: 0; font-size: var(--text-sm, 1rem); }
 .wb-research-links li { margin: var(--space-1, 4px) 0; }
 .wb-searched { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--muted);
