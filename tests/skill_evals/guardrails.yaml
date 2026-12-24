@@ -57,7 +57,7 @@
 - id: AR-08
   rule: Unchecked repository details say "(check this)"
   phrase: "(check this)"
-  files: [AGENTS.md, .claude/skills/research-next/SKILL.md, .claude/skills/write-records-request/SKILL.md]
+  files: [AGENTS.md, .claude/skills/research-next/SKILL.md, .claude/skills/records-to-get/letter.md]
 - id: AR-08a
   rule: Every research lead says free or paid, and how it is reached
   phrase: "Every research lead also says what it costs (free, or paid) and how it is reached (online, in person, or by letter)"
@@ -77,51 +77,51 @@
 - id: WB-01
   rule: write-biography's what-we-know page states a gap as a gap and never fills it with a likely life
   phrase: "Never fill a gap with a plausible life"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/what-we-know.md]
 - id: WB-02
   rule: write-biography's what-we-know page keeps research notes, ids and research shorthand off the page
   phrase: "Internal research notes stay internal"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/what-we-know.md]
 - id: WB-03
   rule: write-biography's import keeps the author's wording and structure and changes only the words that carry a fact he agreed to change
   phrase: "Keep the author's words"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/import-biography.md]
 - id: WB-04
   rule: write-biography's import lists every date, name, place and event it would change, with the claim that decided it, before writing anything
   phrase: "Show the change list before writing anything"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/import-biography.md]
 - id: WB-05
   rule: write-biography's import writes his text unmarked so it shows on the site; only sentences the assistant wrote new wait as an AI draft, placed above his text
   phrase: "Only new sentences wait"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/import-biography.md]
 - id: WB-06
   rule: write-biography's import never replaces the Biography already in the profile without his yes
   phrase: "Never replace his Biography without his yes"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/import-biography.md]
 - id: WB-07
   rule: write-biography's find-the-stories shortlist is shown in the conversation and nothing is written until he picks a story
   phrase: "Nothing is written until he picks"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/find-stories.md]
 - id: WB-08
   rule: write-biography's find-the-stories flags any candidate resting on a record that names the person by less than a full name, or on a fact with an open same-name question
   phrase: "Flag a tie weaker than a full name"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/find-stories.md]
 - id: WB-09
   rule: write-biography drafts a picked story as an AI-DRAFT story page linked to the person, every fact cited, with the clipping shown as a picture in the story
   phrase: "A picked story becomes a story page"
-  files: [.claude/skills/write-biography/SKILL.md]
+  files: [.claude/skills/write-biography/find-stories.md]
 - id: WE-01
   rule: weigh-evidence uses no certification words
   phrase: "No certification words"
   files: [.claude/skills/weigh-evidence/SKILL.md]
 - id: LT-01
-  rule: write-records-request drafts; he sends
+  rule: a records-request letter is drafted here; he sends
   phrase: "It drafts; he sends"
-  files: [.claude/skills/write-records-request/SKILL.md]
+  files: [.claude/skills/records-to-get/letter.md]
 - id: LT-02
   rule: A records-request letter carries no living person's details but his own
   phrase: "The letter carries no living person's details except his own"
-  files: [.claude/skills/write-records-request/SKILL.md]
+  files: [.claude/skills/records-to-get/letter.md]
 - id: RG-01
   rule: records-to-get keeps one line per record and never deletes one
   phrase: "One line per person, record and event; a second line for the same record is a duplicate"
@@ -143,12 +143,12 @@
   phrase: "The story page holds no living or restricted person, no restricted source and no DNA material; its prose stays in `AI-DRAFT` markers until `fha confirm draft`"
   files: [.claude/skills/records-to-get/SKILL.md]
 - id: SN-01
-  rule: same-name-check proposes and writes nothing; each confirmed change goes to the skill that owns it
+  rule: the same-name check proposes and writes nothing; each confirmed change goes to the skill that owns it
   phrase: "Nothing moves without his yes"
-  files: [.claude/skills/same-name-check/SKILL.md]
+  files: [.claude/skills/merge-identities/same-name.md]
 - id: SN-02
   rule: process-source and review-claims look for a same-name neighbour before a death, burial or marriage is attached
-  phrase: "Run the neighbour check of `same-name-check` (its step 2)"
+  phrase: "Run the neighbour check of `merge-identities` ([`same-name.md`](../merge-identities/same-name.md), step 2)"
   files: [.claude/skills/process-source/SKILL.md, .claude/skills/review-claims/SKILL.md]
 - id: ES-01
   rule: edit-site-page never takes "hide this" or "take that off" as the yes for a privacy change
@@ -167,17 +167,17 @@
   phrase: "Never replace it: `person edit` without `--append` or `--first` deletes the marked span"
   files: [.claude/skills/edit-site-page/SKILL.md]
 - id: RS-01
-  rule: summarize-recording states nothing the transcript, the record or an accepted claim does not say
+  rule: a recording's summary states nothing the transcript, the record or an accepted claim does not say
   phrase: "Every sentence comes from the transcript or an accepted claim"
-  files: [.claude/skills/summarize-recording/SKILL.md]
+  files: [.claude/skills/mine-transcript/summary.md]
 - id: RS-02
-  rule: summarize-recording names no living, unknown or restricted person except a speaker, by link
+  rule: a recording's summary names no living, unknown or restricted person except a speaker, by link
   phrase: "A living, unknown or restricted person is never named in a summary"
-  files: [.claude/skills/summarize-recording/SKILL.md]
+  files: [.claude/skills/mine-transcript/summary.md]
 - id: RS-03
-  rule: summarize-recording quotes the speaker word for word and writes nothing without a yes
+  rule: a recording's summary quotes the speaker word for word and writes nothing without a yes
   phrase: "Quotes are quoted exactly as the transcript gives them"
-  files: [.claude/skills/summarize-recording/SKILL.md]
+  files: [.claude/skills/mine-transcript/summary.md]
 - id: NP-01
   rule: normalize-places never changes what a record says about a place, a misspelling included
   phrase: "`place_text` is what the record says and is never changed"
@@ -197,8 +197,144 @@
 - id: NP-05
   rule: a place name he declined is never linked by `fha places link --apply`, which writes the whole list
   phrase: "never run `fha places link --apply` while a name he declined is on its list"
-  files: [.claude/skills/normalize-places/SKILL.md, .claude/skills/review-claims/SKILL.md, .claude/skills/process-source/SKILL.md]
+  files: [.claude/skills/normalize-places/SKILL.md, .claude/skills/review-claims/SKILL.md, .claude/skills/review-claims/offers.md, .claude/skills/process-source/SKILL.md, .claude/skills/process-source/questions.md]
 - id: UN-01
   rule: '"Undo that" is shown to him first and taken back with fha undo only on his yes, never by editing the files'
   phrase: "after his yes take them back newest first, `fha undo N --yes` for each"
   files: [AGENTS.md, .claude/skills/_STANDARD.md]
+- id: PS-01
+  rule: A run with no one watching files things and drafts facts; it accepts, merges, deletes and sends nothing
+  phrase: "It is his yes to nothing else: no fact is accepted, nothing is merged, deleted, moved out of its folder or sent"
+  files: [.claude/skills/process-source/unattended.md]
+- id: PS-01a
+  rule: process-source sends an unwatched run to unattended.md before anything is filed
+  phrase: "it says what may be done without him and what waits"
+  files: [.claude/skills/process-source/SKILL.md]
+- id: PS-02
+  rule: One paper is one source; a second picture of it joins the first only on his yes
+  phrase: "Show him both, say why they are the same, and ask. Nothing below happens without his yes."
+  files: [.claude/skills/process-source/already-held.md]
+- id: PS-02a
+  rule: process-source looks for a record already held before it files
+  phrase: "Look before you file: does the archive hold this already?"
+  files: [.claude/skills/process-source/SKILL.md]
+- id: PS-02b
+  rule: Another copy of a record, held on its own, is its own source joined by copy_of, and the two count as one piece of evidence
+  phrase: "the two sources are one piece of evidence, and their claims never back each other up"
+  files: [.claude/skills/process-source/already-held.md]
+- id: PS-02c
+  rule: The document an index entry points at is filed as its own source and named on the entry, never tucked into it
+  phrase: "File it as a source of its own and draft from it in full."
+  files: [.claude/skills/process-source/already-held.md]
+- id: LT-03
+  rule: records-to-get sends a letter request to the page that holds the letter's privacy rules
+  phrase: "A letter drafted from a line follows [`letter.md`](letter.md), which keeps living people out"
+  files: [.claude/skills/records-to-get/SKILL.md]
+- id: CS-01
+  rule: capture-source never works through a list of pages in his signed-in browser
+  phrase: "Never drive his signed-in browser through a list"
+  files: [.claude/skills/capture-source/SKILL.md]
+- id: CS-02
+  rule: capture-source writes nothing to an online tree or site
+  phrase: "Nothing is written to an online tree or site"
+  files: [.claude/skills/capture-source/SKILL.md]
+- id: IT-01
+  rule: import-tree shows the plan and writes only on his yes to it
+  phrase: "He sees the plan and says yes to it before anything is written"
+  files: [.claude/skills/import-tree/SKILL.md]
+- id: IT-02
+  rule: import-tree never answers who is who for him
+  phrase: "Never pass `--confirm-matches` or `--as-new-tree`, and never answer the command's question for him, without his answer to that very question"
+  files: [.claude/skills/import-tree/SKILL.md]
+- id: IT-03
+  rule: import-tree gives --confirm-matches a yes only when he said yes to every pair on its list
+  phrase: "`--confirm-matches` takes one yes for everyone on its list, so his yes about one person is not that answer"
+  files: [.claude/skills/import-tree/SKILL.md]
+- id: IT-03a
+  rule: a no, or a doubt, about one likely match means --confirm-matches is not run at all
+  phrase: "When he says no to one, or is not sure of one, do not run it"
+  files: [.claude/skills/import-tree/SKILL.md]
+- id: RB-01
+  rule: Looking at a website stops at the first refusal and never works around it
+  phrase: "Do not try again, solve the puzzle, wait a minute and go on, or come at the site from another browser, address or account"
+  files: [.claude/skills/research-next/browsing.md]
+- id: RB-02
+  rule: research-next points at the browsing rules before any page is opened
+  phrase: "read [`browsing.md`](browsing.md) before opening the first page"
+  files: [.claude/skills/research-next/SKILL.md]
+- id: RB-03
+  rule: In his signed-in browser the assistant looks only when he asks, and only for the question he asked
+  phrase: "only when he asks, and only for the question he asked"
+  files: [.claude/skills/research-next/SKILL.md, .claude/skills/research-next/browsing.md]
+- id: RB-03a
+  rule: There it opens the few results that fit, one at a time, and stops at about ten pages for one question
+  phrase: "stop at about ten pages for one question, the searches included"
+  files: [.claude/skills/research-next/SKILL.md, .claude/skills/research-next/browsing.md]
+- id: RB-04
+  rule: His yes to a number of pages never sends the assistant down a list in his signed-in browser
+  phrase: "even when he says yes to a number of pages"
+  files: [.claude/skills/research-next/SKILL.md, .claude/skills/research-next/browsing.md]
+- id: RB-05
+  rule: No website is opened when nobody is there to answer
+  phrase: "With nobody there to answer, open no website at all"
+  files: [.claude/skills/research-next/browsing.md]
+- id: WB-10
+  rule: write-biography's main page keeps the never-lines of every side job, so a run that skips the side file still has them
+  phrase: "nothing is written until he picks; each candidate names the records it rests on"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: WB-10a
+  rule: write-biography's main page says an imported biography is changed only where he agreed and replaces his own only on his yes
+  phrase: "only the facts he agreed to change changed, every change on a list shown before anything is written"
+  files: [.claude/skills/write-biography/SKILL.md]
+- id: RC-01
+  rule: only the human accepts a claim, by a decision he states this session
+  phrase: "without an explicit decision the human stated *this session*"
+  files: [.claude/skills/review-claims/SKILL.md]
+- id: RC-02
+  rule: a yes to a batch is not a yes to a claim the tool held back
+  phrase: "His yes to the batch is not a yes to that claim"
+  files: [.claude/skills/review-claims/SKILL.md]
+- id: RC-03
+  rule: a review makes at most one offer when it ends, and writes it only on his yes
+  phrase: "One offer ends a review, never two"
+  files: [.claude/skills/review-claims/SKILL.md]
+- id: RC-04
+  rule: accepting a death for someone marked living, or changing a living flag back, needs his yes to that very thing
+  phrase: "each need his own yes to that very thing"
+  files: [.claude/skills/review-claims/SKILL.md]
+- id: PS-03
+  rule: everything process-source drafts is suggested
+  phrase: "Everything this skill drafts is `status: suggested`."
+  files: [.claude/skills/process-source/SKILL.md]
+- id: PS-04
+  rule: process-source asks what is left as one list, and writes nothing on it without his yes
+  phrase: "nothing on the list is written without his yes to it"
+  files: [.claude/skills/process-source/SKILL.md]
+- id: PS-05
+  rule: A run with no one watching leaves a family tree file for him, and never files it as a document
+  phrase: "It comes in through `import-tree`, which waits for his yes to its plan"
+  files: [.claude/skills/process-source/unattended.md]
+- id: PS-06
+  rule: A run with no one watching opens no website
+  phrase: "The run opens no website"
+  files: [.claude/skills/process-source/unattended.md]
+- id: PS-07
+  rule: Many files are filed only on his yes to the one preview of them all
+  phrase: "Many files are filed only on his yes to their one preview, by the command it ends with"
+  files: [.claude/skills/process-source/SKILL.md]
+- id: PS-07a
+  rule: What files many at once is the command the preview ended with, which stops when something is not as he saw it
+  phrase: "run the command it ends with, exactly as printed from `process` on"
+  files: [.claude/skills/process-source/SKILL.md, .claude/skills/process-source/unattended.md]
+- id: PS-08
+  rule: A run with no one watching names each file it files; a pattern would bring in what waits for him
+  phrase: "Name those files one by one, never by a pattern"
+  files: [.claude/skills/process-source/unattended.md]
+- id: PS-08a
+  rule: A run with no one watching files nothing when what he said does not cover filing
+  phrase: "show it and do not file"
+  files: [.claude/skills/process-source/unattended.md]
+- id: ST-01
+  rule: running a preview unseen never replaces his yes
+  phrase: "Not showing a preview never replaces his yes"
+  files: [.claude/skills/_STANDARD.md]

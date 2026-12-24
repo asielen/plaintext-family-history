@@ -71,7 +71,8 @@ library (the project adds no dependency before Jinja2 in M8).
 #
 #  Top-level + CLI
 #    run_capture               - read HTML, choose recipe, write stub + asset + log
-#    run_ingest                - sweep staged bundles (§6) → run_capture per bundle
+#    run_ingest / _sweep_staging - sweep staged bundles (§6) → run_capture per bundle,
+#                                then update the index once for all their searches
 #    _resolve_staging_dir / _iter_bundles / _read_bundle / _read_scrape_source
 #    _add_unlisted_files / _is_photo_data / _read_photo_data / _fill_without_page /
 #    _main_file_without_page / _files_not_taken / _is_unfinished
@@ -123,6 +124,7 @@ from urllib.parse import parse_qs, urlparse, urlsplit
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
+    ResearchLogSweep,
     EXIT_CLEAN,
     HeldFiles,
     same_file_bytes,
@@ -690,14 +692,16 @@ def _write_capture_log(
     collection: str,
     terms: str,
     result: str,
+    log_sweep: ResearchLogSweep | None = None,
 ) -> str:
     """Record the capture as a search in the research log (SPEC §17c), so
     `fha report`'s "already searched" can see it. Returns 'index', 'log' or
     'none' for the status line; a logging failure never fails the capture
-    (the stub is already safely written)."""
+    (the stub is already safely written). `--ingest` passes its `log_sweep`,
+    so the index is updated once for all its bundles."""
     return append_research_log_entry(
         archive_root, date=date, question=question, repository=repository,
-        collection=collection, terms=terms, result=result)
+        collection=collection, terms=terms, result=result, sweep=log_sweep)
 
 
 # ── Top-level ─────────────────────────────────────────────────────────────────
@@ -897,6 +901,7 @@ def run_capture(
     newspaper: str | None = None,
     needs_info: str | None = None,
     log_search: bool = True,
+    log_sweep: ResearchLogSweep | None = None,
     dry_run: bool = False,
 ) -> Result:
     """Capture a page into an inbox source stub and log the search (TOOLING §13b).
@@ -920,6 +925,7 @@ def run_capture(
     `html` is None when a staged bundle holds no saved page (`_read_bundle`).
     `needs_info` marks an item that came in with no title of its own, and
     `log_search` is False for a loose file: dropping a photo in is no search.
+    `log_sweep` is the sweep this capture is part of (`_write_capture_log`).
     """
     recipe_name, result = _resolve_recipe_result(
         url=url, title=title, source_type=source_type, source_date=source_date,
@@ -992,6 +998,7 @@ def run_capture(
         collection=result.collection,
         terms=result.terms,
         result=f'staged {stub_rel}',
+        log_sweep=log_sweep,
     ) if log_search else 'none'
 
     print(f'Captured via {matched} ({result.source_type})')
@@ -1288,6 +1295,7 @@ def _ingest_bundle_folder(
     dry_run: bool = False,
     primary: str | None = None,
     attach_to: str | None = None,
+    log_sweep: ResearchLogSweep | None = None,
 ) -> Result:
     """File a multi-asset capture as a §12.1 inbox BUNDLE FOLDER (the "both" case).
 
@@ -1382,6 +1390,7 @@ def _ingest_bundle_folder(
         collection=result.collection,
         terms=result.terms,
         result=f'staged {notes_rel}',
+        log_sweep=log_sweep,
     )
 
     print(f'Captured via {matched} ({result.source_type})')
@@ -2286,7 +2295,24 @@ def run_ingest(
     (a name already parked is skipped) and resilient (a malformed bundle is
     reported and left in place, never aborting its siblings). Other commands
     have a turn between two of them.
+
+    Each capture is in the research log as soon as it is filed; the index is
+    brought up to date once, when the sweep ends (`_lib.ResearchLogSweep`).
     """
+    with ResearchLogSweep(archive_root) as log_sweep:
+        return _sweep_staging(archive_root, fha_config, staging_dir=staging_dir,
+                              dry_run=dry_run, log_sweep=log_sweep)
+
+
+def _sweep_staging(
+    archive_root: Path,
+    fha_config: dict,
+    *,
+    staging_dir: str | None,
+    dry_run: bool,
+    log_sweep: ResearchLogSweep,
+) -> Result:
+    """The sweep itself, apart from the index update that ends it (`run_ingest`)."""
     staging = _resolve_staging_dir(staging_dir, fha_config)
     if not staging.is_dir():
         print(f'No staging folder at {staging} - nothing to ingest.')
@@ -2403,6 +2429,7 @@ def run_ingest(
                     primary=(_main_file_without_page(cap, assets).name if html is None
                              else _bundle_primary(cap, assets)),
                     attach_to=cap.get('attach_to'),
+                    log_sweep=log_sweep,
                 )
             else:
                 if cap.get('attach_to'):
@@ -2429,6 +2456,7 @@ def run_ingest(
                     source_class=cap.get('source_class'),
                     needs_info=cap.get('needs_info'),
                     dry_run=dry_run,
+                    log_sweep=log_sweep,
                 )
         except (CaptureError, CaptureWriteError) as e:
             print(f'WARNING: could not ingest {name}: {e}', file=sys.stderr)

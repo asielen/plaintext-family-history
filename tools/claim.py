@@ -388,6 +388,8 @@ from _lib import (
     is_merged_meta,
     is_valid_id,
     link_field_refs,
+    person_name_key,
+    _person_frontmatter,
     match_place_text_to_registry,
     mint_ids,
     normalize_date,
@@ -1126,8 +1128,8 @@ def _say_parts(result: Result, settled: _Settled, claim_type: str, who: Who, cid
 
 def _name_finder(archive_root: Path) -> Callable[[str], str | None]:
     """The p-id a name link on a claim means, as the index reads it, or None.
-    Every person record is read for it, at the first name asked about, so a
-    claim that lists p-ids costs nothing."""
+    Everybody's names are read for it (`_lib.read_person_records`), at the
+    first name asked about, so a claim that lists p-ids costs nothing."""
     aliases: list[dict[str, str]] = []
 
     def find(name: str) -> str | None:
@@ -2954,6 +2956,18 @@ def _apply_relationships(
                     f'{path.name} could not be read, so what it lists under relationships: was '
                     'not looked at. `fha lint` says what is wrong with it; once it reads, '
                     '`fha lint --fix-applied` adds the ties missing there.')
+        # Somebody named by name, whose record holds a value Python refuses.
+        nobody = {person_name_key(strip_link_wrapper(ref)) for c in (*accepted, now)
+                  for ref in link_field_refs(c.get('persons'))
+                  if resolve_typed_ref(ref, aliases, want='P') is None} - {''}
+        for path in people.unread if nobody else ():
+            try:
+                _person_frontmatter(path, nobody)
+            except ValueError:
+                plan['problems'].append(
+                    f'{path.name} could not be read, so any tie this claim makes to that person '
+                    f'was left out: a value between its --- lines is not one the tools can read. '
+                    'Put that value in quotes, then run `fha lint --fix-applied`.')
     failed: dict[Path, Exception] = {}
     for path, edit in plan['edits'].items():
         edit['after'] = convert_written_links(edit['before'], edit['after'], links)

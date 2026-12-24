@@ -287,10 +287,10 @@ def _same_origin(rows: list[dict], sources: dict[str, dict], metas: dict[str, di
     # One record saved from two sites: W162's rule, on the sources shown here.
     index = record_collection_index()
     if index and len(by_source) > 1:
-        read = site_data_reader(archive_root, fha_config)
         info = {}
         for sid in by_source:
             meta = metas[sid]
+            read = site_data_reader(archive_root, fha_config)
             sc = source_site_collection(meta, read)
             group = sc and record_collection_group(sc[0], sc[1], index)
             subjects = source_record_subjects(meta, read) if group else set()

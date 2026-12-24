@@ -1,15 +1,7 @@
 ---
 name: share-and-export
 description: >
-  Run when the human wants family material to leave the archive or be kept safe: "export this
-  for my aunt", "share the tree with my family", "send grandma's file to my cousin", "make a
-  packet for Thomas", "publish this to WikiTree", "give me something for a USB stick", "back
-  everything up", "move my tree to RootsMagic / another program", "upload my tree to MyHeritage
-  for my DNA matches". Picks the right export tool for the person and medium (packet / gedcom /
-  site / wikitree / backup), explains the privacy defaults in plain words BEFORE running,
-  previews first, and reports exactly what went out and what stayed home. It writes only export artifacts and backups, never archive records.
-  Importing a tree INTO the archive is not this skill (that is a gedcom-import / migration
-  conversation).
+  "Update the website", "rebuild the site", "share the tree with my family", "make a packet for my aunt", "publish this to WikiTree", "move my tree to another program", "back everything up". Builds copies to share, private parts held back, and full backups that stay home. Never changes a record.
 ---
 
 # share-and-export
@@ -18,7 +10,7 @@ This skill handles the moment family material leaves the archive: a packet for a
 
 ## When this runs
 
-Any of: "export this for my aunt", "share the tree with my family", "send grandma's file to my cousin", "make a packet for Thomas", "publish this to WikiTree", "give me something for a USB stick", "back everything up", "move my tree to RootsMagic / another program", "upload my tree to MyHeritage for my DNA matches". It does **not** run for "import my Ancestry tree into here" (see Guardrails).
+Any of: "update the website", "rebuild the site", "export this for my aunt", "share the tree with my family", "send grandma's file to my cousin", "make a packet for Thomas", "publish this to WikiTree", "give me something for a USB stick", "back everything up", "move my tree to RootsMagic / another program", "upload my tree to MyHeritage for my DNA matches". It does **not** run for "import my Ancestry tree into here" (see Guardrails). "Update the website" is this skill's: the quick `fha site` when he only wants to look at his latest work on this computer, `fha site --full` when the folder is going to anyone else (step 3). Changing what a page says belongs to `edit-site-page`.
 
 ## The contract for this skill
 
@@ -93,16 +85,6 @@ Any of: "export this for my aunt", "share the tree with my family", "send grandm
 - **`restricted: by-request` is never overridden, no matter what is asked.** No flag lifts it; say so if the human pushes on it. The one thing that shows on the family site is a picture the human placed there by hand (in writing, as a portrait, as the banner): the build warns about it, and you read that warning back so the human can take the picture out (SPEC §21).
 - **Never work around a refusal by hand-editing output.** A packet's living-subject refusal, a wikitree living-subject or broken-citation refusal, a gedcom/site redaction: each is the tool working as designed. Fix the underlying record (mark someone `living: false` only if that's actually true, resolve the citation) and re-export; never patch the export file to add back what was withheld.
 - **A packet re-run for the same person on the same day refuses by default** because its output already exists. This is the routine case, not a privacy refusal: name `--overwrite` as the fix and confirm the human wants the old packet replaced before adding it, as with any other flag here.
-- **Import is not this skill.** "Import my Ancestry tree" / "move my tree into here" hands off to the `fha gedcom import` path, run as an AGENTS.md **migration-mode** conversation (PLAN → DRY-RUN → human approval → bounded batches). A single loose file (a document, a photo, a note) goes to `process-source` instead. Say this plainly the moment an import-shaped request appears, so the wrong skill doesn't fire in either direction.
-- **Never hand-edit anything under `generated/` or an export artifact** (packet zip, `.ged` file, wikitree text, site HTML, backup zip). The fix is always upstream: the source record, then re-export. A hand-edited site goes to `reconcile-site-edits`, never to a raw HTML patch here.
+- **Import is not this skill.** "Import my Ancestry tree" / "move my tree into here" goes to `import-tree`. A single loose file (a document, a photo, a note) goes to `process-source` instead. Say this plainly the moment an import-shaped request appears, so the wrong skill doesn't fire in either direction.
+- **Never hand-edit anything under `generated/` or an export artifact** (packet zip, `.ged` file, wikitree text, site HTML, backup zip). The fix is always upstream: the source record, then re-export. A hand-edited site goes to `edit-site-page` ([`hand-edits.md`](../edit-site-page/hand-edits.md)), never to a raw HTML patch here.
 - **This skill writes no claims, no records, no `ai_passes:` entry.** It reads and exports; there is nothing to record under SPEC §14, and no session should invent a pass entry for a run of this skill.
-
-## Done when
-
-- Each trigger phrase (packet / gedcom / site / wikitree / backup) routes to the right tool on `example-archive/`, with the privacy script spoken in plain words before any run.
-- A packet request for a living or unknown subject is declined, and the decline is explained in plain language, not worked around.
-- A dry-run or stdout preview precedes every write; the final report names the artifact's path and restates what was excluded and why.
-- No override flag (`--include-restricted`, `--include-dna`, `--include-living`, `--linked`) appears in any transcript unless the human asked for it by name or clear intent; `restricted: by-request` is never overridden.
-- An "import my tree" request is met with a hand-off, not an export.
-- The invite note is offered once after a site build for the family, and never sent by the skill.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9). Export artifacts land under `out/` or `generated/`, outside the record trees, so nothing new is flagged.
