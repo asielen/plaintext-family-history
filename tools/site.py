@@ -39378,6 +39378,17 @@ class _SiteBuilder:
 
 # ── Core / CLI ──────────────────────────────────────────────────────────────
 
+def _hold_index_still(conn: sqlite3.Connection) -> None:
+    """Read the index as it is now until `conn` is closed. Serve goes on
+    saving while it draws the workbench's pages, which takes time. Drawn from
+    one state of the index, the one the build's own record describes, a fact
+    saved for the wrong person and corrected meanwhile is on nobody's page by
+    mistake. Only with the write-ahead log `fha index` sets, where a reader
+    never holds up a save; a drive that cannot keep one reads as it goes."""
+    if conn.execute('PRAGMA journal_mode').fetchone()[0] == 'wal':
+        conn.execute('BEGIN')
+
+
 def _site_payload(
     archive_root: Path,
     out_dir: Path,
@@ -39557,6 +39568,8 @@ def _site_payload(
     conn = open_index_db(archive_root, _REQUIRED_TABLES, strict=not linked)
     if conn is None:
         return {'status': 'no-index', 'messages': [], 'out_dir': out_dir, 'pages': 0}
+    if workbench:
+        _hold_index_still(conn)
 
     status = site_status.NO_STATUS if status is None else status
     twins: list = []
@@ -39593,6 +39606,8 @@ def _site_payload(
             if again is not None:
                 conn.close()
                 conn = again
+                if workbench:
+                    _hold_index_still(conn)
         made = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
                             workbench=workbench, **extra)
         status.attach(made)
@@ -39816,6 +39831,9 @@ def _site_payload(
                     builder = new_builder(earlier)
                     builder.photos_sig = earlier.photos_sig
                     builder.photos_digest = earlier.photos_digest
+                    if workbench:
+                        # The index may have moved on since the first pass.
+                        decisions = builder.site_decisions('before')
                     start_journal(builder, [])
                     pages = builder.run()
                     after = builder.site_decisions('after')

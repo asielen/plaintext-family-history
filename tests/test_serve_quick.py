@@ -413,6 +413,31 @@ class StoppedAndOverlappingTests(_QuickCase):
         self.assert_quick()
         self.assert_like_a_full_build()
 
+    def test_a_fact_put_right_while_the_pages_are_drawn(self):
+        # Saved for the wrong man, then corrected, with his page drawn in
+        # between: it must not keep the fact, now or after a later save.
+        cid = 'c-m000000009'
+        builder, steps = self.state.site_mod._SiteBuilder, []
+        real = builder.build_person_page
+
+        def drawn(b, pid):
+            if not steps:
+                steps.append('saved')
+                self.save('claim.new', source_id='s-vme3hhkdm1', claim_type='occupation',
+                          value='lighthouse keeper', date='1880', persons=[CAESAR],
+                          status='accepted', claim_id=cid)
+            real(b, pid)
+            if pid == CAESAR and len(steps) == 1:
+                steps.append('corrected')
+                self.save('claim.review', claim_id=cid, status='accepted', persons=[SUSAN])
+        self.save('person.note', person_id=CAESAR, section='research', text='Look.')
+        with mock.patch.object(builder, 'build_person_page', drawn):
+            self.build()
+        self.assertEqual(steps, ['saved', 'corrected'])
+        pages = self.assert_like_a_full_build('corrected')
+        self.assertNotIn(b'lighthouse keeper', pages[f'persons/{CAESAR}.html'])
+        self.assertIn(b'lighthouse keeper', pages[f'persons/{SUSAN}.html'])
+
     def test_a_record_dated_in_the_future(self):
         # A computer whose clock was wrong: the record, and its folder, stay
         # newer than every build of the pages.
@@ -680,6 +705,32 @@ class PagesDrawnTests(_QuickCase):
             self.edit('places/places.yaml', lambda t, k=kind: re.sub(
                 r'(name: Farm 1\n  kind: ).*', lambda m: m[1] + k, t))
             self.changed(kind)
+
+    def test_a_name_put_right_while_every_page_is_drawn_again(self):
+        # The second pass reads the index anew, and its record of itself with
+        # it: a name wrong for that moment is put right by the next build.
+        self.edit('places/places.yaml', lambda t: t.replace(
+            '  name: Farm 0\n', '  name: Farm 0\n  within: l-0000000001\n', 1))
+        self.changed('a farm in a larger place')
+        self.save('place.set', place_id='l-0000000000', lat='40.1', lon='-91.2')
+        builder, passes = self.state.site_mod._SiteBuilder, []
+        real = builder.prepare
+
+        def name_it(old: str, new: str) -> None:
+            self.edit('places/places.yaml', lambda t: t.replace(f'name: {old}\n', f'name: {new}\n'))
+            _quiet(index_mod.update_index, self.root, {}, changed=True)
+
+        def prepare(b):
+            passes.append(1)
+            if len(passes) == 2:
+                name_it('Farm 1', 'Wrong')
+            real(b)
+            if len(passes) == 2:
+                name_it('Wrong', 'Farm 1')
+        with mock.patch.object(builder, 'prepare', prepare):
+            self.build()
+        self.assertGreater(len(passes), 2)
+        self.assert_like_a_full_build()
 
     def test_the_first_place_on_the_map_builds_every_page(self):
         # The map comes with it, and every page may link one: found out only
