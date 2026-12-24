@@ -438,6 +438,17 @@ class StoppedAndOverlappingTests(_QuickCase):
         self.assertNotIn(b'lighthouse keeper', pages[f'persons/{CAESAR}.html'])
         self.assertIn(b'lighthouse keeper', pages[f'persons/{SUSAN}.html'])
 
+    def test_an_index_that_has_not_caught_up_with_a_save(self):
+        # The record is on disk and its index update is still running: the
+        # build begins again and leaves the folder as it was.
+        out = self.state.snapshot_dir
+        before = self.pages()
+        self.edit(OBITUARY, lambda t: re.sub(r'(?m)^title: .*', 'title: Hartley notice', t))
+        run = self.state.site_mod.run_site
+        self.assertEqual(_quiet(run, self.root, out, linked=True, workbench=True,
+                                changed=True)['status'], 'records-moving')
+        self.assertEqual(self.pages(), before)
+
     def test_a_record_dated_in_the_future(self):
         # A computer whose clock was wrong: the record, and its folder, stay
         # newer than every build of the pages.
@@ -476,6 +487,29 @@ class StoppedAndOverlappingTests(_QuickCase):
             return result
         with mock.patch.object(self.state.site_mod, 'run_site', noted):
             yield statuses
+
+    def test_a_stop_just_after_the_switch_leaves_pages_to_start_from(self):
+        self.save('home.edit', text='# Home\n\nOne.\n')
+        real = serve._switch_to
+
+        def stopped(*args):
+            real(*args)
+            raise _Stopped
+        with mock.patch.object(serve, '_switch_to', stopped), self.assertRaises(_Stopped):
+            _quiet(serve._build_once, self.state)
+        self.new_session()
+        self.assertTrue(serve._pages_on_show(self.state))
+        self.changed()
+
+    def test_pages_another_workbench_built_are_not_this_ones(self):
+        # Two workbenches open on one archive, both ending in this folder.
+        self.assertFalse(serve.snapshot_is_stale(self.state))
+        marker = self.state.marker.read_text(encoding='utf-8')
+        other = serve.ServeState(self.root, self.state.fha_config, 8766).session_id
+        self.state.marker.write_text(marker.replace(self.state.session_id, other), encoding='utf-8')
+        built = self.state.marker.stat().st_mtime
+        os.utime(self.state.marker, (built + 60, built + 60))
+        self.assertTrue(serve.snapshot_is_stale(self.state))
 
     def test_a_copy_that_fails_builds_every_page(self):
         self.save('home.edit', text='# Home\n\nOne.\n')
