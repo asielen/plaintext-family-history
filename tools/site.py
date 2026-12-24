@@ -40673,6 +40673,7 @@ def _both_result(archive_root: Path, raw: dict) -> dict:
         'notes': list(dict.fromkeys(notes)),
         'out_dir': last['out_dir'],
         'pages': sum(part.get('pages') or 0 for part, _name in ok),
+        'index_first': bool(raw['shared'].get('index_first')),
         'swapped': all(part.get('swapped') is not False for part, _name in ok),
         'parts': ok,
         'both': raw['both'],
@@ -40994,13 +40995,17 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     nothing_built = ok and all(part.get('up_to_date')
                                for part in [p for p, _n in result.get('parts') or []] or [result])
     if reporter is not None:
+        private = result['status'] == 'made-private'
         reporter.finish('finished' if ok else 'failed', pages=result['pages'] if ok else None,
-                        notes=notes,
+                        notes=notes, reason='made-private' if private else '',
+                        index_first=bool(result.get('index_first')),
                         warnings=[_plain_note(m, full=True) for m in loud + held])
         if (ok and not nothing_built) or result['status'] in ('reset-failed', 'made-private'):
-            _write_build_log(archive_root, command, list(result['messages']),
+            why = [m for m in messages if private and str(m).startswith('ERROR')]
+            _write_build_log(archive_root, command, [m for m in messages if m not in why],
                              list(result.get('notes') or []),
-                             captured.getvalue() if captured is not None else '')
+                             captured.getvalue() if captured is not None else '',
+                             error='\n'.join(why))
     if not (ok and screen) or nothing_built:
         # On a terminal the end summary already carries these (not after a
         # build that stopped at once, which draws no summary); the full text

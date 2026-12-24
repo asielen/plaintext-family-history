@@ -618,6 +618,15 @@ class StatusCommand(unittest.TestCase):
         self.assertIn('Done. Family site built, full build.', text)
         self.assertIn('Open: generated/site/index.html', text)
 
+    def test_a_build_stopped_for_privacy_says_so_and_what_to_run(self):
+        rep = ss.StatusReporter(self.root, command='fha site', view='none', ticker=False)
+        rep.stage_started('ready')
+        rep.finish('failed', reason='made-private', index_first=True)
+        text = ' '.join(self.run_status()[1].split())
+        self.assertIn('The build stopped to protect your privacy', text)
+        self.assertIn('Run `fha index`, then `fha site`, to build the site', text)
+        self.assertNotIn('error', text)
+
     def test_running_with_its_process_alive(self):
         self.put(status(last_progress=time.time(), updated=time.time()))
         with mock.patch.object(ss, 'pid_alive', return_value=True):
