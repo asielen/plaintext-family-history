@@ -1767,7 +1767,7 @@
     {
       "path": ".fha/tools/brief.py",
       "category": "operating",
-      "sha256": "66540994b5536f8cd2093a4dc98526154d90993cee1d6ece296ddfdd169ac8cd",
+      "sha256": "99479303f8acd1985f38a26045af883b3748a7c86ce08d946b976ddd1ff1ffd1",
       "spec_version": "2.97",
       "src": "tools/brief.py"
     },
@@ -3280,7 +3280,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "64b3fe03c62fef8a4aa1599b1493be4316b580941894bfb35d1714b6ec49175c",
+      "sha256": "8fec6ef99eeaf9ec514245f78ec18781ed7db126981cfec5f29cd219a2de9cc8",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
