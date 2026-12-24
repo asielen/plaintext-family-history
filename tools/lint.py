@@ -4861,7 +4861,7 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
                                 return 'no role given'
                             for key in keys:
                                 meant = role_near_miss(key)
-                                if meant:
+                                if meant and meant != 'sibling':    # a brother is no parent, and is placed
                                     return (f'under `{key}:`, which looks like '
                                             f'`{meant}:` written another way - the archive '
                                             'reads it as a description only')
@@ -9768,7 +9768,7 @@ def _check_event_roles(registry: 'Registry', findings: list[Finding]) -> set[str
                 for p, r in by_person.items():
                     word = 'subject' if 'subject' in r else next(
                         (w for w in r if nobody_own and w not in CLAIM_ROLE_WORDS
-                         and role_near_miss(w) is None), None)
+                         and role_near_miss(w) in (None, 'sibling')), None)
                     if word and not any(w in CLAIM_ROLE_WORDS for w in r if w != word):
                         slips.append((p, word))
                 if slips and not nobody_own:

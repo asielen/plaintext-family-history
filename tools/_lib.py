@@ -461,6 +461,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    _person_files / keep_person_names - the names in every person file, kept between runs
 #                                 in .cache/person_names.json
 #    listing_people_once       - for one command: people/ is walked once, whoever is asked about
+#    list_person_file          - inside it: a person's record that is not in people/ yet
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    source_id_held / lost_source_words - does any source have this id; what to do about
 #                                files that carry one no source has (W218)
@@ -1419,13 +1420,17 @@ def role_meaning(role: Any) -> str:
 
 
 # The roles whose loss is silent and costly: a parent, child, spouse or
-# deceased line that never derives. Only these are checked for near misses.
-_NEAR_MISS_TARGETS: tuple[str, ...] = ('parent', 'child', 'spouse', 'deceased')
+# deceased line that never derives, and brothers and sisters who are not known
+# to be, since that tie is read from `sibling:` alone. Only these are checked
+# for near misses.
+_NEAR_MISS_TARGETS: tuple[str, ...] = ('parent', 'child', 'spouse', 'deceased', 'sibling')
 _NEAR_MISS_PLURALS: dict[str, str] = {
     'parents': 'parent', 'children': 'child', 'childs': 'child',
     'spouses': 'spouse',
     'mothers': 'parent', 'fathers': 'parent', 'sons': 'child',
     'daughters': 'child', 'husbands': 'spouse', 'wives': 'spouse',
+    'siblings': 'sibling', 'brother': 'sibling', 'sister': 'sibling',
+    'brothers': 'sibling', 'sisters': 'sibling',
 }
 
 
@@ -1445,15 +1450,16 @@ def _one_edit_apart(a: str, b: str) -> bool:
 
 
 def role_near_miss(role: Any) -> str | None:
-    """The derivation role a `roles:` key was almost certainly meant to be, or
-    None.
+    """The role a `roles:` key was almost certainly meant to be, or None.
 
     SPEC §8.3 reads any word outside the role list as a descriptive role that
     places the person and derives nothing. That is right for `sibling:` or
     `grandparent:`, but `parents:` or a typed `parnet:` is somebody meaning
     `parent:`, and reading it as descriptive would keep the parents out of the
     tree with nothing said. Plurals and words one keystroke from `parent`,
-    `child`, `spouse` or `deceased` are reported instead."""
+    `child`, `spouse`, `deceased` or `sibling` are reported instead, and so are
+    `brother:` and `sister:`, since a tie of siblings is read from `sibling:`
+    alone."""
     word = role_meaning(role)
     if not word or word in CLAIM_ROLE_WORDS:
         return None
@@ -1466,7 +1472,7 @@ def role_near_miss(role: Any) -> str | None:
             return target
     # A transposed kin word (`mohter:`, `fahter:`, `huband:`) is meant as the
     # role that kin word names.
-    for synonym, meaning in CLAIM_ROLE_SYNONYMS.items():
+    for synonym, meaning in (*CLAIM_ROLE_SYNONYMS.items(), ('brother', 'sibling'), ('sister', 'sibling')):
         if len(synonym) >= 4 and _one_edit_apart(word, synonym):
             return meaning
     return None
@@ -5087,9 +5093,9 @@ def _heavy_run_key(path: Path) -> str:
     return os.path.normcase(os.path.abspath(str(path)))
 
 
-def heavy_run_lock_path(archive_root: str | Path) -> Path:
+def heavy_run_lock_path(archive_root: str | Path, name: str = HEAVY_RUN_LOCK_NAME) -> Path:
     """Where the heavy-run lock lives: inside the archive's gitignored .cache/."""
-    return Path(archive_root) / '.cache' / HEAVY_RUN_LOCK_NAME
+    return Path(archive_root) / '.cache' / name
 
 
 def _heavy_run_read(path: Path) -> tuple[bytes | None, dict | None]:
@@ -5277,8 +5283,9 @@ def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
 
 @contextlib.contextmanager
 def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
-                   out=None):
-    """Hold the archive's heavy-run lock for the body of a `with` block.
+                   out=None, name: str = HEAVY_RUN_LOCK_NAME):
+    """Hold the archive's heavy-run lock for the body of a `with` block, or
+    the lock file `name` in its place, for runs that only wait for each other.
 
     Re-entrant within one process: an inner `with` (a guarded command calling
     another) passes straight through. Released on return, on an error and on
@@ -5286,7 +5293,7 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     holds it. A lock whose process has ended is cleared with a one-line note.
     """
     out = sys.stderr if out is None else out
-    path = heavy_run_lock_path(archive_root)
+    path = heavy_run_lock_path(archive_root, name)
     key = _heavy_run_key(path)
     with _HEAVY_RUN_GUARD:
         depth = _HEAVY_RUN_DEPTH.get(key, 0)
@@ -5380,7 +5387,7 @@ HEAVY_RUN_STOPPED_TEXT = 'Stopped waiting; nothing was done.'
 
 @contextlib.contextmanager
 def heavy_run_lock_or_refusal(archive_root: str | Path, command: str, *,
-                              wait: bool = True, out=None):
+                              wait: bool = True, out=None, name: str = HEAVY_RUN_LOCK_NAME):
     """Take the heavy-run lock for a `with` block, or say plainly why not.
 
     Yields None with the lock held, or the one line to show instead with
@@ -5388,7 +5395,7 @@ def heavy_run_lock_or_refusal(archive_root: str | Path, command: str, *,
     HEAVY_RUN_STOPPED_TEXT when Ctrl+C ends the wait. For a command that
     takes the lock part-way through (after a question, at start-up) rather
     than at entry, where `heavy_command` would hold it too long."""
-    lock = heavy_run_lock(archive_root, command, wait=wait, out=out)
+    lock = heavy_run_lock(archive_root, command, wait=wait, out=out, name=name)
     try:
         lock.__enter__()
     except HeavyRunBusy as busy:
@@ -15457,10 +15464,13 @@ def _entry_stat(entry: os.DirEntry) -> os.stat_result | None:
         return None
 
 
-def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
+def scan_ids_in_tree(archive_root: str | Path, *, but: str | Path | None = None) -> set[str]:
     """
     Scan the archive tree for all ID strings (case-normalized).
     Used by id mint to verify non-existence without a built index.
+
+    `but` is one file to pass by: the list of drafts a command is working
+    from, whose noted ids say nothing of what is in the archive.
 
     Every mint pays for this scan, so it skips the archive-root folders
     that never hold a record's own ID (issue #291: in a large archive it
@@ -15494,6 +15504,8 @@ def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
     for rel, entry in _scan_entries(
             root, lambda name: os.path.splitext(name)[1] in _ID_SCAN_SUFFIXES,
             _ID_SCAN_SKIP_DIRS):
+        if but is not None and entry.name == Path(but).name and os.path.samefile(entry.path, but):
+            continue
         st = _entry_stat(entry)
         hit, ids = cache.get(rel, st)
         if hit and isinstance(ids, str):
@@ -17131,7 +17143,9 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str], key: s
     created just before the closing frontmatter `---`; an inline-list value
     (`files: [...]`) is normalized to block form with its existing items
     preserved. `entry_lines` are already indented (two spaces for the
-    `- file:` line). Moved here from process.py so `fha source extract` can
+    `- file:` line) and are moved to where the dashes of the list stand: YAML
+    reads a list with its dashes at the left margin or further in, but not one
+    whose dashes do not line up. Moved here from process.py so `fha source extract` can
     append its derived-artifact entry through the same single pathway.
     """
     lines = record_text.split('\n')
@@ -17173,10 +17187,15 @@ def append_file_entry_to_record(record_text: str, entry_lines: list[str], key: s
             lines[files_idx + 1:files_idx + 1] = preserved_lines
             end += len(preserved_lines)
 
+    first = next((ln for ln in lines[files_idx + 1:end] if ln.strip() and not ln.lstrip().startswith('#')), '')
+    dash = re.match(r'( *)-(?=\s|$)', first)
+    if dash:
+        entry_lines = [dash[1] + ln[2:] for ln in entry_lines]
     block_end = end
     for i in range(files_idx + 1, end):
         stripped = lines[i]
-        if stripped and not stripped[0].isspace():
+        if stripped and not stripped[0].isspace() and not (
+                dash and not dash[1] and re.match(r'-(?=\s|$)', stripped)):
             block_end = i
             break
     return '\n'.join(lines[:block_end] + entry_lines + lines[block_end:])
@@ -19996,6 +20015,19 @@ class RecordedKin(NamedTuple):
     child: str | None
     parents: tuple[str, ...]
     claims: tuple[str, ...]
+
+
+    def said(self, a: str, b: str, who: Callable[[str], str]) -> str:
+        """It in words, for the two people it was asked about, with the claims
+        that say so. `who` gives the words for a p-id."""
+        claims = ', '.join(fmt_id_display(c) for c in self.claims)
+        if self.child:
+            return f'{who(self.parents[0])} is recorded as a parent of {who(self.child)} ({claims})'
+        if self.parents:
+            *first, last = map(who, self.parents)
+            return (f'{who(a)} and {who(b)} are both recorded as children of '
+                    f'{f"{", ".join(first)} and {last}" if first else last} ({claims})')
+        return f'{claims} {"records" if len(self.claims) == 1 else "record"} {who(a)} and {who(b)} as siblings'
 
 
 KIN_INDEX_TABLES = ('claims', 'claim_persons', 'relationships')
@@ -29141,6 +29173,13 @@ def _people_files(archive_root: str | Path) -> dict[str, list[Path]]:
     if kept is not None:
         kept[root] = files
     return files
+
+
+def list_person_file(archive_root: str | Path, person_id: str, path: Path | None) -> None:
+    """Inside `listing_people_once`: count `path` as this person's record too,
+    or, with None, no longer. For `fha claim new --from-file`, whose new people
+    lie in a temporary folder while the facts about them are checked."""
+    _people_files(archive_root)[normalize_id(person_id)] = [] if path is None else [path]
 
 
 def find_person_record_path(
@@ -41242,7 +41281,8 @@ def _is_index_reminder(msg: Message) -> bool:
 
 
 def index_after_write(result: Result, archive_root: str | Path | None, *,
-                      command: str, dry_run: bool = False) -> Result:
+                      command: str, dry_run: bool = False,
+                      also: Iterable[str | Path] = ()) -> Result:
     """Fold write-through indexing into a write command's Result (the `_cmd_*`
     layer calls this between the engine and the renderer).
 
@@ -41251,15 +41291,17 @@ def index_after_write(result: Result, archive_root: str | Path | None, *,
     to date. Busy: those reminders give way to WRITE_THROUGH_BUSY_TEXT.
     Stopped (Ctrl+C): the same, with WRITE_THROUGH_STOPPED_TEXT. Otherwise
     the Result is returned as it was. A dry run wrote nothing, so it updates
-    nothing.
+    nothing. `also` are records this run did not write but found the index
+    behind on, left so by a run that was killed; they are read with the rest.
 
     The exit code changes in one case only: an engine whose own in-place
     index update failed (`fha person promote`, status 'ok-index-stale') exits
     1 for that alone, and once the write-through has read the records the
     index is right after all, so the write counts as the success it was."""
-    if dry_run or archive_root is None or not result.changed:
+    also = list(also)
+    if dry_run or archive_root is None or not (result.changed or also):
         return result
-    status, line, warnings = write_through_index(archive_root, command, result.changed)
+    status, line, warnings = write_through_index(archive_root, command, [*result.changed, *also])
     if status == 'updated':
         result.messages = [m for m in result.messages if not _is_index_reminder(m)]
         if result.data.get('status') == 'ok-index-stale' and not any(

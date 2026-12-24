@@ -1543,10 +1543,37 @@ already has them as parent and child, or brother and sister. For a tie you only
 suspect, use `fha person relate`. --information/--evidence/--anchor/--notes (SPEC §8.4/§8.5) mint the
 Mills analysis fields and context note in the same step, instead of needing a
 hand-edit right after minting. Preview any change first with --dry-run.
+
+Many records at once, from a YAML file:
+
+  fha claim new --from-file drafts.yaml --dry-run
+  fha claim new --from-file drafts.yaml
+
+  - source: s-4f5f215e60
+    new_people:
+      bride: {name: Margaret A. Cole, sex: F, birth: about 1850}
+    facts:
+      - type: marriage
+        value: Thomas Hartley married Margaret A. Cole in Fairview
+        date: February 1871
+        role: {spouse: [p-de957bcda1, bride]}
+        anchor: line 3
+    ai_pass: {by: the model, note: read from the scan}
+
+A fact has the keys of the flags below, and a new person those of `fha person new`
+(`force: true` for somebody else of a name the archive has). The word before a new
+person stands for them in the facts of that record; a later record calls them
+s-4f5f215e60/bride. A new person whose name is only close to somebody's, in the
+archive or in the file, is written, and a line names the other one. ai_pass
+(optional) is noted in the source's ai_passes:. The new ids are noted in the file as
+`id:`; leave them there.
 ```
 
 | Argument | What it does |
 |---|---|
+| `--from-file` `PATH` | Write the new people and facts of many records in one go, from a YAML file (above). Every fact is written as suggested. A record with a mistake waits and the others go in. The new ids are noted in the file, so the same command again finishes a stopped run and writes nothing twice. |
+| `--json` | With --from-file: print what was done as JSON. |
+| `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 | `--source` `s-id` | The source this claim is cited to (e.g. s-fa1234567b). |
 | `--type` `TYPE` | The claim type (SPEC §8.2). A relationship claim must say who is who, with --role. |
 | `--value` `TEXT` | The human-readable summary of the assertion. |

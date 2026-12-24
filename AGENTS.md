@@ -208,6 +208,10 @@ fha claim new --source s-id --type … --value …    mint a brand-new claim ont
                             --role PART:p-id,… says who is who, and a relationship needs it;
                             --negated mints a SPEC §8.6 confirmed absence, "researched, did
                             not happen", writing negated: true + evidence: negative)
+fha claim new --from-file DRAFTS.yaml [--dry-run]   write the new people and facts of many
+                            records in one go, all as suggested; a record with a mistake
+                            waits and the others go in; the same command again finishes a
+                            stopped run and writes nothing twice (the file's form: --help)
 fha confirm <verb> …         act on a detection candidate, report prompt, or confirmed
                             decision (xref/cooccur/dismiss/undismiss/place/discovery/search/draft/merge/event);
                             `confirm discovery --list|--edit N "…"|--remove N` fixes a logged win

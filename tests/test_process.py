@@ -3787,16 +3787,19 @@ class ProcessTestCase(unittest.TestCase):
 
     def test_a_web_address_joins_the_ones_he_typed_himself(self) -> None:
         # However he wrote his own, they stay as they are, his comment too.
-        # Where fha cannot add to them, the new one is in the Notes.
+        # An address belongs in external_links:, so it goes there wherever the
+        # dashes of his list stand. Only where fha cannot add to the list
+        # without losing something he typed is the new one in the Notes.
         new = {'url': 'https://example.org/film?i=12'}
         for typed, listed in (
                 ('external_links: https://example.org/a\n', ['https://example.org/a', new]),
                 ('external_links: [https://example.org/a]\n', ['https://example.org/a', new]),
-                ('external_links:   # the pages of it\n    - https://example.org/a\n', None),
+                ('external_links:   # the pages of it\n    - https://example.org/a\n', ['https://example.org/a', new]),
                 ('external_links:   # the pages of it\n  - https://example.org/a\n', ['https://example.org/a', new]),
                 ('external_links: [https://example.org/a]   # the page of it\n', None),
                 ('external_links: [https://example.org/a,\n  https://example.org/b]\n', None),
-                ('external_links:\n- url: https://example.org/a\n', None)):
+                ('external_links:\n- url: https://example.org/a\n', [{'url': 'https://example.org/a'}, new]),
+                ('external_links:\n- https://example.org/a\n# his own line\n', ['https://example.org/a', new])):
             with self.subTest(typed):
                 record, sid = self._filed_film_source()
                 text = record.read_text(encoding='utf-8').replace('files:\n', f'{typed}files:\n', 1)
@@ -3808,6 +3811,9 @@ class ProcessTestCase(unittest.TestCase):
                 self.assertEqual(after['meta']['external_links'], listed or before)
                 self.assertEqual(f'external_links: {new["url"]}\n' in after['body'], listed is None)
                 self.assertEqual('of it' in typed, '   # the page' in record.read_text(encoding='utf-8'))
+                if listed is None or '\n' in typed.rstrip():     # every line he typed, as it was
+                    lines = record.read_text(encoding='utf-8').split('\n')
+                    self.assertEqual([ln for ln in lines if ln in typed.splitlines()], typed.splitlines())
             shutil.rmtree(self.archive)
             _make_archive(self.archive.parent)
 
