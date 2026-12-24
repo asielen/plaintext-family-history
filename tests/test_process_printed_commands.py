@@ -43,6 +43,12 @@ LETTER = {'will.txt': b'the will'}
 FOLDER = {'notes.md': b'---\ntitle: Farm deed\n---\nMine.\n', 'one.png': FRONT, 'two.txt': b'two'}
 
 
+def _words(command):
+    """A printed command as the shell takes it apart. On Windows a backslash
+    is part of a path."""
+    return [word.strip('"') for word in shlex.split(command, posix=os.name != 'nt')]
+
+
 class PrintedBase(BatchBase):
     def ask(self, question):
         return '' if 'Who keeps' in question else super().ask(question)
@@ -55,7 +61,7 @@ class PrintedBase(BatchBase):
         """The words of each command in the reasons, as his shell hands them
         over, but for the `--root` that each has to end with, as he typed one."""
         start = f'{fha_launcher()} process '
-        commands = [shlex.split(c.removeprefix(start)) for c in re.findall(r'`([^`]+)`', said)
+        commands = [_words(c.removeprefix(start)) for c in re.findall(r'`([^`]+)`', said)
                     if c.startswith(start) and '<' not in c]
         for words in commands:
             self.assertEqual(words[-2:], ['--root', str(self.archive)])
@@ -567,10 +573,10 @@ class OneHeHasAlready(PrintedBase):
                 _code, out, _err = self.run_cli('inbox/visit/*', '--variants', 'one')
                 self.assertIn(f'{folder}/IMG_7.png and {folder}/scan3.png, have no source yet', out)
                 first, second = re.findall(rf'`{re.escape(fha_launcher())} process ([^`]+)`', out)
-                self.assertEqual(self.run_cli(*shlex.split(first))[0], EXIT_CLEAN)
+                self.assertEqual(self.run_cli(*_words(first))[0], EXIT_CLEAN)
                 [record] = self.records()
                 sid = read_record(record)['meta']['id']
-                code, out, err = self.run_cli(*shlex.split(second.replace("<its s-id>", sid)))
+                code, out, err = self.run_cli(*_words(second.replace("<its s-id>", sid)))
                 self.assertEqual(code, EXIT_CLEAN, out + err)
                 self.assertEqual([f.get('role') for f in read_record(record)['meta']['files']], [None, 'back'])
 
@@ -621,9 +627,9 @@ class OneHeHasAlready(PrintedBase):
         self.lay('inbox', {'deed.txt': b'the deed', 'deed-back.pdf': PDF})
         _code, out, _err = self.run_cli('inbox/deed.txt', '--dry-run')
         first, second = re.findall(rf'`{re.escape(fha_launcher())} process ([^`]+)`', out)
-        self.assertEqual(self.run_cli(*shlex.split(first))[0], EXIT_CLEAN)
+        self.assertEqual(self.run_cli(*_words(first))[0], EXIT_CLEAN)
         [record] = self.records()
-        code, out, err = self.run_cli(*shlex.split(second.replace('<its s-id>', read_record(record)['meta']['id'])))
+        code, out, err = self.run_cli(*_words(second.replace('<its s-id>', read_record(record)['meta']['id'])))
         self.assertEqual((code, len(self.records())), (EXIT_CLEAN, 1), out + err)
         self.assertEqual([f.get('role') for f in read_record(record)['meta']['files']], [None, 'back'])
 
