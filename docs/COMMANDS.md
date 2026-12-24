@@ -123,7 +123,8 @@ Rebuild the search index so timelines, find, and reports see your latest edits.
                              for changed transcripts and files; or a full
                              rebuild when a quick update left something waiting
                              for one (the nightly task)
-  fha index --schedule-help  Show how to have --catch-up run by itself every
+  fha index --schedule-help  Show how to have --catch-up, and a whole check
+                             (fha lint) after it, run by themselves every
                              night, with this archive's folder filled in
 
 A quick update reads places and fha.yaml too. What it cannot settle (two
@@ -147,7 +148,7 @@ The index is a disposable cache, always rebuildable from your files.
 | `--dry-run` | With ids or --changed: list what would be re-read and why, and change nothing |
 | `--source` `s-id` | Upsert only this source (incremental mode) |
 | `-v`, `--verbose` | Show progress, or with ids or --changed, each file re-read |
-| `--schedule-help` | Print how to run `fha index --changed` every night with Task Scheduler (Windows) or cron (Mac, Linux), with this archive's folder filled in. Sets nothing up itself |
+| `--schedule-help` | Print how to run `fha index --catch-up`, and `fha lint` after it, every night with Task Scheduler (Windows) or cron (Mac, Linux), with this archive's folder filled in. Sets nothing up itself |
 | `--no-wait` | If another long fha run is working on this archive, stop at once and say which one, instead of waiting for it to finish |
 
 ## `fha lint`
