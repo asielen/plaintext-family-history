@@ -8039,7 +8039,7 @@ def _batch_items(
             if (back := back_documents.get((folder, stem))) in items and (front := next(
                     (items[key] for key in keys if _may_have_a_back(items[key].path)), None)) is not None:
                 skipped.append((', '.join(items[key].shown for key in [*keys, back]),
-                                _back_of_another_kind(front.path, items[back].path)))
+                                _back_of_another_kind(front, items[back])))
                 for key in [*keys, back]:
                     del items[key]
                 continue
@@ -8051,7 +8051,8 @@ def _batch_items(
             item.members = [i.path for i in group if i is not item]
             item.files = [item.path, *item.members]
             if args.variants is None:
-                skipped.append((', '.join(i.shown for i in group), _variants_question(item.files)))
+                skipped.append((', '.join(i.shown for i in group), _variants_question(
+                    item.files, [i.shown for i in group])))
                 continue
             theirs = [(i, notes) for i in group if i is not item for notes in i.others]
             noted = [(i, notes) for i, notes in theirs if _notes_say_something(
@@ -8060,8 +8061,8 @@ def _batch_items(
                 skipped.append((', '.join(i.shown for i in group), '; '.join(
                     f'{i.shown} has notes of its own' for i, _notes in noted) + ', which one source for the set '
                     f'would lose. Copy what they say into {item.path.stem}.notes.md, beside the main photo, delete '
-                    f'{" and ".join(notes.name for _i, notes in noted)}, and run this again. Or file these with '
-                    '--variants separate'))
+                    f'{" and ".join(notes.name for _i, notes in noted)}, and run this again. Or give them a '
+                    f'source each: `{_variants_command([i.shown for i in group], "separate")}`'))
                 continue
             item.empty = [notes for _i, notes in theirs]
             items[os.path.normcase(item.path)] = item
@@ -8073,18 +8074,28 @@ def _batch_items(
     return sorted(items.values(), key=lambda i: _is_under(i.path, inbox)), skipped
 
 
-def _variants_question(files: list[Path]) -> str:
-    """Why a set of variations waits for his word, and how to give it."""
+def _variants_command(names: list[str], answer: str) -> str:
+    """The command that says what one set of variations is. It names the files
+    of that set alone: `--variants` holds for every set in a pile."""
+    return f'{fha_launcher()} process {" ".join(shell_quote(name) for name in names)} --variants {answer}'
+
+
+def _variants_question(files: list[Path], names: list[str]) -> str:
+    """Why a set of variations waits for his word, and how to give it. `names`
+    are those of its files that are still to be filed, as he would type them."""
     return (f'the names say {" and ".join(p.name for p in files)} may be one photo ({_batch_type(files)[1]}). '
-            'Run it again with --variants one to file them as one source, or --variants separate for a '
-            'source each. If one of them is filed already, attach the other to it with --more')
+            f'To file them as one source, run `{_variants_command(names, "one")}`. For a source each, run '
+            f'`{_variants_command(names, "separate")}`. If one of them is filed already, attach the other to '
+            'it with --more')
 
 
-def _back_of_another_kind(front: Path, back: Path) -> str:
-    """Why a photo waits with the back that would be filed as a document."""
-    return (f'{front.name} would be filed as a photo and {back.name} as a document, so the two sides would '
-            'be two sources. To file them as one, run it again with --type and what it is (--type letter). To keep '
-            'them apart, file each by itself')
+def _back_of_another_kind(front: _BatchItem, back: _BatchItem) -> str:
+    """Why a photo waits with the back that would be filed as a document. The
+    command names the front alone, since `--type` holds for every file named."""
+    return (f'{front.path.name} would be filed as a photo and {back.path.name} as a document, so the two sides '
+            f'would be two sources. To file them as one, run `{fha_launcher()} process {shell_quote(front.shown)} '
+            '--type letter`, with what it is in place of letter if it is something else. To keep them apart, file each '
+            'by itself')
 
 
 def _run_batch_item(args: argparse.Namespace, item: _BatchItem, *, dry_run: bool,
@@ -9482,7 +9493,7 @@ def _run_process(args: argparse.Namespace) -> int:
                     if variants == 'separate':
                         siblings = [file_path]
                     elif variants is None and len(siblings) > 1:
-                        raise ProcessError(_variants_question(siblings))
+                        raise ProcessError(_variants_question(siblings, [item.shown]))
                     # Read first: the notes leave the inbox with their photo.
                     names_before = {member: _attached_original_name(member, member) for member in item.members}
                     for member in item.members:

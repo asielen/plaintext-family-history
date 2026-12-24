@@ -5,6 +5,7 @@ by `fha capture --ingest`, then filed by `fha process`. So the file names and
 the notes beside them are the ones the capture tool writes. No exiftool is run.
 """
 import re
+import shlex
 import sys
 import unittest
 import zlib
@@ -16,7 +17,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT))
 
 import process
-from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_WARNINGS, read_record
+from _lib import EXIT_CLEAN, EXIT_ERRORS, EXIT_WARNINGS, fha_launcher, read_record, shell_quote
 from tests.test_webp_jfif_photos import JPEG, PhotoKindBase
 
 
@@ -222,6 +223,43 @@ class FrontAndBack(PhotoKindBase):
         with self.assertRaisesRegex(process.ProcessError, 'a record lists it already'):
             process.process_document(self.archive, self.config, self.archive / 'documents/letter-front.jpg',
                                      source_type='letter', slug=None, title=None, source_date=None, dry_run=True)
+
+    def run_printed(self, said: str, ending: str, naming: str = '') -> tuple[int, str]:
+        """Run the one command in the output that ends so (and names that file), as he would paste it."""
+        [command] = [c for c in re.findall(r'`([^`]+)`', said) if c.endswith(ending) and naming in c]
+        self.assertTrue(command.startswith(f'{fha_launcher()} process '), command)
+        words = shlex.split(command.removeprefix(f'{fha_launcher()} process '))
+        rc, out, err = self.run_process(*words, *(['--yes'] if len([w for w in words if '/' in w]) > 1 else []))
+        return rc, out + err
+
+    def test_the_printed_command_files_the_two_sides_and_no_other_photo(self) -> None:
+        for name in ('letter', "Hartley's letter"):
+            with self.subTest(name):
+                self.setUp()
+                for file in (f'{name}-front.jpg', f'{name}-back.pdf', 'farm.jpg'):
+                    self.put(f'inbox/{file}', b'%PDF-1.4 back' if file.endswith('.pdf') else picture(file))
+                _rc, said, _err = self.run_process('inbox/*', '--dry-run')
+                self.assertIn(f'process {shell_quote(f"inbox/{name}-front.jpg")} --type letter`', said)
+                rc, said = self.run_printed(said, '--type letter')
+                self.assertEqual((rc, self.filed()), (EXIT_CLEAN, [[f'{name}-front.jpg', f'{name}-back.pdf']]), said)
+                self.assertTrue((self.inbox / 'farm.jpg').is_file())
+
+    def test_the_printed_command_answers_for_one_set_of_photos_only(self) -> None:
+        for answer, records in (('one', [['farm.jpg', 'farm-back.jpg']]), ('separate', [['farm-back.jpg'], ['farm.jpg']])):
+            with self.subTest(answer):
+                self.setUp()
+                self.bring_in('farm.jpg', 'farm-back.jpg', 'house.jpg', 'house-b.jpg')
+                _rc, said, _err = self.run_process('inbox/*', '--dry-run')
+                rc, said = self.run_printed(said, f'--variants {answer}', 'farm.jpg')
+                self.assertEqual((rc, self.filed()), (EXIT_CLEAN, records), said)
+                self.assertTrue((self.inbox / 'house-b.jpg').is_file())
+
+    def test_a_set_with_notes_of_its_own_gets_a_command_for_that_set(self) -> None:
+        self.bring_in('farm.jpg', 'farm-back.jpg', 'house.jpg')
+        self.edit('farm-back', '*(no notes came with this file)*', 'In the hand of Margaret Hartley.')
+        _rc, said, _err = self.run_process('inbox/*', '--variants', 'one', '--dry-run')
+        rc, said = self.run_printed(said, '--variants separate')
+        self.assertEqual((rc, self.filed()), (EXIT_CLEAN, [['farm-back.jpg'], ['farm.jpg']]), said)
 
 
 if __name__ == '__main__':
