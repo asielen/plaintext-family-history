@@ -389,13 +389,6 @@ _LINK = re.compile(r'\[\[([^\[\]]+)\]\]')
 
 
 _WORD = re.compile(r'\w+')
-_SENTENCE_END = re.compile(r'[.!?;:]+')
-# Words that stand in almost every English sentence. Two sentences that share
-# only a few of these are not taken for the same one (`_same_words`).
-_LITTLE_WORDS = frozenset(
-    'a an the and or but if so as of in on at to by for from with into he she it they we i you '
-    'him her his its their them our my me is was were are be been had has have this that these '
-    'there then when who which'.split())
 
 
 def _split_private(texts: list[str]) -> tuple[Counter, str]:
@@ -423,35 +416,16 @@ def _went_private(was: tuple[Counter, str], now: tuple[Counter, str]) -> bool:
     (both from `_split_private`)?
 
     Yes when a fence holds a passage that stands in public less often than it
-    did, or when a sentence in a fence that was not there may be one that left
-    the public words (`_same_words`): he may have changed it as he fenced it.
-    Words that only moved within the file count as still public."""
+    did, or when a fence that was not there holds any word that does: he may
+    have changed the sentence as he fenced it. Words that only moved within
+    the file count as still public."""
     fences, public = now
     for passage in fences:
         if passage and was[1].count(passage) > public.count(passage):
             return True
-    new = fences - was[0]
-    if not new:
-        return False
-    before = Counter(_WORD.findall(was[1]))
-    gone = before - Counter(_WORD.findall(public))
-    return any(_same_words(set(_WORD.findall(sentence)), before, gone)
-               for passage in new for sentence in _SENTENCE_END.split(passage))
-
-
-def _same_words(sentence: set[str], public: Counter, gone: Counter) -> bool:
-    """May this private sentence be made of words that were `public`, of which
-    some are `gone`?
-
-    Yes when it holds a gone word. If that is only a little word ("the",
-    "he"), it takes more: the sentence has no other words, or half of its
-    words are gone ones, or half of its other words were public (they may
-    stand in another public sentence now)."""
-    shared = {word for word in sentence if word in gone}
-    telling = sentence - _LITTLE_WORDS
-    return bool(shared) and (not telling or bool(shared & telling)
-                             or 2 * len(shared) >= len(sentence)
-                             or 2 * sum(word in public for word in telling) >= len(telling))
+    new = ' '.join(fences - was[0])
+    gone = Counter(_WORD.findall(was[1])) - Counter(_WORD.findall(public)) if new else {}
+    return any(word in gone for word in _WORD.findall(new))
 
 
 def _indexed_prose(rel: str, path: Path) -> list[str]:

@@ -574,40 +574,6 @@ class WhatStopsABuildTests(unittest.TestCase):
             with self.subTest(name):
                 self.assert_stops(edit, why)
 
-    def test_little_words_alone_do_not_make_a_note_a_moved_sentence(self):
-        """He cuts or rewrites a public sentence and types a private note in
-        the same file: they share "the", "he" and "and". A sentence that is
-        moved, shortened or partly reworded still stops the build."""
-        def look(public, instead, note):
-            def edit(root):
-                change(root / BIBLE, 'A family register. ', instead)
-                append(BIBLE, private(note))(root)
-            text = (self.root / BIBLE).read_text(encoding='utf-8')
-            start = copy.deepcopy(self.start)
-            start['versions'][BIBLE] = {text.replace('A family register. ', public + ' ', 1)}
-            return self.look(edit, start)
-        sold = 'He sold the farm and the mill to his brother in Topeka.'
-        for note in ('Ask cousin about the money and where it is.', 'She was with him at the end.',
-                     'The letter is in the box on the shelf.'):
-            with self.subTest(note):
-                self.assertEqual(look(sold, '', note), [])
-                self.assertEqual(look(sold, 'The farm and mill went to a brother in Topeka. ', note), [])
-        for name, public, fenced in (
-                ('moved', sold, sold),
-                ('shortened', sold, 'He sold the mill.'),
-                ('partly reworded', sold, 'He gave the farm away.'),
-                ('moved into a longer note', sold, f'Ask cousin. {sold} Is it so?'),
-                ('only little words', 'He was with her.', 'He was with her.'),
-                ('only little words, shortened', 'He was with her.', 'He was.'),
-                ('only little words, in a longer note', 'He was with her then.',
-                 'Ask cousin about the money. He was with her. Where is the letter?'),
-                ('little words round a new one', 'He was with her when ill.',
-                 'He was with her when unwell.')):
-            with self.subTest(name):
-                self.assertEqual(len(look(public, '', fenced)), 1)
-        # Its telling words stand in another public sentence now.
-        self.assertEqual(len(look(sold, 'She sold a mill. ', 'He sold the mill.')), 1)
-
     def test_words_public_at_a_look_on_the_way_stop_it(self):
         sentence = 'He owed the bank money.'
         for name, first, second in (
