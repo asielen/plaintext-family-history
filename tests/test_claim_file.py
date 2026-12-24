@@ -898,13 +898,21 @@ _HOLD = """
 import sys
 sys.path.insert(0, sys.argv[1])
 import _lib
-with _lib.heavy_run_lock(sys.argv[2], 'fha claim new --from-file'):
+with _lib.heavy_run_lock(sys.argv[2], sys.argv[3], name=sys.argv[4]):
     print('held', flush=True)
     sys.stdin.read()
 """
 
 
 class OneRunAtATimeTests(_Case):
+    def hold(self, command: str = 'fha claim new --from-file', name: str = claim.FILE_RUN_LOCK) -> subprocess.Popen:
+        holder = self.start(_HOLD, self.root, command, name)
+        self.assertEqual(holder.stdout.readline().strip(), 'held')
+        return holder
+
+    def lock(self) -> Path:
+        return _lib.heavy_run_lock_path(self.root, claim.FILE_RUN_LOCK)
+
     def start(self, script: str, *args: object) -> subprocess.Popen:
         proc = subprocess.Popen(
             [sys.executable, '-c', script, str(REPO / 'tools'), *map(str, args)], stdin=subprocess.PIPE,
@@ -933,12 +941,11 @@ class OneRunAtATimeTests(_Case):
         self.assertIn('Everything in this file is in the archive already', out)
         self.assertEqual(len(list(self.root.rglob('penrose__nell*'))), 1)
         self.assertEqual(self.values(NOTICE).count('Nell Penrose lived in Fairview'), 1)
-        self.assertFalse(_lib.heavy_run_lock_path(self.root).exists())
+        self.assertFalse(self.lock().exists())
 
     def test_with_no_wait_the_second_run_ends_with_nothing_written(self) -> None:
         path, before = self.drafts(MARRIAGE), self.files()
-        holder = self.start(_HOLD, self.root)
-        self.assertEqual(holder.stdout.readline().strip(), 'held')
+        holder = self.hold()
         rc, said = self.run_file(path, '--no-wait')
         self.assertEqual(rc, 3, said)
         self.assertIn('already working on this archive', said)
@@ -951,15 +958,20 @@ class OneRunAtATimeTests(_Case):
         self.assertEqual(self.run_file(path, '--no-wait')[0], 0)
 
     def test_the_lock_of_a_killed_run_is_not_in_the_way(self) -> None:
-        holder = self.start(_HOLD, self.root)
-        self.assertEqual(holder.stdout.readline().strip(), 'held')
+        holder = self.hold()
         holder.kill()
         holder.communicate(timeout=60)
-        self.assertTrue(_lib.heavy_run_lock_path(self.root).exists())
+        self.assertTrue(self.lock().exists())
         rc, said = self.run_file(self.drafts(MARRIAGE), '--no-wait')
         self.assertEqual(rc, 0, said)
         self.assertIn('no longer running', said)
-        self.assertFalse(_lib.heavy_run_lock_path(self.root).exists())
+        self.assertFalse(self.lock().exists())
+
+    def test_a_long_build_of_the_site_holds_up_no_filing(self) -> None:
+        self.hold('fha site', _lib.HEAVY_RUN_LOCK_NAME)
+        rc, said = self.run_file(self.drafts(MARRIAGE), '--no-wait')
+        self.assertIn(rc, (0, 1), said)          # 1: the index catches up later, and says so
+        self.assertEqual(self.values(NOTICE).count('Nell Penrose lived in Fairview'), 1)
 
     def test_no_wait_goes_with_a_file(self) -> None:
         rc, said = self.fha('--source', CENSUS, '--type', 'occupation', '--value', 'x', '--no-wait')

@@ -4898,19 +4898,23 @@ def _cmd_claim(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+FILE_RUN_LOCK = 'claim-file.lock'    # beside heavy-run.lock in .cache/
+
+
 def _cmd_claim_new_from_file(args: argparse.Namespace) -> int:
     """`fha claim new --from-file`: many records at once (claim_file.py).
 
-    One run at a time on an archive, under the lock of the long commands, from
-    before the file is read until the index is up to date: a second run of the
-    same file then finds the ids the first one noted in it, and makes nobody
-    twice. A preview writes nothing and waits for nobody."""
+    One run at a time on an archive, from before the file is read until the
+    index is up to date: a second run of the same file then finds the ids the
+    first one noted in it, and makes nobody twice. The lock is its own, so a
+    build of the site that takes hours holds up no filing. A preview writes
+    nothing and waits for nobody."""
     from claim_file import run_claims_from_file     # only here: one fact by itself needs none of it
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
     turn = contextlib.nullcontext() if args.dry_run else heavy_run_lock_or_refusal(
-        archive_root, 'fha claim new --from-file', wait=not args.no_wait)
+        archive_root, 'fha claim new --from-file', wait=not args.no_wait, name=FILE_RUN_LOCK)
     with turn as refused:
         if refused:
             result = result_fail(Result(data={'status': None, 'dry_run': False, 'records': []}), 'busy', refused)

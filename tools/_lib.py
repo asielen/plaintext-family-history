@@ -5088,9 +5088,9 @@ def _heavy_run_key(path: Path) -> str:
     return os.path.normcase(os.path.abspath(str(path)))
 
 
-def heavy_run_lock_path(archive_root: str | Path) -> Path:
+def heavy_run_lock_path(archive_root: str | Path, name: str = HEAVY_RUN_LOCK_NAME) -> Path:
     """Where the heavy-run lock lives: inside the archive's gitignored .cache/."""
-    return Path(archive_root) / '.cache' / HEAVY_RUN_LOCK_NAME
+    return Path(archive_root) / '.cache' / name
 
 
 def _heavy_run_read(path: Path) -> tuple[bytes | None, dict | None]:
@@ -5278,8 +5278,9 @@ def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> bool:
 
 @contextlib.contextmanager
 def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
-                   out=None):
-    """Hold the archive's heavy-run lock for the body of a `with` block.
+                   out=None, name: str = HEAVY_RUN_LOCK_NAME):
+    """Hold the archive's heavy-run lock for the body of a `with` block, or
+    the lock file `name` in its place, for runs that only wait for each other.
 
     Re-entrant within one process: an inner `with` (a guarded command calling
     another) passes straight through. Released on return, on an error and on
@@ -5287,7 +5288,7 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     holds it. A lock whose process has ended is cleared with a one-line note.
     """
     out = sys.stderr if out is None else out
-    path = heavy_run_lock_path(archive_root)
+    path = heavy_run_lock_path(archive_root, name)
     key = _heavy_run_key(path)
     with _HEAVY_RUN_GUARD:
         depth = _HEAVY_RUN_DEPTH.get(key, 0)
@@ -5381,7 +5382,7 @@ HEAVY_RUN_STOPPED_TEXT = 'Stopped waiting; nothing was done.'
 
 @contextlib.contextmanager
 def heavy_run_lock_or_refusal(archive_root: str | Path, command: str, *,
-                              wait: bool = True, out=None):
+                              wait: bool = True, out=None, name: str = HEAVY_RUN_LOCK_NAME):
     """Take the heavy-run lock for a `with` block, or say plainly why not.
 
     Yields None with the lock held, or the one line to show instead with
@@ -5389,7 +5390,7 @@ def heavy_run_lock_or_refusal(archive_root: str | Path, command: str, *,
     HEAVY_RUN_STOPPED_TEXT when Ctrl+C ends the wait. For a command that
     takes the lock part-way through (after a question, at start-up) rather
     than at entry, where `heavy_command` would hold it too long."""
-    lock = heavy_run_lock(archive_root, command, wait=wait, out=out)
+    lock = heavy_run_lock(archive_root, command, wait=wait, out=out, name=name)
     try:
         lock.__enter__()
     except HeavyRunBusy as busy:
