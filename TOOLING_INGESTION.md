@@ -2,7 +2,7 @@
 
 **Who this is for:** developers building or extending the *intake* side of the `fha` tool suite: anything that puts material into an archive's inbox for `fha process` to turn into a source. To use the archive, start with [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
 
-**Version 2.96, companion to SPEC.md v2.96 and TOOLING.md v2.96 (versions track the SPEC).**
+**Version 2.97, companion to SPEC.md v2.97 and TOOLING.md v2.97 (versions track the SPEC).**
 
 This document defines one thing first and everything else after it: **what a source waiting in the inbox looks like**, and how `fha process` reads it (§1). That shape is the contract. A person dropping a scan and typing a note, the `fha capture` engine (§2), the browser companion (§5), a script someone writes for their own scanner: each is only a front end, and **any front end that produces the §1 shape is conforming**. SPEC.md §12.1 states what a source stub is; TOOLING.md §13b names the `fha capture` engine; this document specifies the contract and the engine in enough detail to build a new front end in any language.
 
@@ -302,7 +302,7 @@ One gesture opens a side panel over the record page; nothing is written yet. The
 
 ### 5.4 Permissions
 
-The companion's own [`manifest.json`](browser-companion/manifest.json) is the reference. It asks for `activeTab` and `scripting` (read the page when the human invokes the panel), `downloads` (write the bundle), `storage` (preferences), `sidePanel` (the panel itself), the optional `nativeMessaging` (only when the human turns on §5.7), and `<all_urls>` host access (re-reading a page after the tab navigates, reading the tab's address for the staleness warning, and the site readers' requests to the record's own site).
+The companion's own [`manifest.json`](browser-companion/manifest.json) is the reference. It asks for `activeTab` and `scripting` (read the page when the human invokes the panel), `downloads` (write the bundle), `storage` (preferences and the batch queues), `unlimitedStorage` (a queue of some ten thousand records passes Chrome's 10 MB default), `sidePanel` (the panel itself), the optional `nativeMessaging` (only when the human turns on §5.7), and `<all_urls>` host access (re-reading a page after the tab navigates, reading the tab's address for the staleness warning, and the site readers' requests to the record's own site).
 
 ### 5.5 Pre-fill and site readers
 

@@ -880,9 +880,12 @@ class FinalAuditChartsInChromeTests(_Site):
     def test_a_first_tap_names_the_bubble_and_a_second_opens_it(self):
         cdp = self._swarm_tab(390, 844, True)
 
-        def tap(x, y):
+        def touch(x, y):
             cdp.send('Input.dispatchTouchEvent', type='touchStart', touchPoints=[{'x': x, 'y': y}])
             cdp.send('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+
+        def tap(x, y):
+            touch(x, y)
             cdp.frames(8)
         tip = "(function () { var t = document.querySelector('.swarm-tip'); return t.hidden ? '' : t.textContent; })()"
         tap(*cdp.value(self.BUBBLE + '(0)'))
@@ -900,7 +903,7 @@ class FinalAuditChartsInChromeTests(_Site):
         self.assertIn(THOMAS, cdp.value('location.href'))
         x, y = cdp.value(self.BUBBLE + '(1)')
         tap(x, y)
-        tap(x, y)
+        touch(x, y)             # this one leaves the page, so it has no frames to wait for
         cdp.wait_for(f"location.href.indexOf('{THOMAS}') < 0", 10, "the person's page to open")
 
     def test_a_mouse_click_on_a_bubble_opens_the_page_at_once(self):
