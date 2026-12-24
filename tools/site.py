@@ -39152,8 +39152,10 @@ class _SiteBuilder:
             'row:event': {k: h(v) for k, v in self.event_views.items()},
             'row:newspapers': {'list': h(list(self._public_newspapers()))},
             'alias': {k: v for k, v in aliases.items()},
-            'kin:edge': grouped('SELECT person_id, rel, other_id, claim_id, date_start, date_end '
-                                'FROM relationships'),
+            # With the kind of tie its record gives ("step", "adoptive").
+            'kin:edge': grouped('SELECT r.person_id, r.rel, r.other_id, r.claim_id, r.date_start, '
+                                'r.date_end, c.subtype FROM relationships r '
+                                'LEFT JOIN claims c ON c.id = r.claim_id'),
             # The family-tree numbers count from the home person.
             'kin:anchor': {'anchor': h((self._kinship_anchor(), self._kinship_anchor()
                                         and self._shown_row(self.person_meta[
