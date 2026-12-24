@@ -379,7 +379,7 @@ class PartEachNightTests(ArchiveCase):
 
     SAID = 'The nightly job read part of your records again'
 
-    def rounds(self, count: int = index._PARTS) -> int:
+    def rounds(self, count: int = 30) -> int:
         return sum(quietly(index._prove_part, self.root, self.config) for _ in range(count))
 
     def spoil(self, sql: str, *values) -> None:
