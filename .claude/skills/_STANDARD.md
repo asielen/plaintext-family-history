@@ -80,7 +80,7 @@ Anything worth keeping is written into archive records in SPEC formats **before 
 - discoveries via `fha confirm discovery`;
 - searches into `notes/research-log.md`.
 
-A question is written only when the human asks it or two claims conflict. A gap a tool can compute (no birth date, no parents) is never written down, because `fha report` shows it fresh (SPEC §17b). Never rely on conversation history as a store of record; the human should never have to re-explain himself next session.
+A question is written only when the human asks it or two claims conflict. A gap a tool can compute (no birth date, no parents) is never written down, because the tools work it out and `fha report` shows it, from the last whole check (SPEC §17b). Never rely on conversation history as a store of record; the human should never have to re-explain himself next session.
 
 ## 8. Execution hygiene (AGENTS.md §"Tools")
 

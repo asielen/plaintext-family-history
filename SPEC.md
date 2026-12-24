@@ -1239,7 +1239,7 @@ An entry is an `## Q:` heading, then one markdown list line per field. The `- ` 
 
 Tooling may propose answers and closures and append context; status changes require human confirmation.
 
-**What belongs here.** A question is written down when a person asks it, or when two claims conflict (a `contradicts:` pair, §8.4). A gap a tool can compute (no birth date, no parents, no source for a provisional date) is never written as a question: `fha report` shows it fresh every time, and a written copy would only go stale.
+**What belongs here.** A question is written down when a person asks it, or when two claims conflict (a `contradicts:` pair, §8.4). A gap a tool can compute (no birth date, no parents, no source for a provisional date) is never written as a question: the tools work it out from the records, `fha report` shows it from the last whole check, and a written copy would only go stale.
 
 ### 17c. The research log
 
