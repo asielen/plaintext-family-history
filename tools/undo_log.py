@@ -25,7 +25,8 @@ are followed by the bytes of a file. The files have numbers:
   {"end": …, "files": 1}      and that it came to its end
 
 An undo keeps one in the same way (`000412.undo`), and so does `--redo`
-(`000412.redo`).
+(`000412.redo`). When that is finished both go, and the date of an empty
+`000412.again` says when it was.
 
 CODE MAP
 --------
@@ -763,7 +764,7 @@ def _no_ctrl_c(*, forget: bool = False):
         earlier(signal.SIGINT, None)
 
 
-_LOG_RE = re.compile(r'([0-9]{6,12})\.(change|open|part|undo|redo)')
+_LOG_RE = re.compile(r'([0-9]{6,12})\.(change|open|part|undo|redo|again)')
 
 
 def _history_numbers(folder: Path, *endings: str) -> list[int]:

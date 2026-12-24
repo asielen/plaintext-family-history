@@ -400,6 +400,23 @@ class TestTakingBackWhatTwoChanged(Letters):
             self.doCleanups()
             self.setUp()
 
+    def test_the_long_one_goes_first_and_takes_a_file_of_the_other_along(self):
+        """In the folder that goes home. He did not move it himself, so he is
+        not told to put it back."""
+        made = self.root / 'old sources/note.md'
+        with self.long_command():
+            (self.root / 'sources').rename(made.parent)
+            with another_command(self.root):
+                made.write_text(NOTE, encoding='utf-8')
+        long, other = self.numbers()
+        self.assertEqual(self.take_back(long), '')
+        self.assertTrue((self.root / 'sources/note.md').is_file())
+        self.assert_refused(other, 'old sources/note.md, which is sources/note.md now', f'undo --redo {long} ')
+        self.assertTrue(undo.run_undo(self.root, long, redo=True).ok)
+        for n in (other, long):
+            self.assertEqual(self.take_back(n), '')
+        self.assertEqual(self.look(), self.before)
+
     def test_or_the_other_one_moves_it_and_then_the_long_one(self):
         """Each of the two waits for the other then. The long one can go first,
         and leaves out what it made and the other one has moved."""
@@ -490,8 +507,8 @@ def play(seed: int, folder: Path) -> str:
                     break
                 assert now == was, '\n'.join([*story, *said, 'refused, but something is changed'])
             else:
-                # Not one of them, each because of another? There is a way by hand then.
-                assert any('is left alone' in it for it in said), '\n'.join([*story, *said])
+                # Not one of them, each because of another? There is a way by hand then, or by a --redo.
+                assert any('is left alone' in it or '--redo' in it for it in said), '\n'.join([*story, *said])
                 return 'by hand'
             story += said
     # (Not always where it was: he has not taken them back in the order in which they came.)

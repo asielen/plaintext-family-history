@@ -3218,7 +3218,9 @@ command, and what happens to each file, then asks.
 Run it twice and it goes back two steps. Every file goes back, or none does.
 A file you have changed by hand since is never touched: the undo is refused,
 and it says where the earlier text is, so you can copy from it. If you have
-moved one of the files, it says where that is now: move it back first.
+moved one of the files, it says where that is now: move it back first. If a
+newer command changed one, that change has to be taken back first, and what you
+wrote with it goes too: copy your words out of the file before that.
 
 The last 50 changes are kept, and any from the last 30 days, up to 300 MB in
 all. They are in .cache/undo. Do not delete that folder, or the whole .cache

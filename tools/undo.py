@@ -421,6 +421,7 @@ class _History:
         self.numbers = _history_numbers(self.folder)
         self.open = _history_numbers(self.folder, 'open')                 # still running, or cut off
         self.touched = _history_numbers(self.folder, 'undo', 'redo')      # taken back, or begun to be
+        self.again = _history_numbers(self.folder, 'again')               # and then made again (`_carry`)
         self.marks: dict[int, dict] = {}      # a command cut off in one of its parts -> its last mark
         self.parts: dict[int, int] = {}       # the log of that part -> the one of the whole command
         for n in _history_numbers(self.folder, 'part'):
@@ -520,29 +521,34 @@ class _History:
                    key=lambda n: _began(self.path(n, '.undo')))
 
     def newer_than(self, change: _Kept) -> list[_Kept]:
-        """Every change that still stands and was made after this one, or
-        while it was being made."""
-        out, began = [], change.head['at']
+        """What was done since a change (or an undo), and still stands: every
+        change made after it or while it was being made, and of an older one that
+        was taken back since, the log of that. The one that ended last is last."""
+        out, began, turned = [], change.head['at'], {*self.touched, *self.again}
         for n in self.numbers:
-            if n == change.number or n < change.number and self._written(n) + 2 < began:
+            if n == change.number or (n < change.number and n not in turned and self._written(n) + 2 < began):
                 continue                      # (that one had ended by then: no need to open it)
-            entry = self.glance(n)
-            if entry and entry['state'] != 'taken back' and self._ended(entry) > began:
+            entry, ending = self.glance(n), '.change'
+            if entry and entry['state'] == 'taken back' and entry['at'] < began:
+                entry, ending = {'end': _began(self.path(n, '.undo'))}, '.undo'
+            if entry and entry.get('state') != 'taken back' and (ended := self._ended(entry)) > began:
                 with contextlib.suppress(_Refused):
-                    out.append(self.change(n))
-        return out
+                    out.append((ended, n, self.change(n, ending)))
+        return [c for _ended, _n, c in sorted(out, key=lambda it: it[:2])]
 
-    def _written(self, n: int) -> float:
+    def _written(self, n: int, ending: str = '.change') -> float:
         """When something was last added to a log."""
         with contextlib.suppress(OSError):
-            return self.path(n).stat().st_mtime
+            return self.path(n, ending).stat().st_mtime
         return 0.0                            # it is gone
 
     def _ended(self, entry: dict) -> float:
         """When a command ended: now if it is still at work, and with the last
-        line of its log if it was killed."""
+        line of its log if it was killed. When its change was taken back and made
+        again, that counts."""
         if 'end' in entry or entry['state'] == 'still running':
-            return entry.get('end', time.time())
+            again = self._written(entry['n'], '.again') if entry.get('n') in self.again else 0
+            return max(entry.get('end', time.time()), again)
         return self._written(entry['n'])
 
     def note_cut_short_since(self, n: int) -> None:
@@ -1207,8 +1213,9 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
     out = [f'{this} cannot be {word}, because files it touched '
            f'{"may " * (unsure and not by_change)}have been changed since.']
     if by_change:
-        out += _those_first(history, plan.change, by_change, 'changed them',
-                            {plan.change.key(i.base, i.rel) for i, _there in plan.conflicts})
+        first = _to_go_first(history, plan.change, by_change,
+                             {plan.change.key(i.base, i.rel) for i, _there in plan.conflicts})
+        out += [*_those_first(history, first, 'changed them'), *_goes_too(first, plan.change.number, word)]
     if by_hand:
         out.append('fha cannot tell whether somebody changed these, and leaves them alone:' if unsure else
                    'Somebody changed these by hand or with another program'
@@ -1254,6 +1261,9 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
                 'Run this again.'] + ['Type your words back in.'] * bool(words)
             out += [f'To have {"the rest" if rest and len(back) < len(plan.conflicts) else "it"} {word} all the same:',
                     *(f'  {n}. {step}' for n, step in enumerate(steps, 1))]
+    if redo and copies and (its := [copy for item, _there in plan.conflicts if item.rel.lower().endswith(
+            _TEXT_SUFFIXES) and (copy := _earlier_copy(history, plan.change, item))]):
+        out.append(f'What change {plan.change.number} had written is kept, for you to copy from: {_some(its)}')
     if not redo and (folder := _set_aside_folder(plan.change)):
         out.append('Or put this set-aside back around those changes, which leaves them as they are '
                    'and lists what is left to do by hand:\n'
@@ -1353,12 +1363,12 @@ def _ids_in(text: str) -> set[str]:
 
 def _to_go_first(history: _History, change: _Kept, files: dict[int, list[str]],
                  keys: set = frozenset()) -> list[tuple[_Kept, list[str]]]:
-    """The changes to take back before `change`, the newest last, and what to
-    name of each: those in the way (`files`: their numbers, and what to name),
-    those that changed the same files (`keys`) before them, and each later one
-    that is in the way of these."""
+    """What has to go before `change` can be taken back, or made again: the
+    newest last, each with what to name of it. Those are the ones in the way
+    (`files`: their numbers, and what to name), those that changed the same files
+    (`keys`) before them, and each later one that is in the way of these."""
     keys, out = set(keys), []
-    for c in sorted(history.newer_than(change), key=lambda c: history._ended(history.glance(c.number))):
+    for c in history.newer_than(change):
         its = {c.key(i.base, i.rel): i.shown for i in c.changed()}
         if c.number in files or keys & its.keys():
             out.append((c, files.get(c.number) or [its[key] for key in its if key in keys]))
@@ -1366,25 +1376,44 @@ def _to_go_first(history: _History, change: _Kept, files: dict[int, list[str]],
     return out
 
 
-def _those_first(history: _History, change: _Kept, files: dict[int, list[str]], did: str,
-                 keys: set = frozenset()) -> list[str]:
-    """What to type before `change` can be taken back, the newest first
-    (`_to_go_first`)."""
-    out = [f'  {fha_launcher()} undo {c.number}    ({shorten(c.head["line"], 60)}: {_some(names)})'
-           for c, names in reversed(_to_go_first(history, change, files, keys))]
-    return [f'A newer fha command {did}. Take that back first:' if len(out) == 1 else
-            f'Newer fha commands {did}. Take these back first, from the top down:', *out[:_LONG_LIST],
+def _those_first(history: _History, first: list[tuple[_Kept, list[str]]], did: str) -> list[str]:
+    """What to type for that, the newest first. To be rid of an undo, he makes
+    that change again."""
+    out = [f'  {fha_launcher()} undo {"--redo " * c.is_undo}{c.number}    ({"you took back " * c.is_undo}'
+           f'{shorten(history.glance(c.number)["line"], 60)}: {_some(names)})' for c, names in reversed(first)]
+    one, undone = len(first) == 1, sum(c.is_undo for c, _names in first)
+    if undone == len(first):
+        start = f'fha undo {did}. Make ' + ('that change again first:' if one else
+                                            'these changes again first, from the top down:')
+    elif undone:
+        start = f'Newer fha commands {did}. Do this first, from the top down:'
+    else:
+        start = f'A newer fha command {did}. Take that back first:' if one else (
+            f'Newer fha commands {did}. Take these back first, from the top down:')
+    return [start, *out[:_LONG_LIST],
             *[f'  and {len(out) - _LONG_LIST:,} more after those'] * (len(out) > _LONG_LIST)]
+
+
+def _goes_too(first: list[tuple[_Kept, list[str]]], n: int, word: str) -> list[str]:
+    """What it costs him to take those back: they cannot be made again once
+    change `n` is `word`, because their files are not as they left them then."""
+    theirs = [c for c, _names in first if not c.is_undo and not _writes_lists(c.head['words'])]
+    files = list(dict.fromkeys(i.shown for c in theirs for i in c.changed() if i.now[0] == 'file' and (
+        i.edits or i.rel.lower().endswith(_TEXT_SUFFIXES))))
+    return [f'What {"that one" if len(theirs) == 1 else "they"} wrote goes too, and once change {n} is {word} it '
+            f'cannot be made again. So first copy out what you want to keep, from {_some(files)}.'] * bool(files)
 
 
 def _in_the_way(history: _History, plan: _Plan):
     """Each file that is not as a change left it: (its item, what is there now,
-    the newest change that did something to it since, or None)."""
+    the newest change that did something to it since, or None). An undo counts
+    when the file is as that left it."""
     newer = history.newer_than(plan.change) if plan.conflicts else []
     for item, there in plan.conflicts:
         yield item, there, max((c for c in newer if (other := c.by_key.get(c.key(item.base, item.rel)))
-                                and (c.is_changed(other) or c.is_dated(other) and other.now == there)),
-                               key=lambda c: c.number, default=None)
+                                and (c.is_changed(other) and (not c.is_undo or c.as_left(other, there))
+                                     or c.is_dated(other) and other.now == there)),
+                               key=lambda c: c.head['at'], default=None)
 
 
 def _set_aside_folder(change: _Kept) -> str | None:
@@ -1515,7 +1544,7 @@ def _refuse_named_since(history: _History, change: _Kept) -> None:
         if n:
             numbers.setdefault(n, []).append(rel)
     if numbers:
-        out += _those_first(history, change, numbers, 'did that')
+        out += _those_first(history, _to_go_first(history, change, numbers), 'did that')
     else:
         out.append('Take those mentions out first, then run this again.')
     out.append('Nothing was changed.')
@@ -1802,7 +1831,7 @@ def _choose(history: _History, number: int | None, redo: bool) -> int:
         n = number or partly or history.last()
         if n is None and (gone := history.last_undone()):
             raise _Nothing('There is nothing more to take back.' + (
-                f' To make the change again that you took back last: {fha_launcher()} undo --redo'
+                f' To make the change again that you took back last: {fha_launcher()} undo --redo {gone}'
                 if history.can_redo(gone) else ''))
         if n is None:
             raise _Nothing('There is nothing to take back: no fha command has changed this '
@@ -1951,7 +1980,7 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     if not redo and (whole := _before_that(history, change)):
         result.add('info', f'To take back {_the_ones(part["parts"])} before that as well: '
                    f'{fha_launcher()} undo {whole}')
-    name, again = change.at.get('name', ''), f'To make the change again: {fha_launcher()} undo --redo'
+    name, again = change.at.get('name', ''), f'To make the change again: {fha_launcher()} undo --redo {n}'
     if redo:
         again = f'To take it back again: {fha_launcher()} undo {n}'
     elif name and _is_filing(change.head['words']):      # (--redo would bring half a filing back)
@@ -2016,6 +2045,7 @@ def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]
             recorder.finish()
             if redo:
                 _forget_undo(history, n)
+                history.path(n, '.again').touch()     # (its date says when, `newer_than`)
             for item in log.items if spoiled else ():     # nobody will ask for that one again
                 if 'aside' in (item.kept or ()):
                     with contextlib.suppress(OSError):
@@ -2244,7 +2274,9 @@ command, and what happens to each file, then asks.
 Run it twice and it goes back two steps. Every file goes back, or none does.
 A file you have changed by hand since is never touched: the undo is refused,
 and it says where the earlier text is, so you can copy from it. If you have
-moved one of the files, it says where that is now: move it back first.
+moved one of the files, it says where that is now: move it back first. If a
+newer command changed one, that change has to be taken back first, and what you
+wrote with it goes too: copy your words out of the file before that.
 
 The last 50 changes are kept, and any from the last 30 days, up to 300 MB in
 all. They are in .cache/undo. Do not delete that folder, or the whole .cache

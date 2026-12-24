@@ -445,6 +445,8 @@ class TestMoves(SmallArchive):
   {_lib.fha_launcher()} undo 5    (fha 'command 5': people/c.md)
   {_lib.fha_launcher()} undo 4    (fha 'command 4': people/a.md)
   {_lib.fha_launcher()} undo 3    (fha 'command 3': people/a.md)
+What they wrote goes too, and once change 1 is taken back it cannot be made again. So first copy out what \
+you want to keep, from people/a.md, people/c.md.
 Nothing was changed.""", said.replace('"', "'"))
         for number in (5, 4, 3, 1, 6, 2):
             self.assertEqual(self.take_back(number), '')
@@ -965,6 +967,7 @@ class TestThePowerGoes(SmallArchive):
                 self.write(f'people/{name}.md', 'two')
                 self.assertEqual(self.held, recorder.log.size)
 
+    @mock.patch.object(undo_log, '_HOLD_SECONDS', 10 ** 6)     # however busy this computer is
     def test_what_was_not_noted_any_more_is_named(self):
         """The disk holds all that he had written, but not the end of the log."""
         for name in 'bcd':

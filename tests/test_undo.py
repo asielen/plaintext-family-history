@@ -55,6 +55,7 @@ SEX = f'person set-sex {THOMAS} unknown'      # changes one record
 TITLE = f'source set-title {CENSUS} "The census of 1850"'     # another one
 ROSE = 'person new "Rose Tillman" --sex F --birth 1871'       # makes one
 MERGE = f'confirm merge {CAESAR} --into {THOMAS} --reason "The same man"'    # several, and deletes one
+FILING = 'process inbox/mill-letter.txt --type letter --title "About the mill"'
 
 
 def as_shown(words: str) -> str:
@@ -123,7 +124,7 @@ class TestHeTakesItBack(Undo):
         self.assertEqual(tree(self.archive), after)
         said = self.fha('undo', 'y\n', gives=0)
         self.assertIn('Taken back. Every file is as it was before that command.', said)
-        self.assertRegex(said, r'To make the change again: \S*fha undo --redo')
+        self.assertRegex(said, r'To make the change again: \S*fha undo --redo 1\n')
         self.assert_as_it_was()
         self.assertIn('Make this change again? [y/N]', self.fha('undo --redo', 'n\n', gives=0))
         said = self.fha('undo --redo', 'y\n', gives=0)
@@ -175,7 +176,7 @@ class TestHeTakesItBack(Undo):
         self.assertEqual(self.states(), ['taken back', 'taken back'])
         self.assertRegex(self.fha('undo --yes', gives=0),
                          r'There is nothing more to take back\. To make the change again that you took '
-                         r'back last: \S*fha undo --redo\n')
+                         r'back last: \S*fha undo --redo 1\n')
         self.assertIn('To make it again, this will:', self.fha('undo --redo --yes', gives=0))
         self.assertEqual(tree(self.archive), one)
         self.fha('undo --redo --yes', gives=0)
@@ -454,6 +455,98 @@ To have the rest taken back all the same:
         self.fha(f'set-aside --undo {folder}')
 
 
+class TestHeHasGoneOnSince(Undo):
+    """He wrote more in a record after a change, and wants only that change
+    undone. What he wrote has to go as well then, for nobody could tell the two
+    apart. He hears that before, and gets his words back afterwards."""
+    NOTE = f'person note {THOMAS} --section stories --text "He kept bees."'
+    AGAIN = r'fha undo changed them\. Make '
+
+    def test_he_hears_what_it_costs(self):
+        self.fha(MERGE)
+        self.fha(self.NOTE)
+        said = self.fha('undo 1 --yes', gives=2)
+        self.assertRegex(said, r'Take that back first:\n  \S*fha undo 2    \(fha person note')
+        self.assertIn('\nWhat that one wrote goes too, and once change 1 is taken back it cannot be made again. So '
+                      f'first copy out what you want to keep, from {THOMAS_RECORD}.\n', said)
+        self.fha(self.NOTE.replace('bees', 'horses'))
+        said = self.fha('undo 1 --yes', gives=2)
+        self.assertIn('\nWhat they wrote goes too, and once change 1 is taken back it cannot ', said)
+
+    def test_that_is_not_said_of_the_lists_that_fha_writes(self):
+        roster = 'Fairview Masonic Lodge roster, 1882 [['
+        self.assertIn(roster, record := self.text(THOMAS_RECORD))
+        self.write(THOMAS_RECORD, record.replace(roster, 'Lodge roster [['))
+        self.fha(SEX)
+        self.fha(f'views refresh --around {THOMAS} --degrees 0')
+        self.assertIn(roster, self.text(THOMAS_RECORD))
+        said = self.fha('undo 1 --yes', gives=2)
+        self.assertRegex(said, r'Take that back first:\n  \S*fha undo 2    \(fha views refresh .+\nNothing was ')
+
+    def test_the_undo_that_stands_in_the_way_is_named(self):
+        """And not somebody who changed the record by hand, for nobody did."""
+        self.fha(MERGE)
+        self.fha(self.NOTE)
+        both = tree(self.archive)
+        for n in (2, 1):
+            self.fha(f'undo {n} --yes', gives=0)
+        self.assert_as_it_was()
+        said = self.fha('undo --redo 2 --yes', gives=2)
+        self.assertRegex(said, rf'{self.AGAIN}that change again first:\n  \S*fha undo --redo 1    '
+                               r'\(you took back fha confirm merge .+: people/')
+        self.assertNotIn('Somebody', said)
+        self.assertNotIn('goes too', said)
+        copy = re.search(r'What change 2 had written is kept, for you to copy from: (.+)', said).group(1)
+        self.assertIn('He kept bees.', self.text(copy))
+        for n in (1, 2):
+            self.fha(f'undo --redo {n} --yes', gives=0)
+        self.assertEqual(tree(self.archive), both)
+
+    def test_several_of_them_in_the_right_order(self):
+        for thing in ('bees', 'horses', 'sheep'):
+            self.fha(self.NOTE.replace('bees', thing))
+        for n in (3, 2, 1):
+            self.fha(f'undo {n} --yes', gives=0)
+        said = self.fha('undo --redo 3 --yes', gives=2)
+        self.assertRegex(said, rf'{self.AGAIN}these changes again first, from the top down:\n'
+                               r'  \S*fha undo --redo 1 .+\n  \S*fha undo --redo 2 .+\nWhat change 3 ')
+        self.fha(TITLE)
+        self.fha(self.NOTE.replace('bees', 'geese'))
+        self.assertRegex(self.fha('undo --redo 3 --yes', gives=2),
+                         r'Newer fha commands changed them\. Do this first, from the top down:\n'
+                         r'  \S*fha undo 5 .+\n  \S*fha undo --redo 1 .+\n  \S*fha undo --redo 2 .+\n'
+                         'What that one wrote goes too, and once change 3 is made again it cannot be made again')
+        self.fha('undo 5 --yes', gives=0)
+        for n in (1, 2, 3):
+            self.fha(f'undo --redo {n} --yes', gives=0)
+
+    def test_two_that_he_tries_in_turn(self):
+        """One title and then another, and he goes back to the first one."""
+        other = TITLE.replace('The census', 'A census')
+        for title in (TITLE, other):
+            self.fha(title)
+            self.fha('undo --yes', gives=0)
+        self.fha('undo --redo 1 --yes', gives=0)
+        said = self.fha('undo --redo 2 --yes', gives=2)
+        self.assertRegex(said, r'Take that back first:\n  \S*fha undo 1 ')
+        self.assertNotIn('Somebody', said)
+        self.fha('undo 1 --yes', gives=0)
+        self.fha('undo --redo 2 --yes', gives=0)
+        self.assertIn('A census of 1850', self.text(CENSUS_RECORD))
+        self.fha('undo --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_a_hand_edit_after_that_undo_is_one(self):
+        self.fha(MERGE)
+        self.fha(self.NOTE)
+        for n in (2, 1):
+            self.fha(f'undo {n} --yes', gives=0)
+        self.write(THOMAS_RECORD, self.text(THOMAS_RECORD) + '\nMine.\n')
+        said = self.fha('undo --redo 2 --yes', gives=2)
+        self.assertIn(f'Somebody changed these by hand or with another program, and that is left alone:\n  '
+                      f'{THOMAS_RECORD}\nWhat change 2 had written is kept, for you to copy from: ', said)
+
+
 class TestARecordTheCommandMade(Undo):
     def rose(self) -> str:
         return re.search(r'p-[0-9a-z]{10}', next(
@@ -502,7 +595,6 @@ class TestHeMovedAFileSince(Undo):
     """He sorts what fha has filed, as the help tells him to, or gives it a
     better name, and wants the filing undone after that. An undo that does not
     see this says that all is as it was, and leaves the file where he put it."""
-    FILING = 'process inbox/mill-letter.txt --type letter --title "About the mill"'
 
     def setUp(self) -> None:
         super().setUp()
@@ -533,7 +625,7 @@ class TestHeMovedAFileSince(Undo):
         self.assertIn(' Every file is as it was before ', self.fha(words, gives=0))
 
     def test_a_new_record(self):
-        self.fha(self.FILING)
+        self.fha(FILING)
         record = self.made('sources/*.md')
         for now in (f'sources/census/{Path(record).name}', 'sources/letter/the mill.md'):
             self.assert_he_moves_it_back(record, now)
@@ -541,7 +633,7 @@ class TestHeMovedAFileSince(Undo):
             self.fha('undo --redo --yes', gives=0)
 
     def test_a_scan(self):
-        self.fha(self.FILING)
+        self.fha(FILING)
         scan = self.made('documents/*.txt')
         for now in (f'documents/census/{Path(scan).name}', 'documents/letter/the mill.txt'):
             self.assert_he_moves_it_back(scan, now)
@@ -558,7 +650,7 @@ class TestHeMovedAFileSince(Undo):
         """It names itself, so it is not some other record that names it. He
         need not put it back only to be told to take it away again."""
         for n, now in enumerate(('sources/census/{}', 'sources/letter/the mill.md'), 1):
-            self.fha(self.FILING)
+            self.fha(FILING)
             record = self.made('sources/*.md')
             now = now.format(Path(record).name)
             said = self.refused(record, now, his='\nMy own words.\n')
@@ -607,13 +699,13 @@ class TestHeMovedAFileSince(Undo):
         (His record is not taken for the timeline, which has his ID as well.)"""
         self.fha('views clean')
         self.before = tree(self.archive)
-        for words, undo in ((ROSE, 'undo'), (f'views timeline {THOMAS}', 'undo'), (MERGE, 'undo --redo')):
+        for words, typed in ((ROSE, 'undo'), (f'views timeline {THOMAS}', 'undo'), (MERGE, 'undo --redo')):
             self.fha(words)
-            if 'redo' in undo:
+            if 'redo' in typed:
                 self.fha('undo --yes', gives=0)
             made = CAESAR_RECORD if words == MERGE else self.made('people/*.md')
             self.path(made).unlink()
-            said = self.fha(undo, 'y\n', gives=0)
+            said = self.fha(typed, 'y\n', gives=0)
             self.assertIn('  Leave these out, because fha does not find them any more (one that you moved stays '
                           f'where it is now):\n    {made}\n', said)
             self.assertEqual(said.count(f'    {made}\n'), 1, said)
@@ -625,7 +717,7 @@ class TestHeMovedAFileSince(Undo):
 
     def test_he_put_the_scan_back_himself(self):
         """And then has the rest undone."""
-        self.fha(self.FILING)
+        self.fha(FILING)
         self.path('inbox/processed/mill-letter.txt').rename(self.path('inbox/mill-letter.txt'))
         self.assertIn('Taken back. Every file is as it was before that command.', self.fha('undo --yes', gives=0))
         self.assertEqual(self.text('inbox/mill-letter.txt'), LETTER)
