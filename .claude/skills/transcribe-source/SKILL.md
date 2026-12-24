@@ -1,12 +1,7 @@
 ---
 name: transcribe-source
 description: >
-  Run when a source's evidence is pictures and the archive holds none of its words: "transcribe this
-  scan", "type out what this letter says", "lint says these sources have no searchable text", "back-fill
-  transcripts for the image-only sources". Reads the images and writes out what the document says as a
-  `role: transcript` companion attached with `fha process --more`, marked as an unreviewed AI reading
-  until a human checks it against the image. Drafts and edits no claims: a reading that contradicts an
-  accepted claim becomes an open question, and unclaimed facts hand off to `mine-transcript`.
+  "Transcribe this scan", "type out what this letter says", "read this handwriting", "which scans have no searchable text?". Types out what a scan or photo of a document says and files the text with its record, marked as an AI reading nobody has checked. For sound, use import-recordings.
 ---
 
 # transcribe-source
@@ -247,12 +242,3 @@ One real archive held about 40 image-only sources carrying over a hundred accept
 - Any record ID written into `## Notes` or `notes/questions.md` prose is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured YAML fields and tool arguments (_STANDARD.md §11).
 - A marker is written at creation and **never hand-flipped**. The missing flip verb is a blocked gap (`GAP.md`); don't work around it.
 - Prose written into the source's `## Notes` or a `## Q:` context line (the transcript itself keeps the document's own line breaks) keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- Transcribing an image-only source in a session on `example-archive` produces a `role: transcript` companion attached by `fha process --more`, `[Page N]`-labeled in the original's pagination, its words ending in a single `<!-- AI-DRAFT … -->` marker, any working notes under a final `## Transcriber's notes` heading (and `fha lint` reports no W211 for it), with the pass recorded as an `ai_passes:` entry.
-- After the attach, `fha find --text "<a phrase only in the images>"` returns the source (the phrase was unfindable before), and `fha lint` reports no W124 for it.
-- A PDF carrying its own text layer is handled by `fha source extract` with no model reading, and its dump carries **no** AI marker.
-- Every contradiction between the transcript and an existing claim is an open `## Q:` block in `notes/questions.md`, and **no claim's value, status or anchor was changed**.
-- A backfill run works in confirmed batches of five sources or fewer, takes its worklist from `fha lint` each time rather than from session memory, and reports contradictions first.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).

@@ -68,6 +68,15 @@ class RetiredSourceLinkLintTests(unittest.TestCase):
         codes = [m.code for m in self._findings()]
         self.assertEqual(codes, ['W107'])
 
+    def test_a_picture_placed_by_the_old_id_is_left_alone(self) -> None:
+        # The old id still shows its own photo (SPEC §14 `merged_from:`); the
+        # kept one, under the same caption, could show another.
+        self._add_alias()
+        notice = self.root / NOTICE
+        notice.write_text(notice.read_text(encoding='utf-8')
+                          + f'\n![[{OLD}|The Bradford home]]\n', encoding='utf-8')
+        self.assertEqual([m.code for m in self._findings()], ['W107'])   # setUp's plain link
+
     def test_every_link_is_listed_at_the_line_the_owner_sees(self) -> None:
         # The merge's next step is "lint lists the links still naming the old
         # id": that list must be complete and point at the real lines.

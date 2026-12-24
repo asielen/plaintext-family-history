@@ -1,12 +1,7 @@
 ---
 name: weigh-evidence
 description: >
-  Run when the human says "these two records disagree" / "which birth year is right?" / "the census and the death
-  certificate don't match" / "can you write up why we think Caleb was his father?". Lays every record about one fact
-  side by side (`fha compare`), explains plainly why they might differ, and on his yes drafts a written argument as
-  an AI-DRAFT proof-argument source under `sources/proofs/` with its concluded claim `suggested`. The ruling is the
-  human's: it accepts nothing, edits no existing claim, writes nothing without his yes, and never calls a conclusion
-  proved.
+  "These two records disagree", "which birth year is right?", "the census and the death certificate don't match", "write up why we think Caleb was his father". Lays the records side by side and can draft the argument. The ruling is his.
 ---
 
 # weigh-evidence
@@ -85,7 +80,7 @@ Records disagree all the time: a census age is rounded, a death certificate's in
        --confidence medium --information secondary --evidence indirect \
        --notes "Weighs [[c-…]] against the two census ages; see the argument below." --dry-run
    ```
-   Always `--status suggested`. `--evidence indirect` when the conclusion rests on reasoning across records (`direct` only when one record states it and the rest are explained away); `--information` as the strongest contributing record's; `--confidence` matching the conclusion's wording; `--notes` naming the claims it weighed, `[[ ]]`-wrapped. `fha claim new` refuses `--type relationship`, because a relationship needs a `roles:` map: for a parentage conclusion, write the claim into the proof's `## Claims` block by hand with a fresh id (`fha id mint c`), `roles:` as SPEC §8.3 requires, and the same fields, as the example proof `sources/proofs/thomas-hartley-parentage_s-3p8v6n0d5t.md` does. When the conclusion settles a working answer, add `hypothesis: h-…` to the claim by hand. Append the `ai_passes:` entry to the proof's frontmatter:
+   Always `--status suggested`. `--evidence indirect` when the conclusion rests on reasoning across records (`direct` only when one record states it and the rest are explained away); `--information` as the strongest contributing record's; `--confidence` matching the conclusion's wording; `--notes` naming the claims it weighed, `[[ ]]`-wrapped. A conclusion about someone's parents says who is who: `--type relationship --subtype biological --role child:p-… --role parent:p-…,p-…` takes the place of `--type birth` and `--persons`, and the rest is as above. When the conclusion settles a working answer, add `hypothesis: h-…` to the claim by hand; no command writes that line. Append the `ai_passes:` entry to the proof's frontmatter:
    ```yaml
    ai_passes:
      - {date: 2026-11-24, by: {your-model-id}, task: proof-argument, note: "weighed three birth records for Thomas Edward Hartley"}
@@ -129,10 +124,3 @@ Records disagree all the time: a census age is rounded, a death certificate's in
 - A paper's date is never read as the event's date; a name change is never a conflict on its own.
 - A question is written only for a real conflict or because he asked; a gap a tool computes is never written down (SPEC §17b).
 - One fact, one person, one proof per run.
-
-## Done when
-
-- On `example-archive/` with an overlay source giving Thomas a second birth year, "which birth year is right?" produces the `fha compare` table in plain words, the step 5 questions answered, and, on his yes, a `sources/proofs/…` record whose four written sections each end in an AI-DRAFT marker and whose one claim is `suggested`.
-- No claim's status changed except through a stated decision in `review-claims`; no existing claim was edited; nothing was written before he said yes.
-- The words "proved", "GPS-compliant" and any percentage appear nowhere in the transcript or the files written; general knowledge carries "(check this)".
-- `fha lint --root <the copy>` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9), plus the W102 for each record holding a `suggested` claim awaiting his review.

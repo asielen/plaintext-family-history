@@ -138,6 +138,14 @@ class TokenReaderTests(unittest.TestCase):
         self.assertEqual(cited_source_ids(text, lookup),
                          [SRC, SRC, 's-4f5f215e60', 's-3m7k9n2p4q'])
 
+    def test_the_id_of_a_record_merged_into_another_cites_that_one(self):
+        old, kept = 's-3m7k9n2p4q', 's-4f5f215e60'
+        lookup = {CLAIM: SRC, old: kept}.get
+        text = f'[[{old}]] [[{old}#Claims|c-0000000000]] [[{old}#Claims|{CLAIM}]]'
+        self.assertEqual(cited_source_ids(text, lookup), [kept, kept, SRC])
+        # A privacy check hears of the record behind the link as well.
+        self.assertEqual(cited_source_ids(text, lookup, for_gate=True), [kept, kept, SRC, kept])
+
     def test_an_alias_written_as_a_stem_is_not_read_down_to_its_id(self):
         # A stem in someone's aliases: is a handle of its own; reading it down
         # to another record's ID would make that ID a clash and drop it.

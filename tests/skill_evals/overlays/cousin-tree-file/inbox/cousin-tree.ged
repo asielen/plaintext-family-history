@@ -1,0 +1,22 @@
+0 HEAD
+1 SOUR RootsMagic
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Thomas Edward /Hartley/
+1 SEX M
+1 BIRT
+2 DATE ABT 1840
+2 PLAC New York
+0 @I2@ INDI
+1 NAME Caleb /Hartley/
+1 SEX M
+1 BIRT
+2 DATE 1812
+1 DEAT
+2 DATE 1871
+0 @F1@ FAM
+1 HUSB @I2@
+1 CHIL @I1@
+0 TRLR
