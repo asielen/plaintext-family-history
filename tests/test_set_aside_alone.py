@@ -1605,6 +1605,18 @@ class PortraitTests(_Base):
         self.assertIn(f'    {self.PHOTO} still shows as Nora Pryor ({NORA}), by the name on a face in it', out)
         self.assertNotIn('untag-person', out)
 
+    def test_a_name_on_a_face_that_two_people_have(self) -> None:
+        # It is nobody's, unless one of them is known by it on photos.
+        other = 'p-n0ra000002'
+        for tag, said in (('', 0), ('face_tags: [Nora Pryor]\n', 1)):
+            with self.subTest(tag=tag):
+                self.a.write(self.NORA_FILE, self.a.person_text(NORA, tag))
+                self.a.write(f'people/stubs/pryor__nora_{other}.md',
+                             self.a.person_text(NORA).replace(NORA, other))
+                self.a.reindex()
+                scan_photos(self.a.root, faces={'edwin-and-nora.jpg': ['Nora Pryor']})
+                self.assertEqual(self.notes().count(f'still shows as Nora Pryor ({NORA})'), said)
+
     def test_a_photo_nobody_is_named_on_needs_no_word(self) -> None:
         # A person set aside before, and one never in the archive, are in no photo.
         scan_photos(self.a.root, {'edwin-and-nora.jpg': ['bees', 'p-0000000000']})

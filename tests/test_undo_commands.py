@@ -126,6 +126,12 @@ def set_aside(archive: Path) -> str:
     return next(p.name for p in (archive / 'set-aside').iterdir() if p.is_dir())
 
 
+def stays_home(name: str) -> Setup:
+    """A list from an earlier set-aside keeps this file off the shared site."""
+    return put('set-aside/2026-12-14_pryor/MANIFEST.md',
+               f'```yaml\nrecords:\n- id: p-wrpdnf9nhn\nphotos_held:\n- {name}\n```\n')
+
+
 def half_set_aside(archive: Path) -> None:
     """The same, but his file was held open just then, so it could not move and
     the other records could not be put back either."""
@@ -302,7 +308,8 @@ CHANGES = {
         Row(f'source set-primary {PORTRAIT} --file calvin-hartley-garden.jpg',
             change(PORTRAIT_RECORD, '    is_primary: true\n', '    is_primary: true\n'
                    '  - file: photos/calvin-hartley-garden.jpg\n    role: back\n')),
-        Row(f'source merge {BIRTH} {COUNTY_COPY}'),
+        Row(f'source merge {BIRTH} {COUNTY_COPY}',
+            stays_home(f'documents/vital-record/james-bradford-birth-county-copy_{COUNTY_COPY}.txt')),
         Row(f'source clear-keyword {CENSUS} --keyword Heartley --replace-with Hartley '
             f'--file {CENSUS_NAME}.jpg',
             lambda archive: legacy_iptc_write(archive / CENSUS_SCAN, 'Heartley'), exiftool=True),
@@ -357,7 +364,8 @@ CHANGES = {
             put('inbox/scans/deed/notes.md', '---\ntitle: The farm deed\nsource_type: land-record\n---\n'),
             put('inbox/scans/deed/deed.pdf', _minimal_pdf(['The farm deed']))), exiftool=True),
         Row(f'process {POEM} --more inbox/page-two.txt transcript', put('inbox/page-two.txt', LETTER)),
-        Row(f'process refile {POEM} --to photos --yes'),
+        Row(f'process refile {POEM} --to photos --yes',
+            stays_home(f'documents/creative-work/the-evening-freight_{POEM}.txt')),
         Row('capture --path "D:/Pictures/the mill.jpg" --note "The mill in the flood."'),
         Row('reconcile', move(f'documents/creative-work/the-evening-freight_{POEM}.txt',
                               f'documents/poems/the-evening-freight_{POEM}.txt')),

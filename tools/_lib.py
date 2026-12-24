@@ -456,6 +456,16 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    scan_ids_in_tree          - every id in the tree: the exact, slow answer
 #    read_set_aside            - {id: SetAside} from set-aside/*/MANIFEST.md (SPEC §9), the
 #                                readers' one view of what the owner set aside
+#    read_held_photos, held_photo_line - the photos each set-aside folder keeps off the
+#                                shared site (SPEC §21), whoever of it is back, and the line
+#                                in its MANIFEST.md for one of them
+#    held_photos_trouble       - why the shared site and a packet stop: a list that
+#                                cannot be read, and what to do
+#    held_photos_moved         - those lists with the new path of a scan a command renames
+#    set_aside_people          - {id: AsidePerson}: is each person set aside living or
+#                                private, by their record in the folder (SPEC §21)
+#    set_aside_photo_people    - who is in a photo though the catalog does not say so: by
+#                                their own code, or that of a record set aside (SPEC §21)
 #    set_aside_manifest_block  - the manifest's YAML block, the shape read_set_aside reads
 #    live_record_ids           - ids the live records hold (id:, claim ids, aliases:): a
 #                                set-aside id one of them holds was put back
@@ -758,6 +768,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    claim_people_verdict      - shown, shown without its wording, or withheld, by
 #                                 who it names: the one rule site, gedcom, wikitree read
 #    indexed_claim_verdict     - the same for one indexed claim
+#    claim_people_with_roles   - everyone a claim in a record names, as that rule takes them
+#    record_keeps_its_page     - may a record that names somebody living keep its page on
+#                                 the shared site (site, set-aside)
+#    creative_work_is_picture, creative_form_is_plural - what a creative work's
+#                                 `subtype:` says it is
 #
 #  Walking a tree that might not open
 #    unreadable_dir_recorder   - os.walk onerror collector: the folders it failed on
@@ -4897,6 +4912,9 @@ CACHE_SCHEMA_KEY = 'schema_version'
 # photoindex DDL's INSERT touches only the schema_version row, so this survives
 # every reopen until the next scan restamps it.
 PHOTOINDEX_CONFIG_KEY = 'build_config'
+# The day `fha photoindex` last read every photo (`yyyy-mm-dd`). The catalog
+# file's own date also moves when a command writes to one photo.
+PHOTOINDEX_SCANNED_KEY = 'scanned'
 # Set by a writer that changed the catalog without scanning - the schema-2
 # upgrade (#220) - and cleared only by a completed `fha photoindex` scan.
 # While it is there, `photoindex_status` reads 'stale' whatever the file
@@ -13241,6 +13259,13 @@ def grouping_stem(parsed: ParsedName) -> str:
     return parsed.base_id.casefold()
 
 
+def file_path_key(path: str) -> str:
+    """One key for a file, whichever slashes and capitals a record, a list or
+    the photo catalog writes its path with. `same_photo_key` is the one that
+    also takes in its other versions."""
+    return str(PurePosixPath(path.replace('\\', '/'))).casefold()
+
+
 def same_photo_key(path: str) -> str:
     """One key for a photo and its other versions (a crop, the back), so a
     record that lists the front and one that lists the back are known to be
@@ -13248,14 +13273,19 @@ def same_photo_key(path: str) -> str:
 
     `path` is the file as a record or the photo catalog writes it. Versions
     are told by their names in one folder, as `fha photoindex` tells them
-    (`grouping_stem`). A file under `documents/` is only itself: `fha
-    set-aside` moves it away with its record, where a photo stays. Shared by
-    `fha set-aside` (does a record that stays list this photo?) and `fha
-    site` (the same question, for a photo that still carries the code of the
-    record that went)."""
+    (`grouping_stem`), but each page of an album is a photo of its own here,
+    so one page held back does not take the album with it. A file under
+    `documents/` is only itself: `fha set-aside` moves it away with its
+    record, where a photo stays. Shared by `fha set-aside` (does a record that
+    stays list this photo?) and `fha site` (the same question, for a photo
+    that still carries the code of the record that went)."""
     at = PurePosixPath(path.replace('\\', '/'))
     if at.parts and at.parts[0].casefold() == 'photos':
-        at = at.parent / grouping_stem(parse_media_filename(at.stem))
+        name = parse_media_filename(at.stem)
+        # The back of page 2 is named "page-2-back", and its copy "page-2b".
+        page = name if name.page_num is not None else parse_media_filename(name.base_id)
+        at = at.parent / (grouping_stem(name) if page.page_num is None
+                          else f'{grouping_stem(page)}-page-{page.page_num}')
     return str(at).casefold()
 
 
@@ -16022,6 +16052,8 @@ def _ids_in_the_files_indexed(archive_root: str | Path, wanted: set[str]) -> set
 #   claims:                        # the claims that left with them
 #     - id: c-...
 #       source: s-...
+#   photos_held:                   # photos these people keep off the shared
+#     - photos/pryor/nora.jpg      # site, which still leaves them home
 
 SET_ASIDE_DIR = 'set-aside'
 DOCUMENTS_SET_ASIDE_DIR = '_set-aside'
@@ -16097,6 +16129,16 @@ class SetAside(NamedTuple):
     source: str = ''
 
 
+class HeldPhotos(NamedTuple):
+    """What one folder in `set-aside/` keeps off the shared site (SPEC §21).
+
+    `photos` are the paths its MANIFEST.md lists under `photos_held:`, None
+    when that cannot be told; `people` are the ids of the people it says were
+    set aside there."""
+    photos: tuple[str, ...] | None
+    people: frozenset[str]
+
+
 def set_aside_manifest_block(date: str, reason: str, command: str,
                              records: list[dict], claims: list[dict] = (),
                              extra: dict | None = None) -> str:
@@ -16104,8 +16146,9 @@ def set_aside_manifest_block(date: str, reason: str, command: str,
     shape `read_set_aside` reads: `records` are dicts with `id` and, where
     known, `name` and `path`; `claims` dicts with `id` and `source`.
 
-    `extra` holds the further keys `fha set-aside --apply` writes (its moves
-    and edits), after these; the readers ignore them. A text that runs over
+    `extra` holds the further keys `fha set-aside --apply` writes
+    (`photos_held`, which `read_held_photos` reads, and its moves and edits,
+    which only the undo reads), after these. A text that runs over
     several lines (a claim as it was written) is written as a `|` block, so
     a person reading the manifest sees it line for line."""
     _require_yaml()
@@ -16234,6 +16277,96 @@ def live_record_ids(archive_root: str | Path) -> set[str]:
     return found
 
 
+def _set_aside_manifests(archive_root: str | Path) -> list[tuple[Path, str, dict | None]]:
+    """(folder, the archive-relative path of its MANIFEST.md, what the YAML
+    block in it says or None with no such file) for each folder in
+    `set-aside/`, by name. [] when there is none, or it will not open."""
+    try:
+        folders = sorted(p for p in (Path(archive_root) / SET_ASIDE_DIR).iterdir()
+                         if p.is_dir() and not p.name.startswith('.'))
+    except OSError:
+        return []
+    return [(folder, f'{SET_ASIDE_DIR}/{folder.name}/{SET_ASIDE_MANIFEST}',
+             _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST)
+             if (folder / SET_ASIDE_MANIFEST).is_file() else None) for folder in folders]
+
+
+def held_photo_line(photo: str) -> str:
+    """The line for one photo under `photos_held:` in a MANIFEST.md, as `fha
+    set-aside` writes it: `- 'photos/Album #3/picnic.jpg'`. Without the
+    quotes YAML would read that path as `photos/Album`."""
+    return yaml.dump([photo], Dumper=_SetAsideManifestDumper, allow_unicode=True, width=1000).strip()
+
+
+def read_held_photos(archive_root: str | Path) -> dict[str, HeldPhotos]:
+    """{path of its MANIFEST.md: HeldPhotos} for each folder in `set-aside/`.
+
+    Whether anybody in it is back in the archive is not asked, as
+    `read_set_aside` does: the records that named her may not name her again,
+    and then nothing else says that she is in the photo. So a list ends when
+    its lines are taken out, or with its folder, which `--undo` takes away.
+    A folder that holds people and has no MANIFEST.md has lost its list, and
+    one whose block will not read cannot say, so their photos are None."""
+    held: dict[str, HeldPhotos] = {}
+    for folder, manifest, data in _set_aside_manifests(archive_root):
+        if data is None and next(walk_files(folder / 'people', suffix='.md'), None) is None:
+            continue
+        photos = data.get('photos_held') or [] if data else None
+        records = data.get('records') if data else None
+        ids = [normalize_id(str(entry.get('id'))) for entry in records if isinstance(entry, dict)] \
+            if isinstance(records, list) else []
+        held[manifest] = HeldPhotos(
+            tuple(str(photo) for photo in photos if photo) if isinstance(photos, list) else None,
+            frozenset(rid for rid in ids if rid.startswith('p-')))
+    return held
+
+
+def held_photos_trouble(archive_root: str | Path) -> str:
+    """'' when every folder in `set-aside/` can say which photos stay home
+    (`read_held_photos`), else which cannot and what he can do. The shared
+    site and a packet stop with these words, since nothing else says who is
+    in those photos. A set-aside cut off part way has no MANIFEST.md yet."""
+    for manifest, held in read_held_photos(archive_root).items():
+        if held.photos is None:
+            path = Path(archive_root) / manifest
+            if (path.parent / SET_ASIDE_JOURNAL).is_file():
+                return unfinished_set_aside_text(archive_root, [path.parent])
+            there = path.is_file()
+            return (f'The list of photos that stay home (`photos_held:`) in {manifest} cannot be read'
+                    f'{"" if there else " (the file is gone)"}, so nobody can tell which photos show somebody '
+                    'living or private who was set aside there. Put the file back from your backup, or '
+                    f'{"correct" if there else "write"} it by hand: between a line ```yaml and a line ``` it says '
+                    '`photos_held:`, and under that a line like `- photos/1950s/picnic.jpg` for each photo '
+                    'that stays home.')
+    return ''
+
+
+def held_photos_moved(archive_root: str | Path, moves: dict[str, str]) -> list[tuple[Path, str, str]]:
+    """(the MANIFEST.md, its text now, its text to write) for each folder in
+    `set-aside/` that keeps home a file which is about to get another path,
+    from {its path: the new one}. The command that renames a scan writes
+    these with it, or the scan would be on the shared site: it is held by
+    its line under `photos_held:` (SPEC §21). Every other line stays as it is."""
+    moved = {file_path_key(old): held_photo_line(new) for old, new in moves.items()}
+    out = []
+    for manifest, held in read_held_photos(archive_root).items():
+        if moved.keys().isdisjoint(map(file_path_key, held.photos or ())):
+            continue
+        path = Path(archive_root) / manifest
+        text = read_text_exact(path)
+        lines, in_list = text.split('\n'), False
+        for n, line in enumerate(lines):
+            if re.match(r'[^\s#-]', line):
+                in_list = line.startswith('photos_held')
+            elif in_list and line.lstrip().startswith('- '):
+                with contextlib.suppress(Exception):    # a line that is no entry by itself
+                    entry = file_path_key(safe_load_yaml(line)[0])
+                    if entry in moved:
+                        lines[n] = line[:line.index('-')] + moved[entry] + ('\r' if line.endswith('\r') else '')
+        out.append((path, text, '\n'.join(lines)))
+    return out
+
+
 def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
     """{id: SetAside} for every person, source, event and claim set aside.
 
@@ -16249,17 +16382,9 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
     alike: lint, find, the photo catalog, stubs, reconcile and gedcom
     import. Never raises: no `set-aside/` folder, or one that will not
     open, is {}."""
-    base = Path(archive_root) / SET_ASIDE_DIR
-    try:
-        folders = sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith('.'))
-    except OSError:
-        return {}
     dated: list[tuple[str, str, dict[str, SetAside]]] = []
-    for folder in folders:
-        rel = f'{SET_ASIDE_DIR}/{folder.name}'
-        manifest = f'{rel}/{SET_ASIDE_MANIFEST}'
-        has_manifest = (folder / SET_ASIDE_MANIFEST).is_file()
-        data = _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST) if has_manifest else {}
+    for folder, manifest, said in _set_aside_manifests(archive_root):
+        rel, has_manifest, data = f'{SET_ASIDE_DIR}/{folder.name}', said is not None, said or {}
         m = _SET_ASIDE_DATE_RE.match(folder.name)
         date = _set_aside_day(data.get('date'), m.group(1) if m else '')
         here: dict[str, SetAside] = {}
@@ -16299,6 +16424,71 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
         live = live_record_ids(archive_root)
         out = {rid: entry for rid, entry in out.items() if rid not in live}
     return out
+
+
+class AsidePerson(NamedTuple):
+    """Somebody set aside, as their record in the folder has them: `living`
+    unless it says that they have died, and the `restricted:` values that
+    count for them (`by-request` for a record that cannot be read)."""
+    living: bool
+    markers: tuple
+
+
+def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> dict[str, AsidePerson]:
+    """{id: AsidePerson} for each person in what `read_set_aside` gives.
+
+    Their photos keep their code, and no record in `people/` says any more
+    that they are living or private, so a copy to share asks here. A record
+    merged into another is one person with it, as in the archive
+    (`person_is_living`, `restricted_with_survivors`)."""
+    living, marker, into = {}, {}, {}
+    for pid, entry in aside.items():
+        if pid.startswith('p-'):
+            path = Path(archive_root) / entry.folder / entry.path
+            marker[pid], trouble = read_restriction_marker(path)
+            meta = {} if trouble else read_record(path)['meta']
+            marker[pid] = 'by-request' if trouble else marker[pid]
+            living[pid] = normalize_living(meta.get('living'))
+            into[pid] = merge_pointer(meta.get('status'), meta.get('merged_into'))
+    survivors = merge_survivor_map({pid: kept for pid, kept in into.items() if kept}, set(living))
+    same: dict[str, list[str]] = {}
+    for pid in living:
+        same.setdefault(survivors.get(pid, pid), []).append(pid)
+    return {pid: AsidePerson('false' != living[pid] or 'false' != living[kept]
+                             or any(living[one] == 'true' for one in pids),
+                             tuple(marker[one] for one in pids))
+            for kept, pids in same.items() for pid in pids}
+
+
+def set_aside_photo_people(conn: sqlite3.Connection, archive_root: str | Path,
+                           aside: dict[str, SetAside]) -> dict[str, list[str]]:
+    """{photo, as a record writes its path: the people, as written, who are in
+    it or in another version of it though the photo catalog does not say so},
+    from the catalog and what `read_set_aside` gives: those with their own
+    code in it whom it ties to no photo, and those in the `people:` of a
+    set-aside record whose code it has.
+
+    `fha photoindex` ties no photo to a person set aside, and takes the people
+    of a record to be in its photos only while it is in the archive. The codes
+    stay in the photo, so the shared site (SPEC §21), a packet and the plan of
+    `fha set-aside` still know who is in it. Otherwise the photo, or a record
+    that lists it, would be free to show as soon as they went, and once they
+    are back, until `fha photoindex` runs again."""
+    rows = conn.execute('SELECT path, COALESCE(group_id, path), source_id FROM photos').fetchall()
+    groups = {path: group for path, group, _sid in rows}
+    people: dict[str, list[str]] = {}
+    for path, word in conn.execute(
+            "SELECT path, keyword FROM photo_keywords k WHERE TRIM(keyword) LIKE 'p-%' AND NOT EXISTS (SELECT 1 "
+            'FROM photo_people p WHERE p.path = k.path AND p.person_ref = LOWER(TRIM(k.keyword)))'):
+        if id_type_of(word) == 'P' and path in groups:
+            people.setdefault(groups[path], []).append(normalize_id(word))
+    for group, sid in {(group, normalize_id(sid)) for _path, group, sid in rows if sid}:
+        entry = aside.get(sid)
+        if entry and entry.path:
+            with contextlib.suppress(Exception):    # one that will not read names nobody
+                people.setdefault(group, []).extend(link_field_refs(read_record(
+                    Path(archive_root) / entry.folder / entry.path)['meta'].get('people')))
+    return {path.removeprefix('MISSING:'): people[group] for path, group, _sid in rows if group in people}
 
 
 def set_aside_words(entry: SetAside) -> str:
@@ -20454,6 +20644,18 @@ def claim_persons_with_roles(
     return [(pid, role)
             for pid in dict.fromkeys(claim_person_pids(claim, alias_map))
             for role in (all_roles.get(pid) or [None])]
+
+
+def claim_people_with_roles(
+    claim: dict, alias_map: dict[str, str] | None = None,
+) -> list[tuple[str, str | None]]:
+    """`claim_persons_with_roles`, then whoever only `roles:` names (lint
+    W133). The record names them all the same, so they count for what a
+    shared copy may show of it (`claim_people_verdict`)."""
+    pairs = claim_persons_with_roles(claim, alias_map)
+    named = {pid for pid, _role in pairs}
+    return pairs + [(pid, role) for pid, roles in claim_all_roles_by_person(claim, alias_map).items()
+                    if pid not in named for role in roles]
 
 
 def claim_spouse_pids(claim: dict, alias_map: dict[str, str] | None = None) -> set[str]:
@@ -25546,7 +25748,7 @@ def claim_subjects(claim_type: Any, persons_with_roles: Iterable[tuple[str, Any]
 
 def claim_people_verdict(claim_type: Any, persons_with_roles: Iterable[tuple[str, Any]], *,
                          withheld: Callable[[str], bool],
-                         restricted: Callable[[str], bool]) -> str:
+                         restricted: Callable[[str], bool], negated: bool = False) -> str:
     """Whether a shared copy shows one claim, judged by who it names: one of
     `CLAIM_SHOWN`, `CLAIM_UNWORDED`, `CLAIM_WITHHELD` (owner decisions
     2026-11-22 and 2026-11-23, SPEC §21).
@@ -25566,7 +25768,10 @@ def claim_people_verdict(claim_type: Any, persons_with_roles: Iterable[tuple[str
         would connect them to the family;
       - any other claim whose people it is about are all living or unknown;
       - a claim naming anyone restricted, `by-request` included, whatever
-        else it names: by-request is honored by every export path (§19).
+        else it names: by-request is honored by every export path (§19);
+      - a `negated` one that would lose its wording. "Thomas did not live in
+        Riverside" is told only by its wording: without it, a page would say
+        that he did.
 
     A claim naming nobody withheld is shown as it always was.
 
@@ -25584,9 +25789,10 @@ def claim_people_verdict(claim_type: Any, persons_with_roles: Iterable[tuple[str
         return CLAIM_SHOWN
     about = claim_subjects(claim_type, pairs)
     ctype = str(claim_type or '').strip().lower()
+    kept = CLAIM_WITHHELD if negated else CLAIM_UNWORDED
     if ctype in VITAL_SUBJECT_ROLES or ctype == 'relationship':
-        return CLAIM_WITHHELD if hidden & set(about) else CLAIM_UNWORDED
-    return CLAIM_UNWORDED if any(pid not in hidden for pid in about) else CLAIM_WITHHELD
+        return CLAIM_WITHHELD if hidden & set(about) else kept
+    return kept if any(pid not in hidden for pid in about) else CLAIM_WITHHELD
 
 
 def indexed_claim_verdict(conn: sqlite3.Connection, claim_id: str, claim_type: Any, *,
@@ -25599,6 +25805,111 @@ def indexed_claim_verdict(conn: sqlite3.Connection, claim_id: str, claim_type: A
             'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
             (claim_id,)))
     return claim_people_verdict(claim_type, pairs, withheld=withheld, restricted=restricted)
+
+
+# The kinds of record that can keep a page on the shared site though they name
+# somebody living: those that print a name, such as a census. Not a photo or an
+# `artifact` (a framed print, an heirloom), which picture the people they name;
+# not DNA; and not a kind the archive does not know (`photograph`, a typo lint
+# reports), which cannot say that it is a document.
+_PRINTED_SOURCE_TYPES = SOURCE_TYPES - {'photo', 'artifact', 'dna'}
+
+
+def record_keeps_its_page(source_type: Any, verdicts: Iterable[str],
+                          is_picture: Callable[[], bool]) -> bool:
+    """Whether a record that names somebody living keeps its page on the
+    shared site, for what it says of the dead (SPEC §21).
+
+    The census is part of a dead father's story though his son in it is
+    alive, and so is the obituary that names his living widow, whether the
+    claim that is kept names her (a census kept without its wording) or only
+    him (his death). A living son's own birth certificate has no such claim,
+    so it gets no page. `verdicts` is what `claim_people_verdict` says of each
+    accepted claim in the record that names somebody and is not marked
+    private.
+
+    A photo naming somebody living never does, since it pictures him, and nor
+    does a creative work that is a picture (`is_picture`, asked only of a
+    creative work: `creative_work_is_picture`). A record that names somebody
+    restricted has no page whatever else it says, which the caller asks.
+
+    The one rule for `fha site`, and for `fha set-aside`, which lists the
+    photos that such a record keeps home."""
+    kind = str(source_type or '').strip().lower()
+    return (kind in _PRINTED_SOURCE_TYPES and any(v != CLAIM_WITHHELD for v in verdicts)
+            and not (kind == 'creative-work' and is_picture()))
+
+
+# A creative work's forms (SPEC §14: its `subtype:`), matched word by word
+# (`_creative_form_words`). A work is written only when its form has a word
+# from the written list and none from the picture list
+# (`creative_work_is_picture`); any other form, or none, is held to the photo
+# rule when the work has a picture. The picture list also tells the two apart
+# for a form like "illustrated poem", and both lists say when a form is plural
+# ("Sketches by ...").
+_CREATIVE_PICTURE_FORMS = frozenset({
+    'drawing', 'painting', 'needlework', 'embroidery', 'sampler', 'sketch', 'portrait',
+    'watercolor', 'watercolour', 'etching', 'engraving', 'print', 'collage', 'cartoon',
+    'sculpture', 'carving', 'quilt', 'tapestry', 'photograph', 'canvas', 'charcoal',
+    'pastel', 'crayon', 'illustration', 'illustrated', 'silhouette', 'miniature',
+    'lithograph', 'woodcut', 'mural', 'picture', 'image'})
+_CREATIVE_WORD_FORMS = frozenset({
+    'poem', 'song', 'story', 'essay', 'memoir', 'hymn', 'verse', 'play', 'novel',
+    'lyric', 'lyrics', 'speech', 'sermon', 'diary', 'journal', 'letter', 'book'})
+_FORM_SPLIT_RE = re.compile(r'[\s_\-/,&]+')
+
+
+def _singulars(word: str) -> set[str]:
+    """A word as written and the singulars it may be the plural of:
+    "embroideries" embroidery, "sketches" sketch, "poems" poem."""
+    out = {word}
+    if len(word) > 3 and word.endswith('ies'):
+        out.add(word[:-3] + 'y')
+    if len(word) > 3 and word.endswith('es'):
+        out.add(word[:-2])
+    if len(word) > 3 and word.endswith('s'):
+        out.add(word[:-1])
+    return out
+
+
+def _creative_form_words(form: Any) -> set[str]:
+    """The words of a creative work's form to look up in the form lists:
+    each word split at spaces and hyphens, the whole form with those taken
+    out ("water colour" is watercolour), and the singulars of each
+    ("pencil sketches" gives sketch)."""
+    text = str(form or '').lower().strip()
+    words = [w for w in _FORM_SPLIT_RE.split(text) if w]
+    if len(words) > 1:
+        words.append(''.join(words))
+    return {s for w in words for s in _singulars(w)}
+
+
+def creative_form_is_plural(form: Any) -> bool:
+    """Whether a form names several works ("drawings", "speeches", "song
+    lyrics"): its last word is the plural of a listed form, or "lyrics"."""
+    last = ([w for w in _FORM_SPLIT_RE.split(str(form or '').lower().strip()) if w] or [''])[-1]
+    if last == 'lyrics':
+        return True
+    forms = _CREATIVE_PICTURE_FORMS | _CREATIVE_WORD_FORMS
+    return last not in forms and bool((_singulars(last) - {last}) & forms)
+
+
+def creative_work_is_picture(form: Any, files: Iterable[str]) -> bool:
+    """Whether a creative work is held to the photo rule, so a living person
+    it names keeps it home the way a photo of them does (SPEC §21): a drawing
+    of a living grandson pictures him.
+
+    Privacy errs toward home: a work is written (a poem, a song) only when a
+    word of its `form` (its `subtype:`) says so and no word names a picture.
+    Any other work (a drawing, a form no list knows, no `subtype:` at all)
+    follows the photo rule whenever one of its `files` is a picture, typed
+    words or not; with no picture it has only words to show, and the record
+    rule applies."""
+    words = _creative_form_words(form)
+    if words & _CREATIVE_WORD_FORMS and not words & _CREATIVE_PICTURE_FORMS:
+        return False
+    return any(PurePosixPath(path or '').suffix.lower() in PHOTO_EXTENSIONS | {'.jp2', '.pdf'}
+               for path in files)
 
 
 # ── AI-draft prose exclusion (the AGENTS.md AI-pass contract) ─────────────────

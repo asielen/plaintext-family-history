@@ -247,6 +247,7 @@ from _lib import (
     INDEX_SCHEMA_VERSION,
     PHOTOINDEX_CONFIG_KEY,
     PHOTOINDEX_PEOPLE_KEY,
+    PHOTOINDEX_SCANNED_KEY,
     PHOTOINDEX_SCAN_DUE_KEY,
     PHOTOINDEX_SCHEMA_VERSION,
     ExiftoolUnavailableError,
@@ -5337,6 +5338,7 @@ def run_scan(archive_root: Path, fha_config: dict, full: bool = False) -> Result
         # those commands must not claim the catalog has caught up.
         write_cache_meta(
             conn, PHOTOINDEX_CONFIG_KEY, photoindex_config_fingerprint(fha_config))
+        write_cache_meta(conn, PHOTOINDEX_SCANNED_KEY, time.strftime('%Y-%m-%d'))
         # A completed scan is what a schema upgrade's "scan due" waits for,
         # and - when this scan rescraped every photo for it - what the
         # face-region backfill waits for. A photo this scan could not read

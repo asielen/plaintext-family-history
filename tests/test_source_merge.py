@@ -32,6 +32,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -44,7 +45,7 @@ import views
 import wikitree
 from _lib import (EXIT_CLEAN, EXIT_ERRORS, EXIT_FAILURE, EXIT_WARNINGS,
                   ExiftoolUnavailableError, apply_private_fence, fha_launcher, load_fha_yaml,
-                  read_record)
+                  read_record, set_aside_manifest_block)
 
 KEEP = 's-2b3c4d5e6f'
 RETIRE = 's-7q2x9c4m1k'
@@ -535,6 +536,44 @@ class RefusalTests(MergeTestCase):
         retiree.write_text(retiree.read_text(encoding='utf-8')
                            .replace('c-6f7g8h9jka', 'c-1a2b3c4d5e'), encoding='utf-8')
         self.assertIn('on both records', self._refused(KEEP, RETIRE))
+
+
+class StaysHomeTests(MergeTestCase):
+    """Nora Pryor was set aside, and MANIFEST.md in her folder lists the scans
+    that stay off the family site for her. It goes by their paths, so a merge
+    that moves or renames one writes its line anew."""
+
+    PAGE, OWN = f'aunt-letter-copy-page-2_{RETIRE}.jpg', f'letter-from-aunt_{KEEP}.pdf'
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._letters()
+        self.manifest = self.archive / 'set-aside' / '2026-12-14_pryor' / 'MANIFEST.md'
+        self.manifest.parent.mkdir(parents=True)
+        self.manifest.write_text(set_aside_manifest_block(
+            '2026-12-14', 'No family of ours', 'fha set-aside p-wrpdnf9nhn', [{'id': 'p-wrpdnf9nhn'}],
+            extra={'photos_held': [f'documents/letter/{self.PAGE}', f'documents/letter/{self.OWN}',
+                                   'photos/1880/picnic.jpg']}), encoding='utf-8')
+
+    def test_the_list_gets_the_new_paths(self) -> None:
+        before, text = self._snapshot(), self.manifest.read_text(encoding='utf-8')
+        says = '  write the new path on the list of photos that stay home in set-aside/2026-12-14_pryor/MANIFEST.md\n'
+        rc, out, err = self._run(KEEP, RETIRE, '--dry-run')
+        self.assertEqual((rc, out.count(says)), (EXIT_CLEAN, 1), out + err)
+        self.assertEqual(self._snapshot(), before)
+        rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual((rc, out.count(says)), (EXIT_CLEAN, 1), out + err)
+        here = f'documents/letter/letter-from-aunt_{KEEP}'
+        self.assertEqual(self.manifest.read_text(encoding='utf-8'), text.replace(
+            f'- documents/letter/{self.PAGE}\n', f'- {here}/aunt-letter-copy-page-2_{KEEP}.jpg\n').replace(
+            f'- documents/letter/{self.OWN}\n', f'- {here}/{self.OWN}\n'))
+
+    def test_a_merge_that_fails_puts_the_list_back(self) -> None:
+        before = self._snapshot()['files']
+        with mock.patch.object(Path, 'unlink', side_effect=PermissionError('open in another program')):
+            rc, out, err = self._run(KEEP, RETIRE)
+        self.assertEqual(rc, EXIT_FAILURE, out + err)
+        self.assertEqual(self._snapshot()['files'], before)
 
 
 class RollbackTests(MergeTestCase):

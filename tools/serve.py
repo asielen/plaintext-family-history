@@ -2843,6 +2843,9 @@ def _verb_publish(state, kw, dry_run):
             return _heavy_busy_result(busy)
         result = state.site_mod.run_site(state.archive_root, out_dir, linked=False,
                                          dry_run=dry_run)
+    if not result.ok:
+        for why in result.get('messages') or []:    # why it was refused, which `fha site` prints itself
+            result.add('error', why)
     if dry_run:
         # Wireframe (home.html Publish dry run): tell the human when the
         # shareable snapshot was last built, so "rebuild or not" is judgeable.
