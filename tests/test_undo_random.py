@@ -656,10 +656,12 @@ class Round:
                 self.numbers += kept
                 self.states.append(now)
             else:
-                for name in reversed(sorted(now.keys() - self.states[-1].keys())
-                                     if getattr(trouble, 'lost', ()) else ()):
-                    # No more than a new file or folder had been made by then.
-                    (self.root / name).rmdir() if now.pop(name) == 'folder' else (self.root / name).unlink()
+                if getattr(trouble, 'lost', ()):
+                    # No more than a new file or folder had been made by then, or a mark set.
+                    for name in sorted(now.keys() - self.states[-1].keys(), reverse=True):
+                        (self.root / name).rmdir() if now[name] == 'folder' else (self.root / name).unlink()
+                    self.he_sets_the_marks(self.states[-1])
+                    now = photograph(self.root)
                 self.compare(self.states[-1], now, 'nothing was kept', dates=False)
                 self.states[-1] = now
 
@@ -709,6 +711,7 @@ class Round:
             elif result.ok:
                 if looks:
                     self.he_makes_right('\n'.join(m.text for m in result.messages), after)
+                    self.he_sets_the_marks(after)
                 self.compare(after, photograph(self.root), what, before,
                              stays=[m.text for m in result.messages if ' stays' in m.text])
                 return
@@ -748,8 +751,11 @@ class Round:
                 path.write_bytes(it[0])
                 os.utime(path, ns=(it[2], it[2]))
                 path.chmod(0o666 if it[1] else 0o444)
-        for name, it in want.items() if said.startswith('Taken back') else ():
-            # Nothing on the disk shows when a read-only mark was set.
+
+    def he_sets_the_marks(self, want: dict) -> None:
+        """The end of a log is lost, and nothing else shows when a read-only
+        mark was set."""
+        for name, it in want.items():
             if isinstance(it, tuple) and (path := self.root / name).is_file() and path.read_bytes() == it[0]:
                 path.chmod(0o666 if it[1] else 0o444)
 

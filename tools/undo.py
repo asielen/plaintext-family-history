@@ -2781,26 +2781,6 @@ def _above(path: str):
         yield path
 
 
-def _plan_folders(plan: '_Plan', disk: _Spot, homes: dict[str, tuple[_Item, _Spot]]) -> None:
-    """Move whole folders back where that can be done, taking along what he
-    has put in them since. `homes` says which: {its old path: (its item, where
-    it is now)}, and is left holding the ones that cannot be: another folder
-    has the old place now, so their files go home one by one."""
-    moving = True
-    while moving:
-        moving = False
-        for old, (own, spot) in sorted(homes.items(), key=lambda home: _depth(home[1][0])):
-            src, dst = spot.path, own.path
-            if (disk.find(dst) not in (None, spot) or _below(dst, src) is not None
-                    or any(folder in homes for folder in _above(old))):
-                continue
-            if not _at_home(src, dst):
-                plan.steps.append(('folder', src, dst))
-                disk.move(spot, dst)
-            del homes[old]
-            moving = True
-
-
 def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Plan:
     """Work out how to put a change back, from what is on the disk now.
 
@@ -2867,15 +2847,19 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
             spots[item.n] = disk.find(item.path, make=True)
             if item.spelled:
                 spots[item.n].name = item.spelled
-    homes = {_fold(own.path): (own, spots[k.n]) for n, k in where.items()
-             if found[k.n][0] == ('folder',) and (own := change.items[n - 1])}
-    for own, _spot in homes.values():
-        if _look(own.path) != _NONE:
-            disk.find(own.path, make=True)    # a new folder with the old name, perhaps
-    _plan_folders(plan, disk, homes)
-    file_by_file = {own.n for own, _spot in homes.values()}
+    # A folder goes home whole, the outer ones first, with what he has put in it
+    # since. When another one has its name, the files in it go home one by one.
+    one_by_one: dict[str, int] = {}
+    for own, spot in sorted(((change.items[n - 1], spots[k.n]) for n, k in where.items()
+                             if found[k.n][0] == ('folder',)), key=lambda home: _depth(home[0])):
+        there = disk.find(own.path, make=_look(own.path) != _NONE)
+        if there not in (None, spot) or any(folder in one_by_one for folder in _above(_fold(own.path))):
+            one_by_one[_fold(own.path)] = own.n
+        elif not _at_home(spot.path, own.path):
+            plan.steps.append(('folder', spot.path, own.path))
+            disk.move(spot, own.path)
     for item in sorted(changed, key=_depth):
-        if item.was == ('folder',) and (item.n not in where or item.n in file_by_file):
+        if item.was == ('folder',) and (item.n not in where or _fold(item.path) in one_by_one):
             there = disk.find(item.path)      # another folder, its name in another case perhaps
             if there is None or _at_home(there.path, item.path):
                 plan.steps.append(('make', item.path))
@@ -2978,7 +2962,7 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
     for item in sorted(changed, key=_depth, reverse=True):
         whose = found[item.n][1]
         if item.was != _NONE or found[item.n][0] != ('folder',) or _fold(at(item)) in were_there or (
-                where.get(whose) is item and whose not in file_by_file):
+                where.get(whose) is item and whose not in one_by_one.values()):
             continue
         if all(_fold(os.path.join(item.path, name)) in going for name in _names_in(item.path)):
             plan.tidy.append(('empty', at(item)))
