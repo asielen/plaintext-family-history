@@ -98,8 +98,10 @@ def _run(root: Path, *argv: str) -> tuple[int, str]:
 # What still looks through all record folders, by the function that lists
 # them. The update of the index makes the first two: `record_freshness_snapshot`
 # finds files changed by hand, `files_declaring` a second file with the same id.
-# The other two look through people/ alone.
-STAYS = {'record_freshness_snapshot', 'files_declaring',
+# When an update needs both for sources/, one listing serves both. The third
+# is the look for copies of what is being filed. The other two look through
+# people/ alone.
+STAYS = {'record_freshness_snapshot', 'files_declaring', 'source_record_path_manifest',
          'find_people_by_name',     # is there a person of this name already?
          'find_person_record_path'}     # does the person a fact names exist?
 
@@ -201,7 +203,7 @@ class CostTests(unittest.TestCase):
         self.cost('claim', _rid('c', 3), '--status', 'accepted', sources=1, people=0)
 
     def test_one_filed_document(self) -> None:
-        self.cost('process', 'inbox/letter-0.txt', '--type', 'letter', sources=2, people=1)
+        self.cost('process', 'inbox/letter-0.txt', '--type', 'letter', sources=1, people=1)
 
     def test_a_pile_of_five(self) -> None:
         self.cost('process', *(f'inbox/letter-{n}.txt' for n in range(5)), '--type', 'letter',

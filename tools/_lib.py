@@ -28286,7 +28286,8 @@ class RecordSnapshot(NamedTuple):
     manifest: dict[str, float]  # `record_path_manifest`
 
 
-def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
+def record_freshness_snapshot(archive_root: str | Path,
+                              sources: list | None = None) -> RecordSnapshot:
     """The record files the index reads, with their times, from one walk.
 
     Every command that reads the index first checks that it is current, and
@@ -28301,6 +28302,9 @@ def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
     `newest_record_mtime_with_unreadable_dirs` and `record_path_manifest`
     are now views of this, so the watermark and the file list cannot
     disagree about which files count.
+
+    A list handed in as `sources` receives what `_scan_md_entries` gave for
+    sources/, for a caller that looks at those files next.
     """
     archive_root = Path(archive_root)
     unreadable: list[Path] = []
@@ -28311,6 +28315,8 @@ def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
         for rel, entry in _scan_md_entries(archive_root / top, on_error=on_error):
             name = entry.name
             key = f'{top}/{rel}{name}'
+            if sources is not None and top == 'sources':
+                sources.append((rel, entry))
             if top == 'places':
                 # A place page sits directly in places/ (`is_place_note_path`).
                 if rel:
