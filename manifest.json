@@ -2341,7 +2341,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "a3c762b84e3de9dbe485fb4457abe05f4616b4f102422423842ac12b64d93deb",
+      "sha256": "b9ef175a8cf1f892e1ee536350d5b95c3488283532aa24fb839a6e509e43d61b",
       "spec_version": "2.98",
       "src": "tools/serve.py"
     },
@@ -2362,7 +2362,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "635e5570fcbffb41addb1ed8658cd9b2af2bc7c12d022ef856eda111b96ed4ef",
+      "sha256": "2404d6970da9b4224a256e832b425ce85de61e78d760862113ce7a4ecddd41cd",
       "spec_version": "2.98",
       "src": "tools/site.py"
     },
@@ -2383,7 +2383,7 @@
     {
       "path": ".fha/tools/site_changes.py",
       "category": "operating",
-      "sha256": "a614227f071ffacd817be077d3db154ade9c3ea0495af11cc793dfab2f895b68",
+      "sha256": "511ad91df090fc195350dc531d13577a91ca5330a06b9a43f6cc54f7e2655618",
       "spec_version": "2.98",
       "src": "tools/site_changes.py"
     },
@@ -2418,7 +2418,7 @@
     {
       "path": ".fha/tools/site_journal.py",
       "category": "operating",
-      "sha256": "044221dbe47055fed3399ecb5e27aecb98b7d5e6928415f7002e2b87b5c19dc0",
+      "sha256": "1eccfbe4c97dd541b469bd544c1dfd88232bc7ec7762c9ca5e6c8ba23c728568",
       "spec_version": "2.98",
       "src": "tools/site_journal.py"
     },
@@ -2649,7 +2649,7 @@
     {
       "path": ".fha/tools/templates/base.html",
       "category": "operating",
-      "sha256": "13e563f94d4009d255d774d03886bb4287dc9fb7826dd2f5d05eb7428ad96b42",
+      "sha256": "319e65738e09fc0cc6be628ea7c4abe5f0e883f56e95daccaef715eba5345217",
       "spec_version": "2.98",
       "src": "tools/templates/base.html"
     },
@@ -3125,7 +3125,7 @@
     {
       "path": ".fha/tools/templates/workbench/_servebar.html",
       "category": "operating",
-      "sha256": "7ab4f4959effd9f47709b1dc51baa081811419606fbd60318941393eae53f12e",
+      "sha256": "1f5b2b7ce5f1e270d78d8a72efb8cad9fa7e6da1b4279874bf9e59ecd10070c3",
       "spec_version": "2.98",
       "src": "tools/templates/workbench/_servebar.html"
     },
@@ -3294,7 +3294,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "fa1a5f30db57d0e330b57b84bfa02c0dfbe61a424386f737706ff53bdd15157d",
+      "sha256": "41b3b449d82469dc6f4665b38defa22265511b7e64e839e661e7fe5e23facb67",
       "spec_version": "2.98",
       "src": "TOOLING.md"
     },

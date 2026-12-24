@@ -10724,14 +10724,12 @@ class WorkbenchModeTests(_Base):
     and NONE of it may leak into a standalone or plain-linked build (the plan-17
     symmetry rule). Also: workbench requires linked."""
 
-    _CTX = {'port': 8765, 'csrf_token': 'abc123', 'review_count': 2, 'inbox_count': 1}
-
     def _run_wb(self, *, workbench=True, linked=True):
         self.conn.commit()
         future = time.time() + 5
         os.utime(self.archive_root / '.cache' / 'index.sqlite', (future, future))
         return site.run_site(self.archive_root, self.out_dir, linked=linked,
-                             workbench=workbench, workbench_context=self._CTX)
+                             workbench=workbench)
 
     def test_workbench_requires_linked(self):
         self.conn.commit()
@@ -11315,7 +11313,6 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
     is never named, and the shared site never carries any of it."""
 
     THOMAS = 'p-de957bcda1'
-    CTX = {'port': 8765, 'csrf_token': 'abc123', 'review_count': 0, 'inbox_count': 0}
     HOSTS = ('familysearch.org/search', 'sse.dll', 'findagrave.com/memorial/search',
              'geneteka', 'myheritage.com/research', 'findmypast', 'billiongraves',
              'loc.gov/collections/chronicling-america', 'newspapers.com/search',
@@ -11344,7 +11341,7 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
         """The shared build of the unchanged example (tests/example_site.py),
         in the mode asked for: read only."""
         from example_site import example_site
-        out, res = example_site(site, linked=linked, workbench=self.CTX if workbench else None)
+        out, res = example_site(site, linked=linked, workbench=workbench)
         self.assertEqual(res['status'], 'ok', res['messages'])
         return out
 
@@ -11360,8 +11357,7 @@ class WorkbenchSearchLinksTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             index_mod.build_index(self.root, {})
         out = self.tmp / ('out-' + '-'.join(sorted(mode)) + str(len(list(self.tmp.iterdir()))))
-        extra = {'workbench_context': self.CTX} if mode.get('workbench') else {}
-        res = site.run_site(self.root, out, **mode, **extra)
+        res = site.run_site(self.root, out, **mode)
         self.assertEqual(res['status'], 'ok', res['messages'])
         return out
 

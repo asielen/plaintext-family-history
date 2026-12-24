@@ -56,7 +56,8 @@ Code map:
   _cached_review_data       - the review queue, kept until the next write
   _cached_review_count / _cached_inbox_count / _counts - the servebar counts
   _review_page              - one page of /review (next/previous links)
-  _workbench_context        - the bar/CSRF/counts baked into every page
+  _workbench_context        - the bar/CSRF/counts of a page serve draws itself
+  _fill_page                - the same, put into a built page as it is sent
   gather_review / gather_inbox - the two serve-rendered pages' data
   VERBS + _verb_*           - the /api/run parity table (the one mutation door)
   _asked_on_the_page        - a claim refused with a question this page has no
@@ -138,6 +139,7 @@ configure_utf8_stdout()
 # The engines serve drives in-process. Front-door imports (see module docstring).
 import site_home  # noqa: E402 - the home page words, written the same way as `fha site home`
 import site_css  # noqa: E402 - the owner's extra style sheets, linked on its pages too
+import site_journal  # noqa: E402 - copying the pages on show, for a quick build
 import site_sections  # noqa: E402 - page types for the workbench pages
 import capture  # noqa: E402
 import claim  # noqa: E402
@@ -335,6 +337,9 @@ class ServeState:
         self.fha_config = fha_config
         self.port = port
         self.csrf_token = secrets.token_hex(16)
+        # Which session built the pages on disk (`.built`, `.session`). Not
+        # a secret, unlike the token, which is never written to disk.
+        self.session_id = secrets.token_hex(8)
         self.lock = threading.Lock()
         self.site_mod = _load_site_module()
         # Two folders the pages are built into in turn (see `snapshot_dir`):
@@ -366,6 +371,7 @@ class ServeState:
         # missing `.built` marker as unconditionally stale before this is
         # ever consulted, so None here never needs its own special case.
         self._snapshot_manifest: dict[str, float] | None = None
+        self._snapshot_newest = 0.0   # the newest time among them, folders included
         self._manifest_memo: tuple[float, dict] | None = None
         # Whether this session has built the pages on disk. Kept apart from
         # the `.built` marker, which every save deletes to force a rebuild:
@@ -398,6 +404,7 @@ class ServeState:
         self._build_running = False
         self._build_started_at = 0.0
         self._build_started_mono = 0.0
+        self._quick_restarts = 0      # in a row (`_MAX_QUICK_RESTARTS`)
         self._last_build_result: Result | None = None
         self._last_build_seconds: float | None = None
         # A build that failed, with what it was built from: (write count,
@@ -413,11 +420,11 @@ class ServeState:
         self._index_ready = threading.Event()
         self._index_ready.set()
         self.index_lock = threading.RLock()
-        # The security token and port the pages on show were built with.
-        # Pages left by the previous session are shown at once (with this
-        # session's token put in) while fresh ones build; see `_adopt_pages`.
-        self.snapshot_token: str | None = None
-        self.snapshot_port: int | None = None
+        # Pages left by the previous session are shown at once while fresh
+        # ones build (`_adopt_pages`). `snapshot_counts` is the review and
+        # inbox counts of the pages on show, put in as a page is sent.
+        self.pages_adopted = False
+        self.snapshot_counts: tuple[int, int] | None = None
         self.snapshot_built_on = ''
         self._adopt_pages()
 
@@ -440,26 +447,24 @@ class ServeState:
         """Take on the pages an earlier session finished building, if any.
 
         `.session` (written beside the pages by every finished build, and
-        never deleted by a save) records the token and port they carry. With
-        it, those pages can be shown at once, the token swapped for this
-        session's (`_page_for_this_session`), while a fresh build runs: on a
-        large archive the workbench opens in seconds instead of after a
-        full rebuild."""
+        never deleted by a save) says they are whole, with their counts and
+        the day they were built. With it, those pages can be shown at once,
+        this session's values put in as they are sent (`_fill_page`), while a
+        fresh build runs: on a large archive the workbench opens in seconds
+        instead of after a full rebuild."""
         session_file = self.snapshot_dir / '.session'
         try:
-            lines = session_file.read_text(encoding='utf-8').splitlines()
-            token = lines[0].strip()
-            port = int(lines[1].strip())
-            built_on = lines[2].strip() if len(lines) > 2 else ''
-        except (OSError, IndexError, ValueError):
-            return
-        if not re.fullmatch(r'[0-9a-f]{32}', token):
+            _session, counts, built_on = session_file.read_text(encoding='utf-8').splitlines()[:3]
+        except (OSError, ValueError):
             return
         if not (self.snapshot_dir / 'index.html').is_file():
             return
-        self.snapshot_token = token
-        self.snapshot_port = port
-        self.snapshot_built_on = built_on
+        self.pages_adopted = True
+        self.snapshot_built_on = built_on.strip()
+        # Pages from tools that wrote the counts into them name none here.
+        if re.fullmatch(r'\d+ \d+', counts):
+            review, inbox = counts.split()
+            self.snapshot_counts = (int(review), int(inbox))
 
     @property
     def site_title(self) -> str:
@@ -656,11 +661,10 @@ def _snapshot_input_manifest_cached(state: ServeState) -> dict[str, float]:
 def snapshot_is_stale(state: ServeState) -> bool:
     """True when the snapshot is missing, older than the newest record input,
     built by a DIFFERENT serve process, or the #48 path manifest disagrees
-    with a fresh listing. The session check matters because the per-process
-    CSRF token is baked into the snapshot's pages: a restarted serve mints a
-    new token, so a snapshot left by the previous session would 403 every
-    Apply until something else invalidated it. The marker records which
-    session built it; a marker from another session is always stale.
+    with a fresh listing. The session check matters because the path
+    manifest is kept in memory only: a record deleted while serve was closed
+    would otherwise go unseen. The marker records which session built it; a
+    marker from another session is always stale.
 
     #48: the mtime watermark (`_newest_input_mtime_cached`) is ADDITIVE with
     the manifest check, never replaced by it - a DELETED record never raises
@@ -680,7 +684,7 @@ def snapshot_is_stale(state: ServeState) -> bool:
         marker_session = state.marker.read_text(encoding='utf-8').splitlines()[0].strip()
     except (OSError, IndexError):
         return True
-    if marker_session != state.csrf_token:
+    if marker_session != state.session_id:
         return True
     # A save that landed while these pages were being built is not in them
     # (the build runs beside saves - see `ensure_snapshot`).
@@ -688,7 +692,10 @@ def snapshot_is_stale(state: ServeState) -> bool:
         return True
     if datetime.date.fromtimestamp(built) != datetime.date.today():
         return True
-    if _newest_input_mtime_cached(state) > built:
+    # Newer than the pages, and than anything they were built from: a record
+    # a wrong clock dated in the future stays newer than every build, and
+    # the listing below sees each change to it.
+    if _newest_input_mtime_cached(state) > max(built, state._snapshot_newest):
         return True
     current_manifest = _snapshot_input_manifest_cached(state)
     return manifest_has_changed(manifest_diff(state._snapshot_manifest, current_manifest))
@@ -835,6 +842,11 @@ def _build_loop(state: ServeState) -> None:
                     'error', f'the workbench pages could not be rebuilt ({e}) - '
                              'see the terminal fha serve runs in.')
             status = result.data.get('status') if result is not None else None
+            if status == 'records-moving':
+                # Nothing was written. Begin again with the index caught up.
+                state._quick_restarts += 1
+                continue
+            state._quick_restarts = 0
             if result is not None and result.ok and status != 'busy':
                 state._last_build_seconds = time.monotonic() - started
             if result is not None and not result.ok and status != 'busy':
@@ -904,6 +916,7 @@ def _build_once(state: ServeState) -> Result | None:
             # Listed after the build, as it was, the edit was taken in and
             # lost.
             write_gen = state.write_gen
+            newest = _newest_input_mtime(state)
             manifest = _snapshot_input_manifest(state)
             # A record edited outside serve (a text editor save, a git checkout)
             # is exactly what makes `snapshot_is_stale` true in the first place -
@@ -939,44 +952,40 @@ def _build_once(state: ServeState) -> Result | None:
 
     result: Result | None = None
     try:
-        review_count, inbox_count = _counts(state)
-        ctx = {
-            'port': state.port,
-            'csrf_token': state.csrf_token,
-            'review_count': review_count,
-            'inbox_count': inbox_count,
-        }
-        result = _build_snapshot_pages(state, out_dir, ctx)
+        counts = _counts(state)
+        result = _build_snapshot_pages(state, out_dir)
     finally:
         # The heavy-run lock is let go under `state.lock` (see above),
         # however the build ended.
         with state.lock:
             try:
                 if result is not None and result.ok and result.data.get('status') != 'working-copy':
-                    _show_new_pages(state, out_dir, write_gen, manifest, stamp)
+                    _show_new_pages(state, out_dir, write_gen, manifest, stamp, counts)
+                    state._snapshot_newest = newest
             finally:
                 held.close()
     return result
 
 
 def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int,
-                    manifest: dict[str, float], stamp: float) -> None:
+                    manifest: dict[str, float], stamp: float, counts: tuple[int, int]) -> None:
     """Switch to the pages just built in `out_dir` and stamp them current
     as of `stamp`, built from `manifest` (both taken before the build read
-    anything - see `_build_once`). Caller holds `state.lock`."""
+    anything - see `_build_once`), with `counts` in their bar. Caller holds
+    `state.lock`."""
+    # Kept through saves, so the next session can show these pages while it
+    # builds its own (`_adopt_pages`). Written before the switch, so stopping
+    # at any moment leaves a whole folder for that session to start from.
+    today = datetime.date.today().isoformat()
+    (out_dir / '.session').write_text(f'{state.session_id}\n{counts[0]} {counts[1]}\n{today}\n',
+                                      encoding='utf-8')
     _switch_to(state, out_dir)
-    # First line: the building session's token (see snapshot_is_stale);
+    # First line: the building session (see snapshot_is_stale);
     # second: a human-readable build time for anyone poking at .cache. The
     # file's time is the build's start, which `snapshot_is_stale` compares.
-    state.marker.write_text(f'{state.csrf_token}\n{stamp}\n', encoding='utf-8')
+    state.marker.write_text(f'{state.session_id}\n{stamp}\n', encoding='utf-8')
     os.utime(state.marker, (stamp, stamp))
-    # The token and port these pages carry, kept through saves, so the next
-    # session can show them while it builds its own (`_adopt_pages`).
-    today = datetime.date.today().isoformat()
-    (out_dir / '.session').write_text(f'{state.csrf_token}\n{state.port}\n{today}\n',
-                                      encoding='utf-8')
-    state.snapshot_token = state.csrf_token
-    state.snapshot_port = state.port
+    state.snapshot_counts = counts
     state.snapshot_built_on = today
     state.pages_built_this_session = True
     state._snapshot_write_gen = write_gen
@@ -992,40 +1001,57 @@ def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int,
         state._manifest_memo = None
 
 
-def _build_snapshot_pages(state: ServeState, out_dir: Path, ctx: dict) -> Result:
-    """Write every workbench page into `out_dir`: today a full linked,
+# The notes kept beside the pages in their folder, never part of the site.
+_FOLDER_NOTES = ('.built', '.session')
+# How often in a row a quick build begins again because a record was saved
+# while it worked out what to draw, before every page is built instead.
+_MAX_QUICK_RESTARTS = 3
+
+
+def _build_snapshot_pages(state: ServeState, out_dir: Path) -> Result:
+    """Bring the workbench pages in `out_dir` up to date: a linked,
     workbench-mode `fha site` build.
 
-    THE HOOK for a targeted site build (#679): when `fha site` can rebuild
-    only the pages a change touched, call it here. `out_dir` is the folder
-    NOT on show (see `_build_once`), so a targeted build must start from a
-    copy of the pages on show (`state.snapshot_dir`), not from `out_dir`'s
-    older contents."""
-    return state.site_mod.run_site(
-        state.archive_root, out_dir,
-        linked=True, workbench=True, workbench_context=ctx,
-    )
+    `out_dir` is the folder NOT on show (see `_build_once`). It is first made
+    a copy of the pages on show, and the quick build (`site_changes`) then
+    draws only the pages the changes since reach; it builds every page when
+    it cannot tell. With nothing on show, or when the copy fails (a file held
+    open), every page is built. Status 'records-moving': a record was saved
+    while it worked out what to draw, and `_build_loop` begins again."""
+    for name in _FOLDER_NOTES:
+        (out_dir / name).unlink(missing_ok=True)
+    quick = (out_dir != state.snapshot_dir and _pages_on_show(state)
+             and state._quick_restarts < _MAX_QUICK_RESTARTS)
+    if quick:
+        try:
+            site_journal.copy_site(state.archive_root, state.snapshot_dir, out_dir, _FOLDER_NOTES)
+        except OSError as e:
+            print(f'fha serve: the pages on show could not be copied ({e}), so every page is '
+                  'built again.', file=sys.stderr)
+            quick = False
+    return state.site_mod.run_site(state.archive_root, out_dir, linked=True, workbench=True,
+                                   changed=quick)
 
 
 def _switch_to(state: ServeState, out_dir: Path) -> None:
     """Show the pages in `out_dir` from now on, and remember that for the
     next session. Caller holds `state.lock`."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    index = state._snapshot_dirs.index(out_dir)
-    if index != state._current:
-        # The old folder must never read as current again: its pages are
-        # rebuilt before they are shown next.
-        for name in ('.built', '.session'):
-            try:
-                (state.snapshot_dir / name).unlink()
-            except OSError:
-                pass
-        state._current = index
+    old_dir = state.snapshot_dir
+    state._current = state._snapshot_dirs.index(out_dir)
     try:
         state._current_pointer.parent.mkdir(parents=True, exist_ok=True)
         state._current_pointer.write_text(out_dir.name + '\n', encoding='utf-8')
     except OSError:
         pass   # the next session builds afresh; nothing is lost
+    if old_dir != out_dir:
+        # The old folder must never read as current again: its pages are
+        # rebuilt before they are shown next.
+        for name in _FOLDER_NOTES:
+            try:
+                (old_dir / name).unlink()
+            except OSError:
+                pass
 
 
 def _full_index_rebuild(state: ServeState) -> Result:
@@ -1131,28 +1157,37 @@ def _snapshot_building(rebuild: Result | None) -> bool:
 def _pages_on_show(state: ServeState) -> bool:
     """True when there are built pages fit to serve while a rebuild waits or
     runs: pages this session built, or pages the previous session finished
-    and left with their `.session` note (`ServeState._adopt_pages`), whose
-    security token is swapped for this session's as they are sent
-    (`_page_for_this_session`). Pages with no such note are never served
-    as they are: every Apply on them would be refused.
+    and left with their `.session` note (`ServeState._adopt_pages`). Pages
+    with no such note may be half written and are never served.
 
-    Read from `state.pages_built_this_session` / `state.snapshot_token`,
+    Read from `state.pages_built_this_session` / `state.pages_adopted`,
     never from the `.built` marker: every save deletes the marker to force a
     rebuild, and a save must not hide the pages."""
-    return ((state.pages_built_this_session or state.snapshot_token is not None)
+    return ((state.pages_built_this_session or state.pages_adopted)
             and (state.snapshot_dir / 'index.html').is_file())
 
 
-def _page_for_this_session(state: ServeState, page: bytes) -> bytes:
-    """`page` as this session must send it: pages the previous session built
-    carry its security token and port, swapped here for this session's, so
-    their buttons work. Pages this session built are sent as they are."""
-    token = state.snapshot_token
-    if token and token != state.csrf_token:
-        page = page.replace(token.encode('ascii'), state.csrf_token.encode('ascii'))
-        if state.snapshot_port and state.snapshot_port != state.port:
-            page = page.replace(f'127.0.0.1:{state.snapshot_port}'.encode('ascii'),
-                                f'127.0.0.1:{state.port}'.encode('ascii'))
+# What differs between two sessions, or two builds of the same records, is
+# left empty in the pages on disk (base.html, _servebar.html) and put in as a
+# page is sent. Each place is the first match on the page: the head and the
+# bar come before anything a record says, and a record's own words are
+# escaped, so they can never look like one. Whatever an older page holds
+# there is replaced.
+_TOKEN_PLACE = re.compile(rb'(<meta name="fha-csrf" content=")[^"]*')
+_PORT_PLACE = re.compile(rb'(<span>127\.0\.0\.1:)\d*(?= - this machine only)')
+_REVIEW_PLACE = re.compile(rb'(data-wb-counts="review">)\d*')
+_INBOX_PLACE = re.compile(rb'(data-wb-counts="inbox">)\d*')
+
+
+def _fill_page(state: ServeState, page: bytes) -> bytes:
+    """`page`, as read from disk, with this session's security token, its
+    port and the bar's counts put in. The files on disk never hold the
+    token."""
+    values = [(_TOKEN_PLACE, state.csrf_token), (_PORT_PLACE, state.port)]
+    if state.snapshot_counts is not None:
+        values += zip((_REVIEW_PLACE, _INBOX_PLACE), state.snapshot_counts)
+    for place, value in values:
+        page = place.sub(lambda m, v=value: m[1] + str(v).encode('ascii'), page, count=1)
     return page
 
 
@@ -1385,7 +1420,7 @@ def _extra_css_or_none() -> list[str]:
 
 def _workbench_context(state: ServeState, *, review_count: int | None = None,
                        inbox_count: int | None = None) -> dict:
-    """The bar/CSRF/counts baked into every rendered page.
+    """The bar/CSRF/counts of a page serve draws itself (/review, /inbox).
 
     `review_count`/`inbox_count` let a caller that already gathered one
     queue's items this request (the /review and /inbox routes themselves,
@@ -3544,7 +3579,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._refuse_failed_rebuild(rebuild, path)
                 return
             resolved = _resolve_snapshot_request(self.state, path)
-            # Only a page carries a session's security token. Style sheets,
+            # Only a page is filled in for this session. Style sheets,
             # scripts and pictures are served as they are, whoever built
             # them: /review and /inbox are drawn live and need them.
             is_page = resolved is None or resolved.suffix.lower() in ('.html', '.htm')
@@ -3562,17 +3597,15 @@ class _Handler(BaseHTTPRequestHandler):
             if resolved is None:
                 self._not_found()
                 return
-            if is_page and (busy or building or _tools_updated()
-                            or (self.state.snapshot_token or self.state.csrf_token)
-                            != self.state.csrf_token):
-                # The page as last built, with this session's token in it and
+            if is_page:
+                # The page as last built, with this session's values in it and
                 # the note it needs (`_send` adds the one about updated tools).
                 try:
                     page = resolved.read_bytes()
                 except OSError:
                     self._not_found()
                     return
-                page = _page_for_this_session(self.state, page)
+                page = _fill_page(self.state, page)
                 if busy:
                     page = _with_busy_note(page, busy)
                 elif building:

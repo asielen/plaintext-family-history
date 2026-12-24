@@ -11065,6 +11065,16 @@ def _decode_page_value(value):
 _HIDE_TEMPLATE = {'persons': 'person.html', 'sources': 'source.html', 'places': 'place.html'}
 
 
+def _lived_apart(a: dict | None, b: dict | None) -> bool:
+    """Did one of two people die before the other was born, by what
+    `_lib.person_life_dates` says of each?"""
+    for first, then in ((a or {}, b or {}), (b or {}, a or {})):
+        died, born = first.get('died'), then.get('born')
+        if died and born and died[1] and born[0] and died[1] < born[0]:
+            return True
+    return False
+
+
 class _SiteBuilder:
     """Holds the shared state for one site build and renders every page.
 
@@ -11090,7 +11100,6 @@ class _SiteBuilder:
         *,
         linked: bool,
         workbench: bool = False,
-        workbench_context: dict | None = None,
         derivative_cache: _DerivativeCache | None = None,
         picture_pool: bool = True,
     ) -> None:
@@ -11117,7 +11126,6 @@ class _SiteBuilder:
         # ever leaks into a standalone build: every branch is guarded on
         # self.workbench, which is False for both `fha site` modes.
         self.workbench = workbench
-        self.workbench_context = workbench_context or {}
         # Where a page says one thing on the shared site and another in the
         # preview, the render holds a marked slot and each site's words are
         # filled in when the page is written (`_slot`, `site_slots`). Set up
@@ -13588,8 +13596,11 @@ class _SiteBuilder:
         The next build that can read the catalog writes every photo page and
         gallery again (this build keeps no fingerprints for them), and every
         record page built meanwhile, which has no photos from the catalog
-        (`photos_held` on its record, `site_changes.plan_changed_build`)."""
-        if (plan is None or plan.resume or plan.all_shared or self.photos_status != 'stale'
+        (`photos_held` on its record, `site_changes.plan_changed_build`).
+
+        Never in the workbench: its quick build leaves exactly what a full
+        build would, which has no photo section then (`site_changes.photos_gone`)."""
+        if (self.workbench or plan is None or plan.resume or plan.all_shared or self.photos_status != 'stale'
                 or plan.photo_links_changed
                 or any(key.startswith(('ph:', 'g:')) for key in plan.outside_changed)
                 or not (any(key.startswith(('ph:', 'g:')) for key in plan.units)
@@ -15951,8 +15962,10 @@ class _SiteBuilder:
                                           | {_posix_rel(f, self.out_dir) for f in unit['files']})
                     rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
                     rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
-                    if 'no_catalog' in rec and unit.get('asked'):
-                        rec['no_catalog'] = sorted(set(rec['no_catalog']) | unit['asked'])
+                    kept = 'no_catalog' if 'no_catalog' in rec else 'asked'
+                    if kept in rec and unit.get('asked'):
+                        rec[kept] = sorted(set(rec[kept]) | unit['asked'])
+                    rec['counts'] = sorted(unit.get('counts', ()))
                 rows_html = site_sections.label_sections(
                     self._filled(tmpl.render(rows=rows).strip(), path.name))
                 if not self.workbench:
@@ -16118,6 +16131,33 @@ class _SiteBuilder:
             lid = normalize_id(str(r['place_id']))
             if self._place_is_small(lid):
                 out.update(other for other, *_rest in self._facts_at_place(lid))
+        out.discard(sid)
+        return {o for o in out if o in self.source_pages}
+
+    def sources_that_would_list(self, sid: str) -> set[str]:
+        """Of those, the ones close enough to name this record now: of the
+        same event, or with a claim at the same small place within the years
+        "Same place and time" allows (`_near_at_place`). A page looks for
+        others near every claim it shows, one not accepted too, so any claim
+        counts here. The workbench's quick build writes them again."""
+        if sid not in self.source_pages:
+            return set()
+        out = {normalize_id(str(o)) for eid in self._events_of_source(sid)
+               for o in self.event_views[eid].sources}
+        for r in self.conn.execute(
+                'SELECT DISTINCT place_id FROM claims WHERE source_id = ? AND place_id IS NOT NULL',
+                (sid,)):
+            lid = normalize_id(str(r['place_id']))
+            mine = {(f[1], f[2]) for f in self._facts_at_place(lid) if f[0] == sid}
+            if not mine or not self._place_is_small(lid):
+                continue
+            for c in self.conn.execute(
+                    'SELECT source_id, date_min, date_max FROM claims WHERE place_id = ? '
+                    'AND source_id IS NOT NULL AND date_min IS NOT NULL', (r['place_id'],)):
+                lo, hi = _year_of(c['date_min']), _year_of(c['date_max'] or c['date_min'])
+                if lo is not None and hi is not None and any(
+                        max(a - hi, lo - b) <= 5 for a, b in mine):
+                    out.add(normalize_id(str(c['source_id'])))
         out.discard(sid)
         return {o for o in out if o in self.source_pages}
 
@@ -23370,6 +23410,14 @@ class _SiteBuilder:
             self._footnote_number(sid)          # ensure every person-source is numbered
         return self._footnote_list(page_dir)
 
+    def _note_on_page(self, what: str, rid: str) -> None:
+        """Keep in the build record of the page being built that it shows
+        something of record `rid`, under `what`: 'about', a person named in a
+        record's row; 'counts', a record listed with its counts. The quick
+        build draws the page again when that changes (`site_changes`)."""
+        if self._unit is not None:
+            self._unit.setdefault(what, set()).add(rid)
+
     def _about_others(self, pid: str, others: list[str]) -> str:
         """What a Records row says in place of its count of facts when the
         record says nothing about the page's person and does not name them
@@ -23377,6 +23425,8 @@ class _SiteBuilder:
         "About Margaret Quarles", the first person it is about who has a
         page, else "No facts about Hiram", so no row is left blank."""
         for other in others:
+            # A new name for them, or a page they gain, changes the words.
+            self._note_on_page('about', self._merge_survivor(other))
             meta = self.person_meta.get(other)
             if meta is not None and other in self.person_pages and other != pid:
                 name = self._shown_row(meta)['name']
@@ -25707,8 +25757,8 @@ class _SiteBuilder:
     def _person_photo_rows(self, pid: str) -> list:
         """The catalog rows of the photos `pid` is in (`photo_people`),
         present files only; the person strip and gallery both read them."""
+        self._ask_catalog(pid)
         if self.photos_conn is None:
-            self._ask_catalog(pid)
             return []
         try:
             return self.photos_conn.execute(
@@ -25742,8 +25792,8 @@ class _SiteBuilder:
         `targets` (person, event or place ids), every version of the group,
         so the strip can pick its primary. Present files only."""
         wanted = {normalize_id(str(t)) for t in targets if t}
+        self._ask_catalog(*wanted)
         if self.photos_conn is None or not wanted:
-            self._ask_catalog(*wanted)
             return []
         by_key = self._catalog_rows_by_key()
         index = self._related_photo_keys()
@@ -25923,12 +25973,12 @@ class _SiteBuilder:
         and its gallery both read them, under the strips' rule
         (`_photo_strip_keep`), so a photo taken on the farm with a living
         grandchild in it stays off the shared page."""
+        if self._unit is not None and (self.workbench or self.photos_conn is None):
+            # The places and records whose photos the page would show.
+            if scope is None:
+                scope, claim_rows = self._place_scope_claims(lid)
+            self._ask_catalog(lid, *scope, *self._place_photo_sources(scope, claim_rows))
         if self.photos_conn is None:
-            if self._unit is not None:
-                # The places and records whose photos the page would show.
-                if scope is None:
-                    scope, claim_rows = self._place_scope_claims(lid)
-                self._ask_catalog(lid, *scope, *self._place_photo_sources(scope, claim_rows))
             return []
         if scope is None:
             scope, claim_rows = self._place_scope_claims(lid)
@@ -25963,7 +26013,7 @@ class _SiteBuilder:
         pictures (as the event reader lists them) and the photos marked
         `RELATED: e-…` for it."""
         view = self.event_views.get(eid)
-        if view is not None and self.photos_conn is None:
+        if view is not None:
             self._ask_catalog(eid, *(f'path:{path}' for _sid, path in view.photos))
         if view is None or self.photos_conn is None:
             return []
@@ -26020,7 +26070,7 @@ class _SiteBuilder:
         about none of these shows what a full build shows
         (`site_changes.photos_back`). Raises sqlite3.DatabaseError when the
         catalog cannot be read."""
-        conn = self.photos_conn
+        conn = self.photos_conn or self.photos_gate_conn
         out: set[str] = set()
         for (ref,) in conn.execute('SELECT DISTINCT person_ref FROM photo_people'):
             if ref:
@@ -26033,8 +26083,10 @@ class _SiteBuilder:
                 out.add(normalize_id(f'path:{_live_alias(path)}'))
                 out.add(normalize_id(f'path:{path}'))
                 out.add(site_changes.catalog_name_key(_live_alias(path)))
-        for m in self._photo_marks().values():
-            out |= {normalize_id(str(t)) for t in m['related']}
+        for (keyword,) in conn.execute('SELECT DISTINCT keyword FROM photo_keywords'):
+            target = related_keyword_target(keyword)
+            if target:
+                out |= {normalize_id(str(target)), normalize_id(self._merge_survivor(target))}
         return out
 
     def _catalog_files(self) -> set[str]:
@@ -26044,7 +26096,8 @@ class _SiteBuilder:
         out of date is checked again (`site_changes.photos_back`). Raises
         sqlite3.DatabaseError when the catalog cannot be read."""
         out: set[str] = set()
-        for (path,) in self.photos_conn.execute('SELECT path FROM photos'):
+        conn = self.photos_conn or self.photos_gate_conn
+        for (path,) in conn.execute('SELECT path FROM photos'):
             if not path:
                 continue
             try:
@@ -28122,8 +28175,8 @@ class _SiteBuilder:
         biggest face, then the path."""
         if linked or not _PIL_AVAILABLE:
             return None   # a linked preview makes no pictures (TOOLING §12)
+        self._ask_catalog(pid)
         if self.photos_conn is None:
-            self._ask_catalog(pid)
             return None
         meta = self.person_meta.get(pid)
         if meta is None or self._person_is_redacted(meta):
@@ -28839,13 +28892,13 @@ class _SiteBuilder:
             noted = self._noted_picture(ref)
             listed = None if noted else next(iter(self._listed_pictures(source)), None)
             ref = noted or listed or source
+        # By its file name, which is how the catalog finds a moved file, or
+        # by the S-id of a record that lists no picture.
+        if re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
+            self._ask_catalog(ref.strip())
+        elif ref.strip():
+            self._ask_catalog(site_changes.catalog_name_key(ref))
         if self.photos_conn is None:
-            # By its file name, which is how the catalog finds a moved file, or
-            # by the S-id of a record that lists no picture.
-            if re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
-                self._ask_catalog(ref.strip())
-            elif ref.strip():
-                self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
         found = catalog_photo_named(self.photos_conn, ref, source=source)
         if listed and (found or _MISSING_PREFIX).startswith(_MISSING_PREFIX) \
@@ -31579,8 +31632,8 @@ class _SiteBuilder:
         photo). Only the photos the person's own strip may show count
         (`_photo_strip_keep`), so a shared build counts no photo it holds
         back, and none showing a living or private person."""
+        self._ask_catalog(pid)
         if self.photos_conn is None:
-            self._ask_catalog(pid)
             return {}
         counts: dict[str, int] = {}
         for r in self._photo_strip_keep(self._person_photo_rows(pid), count_unmarked=False):
@@ -31728,12 +31781,7 @@ class _SiteBuilder:
         def lived_apart(other: str) -> bool:
             # Read on a shared build only from the birth and death records
             # the site may show, so a sealed record never decides who is drawn.
-            a, b = self._family_life(pid), self._family_life(other)
-            for first, then in ((a, b), (b, a)):
-                died, born = first['died'], then['born']
-                if died and born and died[1] and born[0] and died[1] < born[0]:
-                    return True
-            return False
+            return _lived_apart(self._family_life(pid), self._family_life(other))
         rows = []
         for other in set(src) | set(pho):
             meta = self.person_meta.get(other)
@@ -31766,6 +31814,13 @@ class _SiteBuilder:
                           's': n_src, 'p': n_pho, 'w': round(float(score), 2)})
         return len(rows), nodes
 
+    def swarm_ties(self, pid: str, others: list[str]) -> str:
+        """How the chart says each of `others` is related to the person, as
+        a short hash. A path of any length counts ("third cousin", "other
+        family"), so after a family tie changed the workbench's quick build
+        asks this of the charts it would keep (`site_changes`)."""
+        return site_shared.digest([self._swarm_group(pid, other) for other in others])
+
     def _person_shared_records(self, pid: str, page_dir: Path) -> dict | None:
         """The Family section's chart of everyone who shares records with
         the person, or None when nobody does.
@@ -31793,6 +31848,8 @@ class _SiteBuilder:
         count, nodes = self._twin_checked('_swarm_nodes', pid)
         if self._unit is not None:
             self._unit['swarm'] = [n['id'] for n in nodes]
+            if self.workbench:
+                self._unit['swarm_ties'] = site_shared.digest([(n['g'], n['rel']) for n in nodes])
         if not count:
             return None
         nodes = [dict(n, u=(_rel_href(self.persons_dir / _page_filename(n['id']), page_dir)
@@ -36176,6 +36233,8 @@ class _SiteBuilder:
         caller that counts them itself (a person's Records table)."""
         row = self.source_meta[sid]
         date = str(row['date_edtf'] or '').strip()
+        if counts:
+            self._note_on_page('counts', sid)
         return {
             'href': _rel_href(self.sources_dir / _page_filename(sid), page_dir),
             'title': row['title'] or fmt_id_display(sid),
@@ -37959,10 +38018,11 @@ class _SiteBuilder:
             self._menu_worked_out = True
             # Workbench chrome (serve only). base.html gates the serve bar, the
             # CSRF meta tag, the workbench assets, and the modal templates on
-            # `workbench`; the runtime values it needs (port, per-process CSRF
-            # token, review/inbox counts) are supplied by serve as
-            # workbench_context. Both stay absent (falsy) in every `fha site`
-            # build, so no chrome can leak into a shared snapshot.
+            # `workbench`, which stays absent (falsy) in every `fha site`
+            # build, so no chrome can leak into a shared snapshot. The values
+            # of one session (port, security token, review and inbox counts)
+            # are left empty: serve puts them in as it sends a page
+            # (`serve._fill_page`), so no page on disk holds the token.
             if self.workbench:
                 full['workbench'] = True
                 # Which vitals get a provisional (unsourced) slot, computed once
@@ -37971,7 +38031,6 @@ class _SiteBuilder:
                 # instead of hardcoding its own birth/death literal, so the two
                 # halves of the milestone feature cannot drift apart.
                 full['provisional_vital_fields'] = ' '.join(sorted(PROVISIONAL_VITAL_FIELDS))
-                full.update(self.workbench_context)
             # The drawn symbol beside the page's title (`_PAGE_SYMBOLS`); a
             # source page names its record tag in `page_symbol_stem`.
             # `_page_symbol.html` draws it.
@@ -38109,7 +38168,20 @@ class _SiteBuilder:
             self._stage('pictures')
             self._pictures_step()
         self._stage('sources')
-        for sid in self._in_order('s', self.source_pages):
+        sids = self._in_order('s', self.source_pages)
+        if plan is not None:
+            # The changed records first: a page kept as it was may list one
+            # with a count that has changed ("1 differs").
+            sids.sort(key=lambda sid: f's:{sid}' not in plan.rebuild)
+            changed = sum(f's:{sid}' in plan.rebuild for sid in sids)
+            for sid in sids[:changed]:
+                self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
+            plan.rebuild |= self._pages_with_changed_counts(plan, sids[:changed])
+            for name, prefix, ids in (('sources', 's', sids), ('persons', 'p', self.person_pages),
+                                      ('places', 'l', self.place_pages)):
+                status.expect(name, self._units_planned(prefix, ids, plan))
+            sids = sids[changed:]
+        for sid in sids:
             self._build_unit(f's:{sid}', self.build_source_page, sid, plan)
         self._fill_related_sources()
         self._journal_release_held()
@@ -38325,6 +38397,18 @@ class _SiteBuilder:
         return site_order.closest_first(
             ids, steps, None if kind == 'p' else self._names_on_records(kind))
 
+    def _pages_with_changed_counts(self, plan, built: list[str]) -> set[str]:
+        """The record pages a quick build would keep that list one of the
+        records just `built` with a count of its facts, or of those that
+        differ from a person's page, other than it has now."""
+        def counts(rec: dict) -> tuple:
+            return rec.get('claims', 0), rec.get('differ', 0)
+        moved = {sid for sid in built if f's:{sid}' in plan.units and f's:{sid}' in self.unit_log
+                 and counts(plan.units[f's:{sid}']) != counts(self.unit_log[f's:{sid}'])}
+        shown = {'s': self.source_pages, 'p': self.person_pages, 'l': self.place_pages}
+        return {key for key, rec in plan.units.items() if moved.intersection(rec.get('counts') or ())
+                and key not in plan.rebuild and key[2:] in shown.get(key[:1], ())}
+
     def _regather_leavings(self) -> None:
         """Pages built in the order of the family leave where each photo
         appears (`_photo_seen_on`) in that order. Gather it again in ID order,
@@ -38450,12 +38534,14 @@ class _SiteBuilder:
     def _ask_catalog(self, *ids) -> None:
         """The page being built (`_unit`) asked the photo catalog about these
         records (the photos they are in or tied to, a face cut from one, the
-        photo that is a record) while it could not answer: the catalog is
-        out of date, missing or unreadable, so the page shows none of it. Its
-        build record keeps them (`no_catalog`), so the first quick build that
-        can read the catalog rebuilds exactly the pages that asked about a
-        record the catalog now has photos for (`site_changes.photos_back`)."""
-        if self._unit is None or self.photos_conn is not None:
+        photo that is a record). When it could not answer (the catalog is out
+        of date, missing or unreadable) the page shows none of it, and its
+        build record keeps them as `no_catalog`, so the first quick build
+        that can read the catalog rebuilds exactly the pages that asked about
+        a record the catalog now has photos for (`site_changes.photos_back`).
+        When it could, the workbench's build record keeps them as `asked`,
+        for the build after it goes out of date (`site_changes.photos_gone`)."""
+        if self._unit is None:
             return
         self._unit.setdefault('asked', set()).update(
             normalize_id(str(i)) for i in ids if i)
@@ -38520,8 +38606,13 @@ class _SiteBuilder:
                 # that its pictures went unchecked against current tags no
                 # longer holds, and a full build would not give it.
                 rec = {**{k: v for k, v in rec.items() if k != 'no_catalog'},
+                       **({'asked': rec['no_catalog']} if self.workbench else {}),
                        'messages': [m for m in rec['messages']
                                     if not _is_unchecked_photo_warning(m)]}
+            elif 'asked' in rec and getattr(plan, 'photos_gone', None) is not None:
+                # Shows nothing of the catalog that went out of date: the
+                # same page a build without it makes.
+                rec = {**{k: v for k, v in rec.items() if k != 'asked'}, 'no_catalog': rec['asked']}
             self._replay_unit(key, rec)
             if not plan.resume:
                 # A quick build's journal lists every page of the folder; a
@@ -38562,6 +38653,10 @@ class _SiteBuilder:
             build(arg)
         except Exception as e:  # noqa: BLE001 - one record's failure must not end the build
             failed = e
+            # Its source numbers must not go on to the pages after it, which
+            # differ between a quick build and a full one.
+            self._footnotes = None
+            self._fn_on_page = False
         finally:
             self.status.unit_done()
             unit, self._unit = self._unit, None
@@ -38580,8 +38675,13 @@ class _SiteBuilder:
                 'reads': sorted(unit['reads']),
                 'walks': sorted(unit['walks']),
             }
+            for what in ('about', 'counts'):
+                if unit.get(what):
+                    rec[what] = sorted(unit[what])
             if 'swarm' in unit:
                 rec['swarm'] = unit['swarm']
+            if 'swarm_ties' in unit:
+                rec['swarm_ties'] = unit['swarm_ties']
             if self._photos_held:
                 # Built with no photo catalog to read: no row of photos.
                 rec['photos_held'] = True
@@ -38590,6 +38690,8 @@ class _SiteBuilder:
                 # asked it about (`_ask_catalog`), and, by being here, that
                 # its pictures were checked against no current tags.
                 rec['no_catalog'] = sorted(unit.get('asked', ()))
+            elif self.workbench:
+                rec['asked'] = sorted(unit.get('asked', ()))
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
             self._recordings_without_ffmpeg = recordings_before
@@ -39067,7 +39169,6 @@ class _SiteBuilder:
             'privacy:recording': {k: h(v) for k, v in self.recordings.items()},
             'privacy:speaker': {k: h(v) for k, v in self.speaker_sources.items()},
             'privacy:face_tags': grouped('SELECT person_id, tag FROM person_face_tags'),
-            'privacy:workbench': {str(k): h(v) for k, v in (self.workbench_context or {}).items()},
             'page:source': flags(self.source_pages),
             'page:person': flags(self.person_pages),
             'page:place': flags(self.place_pages),
@@ -39080,6 +39181,10 @@ class _SiteBuilder:
             'row:person_variant': grouped('SELECT person_id, variant FROM person_variants'),
             'row:place_name': grouped('SELECT place_id, alt_name FROM place_names'),
             'row:place_history': grouped('SELECT * FROM place_history'),
+            # The larger place each place is in, kept whole: the one a place
+            # was moved out of counts its people and records no longer.
+            'row:within': {lid: normalize_id(str(row['within']))
+                           for lid, row in self.place_meta.items() if row['within']},
             # The town each claim's place reads as (the place boxes beside a
             # person's timeline): a registry change can make the words "Easton,
             # New York" a different town, so the page of everyone whose
@@ -39093,13 +39198,83 @@ class _SiteBuilder:
             'row:event': {k: h(v) for k, v in self.event_views.items()},
             'row:newspapers': {'list': h(list(self._public_newspapers()))},
             'alias': {k: v for k, v in aliases.items()},
-            'kin:edge': grouped('SELECT person_id, rel, other_id, claim_id, date_start, date_end '
-                                'FROM relationships'),
+            # With the kind of tie its record gives ("step", "adoptive").
+            'kin:edge': grouped('SELECT r.person_id, r.rel, r.other_id, r.claim_id, r.date_start, '
+                                'r.date_end, c.subtype FROM relationships r '
+                                'LEFT JOIN claims c ON c.id = r.claim_id'),
+            # When each person was born and died, kept whole: a chart leaves
+            # out someone whose life never met the other's (`_swarm_rows`).
+            'row:life': self._life_decisions(),
             # The family-tree numbers count from the home person.
             'kin:anchor': {'anchor': h((self._kinship_anchor(), self._kinship_anchor()
                                         and self._shown_row(self.person_meta[
                                             self._kinship_anchor()])['name']))},
+            **(self.workbench_decisions() if self.workbench else {}),
         }
+
+    def workbench_decisions(self) -> dict[str, dict]:
+        """`site_decisions` for what only the workbench's pages show, whose
+        quick build leaves nothing for a full one, or what it asks more
+        closely: the family-name pages each person is on, their number in the
+        family tree (it counts from the home person, so it can change far
+        from the edit), the searches logged for them, the owner's family
+        guesses (`relationships:` with `status: hypothesis`, kept whole, since
+        a guess taken back must still reach the person it named), and the
+        year, which the completeness ring counts ages from."""
+        groups: dict[str, list] = {}
+        for g in self._surname_groups():
+            for pid in g['pids']:
+                groups.setdefault(pid, []).append([g['display'], g['slug']])
+        searches: dict[str, list] = {}
+        for r in self.conn.execute(
+                'SELECT person_id, date, repository, result FROM search_log ORDER BY date, rowid'):
+            searches.setdefault(str(r[0] or ''), []).append(list(r)[1:])
+        guesses: dict[str, list] = {}
+        for pid, row in self.person_meta.items():
+            path = self.archive_root / row['path']
+            try:
+                if b'hypothesis' not in path.read_bytes().lower():
+                    continue
+                meta = read_record(path, on_decode_error=_ignore_decode_error)['meta']
+            except Exception:  # noqa: BLE001 - an unreadable record adds no guesses
+                continue
+            ties = self._hypothesis_tie_ids_from_meta(meta, pid)
+            if ties:
+                guesses[pid] = [list(tie) for tie in ties]
+        numbers = {pid: self._ancestor_number_here(pid) for pid in self.person_pages}
+        return {'row:surname_groups': groups, 'row:search_log': searches, 'row:guess': guesses,
+                'row:family_number': {pid: n for pid, n in numbers.items() if n},
+                'row:year': {'year': _today()[:4]}}
+
+    def _life_decisions(self) -> dict[str, dict]:
+        """`site_decisions`' 'row:life': `_family_life` of everyone with a
+        birth or death on record."""
+        out = {}
+        for (pid,) in self.conn.execute(
+                'SELECT DISTINCT cp.person_id FROM claims c JOIN claim_persons cp '
+                "ON cp.claim_id = c.id WHERE c.type IN ('birth', 'death') AND c.status = 'accepted'"
+                ).fetchall():
+            life = {k: list(v) for k, v in self._family_life(pid).items() if v}
+            if life:
+                out[pid] = life
+        return out
+
+    def charts_parted(self, before: dict[str, dict], changed: set[str]) -> set[str]:
+        """Whose "who shares records" chart may gain or lose someone, now
+        that the dates of those `changed` are known otherwise than `before`
+        ('row:life' of the last build): the two of them share a record, and
+        whether their lives met has changed."""
+        people_of, sources_of = self._shared_record_people()
+        out: set[str] = set()
+        for pid in changed:
+            mates = set().union(*(people_of.get(sid, ()) for sid in sources_of.get(pid, ()))) - {pid}
+            apart = {other for other in mates
+                     if _lived_apart(self._family_life(pid), self._family_life(other))
+                     != _lived_apart(before.get(pid), before.get(other))}
+            out |= apart
+            if apart:
+                out.add(pid)
+        return out
 
     def _place_read_decisions(self) -> dict[str, str]:
         """`site_decisions`' 'row:place_read': for each place a vital claim
@@ -39284,6 +39459,17 @@ class _SiteBuilder:
 
 # ── Core / CLI ──────────────────────────────────────────────────────────────
 
+def _hold_index_still(conn: sqlite3.Connection) -> None:
+    """Read the index as it is now until `conn` is closed. Serve goes on
+    saving while it draws the workbench's pages, which takes time. Drawn from
+    one state of the index, the one the build's own record describes, a fact
+    saved for the wrong person and corrected meanwhile is on nobody's page by
+    mistake. Only with the write-ahead log `fha index` sets, where a reader
+    never holds up a save; a drive that cannot keep one reads as it goes."""
+    if conn.execute('PRAGMA journal_mode').fetchone()[0] == 'wal':
+        conn.execute('BEGIN')
+
+
 def _site_payload(
     archive_root: Path,
     out_dir: Path,
@@ -39291,7 +39477,6 @@ def _site_payload(
     linked: bool = False,
     dry_run: bool = False,
     workbench: bool = False,
-    workbench_context: dict | None = None,
     changed: bool = False,
     status=None,
     fresh: bool = False,
@@ -39324,7 +39509,8 @@ def _site_payload(
     the last build of `out_dir` reach, when that build's record says it can
     be done safely (`site_changes`); otherwise build everything and say why.
     The folder ends up the same either way. A quick build writes in place.
-    Library callers (serve, tests) get a full build unless they ask.
+    Library callers get a full build unless they ask; serve asks once the
+    folder holds a copy of the pages on show.
 
     A quick build with nothing to do stops at once (`site_noop`): when
     nothing has changed since the last finished build of `out_dir`, it
@@ -39347,6 +39533,8 @@ def _site_payload(
       'dry-run'     - would build N pages; nothing written. Carries an extra
                       'reset_preview' key: the existing files/subtrees a real
                       rebuild would first remove from the output dir
+      'records-moving' - a quick build of the workbench, and a record was saved
+                      while it worked out what to build: nothing written, ask again
       'ok'          - built; 'messages' non-empty means finished with warnings.
                       Carries an extra 'notes' key: plain lines about places
                       the address rule held back and about the
@@ -39431,7 +39619,9 @@ def _site_payload(
             both.donations.started = began
         else:
             both.donations.check(began)
-    index_stale = (changed or unfinished) and linked and site_changes.index_is_stale(archive_root)
+    # The workbench asks more closely, once it has a plan (`records_moved`).
+    index_stale = ((changed or unfinished) and linked and not workbench
+                   and site_changes.index_is_stale(archive_root))
 
     # A quick build with nothing to do stops here (`site_noop`): the folder
     # is already what a build would make of it. Anything changed, missing or
@@ -39459,6 +39649,8 @@ def _site_payload(
     conn = open_index_db(archive_root, _REQUIRED_TABLES, strict=not linked)
     if conn is None:
         return {'status': 'no-index', 'messages': [], 'out_dir': out_dir, 'pages': 0}
+    if workbench:
+        _hold_index_still(conn)
 
     status = site_status.NO_STATUS if status is None else status
     twins: list = []
@@ -39487,8 +39679,18 @@ def _site_payload(
         made._watch_both_sites(twin, both.donations)
 
     def new_builder(earlier: _SiteBuilder | None = None, **extra) -> _SiteBuilder:
+        nonlocal conn
+        if earlier is not None:
+            # A second pass asks afresh: SQLite refuses to replace the first
+            # pass's own functions on a connection that is being read.
+            again = open_index_db(archive_root, _REQUIRED_TABLES, strict=False)
+            if again is not None:
+                conn.close()
+                conn = again
+                if workbench:
+                    _hold_index_still(conn)
         made = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
-                            workbench=workbench, workbench_context=workbench_context, **extra)
+                            workbench=workbench, **extra)
         status.attach(made)
         if earlier is not None:
             # A second pass: the timing file adds up both, not just the last.
@@ -39500,7 +39702,7 @@ def _site_payload(
         return made
 
     builder = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
-                           workbench=workbench, workbench_context=workbench_context)
+                           workbench=workbench)
     status.attach(builder)
     writer = site_journal.JournalWriter(journal_file)
     try:
@@ -39532,6 +39734,7 @@ def _site_payload(
         how = None
         menu_note = None
         css_note = None
+        unmarked_css: list[str] = []
         journal = None
         if unfinished:
             journal = site_journal.read_journal(journal_file)
@@ -39571,6 +39774,11 @@ def _site_payload(
                          builder, manifest, inputs, mode=mode, tools=tools,
                          decisions=decisions, out_dir=out_dir, archive_root=archive_root,
                          photos_state=(builder.photos_sig, builder.photos_digest)))
+            if workbench and site_changes.records_moved(archive_root, inputs):
+                # Serve goes on saving while it builds. A save that landed
+                # since this build listed the records could be half in the
+                # plan: serve asks again, before anything is written.
+                return {'status': 'records-moving', 'messages': [], 'out_dir': out_dir, 'pages': 0}
             if isinstance(found, str):
                 how = f'Built every page: {found}.'
             else:
@@ -39679,6 +39887,9 @@ def _site_payload(
                 waiting = (plan.privacy_changed
                            or site_changes.privacy_waiting(archive_root, out_dir, plan.deferred))
                 every_page = bool(went and not waiting)
+                if workbench:
+                    every_page = bool(unmarked_css) or site_changes.workbench_needs_every_page(
+                        manifest, after, plan, menu_keys)
                 if menu_keys and not every_page:
                     # A section came or went: write the new menu into the pages
                     # this build did not rebuild (site_menu). A page with no
@@ -39701,17 +39912,24 @@ def _site_payload(
                     builder = new_builder(earlier)
                     builder.photos_sig = earlier.photos_sig
                     builder.photos_digest = earlier.photos_digest
+                    if workbench:
+                        # The index may have moved on since the first pass.
+                        decisions = builder.site_decisions('before')
                     start_journal(builder, [])
                     pages = builder.run()
                     after = builder.site_decisions('after')
                     plan = None
-                    how = ('Built every page: a page many pages link to went.' if went
+                    how = ('Built every page: the menu or the photo pages changed.' if workbench else
+                           'Built every page: a page many pages link to went.' if went
                            else 'Built every page: some pages were not made by these tools or '
                                 'were edited by hand, so the menu could not be changed in place.')
                 else:
                     # Pages left as they were may miss a link to a new shared
                     # page, or (with a privacy change waiting, which already
-                    # keeps the folder from being shared) link one that went.
+                    # keeps the folder from being shared) link one that went. No
+                    # page of the workbench does (`workbench_needs_every_page`).
+                    if workbench:
+                        came, went = [], []
                     plan.deferred += [(rid, site_changes.PENDING_REBUILD_PRIVACY) for rid in went]
                     plan.deferred += [(rid, 'links') for rid in came]
                     menu_note = _menu_gained_note(manifest, after, menu_keys) or menu_note
@@ -40198,7 +40416,6 @@ def run_site(
     linked: bool = False,
     dry_run: bool = False,
     workbench: bool = False,
-    workbench_context: dict | None = None,
     changed: bool = False,
     status=None,
     fresh: bool = False,
@@ -40222,8 +40439,7 @@ def run_site(
     `workbench` (serve only - never exposed on the `fha site` CLI) turns on the
     editing chrome and the /root/ asset-href rewrite. It REQUIRES `linked`:
     workbench+standalone is refused here, because the workbench is the private,
-    unredacted local view by definition. `workbench_context` carries serve's
-    runtime values (port, CSRF token, review/inbox counts) baked into the bar.
+    unredacted local view by definition.
     """
     if workbench and not linked:
         return Result(
@@ -40254,7 +40470,7 @@ def run_site(
             warning_text,
         )
     payload = _site_payload(archive_root, out_dir, linked=linked, dry_run=dry_run,
-                            workbench=workbench, workbench_context=workbench_context,
+                            workbench=workbench,
                             changed=changed, status=status, fresh=fresh, swap=swap,
                             announce=announce, early_exit=early_exit)
     status = payload['status']

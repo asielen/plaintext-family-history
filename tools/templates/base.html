@@ -10,6 +10,8 @@
     and bookmarks show the family's own mark rather than a blank globe. #}
 {% if favicon %}<link rel="icon" type="image/svg+xml" href="{{ favicon }}">{% endif %}
 {% block head %}{% endblock %}
+{#- The session's security token: empty in the pages on disk, put in by
+    serve.py (`_fill_page`) as it sends one. #}
 {% if workbench %}<meta name="fha-csrf" content="{{ csrf_token }}">{% endif %}
 {% if workbench %}<meta name="fha-provisional" content="{{ provisional_vital_fields }}">{% endif %}
 {# Design system (see docs/DESIGN.md). styles.css is the source of truth;
