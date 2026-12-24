@@ -588,7 +588,8 @@ class NothingLeftOutTests(unittest.TestCase):
         # A year off may be the same death, and is not one that agrees.
         self.assertIn(f'may be {BARLOWS[4]}', line('Neil Barlow', '--date', '1901-02-12', '--kind', 'death'))
         self.assertIn(f'may be {FATHER} James Robert Bradford (part of the name)', line('James Bradford', '--year', '1890'))
-        self.assertIn(f'Neil Barlow = {BARLOWS[4]}', line('Neil Barlow', '--year', '1901', '--kind', 'death'))
+        # Four others of the name have no dates, so any of them may have died that year.
+        self.assertIn(f'may be {BARLOWS[4]}', line('Neil Barlow', '--year', '1901', '--kind', 'death'))
 
     def test_two_of_one_name_whose_dates_agree_are_both_may_be(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -742,6 +743,32 @@ class NearNamesTests(unittest.TestCase):
         with mock.patch.dict(brief.SHOWN, alike=0):
             who = self.ask(who=['Anne Tolley'], year='1889', kind='burial')['who'][0]
         self.assertEqual((_ids(who['alike']), who['rest']['alike']), ([ANN], [ANNA]))
+
+    def test_equals_is_not_said_while_a_namesake_fits(self) -> None:
+        a = self.ask(who=['John Smithers'], year='1885', kind='census', place='Fairview')
+        carry = a['who'][0]['carry']
+        # The Easton man has a record of that very year, and still does not come before the Fairview one.
+        self.assertEqual([(e['id'], e['sure']) for e in carry],
+                         [(FAIRVIEWER, False), (EASTON, False), (JOHN_HENRY, False)])
+        # With no place, or one that tells nobody apart, the order is by the dates and the name.
+        for place in ('', 'Granton'):
+            with self.subTest(place=place):
+                carry = self.ask(who=['John Smithers'], year='1885', kind='census', place=place)['who'][0]['carry']
+                self.assertEqual(([e['sure'] for e in carry], carry[0]['id']), ([False] * 3, EASTON))
+
+    def test_equals_is_not_said_while_somebody_has_the_name_among_others(self) -> None:
+        carry = self.ask(who=['Mary Ogden'], year='1885')['who'][0]['carry']
+        self.assertEqual([(e['id'], e['sure']) for e in carry], [(MARY, False), (POLLY, False)])
+
+    def test_equals_stays_when_one_of_the_name_fits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _near_names(tmp)
+            _source(root, 3, 'Fairview burials', '', [
+                _claim(20, 'death', 'John died', f'deceased: {FAIRVIEWER}', '1861')])
+            _index(root)
+            carry = _ask(root, {'who': 'John Smithers', 'year': '1885', 'kind': 'census', 'place': 'Fairview'}
+                         )[0]['who'][0]['carry']
+        self.assertEqual([(e['id'], e['sure']) for e in carry if e['fits']], [(EASTON, True), (JOHN_HENRY, False)])
 
 
 class AskedWrongTests(unittest.TestCase):

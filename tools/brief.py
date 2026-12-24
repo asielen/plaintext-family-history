@@ -728,7 +728,9 @@ class _Brief:
         of that surname, whose married name nobody wrote down; `alike` only
         sounds like it. Whoever fits the date comes first, then whoever has
         this very event on file, then the place; after them, those whose own
-        birth or death is on file under another date, the nearest first."""
+        birth or death is on file under another date, the nearest first. Of
+        several people of exactly that name who fit, the only one tied to the
+        place asked about comes before everyone."""
         lists = self.lists
         found: dict[str, tuple[int, str, str]] = {}
         holding = lists.holding('p', name)
@@ -776,11 +778,16 @@ class _Brief:
         held = {lists.survivors.get(pid, pid) for pid in holding}
         carry = [{**e, 'held': e['id'] in held} for e in ranked(found)]
         by_marriage = ranked(married)
-        # One person of exactly that name whose dates bear it out is more than "may be".
-        sure = [e for e in carry if e['match'] == 'same name' and e['fits'] and self._dates_agree(e['id'], record, part)]
-        if len(sure) == 1:
-            sure[0]['sure'] = True
-            carry.sort(key=lambda e: not e['sure'])
+        # The only one of exactly that name who fits, with dates that bear it out, is more than
+        # "may be". Of several, the only one tied to the place comes first and stays "may be".
+        exact = [e for e in carry if e['match'] == 'same name' and e['fits']]
+        there = [e for e in exact if e['in_place']]
+        first = exact if len(exact) == 1 and self._dates_agree(exact[0]['id'], record, part) else []
+        if first:
+            first[0]['sure'] = True
+        elif len(exact) > 1 and len(there) == 1:
+            first = there
+        carry.sort(key=lambda e: e not in first)
         sounding = ranked({p: v for p, v in alike.items() if p not in married})
         # Somebody who only sounds alike and does not fit is counted, unless a birth or a death of
         # theirs is near the date asked about, or nobody else is near the name and what does not
@@ -1237,9 +1244,9 @@ def _person_line(e: dict, place: str) -> str:
 
 
 def _who_lines(w: dict, place: str) -> list[str]:
-    """The people one name may be. "=" is said of one person only, of that very
-    name and with dates that agree (`_Brief.people`); of anyone else, "may be"
-    and how the name matched."""
+    """The people one name may be. "=" is said only of somebody of that very
+    name with dates that agree, when nobody else of that name fits
+    (`_Brief.people`); of anyone else, "may be" and how the name matched."""
     lines, asked = [], w['asked']
     if not w['carry']:
         lines.append(f'{asked}: nobody of that name')
