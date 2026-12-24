@@ -4834,6 +4834,9 @@ CACHE_SCHEMA_KEY = 'schema_version'
 # photoindex DDL's INSERT touches only the schema_version row, so this survives
 # every reopen until the next scan restamps it.
 PHOTOINDEX_CONFIG_KEY = 'build_config'
+# The day `fha photoindex` last read every photo (`yyyy-mm-dd`). The catalog
+# file's own date also moves when a command writes to one photo.
+PHOTOINDEX_SCANNED_KEY = 'scanned'
 # Set by a writer that changed the catalog without scanning - the schema-2
 # upgrade (#220) - and cleared only by a completed `fha photoindex` scan.
 # While it is there, `photoindex_status` reads 'stale' whatever the file

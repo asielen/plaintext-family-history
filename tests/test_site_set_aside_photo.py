@@ -32,6 +32,7 @@ Run: py -3.14 -m pytest tests/test_site_set_aside_photo.py -q
 from __future__ import annotations
 
 import contextlib
+import datetime
 import importlib.util
 import io
 import re
@@ -343,6 +344,23 @@ class HeldForHerTests(_Case):
         self.edit(NORA_FILE, 'living: true', 'living: false')
         self.read_again()
         self.assertNotIn('the shared site', self.she_goes())
+
+    def test_the_plan_says_when_the_photos_were_last_read(self) -> None:
+        # A photo tagged since then is not listed, and would come out later.
+        again = ('run `fha photoindex`, then the same command again, so that every photo of them '
+                 'stays off the shared site.\n')
+        self.a.reindex()
+        self.assertIn(f'\n  When your photos were last read is not known: {again}', self.she_goes())
+        self.scan()
+        catalog = self.a.root / '.cache' / 'photos.sqlite'
+        with contextlib.closing(sqlite3.connect(catalog)) as conn:
+            self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'scanned'").fetchone()[0],
+                             datetime.date.today().isoformat())
+            conn.execute("UPDATE meta SET value = '2026-12-14' WHERE key = 'scanned'")
+            conn.commit()
+        self.assertIn('\n  Your photos were last read on 14 December 2026. If you have tagged or added '
+                      f'any since, {again}', self.she_goes())
+        self.assertNotIn('last read', self.she_goes('--apply'))
 
     def test_somebody_else_who_kept_it_home_dies(self) -> None:
         self.words[Path(PHOTO).name].append(WALTER)

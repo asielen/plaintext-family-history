@@ -210,6 +210,7 @@ from _lib import (  # noqa: E402
     DOCUMENTS_SET_ASIDE_DIR,
     FRONT_RE,
     PENDING_REBUILD_PREFIX,
+    PHOTOINDEX_SCANNED_KEY,
     SUMMARY_LABEL_RE,
     SET_ASIDE_DIR,
     SET_ASIDE_JOURNAL,
@@ -1239,6 +1240,12 @@ class _Photos:
         held = {path.casefold() for path in self.cataloged}
         return [path for path in self.listed if path.startswith('photos/')
                 and is_catalogued_photo_name(path) and path.casefold() not in held]
+
+    def last_read(self) -> str:
+        """The day `fha photoindex` last read every photo, '' when not known."""
+        day = self.conn and self.conn.execute(
+            'SELECT value FROM meta WHERE key = ?', (PHOTOINDEX_SCANNED_KEY,)).fetchone()
+        return day[0] if day else ''
 
 
 # Header fields that name one other record, as a value or a list: another copy
@@ -2402,6 +2409,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
             pages |= {'photos_shown': files.shown_as(by_face_name), 'photos_not_read': files.not_read(),
                       'listed_too': files.listed_too()}
         held = [] if alone else files.held_for(*shared, by_face_name, going)
+        photos_read = None if alone or shared[0].isdisjoint(going) else files.last_read()
     documents, documents_staying, photos = _plan_files(arch, going_sources, folder)
     bare_events = _events_left_bare(arch, event_edits)
 
@@ -2439,6 +2447,7 @@ def _run(archive_root: Path, config: dict, ids, group_of, from_file, reason,
         'documents_staying': documents_staying,
         'photos': photos,
         'photos_held': held,
+        'photos_read': photos_read,
         'family': family,
         'names': {rid: arch.name(rid) for rid in (
             going | set(going_sources) | set(events_going) | {s['id'] for s in kept}
@@ -5336,6 +5345,12 @@ def _print_plan(data: dict) -> None:
         out.append(f"  Photos left where they are ({len(data['photos'])}): "
                    + _join(f"{p['path']} ({fmt_id_display(p['source'])})" for p in data['photos']))
     out += [f'  {line}' for line in _held_words(data)]
+    read = data['photos_read']
+    if read is not None and not applied:
+        out.append((f'  Your photos were last read on {humanize_edtf(read)}. If you have tagged or added '
+                    'any since, ' if read else '  When your photos were last read is not known: ')
+                   + 'run `fha photoindex`, then the same command again, so that every photo of them '
+                     'stays off the shared site.')
     out += _photo_lines(data, label)
     if not alone:
         out += _family_lines(data, label)
