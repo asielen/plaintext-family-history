@@ -1251,10 +1251,11 @@ def _aka_clash(archive_root: Path, pid: str, name: str) -> list[str]:
         conn = sqlite3.connect(f'file:{db.as_posix()}?mode=ro', uri=True)
         try:
             rows = conn.execute(
-                "SELECT DISTINCT a.canonical_id, p.name FROM aliases a "
+                "SELECT a.canonical_id, p.name FROM aliases a "
                 "JOIN persons p ON p.id = a.canonical_id "
                 "WHERE lower(a.alias) = ? AND a.canonical_id != ? "
-                "AND COALESCE(p.status, 'active') != 'merged'",
+                "AND COALESCE(p.status, 'active') != 'merged' "
+                "GROUP BY a.canonical_id ORDER BY MIN(a.rowid)",
                 (key, normalize_id(pid))).fetchall()
         finally:
             conn.close()

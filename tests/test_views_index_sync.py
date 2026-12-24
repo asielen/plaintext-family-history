@@ -702,14 +702,14 @@ class ConcurrentRebuildTests(_SyncBase):
 
     def _run_with_rebuild_after_the_id_read(self, fn, *args):
         outcome = []
-        real = _lib.notes_fts_rowids_by_path
+        real = _lib.fts_rowids
 
-        def read_then_rebuild(conn):
-            ids = real(conn)
+        def read_then_rebuild(*args, **kwargs):
+            ids = real(*args, **kwargs)
             outcome.append(self._renumber_from_another_connection())
             return ids
 
-        with mock.patch.object(_lib, 'notes_fts_rowids_by_path', read_then_rebuild):
+        with mock.patch.object(_lib, 'fts_rowids', read_then_rebuild):
             status = fn(*args)
         return status, outcome
 

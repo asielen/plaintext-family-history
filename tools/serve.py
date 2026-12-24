@@ -109,6 +109,7 @@ from _lib import (  # noqa: E402
     EXIT_FAILURE,
     FhaConfigError,
     fmt_id_display,
+    index_has_our_rules,
     is_working_copy,
     load_fha_yaml,
     load_site_module,
@@ -161,6 +162,31 @@ DEFAULT_PORT = 8765
 _ASSET_ALIASES = ASSET_ROOT_ALIASES   # one shared constant with site.py's href writer
 _MAX_UPLOAD_BYTES = 1 * 1024 * 1024 * 1024   # 1 GiB
 _TEMPLATES_DIR = Path(__file__).parent / 'templates'
+
+
+def _tool_files() -> dict[str, tuple[int, int]]:
+    """Every tool file on disk with its time and size."""
+    found = {}
+    for path in Path(__file__).parent.glob('*.py'):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        found[path.name] = (st.st_mtime_ns, st.st_size)
+    return found
+
+
+_TOOL_FILES_AT_START = _tool_files()   # what this program was loaded from
+_TOOLS_UPDATED_TEXT = ('The tools were updated while the workbench was running. '
+                       'Press Ctrl+C in the window where `fha serve` runs, then '
+                       'start `fha serve` again.')
+
+
+def _tools_updated() -> bool:
+    """Whether the tools on disk are other than the ones running here."""
+    return _tool_files() != _TOOL_FILES_AT_START
+
+
 _STREAM_CHUNK_SIZE = 64 * 1024   # 64 KiB - amortizes syscall overhead without
                                  # holding a large per-request buffer in RAM.
 
@@ -233,6 +259,9 @@ def run_serve_preflight(archive_root: Path, *, port: int = DEFAULT_PORT) -> Resu
     # update; only an index that cannot be trusted at all (none, another
     # schema, other tools) is rebuilt whole (#699).
     conn = open_index_db(archive_root, ('persons', 'sources', 'claims'), strict=True)
+    if conn is not None and not index_has_our_rules(conn):
+        conn.close()
+        conn = None
     if conn is None:
         # Starting up in a terminal, like any CLI command: wait its turn.
         with heavy_run_lock_or_refusal(archive_root, 'fha serve') as refused:
@@ -3436,6 +3465,10 @@ class _Handler(BaseHTTPRequestHandler):
     # -- response helpers --
 
     def _send(self, code: int, body: bytes, content_type: str) -> None:
+        # Every page with a note goes out here, so an update of the tools under
+        # a running workbench is said on whichever page he opens next.
+        if content_type.startswith('text/html') and _tools_updated():
+            body = _insert_note(body, _note_html(_TOOLS_UPDATED_TEXT))
         self.send_response(code)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
@@ -3559,8 +3592,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._not_found()
                 return
             if is_page:
-                # The page as last built, with this session's values in it,
-                # marked when it may be out of date.
+                # The page as last built, with this session's values in it and
+                # the note it needs (`_send` adds the one about updated tools).
                 try:
                     page = resolved.read_bytes()
                 except OSError:

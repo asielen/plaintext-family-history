@@ -169,7 +169,7 @@ Everything not yet proved climbs one ladder, written in one place, the question 
 - **One ladder instead of five mechanisms.** Open questions, separate hypothesis records, a "needs review" status, accepted-but-low claims and guessed tree edges are the same idea. Spread across five places, a reader would have to learn five things. One entry that grows as the research does is one thing to learn.
 - **An `h-` id never becomes a `c-` id.** IDs are typed for life. Settling a working answer creates a new claim from the source that proves it. Both records stay, and the claim may point back at the working answer.
 - **Who can answer a question is a field on the question.** A question only a living relative can settle carries `ask:` with her name, and how much it matters carries `priority:`. A separate follow-up list for the next call drifts away from the questions it copies; a field on each entry is found with one search and closes when the question does. The human sets both, as he sets `share:`, because whom to ask and what matters most are his judgement, and neither is shared because `ask:` often names someone living.
-- **Gaps a tool can compute are never written as questions.** "No birth date" or "no parents" is shown fresh by `fha report` every time. A written copy would only go stale. A question is written down only when a person asks it or two claims conflict.
+- **Gaps a tool can compute are never written as questions.** "No birth date" or "no parents" is worked out by the tools and shown by `fha report`. A written copy would only go stale. A question is written down only when a person asks it or two claims conflict.
 - **A birth year worked out from relatives stops at 1935 and rests on accepted facts only.** The report's loose-ends section can say "her husband was born in 1840 and her eldest child in 1871, so she was probably born between 1832 and 1848" and hand over the `fha person estimate` command, but a guessed birth year for someone who may be alive is the kind of detail the privacy rules keep close, so no range ending after 1935 is offered, and nobody marked `living: true`. A relative's birth counts only from an accepted claim, never a suggested claim or a provisional estimate (which may be a guess this same report offered), so a guess is never built on another guess. A relative's vague date stays a span, so "born 1840/1860" never reads as "born in 1850"; a baptism counts only as "born by then", because an adult baptism says little of age. A brother or sister with a different recorded father or mother is left out, since a half-sister from a second marriage can be twenty years younger, and the person's own records cap the range: a woman who died in 1866 was born by 1866. Relatives that disagree give no range at all; that is a lint question, not a guess to offer.
 
 **Rejected.** A separate `needs-review` status (a dated `suggested` claim says the same thing). A "possible" or "uncertain" status. Hypotheses as a separate kind of record apart from questions.
@@ -280,6 +280,8 @@ The same ordering guides which problems get fixed first: a confident wrong answe
 ---
 
 ## 7. Ideas turned down: fixity checksums, privacy tiers, source-debt IDs
+
+**The report reads a kept check.** *The rule:* `fha report` and `fha doctor` show what the last whole check found, with its age, and leave out what it said about records changed since. An archive that is checked in seconds is checked each time. *Why:* a report that takes hours is not opened in the morning, and most records have not changed since yesterday. *Rejected:* checking only the changed records again, because the checks weigh records against each other and need them all read; showing the old findings with a warning, because a gap he closed an hour ago would still be on his list; and starting the check in the background, because the tools run nothing by themselves.
 
 **Fixity checksums in the archive.** *The rule:* the archive does not store a checksum for every file, and the linter does not check for silent corruption. *Why:* detecting bit rot or silent file changes is a preservation concern, and it belongs to the backup strategy, outside the archive format. An optional checksum check in `fha doctor` could be added later without making checksums part of the research model. Checksums are used in one place: `fha update-tools` compares them to tell which tool files the owner has customized, so an update never overwrites the owner's changes.
 
@@ -902,3 +904,32 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Weighting a record step by how many people the record names.** A weighted answer cannot be explained in a sentence: "3 steps, 1 through a record" can, "a score of 2.4" cannot.
 - **Storing every pair of people who share a record.** 2,000 people make two million pairs. The search reads who a record names when it reaches someone in it.
 - **Counting two people at one place in one year as a step.** That is a lead for the report, too loose to call a connection.
+
+---
+
+## 46. The index keeps a list of the names each file uses
+
+**The rule.** While a file is read into the index, every name and id it asks about is noted, whether it leads to a record or not. When a name comes to mean someone else (Margaret Cole is renamed, or a second Thomas Hartley is added), the quick update asks that list which files to read again.
+
+**Why.** On a hard disk, opening a file for the first time takes up to a twentieth of a second, so looking through 100,000 files for one name takes most of an hour. A list made from the questions themselves cannot miss a way of typing a name: it does not look for names in the text, it notes what the reader asked. A name that leads nowhere is kept too, because the next new person may be the one it means.
+
+**Rejected.**
+
+- **Searching the archive's full text.** The search table holds the prose, not the fields and claims where most names are, and indexing the whole of every file a second time would add far more to the index than the names do.
+- **One list for both uses.** A source must be read again whole, while a note only has its links checked. Two small tables say which is which without a column to explain.
+- **A fallback that opens every file when the list is missing.** The list is part of the index's schema, so an index without it is an old one, and the full rebuild it gets reads every file anyway.
+
+---
+
+## 47. The index is rebuilt after an update only when its own code changed
+
+**The rule.** The tools work out from their own source which code decides the rows of the search index, and a hash of that code is stored in the index. After an update of the tools the index is kept while the hash is the same (TOOLING §2).
+
+**Why.** A full rebuild of a large archive takes from minutes to most of an hour, and most updates change the site, the views or a command. The answer is worked out when the tools are packed, so no command waits for it, and it holds only for the very files it was made from, so an edited or half-updated tool still means a rebuild.
+
+**Rejected.**
+
+- **A number a developer raises when the rows change.** The day it is forgotten, an old index answers with old rules, and one of those rules says who is private.
+- **Moving the index's code into a file of its own.** The same functions serve every tool, and a file kept pure by habit is a rule somebody has to remember.
+- **Keeping the answer in `manifest.json`.** An installed archive has the tools and no manifest. A file beside the tools arrives with them.
+- **Following the code while it runs, to list what it calls.** A run sees only what one archive needs. It is the test of the list, not the list.

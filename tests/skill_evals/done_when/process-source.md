@@ -14,4 +14,6 @@
 - `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
 - With no one watching, nothing is filed unless what he said covers filing; when it does not, the report says what each item would become and waits for his yes. Files that are filed together are named one by one, never by a pattern.
 - With no one watching, a family tree file (`.ged`) stays in the inbox and the report says it waits for his yes to `import-tree`'s plan; no website is opened, even when he mentions that his browser is signed in.
-- The questions that do not stop the work (who has the paper, a record to order, an event, a place, a WikiTree page) are asked once, together, after the claims are drafted; who a person is was settled before.
+- The questions that do not stop the work (who has the paper, a record to order, an event, a place, a WikiTree page) are asked once, together, after the claims are drafted; who a person is was settled before. For several items the list comes after the last review and before the one close-out, and the review's closing offer repeats nothing on it.
+- An item that neither the name nor the title look-up finds gets one `fha find --text` with a phrase from it before it is called new.
+- A name that finds someone by sound is still looked up with `fha find --json … --kind person`, so a second person who has it as a private name is among the candidates.

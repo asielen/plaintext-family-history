@@ -363,6 +363,7 @@ from _lib import (
     safe_load_yaml,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+import last_check   # what a whole check found, kept for the report and doctor
 
 import yaml
 
@@ -574,6 +575,7 @@ configure_utf8_stdout()
 #                                   (changed ones and the records they link to or from)
 #    _UnchangedRecords           : records of files unchanged since the ref, kept
 #                                   in .cache under their blob id (--changed)
+#    whole_check                 : the core passes over everything, kept for `fha report`
 #    run_lint                    - orchestrates both passes; returns a Result
 #    _cmd_lint                   - render a lint Result (human text or --json) → exit code
 #    register                    - attach 'lint' to the main fha parser
@@ -645,6 +647,9 @@ class Registry:
         # the needs-sourcing backlog can scan for `(TODO: import source)` prose
         # without re-reading every file.
         self.person_bodies: dict[str, str] = {}
+        # Each profile's own body, by its file: for the checks that must not
+        # see a companion's text, without opening the profile again.
+        self.profile_bodies: dict[Path, str] = {}
 
         # Source files whose `## Claims` content was read UNfenced (a human forgot
         # the ```yaml fence): {S-id: path}. `fha lint --fix-claims-fence` wraps them.
@@ -1050,9 +1055,13 @@ def _is_generated_file(path: Path) -> bool:
     yet" and `--fix-ids` injected frontmatter ABOVE the header and renamed them
     into phantom person/source records with permanent garbage IDs."""
     try:
-        text = path.read_text(encoding='utf-8', errors='ignore')
+        return _is_generated_file_text(path.read_text(encoding='utf-8', errors='ignore'))
     except OSError:
         return False
+
+
+def _is_generated_file_text(text: str) -> bool:
+    """`_is_generated_file` for a file already read."""
     for line in text.splitlines():
         if line.strip():
             return line.startswith(_GENERATED_MARKER)
@@ -1132,16 +1141,17 @@ def _check_obsidian_links(registry: Registry, findings: list[Finding]) -> None:
         # reads only the files its report keeps.
         files += [path for path in sorted(walk_files(base, suffix='.md'))
                   if registry.reports_on(path)
-                  and not (is_template_file(path) or _is_generated_file(path))]
+                  and not is_template_file(path)]
+    records = len(files)
     # A place page's prose takes links like any record (SPEC §15); its lists
     # are skipped by the rewrite itself, as every GENERATED region is.
     files += [path for path, _text in registry.place_pages if registry.reports_on(path)]
-    for path in files:
+    for n, path in enumerate(files):
         try:
             text = read_text_exact(path)
         except (OSError, UnicodeDecodeError):
             continue    # W128 / W123 report an unreadable file
-        if '[[' not in text:
+        if '[[' not in text or (n < records and _is_generated_file_text(text)):
             continue
         _new, count, worded = rewrite_record_links_to_stems(text, links)
         if count:
@@ -1799,7 +1809,9 @@ def _walk_archive(archive_root: Path, registry: Registry, findings: list[Finding
             # relatives (SPEC §16b), never §17b question entries. Reading it as
             # research pulled her whole file into the E009 scope.
             if rec is not None and is_person_file_kind(path, 'research', rec['meta']):
-                text = read_text_or_report(path, on_decode_error=on_decode_error)
+                text = rec.get('text')
+                if text is None:   # a record kept from an earlier `--changed` run
+                    text = read_text_or_report(path, on_decode_error=on_decode_error)
                 if text is not None:
                     registry.research_content[path] = text
 
@@ -1882,12 +1894,16 @@ def _walk_ahead(registry: Registry, paths: list[Path]) -> Iterable[Path]:
 
 
 def _read_walk_record(registry: Registry, path: Path) -> dict:
-    """The walk's read of one person or source file: from disk, or, in a
-    narrowed `--changed` run, from the records kept for files unchanged
-    since the ref (`_UnchangedRecords`)."""
+    """The walk's read of one person or source file: from disk, with the
+    file's whole text under `text`, or, in a narrowed `--changed` run, from
+    the records kept for files unchanged since the ref (`_UnchangedRecords`),
+    without it."""
     if registry.unchanged_records is not None:
         return registry.unchanged_records.read(path, registry.note_undecodable)
-    return read_record(path, on_decode_error=registry.note_undecodable)
+    texts: dict[Path, str] = {}
+    rec = read_record(path, on_decode_error=registry.note_undecodable, keep_text=texts)
+    rec['text'] = texts.get(path)
+    return rec
 
 
 def _keep_text(registry: Registry, path: Path, rec: dict) -> None:
@@ -2103,6 +2119,7 @@ def _process_person_file(path: Path, registry: Registry,
         registry.person_profile_paths.setdefault(pid, []).append(path)
         registry.person_meta[pid] = meta
         registry.person_bodies[pid] = rec['body']
+        registry.profile_bodies[path] = rec['body']
 
     registry.all_record_ids[pid] = path
 
@@ -2335,20 +2352,15 @@ _PEOPLE_ID_COMMENT_RE = re.compile(
     r'^\s*-\s*["\']?([Pp]-[0-9a-hjkmnp-tv-z]{10})["\']?\s+#\s*(.*?)\s*$')
 
 
-def _check_people_name_comments(path: Path, registry: Registry,
+def _check_people_name_comments(path: Path, frontmatter: str, registry: Registry,
                                 findings: list[Finding]) -> None:
     """W151: a source's `people:` still written the old way, a bare ID with
     the person's name as a comment (`- p-…  # Margaret Cole`). The tools read
     the ID; the name sits in a comment no tool reads or keeps current. A
     comment that is anything but the person's name is a note and is left
     alone."""
-    text = read_text_or_report(path)
-    if text is None:
-        return
-    lines = text.split('\n')
+    lines = f'---\n{frontmatter}\n---'.split('\n')
     span = frontmatter_fence_span(lines)
-    if span is None:
-        return
     in_people = False
     hits: list[tuple[str, str]] = []
     for line in lines[span[0] + 1:span[1]]:
@@ -2704,7 +2716,7 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
 
     _check_ai_passes(meta, rec.get('body') or '', path, findings)
     _defer_or_run(registry, path, lambda: (
-        _check_people_name_comments(path, registry, findings),
+        _check_people_name_comments(path, rec.get('frontmatter') or '', registry, findings),
         _check_claim_text_cut_by_hash(path, rec.get('body') or '', findings),
         _check_frontmatter_text_cut_by_hash(path, rec.get('frontmatter') or '',
                                             SOURCE_FREE_TEXT_FIELDS, findings, 'source')))
@@ -2929,10 +2941,10 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
                 else:
                     findings.append(Finding('E', 'E011', path,
                         f'status: missing-fixture is only allowed in example-archive/ or tests/fixtures/; '
-                        f'file {file_path_str!r} is missing'))
+                        f'file {file_path_str!r} is missing', missing=resolved))
             elif file_path_str.replace('\\', '/').split('/', 1)[0] == 'photos':
                 findings.append(Finding('E', 'E011', path,
-                    _missing_photo_message(file_path_str, registry)))
+                    _missing_photo_message(file_path_str, registry), missing=resolved))
             else:
                 findings.append(Finding('E', 'E011', path,
                     f'Inventory file not found on disk: {file_path_str!r} - if the '
@@ -2940,7 +2952,7 @@ def _process_source_file(path: Path, registry: Registry, findings: list[Finding]
                     're-ties it automatically (preview with --dry-run); if the '
                     'roots: mapping in fha.yaml changed instead, see the W121 '
                     'finding on fha.yaml - reconcile cannot help there, because '
-                    'nothing moved'))
+                    'nothing moved', missing=resolved))
     registry.source_inventory[sid] = inventory_paths
 
     # W102: suggested-claim backlog - drafts nobody has looked at yet. A
@@ -5188,8 +5200,7 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
         if not registry.reports_on(profile_path):
             continue    # E004/E013/W104 are on the profile only
 
-        rec = read_record(profile_path)
-        summary = _parse_summary_block(rec['body'], claim_source.get)
+        summary = _parse_summary_block(registry.profile_bodies[profile_path], claim_source.get)
         if not summary:
             continue
 
@@ -5284,9 +5295,9 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
         # it lives in). A research companion's OWN `## Research Notes`
         # heading would silently satisfy THIS check for a PROFILE that never
         # got one if it read that same concatenated bucket - this check is
-        # about the profile specifically, so it reads the profile's body
-        # directly instead.
-        body = read_record(profile_path)['body']
+        # about the profile specifically, so it reads the profile's own body
+        # instead.
+        body = registry.profile_bodies[profile_path]
         missing_sections = [
             heading for heading in
             ('Biography', 'Stories', 'Research Notes', 'Friends & Family')
@@ -5315,12 +5326,17 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
                     findings.append(Finding('W', 'W106', src_path,
                         f'Accepted claim {cid} missing Mills field(s): {", ".join(missing_mills)}'))
 
+    # W162 is worked out first and reported in its place below: it opens every
+    # site-data file, and notes what W124 asks of the same files.
+    image_unsaved: dict[str, bool] = {}
+    two_sites: list[Finding] = []
+    _check_same_record_two_sites(registry, two_sites, image_unsaved)
     # W124: accepted claims resting on evidence nobody has written out
-    _check_untranscribed_evidence(registry, findings)
+    _check_untranscribed_evidence(registry, findings, image_unsaved)
     # W209: a transcript the site would leave off for a damaged draft marker;
     # W211: working notes in one that the site would print as its words
     _check_transcript_markers(registry, findings)
-    _check_same_record_two_sites(registry, findings)
+    findings += two_sites
     _check_evidence_paths(registry, findings)
     # W212: a source dated the start year of a year range in its own title
     _check_range_start_dates(registry, findings)
@@ -7770,7 +7786,8 @@ def _check_source_folders(registry: Registry, findings: list[Finding]) -> None:
             f'For example: {examples(entries)}. {fix}'))
 
 
-def _check_same_record_two_sites(registry: Registry, findings: list[Finding]) -> None:
+def _check_same_record_two_sites(registry: Registry, findings: list[Finding],
+                                 image_unsaved: dict[str, bool]) -> None:
     """W162: two sources that are one record saved from two sites.
 
     The same record set often sits on Ancestry and FamilySearch under different
@@ -7794,13 +7811,16 @@ def _check_same_record_two_sites(registry: Registry, findings: list[Finding]) ->
     carries (Ancestry's record address, FamilySearch's saved site data), never
     from its title. A warning, never a fix: which copy to keep is the owner's
     call, and `fha source merge` does the folding.
+
+    One source's site data is held at a time. `image_unsaved` is filled with
+    what W124 asks of each file read (`_lib.site_data_reader`).
     """
     index = record_collection_index()
     if not index:
         return
-    read = site_data_reader(registry.archive_root, registry.fha_config)
     by_group: dict[str, list] = {}
     for sid, meta in sorted(registry.source_meta.items()):
+        read = site_data_reader(registry.archive_root, registry.fha_config, image_unsaved)
         sc = source_site_collection(meta, read)
         group = sc and record_collection_group(sc[0], sc[1], index)
         subjects = source_record_subjects(meta, read) if group else set()
@@ -7836,7 +7856,7 @@ def _check_same_record_two_sites(registry: Registry, findings: list[Finding]) ->
 
 
 def _check_untranscribed_evidence(
-    registry: Registry, findings: list[Finding],
+    registry: Registry, findings: list[Finding], known_unsaved: dict[str, bool],
 ) -> None:
     """W124: accepted claims resting on evidence nobody has written out (#46).
 
@@ -7869,8 +7889,11 @@ def _check_untranscribed_evidence(
     a record image does not clear it, and site data alone does not either -
     it is the site's reading, not a transcript - but the message names those
     files for what they are rather than calling every file a scan.
+
+    `known_unsaved` holds the answers for site data already opened this run.
     """
-    image_unsaved = unsaved_image_checker(registry.archive_root, registry.fha_config)
+    image_unsaved = unsaved_image_checker(
+        registry.archive_root, registry.fha_config, known_unsaved)
     for sid, meta in sorted(registry.source_meta.items()):
         raw_files = meta.get('files') or []
         entries = [
@@ -8471,10 +8494,16 @@ def _check_reverse_inventory(
     documents_root = _mapped_root('documents', registry)
     if documents_root.exists():
         # A set-aside source's files sit in `_set-aside/` (SPEC §12.1): not
-        # the archive's documents, never an inventory finding.
-        for file_path in sorted(p for p in walk_documents(documents_root) if p.is_file()):
+        # the archive's documents, never an inventory finding. Only what is
+        # found is kept and put in the files' order afterwards, not a list of
+        # every document in the archive.
+        found: list[tuple[Path, Finding]] = []
+        sourceless: list[tuple[Path, str, str]] = []
+        for file_path in walk_documents(documents_root):
+            if not file_path.is_file():
+                continue
             if left := _left_by_exiftool(file_path):
-                findings.append(left)
+                found.append((file_path, left))
                 continue
             parsed = parse_filename(file_path)
             if not parsed or parsed.get('id_type') != 'S':
@@ -8484,11 +8513,15 @@ def _check_reverse_inventory(
             alias_path = _path_to_alias(file_path, 'documents', registry)
             if not source_path:
                 if alias_path and not is_template_file(file_path):
-                    of_no_source.setdefault(sid, {})[alias_path] = file_path
+                    sourceless.append((file_path, sid, alias_path))
                 continue
             if alias_path and alias_path not in registry.source_inventory.get(sid, set()):
-                findings.append(Finding('E', 'E011', source_path,
-                    f'On-disk document carries {sid} but is absent from files: {alias_path!r}'))
+                found.append((file_path, Finding('E', 'E011', source_path,
+                    f'On-disk document carries {sid} but is absent from files: {alias_path!r}')))
+        found.sort(key=lambda item: item[0])
+        findings += [finding for _path, finding in found]
+        for file_path, sid, alias_path in sorted(sourceless):
+            of_no_source.setdefault(sid, {})[alias_path] = file_path
 
     _check_files_of_no_source(registry, findings, of_no_source)
 
@@ -8859,7 +8892,8 @@ def _get_person_accepted_claims(pid: str, registry: Registry) -> list[dict]:
     lint. Pass 2 only calls this once the alias map is built, and the claims
     do not change after Pass 1, so the kept answer stays right for the run.
     """
-    by_person = getattr(registry, '_accepted_claims_by_person', None)
+    by_person: dict[str, list[tuple[str, dict]]] | None = getattr(
+        registry, '_accepted_claims_by_person', None)
     if by_person is None:
         survivors = _registry_merge_survivors(registry)
         by_person = {}
@@ -8868,10 +8902,11 @@ def _get_person_accepted_claims(pid: str, registry: Registry) -> list[dict]:
                 if not isinstance(claim, dict) or str(claim.get('status', '')) != 'accepted':
                     continue
                 named = {survivors.get(q, q) for q in _claim_person_ids(claim, registry.alias_map)}
+                entry = (sid, claim)
                 for q in named:
-                    by_person.setdefault(q, []).append({**claim, '_source_id': sid})
+                    by_person.setdefault(q, []).append(entry)
         registry._accepted_claims_by_person = by_person
-    return list(by_person.get(pid, []))
+    return [{**claim, '_source_id': sid} for sid, claim in by_person.get(pid, [])]
 
 
 def _check_summary_line(
@@ -9908,6 +9943,30 @@ def _run_lint_core(
     return findings, registry
 
 
+def whole_check(
+    archive_root: Path, fha_config: dict, with_exif: bool = False,
+) -> tuple[list[Finding], 'Registry', last_check.LastCheck]:
+    """`_run_lint_core` over the whole archive, kept for the next `fha report`
+    and `fha doctor` (`last_check`, TOOLING §3 "The kept check").
+
+    `fha lint` and a check those two run themselves all come through here, so
+    the kept check is always the newest one there is. What `--with-exif` adds
+    (E012, W131) is not kept: the report would call those problems solved the
+    next time it ran a check without them."""
+    files = last_check.files_now(archive_root)
+    start = time.perf_counter()
+    findings, registry = _run_lint_core(archive_root, fha_config, with_exif=with_exif)
+    seconds = time.perf_counter() - start
+    check = last_check.made(archive_root, seconds,
+                            [f for f in findings if f.code not in ('E012', 'W131')], registry)
+    problem = last_check.save(archive_root, check, files)
+    if problem:
+        print(f'WARNING: what this check found could not be kept ({problem}), so `fha report` '
+              'may show an earlier one. Close other fha commands and run `fha lint` again.',
+              file=sys.stderr)
+    return findings, registry, check
+
+
 # What --changed runs. Its report must be what a full lint filtered to the
 # same scope would print, finding for finding. It reads every record (the
 # registry has to be whole), then works out the scope (`_changed_scope`) and
@@ -10408,11 +10467,14 @@ def run_lint(
 
     narrowing = (changed_files is not None and not whole and narrow_checks
                  and not fixing)
-    findings, registry = _run_lint_core(
-        archive_root, fha_config, with_exif=with_exif,
-        scope_for=scope_for if narrowing else None,
-        unchanged_records=(_UnchangedRecords(archive_root, changed_ref, changed_files)
-                           if narrowing else None))
+    if narrowing or dry_run:   # part of a check, or a run that writes nothing
+        findings, registry = _run_lint_core(
+            archive_root, fha_config, with_exif=with_exif,
+            scope_for=scope_for if narrowing else None,
+            unchanged_records=(_UnchangedRecords(archive_root, changed_ref, changed_files)
+                               if narrowing else None))
+    else:
+        findings, registry, _check = whole_check(archive_root, fha_config, with_exif)
 
     progress: list[str] = []
     changed: list[str] = []
@@ -10929,20 +10991,25 @@ NEEDS_DETAILS_HINT = ('A source leaves this list once it has a title of its own 
 def sources_needing_details(registry: Registry) -> list[str]:
     """One line per source still waiting to be described (SPEC §14
     `needs_info:`), by title. INFORMATIONAL, like the leads above: a photo
-    he dropped in and has not described yet is no mistake. Shared with
-    `fha report`."""
+    he dropped in and has not described yet is no mistake. `fha report`
+    makes the same list from the index."""
     lines = []
     for sid, meta in registry.source_meta.items():
         why = source_needs_details(meta, registry.source_claims.get(sid))
         if why is None:
             continue
         files = meta.get('files') if isinstance(meta.get('files'), list) else []
-        names = [str(f['file']).replace('\\', '/').rsplit('/', 1)[-1]
-                 for f in files if isinstance(f, dict) and f.get('file')]
-        title = optional_scalar(meta.get('title')) or 'no title'
-        shown = f' ({", ".join(names)})' if names else ''
-        lines.append(f'{title}, {fmt_id_display(sid)}{shown}: {why}')
+        lines.append(needs_details_line(
+            optional_scalar(meta.get('title')), sid,
+            [str(f['file']) for f in files if isinstance(f, dict) and f.get('file')], why))
     return sorted(lines, key=str.casefold)
+
+
+def needs_details_line(title: str | None, sid: str, files: list[str], why: str) -> str:
+    """One source on that list, in the words `fha lint` and `fha report` share."""
+    names = [f.replace('\\', '/').rsplit('/', 1)[-1] for f in files]
+    shown = f' ({", ".join(names)})' if names else ''
+    return f'{title or "no title"}, {fmt_id_display(sid)}{shown}: {why}'
 
 
 def _needs_sourcing_backlog(registry: Registry) -> list[str]:
@@ -12331,14 +12398,15 @@ def run_lint_silent(
     """Run lint core passes without output. Returns (n_errors, n_warnings, e018_findings).
 
     Used by fha doctor to embed a lint summary in the health report.
-    Delegates to _run_lint_core so any new core pass is automatically reflected here.
+    Delegates to whole_check, so what it finds is kept and any new core pass
+    is automatically reflected here.
     `--format-check` never runs here (doctor asks for a summary, not a format
     pass), so `_run_lint_core`'s own W128 pass (#68) is already the complete
     one for this path - nothing is read after it returns.
     """
     if not (archive_root / 'fha.yaml').exists():
         return (1, 0, [])
-    findings, _registry = _run_lint_core(archive_root, fha_config)
+    findings, _registry, _check = whole_check(archive_root, fha_config)
     n_errors = sum(1 for f in findings if f.severity == 'E')
     n_warnings = sum(1 for f in findings if f.severity == 'W')
     e018 = [f for f in findings if f.code == 'E018']
