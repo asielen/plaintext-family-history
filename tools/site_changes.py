@@ -131,6 +131,11 @@ until the full build (`finish_build`). A log that exists but cannot be read read
 A quick build into a shared folder puts `NOT_READY_FILE` there before it
 writes a page (`mark_quick_build_started`), so one that stops half way
 leaves the folder marked; the next build is then a full one.
+
+THE LAST LOOK (`privacy_changes`). Every shared build, full or quick, lists
+the record folders once more when its pages are done and opens the files that
+changed since it began: when someone or something was made private meanwhile,
+the build stops, says which record, and leaves no build record.
 """
 
 from __future__ import annotations
@@ -145,8 +150,12 @@ from pathlib import Path
 
 from _lib import (
     PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT,
-    RECORDING_SUFFIXES, db_mtime, normalize_id, pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path,
-    pending_rebuild_read, record_freshness_snapshot, record_manifest_is_stale,
+    RECORDING_SUFFIXES, db_mtime, fmt_id_display, merge_pointer, narrative_is_restricted, normalize_id,
+    pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path, pending_rebuild_read,
+    person_file_kind, person_restricted_names, place_marker_withholds, private_fence_spans,
+    public_events, read_event, read_narrative, read_places_registry, read_record,
+    read_restriction_marker, read_text_exact, record_freshness_snapshot, record_manifest_is_stale,
+    recording_ok_marked,
 )
 import site_css
 import site_journal
@@ -357,6 +366,237 @@ def _file_sig(path: str) -> list[int] | None:
     except OSError:
         return None
     return [st.st_mtime_ns, st.st_size]
+
+
+# - the last look before a shared site goes in place -
+
+# The notes a shared page prints, whose private fences the last look reads.
+_NOTES_SHOWN = (_HOME_NOTE, 'notes/discoveries.md', 'notes/questions.md', 'notes/surnames/')
+
+
+def _fenced_words(text: str) -> set[str]:
+    """The words inside each private fence of `text`, spacing evened out."""
+    return {' '.join(text[start:end].split()) for start, end in private_fence_spans(text)}
+
+
+def privacy_start(conn) -> dict:
+    """What `privacy_changes` cannot ask the builder later, read from the
+    index as a shared build begins: {'events': {file: id}, 'fences': {file:
+    the words in its private fences}}. The index holds every record's prose,
+    so no file is opened. It is read now because the owner's edit may update
+    the index while the build runs."""
+    fences: dict[str, set[str]] = {}
+    for rel, text in conn.execute(
+            "SELECT path, content FROM notes_fts WHERE content LIKE '%private%'"):
+        fences.setdefault(str(rel).replace('\\', '/'), set()).update(_fenced_words(text))
+    return {'events': {str(rel).replace('\\', '/'): eid
+                       for rel, eid in conn.execute('SELECT path, id FROM events')},
+            'fences': fences}
+
+
+def privacy_changes(builder, began: dict, start: dict) -> list[str]:
+    """The last look of a shared build, just before its pages count as the
+    site: what the owner made private while it ran, one plain phrase for
+    each, or [] when the site may go in place.
+
+    A build of a large archive runs for an hour, and works from what it read
+    at the start. If he marks Amy Tillman living at half past, the finished
+    pages still name her. So the files are listed once more, and each whose
+    size or time is not what it was in `began` (`scan_inputs` at the start)
+    is opened and held against what this build decided from it: `living`,
+    `restricted` (a record, claim, name or place), a merge, a private fence,
+    a story no longer shared, a record that is gone. A file that did not
+    change is never opened. A change that only makes something public, and
+    every other edit, is no reason to stop; the next build brings it in.
+
+    `start` is `privacy_start`'s answer."""
+    root = Path(builder.archive_root)
+    now = scan_inputs(root)
+    changed = [rel for rel in sorted(set(began) | set(now)) if began.get(rel) != now.get(rel)]
+    if not changed:
+        return []
+    # A record that left its place: the new file in the same top folder whose
+    # name ends in its ID is where it went (a stub promoted, a merge renamed).
+    came = [rel for rel in changed if rel not in began and rel.endswith('.md')]
+
+    def where_now(rel: str, rid: str) -> str | None:
+        if rel in now:
+            return rel
+        for other in came:
+            if other.split('/', 1)[0] == rel.split('/', 1)[0] and _id_in_name(other, rid[0]) == rid:
+                if rid[0] != 'p' or person_file_kind(root / other, {}) == 'profile':
+                    return other
+        return None
+
+    def by_file(rows: dict) -> dict[str, str]:
+        return {str(row['path']).replace('\\', '/'): rid for rid, row in rows.items() if row['path']}
+    people, sources = by_file(builder.person_meta), by_file(builder.source_meta)
+    stories = {view['rel']: view['title'] for view in (builder._stories_cache or {}).values()}
+    found: list[str] = []
+    for rel in changed:
+        rid = people.get(rel) or sources.get(rel) or start['events'].get(rel) or _id_in_name(rel, 'l')
+        at = where_now(rel, rid or ' ')
+        path = root / at if at else None
+        # `prose`: does a shared page print this file's words, so that a new
+        # private fence in it matters?
+        if rel in people:
+            who = f"{builder.person_meta[rid]['name'] or 'A person'} ({fmt_id_display(rid)})"
+            why, prose = _person_now_private(builder, rid, path), rid in builder.person_pages
+        elif rel in sources:
+            who = f'"{builder.source_meta[rid]["title"]}" ({fmt_id_display(rid)})'
+            prose = rid in builder.source_pages
+            why = _source_now_private(builder, rid, path) if prose else None
+        elif rel in start['events']:
+            prose = rid in builder.event_views
+            who = f'"{builder.event_views[rid].title}" ({fmt_id_display(rid)})' if prose else rel
+            why = _event_now_private(builder, rid, path) if prose else None
+        elif rel.startswith(_NARRATIVES):
+            prose = rel in stories
+            who = f'the story "{stories[rel]}" ({rel})' if prose else rel
+            why = _story_now_private(path) if prose else None
+        elif rel == _PLACES_YAML:
+            who, why, prose = rel, None, True
+            found += _places_now_private(builder, root)
+        else:
+            who, prose = rel, rid in builder.place_pages or rel.startswith(_NOTES_SHOWN)
+            why = 'was taken away' if prose and path is None and rid else None
+        if prose and not why and path is not None:
+            why = _newly_fenced(path, start['fences'].get(rel, set()))
+        if why:
+            found.append(f'{who} {why}')
+    return found
+
+
+def _newly_fenced(path: Path, before: set[str]) -> str | None:
+    """Has the owner put words in a private fence that were not in one?"""
+    try:
+        fenced = _fenced_words(read_text_exact(path))
+    except (OSError, UnicodeError):
+        return 'can no longer be read'
+    return 'has a new or changed private part' if fenced - before else None
+
+
+def _person_now_private(builder, pid: str, path: Path | None) -> str | None:
+    """What the person's record says now that keeps more home than the build
+    did, in plain words, or None. No record at all counts as living."""
+    was = builder.person_meta[pid]
+    hidden = builder._person_is_redacted(was)
+    if path is None:
+        return None if hidden else 'has no record any more'
+    marker, trouble = read_restriction_marker(path)
+    if trouble:
+        return None if pid in builder.restricted_persons else 'has a record that can no longer be read'
+    if place_marker_withholds(marker) and pid not in builder.restricted_persons:
+        return 'is now marked restricted'
+    meta = read_record(path)['meta']
+    if (merge_pointer(meta.get('status'), meta.get('merged_into'))
+            != merge_pointer(was['status'], was['merged_into'])):
+        return 'was merged, or taken out of a merge'
+    living = str(meta.get('living', 'unknown')).lower()
+    # A merged record's `living: true` also hides the person it became.
+    if (living != 'false' and not hidden) or (living == 'true' != was['living'] and was['merged_into']):
+        return 'is now marked living' if living == 'true' else 'is no longer marked `living: false`'
+    if person_restricted_names(meta) - builder.restricted_names.get(pid, set()):
+        return 'has a name that is now restricted'
+    return None
+
+
+def _source_now_private(builder, sid: str, path: Path | None) -> str | None:
+    """As `_person_now_private`, for a source this build shows."""
+    if sid not in builder.source_pages:
+        return None
+    if path is None:
+        return 'has no record any more'
+    marker, trouble = read_restriction_marker(path)
+    rec = None if trouble else read_record(path)
+    if rec is None or rec['parse_errors']:
+        return 'can no longer be read'
+    meta = rec['meta']
+    if place_marker_withholds(marker) or str(meta.get('source_type')).strip().lower() == 'dna':
+        return 'is now restricted'
+    rights = meta.get('rights')
+    if isinstance(rights, dict) and rights.get('publication_ok', 'true') not in (True, 'true'):
+        return 'is now marked not for publication'
+    if (builder.recordings.get(sid) or {}).get('public') and not recording_ok_marked(meta):
+        return 'has a recording that may no longer be shared'
+    for claim in rec['claims']:
+        if (isinstance(claim, dict) and place_marker_withholds(claim.get('restricted'))
+                and normalize_id(str(claim.get('id', ''))) not in builder.restricted_claims):
+            return f'has a fact that is now restricted ({claim.get("id")})'
+    return None
+
+
+def _event_now_private(builder, eid: str, path: Path | None) -> str | None:
+    """As `_person_now_private`, for an event this build shows, by the
+    reader that decides every event (`_lib.public_events`)."""
+    if path is None:
+        return 'has no record any more'
+    if eid in public_events([read_event(path)], builder.event_privacy_rules()):
+        return None
+    return 'may no longer be shown'
+
+
+def _story_now_private(path: Path | None) -> str | None:
+    """As `_person_now_private`, for a story this build shows."""
+    if path is None:
+        return 'was taken away'
+    story = read_narrative(path)
+    if story['share'] is not True or narrative_is_restricted(story):
+        return 'is no longer shared'
+    return None
+
+
+def _places_now_private(builder, root: Path) -> list[str]:
+    """The places this build shows that the registry now restricts, itself or
+    through a place above, or no longer lists."""
+    rows, trouble = read_places_registry(root)
+    if trouble:
+        return ['places/places.yaml can no longer be read']
+    places = {normalize_id(str(row.get('id'))): row for row in rows}
+    found = []
+    for lid in sorted(builder.place_pages):
+        who = f'{builder.place_names.get(lid) or "a place"} ({fmt_id_display(lid)})'
+        if lid not in places:
+            found.append(f'{who} is no longer in places/places.yaml')
+            continue
+        up, seen = lid, set()
+        while up in places and up not in seen:
+            seen.add(up)
+            if place_marker_withholds(places[up].get('restricted')):
+                found.append(f'{who} is now restricted')
+                break
+            up = normalize_id(str(places[up].get('within') or ''))
+    return found
+
+
+def _index_waits(archive_root: Path) -> bool:
+    """Must `fha index` run before the next build? As `index_is_stale`, but
+    asked while this build still holds the index open: an index updated
+    meanwhile is then in SQLite's `-wal` file beside it, and the index file
+    itself keeps its old time until the last reader closes."""
+    db_path = archive_root / '.cache' / 'index.sqlite'
+    snapshot = record_freshness_snapshot(archive_root)
+    updated = max(db_mtime(db_path) or 0, db_mtime(db_path.with_name('index.sqlite-wal')) or 0)
+    return snapshot.newest > updated or record_manifest_is_stale(archive_root, snapshot.manifest)
+
+
+def privacy_stop_message(archive_root: Path, found: list[str], out_dir: Path, where: str, *,
+                         in_place: bool) -> str:
+    """What the owner reads when the last look stops a shared build: what
+    changed, how the site he has now stands, and what to run. `where` is
+    `out_dir` as he knows it."""
+    listed = '; '.join(found[:10]) + (f'; and {len(found) - 10} more' if len(found) > 10 else '')
+    if in_place:
+        stands = (f'Some pages in {where} were already rewritten, so that folder is marked as not '
+                  'ready to share until the next build finishes.')
+    elif out_dir.is_dir():
+        stands = f'The new site was not put in place, and the site already in {where} was left as it was.'
+    else:
+        stands = 'The new site was not put in place.'
+    again = ('Run `fha index`, then the same command again' if _index_waits(archive_root)
+             else 'Run the same command again')
+    return (f'ERROR: Something was made private while the shared site was being built: {listed}. '
+            f'{stands} {again}: it builds the site as things stand now.')
 
 
 def _photo_catalog_sig(archive_root: Path) -> list[int] | None:

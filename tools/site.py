@@ -39455,6 +39455,11 @@ def _site_payload(
       'bad-output'  - output dir would clobber archive content, or is a non-empty
                       folder fha site never built into (no .fha-site marker) -
                       the message names the fix in both cases
+      'made-private' - a shared build finished, but someone or something was
+                      made private while it ran (the last look,
+                      `site_changes.privacy_changes`): nothing was put in
+                      place, or, for a quick build, which writes in place,
+                      the folder stays marked not ready to share
       'no-swap'     - `swap`, but no finished build waits in staging, or the
                       records changed since it was made (the message says)
       'dry-run'     - would build N pages; nothing written. Carries an extra
@@ -39639,6 +39644,23 @@ def _site_payload(
             # sheets and links included.
             return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0,
                     'messages': [f'ERROR: {exc.plain()}']}
+        started = {} if linked else site_changes.privacy_start(conn)
+
+        def made_private(in_place: bool) -> dict | None:
+            """The last look (`site_changes.privacy_changes`): the payload that
+            stops a shared build when something was made private while it ran.
+            It leaves no finished journal, so the next build trusts nothing
+            this one wrote."""
+            found = [] if linked else site_changes.privacy_changes(builder, inputs, started)
+            if not found:
+                return None
+            if in_place:
+                site_changes.mark_quick_build_started(out_dir, mode)
+            return {'status': 'made-private', 'out_dir': out_dir, 'pages': 0, 'messages': [
+                *builder.messages, site_changes.privacy_stop_message(
+                    archive_root, found, out_dir, _display_path(out_dir, archive_root),
+                    in_place=in_place)]}
+
         tools = site_changes.site_tools_fingerprint()
         config_sig = site_journal.file_sig(archive_root / 'fha.yaml')
         decisions = builder.site_decisions('before')
@@ -39667,6 +39689,9 @@ def _site_payload(
                             and _nothing_changed(builder, journal, inputs, decisions,
                                                  archive_root)):
                         # Finished before, but not put in place: only the swap.
+                        stopped = made_private(in_place=False)
+                        if stopped:
+                            return stopped
                         if announce is not None:
                             announce(how)
                         return _finish_swap(archive_root, out_dir, staging, journal, writer,
@@ -39864,6 +39889,9 @@ def _site_payload(
             if builder.skipped and mode == 'standalone':
                 builder.messages.append(_held_back_message(builder.skipped, out_dir, archive_root))
             else:
+                stopped = made_private(in_place=False)
+                if stopped:
+                    return stopped
                 problem = site_journal.swap(out_dir, staging, builder.owned_paths())
                 if problem:
                     builder.messages.append(_swap_failed_message(problem, out_dir, archive_root))
@@ -39876,6 +39904,9 @@ def _site_payload(
                     writer.write({'t': 'end', 'outputs': outputs})
                     _keep_key(archive_root, out_dir, start, builder, writer, outputs, pages)
         else:
+            stopped = made_private(in_place=True)
+            if stopped:
+                return stopped
             # The list of what a quick build left for the next full one, and
             # the shared folder's "not ready to share" file, before the
             # folder's files are listed for the record.
@@ -39957,6 +39988,9 @@ def run_both(archive_root: Path, shared_out: Path, linked_out: Path, *, changed:
                            both=site_both.BothRun(True, donations, linked_out) if gives else None)
     out = {'status': shared['status'], 'shared': shared, 'linked': None,
            'both': donations.counts()}
+    if shared['status'] == 'made-private':
+        shared['messages'].append('Your private preview was not built this time either: the same '
+                                  'command builds both.')
     if shared['status'] != 'ok':
         return out
     if status is not None and hasattr(status, 'next_site'):
@@ -40380,7 +40414,7 @@ def run_site(
     # Result.exit_code see a failed build as a failure, not a clean 0.
     if status in ('ok', 'dry-run'):
         exit_code = EXIT_WARNINGS if payload.get('messages') else EXIT_CLEAN
-    else:  # no-jinja, no-index, bad-config, bad-output, reset-failed, no-swap
+    else:  # no-jinja, no-index, bad-config, bad-output, reset-failed, no-swap, made-private
         exit_code = EXIT_FAILURE
     result = Result(ok=(status in ('ok', 'dry-run')), exit_code=exit_code,
                     data=payload, changed=changed)
@@ -40965,7 +40999,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         reporter.finish('finished' if ok else 'failed', pages=result['pages'] if ok else None,
                         notes=notes,
                         warnings=[_plain_note(m, full=True) for m in loud + held])
-        if (ok and not nothing_built) or result['status'] == 'reset-failed':
+        if (ok and not nothing_built) or result['status'] in ('reset-failed', 'made-private'):
             _write_build_log(archive_root, command, list(result['messages']),
                              list(result.get('notes') or []),
                              captured.getvalue() if captured is not None else '')
@@ -40994,7 +41028,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         return EXIT_FAILURE   # the refusal message is already in result['messages']
     if status == 'reset-failed':
         return EXIT_FAILURE   # the OSError detail is already in result['messages']
-    if status == 'no-swap':
+    if status in ('no-swap', 'made-private'):
         return EXIT_FAILURE   # why is already in result['messages']
     if status == 'working-copy':
         return EXIT_CLEAN   # the refusal warning is already in result['messages']
