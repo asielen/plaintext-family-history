@@ -31,8 +31,9 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import packet  # noqa: E402
+import photoindex  # noqa: E402
 import test_site_set_aside_photo as fixture  # noqa: E402
-from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, load_fha_yaml  # noqa: E402
 
 EDWIN, EDWIN_FILE, NORA, NORA_FILE = fixture.EDWIN, fixture.EDWIN_FILE, fixture.NORA, fixture.NORA_FILE
 WALTER, WALTER_FILE = fixture.WALTER, fixture.WALTER_FILE
@@ -95,9 +96,9 @@ class PacketOfEdwinTests(fixture._Case):
         """None of the photos is in the packet, and it says so for this many,
         in the preview too. For 0 it says nothing."""
         self.assertEqual(self.photos(*flags), [])
-        self.assertEqual(self.said, [
-            f'{count} {SAID}', f'  - {count} private photos were left out of the packet; they stay in your archive.'
-        ] if count else [])
+        note = 'photo was left out of the packet; it stays' if count == 1 else \
+            'photos were left out of the packet; they stay'
+        self.assertEqual(self.said, [f'{count} {SAID}', f'  - {count} private {note} in your archive.'] if count else [])
         self.photos('--dry-run', *flags)
         self.assertEqual(self.said, [f'{count} {SAID}'] if count else [])
 
@@ -156,6 +157,21 @@ class PacketOfEdwinTests(fixture._Case):
         self.edit(fixture.MARRIAGE, MARRIAGE_JPG, new)
         self.read_again()
         self.left_out(2)
+
+    def test_another_photo_with_the_file_name_of_the_listed_one(self) -> None:
+        # The listed one is in its place, so the other is a photo of its own.
+        self.she_is('restricted: by-request')
+        self.she_goes()
+        self.picture('photos/school/picnic.jpg', EDWIN)
+        self.read_again()
+        self.assertEqual((self.photos(), self.said[0]), (['photos/picnic.jpg'], f'2 {SAID}'))
+
+    def test_a_photo_that_he_deleted_is_not_counted(self) -> None:
+        self.she_is('restricted: by-request')
+        self.she_goes()
+        (self.a.root / PICNIC).unlink()
+        photoindex.run_reconcile(self.a.root, load_fha_yaml(self.a.root))
+        self.left_out(1)
 
     # A photo that he renames is no longer the one on the list, and one that
     # comes later never was. The codes in it still say that she is in it.
@@ -228,9 +244,7 @@ class PacketOfEdwinTests(fixture._Case):
         self.she_goes()
         for catalog in ('that is up to date', 'that is not there'):
             with self.subTest(catalog):
-                self.assertEqual(self.photos('--no-photos'), [])
-                self.assertEqual(self.said, [
-                    f'1 {SAID}', '  - 1 private photo was left out of the packet; it stays in your archive.'])
+                self.left_out(1, '--no-photos')
             (self.a.root / '.cache' / 'photos.sqlite').unlink(missing_ok=True)
 
     def test_the_undo(self) -> None:
