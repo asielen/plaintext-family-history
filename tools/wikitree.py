@@ -146,6 +146,7 @@ from _lib import (
     read_record,
     read_restriction_marker,
     resolve_root_arg,
+    sentence_spans,
     strip_purpose_block,
     strip_unfilled_person_sections,
     strip_generated_region,  # cut the profile's generated summary region (SPEC §16)
@@ -1054,8 +1055,9 @@ def _render_tokens(
         pos = end
         pid = normalize_id(pid_raw)
         kind = id_type_of(pid)
-        if kind == 'C':
-            # A claim link cites the source that holds the claim (SPEC §8.7).
+        if kind in ('C', 'S'):
+            # A claim link cites the source that holds the claim (SPEC §8.7);
+            # a source merged into another is the one that was kept (SPEC §9).
             sid = token_source_id(pid, named, claim_source)
             if sid:
                 pid, kind = sid, 'S'
@@ -1107,32 +1109,9 @@ def _render_tokens(
     return re.sub(r' {2,}', ' ', ''.join(out))
 
 
-_SENTENCE_END_RE = re.compile(r'[.!?]\s+')
-_ABBREVIATIONS = {
-    'mr', 'mrs', 'ms', 'dr', 'jr', 'sr', 'st', 'co', 'vs', 'etc', 'no',
-    'rev', 'hon', 'gen', 'col', 'capt', 'sgt', 'lt', 'inc', 'ca', 'fl',
-}
-
-
 def _split_sentences(text: str) -> list[str]:
-    """Split prose into sentences, without breaking on initials ("Margaret A.
-    Cole") or common abbreviations ("Mrs. Smith"). A naive split-on-period would
-    fragment a name mid-token and defeat the "Name [P-id]" cross-ref folding."""
-    sentences: list[str] = []
-    start = 0
-    for m in _SENTENCE_END_RE.finditer(text):
-        wm = re.search(r'(\S+)$', text[: m.start()])
-        word = wm.group(1) if wm else ''
-        if len(word) == 1 and word.isalpha():        # single-letter initial
-            continue
-        if word.lower().rstrip('.') in _ABBREVIATIONS:
-            continue
-        sentences.append(text[start: m.end()].strip())
-        start = m.end()
-    tail = text[start:].strip()
-    if tail:
-        sentences.append(tail)
-    return sentences or ['']
+    """Prose as its sentences (`_lib.sentence_spans`), at least one."""
+    return [text[a:b].strip() for a, b in sentence_spans(text)] or ['']
 
 
 def _transform_line(

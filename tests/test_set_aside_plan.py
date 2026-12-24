@@ -37,8 +37,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
 import index as index_mod  # noqa: E402
+import person  # noqa: E402
 import set_aside  # noqa: E402
-from _lib import EXIT_CLEAN, load_fha_yaml  # noqa: E402
+from _lib import EXIT_CLEAN, fha_launcher, load_fha_yaml  # noqa: E402
 
 CALVIN = 'p-fa7541e871'
 THOMAS = 'p-de957bcda1'
@@ -459,10 +460,26 @@ class RefusalTests(_Base):
         self.assertFalse(r.ok)
         self.assertIn('guess', r.messages[0].text)
         self.assertIn(f'Thomas Edward Hartley ({THOMAS})', r.messages[0].text)
+        command = ['person', 'relate', THOMAS, '--remove', NORA]
+        self.assertIn(f"`{fha_launcher()} {' '.join(command)}`", r.messages[0].text)
         r = self.a.plan(group_of=EDWIN, despite_tie=True)
         self.assertTrue(r.ok, [m.text for m in r.messages])
         self.assertEqual([(e['person'], e['to']) for e in r.data['relationship_edits']],
                          [(THOMAS, NORA)])
+        # The command it names takes the guess away, from her record too, and
+        # the plan is made.
+        self.a.write(f'people/stubs/pryor__nora_{NORA}.md', self.a.person_text(NORA, extra_fm=(
+            f'relationships:\n  - to: {_link(THOMAS)}\n    type: parent\n    status: hypothesis\n')))
+        self.a.reindex()
+        said = self.a.plan(group_of=EDWIN).messages[0].text
+        self.assertEqual((said.count('has a guessed tie'), said.count('--remove')), (2, 1))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(person._standalone_main([*command[1:], '--root', str(self.a.root)]),
+                             EXIT_CLEAN)
+        self.a.reindex()
+        r = self.a.plan(group_of=EDWIN)
+        self.assertTrue(r.ok, [m.text for m in r.messages])
+        self.assertEqual(r.data['relationship_edits'], [])
 
     def test_a_source_given_by_id_that_names_someone_who_stays_is_refused(self) -> None:
         r = self.a.plan([CENSUS_SRC])

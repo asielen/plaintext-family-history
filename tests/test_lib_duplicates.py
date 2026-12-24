@@ -138,6 +138,22 @@ class PossibleDuplicatePeopleTests(unittest.TestCase):
         self.assertTrue(any(r.startswith('birth years fit') for r in pair['reasons']),
                         pair['reasons'])
 
+    def test_a_census_just_before_a_birth_known_only_by_an_age_still_pairs(self) -> None:
+        # The 1860 census says he is 8, so "about 1852", and the other
+        # record has the same boy in the 1850 census, aged 1.
+        for born, lived, hidden in (('1852~', '1850', 0), ('1852~', '1845', 1), ('1852', '1850', 1)):
+            with self.subTest(born=born, lived=lived), tempfile.TemporaryDirectory() as tmp:
+                arc = _Archive(Path(tmp))
+                j1, j2 = (arc.person('John Smith', sex='M') for _ in range(2))
+                caleb = arc.person('Caleb Smith', sex='M')
+                for boy in (j1, j2):
+                    arc.parent(boy, caleb)
+                arc.claim('birth', [j1], date=born)
+                arc.claim('census', [j2], date=lived)
+                result = arc.scan()
+                self.assertEqual(self._pairs(result), [] if hidden else [frozenset((j1, j2))])
+                self.assertEqual(result['impossible_hidden'], hidden)
+
     def test_different_recorded_sex_rules_out(self) -> None:
         a = self.a.person('Jean Hartley', sex='M')
         b = self.a.person('Jean Hartley', sex='F')
