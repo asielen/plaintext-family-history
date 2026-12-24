@@ -31,8 +31,8 @@ fha find <e-id>                            # its title, date, whose event it is,
   fha event add <e-id> --source <s-id> --dry-run
   fha event add <e-id> --source <s-id>
   ```
-  A source may belong to several events (an obituary covers the death and the funeral). Its claims join the event later, in `review-claims`, once he has looked at them.
-- **No event exists, but several of the claims you drafted are about one day** (the license, the ceremony and the witnesses of one wedding) → say so in the hand-off and leave the offer to `review-claims`, which makes it once those claims are accepted. Never start an event here from claims nobody has reviewed.
+  A source may belong to several events (an obituary covers the death and the funeral). Its claims join the event later, in `review-claims`, once he has looked at them. After a pile he has looked at them already, so add the accepted ones about that day in the same command, with `--claim <c-id>` for each.
+- **No event exists, but several of the claims you drafted are about one day** (the license, the ceremony and the witnesses of one wedding) → say so in the hand-off and leave the offer to `review-claims`, which makes it once those claims are accepted. Never start an event here from claims nobody has reviewed. After a pile, leave it off this list too: it is the review's closing offer.
 
 Never write an event's `subjects:` (whose event it is) from your own reading; that question goes to him in `review-claims`.
 

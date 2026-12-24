@@ -98,7 +98,7 @@ How work on this repo is organised, so several agents (or people) can work at on
 
 **The install manifest.**
 
-- After changing any file that ships into an archive, regenerate `manifest.json` with `python tools/scaffold.py write-manifest --repo .`. Never hand-edit it, and never resolve a merge conflict in it by hand: regenerate it on the merged tree.
+- After changing any file that ships into an archive, regenerate `manifest.json` with `python tools/scaffold.py write-manifest --repo .` and commit it with `tools/index_code.json`, which the same command writes (it decides whether the owner's index is rebuilt after an update, TOOLING §2). Never hand-edit either, and never resolve a merge conflict in them by hand: regenerate them on the merged tree.
 - Manifest checksums are compared against git's committed blobs, never the working tree, because a CRLF checkout would make the check circular (`tests/test_scaffold.py`, `ManifestChecksumMatchesGitBlobTests`). That test fails until the change is committed and passes after. Files pinned `eol=crlf` (the `.cmd` launchers) correctly carry a CRLF checksum.
 
 **Running tests.**

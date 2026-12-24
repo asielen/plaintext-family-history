@@ -177,6 +177,8 @@ from _lib import (
     compare_same_fact,    # the fha compare rule: do two records of one fact agree,
     PLACES_AGREE,
     PlaceReader,
+    KinshipGraph,
+    kin_graph,            # everyone and how they are tied, read once for a batch,
     spouse_parties,       # which couple a marriage record is of,
     couple_folder_dirs,   # digit-prefixed dirs under people/ (not stubs/connections),
     couple_folder_for_prefix,   # canonical on-disk couple folder for a number, or None,
@@ -1725,7 +1727,7 @@ def _timeline_body_html(
 
 def _generate_timeline(
     conn: sqlite3.Connection, person_id: str, archive_root: Path, fmt: str = 'md',
-    places: PlaceReader | None = None,
+    places: PlaceReader | None = None, kin: KinshipGraph | None = None,
 ) -> Path | None:
     """
     Generate the timeline view for one person and write it to disk.
@@ -1776,9 +1778,10 @@ def _generate_timeline(
     # children and siblings inside this person's life. A private research
     # view, so no privacy callbacks: living relatives show, as in the
     # workbench. A claim shown as a family row is not repeated as an own line.
-    # A batch passes one `places` for everybody, so the registry is read once.
+    # A batch passes one `places` and one `kin` for everybody, so the places
+    # and the whole family are read once.
     places = places or PlaceReader(conn)
-    family = family_life_events(conn, person_id, include_parked=True, places=places)
+    family = family_life_events(conn, person_id, include_parked=True, places=places, kin=kin)
     # Place-history rows: when a place the person was recorded at changed
     # government between their first and last record there, say so.
     context = place_history_context(conn, place_visits_from_rows(main_rows))
@@ -2405,7 +2408,7 @@ def _draft_queue_event_line(ev: dict, conn: sqlite3.Connection) -> str:
 
 def _generate_draft_queue(
     conn: sqlite3.Connection, person_id: str, archive_root: Path, fmt: str = 'md',
-    places: PlaceReader | None = None,
+    places: PlaceReader | None = None, kin: KinshipGraph | None = None,
 ) -> Path | None:
     """
     Generate the draft-queue view for one person and write it to disk.
@@ -2503,7 +2506,8 @@ def _generate_draft_queue(
     # every event of its sources, which is not the biography mentioning it).
     own_text = _body_excluding_sources_region(body).casefold()
     person_events = _person_events(conn, person_id)
-    death = family_life_events(conn, person_id, places=places)['death'] if person_events else None
+    death = (family_life_events(conn, person_id, places=places, kin=kin)['death']
+             if person_events else None)
     events = [ev for ev in person_events
               if ev['id'].casefold() not in own_text and not _died_before_event(ev, death)]
     if events:
@@ -5038,6 +5042,7 @@ def run_timeline(
             else:
                 person_ids = many
             places = PlaceReader(conn)
+            kin = kin_graph(conn)       # the whole family, read once for everybody
             count = 0
             skipped = 0
             for pid in person_ids:
@@ -5046,7 +5051,7 @@ def run_timeline(
                     continue
                 out = _generate_or_warn(
                     f'timeline for {pid}', _generate_timeline, conn, pid, archive_root, fmt=fmt,
-                    places=places,
+                    places=places, kin=kin,
                 )
                 if out:
                     print(f'  timeline ->{out.relative_to(archive_root)}')
@@ -5362,6 +5367,7 @@ def run_draft_queue(
             else:
                 person_ids = many
             places = PlaceReader(conn)
+            kin = kin_graph(conn)       # the whole family, read once for everybody
             count = 0
             skipped = 0
             for pid in person_ids:
@@ -5370,7 +5376,7 @@ def run_draft_queue(
                     continue
                 out = _generate_or_warn(
                     f'draft-queue for {pid}', _generate_draft_queue, conn, pid, archive_root, fmt=fmt,
-                    places=places,
+                    places=places, kin=kin,
                 )
                 if out:
                     print(f'  draft-queue ->{out.relative_to(archive_root)}')
@@ -6726,7 +6732,10 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
         (_generate_timeline,             'timeline      '),
         (_generate_draft_queue,          'draft-queue   '),
     ]
-    places = PlaceReader(conn)      # one reading of the registry for everybody
+    # One reading of the places and of the whole family for everybody. Both are
+    # right for this pass only: it changes no row they were read from.
+    places = PlaceReader(conn)
+    kin = kin_graph(conn) if companion_ids else None
     count = 0
     skipped = 0
     changed: list[str] = []
@@ -6742,7 +6751,7 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
         with _previewing():
             for pid in people:
                 kinds = plan.setdefault(pid, [])
-                steps = [(fn, label.strip(), f, {'fmt': f, 'places': places})
+                steps = [(fn, label.strip(), f, {'fmt': f, 'places': places, 'kin': kin})
                          for fn, label in (_per_person if pid in companion_ids else ())
                          for f in fmt_passes]
                 if 'md' in fmt_passes:
@@ -6767,7 +6776,7 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
             for fmt_pass in fmt_passes:
                 out = _generate_or_warn(
                     f'{label.strip()} for {pid}', fn, conn, pid, archive_root, fmt=fmt_pass,
-                    places=places,
+                    places=places, kin=kin,
                 )
                 if out:
                     print(f'  {label}->{out.relative_to(archive_root)}')
@@ -7099,6 +7108,7 @@ def run_refresh(archive_root: Path, fmt: str = 'md', *, around: list[str] | None
     changed: list[str] = []
     try:
         person_ids = _view_eligible_curated_ids(conn, archive_root)
+        curated = set(person_ids)
         # Every other live person record - stubs, connections, a curated
         # record still under people/stubs/ - gets no companion files, but its
         # profile's own two generated regions (## Sources, the summary lines)
@@ -7108,7 +7118,7 @@ def run_refresh(archive_root: Path, fmt: str = 'md', *, around: list[str] | None
             r['id'] for r in conn.execute(
                 "SELECT id FROM persons WHERE COALESCE(merged_into, '') = '' "
                 "ORDER BY id").fetchall()
-            if r['id'] not in set(person_ids)]
+            if r['id'] not in curated]
         if not person_ids and not region_only_ids:
             return _empty_curated_views_result(conn)
 
