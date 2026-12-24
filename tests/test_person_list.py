@@ -298,6 +298,40 @@ class NeverHideANamesakeTests(TempArchiveTest):
         _write(self.root, 'people/stubs/x__1_p-0000000021.md', text)
         self.assertEqual(_find(self.root, 'Edith Cole'), ['p-0000000021'])
 
+    def test_a_record_that_failed_once_is_found_at_the_next_run(self) -> None:
+        # A backup program holds the file, or only half of it is there, during
+        # one command. At the next it is in order, its size and time the same.
+        path = _person(self.root, 7, 'Edith Cole', 'relationships: []\n')
+        whole = path.read_bytes()
+        real = _lib._frontmatter_text
+
+        def held(asked: Path) -> str | None:
+            if asked.name == path.name:
+                raise PermissionError(13, 'The file is in use', str(asked))
+            return real(asked)
+
+        def text(content: bytes):
+            other = self.tmp / 'content.md'
+
+            def read(asked: Path) -> str | None:
+                if asked.name != path.name:
+                    return real(asked)
+                other.write_bytes(content)
+                return real(other)
+            return read
+
+        for what, reader in (('held', held), ('empty', text(b'')),
+                             ('half written', text(whole[:40])),
+                             ('blank bytes', text(bytes(len(whole)))),
+                             ('not UTF-8', text(whole.replace(b'Edith', b'Edit\xe9')))):
+            with self.subTest(what):
+                (self.root / '.cache' / _LIST).unlink(missing_ok=True)
+                with mock.patch.object(_lib, '_frontmatter_text', reader):
+                    _lib.keep_person_names(self.root)
+                self.assertTrue((self.root / '.cache' / _LIST).is_file())
+                self.assertEqual(_find(self.root, 'Edith Cole'), ['p-0000000007'])
+                self.assertIn('p-0000000007', _lib.read_person_records(self.root))
+
     def test_a_damaged_list_is_not_believed(self) -> None:
         _lib.keep_person_names(self.root)
         path = self.root / '.cache' / _LIST

@@ -30262,7 +30262,8 @@ def _person_files(
     not be listed.
 
     A namesake must never be hidden, so whenever there is doubt the file is
-    opened. A file saved a moment ago is not kept. Fields that JSON would hand
+    opened. A file saved a moment ago is not kept, nor is one that seems to hold
+    no person, unless its name is that of a generated file. Fields that JSON would hand
     back changed (`name: 1923-01-02` is a date to YAML) are not kept. The
     file's `st_ctime` is kept too: on Mac and Linux it moves with every write,
     so an edit whose size and time were both put back is still seen. On
@@ -30295,7 +30296,10 @@ def _person_files(
             values = [meta.get(field) for field in _PERSON_LIST_FIELDS]
         else:
             meta = None
-        if st is not None and _same_from_json(values):
+        # A half-written record reads as holding nobody, so "nobody" is kept
+        # only for the generated files, where it is the usual answer.
+        generated = path.name == 'sources-index.md' or bool(parsed and parsed['is_companion'])
+        if st is not None and (values or generated) and _same_from_json(values):
             cache.put(rel, st, [st.st_ctime_ns, *values])
         yield path, parsed, dict(zip(_PERSON_LIST_FIELDS, values)), meta
     cache.save()
