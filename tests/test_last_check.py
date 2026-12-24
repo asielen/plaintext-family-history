@@ -701,6 +701,7 @@ class KeptFileTests(ExampleCase):
         def watched(database, *args, **kwargs):
             if str(database).endswith('findings.sqlite'):
                 waits.append(kwargs['timeout'])
+                kwargs['timeout'] = 0.1      # what it asks for counts: no test waits it out
             return connect(database, *args, **kwargs)
         holder = connect(self.root / last_check.CHECK_FILE, isolation_level=None)
         err = io.StringIO()
@@ -711,13 +712,35 @@ class KeptFileTests(ExampleCase):
         finally:
             holder.close()
         self.assertTrue(data['last_check']['live'])
-        self.assertEqual(len(waits), 2)      # once to read, once to write
-        self.assertLessEqual(sum(waits), 2)
+        self.assertEqual(waits, [1, 30])     # once to read, once to save
         self.assertIn('another program is using the file', err.getvalue())
+
+    def test_a_check_is_kept_when_another_program_reads_the_file_for_a_while(self) -> None:
+        self.keep()
+        before = last_check.load(self.root).ended
+        reader = sqlite3.connect(self.root / last_check.CHECK_FILE, isolation_level=None,
+                                 check_same_thread=False)
+        self.addCleanup(reader.close)
+        reader.execute('BEGIN')
+        reader.execute('SELECT * FROM run').fetchall()
+        # The three seconds start when the check begins to save.
+        done = threading.Timer(3, reader.execute, ('COMMIT',))
+        save = last_check.save
+
+        def save_while_read(*args):
+            done.start()
+            return save(*args)
+        err = io.StringIO()
+        with mock.patch.object(last_check, 'save', save_while_read), \
+                contextlib.redirect_stderr(err):
+            lint.whole_check(self.root, self.config)
+        done.join()
+        self.assertNotIn('could not be kept', err.getvalue())
+        self.assertGreater(last_check.load(self.root).ended, before)
 
     def test_two_at_once_leave_one_whole_check(self) -> None:
         # Many writers on a slow disk: this asks who wins, not who waits.
-        patience = mock.patch.object(last_check, 'WAIT_SECONDS', 30)
+        patience = mock.patch.object(last_check, 'READ_WAIT_SECONDS', 30)
         patience.start()
         self.addCleanup(patience.stop)
         _f, _r, check = lint.whole_check(self.root, self.config)

@@ -60,9 +60,10 @@ _VERSION = 2
 # a fresh answer needs no words about its age.
 QUICK_SECONDS = 15
 OLD_AFTER_DAYS = 7
-# How long to wait for another program that holds the file, once to read it and
-# once to write it: two seconds at most for one command.
-WAIT_SECONDS = 1
+# How long to wait for another program that holds the file. Going on without
+# reading it costs little. Not saving it can lose a check that took hours.
+READ_WAIT_SECONDS = 1
+SAVE_WAIT_SECONDS = 30
 # How many missing files are looked for again when a kept check is shown.
 LOOK_AGAIN_FOR = 300
 
@@ -171,7 +172,7 @@ def save(archive_root: Path, check: LastCheck, files: dict[str, float]) -> str:
     watched = {f.path: _mtime(archive_root / f.path) for f in rows if f.path != '.'} | files
     for again in (True, False):
         try:
-            conn = sqlite3.connect(str(path), timeout=WAIT_SECONDS, isolation_level=None)
+            conn = sqlite3.connect(str(path), timeout=SAVE_WAIT_SECONDS, isolation_level=None)
             try:
                 conn.execute('BEGIN IMMEDIATE')
                 for table in ('run', 'findings', 'files'):
@@ -210,7 +211,7 @@ def load(archive_root: Path) -> LastCheck | None:
     if not path.is_file():
         return None
     try:
-        conn = sqlite3.connect(str(path), timeout=WAIT_SECONDS, isolation_level=None)
+        conn = sqlite3.connect(str(path), timeout=READ_WAIT_SECONDS, isolation_level=None)
         try:
             conn.execute('BEGIN')   # one run's rows, even while another is written
             if conn.execute('PRAGMA user_version').fetchone()[0] != _VERSION:
