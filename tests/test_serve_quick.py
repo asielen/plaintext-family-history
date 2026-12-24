@@ -595,6 +595,26 @@ class PagesDrawnTests(_QuickCase):
         self.assertEqual(every_large, 10 * 20)
         self.assertEqual(large, small)
 
+    def test_a_tie_far_away_changes_what_a_chart_calls_someone(self):
+        # A line of twelve, parent to child, each tie from its own record.
+        # Another record names the first and the last, and their tie is
+        # broken and mended in the middle.
+        line = [self.pid(f, i) for f in range(4) for i in range(3)]
+        for n, (parent, child) in enumerate(zip(line, line[1:])):
+            (self.root / 'sources' / 'census' / f'tie_s-90000000{n:02d}.md').write_text(
+                f'---\nid: s-90000000{n:02d}\ntitle: Tie {n}\nsource_type: other\n---\n\n'
+                f'## Claims\n```yaml\n- value: child\n  id: c-90000000{n:02d}\n'
+                f'  type: relationship\n  subtype: biological\n  persons: [{child}, {parent}]\n'
+                f'  roles:\n    child: [{child}]\n    parent: [{parent}]\n  status: accepted\n'
+                '  reviewed: 2026-06-12\n  confidence: high\n```\n', encoding='utf-8')
+        self.edit('sources/census/census_s-0000000034.md', lambda t: re.sub(
+            r'persons: .*', f'persons: [{line[0]}, {line[-1]}]', t))
+        self.changed('the line')
+        for status in ('disputed', 'accepted'):
+            self.save('claim.review', claim_id='c-9000000005', status=status)
+            self.changed(status)
+            self.assertIn(line[-1], self.drawn)
+
     def test_a_place_of_another_kind_changes_how_long_people_lived_elsewhere(self):
         # Thomas is on Farm 0 in 1850 and 1880 and on Farm 1 in between.
         self.edit('sources/census/census_s-0000000011.md', lambda t: t.replace(

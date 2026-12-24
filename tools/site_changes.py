@@ -876,6 +876,10 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     if builder.photos_conn is not None:
         rebuild |= {key for key, rec in units.items() if rec.get('photos_held')}
     rebuild |= (back or set()) | (gone or set())
+    if workbench and tied:
+        rebuild |= {key for key, rec in units.items()
+                    if key not in rebuild and rec.get('swarm') and key[2:] in builder.person_pages
+                    and builder.swarm_ties(key[2:], rec['swarm']) != rec.get('swarm_ties')}
     if workbench and deferred:
         # The other sites note these for the next full build. The workbench
         # has no command of its own to run for one, so it builds it now.

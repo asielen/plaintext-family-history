@@ -31790,6 +31790,13 @@ class _SiteBuilder:
                           's': n_src, 'p': n_pho, 'w': round(float(score), 2)})
         return len(rows), nodes
 
+    def swarm_ties(self, pid: str, others: list[str]) -> str:
+        """How the chart says each of `others` is related to the person, as
+        a short hash. A path of any length counts ("third cousin", "other
+        family"), so after a family tie changed the workbench's quick build
+        asks this of the charts it would keep (`site_changes`)."""
+        return site_shared.digest([self._swarm_group(pid, other) for other in others])
+
     def _person_shared_records(self, pid: str, page_dir: Path) -> dict | None:
         """The Family section's chart of everyone who shares records with
         the person, or None when nobody does.
@@ -31817,6 +31824,8 @@ class _SiteBuilder:
         count, nodes = self._twin_checked('_swarm_nodes', pid)
         if self._unit is not None:
             self._unit['swarm'] = [n['id'] for n in nodes]
+            if self.workbench:
+                self._unit['swarm_ties'] = site_shared.digest([(n['g'], n['rel']) for n in nodes])
         if not count:
             return None
         nodes = [dict(n, u=(_rel_href(self.persons_dir / _page_filename(n['id']), page_dir)
@@ -38617,6 +38626,8 @@ class _SiteBuilder:
             }
             if 'swarm' in unit:
                 rec['swarm'] = unit['swarm']
+            if 'swarm_ties' in unit:
+                rec['swarm_ties'] = unit['swarm_ties']
             if self._photos_held:
                 # Built with no photo catalog to read: no row of photos.
                 rec['photos_held'] = True
