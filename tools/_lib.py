@@ -453,8 +453,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    read_held_photos, held_photo_line - the photos each set-aside folder keeps off the
 #                                shared site (SPEC §21), whoever of it is back, and the line
 #                                in its MANIFEST.md for one of them
-#    set_aside_photo_people    - whom the photos with the code of a record set aside show:
-#                                the people that record names (SPEC §21)
+#    set_aside_people          - {id: AsidePerson}: is each person set aside living or
+#                                private, by their record in the folder (SPEC §21)
+#    set_aside_photo_people    - who is in a photo though the catalog does not say so: by
+#                                their own code, or that of a record set aside (SPEC §21)
 #    set_aside_manifest_block  - the manifest's YAML block, the shape read_set_aside reads
 #    live_record_ids           - ids the live records hold (id:, claim ids, aliases:): a
 #                                set-aside id one of them holds was put back
@@ -16268,21 +16270,62 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
     return out
 
 
+class AsidePerson(NamedTuple):
+    """Somebody set aside, as their record in the folder has them: `living`
+    unless it says that they have died, and the `restricted:` values that
+    count for them (`by-request` for a record that cannot be read)."""
+    living: bool
+    markers: tuple
+
+
+def set_aside_people(archive_root: str | Path, aside: dict[str, SetAside]) -> dict[str, AsidePerson]:
+    """{id: AsidePerson} for each person in what `read_set_aside` gives.
+
+    Their photos keep their code, and no record in `people/` says any more
+    that they are living or private, so a copy to share asks here. A record
+    merged into another is one person with it, as in the archive
+    (`person_is_living`, `restricted_with_survivors`)."""
+    living, marker, into = {}, {}, {}
+    for pid, entry in aside.items():
+        if pid.startswith('p-'):
+            path = Path(archive_root) / entry.folder / entry.path
+            marker[pid], trouble = read_restriction_marker(path)
+            meta = {} if trouble else read_record(path)['meta']
+            marker[pid] = 'by-request' if trouble else marker[pid]
+            living[pid] = normalize_living(meta.get('living'))
+            into[pid] = merge_pointer(meta.get('status'), meta.get('merged_into'))
+    survivors = merge_survivor_map({pid: kept for pid, kept in into.items() if kept}, set(living))
+    same: dict[str, list[str]] = {}
+    for pid in living:
+        same.setdefault(survivors.get(pid, pid), []).append(pid)
+    return {pid: AsidePerson('false' != living[pid] or 'false' != living[kept]
+                             or any(living[one] == 'true' for one in pids),
+                             tuple(marker[one] for one in pids))
+            for kept, pids in same.items() for pid in pids}
+
+
 def set_aside_photo_people(conn: sqlite3.Connection, archive_root: str | Path,
                            aside: dict[str, SetAside]) -> dict[str, list[str]]:
-    """{photo, as a record writes its path: the people, as written, in the
-    `people:` of a set-aside record whose code is in the photo or in another
-    version of it}, from a photo catalog and what `read_set_aside` gives.
+    """{photo, as a record writes its path: the people, as written, who are in
+    it or in another version of it though the photo catalog does not say so},
+    from the catalog and what `read_set_aside` gives: those with their own
+    code in it whom it ties to no photo, and those in the `people:` of a
+    set-aside record whose code it has.
 
-    `fha photoindex` takes the people of a record to be in its photos, and no
-    longer does once the record is set aside. The code stays in the photo, so
-    the shared site (SPEC §21) and the plan of `fha set-aside` still know who
-    is in it. Otherwise the photo, or a record that lists it, would be free
-    to show as soon as that record went."""
-    if not aside:
-        return {}
+    `fha photoindex` ties no photo to a person set aside, and takes the people
+    of a record to be in its photos only while it is in the archive. The codes
+    stay in the photo, so the shared site (SPEC §21), a packet and the plan of
+    `fha set-aside` still know who is in it. Otherwise the photo, or a record
+    that lists it, would be free to show as soon as they went, and once they
+    are back, until `fha photoindex` runs again."""
     rows = conn.execute('SELECT path, COALESCE(group_id, path), source_id FROM photos').fetchall()
+    groups = {path: group for path, group, _sid in rows}
     people: dict[str, list[str]] = {}
+    for path, word in conn.execute(
+            "SELECT path, keyword FROM photo_keywords k WHERE TRIM(keyword) LIKE 'p-%' AND NOT EXISTS (SELECT 1 "
+            'FROM photo_people p WHERE p.path = k.path AND p.person_ref = LOWER(TRIM(k.keyword)))'):
+        if id_type_of(word) == 'P' and path in groups:
+            people.setdefault(groups[path], []).append(normalize_id(word))
     for group, sid in {(group, normalize_id(sid)) for _path, group, sid in rows if sid}:
         entry = aside.get(sid)
         if entry and entry.path:

@@ -3514,7 +3514,8 @@ def _manifest_text(data: dict, edited: list[dict], moves: list[dict],
         out.append(f"- Photos left where they are ({len(data['photos'])}): "
                    + ', '.join(p['path'] for p in data['photos']))
     out += [f'- {line}' for line in _held_words(
-        data, 'one on each line under `photos_held:` below. Take a line out to let that photo show.')]
+        data, 'one on each line under `photos_held:` below. Take a line out to let that photo show. (One that '
+        'carries their id among its keywords stays off all the same.)')]
     if edited:
         out += ['', '## Records that stay, changed', '']
         out += [f"- {e['rel']}" for e in edited]

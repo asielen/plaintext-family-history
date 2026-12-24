@@ -640,6 +640,7 @@ from _lib import (
     held_photo_line,
     read_held_photos,
     read_set_aside,
+    set_aside_people,
     set_aside_photo_people,
     read_text_or_report,
     replace_with_retry,
@@ -11208,12 +11209,13 @@ class _SiteBuilder:
         self._filed_groups: dict[str, bool] = {}
         # Photo groups held back because a version belongs to a withheld
         # source (`_group_withheld`), and what is read to tell when a photo
-        # is one of a record that was set aside: those records, the photos
-        # they list and who is in those with their code, the photos each
-        # MANIFEST.md keeps home, and the photos the records with pages here
-        # list.
+        # is one of a record or a person that was set aside: those, the
+        # photos the records list, who is in a photo by the codes in it, the
+        # photos each MANIFEST.md keeps home, and the photos the records with
+        # pages here list.
         self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
         self._set_aside_ids: dict = {}
+        self._set_aside_people: dict = {}
         self._set_aside_photos: dict[str, list[str]] | None = None
         self._held_lists: dict = {}
         self._held_by_name: dict[str, list[tuple[str, str, Path, bool]]] = {}
@@ -26089,7 +26091,6 @@ class _SiteBuilder:
         if self._published_lower is None:
             self._published_lower = {s.lower() for s in self.source_pages}
         published = self._published_lower
-        aside = self._photos_listed_aside()
         no_record: set[str] = set()
         read: set[Path] = set()
         for path, sid in rows:
@@ -26097,18 +26098,15 @@ class _SiteBuilder:
             code = self._kept_source(normalize_id(str(sid))) if sid else ''
             here = code in published
             code = '' if here else code
-            photo = same_photo_key(_live_alias(path)) if code or aside else ''
-            gone = (self._aside_with(_live_alias(path), read) if aside else []) + ([code] if code else [])
-            for source in gone:
-                was_open, record = self._set_aside_code(source)
+            gone = self._aside_with(_live_alias(path), read) + ([code] if code else [])
+            for one in gone:
+                was_open, record = self._set_aside_code(one)
                 if record is not None:
                     read.add(record)
                 if not was_open:
                     return True, no_record, read
-            if any(map(self._pid_is_redacted, self._shown_aside().get(_live_alias(path), ()))):
-                return True, no_record, read
-            if gone and not here and photo not in self._photos_listed_here():
-                no_record.add(photo)
+            if gone and not here and same_photo_key(_live_alias(path)) not in self._photos_listed_here():
+                no_record.add(same_photo_key(_live_alias(path)))
             # The SOURCE: keyword or the file itself, never a name alone.
             try:
                 disk = resolve_path(_live_alias(path), self.fha_config, self.archive_root)
@@ -26136,10 +26134,14 @@ class _SiteBuilder:
         if self._set_aside_photos is None:
             self._set_aside_photos = {}
             self._set_aside_ids = read_set_aside(self.archive_root)
+            self._set_aside_people = set_aside_people(self.archive_root, self._set_aside_ids)
             self._held_lists = read_held_photos(self.archive_root)
-            # No record changes when he edits a list, or puts a folder back
-            # from a backup, so a quick build has to look at these too.
-            for path in (SET_ASIDE_DIR, *self._held_lists):
+            # No record in the archive changes when he edits a list or a person
+            # there, or puts a folder back from a backup, so a quick build has
+            # to look at these too.
+            for path in (SET_ASIDE_DIR, *self._held_lists, *(
+                    f'{gone.folder}/{gone.path}' for pid, gone in self._set_aside_ids.items()
+                    if pid in self._set_aside_people)):
                 self._note_external(self.archive_root / path)
             for manifest, held in self._held_lists.items():
                 self._set_aside_codes[manifest] = False, self.archive_root / manifest
@@ -26163,29 +26165,34 @@ class _SiteBuilder:
         return self._set_aside_photos
 
     def _shown_aside(self) -> dict[str, list[str]]:
-        """{photo: the people here whom a set-aside record names in `people:`},
-        for each photo that has the code of such a record: they are in it
-        still (`_lib.set_aside_photo_people`). Read once per build, from the
-        fresh or out-of-date catalog."""
+        """{photo: the people in it by the codes it carries, though the photo
+        catalog does not say so} (`_lib.set_aside_photo_people`): those with a
+        record here, and those set aside whom this site withholds. Read once
+        per build, from the fresh or out-of-date catalog."""
         if self._shown_aside_cache is None:
             self._shown_aside_cache = {}
             self._photos_listed_aside()
             conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
             if conn is not None:
                 with contextlib.suppress(sqlite3.DatabaseError):
-                    self._shown_aside_cache = {
-                        path: self._resolve_person_refs(people)[0] for path, people in
-                        set_aside_photo_people(conn, self.archive_root, self._set_aside_ids).items()}
+                    for path, people in set_aside_photo_people(
+                            conn, self.archive_root, self._set_aside_ids).items():
+                        here, gone = self._resolve_person_refs(people)
+                        self._shown_aside_cache[path] = here + [
+                            pid for pid in map(normalize_id, gone) if self._pid_is_redacted(pid)]
         return self._shown_aside_cache
 
     def _aside_with(self, path: str, read: set[Path]) -> list[str]:
-        """What was set aside with the photo at `path` (`_photos_listed_aside`).
+        """What was set aside with the photo at `path` (`_photos_listed_aside`),
+        and whoever is in it by its codes whom this site withholds
+        (`_shown_aside`).
         He may move a photo that stays home for somebody (`photos_held:`), so
         when one is no longer where the manifest lists it, a photo with its
         file name is taken for it. `read` takes the places looked at."""
         listed, named = self._photos_listed_aside(), self._held_by_name.get(posixpath.basename(path).casefold(), [])
         read.update(was for _manifest, _photo, was, _gone in named)
-        return listed.get(same_photo_key(path), []) + [manifest for manifest, _photo, _was, gone in named if gone]
+        return (listed.get(same_photo_key(path), []) + [manifest for manifest, _photo, _was, gone in named if gone]
+                + list(filter(self._pid_is_redacted, self._shown_aside().get(path, ()))))
 
     def _photos_by_name(self, names: set[str]) -> tuple[dict[str, list[str]], set[str]]:
         """({file name: the photos and scans on disk that have it}, the names
@@ -26280,13 +26287,14 @@ class _SiteBuilder:
         judged by its other records, the record in `set-aside/` read to tell).
 
         Yes for a record he set aside that left its photos open to the shared
-        site (`_set_aside_was_open`). No for one that cannot be read, and for
-        the code of no record at all, which may be a private record this
-        build cannot see. Read once per record."""
+        site (`_set_aside_was_open`). No for one that cannot be read, for the
+        code of no record at all, which may be a private record this build
+        cannot see, and for a person (`_aside_with`). Read once per record."""
         if sid not in self._set_aside_codes:
             entry = self._set_aside_ids.get(sid) if sid not in self.source_meta else None
             path = self.archive_root / entry.folder / entry.path if entry and entry.path else None
-            self._set_aside_codes[sid] = (path is not None and self._set_aside_was_open(path), path)
+            self._set_aside_codes[sid] = (
+                path is not None and sid.startswith('s-') and self._set_aside_was_open(path), path)
         return self._set_aside_codes[sid]
 
     def _set_aside_was_open(self, path: Path) -> bool:
@@ -26336,7 +26344,7 @@ class _SiteBuilder:
         tagged, unknown = self._resolve_person_refs(self._tagged_on(files))
         found += tagged
         aside = self._photos_listed_aside()
-        if (no_record or any(self._pid_is_restricted(pid) for pid in found)
+        if (no_record or any(map(self._pid_is_restricted, found + unknown))
                 or any(by in self._held_lists for file in files for by in aside.get(same_photo_key(file), ()))):
             return False
         if not unknown and not any(self._pid_is_redacted(pid) for pid in found):
@@ -28946,8 +28954,8 @@ class _SiteBuilder:
 
     def _source_reason(self, sids) -> str:
         for sid in sids:
-            if sid in self._held_lists:
-                return self._shows_reason('')
+            if sid in self._held_lists or str(sid).startswith('p-'):
+                return self._shows_reason(sid if sid in self.person_meta else '')
             row = self.source_meta.get(normalize_id(str(sid))) if sid else None
             if row is not None and (row['source_type'] or '') == 'dna':
                 return 'it is DNA evidence'
@@ -35239,16 +35247,25 @@ class _SiteBuilder:
         return True
 
     def _pid_is_redacted(self, pid: str) -> bool:
-        """`_person_is_redacted` for an id; an id with no record is not."""
+        """`_person_is_redacted` for an id, asked of the record in the folder
+        when the person was set aside (`_lib.set_aside_people`); an id with
+        no record at all is not."""
         meta = self.person_meta.get(pid)
-        return meta is not None and self._person_is_redacted(meta)
+        if meta is not None:
+            return self._person_is_redacted(meta)
+        self._photos_listed_aside()
+        gone = self._set_aside_people.get(pid)
+        return gone is not None and (gone.living or self._pid_is_restricted(pid))
 
     def _pid_is_restricted(self, pid: str) -> bool:
         """Does this person, or anyone on their merge chain, carry a
-        `restricted:` marker (by-request included)?"""
+        `restricted:` marker (by-request included), here or set aside?"""
         meta = self.person_meta.get(pid)
-        return meta is not None and any(
-            r['id'] in self.restricted_persons for r in self._merge_chain(meta))
+        if meta is not None:
+            return any(r['id'] in self.restricted_persons for r in self._merge_chain(meta))
+        self._photos_listed_aside()
+        gone = self._set_aside_people.get(pid)
+        return gone is not None and any(map(_is_restricted_value, gone.markers))
 
     def event_privacy_rules(self) -> EventPrivacyRules:
         """This site's own rules, handed to the shared event reader
@@ -39109,7 +39126,9 @@ class _SiteBuilder:
                                              if sid not in self.source_pages),
             'privacy:restricted_name': {k: h(sorted(v)) for k, v in self.restricted_names.items()},
             'privacy:place': {k: h(v) for k, v in self.place_restrictions.items()},
-            'privacy:held_photos': {k: h(v.photos) for k, v in self._held_lists.items() if v.photos != ()},
+            'privacy:held_photos': {
+                **{k: h(v.photos) for k, v in self._held_lists.items() if v.photos != ()},
+                **flags(filter(self._pid_is_redacted, self._set_aside_people))},
             'privacy:carried': flags(self._living_carried or ()),
             'privacy:recording': {k: h(v) for k, v in self.recordings.items()},
             'privacy:speaker': {k: h(v) for k, v in self.speaker_sources.items()},

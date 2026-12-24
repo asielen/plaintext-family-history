@@ -500,6 +500,78 @@ class HeldForHerTests(_Case):
         self.build()
         self.assertEqual(self.where(PICNIC), set())
 
+    # A photo that comes later is on no list, and so is one whose line he took
+    # out. Her code in it still says that she is there.
+
+    def with_code(self, *words: str) -> bool:
+        """Is a photo of Edwin, marked for the site, on it with these words
+        in the file too?"""
+        self.picture(PICNIC, EDWIN, 'PUBLISH: Family Site', *words)
+        self.read_again()
+        self.build()
+        return self.where(PICNIC) == {'people', 'thumbs'}
+
+    def test_her_code_in_a_photo_on_no_list(self) -> None:
+        self.a.write(f'people/stubs/pryor__old_{OLD_NORA}.md', (
+            f'---\nid: {OLD_NORA}\nname: Honora Pryor\nliving: unknown\nstatus: merged\n'
+            f'merged_into: {NORA}\ntier: stub\n---\n'))
+        self.read_again()
+        self.she_goes('--apply')
+        self.assertTrue(self.with_code())
+        for word in (NORA, OLD_NORA, f'RELATED: {NORA}'):
+            with self.subTest(word):
+                self.assertFalse(self.with_code(word))
+        # Her record in the folder decides, as her own did in the archive.
+        gone = f'set-aside/{self.a.folder().name}/{NORA_FILE}'
+        self.edit(gone, 'living: true', 'living: false')
+        self.assertTrue(self.with_code(NORA))
+        self.assertTrue(self.with_code(f'RELATED: {NORA}'))
+        self.edit(gone, 'living: false', 'living: false\nrestricted: by-request')
+        for word in (NORA, OLD_NORA, f'RELATED: {NORA}'):
+            with self.subTest(word, by_request=True):
+                self.assertFalse(self.with_code(word))
+        self.edit(gone, 'living: false\nrestricted: by-request\n', '')
+        self.assertFalse(self.with_code(NORA))
+
+    def test_a_quick_build_once_her_record_there_says_that_she_is_living(self) -> None:
+        # The photo has no page of its own, only a place on the record's.
+        self.edit(NORA_FILE, 'living: true', 'living: false')
+        for scan in (alone_fixture.apply_fixture.CENSUS_JPG, alone_fixture.apply_fixture.MARRIAGE_JPG):
+            self.picture(scan)
+        self.picture(PICNIC, NORA)
+        self.lists(alone_fixture.CENSUS, PICNIC)
+        self.read_again()
+        self.she_goes('--apply')
+        self.read_again()
+        self.build()
+        self.assertEqual(self.where(PICNIC), {alone_fixture.CENSUS_SRC, 'thumbs'})
+        self.edit(f'set-aside/{self.a.folder().name}/{NORA_FILE}', 'living: false', 'living: true')
+        self.build(changed=True)
+        self.assertEqual(self.where(PICNIC), set())
+
+    def test_a_photo_he_places_by_hand_says_why_it_was_home(self) -> None:
+        self.read_again()
+        self.she_goes('--apply')
+        self.a.write(EDWIN_FILE, self.a.person_text(EDWIN, f'profile_photo: {Path(PICNIC).name}\n'))
+        self.assertFalse(self.with_code(NORA))
+        self.assertEqual(self.where(PICNIC), {'profiles'})
+        self.assertIn('it shows someone living', self.messages)
+        self.assertNotIn(KEPT_OFF, self.messages)
+
+    def test_she_is_back_and_the_photos_are_not_read_again(self) -> None:
+        # The record of the photo names only Edwin.
+        self.picture(PICNIC, EDWIN, NORA)
+        self.lists(alone_fixture.CENSUS, PICNIC)
+        self.read_again()
+        self.she_goes('--apply')
+        self.a.name = self.a.folder().name
+        self.scan()
+        code, _out, err = self.a.undo('--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.build()
+        self.assertEqual(self.where(PICNIC), set())
+        self.assertIn('the photo catalog is out of date', self.messages)
+
     def test_somebody_who_is_in_many_photos(self) -> None:
         # MANIFEST.md has one on each line, the plan names the first ten, and
         # the photo catalog is asked no more often than for one.
@@ -932,8 +1004,9 @@ class WhatIsHeldTests(_Case):
 
     def held(self) -> list[str]:
         """What MANIFEST.md lists for her, once it is seen to be just what
-        would come out without it (and `HERS`). `others` is what comes out all
-        the same, when nobody and nothing else keeps a photo home any more."""
+        would come out without it (and `HERS`), with her codes out of the
+        photos too. `others` is what comes out all the same, when nobody and
+        nothing else keeps a photo home any more."""
         self.a.reindex()
         before = set(self.on_site())
         code, _out, err = self.a.cli(NORA, '--despite-tie', '--reason', REASON, '--apply')
@@ -954,6 +1027,10 @@ class WhatIsHeldTests(_Case):
         text = manifest.read_text(encoding='utf-8')
         manifest.write_text(re.sub(r'^photos_held:\n(?:- .*\n)+', '', text, flags=re.M),
                             encoding='utf-8', newline='\n')
+        for photo in self.photos:
+            if photo.startswith('photos/'):
+                self.picture(photo, *[word for word in self.words[Path(photo).name]
+                                      if NORA not in word and word != OLD_NORA])
         self.assertEqual(sorted(set(self.on_site()) - before - self.others | self.HERS & set(held)), held)
         return held
 
@@ -977,6 +1054,12 @@ class WhatIsHeldTests(_Case):
         self.assertEqual(self.others, {'photos/pryor/walter.jpg', *self.HIS})
         for name in ('census', 'denied', 'poem'):       # its page showed it
             self.assertNotIn(f'documents/letter/{name}-scan.jpg', held)
+        # Her code in a photo does as much as the list. (The photo catalog
+        # does not hold a scan under `documents/`.)
+        photos = {photo for photo in held if photo.startswith('photos/')}
+        for photo in photos:
+            self.picture(photo, *self.words[Path(photo).name], NORA)
+        self.assertEqual(photos & set(self.on_site()), set())
 
     def test_somebody_who_asked_to_be_left_out_where_every_photo_shows(self) -> None:
         self.edit(NORA_FILE, '\n---\n', '\nrestricted: by-request\n---\n')

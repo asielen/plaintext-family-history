@@ -36,7 +36,7 @@ from _lib import EXIT_CLEAN, EXIT_WARNINGS  # noqa: E402
 
 EDWIN, EDWIN_FILE, NORA, NORA_FILE = fixture.EDWIN, fixture.EDWIN_FILE, fixture.NORA, fixture.NORA_FILE
 WALTER, WALTER_FILE = fixture.WALTER, fixture.WALTER_FILE
-PHOTO, PICNIC = fixture.PHOTO, fixture.PICNIC
+PHOTO, PICNIC, LAKE = fixture.PHOTO, fixture.PICNIC, 'photos/pryor/picnic-by-the-lake.jpg'
 MARRIAGE_JPG = fixture.alone_fixture.apply_fixture.MARRIAGE_JPG
 SCAN = Path(MARRIAGE_JPG).name
 # files/ has a copy for each record that lists the photo.
@@ -153,6 +153,39 @@ class PacketOfEdwinTests(fixture._Case):
         self.edit(fixture.MARRIAGE, MARRIAGE_JPG, new)
         self.read_again()
         self.left_out(2)
+
+    # A photo that he renames is no longer the one on the list, and one that
+    # comes later never was. The codes in it still say that she is in it.
+
+    def test_her_code_in_a_photo_on_no_list(self) -> None:
+        self.a.write(f'people/stubs/pryor__old_{fixture.OLD_NORA}.md', (
+            f'---\nid: {fixture.OLD_NORA}\nname: Honora Pryor\nliving: false\nstatus: merged\n'
+            f'merged_into: {NORA}\ntier: stub\n---\n'))
+        self.she_is('restricted: by-request')
+        for listed in (0, 2):           # she is in the archive, and then set aside
+            for word in (NORA, fixture.OLD_NORA, f'RELATED: {NORA}'):
+                with self.subTest(word=word, listed=listed):
+                    self.picture(LAKE, EDWIN, word)
+                    self.read_again()
+                    self.left_out(listed)
+            self.picture(LAKE, EDWIN)
+            self.read_again()
+            self.assertEqual(self.photos(), [f'photos/{Path(LAKE).name}'])
+            if not listed:
+                (self.a.root / LAKE).unlink()
+                self.she_goes()
+        self.edit(f'set-aside/{self.a.name}/{NORA_FILE}', 'restricted: by-request\n', '')
+        self.picture(LAKE, EDWIN, NORA)
+        self.read_again()
+        self.assertEqual(self.photos(), sorted([*ALL, f'photos/{Path(LAKE).name}']))
+
+    def test_only_the_code_of_a_record_set_aside_by_itself(self) -> None:
+        # The notes name her. The other record of the photo does not.
+        self.she_is('restricted: by-request')
+        self.left_out(0)
+        self.set_aside()
+        self.read_again()
+        self.left_out(0)
 
     def test_the_camera_raw_file_that_a_record_lists(self) -> None:
         # The photo catalog holds it, so it is on the list too, and every kind

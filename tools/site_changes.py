@@ -750,7 +750,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                     or changed_walks.intersection(rec.get('walks') or ())):
                 extra.add(key)
     outside_changed = set(extra)
-    # A photo he put on the list of a set-aside folder leaves every page now,
+    # A photo he put on the list of a set-aside folder, or of somebody whose
+    # record there says now that they are living, leaves every page at once,
     # whatever the page read (`site_decisions`, 'privacy:held_photos').
     if changed_in('privacy:held_photos'):
         extra |= {key for key, rec in units.items()
