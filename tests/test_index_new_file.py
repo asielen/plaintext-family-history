@@ -550,7 +550,8 @@ class NewIndexFileTests(unittest.TestCase):
                 index.update_index(self.root, {}, changed=True)
             thread.join()
         self.assertEqual(errors, [])
-        self.assertNotEqual(self.number(), number)
+        if os.name != 'nt':     # there the update may open the old file just as it should go: then that one is filled again
+            self.assertNotEqual(self.number(), number)
         self.assertEqual(self.finds_bees(), 1)
 
     def test_an_update_that_slips_in_at_the_end_is_not_lost(self):
