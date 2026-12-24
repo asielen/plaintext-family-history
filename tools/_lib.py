@@ -20405,23 +20405,24 @@ class PersonRecords(Mapping):
         self.naming: dict[str, dict] = {}
         # The files that could not be read.
         self.unread: list[Path] = []
-        self._paths: dict[str, Path] = {}
+        self._paths: dict[str, str] = {}
         self._read: dict[str, tuple[Path, dict]] = {}
         for path, parsed, fields, meta in sorted(
-                _person_files(archive_root, records_only=True), key=lambda item: item[0]):
+                _person_files(archive_root, records_only=True),
+                key=lambda item: _path_order(item[0])):
             if fields is None:
-                self.unread.append(path)
-            pid = normalize_id(parsed['id_str'])
+                self.unread.append(Path(path))
+            pid = parsed['id_str']
             if not fields or pid in self._paths:
                 continue
             self._paths[pid] = path
             self.naming[pid] = fields
             if meta is not None:
-                self._read[pid] = (path, meta)
+                self._read[pid] = (Path(path), meta)
 
     def __getitem__(self, pid: str) -> tuple[Path, dict]:
         if pid not in self._read:
-            path = self._paths[pid]
+            path = Path(self._paths[pid])
             meta = _person_frontmatter_all(path)
             if meta is None:
                 del self._paths[pid]
@@ -22711,8 +22712,9 @@ def record_display_names(archive_root: str | Path, ids: Iterable[str]) -> dict[s
     names: dict[str, str] = {}
     want_people = {i for i in wanted if i.startswith('p-')}
     want_places = {i for i in wanted if i.startswith('l-')}
-    files = _people_files(root) if want_people else {}
-    for pid, path in ((p, path) for p in want_people for path in files.get(p, ())):
+    with listing_people_once():
+        found = [(pid, path) for pid in want_people for path in _files_of_person(root, pid)]
+    for pid, path in found:
         parsed = parse_filename(path) if pid not in names else None
         if not parsed or parsed['is_companion']:
             continue
@@ -29125,9 +29127,9 @@ def scan_person_merge_survivors(archive_root: str | Path) -> dict[str, str]:
     for path, parsed, fields, _meta in _person_files(archive_root, records_only=True):
         # The files `rglob('*.md')` matches: the suffix compared as the
         # platform folds case.
-        if not os.path.normcase(path.name).endswith('.md'):
+        if not os.path.normcase(path).endswith('.md'):
             continue
-        pid = normalize_id(parsed['id_str'])
+        pid = parsed['id_str']
         known.add(pid)
         target = merge_pointer(fields.get('status'), fields.get('merged_into')) if fields else None
         if target:
@@ -29156,17 +29158,24 @@ def listing_people_once() -> Iterator[None]:
         _PEOPLE_LISTED.reset(token)
 
 
-def _people_files(archive_root: str | Path) -> dict[str, list[Path]]:
-    """{p-id: the .md files under people/ whose names end in it, in order}."""
+def _people_files(archive_root: str | Path) -> dict[str, list[str]]:
+    """{p-id: the .md files under people/ whose names end in it, as text}. Few
+    are ever asked for, so the names stay text and unsorted (`_files_of_person`)."""
     kept, root = _PEOPLE_LISTED.get(), str(archive_root)
     if kept is not None and root in kept:
         return kept[root]
-    files: dict[str, list[Path]] = {}
-    for path in walk_files(Path(archive_root) / 'people', suffix='.md'):
-        bisect.insort(files.setdefault(normalize_id(path.stem[-12:]), []), path)
+    files: dict[str, list[str]] = {}
+    for _folder, entry in _scan_md_entries(Path(archive_root) / 'people'):
+        stem = os.path.splitext(entry.name)[0]
+        files.setdefault(normalize_id(stem[-12:]), []).append(entry.path)
     if kept is not None:
         kept[root] = files
     return files
+
+
+def _files_of_person(archive_root: str | Path, pid: str) -> list[Path]:
+    """The files `_people_files` lists for one p-id, in path order."""
+    return sorted(map(Path, _people_files(archive_root).get(pid, ())))
 
 
 def find_person_record_path(
@@ -29214,7 +29223,7 @@ def find_person_record_path(
         return None
     named_like_a_companion: Path | None = None
     if files is None:
-        files = _people_files(archive_root).get(target, ()) if unreadable is None else walk_files(
+        files = _files_of_person(archive_root, target) if unreadable is None else walk_files(
             people_dir, suffix='.md', on_error=unreadable_dir_recorder(unreadable))
     for path in sorted(files):
         parsed = parse_filename(path)
@@ -31347,9 +31356,9 @@ _PERSON_LIST_FIELDS = (*_PERSON_NAME_FIELDS, 'status', 'merged_into')
 
 def _person_files(
     archive_root: str | Path, *, records_only: bool = False, on_error=None,
-) -> Iterator[tuple[Path, dict | None, dict | None, dict | None]]:
-    """Yield (path, parsed file name, naming fields, frontmatter) for each
-    `.md` file under people/, in no order the caller may count on.
+) -> Iterator[tuple[str, dict | None, dict | None, dict | None]]:
+    """Yield (path as text, parsed file name, naming fields, frontmatter) for
+    each `.md` file under people/, in no order the caller may count on.
 
     To add one person, or accept one birth, the tools must know every name in
     the archive, and opening every person file for them takes minutes on a slow
@@ -31382,19 +31391,19 @@ def _person_files(
         st = _entry_stat(entry)
         # Asked before the file may be left out, so its entry is kept.
         hit, kept = cache.get(rel, st)
-        path = Path(entry.path)
-        parsed = parse_filename(path)
+        path = entry.path
+        parsed = parse_filename(entry.name)
         if records_only:
             if not parsed or parsed['id_type'] != 'P' or parsed['is_companion']:
                 continue
-        elif is_template_file(path):
+        elif is_template_file(entry.name):
             continue
         if (hit and isinstance(kept, list) and kept[:1] == [st.st_ctime_ns]
                 and len(kept) in (1, 1 + len(_PERSON_LIST_FIELDS))):
             yield path, parsed, dict(zip(_PERSON_LIST_FIELDS, kept[1:])), None
             continue
         try:
-            raw = _frontmatter_text(path)
+            raw = _frontmatter_text(Path(path))
             meta = None if raw is None else safe_load_yaml(raw)
         except (OSError, ValueError, yaml.YAMLError):
             yield path, parsed, None, None
@@ -31406,7 +31415,7 @@ def _person_files(
             meta = None
         # A half-written record reads as holding nobody, so "nobody" is kept
         # only for the generated files, where it is the usual answer.
-        generated = path.name == 'sources-index.md' or bool(parsed and parsed['is_companion'])
+        generated = entry.name == 'sources-index.md' or bool(parsed and parsed['is_companion'])
         if st is not None and (values or generated) and _same_from_json(values):
             cache.put(rel, st, [st.st_ctime_ns, *values])
         yield path, parsed, dict(zip(_PERSON_LIST_FIELDS, values)), meta
@@ -31531,7 +31540,7 @@ def find_people_by_name(
     # The files that may match: a name wanted, or not known because the file
     # could not be read.
     paths = sorted(
-        path for path, _parsed, fields, _meta in _person_files(
+        Path(path) for path, _parsed, fields, _meta in _person_files(
             archive_root, on_error=unreadable_dir_recorder(unlisted))
         if fields is None or any(person_name_key(text) in wanted
                                  for _field, text in _person_meta_names(fields)))

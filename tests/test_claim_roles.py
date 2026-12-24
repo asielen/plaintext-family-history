@@ -834,11 +834,13 @@ class WhoIsLeftOutTests(_Archive):
 
     def test_people_are_looked_through_once_for_one_command(self) -> None:
         # Every command it prints is tried first, and in a large archive each look takes a while.
-        looked, walk, rglob = [], _lib.walk_files, Path.rglob
+        looked, walk, rglob, scan = [], _lib.walk_files, Path.rglob, _lib._scan_md_entries
         self._written(*self.BIRTH)
         new = 'p-eeeeeeeeee'
         with mock.patch.object(_lib, 'walk_files', lambda at, *a, **k: (
                 looked.append(Path(at).name), walk(at, *a, **k))[1]), \
+                mock.patch.object(_lib, '_scan_md_entries', lambda at, *a, **k: (
+                    looked.append(Path(at).name), scan(at, *a, **k))[1]), \
                 mock.patch.object(Path, 'rglob', lambda at, *a, **k: (
                     looked.append(at.name), rglob(at, *a, **k))[1]):
             self.assertEqual(len(self._refused(f'parent:{JOHN}')[1]), 2)
