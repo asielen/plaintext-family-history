@@ -1310,6 +1310,53 @@ class TestTheHistory(SmallArchive):
             undo_log._tidy(self.root / '.cache' / 'undo', 2)
         self.assertEqual(self.numbers(), [2])
 
+    def big_scans(self, *names: str) -> None:
+        for folder in ('inbox', 'inbox/processed', 'documents'):
+            (self.root / folder).mkdir()
+        for name in names:
+            (self.root / 'inbox' / name).write_bytes(os.urandom(300_000))
+
+    def file_and_take_back(self, *names: str) -> int:
+        """All of them in one go; returns the number of that filing."""
+        with self.command('process', 'inbox'):
+            for name in names:
+                shutil.copyfile(scan := self.root / 'inbox' / name, self.root / 'documents' / name)
+                scan.rename(self.root / 'inbox' / 'processed' / name)
+        n = self.numbers()[-1]
+        self.assertEqual(self.take_back(n), '')
+        return n
+
+    def test_piles_of_scans_that_were_taken_back(self):
+        """They cannot be filed again with --redo, because there was no room
+        for all of them. So nothing is kept of any, and no older change is lost."""
+        self.big_scans(*(scans := ['ash.tif', 'birch.tif', 'cedar.tif', 'elm.tif']))
+        self.make(3)
+        with (mock.patch.object(undo_log, 'KEEP_BYTES', 1_000_000), mock.patch.object(undo, 'KEEP_BYTES', 1_000_000)):
+            for n in (4, 5):
+                self.assertEqual(self.file_and_take_back(*scans), n)
+                self.assertLess(self.kept_bytes(), 100_000)
+                self.assertRegex(self.take_back(n, redo=True),
+                                 r' cannot be made again: documents/\w+\.tif was too big to keep\.$')
+            self.make(1)
+        self.assertEqual(self.numbers(), [1, 2, 3, 4, 5, 6])
+        self.assertEqual([self.take_back(n) for n in (6, 3, 2, 1)], [''] * 4)
+
+    def test_what_an_undo_keeps_goes_before_any_change(self):
+        """The oldest undo first, and no more of them than it takes."""
+        self.big_scans(*(scans := ['ash.tif', 'birch.tif', 'cedar.tif']))
+        self.make(3)
+        older, newer, newest = map(self.file_and_take_back, scans)
+        folder = self.root / '.cache' / 'undo'
+        dates = {path.name: path.stat().st_mtime_ns for path in folder.iterdir()}
+        with mock.patch.object(undo_log, 'KEEP_BYTES', 700_000):
+            self.make(1)
+        self.assertEqual(self.numbers(), [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual({name: (folder / name).stat().st_mtime_ns for name in dates}, dates)
+        self.assertRegex(self.take_back(older, redo=True), r'^Change 4 \(`fha process inbox`, .*\) cannot be made '
+                         r'again: there was no room to keep what it had made\.$')
+        for n in (newer, newest):
+            self.assertEqual(self.take_back(n, redo=True), '')
+
     def test_one_that_is_partly_taken_back_stays_until_that_is_finished(self):
         self.make(3)
         begun = self.root / '.cache' / 'undo' / '000001.undo'

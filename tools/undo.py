@@ -74,11 +74,11 @@ from _lib import (  # noqa: E402
 )
 from turns import shorten  # noqa: E402
 from undo_log import (  # noqa: E402
-    _BESIDE, _FORMAT, HISTORY_FOLDER, KEEP_BYTES, _NONE, _NOT_KEPT, _SPARE_BYTES, _UNREADABLE,
+    _BESIDE, _COMPARE_MOVED_BYTES, _FORMAT, HISTORY_FOLDER, KEEP_BYTES, _NONE, _NOT_KEPT, _SPARE_BYTES, _UNREADABLE,
     _WRITES, _Change, _Damaged, _Item, _Log, _Places, _Recorder, _Refused, _Step, _below, _delete,
     _differences, _ends, _finished, _fold, _free_at, _history_numbers, _listen, _long, _look, _names_in,
-    _no_ctrl_c, _one_at_a_time, _patiently, _read, _same, _sha_of, _short, _still_open, _unlock,
-    _writes_lists,
+    _no_ctrl_c, _one_at_a_time, _patiently, _read, _same, _sha_of, _short, _still_open, _to_the_disk,
+    _unlock, _writes_lists,
 )
 
 configure_utf8_stdout()
@@ -134,6 +134,31 @@ def _entries(path: Path):
             if 'len' in entry:
                 fh.seek(at + entry['len'] + 1)
             yield entry, at, fh.tell()
+
+
+def _keep_nothing(path: Path, why: str) -> None:
+    """Let go of the files in the log of an undo that has finished. What it did
+    can still be read there, but it cannot be made again: `why`."""
+    lines = [{'lost': entry['keep'], 'why': why} if 'keep' in entry else entry for entry, _at, _after in _entries(path)]
+    if 'end' not in lines[-1]:
+        return                                # (a line before that is damaged)
+    st, new = path.stat(), path.with_suffix('.new')
+    new.write_text(''.join(json.dumps(line, separators=(',', ':')) + '\n' for line in lines),
+                   encoding='ascii', newline='\n')
+    _to_the_disk(str(new))
+    os.utime(new, ns=(st.st_atime_ns, st.st_mtime_ns))
+    os.replace(new, path)
+
+
+def _make_room(folder: Path, much: int) -> None:
+    """Let go of what the undos keep for a --redo, from the oldest on, until
+    that is so many bytes less. (A small log is not worth it to open it.)"""
+    for path in (folder / f'{n:06d}.undo' for n in _history_numbers(folder, 'undo')):
+        with contextlib.suppress(OSError):
+            size = path.stat().st_size
+            if much > 0 and size > _COMPARE_MOVED_BYTES and _finished(path) and not path.with_suffix('.redo').exists():
+                _keep_nothing(path, 'there was no room to keep what it had made')
+                much -= size - path.stat().st_size
 
 
 class _Kept(_Change):
@@ -2226,6 +2251,8 @@ def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]
             if redo:
                 _forget_undo(history, n)
                 history.path(n, '.again').touch()     # (its date says when, `newer_than`)
+            elif why := _unkept(recorder):    # then what it did keep is good for nothing
+                _keep_nothing(history.path(n, '.undo'), why)
             for item in log.items if spoiled else ():     # nobody will ask for that one again
                 if 'aside' in (item.kept or ()):
                     with contextlib.suppress(OSError):

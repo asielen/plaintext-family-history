@@ -1400,7 +1400,7 @@ class _Recorder(_Change):
                 if self._has_room(2 * size):  # for exiftool to make a whole one as well
                     self._put_aside(owner, item, data)
             elif self.finishing:
-                owner.lost = f'{item.shown} was too big to keep'
+                owner.lost = f'{owner.shown} was too big to keep'
             elif self._like and item.holds and self._put_version(owner, item, data, size):
                 pass
             elif self.undo_of is not None or self._fits(size):
@@ -2012,28 +2012,38 @@ def _finished(path: Path) -> bool:
 
 def _tidy(folder: Path, newest: int) -> None:
     """Drop the oldest changes: past the last KEEP_CHANGES and KEEP_DAYS old,
-    and past KEEP_BYTES in all. The newest always stays. So does one whose undo
-    was cut off, until that is finished, one that is still being made or that
-    `_waits`, and with the log of one part the one of the parts before it, which
-    says where it belongs."""
-    files: dict[int, list[tuple[str, os.stat_result]]] = {}
-    with os.scandir(folder) as entries:       # Windows gives size and date with the names, at no cost
-        for entry in entries:
-            if m := re.match(r'([0-9]{6,12})\.', entry.name):
-                with contextlib.suppress(OSError):
-                    n = int(m[1])             # (of a file that is open they are out of date)
-                    st = os.stat(entry.path) if n == newest else entry.stat()
-                    files.setdefault(n, []).append((entry.path, st))
+    and past KEEP_BYTES in all, but before that costs him a change the undos let
+    go of what they keep for a --redo. The newest always stays. So does one whose
+    undo was cut off, until that is finished, one that is still being made or
+    that `_waits`, and with the log of one part the one of the parts before it,
+    which says where it belongs."""
+    def look() -> dict[int, list[tuple[str, os.stat_result]]]:
+        files = {}
+        with os.scandir(folder) as entries:   # Windows gives size and date with the names, at no cost
+            for entry in entries:
+                if m := re.match(r'([0-9]{6,12})\.', entry.name):
+                    with contextlib.suppress(OSError):
+                        n = int(m[1])         # (of a file that is open they are out of date)
+                        st = os.stat(entry.path) if n == newest else entry.stat()
+                        files.setdefault(n, []).append((entry.path, st))
+        return files
+
+    def size_of(n: int) -> int:               # (a photo that may be damaged does not push the others out)
+        return sum(st.st_size for path, st in files[n] if not path.endswith('.aside'))
+    files = look()
+    if (over := sum(map(size_of, files)) - KEEP_BYTES) > 0:
+        from undo import _make_room           # only now: every command loads this file
+        _make_room(folder, over)
+        files = look()
     total, full, stay = 0, False, {newest}
     for place, n in enumerate(sorted(files, reverse=True)):
-        # (A photo that may be damaged does not push the others out.)
-        size = sum(st.st_size for path, st in files[n] if not path.endswith('.aside'))
+        size = size_of(n)
         made = max(st.st_mtime for _path, st in files[n])
         full = full or total + size > KEEP_BYTES
         old = place >= KEEP_CHANGES and time.time() - made > KEEP_DAYS * 86400
         kinds, waits = {os.path.splitext(path)[1]: Path(path) for path, _st in files[n]}, False
         if (full or old) and kinds.keys() & {'.aside', '.open'}:
-            from undo import _waits           # only now: every command loads this file
+            from undo import _waits
             waits = _waits(folder, n)
         if n in stay or waits or not (full or old) or any(
                 not _finished(kinds[ending]) for ending in ('.undo', '.redo') if ending in kinds):
