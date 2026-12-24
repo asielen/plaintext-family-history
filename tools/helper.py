@@ -153,14 +153,18 @@ def note_state(root: Path, /, **notes) -> None:
         json.dumps({k: v for k, v in state.items() if v is not None}, indent=1, sort_keys=True) + '\n')
 
 
+_TIMES = re.compile(r' \(\d+ times in a row\)')
+
+
 def write_log(root: Path, text: str) -> None:
     """Add lines to the log, with the time, and drop the oldest. One line that
-    says what the last one says is left out: a drive can be away for weeks."""
+    says what the last one says is left out, however often it happened by now:
+    a drive can be away for weeks, and a mistake in fha.yaml can stay as long."""
     path = _folder(root) / 'log.txt'
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         old = path.read_text(encoding='utf-8', errors='replace').splitlines() if path.is_file() else []
-        if old and text == old[-1].partition('  ')[2]:
+        if old and _TIMES.sub('', text) == _TIMES.sub('', old[-1].partition('  ')[2]):
             return
         new = [f'{datetime.datetime.now():%Y-%m-%d %H:%M}  {line}' for line in text.splitlines()]
         path.write_text('\n'.join([*old, *new][-LOG_LINES:]) + '\n', encoding='utf-8')
@@ -598,7 +602,7 @@ def run_round(root: Path, *, long: bool = False, clock: Callable[[], float] = ti
                               f'{why}. Run `fha doctor` to see what it should look like']
         note_state(root, round=now, did='did nothing', failed=failed)
         return Result(ok=False, exit_code=EXIT_FAILURE, data={'ended': 'settings'}).add(
-            'error', _failures({'settings': failed['settings']})[0])
+            'error', _failures({'settings': failed['settings']}, on=is_on(root))[0])
     due = [chore.name for chore in CHORES if chore.here(root) and (long or done.get(chore.name) != day)]
 
     def quiet() -> bool:
@@ -675,7 +679,7 @@ def run_round(root: Path, *, long: bool = False, clock: Callable[[], float] = ti
         result.add('info', _away_text(away))
     if failed:
         result.ok, result.exit_code = False, EXIT_FAILURE
-        for line in _failures(failed):
+        for line in _failures(failed, on=is_on(root)):
             result.add('error', line)
     return result
 
@@ -792,11 +796,13 @@ def read_ahead(root: Path, seconds: float = READ_AHEAD_SECONDS) -> int:
 
 # ── What is said about it ─────────────────────────────────────────────────────
 
-def _failures(failed: dict) -> list[str]:
-    """One plain line for each chore that did not work."""
+def _failures(failed: dict, *, on: bool = True) -> list[str]:
+    """One plain line for each chore that did not work. With the helper off
+    nothing tries again by itself."""
+    again = 'It tries again by itself.' if on else '`fha helper round --long` tries again.'
     return [f'The helper could not {_COULD_NOT.get(name, name)}'
             + (f' ({times} times in a row)' if times > 1 else '')
-            + f': {why.removeprefix("ERROR: ").rstrip(".: ")}. It tries again by itself.'
+            + f': {why.removeprefix("ERROR: ").rstrip(".: ")}. {again}'
             for name, (times, why) in sorted(failed.items())]
 
 
@@ -821,7 +827,7 @@ def status_lines(root: Path, *, on: bool) -> list[str]:
                              ((errors, 'error'), (warnings, 'warning')) if n)
         lines.append(f'Last whole check: {last_check.when_text(ended)}. It found '
                      + (f'{found}; `fha report` shows them.' if found else 'nothing wrong.'))
-    return lines + _failures(state.get('failed', {}))
+    return lines + _failures(state.get('failed', {}), on=on)
 
 
 def doctor_line(root: Path) -> str:
@@ -916,7 +922,8 @@ def _cmd_round(root: Path, long: bool) -> int:
         failed['round'] = [failed.get('round', [0])[0] + 1, str(e) or type(e).__name__]
         with contextlib.suppress(OSError):
             note_state(root, failed=failed)
-        result = Result(ok=False, exit_code=EXIT_FAILURE).add('error', _failures({'round': failed['round']})[0])
+        result = Result(ok=False, exit_code=EXIT_FAILURE).add(
+            'error', _failures({'round': failed['round']}, on=is_on(root))[0])
     for message in result.messages:
         if result.data.get('ended') not in ('resting', 'busy') and message.text != f'The helper {NOTHING}.':
             write_log(root, message.text)

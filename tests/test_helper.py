@@ -478,7 +478,8 @@ class RoundTests(ArchiveCase):
     def test_a_broken_settings_file_is_said_in_one_whole_sentence(self) -> None:
         good = (self.root / 'fha.yaml').read_text(encoding='utf-8')
         (self.root / 'fha.yaml').write_text('roots: [\n', encoding='utf-8')
-        result = self.round()
+        with mock.patch.object(helper, 'is_on', lambda root: True):
+            result = self.round()
         self.assertEqual((self.ran, result.exit_code), ([], 3))
         self.assertEqual([m.text for m in result.messages], [
             'The helper could not read your settings: fha.yaml has a problem on line 2, column 1. '
@@ -487,6 +488,24 @@ class RoundTests(ArchiveCase):
         (self.root / 'fha.yaml').write_text(good, encoding='utf-8')
         self.round()
         self.assertEqual(helper.read_state(self.root)['failed'], {})
+
+    def test_nothing_tries_again_by_itself_while_the_helper_is_off(self) -> None:
+        (self.root / 'fha.yaml').write_text('roots: [\n', encoding='utf-8')
+        with mock.patch.object(helper, 'is_on', lambda root: False):
+            said = self.round().messages[0].text
+        self.assertTrue(said.endswith(' `fha helper round --long` tries again.'), said)
+        self.assertIn(said, helper.status_lines(self.root, on=False))
+        self.assertNotIn('by itself', '\n'.join(helper.status_lines(self.root, on=False)))
+
+    def test_a_mistake_that_stays_is_in_the_log_once(self) -> None:
+        (self.root / 'fha.yaml').write_text('roots: [\n', encoding='utf-8')
+        with (mock.patch.object(helper, 'is_on', lambda root: True),
+              mock.patch.object(helper, 'print', lambda *a, **k: None, create=True)):
+            for _round in range(4):
+                helper._cmd_round(self.root, long=False)
+        log = (self.root / '.cache' / 'helper' / 'log.txt').read_text(encoding='utf-8')
+        self.assertEqual(log.count('could not read your settings'), 1, log)
+        self.assertEqual(helper.read_state(self.root)['failed']['settings'][0], 4)
 
     def test_photos_and_preview_only_where_there_are_some(self) -> None:
         (self.root / '.cache' / 'photos.sqlite').touch()
