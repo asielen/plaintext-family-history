@@ -689,6 +689,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    merge_note_problem        - what is wrong with that note's shape (lint W140)
 #    SurvivorAliasMap          - alias map whose person refs resolve to survivors (lint)
 #    index_merge_survivors     - merge_survivor_map read from the index persons table
+#    merged_source_holder      : the source a merged-away S-id now belongs to
+#    index_person_survivor     : the person one id now counts as, read by itself
 #    merged_into_survivor      - the tombstones whose claims now count for one person
 #    carry_to_survivors        - a restricted/living tombstone keeps its survivor withheld
 #    living_carried_to_survivors - survivors a living/unknown tombstone holds as living
@@ -23168,6 +23170,44 @@ def index_merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
         known |= {r[0] for r in conn.execute(
             f"SELECT id FROM persons WHERE id IN ({','.join('?' * len(chunk))})", chunk)}
     return merge_survivor_map(pointers, known)
+
+
+def merged_source_holder(conn: sqlite3.Connection, sid: str) -> str | None:
+    """The source a merged-away S-id now belongs to, or None.
+
+    A source merged into another (SPEC §9) has no record of its own: its id
+    lives on in the kept record's `aliases:`, links to it still lead there,
+    and so does every lookup by id (`fha find`, the workbench pickers, `fha
+    xref --around`). None when the id is in no other source's aliases, or in
+    more than one (that is for lint to report, not for a lookup to guess)."""
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT a.canonical_id FROM aliases a JOIN sources s ON s.id = a.canonical_id "
+            "WHERE a.alias = ? AND a.canonical_id != ?",
+            (sid.lower(), sid)).fetchall()
+    except sqlite3.OperationalError:
+        # An index too old to hold the aliases table: no merge to follow.
+        return None
+    return rows[0][0] if len(rows) == 1 else None
+
+
+def index_person_survivor(conn: sqlite3.Connection, pid: str) -> str:
+    """The person one id now counts as: the survivor of a merged record (SPEC
+    §9), else `pid` itself. The answer `index_merge_survivors` gives, for a
+    caller with one id: it reads only the records the merge leads through."""
+    pointers: dict[str, str] = {}
+    known: set[str] = set()
+    step: str | None = pid
+    while step and step not in known:
+        row = conn.execute('SELECT status, merged_into FROM persons WHERE id = ?', (step,)).fetchone()
+        if row is None:
+            break
+        known.add(step)
+        target = merge_pointer(row[0], row[1])
+        if target:
+            pointers[step] = target
+        step = target
+    return merge_survivor_map(pointers, known).get(pid, pid)
 
 
 def merged_into_survivor(survivors: dict[str, str], pid: str) -> list[str]:

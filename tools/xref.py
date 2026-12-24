@@ -2,7 +2,7 @@
 """
 xref.py - fha xref: cross-reference pass over the claim index.
 
-  fha xref [--root PATH]
+  fha xref [--around ID [ID ...]] [--root PATH]
 
 Read-only candidate-suggestion tool (TOOLING §14a). Does not write to the
 archive - it only prints candidate pairs for a human (or a future skill
@@ -209,6 +209,24 @@ would find nobody unroled and wrongly empty every such claim's bucket
 archive-wide; substantive types keep their original unscoped same-type
 bucketing.
 
+AROUND ONE RECORD
+-----------------
+On a large archive the whole list is tens of thousands of pairs, while the
+question after a review is "what about the record I just reviewed?". `--around`
+answers it with exactly the pairs of the whole list that have a claim of that
+source, or that claim, on one side, or that stand under that person.
+
+There is one set of rules, not two: `_run_xref_queries` reads fewer rows and
+then runs the same code. A pair is made from one person's claims, so for a
+source or a claim it reads every claim of everyone named on it (`_claims_near`),
+and with each of those claims everyone it names, since who a claim is about is
+read from all its people. Nothing else of the archive is read, apart from the
+tables `claim_links` and `source_copies`, which have no lookup, and the places'
+other names and histories when a pair needs them.
+
+What needs a decision comes first: contradictions, then `may disagree`, then
+what agrees (`_DECIDE_FIRST`). Within each, the whole list's order.
+
 CODE MAP
 --------
   DB / root helpers - open_index_db, resolve_root_arg, both shared via _lib.py
@@ -220,6 +238,8 @@ CODE MAP
     _places_differ / _compare_place_texts
                                 - "do these claims name two different places?" (ids, else
                                   as-written text compared town-first, token-subset)
+    _follow_around              : the sources, claims and people `--around` was given
+    _claims_near                : which claims `--around` has to read for them
     run_xref                    - group claims by person+type, pair, classify
                                    (marriage/divorce grouping uses _lib.spouse_parties,
                                    see "MARRIAGE/DIVORCE BUCKETING" above)
@@ -233,10 +253,12 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import json
 import re
 import sqlite3
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -257,6 +279,9 @@ from _lib import (
     edtf_bounds,
     fmt_id_display,
     fold_accents,
+    index_person_survivor,
+    merged_source_holder,
+    normalize_id,
     normalize_place_text,
     place_text_cluster_key,
     open_index_db,
@@ -295,6 +320,13 @@ _CLOSE_DATE_MAX_YEARS = 3
 # the words cannot say, or a place is named only in a claim's wording. A pair for
 # a person to read, not a contradiction (#955).
 MAY_DISAGREE = 'may disagree'
+
+# The order `--around` lists its pairs in.
+_DECIDE_FIRST = ('contradicts', MAY_DISAGREE, 'corroborates')
+
+# From this many pairs on, the whole list ends with a line about `--around`.
+# An assistant is shown some 30,000 characters, which is about fifty pairs.
+_LONG_LIST_PAIRS = 50
 
 _REQUIRED_TABLES = ('persons', 'claims', 'sources', 'claim_persons', 'claim_links')
 
@@ -617,9 +649,67 @@ def _recurring_agreement(a: dict, b: dict, a_min: str, a_max: str,
             and _year_span(b_min, b_max) <= _CLOSE_DATE_MAX_YEARS)
 
 
-def run_xref(archive_root: Path) -> Result:
+# "One of these ids", as one parameter however many there are: a list of
+# question marks has a limit, and a family tree import holds thousands of claims.
+_AMONG = 'IN (SELECT value FROM json_each(?))'
+
+
+class _Around(NamedTuple):
+    """What `--around` was asked about: people, and claims (a source is its claims)."""
+    people: set[str]
+    claims: set[str]
+
+
+def _follow_around(conn: sqlite3.Connection, asked: list[str], result: Result) -> _Around | None:
+    """The people and claims the given ids stand for. A merged person or source
+    is followed to the record that stays, with a line saying so. None, with the
+    error on `result`, when the index holds no such source, claim or person."""
+    around = _Around(set(), set())
+    shown = []
+    for raw in asked:
+        given = normalize_id(raw)
+        record = index_person_survivor(conn, given)
+        if conn.execute('SELECT 1 FROM persons WHERE id = ?', (record,)).fetchone():
+            around.people.add(record)
+        elif conn.execute('SELECT 1 FROM claims WHERE id = ?', (record,)).fetchone():
+            around.claims.add(record)
+        else:
+            if not conn.execute('SELECT 1 FROM sources WHERE id = ?', (record,)).fetchone():
+                record = merged_source_holder(conn, given)
+            if record is None:
+                result.ok, result.exit_code = False, EXIT_FAILURE
+                result.add('error', f'{raw} is not a source, claim or person in the index. Check the ID '
+                                    'with `fha find`; if the record is new, run `fha index` first.')
+                return None
+            around.claims.update(
+                row['id'] for row in conn.execute('SELECT id FROM claims WHERE source_id = ?', (record,)))
+        if record != given:
+            result.add('info', f'{fmt_id_display(given)} was merged into {fmt_id_display(record)}; '
+                               f'showing the pairs around {fmt_id_display(record)}.')
+        shown.append(fmt_id_display(record))
+    result.data['around'] = list(dict.fromkeys(shown))
+    return around
+
+
+def _claims_near(conn: sqlite3.Connection, around: _Around) -> tuple[set[str], set[str]]:
+    """(the people whose claims can make a pair `--around` asks for, every claim
+    of theirs): the people asked about and everyone on a claim asked about."""
+    people = around.people | {row['person_id'] for row in conn.execute(
+        f'SELECT person_id FROM claim_persons WHERE claim_id {_AMONG}', (json.dumps(sorted(around.claims)),))}
+    claims = around.claims | {row['claim_id'] for row in conn.execute(
+        f'SELECT claim_id FROM claim_persons WHERE person_id {_AMONG}', (json.dumps(sorted(people)),))}
+    return people, claims
+
+
+def run_xref(archive_root: Path, around: list[str] | None = None) -> Result:
     """
     Find corroboration/contradiction candidate claim pairs.
+
+    `around` (source, claim or person ids) keeps only the pairs around those
+    records, what needs a decision first (the module docstring's "AROUND ONE
+    RECORD"), so a person can head a group of contradictions and, further down,
+    a group of pairs that agree. `data['around']` is then the ids, merged ones
+    followed.
 
     Returns a `Result` whose `data` is {'status': 'ok'|'failed', 'groups':
     [{'person_id', 'person_name', 'pairs': [{'kind', 'claim_a', 'claim_b'}, …]},
@@ -652,8 +742,15 @@ def run_xref(archive_root: Path) -> Result:
                       data={'status': 'failed', 'groups': [], 'unscoped': []})
 
     try:
-        data = _run_xref_queries(conn)
-        return Result(exit_code=EXIT_CLEAN, data=data)
+        result = Result()
+        asked = None
+        if around is not None:
+            asked = _follow_around(conn, around, result)
+            if asked is None:
+                result.data = {'status': 'failed', 'groups': [], 'unscoped': []}
+                return result
+        result.data.update(_run_xref_queries(conn, asked))
+        return result
     except sqlite3.OperationalError:
         print(
             'ERROR: .cache/index.sqlite is unreadable or has an incompatible schema. '
@@ -666,21 +763,31 @@ def run_xref(archive_root: Path) -> Result:
         conn.close()
 
 
-def _run_xref_queries(conn: sqlite3.Connection) -> dict:
+def _run_xref_queries(conn: sqlite3.Connection, around: _Around | None = None) -> dict:
+    """`run_xref`'s `data`: every pair, or only those around some records."""
+    near_people, near_claims = _claims_near(conn, around) if around else (set(), set())
+
+    def _rows(sql: str, where: str, ids, order: str = '') -> sqlite3.Cursor:
+        """Every row for the whole list; for `--around` those of `ids` only."""
+        if around is None:
+            return conn.execute(f'{sql} {order}')
+        return conn.execute(f'{sql} {where} {_AMONG} {order}', (json.dumps(sorted(ids)),))
+
     claims_by_id = {
         row['id']: dict(row)
-        for row in conn.execute(
+        for row in _rows(
             '''
             SELECT c.id, c.source_id, c.type, c.subtype, c.date_edtf, c.place_id, c.place_text,
                    COALESCE(NULLIF(c.place_text, ''), NULLIF(p.hierarchy, ''), p.name) AS place_shown,
                    c.value, c.negated
             FROM claims c LEFT JOIN places p ON p.id = c.place_id
             WHERE (c.status = 'accepted' OR (c.status = 'suggested' AND COALESCE(c.reviewed, '') != ''))
-            '''
+            ''', 'AND c.id', near_claims
         )
     }
     source_titles = {
-        row['id']: row['title'] for row in conn.execute('SELECT id, title FROM sources')
+        row['id']: row['title'] for row in _rows(
+            'SELECT id, title FROM sources', 'WHERE id', {c['source_id'] for c in claims_by_id.values()})
     }
     for claim in claims_by_id.values():
         claim['source_title'] = source_titles.get(claim['source_id'], claim['source_id'])
@@ -693,10 +800,11 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
     # first-occurrence-wins duplicate handling, but that is the contract the
     # rest of the codebase (fha index, fha gedcom) already relies on, so xref
     # reads claim_persons the same way rather than trusting sqlite's
-    # unspecified default row order.
-    for row in conn.execute(
-        'SELECT claim_id, person_id, role FROM claim_persons ORDER BY position'
-    ):
+    # unspecified default row order. The rowid settles the rows of one position,
+    # so `--around`, which reads through a lookup, puts a pair's two sides the
+    # way round the whole list does.
+    for row in _rows('SELECT claim_id, person_id, role FROM claim_persons',
+                     'WHERE claim_id', claims_by_id, 'ORDER BY position, rowid'):
         if row['claim_id'] not in claims_by_id:
             continue
         claims_by_person.setdefault(row['person_id'], []).append(row['claim_id'])
@@ -713,10 +821,11 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
         claim_role.setdefault((row['claim_id'], row['person_id']), row['role'])
 
     linked_pairs: set[frozenset[str]] = set()
-    for row in conn.execute('SELECT claim_id, target_id FROM claim_links'):
+    for row in _rows('SELECT claim_id, target_id FROM claim_links', 'WHERE claim_id', claims_by_id):
         linked_pairs.add(frozenset((row['claim_id'], row['target_id'])))
 
-    person_names = {row['id']: row['name'] for row in conn.execute('SELECT id, name FROM persons')}
+    person_names = {row['id']: row['name'] for row in _rows(
+        'SELECT id, name FROM persons', 'WHERE id', set(claims_by_person))}
     copy_groups = source_copy_groups(conn)
     places = PlaceReader(conn)      # one reading of the registry for every pair
 
@@ -848,6 +957,8 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
 
     groups = []
     for person_id, claim_ids in sorted(claims_by_person.items()):
+        if around and person_id not in near_people:
+            continue        # on a claim read for someone else: not all of theirs were read
         by_group: dict[tuple, list[str]] = {}
         # Marriage/divorce claims with no specific counterpart identified -
         # a genuine negation naming no ex-partner, or (preserved from before
@@ -954,6 +1065,8 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
 
         def _try_pair(cid_a: str, cid_b: str) -> None:
             pair_key = frozenset((cid_a, cid_b))
+            if around and person_id not in around.people and not pair_key & around.claims:
+                return
             if pair_key in seen_pairs:
                 return
             seen_pairs.add(pair_key)
@@ -1002,6 +1115,9 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
             })
 
     groups.sort(key=lambda g: g['person_name'] or '')
+    if around:
+        groups = [{**group, 'pairs': pairs} for kind in _DECIDE_FIRST for group in groups
+                  if (pairs := [pair for pair in group['pairs'] if pair['kind'] == kind])]
 
     # Sorted by claim id for stable output - unscoped_claim_ids and
     # unscoped_vital_claim_ids were both built as sets while walking
@@ -1024,6 +1140,7 @@ def _run_xref_queries(conn: sqlite3.Connection) -> dict:
             ],
         }
         for cid in sorted(unscoped_claim_ids | unscoped_vital_claim_ids)
+        if not around or cid in around.claims or around.people.intersection(claim_persons[cid])
     ]
 
     return {'status': 'ok', 'groups': groups, 'unscoped': unscoped}
@@ -1061,20 +1178,33 @@ def _cmd_xref(args: argparse.Namespace) -> int:
     if archive_root is None:
         return EXIT_FAILURE
 
-    result = run_xref(archive_root)
+    around = getattr(args, 'around', None)
+    result = run_xref(archive_root, around)
+    for m in result.messages:
+        if m.level == 'error':
+            print(f'ERROR: {m.text}', file=sys.stderr)
+        else:
+            print(m.text)
     if result['status'] == 'failed':
         return EXIT_FAILURE
 
     groups = result['groups']
     unscoped = result.get('unscoped') or []
 
+    where, nothing = '', 'No candidate pairs found.'
+    if around:
+        ids = result['around']
+        where = f" around {ids[0] if len(ids) == 1 else f'the {len(ids)} records named'}"
+        nothing = f'No candidate pairs found among the accepted or reviewed facts{where}.'
+
     if not groups and not unscoped:
-        print('No candidate pairs found.')
+        print(nothing)
         return EXIT_CLEAN
 
     if groups:
         total = sum(len(g['pairs']) for g in groups)
-        print(f'Found {total} candidate pair(s) across {len(groups)} person(s):')
+        people = {g['person_id'] for g in groups}
+        print(f'Found {total} candidate pair(s) across {len(people)} person(s){where}:')
         for group in groups:
             print(f"\n{group['person_name']}  [{fmt_id_display(group['person_id'])}]")
             for pair in group['pairs']:
@@ -1083,7 +1213,7 @@ def _cmd_xref(args: argparse.Namespace) -> int:
                 print(f"    A: {_fmt_claim(pair['claim_a'])}")
                 print(f"    B: {_fmt_claim(pair['claim_b'])}")
     else:
-        print('No candidate pairs found.')
+        print(nothing)
 
     # Two shapes share the `unscoped` list (#172): a roles-less marriage/
     # divorce certificate `_lib.spouse_parties` couldn't pair off, and a
@@ -1109,6 +1239,10 @@ def _cmd_xref(args: argparse.Namespace) -> int:
             names = ', '.join(item['persons'])
             print(f"  {_fmt_claim(item['claim'])}")
             print(f"    Names {names} but {_vital_unscoped_advice(item['claim']['type'])}")
+
+    if not around and sum(len(g['pairs']) for g in groups) >= _LONG_LIST_PAIRS:
+        print('\nThis is a long list. `fha xref --around ID` shows only the pairs around one '
+              'source, claim or person.')
     return EXIT_CLEAN
 
 
@@ -1116,11 +1250,25 @@ def _cmd_xref(args: argparse.Namespace) -> int:
 _CLI_DESCRIPTION = """\
 Find which of your facts back each other up and which ones conflict.
 
-  fha xref
+  fha xref                Every pair in the archive, person by person
+  fha xref --around ID    Only the pairs around one record: a source (s-...), one
+                          fact on it (c-...) or a person (p-...)
 
 Read-only: it lists pairs that agree, pairs that conflict, and pairs whose dates
 agree but whose places you should check. Record what you decide with
-`fha confirm xref`. It never writes to the archive."""
+`fha confirm xref`. It never writes to the archive.
+
+--around is the one to use after reviewing a record. It lists the same pairs the
+whole list has, those that conflict first, and reads only the facts of the people
+concerned, so it stays short and quick in a large archive."""
+
+
+def _add_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument('--around', nargs='+', metavar='ID',
+                   help='Show only the pairs around these records: a source or one of its '
+                        'claims (the pairs it is one side of), or a person (every pair of theirs).')
+    p.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
+    p.set_defaults(func=_cmd_xref)
 
 
 def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -1131,8 +1279,7 @@ def register(subs: argparse._SubParsersAction) -> argparse.ArgumentParser:
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
-    p.set_defaults(func=_cmd_xref)
+    _add_arguments(p)
     return p
 
 
@@ -1142,8 +1289,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument('--root', metavar='PATH', help='Archive root (auto-detected if omitted).')
-    parser.set_defaults(func=_cmd_xref)
+    _add_arguments(parser)
     args = parser.parse_args(argv)
     return args.func(args)
 
