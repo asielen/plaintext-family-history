@@ -221,6 +221,27 @@ class FileFactsTests(unittest.TestCase):
         self.source('front')
         self.assertFalse(said())
 
+    def test_a_files_line_with_an_odd_word_before_the_colon_stops_nothing(self) -> None:
+        path = self.root / self.SOURCE
+        good = path.read_text(encoding='utf-8')
+        path.write_text(good.replace('files:\n', """files:
+  - 1920-05-01: front.jpg
+  - 1920: front.jpg
+  - 2.5: front.jpg
+  - true: front.jpg
+  - null: front.jpg
+  - file: photos/farm-old.jpg
+    more: {1920-05-01: {7: [{null: x}]}}
+"""), encoding='utf-8', newline='\n')
+        quietly(index.build_index, self.root, {})
+        quietly(report.run_report, self.root, {})
+        records = dict(doctor._source_records(
+            self.root, _lib.record_path_manifest(self.root)))
+        listed = [f.get('file') for f in records[path]['meta']['files']]
+        self.assertEqual(listed, [None] * 5 + ['photos/farm-old.jpg', 'photos/farm.jpg',
+                                               'photos/farm-back.jpg'])
+        quietly(doctor.run_doctor, self.root, {})
+
     def test_updating_one_source_in_an_older_index_says_what_to_run(self) -> None:
         conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
         with conn:

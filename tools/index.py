@@ -222,6 +222,7 @@ configure_utf8_stdout()
 #    _merge_survivors        - persons table → {merged P-id: survivor} (SPEC §9)
 #    _FiledFiles             - size, time and picture fingerprint kept of a filed file
 #    fill_fingerprints       - reads the pictures that have none yet, a minute at a time
+#    _text_keys              - a files: list with word keys, so JSON can hold it
 #    _index_source           - one source .md → sources + claims + claim_persons
 #                              + claim_links + source_files + source_people
 #                              (a merged person's refs land on the survivor)
@@ -1822,6 +1823,17 @@ def fill_fingerprints(archive_root: Path, fha_config: dict) -> int:
     return done
 
 
+def _text_keys(value: object) -> object:
+    """`value` with every key a word, all the way down. YAML reads the line
+    `- 1920-05-01: front.jpg` as a map whose key is a date, and JSON refuses
+    to write one: a slip in one `files:` line must not stop the whole index."""
+    if isinstance(value, dict):
+        return {str(key): _text_keys(inner) for key, inner in value.items()}
+    if isinstance(value, list):
+        return [_text_keys(inner) for inner in value]
+    return value
+
+
 def _index_source(
     conn: sqlite3.Connection,
     path: Path,
@@ -1968,7 +1980,7 @@ def _index_source(
             source_display_note(meta),
             source_needs_details(meta, rec['claims']),
             json.dumps(original, ensure_ascii=False) if original else None,
-            json.dumps(meta['files'], ensure_ascii=False, default=str)
+            json.dumps(_text_keys(meta['files']), ensure_ascii=False, default=str)
             if isinstance(meta.get('files'), list) else None,
         ),
     )
