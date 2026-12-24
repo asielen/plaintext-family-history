@@ -156,10 +156,26 @@ class _Record:
     after: str = ''
     stubs: list[tuple[Path, str]] = dataclasses.field(default_factory=list)
     leans_on: list[_Record] = dataclasses.field(default_factory=list)   # whose new people it names
+    follows: _Record | None = None  # the record before it of the same source: `before` holds its facts
 
     def wait(self, why: str, line: int | None = None) -> None:
         self.state = 'waits'
         self.why.append((line or self.line, why))
+
+    def wait_with_others(self) -> bool:
+        """Wait when a record that this one needs does not go in."""
+        def out(other: _Record) -> bool:
+            return other.state not in ('new', 'written', 'in')
+
+        gone = next(filter(out, self.leans_on), None)
+        if gone is not None:
+            self.wait(f'it names a new person of {gone.sid}, and that record waits.')
+        elif self.follows is not None and out(self.follows):
+            self.wait(f'the record of line {_line_now(self.follows.line)} adds to {self.sid} as well and comes first, '
+                      'and that record waits.')
+        else:
+            return False
+        return True
 
 
 # ── Working out the records ──────────────────────────────────────────────────
@@ -360,9 +376,9 @@ class _Drafts:
             raise _Mistake(node, f'{sid!r} is not a source here. ' + (
                 'No source record has this id: check it with `fha find`.' if is_valid_id(sid)
                 else 'The ids of sources look like s-fa1234567b.'))
-        earlier = [r.after for r in self.records if r.path == path and r.state == 'new']
+        record.follows = next((r for r in reversed(self.records) if r.path == path and r.state == 'new'), None)
         try:
-            record.before = earlier[-1] if earlier else read_text_exact(path)
+            record.before = record.follows.after if record.follows else read_text_exact(path)
             front = FRONT_RE.match(record.before)
             meta = safe_load_yaml(front.group(1)) if front else None
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
@@ -569,16 +585,15 @@ class _Drafts:
         """Ask again about everybody who was taken as the couple of a marriage
         because nobody was given a part. A fact further down the file may say
         that the two are father and daughter. Their record waits then, and so
-        do those that name its new people."""
+        do those that need it."""
         for record, node, new_claim in self.couples:
             if record.state == 'new':
                 made = new_claim(dry_run=True, _in_hand=self.hand(record, record.after))
                 if not made.ok:
                     record.wait(made.messages[-1].text, node.start_mark.line + 1)
         for record in self.records:
-            gone = next((other for other in record.leans_on if other.state == 'waits'), None)
-            if gone is not None and record.state == 'new':
-                record.wait(f'it names a new person of {gone.sid}, and that record waits.')
+            if record.state == 'new':
+                record.wait_with_others()
 
     def add_pass(self, record: _Record, node: yaml.Node) -> None:
         """Note the assistant's pass (`ai_passes:`, SPEC §14) in the source,
@@ -688,9 +703,8 @@ def _write(record: _Record, changed: list[str]) -> None:
                     'nothing was added. Run the same command again.')
         return True
 
-    for other in record.leans_on:
-        if other.state not in ('written', 'in'):
-            return record.wait(f'it names a new person of {other.sid}, and that record waits.')
+    if record.wait_with_others():
+        return
     made: list[Path] = []
     try:
         if saved_meanwhile():

@@ -1227,6 +1227,24 @@ class CoupleOrFamilyTests(_Case):
         self.assertEqual(rc, 0, said)
         self.assertEqual(self.values(BIBLE).count('Married'), 1)
 
+    def test_a_record_waits_with_the_earlier_one_of_its_source(self) -> None:
+        text = (f'- source: {BIBLE}\n{self.PEOPLE}  facts:\n    - {{type: residence, value: Here, persons: [girl]}}\n'
+                f'- source: {CENSUS}\n  facts:\n    - {{type: marriage, value: Married, '
+                f'persons: [{BIBLE}/girl, {BIBLE}/father]}}\n' + CENSUS_RECORD
+                + self.HER_BIRTH.replace(CENSUS, NOTICE))
+        path = self.drafts(text)
+        rc, said = self.both_ways(path)
+        self.assertEqual(rc, 1, said)
+        first, second = [r for r in json.loads(said)['data']['records'] if r['source_id'] == CENSUS]
+        self.assertEqual([r['status'] for r in (first, second)], ['waits', 'waits'])
+        self.assertIn(f'line {first["line"]}', second['why'][0]['text'])
+        self.assertNotIn('was changed while this ran', said)
+        self.mend(path, f'persons: [{BIBLE}/girl, {BIBLE}/father]',
+                  f'role: {{spouse: {BIBLE}/girl, parent: {BIBLE}/father}}')
+        rc, said = self.run_file(path)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.values(CENSUS)[-2:], ['Married', 'Thomas Hartley kept bees'])
+
 
 # ── One look, one index update ───────────────────────────────────────────────
 
