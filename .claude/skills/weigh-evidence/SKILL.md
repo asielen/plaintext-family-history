@@ -28,7 +28,7 @@ Records disagree all the time: a census age is rounded, a death certificate's in
 
 1. **Pin the question.** Restate it as one fact about one person, in his words and then plainly ("When was Thomas Edward Hartley born?"). Resolve the person:
    ```
-   fha find --json "Thomas Edward Hartley" --kind person   # when it prints []: fha find --sounds-like "Thomas Hartley"
+   fha find --sounds-like "Thomas Hartley"   # first given name and surname
    fha find --related <p-id>
    ```
    Look for a question entry already open about it (the person's research file, `notes/questions.md`): this work adds to it rather than starting a twin. If he is not sure which fact is in doubt, run `fha compare <p-id>` with no `--fact`: it lists the facts whose records disagree ("Birth: 3 records, years 1838 to 1840 (they disagree)") and he picks one.

@@ -26,7 +26,7 @@ Invoked when he, or a relative sitting beside him, points at a built page and as
 
 ### 1. Find what made the words
 
-Name the page by his words: a person's name resolves to a `p-` ID with `fha find --json "<name>" --kind person` (when that prints `[]`, `fha find --sounds-like "<name>"`). Then ask the tools where the part comes from:
+Name the page by his words: a person's name resolves to a `p-` ID with `fha find --sounds-like "<name>"`. Then ask the tools where the part comes from:
 
 ```
 fha site trace p-… life-map          # a named part of one page

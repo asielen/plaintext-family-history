@@ -359,11 +359,12 @@ fha find <ID|text>           locate anything: record + assets + citations for an
 fha find --related <ID>      neighborhood of any ID: people/places/sources/claims
                             adjacent to a person, place, source, claim, working answer or event
 fha find --json <ID|text>    machine-readable result list ([{id,type,label,detail}]);
-                            --kind/--limit narrow it. The way to look up a name: --kind person
-                            (or source, place) asks the index and takes about a second. It finds
-                            the words only as typed, so [] is not "nobody": try --sounds-like
+                            --kind/--limit narrow it. --kind source or place looks one up by name
+                            in about a second, by the words as typed; for a person use
+                            --sounds-like first, and --kind person when that finds no one
 fha find --sounds-like "NAME"   people whose names sound like NAME in any spelling, the words in any
-                            order ("Margaret Cole" finds Margaret A. Cole); asks the index too
+                            order ("Margaret Cole" finds Margaret A. Cole), with their years: the way
+                            to look up a person, in about a second
 fha find --spelling-groups   surnames that sound alike (Hartley, Hartly), advisory, changes nothing
                             (Daitch-Mokotoff; Jan also finds John); a hint, never a merge
 fha find --not-looked-at-since DATE [--site SITE]   people whose pages on other sites were last
