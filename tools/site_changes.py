@@ -94,8 +94,14 @@ REBUILT AT ONCE (`plan_changed_build`, `_expand`):
     after, every page whose words link by that name, which links nobody
     while two have it, and both holders' pages (`_pages_of_shared_names`);
     a record that names its people or places so counts as changed;
-  - the pages of people that cite a record about a changed person ("About
-    Margaret Cole", in the page's list of records);
+  - the pages of people that name a changed person as the one a record is
+    about ("About Margaret Cole", in the page's list of records), kept in
+    the page's build record (`units[...]['about']`);
+  - once the changed records' pages are built, the pages that list one of
+    them with a count that has changed since ("2 facts, 1 differs",
+    `units[...]['counts']`, `_SiteBuilder._pages_with_changed_counts`);
+  - when a birth or death date changed, the charts of the two people whose
+    lives now met, or no longer did (`_SiteBuilder.charts_parted`);
   - pages that used an outside file that changed, came or went (each page
     records the files it used, `_memo` passing them on to the pages that reuse a
     portrait or transcript, and a page that plays a recording counts it), or
@@ -1273,6 +1279,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     extra |= {f'p:{one}' for pid in changed_in('row:search_log') | changed_in('row:family_number')
               for one in _both_ids(builder, pid)}
     extra |= _pages_with_people_of(builder, changed_in('row:surname_groups'))
+    extra |= {f'p:{pid}' for pid in builder.charts_parted(old.get('row:life') or {},
+                                                          changed_in('row:life'))}
     # A place moved out of a larger one: that one's page, and every place
     # above it then, no longer counts its people and records.
     was_in = old.get('row:within') or {}
@@ -1436,9 +1444,9 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         cited[rid] = sorted(set(cited.get(rid, ())) | set(keys))
     for rid in people | sources | places | events:
         rebuild.update(cited.get(rid, ()))
-    # A person's page says of a record it cites whom that record is about.
-    for sid in _records_of(builder, people):
-        rebuild.update(key for key in cited.get(sid, ()) if key.startswith('p:'))
+    # A person's page says of a record that does not name them whom it is
+    # about, and keeps whom it named (`_about_others`).
+    rebuild |= {key for key, rec in units.items() if people.intersection(rec.get('about') or ())}
     rebuild |= extra | privacy_extra
     # A record page built while the photo catalog was out of date has no row
     # of photos (`site._SiteBuilder._hold_photo_section`): built again once
