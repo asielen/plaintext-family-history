@@ -2140,7 +2140,6 @@ class ClaimFingerprintIsUnambiguousTests(unittest.TestCase):
     lists produce one string - a real change reported as no change."""
 
     def _fingerprint(self, rows):
-        import types
         from index import _DDL
         with tempfile.TemporaryDirectory() as tmp:
             conn = sqlite3.connect(':memory:')
@@ -2149,8 +2148,7 @@ class ClaimFingerprintIsUnambiguousTests(unittest.TestCase):
             conn.execute("INSERT INTO claims(id, source_id, type, value, status) "
                          "VALUES ('c-1', 's-1', 'birth', 'x', 'accepted')")
             conn.executemany('INSERT INTO claim_persons VALUES (?,?,?,?)', rows)
-            snap = report._build_snapshot(
-                conn, Path(tmp), [], types.SimpleNamespace(person_profile_paths={}))
+            snap = report._build_snapshot(conn, Path(tmp), [])
             return snap['claim_fingerprints']['c-1']
 
     def test_one_person_with_a_comma_role_differs_from_two_people(self):

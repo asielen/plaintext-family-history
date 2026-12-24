@@ -65,10 +65,10 @@ It settles names only. A place's own history, its `notes:`, `kind:` and page bel
    - After adding an alternate name, run `fha places link` again: it shows which other claims the new name now reaches. If one of them is a different place, put the old list back (`--aka -` when there was none).
    - A `--name` preview shows a made-up l-id. The real one is in the output of the write; use that for `geocode` and for his notes.
 
-   Each command says when the index is up to date; run `fha index` only if one asks for it. Then:
+   Each command says when the index is up to date; run `fha index` only if one asks for it. Then, once after the last batch:
    ```
    fha places lint                      # one name on two places shows here
-   fha lint
+   fha lint --changed                   # reports on everything when places.yaml changed; plain `fha lint` without Git
    fha compare <p-id> --accepted-only   # for a person whose records disagreed: do they agree now?
    ```
 

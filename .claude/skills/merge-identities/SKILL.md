@@ -34,7 +34,7 @@ Two *source* records that are one piece of evidence (an index entry and the docu
    fha relate <p-a> <p-b>             # is there already a blood, marriage or social tie between them?
    fha find --sounds-like "<surname>"  # a third record, spelled differently, that belongs in the comparison?
    fha report --section possible-duplicates  # why the report flagged them, when it did
-   fha lint                           # dates that cannot all be true (W163 to W170)
+   fha lint                           # dates that cannot all be true (W163 to W170); once a session, before the first pair
    ```
    **Check that joining them would not make an impossible person, and stop if it would.** Put each record's birth, death and marriages beside the other's and beside the births of each one's children: one dying before the other married, had a child, or turns up in a later record means two people (a widower's two wives of one name look exactly like this). `fha report` already keeps such pairs off its list and counts them as "cannot be one person", and `fha lint` names any such date already on either record. If the report or lint says merging would make an impossible person, or the dates side by side show it, say so and do not propose the merge.
    Start with `fha compare <p-a> <p-b>`: it sets the two side by side, what cannot both be true of one person first, then what agrees, then what only one of them has, and says when there is too little to tell. Open the two records only for what it does not show (notes, stories, `named_as:`). A name that only sounds alike is a reason to look, never evidence for the merge.
@@ -73,7 +73,8 @@ Two *source* records that are one piece of evidence (an index entry and the docu
    - a *W115 heads-up* means the survivor's opted-in `relationships:` block should take the relinked accepted kin claims. Show him `fha lint --fix-applied --dry-run`, and on his yes run `fha lint --fix-applied` to write those entries. **Never create a new claim on the merged p-id** (that is exactly what W107 reports).
 
 4b. **On a confirmed SPLIT (conflation), reassign deliberately (SPEC §9).** Splitting an identity is research judgment, so it stays guided:
-   - make the new person's record: `fha person new "<Name>" --dry-run`, then without `--dry-run`. It mints the p-id and the stub file together; an id with no record behind it is an error to `fha lint` (E005). If the two people share a name, the tool refuses because that name already has a record; add `--force` only on his yes that this is someone else;
+   - look for the other person first, with the searches of `process-source` step 5 (the name both ways, then the surname alone): the record may be here already;
+   - if it is not, make the new person's record: `fha person new "<Name>" --dry-run`, then without `--dry-run`. It mints the p-id and the stub file together; an id with no record behind it is an error to `fha lint` (E005). If the two people share a name, the tool refuses because that name already has a record; add `--force` only on his yes that this is someone else;
    - move each claim to the correct person, one at a time, with the human confirming each reassignment. Preview it first:
      ```
      fha claim <c-id> --persons p-… --dry-run
@@ -85,14 +86,14 @@ Two *source* records that are one piece of evidence (an index entry and the docu
 
 4c. **When a whole branch is wrong, not one person.** Sometimes the trouble is not two records of one person but a family that was never his: an online tree's parents tied to his by a link later disproved, with their children, spouses and records behind them. Don't merge or split them one by one. Show him `fha set-aside --group-of <p-id> --reason "<his reason>"`, a preview that lists every person, record and line it would move or change, and any tie to his tree that stops it. On his yes, run it again with `--apply`. Nothing is deleted: the branch goes into a dated folder under `set-aside/` with a MANIFEST.md, `fha set-aside --list` shows it, and `fha set-aside --undo <folder> --apply` puts it back (TOOLING §3g, SPEC §9 "Setting aside"). Never set aside without his explicit yes this session.
 
-5. **Verify.**
+5. **Verify, once after the last merge or split of the session.**
    ```
    fha index --changed                   # only when something was edited by hand; the commands above keep the index current
    fha views timeline <p-survivor>       # the relink moved a whole life onto the survivor, so
    fha views sources-index <p-survivor>  # regenerate its views; they key on person_id (sources-index
    fha views draft-queue <p-survivor>    # refreshes the survivor's own ## Sources section in place),
                                           # so the relinked claims and sources appear only after a refresh
-   fha lint
+   fha lint --changed                    # plain `fha lint` in an archive without Git
    ```
    After a split, refresh both people in one run instead: `fha views refresh --around <p-id> <p-id>`. If the survivor is a stub, skip `timeline` and `draft-queue` (stubs carry no companion views for those, SPEC §16), but still run `sources-index`: it works on a stub too, so the relinked sources show up in its `## Sources` section right away instead of waiting for promotion. Confirm **no new W107** beyond the expected gradual-cleanup list (no claim names the merged person directly, because the relink moved every one, and only the loose prose mentions remain), and **no new W115** (a `relationships:` entry stranded on the tombstone, or a folded kin edge missing from the survivor's block). Report plainly: "I merged the duplicate into Thomas's record. His file is the one home for him, the old file is kept and marked as merged, and nothing new points at the old ID."
 

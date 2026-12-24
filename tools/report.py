@@ -4,7 +4,8 @@ report.py - fha report: the session report (research feed).
 
   fha report [--full] [--section NAME]
 
-The "login screen": refreshes the index/photo cache, runs lint, diffs the
+The "login screen": refreshes the index/photo cache, reads the last whole
+check (or runs one when that takes only seconds), diffs the
 result against the last session's snapshot, and assembles a markdown research
 feed - discoveries first, chores second (TOOLING §15a).  Consumed almost
 entirely through the `/today` skill, which narrates this output and offers to
@@ -16,7 +17,7 @@ ARCHITECTURE OVERVIEW
 tools' logic directly rather than treat them as black boxes ("call tool logic directly,
 not subprocess").  It imports `index`, `lint`,
 `photoindex`, and `cooccur` as modules and calls their `run_*`/`refresh_index`/
-`_run_lint_core` entry points in-process.  Every other tool in this suite
+`whole_check` entry points in-process.  Every other tool in this suite
 follows the "tools never import other tools" rule; report is the orchestrator
 that sits above that rule, not an exception to be copied elsewhere.
 
@@ -30,10 +31,10 @@ of `--full`/`--section` (the report's own freshness, not its diffing baseline):
      name-variant matches from `.cache/index.sqlite` and should see this
      session's fresh data, not last session's. Wrapped in try/except so an
      exiftool failure degrades Section 6 only, not the whole report.
-  3. `lint._run_lint_core(...)` - in-memory lint pass (gives both raw Finding
-     objects and the Registry that produced them; `run_lint_silent` only
-     returns counts, which the discoveries/vitals-gaps/contradictions
-     sections need more than)
+  3. what the last whole check found (`last_check.kept_for_today`), with what
+     it said about records changed since left out. `lint.whole_check(...)`
+     runs instead when `--live` asks, when no check is kept, and when the last
+     one took only seconds.
 
 SNAPSHOT
 --------
@@ -60,7 +61,7 @@ CODE MAP
     _load_snapshot / _write_snapshot  - .cache/last_report.json read/write
     (parse_questions            - questions.md + research files -> {file :: heading: {...}} -
                                  lives in _lib, shared with site.py, issue #117)
-    _vitals_gap_pids            - W101 findings -> sorted P-id list (via registry paths)
+    _vitals_gap_pids            - W101 findings -> sorted P-id list
     _build_snapshot             - current-state snapshot dict from the just-refreshed index
 
   Section builders (one per TOOLING §15a section; each returns list[str] lines)
@@ -144,8 +145,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
-    biography_draft_waiting,
-    prose_section,
+    files_newer_than_index,
+    person_body_facts,
+    record_path_manifest,
+    token_source_id,
     claim_date_order_sql,
     humanize_edtf,
     is_valid_edtf,
@@ -179,7 +182,6 @@ from _lib import (
     event_candidates,
     load_not_events,
     possible_duplicate_people,
-    cited_source_ids,
     calendar_years_ago_phrase,
     family_calendar_week,
     FhaConfigError,
@@ -192,8 +194,8 @@ from _lib import (
     RECORDS_TO_GET_REL,
     read_records_to_get,
     repository_labels,
-    source_original,
     normalize_id,
+    optional_scalar,
     id_type_of,
     open_index_db,
     index_pending_note,
@@ -214,6 +216,7 @@ from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 
 import cooccur
 import index
+import last_check
 import lint
 import photoindex
 
@@ -280,17 +283,9 @@ def _write_snapshot(archive_root: Path, snapshot: dict) -> None:
 # Imported above; every call site below kept its old behavior unchanged.
 
 
-def _vitals_gap_pids(findings: list, registry) -> list[str]:
-    """W101 findings -> sorted P-id list, via the registry's path->pid map."""
-    path_to_pid: dict[str, str] = {}
-    for pid, paths in registry.person_profile_paths.items():
-        for p in paths:
-            path_to_pid[str(p)] = pid
-    pids = {
-        path_to_pid[f.path] for f in findings
-        if f.code == 'W101' and f.path in path_to_pid
-    }
-    return sorted(pids)
+def _vitals_gap_pids(findings: list) -> list[str]:
+    """W101 findings -> sorted P-id list."""
+    return sorted({f.record_id for f in findings if f.code == 'W101'})
 
 
 # The way `_build_snapshot` writes a claim's fingerprint. Bump it whenever
@@ -302,8 +297,13 @@ def _vitals_gap_pids(findings: list, registry) -> list[str]:
 CLAIM_FINGERPRINT_VERSION = 4
 
 
-def _build_snapshot(conn, archive_root: Path, findings: list, registry) -> dict:
-    """Current-state snapshot dict, built right after the refresh sequence."""
+def _build_snapshot(conn, archive_root: Path, findings: list) -> dict:
+    """Current-state snapshot dict, built right after the refresh sequence.
+
+    `findings` is everything the last whole check found, with what this
+    report leaves out because the record has changed since. A gap left out is
+    not known to be closed: only the next whole check can say so, and only
+    then does the snapshot let it go and section 0 call it news."""
     source_ids = sorted(r[0] for r in conn.execute('SELECT id FROM sources'))
     person_ids = sorted(r[0] for r in conn.execute('SELECT id FROM persons'))
     source_fingerprints = {
@@ -399,7 +399,7 @@ def _build_snapshot(conn, archive_root: Path, findings: list, registry) -> dict:
         'claim_fingerprint_version': CLAIM_FINGERPRINT_VERSION,
         'claim_links': claim_links,
         'relationships': [list(t) for t in relationships],
-        'vitals_gap_person_ids': _vitals_gap_pids(findings, registry),
+        'vitals_gap_person_ids': _vitals_gap_pids(findings),
         'question_status_by_heading': {h: info['status'] for h, info in questions.items()},
         'e009_messages': e009_messages,
     }
@@ -415,7 +415,11 @@ def _person_label(conn, pid: str) -> str:
 
 # ── Section 0: Discoveries since last session ────────────────────────────────
 
-def _section_discoveries(conn, prev: dict, current: dict) -> list[str]:
+def _section_discoveries(conn, prev: dict, current: dict,
+                         not_checked: str = '') -> list[str]:
+    """What was settled since the last report. `not_checked` is added to
+    "none" when records have changed since the kept check: a gap or a
+    contradiction settled in one of them is news only after the next."""
     lines: list[str] = []
 
     prev_claim_status = prev.get('claim_status_by_id', {})
@@ -509,7 +513,7 @@ def _section_discoveries(conn, prev: dict, current: dict) -> list[str]:
         for msg in resolved_e009:
             lines.append(f'- {msg}')
 
-    return lines or ['No discoveries since last session.']
+    return lines or ['No discoveries since last session.' + not_checked]
 
 
 # ── Section 0b: This week in the family ──────────────────────────────────────
@@ -715,31 +719,30 @@ def _section_new_since_last(prev: dict, current: dict) -> list[str]:
 
 # ── Section 3 / 4: Vitals gaps (W101) / Contradictions (E009) ────────────────
 
-_W101_PID_RE = re.compile(r'\b(P-[0-9a-hjkmnp-tv-z]{10})\b', re.I)
+_NOT_CHECKED_YET = 'Records changed since then are not checked yet.'
 
 
-def _section_vitals_gaps(findings: list, registry) -> list[str]:
-    """
-    Format lint W101 in the report's promised order: curated profiles first,
-    then any non-curated/touched records if a future lint pass emits them.
-    """
-    def sort_key(f) -> tuple[int, str]:
-        pid_m = _W101_PID_RE.search(f.message)
-        pid = normalize_id(pid_m.group(1)) if pid_m else ''
-        tier = str(registry.person_meta.get(pid, {}).get('tier', '')).lower()
-        return (0 if tier == 'curated' else 1, f.message)
-
-    w101 = sorted((f for f in findings if f.code == 'W101'), key=sort_key)
-    if not w101:
-        return ['No vitals gaps for curated persons.']
-    return [f'- {f.message}' for f in w101]
+def _lines_of_code(check: last_check.LastCheck, code: str, none_text: str) -> list[str]:
+    """The check's findings with this code, one line each. What a kept check
+    said about records changed since is counted, never shown: it may be
+    settled, and "none" would be a promise nobody checked."""
+    lines = [f'- {m}' for m in sorted(f.message for f in check.findings if f.code == code)]
+    left_out = sum(1 for f in check.left_out if f.code == code)
+    if left_out:
+        lines.append(f'{left_out} left out: what they are about has changed since the last '
+                     'whole check, so they may be settled. The next `fha lint` says.')
+    if check.changed:   # one of those may have a new one
+        none_text = f'None at the last whole check. {_NOT_CHECKED_YET}'
+    return lines or [none_text]
 
 
-def _section_contradictions(findings: list) -> list[str]:
-    e009 = sorted((f for f in findings if f.code == 'E009'), key=lambda f: f.message)
-    if not e009:
-        return ['No unresolved contradictions.']
-    return [f'- {f.message}' for f in e009]
+def _section_vitals_gaps(check: last_check.LastCheck) -> list[str]:
+    """Lint W101, which is raised for curated people only."""
+    return _lines_of_code(check, 'W101', 'No vitals gaps for curated persons.')
+
+
+def _section_contradictions(check: last_check.LastCheck) -> list[str]:
+    return _lines_of_code(check, 'E009', 'No unresolved contradictions.')
 
 
 # ── Section 5: Search-log awareness ───────────────────────────────────────────
@@ -818,7 +821,7 @@ def _years_label(years) -> str:
     return f'{text}, check the years'
 
 
-def _section_search_log(conn, current: dict) -> list[str]:
+def _section_search_log(conn, current: dict, not_checked: str = '') -> list[str]:
     """
     Annotate leads from the other sections with prior search_log activity,
     then call out recent `fha capture` pages that aren't tied to any lead.
@@ -835,6 +838,11 @@ def _section_search_log(conn, current: dict) -> list[str]:
     recent ones (capped to a short window so this doesn't grow into a
     permanent unread backlog) at least keeps them in view until `fha
     process` resolves the stub into a real record.
+
+    Somebody whose gap the kept check left out is still a lead: logging a
+    search saves their record, and the search must show all the same.
+    `not_checked` is added to "none", as in `_section_discoveries`: a gap that
+    is new in a record changed since the check is no lead here yet.
     """
     lead_pids: set[str] = set(current['vitals_gap_person_ids'])
     lead_pids.update(
@@ -919,7 +927,7 @@ def _section_search_log(conn, current: dict) -> list[str]:
         lines.append('Recently captured (not yet linked to a person):')
         lines.extend(capture_lines)
 
-    return lines or ['No matching search-log entries for current leads.']
+    return lines or ['No matching search-log entries for current leads.' + not_checked]
 
 
 # ── Section 5b: Answerable questions ──────────────────────────────────────────
@@ -1047,10 +1055,29 @@ def _section_answerable_questions(conn, archive_root: Path) -> list[str]:
 
 # ── Section 1c: Sources needing details (SPEC §14 `needs_info:`) ──────────────
 
-def _section_needs_details(registry) -> list[str]:
+def _title_or_blank(archive_root: Path, title: str, path: str) -> str:
+    """A source's title from the index, which writes an empty `title:` as the
+    word None. A title that says None is therefore looked up in its record."""
+    title = title.strip()
+    if title != 'None':
+        return title
+    meta = read_record(archive_root / path, on_decode_error=lambda _p: None)['meta']
+    return optional_scalar(meta.get('title')) or ''
+
+
+def _section_needs_details(conn, archive_root: Path) -> list[str]:
     """Photos and PDFs filed from a bare file and not described yet: the same
-    list `fha lint` prints, or nothing."""
-    lines = [f'- {line}' for line in lint.sources_needing_details(registry)]
+    list `fha lint` prints, or nothing. Read from the index the report has
+    just brought up to date, so a source described a minute ago is off it."""
+    lines = []
+    for sid, title, path, listed, why in conn.execute(
+            'SELECT id, title, path, files, needs_info FROM sources '
+            'WHERE needs_info IS NOT NULL'):
+        files = [str(f['file']) for f in json.loads(listed or '[]')
+                 if isinstance(f, dict) and f.get('file')]
+        lines.append(lint.needs_details_line(
+            _title_or_blank(archive_root, title, path), sid, files, why))
+    lines = [f'- {line}' for line in sorted(lines, key=str.casefold)]
     return [*lines, '', lint.NEEDS_DETAILS_HINT] if lines else []
 
 
@@ -1060,29 +1087,33 @@ _RECORDS_TO_GET_PER_GROUP = 5   # sources shown under one repository before "and
 _RECORDS_TO_GET_GROUPS = 10     # repositories (and file headings) shown
 
 
-def _section_records_to_get(archive_root: Path, registry) -> list[str]:
+def _section_records_to_get(conn, archive_root: Path) -> list[str]:
     """Everything that still has to be ordered, paid for or visited, by where
     it goes.
 
     For the owner: an index entry he filed ("Index only: no image") names an
     original held somewhere else. Its source's `original:` says where, so
-    this part of the list is computed fresh from the records every time and
-    never goes stale: the source drops off once `original:` carries
+    this part of the list is read from the index the report has just brought
+    up to date, never from a kept check, and never goes stale: the source
+    drops off once `original:` carries
     `obtained:`. Grouped by the repository as he wrote it; a repository the
     shipped list (`fha repositories`) names exactly gets that list's cost and
     access labels, marked "(check this)" like every repository line. Then the
     hand-kept `notes/records-to-get.md` (books, subscription pages, letters
     sent), counted by heading: what is still to get and what is asked for and
     waiting. Read-only. The owner's private view, so living people are named."""
-    waiting: dict[str, list[tuple[str, dict, dict]]] = {}
+    waiting: dict[str, list[tuple[str, str, dict]]] = {}
     shown_name: dict[str, str] = {}
-    for sid, meta in sorted(registry.source_meta.items()):
-        info = source_original(meta)
-        if info is None or info['obtained']:
+    for sid, title, path, original in conn.execute(
+            'SELECT id, title, path, original FROM sources '
+            'WHERE original IS NOT NULL ORDER BY id'):
+        info = json.loads(original)
+        if info['obtained']:
             continue
         key = ' '.join(info['repository'].lower().split())
         shown_name.setdefault(key, info['repository'])
-        waiting.setdefault(key, []).append((sid, meta, info))
+        waiting.setdefault(key, []).append(
+            (sid, _title_or_blank(archive_root, title, path), info))
 
     lines: list[str] = []
     if waiting:
@@ -1098,8 +1129,8 @@ def _section_records_to_get(archive_root: Path, registry) -> list[str]:
                 cost, reach = repository_labels(row)
                 head += f' ({cost}; {reach}; check this)'
             lines.append(head)
-            for sid, meta, info in items[:_RECORDS_TO_GET_PER_GROUP]:
-                title = str(meta.get('title') or '').strip() or fmt_id_display(sid)
+            for sid, title, info in items[:_RECORDS_TO_GET_PER_GROUP]:
+                title = title or fmt_id_display(sid)
                 extra = '; '.join(x for x in (info['locator'], info['cost']) if x)
                 lines.append(f'  - {title} [{fmt_id_display(sid)}]' + (f': {extra}' if extra else ''))
             if len(items) > _RECORDS_TO_GET_PER_GROUP:
@@ -1689,7 +1720,18 @@ def _place_text_escalations(candidates: dict | None) -> list[dict]:
 
 # ── Section 7: Working answers & draft queues ──────────────────────────────
 
-def _person_has_draft_queue_backlog(conn, archive_root: Path, person_id: str) -> bool:
+def _body_facts(archive_root: Path, row, newer: set[str] | None) -> tuple[int, str]:
+    """`_lib.person_body_facts` of one profile: from its index row, or from the
+    file when it is among the `newer` ones (None: every one is read)."""
+    if (newer is not None and row['body_cites'] is not None
+            and Path(row['path']).as_posix() not in newer):
+        return row['draft_waiting'], row['body_cites']
+    return person_body_facts(read_record(archive_root / row['path'],
+                                         on_decode_error=lambda _p: None)['body'])
+
+
+def _person_has_draft_queue_backlog(conn, archive_root: Path, person_id: str,
+                                    newer: set[str] | None = None) -> bool:
     """
     True if `person_id` has ≥1 accepted-claim source not cited in their
     profile body - computed live from the index, mirroring exactly what
@@ -1699,18 +1741,15 @@ def _person_has_draft_queue_backlog(conn, archive_root: Path, person_id: str) ->
     not yet re-run), which would make this section silently stale.
     """
     row = conn.execute(
-        "SELECT path FROM person_files WHERE person_id=? AND kind='profile'",
+        'SELECT path, draft_waiting, body_cites FROM persons WHERE id=?',
         (person_id,),
     ).fetchone()
     if not row:
         return False
-    try:
-        rec = read_record(archive_root / row['path'])
-    except OSError:
-        return False
-    body = rec['body']
     # A claim link counts as the source holding the claim.
-    cited_sids = set(cited_source_ids(body, claim_source_lookup(conn)))
+    lookup = claim_source_lookup(conn)
+    cited_sids = {token_source_id(tid, named, lookup)
+                  for tid, named in json.loads(_body_facts(archive_root, row, newer)[1])}
     accepted_sids = {
         normalize_id(r[0]) for r in conn.execute(
             "SELECT DISTINCT c.source_id FROM claim_persons cp "
@@ -1725,22 +1764,19 @@ def _person_has_draft_queue_backlog(conn, archive_root: Path, person_id: str) ->
 _DRAFTS_SHOWN = 5   # the closest few; a briefing, not a backlog dump
 
 
-def _waiting_draft_biographies(conn, archive_root: Path,
-                               pid_to_pos: dict[str, int]) -> list[str]:
+def _waiting_draft_biographies(conn, archive_root: Path, pid_to_pos: dict[str, int],
+                               newer: set[str] | None = None) -> list[str]:
     """P-ids whose `## Biography` holds an AI-DRAFT the owner has not
     accepted (the site leaves it off the page until `fha confirm draft`),
     closest to the home person first: the direct line by Ahnentafel number,
-    then everyone else by name. Read from the files, as the draft-queue
-    backlog is, so a draft written a minute ago counts."""
+    then everyone else by name. Asked of the index, and of the file itself for
+    one saved since (`_body_facts`), so a draft written a minute ago counts."""
     waiting: list[tuple[int, str, str]] = []
-    for row in conn.execute("SELECT id, name, path, status FROM persons"):
+    for row in conn.execute('SELECT id, name, path, status, draft_waiting, body_cites '
+                            'FROM persons'):
         if str(row['status'] or '').lower() == 'merged' or not row['path']:
             continue
-        try:
-            text = (archive_root / row['path']).read_text(encoding='utf-8')
-        except (OSError, UnicodeDecodeError):
-            continue
-        if 'AI-DRAFT' in text and biography_draft_waiting(prose_section(text, 'Biography')):
+        if _body_facts(archive_root, row, newer)[0]:
             pid = row['id']
             waiting.append((pid_to_pos.get(pid, 1 << 30), (row['name'] or '').casefold(), pid))
     return [pid for _pos, _name, pid in sorted(waiting)]
@@ -1771,12 +1807,13 @@ def _section_hypotheses(conn, archive_root: Path,
     else:
         lines.append('No open working answers.')
 
+    newer = files_newer_than_index(archive_root, conn, record_path_manifest(archive_root))
     curated_pids = [
         r[0] for r in conn.execute("SELECT id FROM persons WHERE tier='curated'")
     ]
     backlog_pids = {
         pid for pid in curated_pids
-        if _person_has_draft_queue_backlog(conn, archive_root, pid)
+        if _person_has_draft_queue_backlog(conn, archive_root, pid, newer)
     }
 
     if backlog_pids:
@@ -1789,7 +1826,7 @@ def _section_hypotheses(conn, archive_root: Path,
     # Drafted biographies the owner has not accepted (#839). Said nothing of
     # when there are none: the line is a lead, not a status.
     pid_to_pos = direct_line[0] if direct_line else {}
-    drafts = _waiting_draft_biographies(conn, archive_root, pid_to_pos)
+    drafts = _waiting_draft_biographies(conn, archive_root, pid_to_pos, newer)
     if drafts:
         lines.append(f'**Drafted biographies waiting for review ({len(drafts)}):** '
                      'left off the site until accepted with `fha confirm draft <p-id>`.')
@@ -2488,8 +2525,13 @@ def _render_report(
     archive_notes: list[str] | None = None,
     place_escalation_lines: list[str] | None = None,
     place_escalation_matches: list[dict] | None = None,
+    check_note: str = '',
 ) -> str:
     """Assemble the report markdown: title, archive notes (when any), sections.
+
+    `check_note` says how old the kept check is (`last_check.describe`); empty
+    when the check ran for this report. It stands first, on filtered runs too:
+    it is what the rest is to be read by.
 
     `archive_notes` are the refresh's own warnings (build_index's
     malformed-coords messages, an orphaning `roots:` change, and a record
@@ -2544,6 +2586,8 @@ def _render_report(
     finding 3) - the banner instead names the exact follow-up command,
     `fha report --section place-candidates`."""
     lines = [f'# fha report - {generated}', '']
+    if check_note:
+        lines += [check_note, '']
     if archive_notes:
         lines.append('**Archive notes from this refresh:**')
         lines.extend(f'- {note}' for note in archive_notes)
@@ -2595,6 +2639,7 @@ def run_report(
     fha_config: dict,
     full: bool = False,
     section: str | None = None,
+    live: bool = False,
 ) -> Result:
     """
     Run the full refresh -> diff -> render -> persist pipeline.
@@ -2619,14 +2664,16 @@ def run_report(
         escalation apart from an ordinary §6b candidate without reparsing
         Markdown (Codex review, PR #142 finding 4 - previously this state
         only ever reached `_render_report`'s Markdown output).
+      - data['last_check']: when the whole check behind this report ended and
+        whether it ran now (`last_check.LastCheck.as_dict`).
       - data['possible_duplicates']: §4b's pairs as raw dicts (`person_a`,
         `person_b`, `name_a`, `name_b`, `points`, `strength`, `reasons`:
         `_lib.possible_duplicate_people`'s own shape), for a headless consumer.
     The persisted snapshot and `.cache/report_{date}.md` always hold the complete
     report - `--section` narrows what's printed this run, not what's recorded -
     and both written files are listed in `result.changed`.  `result.exit_code`
-    follows the refresh lint pass (0/1/2); the index rebuild's own warnings
-    surface as the markdown's archive-notes block and as `result.messages`,
+    follows the check's findings shown here (0/1/2), and is never 0 when some
+    were left out or a record changed since is not checked yet; the index rebuild's own warnings surface as the markdown's archive-notes block and as `result.messages`,
     never in the exit code.  `result['markdown']` etc. work because
     Result exposes dict-style read access into `data` (_lib.py).
 
@@ -2679,7 +2726,11 @@ def run_report(
         # erroring) must not take the whole report down. Section 6 reports
         # the failure instead of silently looking clean.
         photo_scan_error = str(e)
-    findings, registry = lint._run_lint_core(archive_root, fha_config)
+    # What the last whole check found, or a check run now: when he asks for one
+    # (`live`), when none is kept, and when one takes only seconds.
+    check = None if live else last_check.kept_for_today(archive_root)
+    if check is None:
+        _findings, _registry, check = lint.whole_check(archive_root, fha_config)
 
     conn = open_index_db(
         archive_root,
@@ -2695,7 +2746,9 @@ def run_report(
 
     try:
         prev = {} if full else _load_snapshot(archive_root)
-        current = _build_snapshot(conn, archive_root, findings, registry)
+        current = _build_snapshot(conn, archive_root, [*check.findings, *check.left_out])
+        not_checked = (' Records changed since the last whole check are not checked yet.'
+                       if check.changed else '')
         # One read of every person and claim, shared by §3b and §4b: on a big
         # imported tree it is the slow part, so the briefing does it once.
         ctx = completeness_context(conn)
@@ -2723,19 +2776,19 @@ def run_report(
         direct_line = _direct_line_positions(conn, fha_config)
 
         bodies = {
-            'discoveries': _section_discoveries(conn, prev, current),
+            'discoveries': _section_discoveries(conn, prev, current, not_checked),
             'on-this-day': _section_on_this_day(conn, datetime.date.today()),
             'review-queue': _section_review_queue(conn),
             'second-look': _section_second_look(conn),
-            'needs-details': _section_needs_details(registry),
+            'needs-details': _section_needs_details(conn, archive_root),
             'new-since-last': _section_new_since_last(prev, current),
-            'vitals-gaps': _section_vitals_gaps(findings, registry),
+            'vitals-gaps': _section_vitals_gaps(check),
             'loose-ends': _section_loose_ends(conn, direct_line, ctx),
-            'contradictions': _section_contradictions(findings),
+            'contradictions': _section_contradictions(check),
             'possible-duplicates': _section_possible_duplicates(duplicates),
-            'search-log': _section_search_log(conn, current),
+            'search-log': _section_search_log(conn, current, not_checked),
             'answerable-questions': _section_answerable_questions(conn, archive_root),
-            'records-to-get': _section_records_to_get(archive_root, registry),
+            'records-to-get': _section_records_to_get(conn, archive_root),
             'questions-to-ask': _section_questions_to_ask(conn, archive_root),
             'photo-triage': _section_photo_triage(
                 archive_root, fha_config, photo_scan_error, photo_scan_notes),
@@ -2774,12 +2827,15 @@ def run_report(
             'No place-text clusters past the oversight threshold.']
 
         generated = datetime.date.today().isoformat()
+        check_note = '' if check.live else last_check.describe(check)
         full_md = _render_report(generated, bodies, section_filter=None,
+                                 check_note=check_note,
                                  archive_notes=archive_notes,
                                  place_escalation_lines=place_escalation_lines,
                                  place_escalation_matches=place_escalation_matches)
         printed_md = full_md if not section else _render_report(
-            generated, bodies, section_filter=section, archive_notes=archive_notes,
+            generated, bodies, section_filter=section, check_note=check_note,
+            archive_notes=archive_notes,
             place_escalation_lines=place_escalation_lines,
             place_escalation_matches=place_escalation_matches)
 
@@ -2792,7 +2848,7 @@ def run_report(
     finally:
         conn.close()
 
-    # Map the refresh's lint pass onto the tool suite's shared 0/1/2 exit-code
+    # Map the check's findings onto the tool suite's shared 0/1/2 exit-code
     # contract (TOOLING §1) instead of always reporting clean - an E-level
     # finding (duplicate IDs, malformed records, etc.) must surface as exit 2,
     # a W-level-only run as exit 1, same as `fha lint` itself would report.
@@ -2801,9 +2857,11 @@ def run_report(
     # verdict, and its consumers (the `today` skill) read it as such - the
     # notes are printed, not exit-changing. Running `fha index` directly
     # still exits 1 on them, per §1's warnings contract.
-    if any(f.severity == 'E' for f in findings):
+    if any(f.severity == 'E' for f in check.findings):
         exit_code = EXIT_ERRORS
-    elif any(f.severity == 'W' for f in findings):
+    # What is left out may still be wrong, and so may a record changed since,
+    # so neither is a clean bill.
+    elif check.left_out or check.changed or any(f.severity == 'W' for f in check.findings):
         exit_code = EXIT_WARNINGS
     else:
         exit_code = EXIT_CLEAN
@@ -2818,6 +2876,7 @@ def run_report(
             'sections': bodies,
             'place_escalations': place_escalations,
             'possible_duplicates': duplicates['pairs'],
+            'last_check': check.as_dict(),
         },
         # The index warnings also ride as structured messages for headless
         # consumers; the markdown embeds the same texts as the archive-notes
@@ -2836,12 +2895,15 @@ Your session briefing: what's new and what to work on next.
   fha report                    The research feed (discoveries first, chores next)
   fha report --full             Everything, not just the highlights
   fha report --section NAME     Just one section
+  fha report --live             Check every record now, however long it takes
   fha report --section questions-to-ask
                                 Before a call or visit: your open questions,
                                 by who to ask (their ask: line), high first
 
-Refreshes the index, runs the checks, and compares against last session. Usually
-you'll hear this narrated by asking "what should I work on?"."""
+Refreshes the index and compares against last session. When checking every
+record takes long, it shows what the last whole check (fha lint) found and says
+when that was. Usually you'll hear this narrated by asking "what should I work
+on?"."""
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -2857,6 +2919,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         '--section', metavar='NAME', choices=sorted(_SECTION_KEYS),
         help='Print only this section (still refreshes and records the full snapshot)',
     )
+    p.add_argument('--live', action='store_true',
+                   help='Check every record now instead of showing what the last whole check found')
     add_no_wait_argument(p)
     p.set_defaults(func=_cmd_report)
 
@@ -2881,6 +2945,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
             archive_root, fha_config,
             full=getattr(args, 'full', False),
             section=getattr(args, 'section', None),
+            live=getattr(args, 'live', False),
         )
     except (ValueError, RuntimeError) as e:
         print(f'ERROR: {e}', file=sys.stderr)
@@ -2899,6 +2964,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
     parser.add_argument('--root', metavar='PATH')
     parser.add_argument('--full', action='store_true')
     parser.add_argument('--section', metavar='NAME', choices=sorted(_SECTION_KEYS))
+    parser.add_argument('--live', action='store_true')
     add_no_wait_argument(parser)
     args = parser.parse_args(argv)
     return _cmd_report(args)

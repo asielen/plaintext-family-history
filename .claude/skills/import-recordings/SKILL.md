@@ -230,14 +230,14 @@ True acoustic diarization (`pyannote.audio`) is the only route to speaker identi
 
 12. **Fork on the mode.**
 
-    - **Interactive**: stop here and hand off. Name the source as `[[s-…|the 1998-06-14 interview with Thomas]]`, say what landed, and offer the next step in plain words: *"Want me to go through this interview now and draft the facts it mentions, for you to check?"* (that is `mine-transcript`, or `process-source` for a full intake pass). Don't duplicate their work; `fha index --changed`, xref, view refresh, and lint belong to that close-out.
+    - **Interactive**: stop here and hand off. Name the source as `[[s-…|the 1998-06-14 interview with Thomas]]`, say what landed, and offer the next step in plain words: *"Want me to go through this interview now and draft the facts it mentions, for you to check?"* (that is `mine-transcript`, or `process-source` for a full intake pass). Don't duplicate their work; `fha index --changed`, `fha xref --around`, view refresh, and lint belong to that close-out.
     - **Automatic**: carry straight on into `mine-transcript`. Read the whisper pass and the app transcript **side by side** and mine from the comparison (see that skill's step 1: whisper wins on names, the app wins on turn structure, and a difference in coverage usually means the app truncated or mis-attached a file). Anchor claims to the whisper timestamps, naming the transcript when the source has several: `anchor: "cars-whisper, 00:14:32"`. Then leave everything in `review-claims`' queue and tell him how many claims are waiting per recording. Every claim is `status: suggested` with `information: primary` and an honest `confidence`. `fha claim new` defaults to `--status accepted`, so **pass `--status suggested` explicitly, every time**.
 
-13. **Close out.** Only when you are not handing off to a skill that owns the close-out:
+13. **Close out.** Only when you are not handing off to a skill that owns the close-out, and once for all the recordings:
 
     ```
     fha index --changed      # the fha commands kept the index fresh; this picks up anything written by hand
-    fha lint
+    fha lint --changed       # plain `fha lint` in an archive without Git
     ```
 
     Then report: imported, skipped as duplicate, left staged and why, speaker maps confirmed and unresolved. End with one concrete next step.
