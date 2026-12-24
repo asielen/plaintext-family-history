@@ -251,6 +251,42 @@ class WholeBuildTests(_SiteCase):
                     if not self.quick:
                         self.assertEqual(site_differences(site_files(self.out), self.before), [])
 
+    def test_the_same_in_a_story_a_place_page_and_a_note(self):
+        """A story, a place page and the home words, each opened as the build
+        starts and fenced again once its own page is written. `fha index`
+        run after the fencing changes nothing."""
+        for rel, beside in ((STORY, 'Nothing on file says why'), (FAIRVIEW, KEPT_BOOKS),
+                            ('notes/home.md', 'Start with a family line below')):
+            for index_after in (False, True):
+                with self.subTest(rel, index_after=index_after):
+                    self.setUp()
+                    change(self.root / rel, beside, f'{private(OWED)} {beside}')
+                    self.reindex()
+                    real, done = site._SiteBuilder.build_people_index, []
+                    marker = site._SiteBuilder._write_marker
+
+                    def opened(builder, *args):
+                        if private(OWED) in (self.root / rel).read_text(encoding='utf-8') and not done:
+                            change(self.root / rel, private(OWED), OWED)
+                        return marker(builder, *args)
+
+                    def step(builder, *args, **kwargs):
+                        if not done:
+                            done.append([f for f, data in site_files(builder.out_dir).items()
+                                         if OWED.encode() in data])
+                            change(self.root / rel, OWED, private(OWED))
+                            if index_after:
+                                self.reindex()
+                        return real(builder, *args, **kwargs)
+                    with unittest.mock.patch.object(site._SiteBuilder, 'build_people_index', step), \
+                            unittest.mock.patch.object(site_changes, 'LOOK_EVERY', 3600.0), \
+                            unittest.mock.patch.object(site._SiteBuilder, '_write_marker', opened):
+                        result = _quiet(site.run_site, self.root, self.out)
+                    self.assertTrue(done and done[0], done)
+                    self.assertEqual(result['status'], 'made-private', result['messages'])
+                    self.assertIn('moved into a private part', result['messages'][-1])
+                    self.assertEqual(site_differences(site_files(self.out), self.before), [])
+
     def test_an_accepted_fact_and_a_private_note_do_not_stop_it(self):
         note = 'Ask cousin about the money.'
 
