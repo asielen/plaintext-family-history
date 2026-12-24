@@ -182,6 +182,14 @@ pre.wb-diff { margin: 0 0 var(--space-3); white-space: pre-wrap; font-size: var(
 .wb-cli code { background: none; padding: 0; flex: 1; word-break: break-all; }
 .wb-cli code::before { content: "$ "; color: var(--muted); }
 
+/* ---- how to undo what he just did: along the foot of the window ---- */
+.wb-undo { position: sticky; bottom: 0; z-index: 40; display: flex; flex-wrap: wrap;
+  align-items: center; gap: var(--space-2) var(--space-3); background: var(--surface-sunken);
+  border-top: 1px solid var(--rule-strong); padding: 6px var(--page-pad); }
+.wb-undo > * { margin: 0; }
+.wb-undo .wb-cli { background: var(--paper); padding: 2px var(--space-2); }
+@media print { .wb-undo { display: none; } }
+
 .wb-modal-foot { display: flex; gap: var(--space-2); justify-content: flex-end;
   margin-top: var(--space-4); border-top: 1px solid var(--rule); padding-top: var(--space-3); }
 

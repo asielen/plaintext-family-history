@@ -618,7 +618,8 @@ def act(archive: Path, action: str, args: dict) -> tuple[int, str]:
             _status, answer = serve.run_api_upload(state, **args)
         else:
             _status, answer = serve.run_api_run(state, action, args, dry_run=False)
-    return answer['exit_code'], ' '.join(m['text'] for m in answer['messages']) + said.getvalue()
+    way = f'\nTo undo: {answer["undo"]}' if answer.get('undo') else ''
+    return answer['exit_code'], ' '.join(m['text'] for m in answer['messages']) + said.getvalue() + way
 
 
 def make_archive(folder: Path, *, obsidian: bool = False) -> Path:
@@ -687,13 +688,15 @@ class Changes(unittest.TestCase):
                             f'fha {words} changed nothing (exit code {code}): {said}')
             if row.args is None:
                 self.assert_he_hears_how(words, said)
+            else:
+                self.assertRegex(said, rf'\nTo undo: \S*fha undo {undo._History(self.archive).last()}\Z', row.words)
             again = row.setup is None and row.during is None    # may the next row use this copy?
-            for undo, wanted in (('undo --yes', before), ('undo --redo --yes', after),
-                                 *([('undo --yes', before)] if again else [])):
-                code, said = run(self.archive, undo)
-                self.assertEqual(code, 0, f'fha {undo}, after fha {words}: {said}')
+            for way, wanted in (('undo --yes', before), ('undo --redo --yes', after),
+                                *([('undo --yes', before)] if again else [])):
+                code, said = run(self.archive, way)
+                self.assertEqual(code, 0, f'fha {way}, after fha {words}: {said}')
                 self.assertEqual(differences(wanted, tree(self.archive)), [],
-                                 f'fha {undo}, after fha {words}: {said}')
+                                 f'fha {way}, after fha {words}: {said}')
             if again and (self.archive / '.cache' / 'index.sqlite').exists():
                 return
         except BaseException:
@@ -715,6 +718,8 @@ class Changes(unittest.TestCase):
         kept = self.archive / '.cache' / 'undo'
         self.assertEqual(list(kept.glob('*.change')), [], f'fha {row.words} changed nothing, but '
                          'something was kept to take back')
+        if row.args is not None:
+            self.assertNotIn('To undo: ', said)
 
 
 def _add_groups() -> None:

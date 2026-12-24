@@ -234,6 +234,7 @@ class TestHeTakesItBack(Undo):
             _code, said = act(self.archive, 'claim.review',
                               {'claim_id': SUGGESTED, 'status': 'accepted'})
         self.assertIn('This change cannot be taken back with `fha undo`', said)
+        self.assertNotIn('To undo: ', said)
 
 
 class TestAfterwards(Undo):
@@ -1043,6 +1044,7 @@ class TestTheCommandItselfFailed(Undo):
                 self.assertEqual(code, 3)
                 self.assertIn('The drive did not answer.', said)
                 self.assertIn(self.SAID, said)
+                self.assertNotIn('To undo: ', said)
                 self.fha('undo --yes', gives=0)
                 self.assert_as_it_was()
 

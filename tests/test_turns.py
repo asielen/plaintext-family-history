@@ -464,11 +464,8 @@ class TestTheWorkbench(WithRecords):
 CHROME = site_snapshot.find_browser()
 
 
-@unittest.skipUnless(CHROME and serve.jinja2, 'there is no browser here, or no Jinja')
-class TestWhatHeTyped(WithRecords):
-    """In the workbench, in a real browser, while another command works for
-    longer than a click waits. What he typed was gone with the only button
-    there was."""
+class InABrowser(WithRecords):
+    """The workbench, in a real browser."""
 
     STORY = 'She told us how the barn burned the winter Calvin was born.'
 
@@ -502,16 +499,26 @@ class TestWhatHeTyped(WithRecords):
         """Those he sees and can press."""
         return self.page.value(f'{self.BUTTONS}.map(function (b) {{ return b.textContent; }})')
 
-    def press(self, button: str, then: str) -> None:
+    def press(self, button: str, then: str = '') -> None:
         """Press a button, and wait until the dialog says something."""
         self.page.value(f'{self.BUTTONS}[{self.buttons().index(button)}].click()')
-        self.until(lambda: then in self.dialog())
+        if then:
+            self.until(lambda: then in self.dialog())
+
+    def write_a_note(self) -> None:
+        self.page.value("document.querySelector('[data-wb-open=\"tpl-note\"]').click()")
+        self.page.value(f"document.querySelector('.wb-modal textarea').value = '{self.STORY}'")
+        self.press('Preview dry run', 'Click Apply to write it')
+
+
+@unittest.skipUnless(CHROME and serve.jinja2, 'there is no browser here, or no Jinja')
+class TestWhatHeTyped(InABrowser):
+    """While another command works for longer than a click waits. What he typed
+    was gone with the only button there was."""
 
     def test_it_is_still_there_when_it_could_not_be_saved(self):
         page = self.page
-        page.value("document.querySelector('[data-wb-open=\"tpl-note\"]').click()")
-        page.value(f"document.querySelector('.wb-modal textarea').value = '{self.STORY}'")
-        self.press('Preview dry run', 'Click Apply to write it')
+        self.write_a_note()
         with self.somebody_at_work() as other, mock.patch.object(turns, 'A_MINUTE', 4):
             self.press('Apply', f'{self.about(other)} What you asked for is done right after that.')
             self.assertEqual(self.buttons(), [])
@@ -523,12 +530,50 @@ class TestWhatHeTyped(WithRecords):
             self.assertEqual(self.buttons(), ['\u2190 Back', 'Close', 'Try again'])
             self.press('\u2190 Back', 'Preview dry run')
             self.assertEqual(self.dialog("querySelector('textarea').value"), self.STORY)
-            page.value(f"document.querySelector('.wb-modal textarea').value += ' He told it twice.'")
+            page.value("document.querySelector('.wb-modal textarea').value += ' He told it twice.'")
             self.press('Preview dry run', 'Click Apply to write it')
             self.press('Apply', 'Nothing was written')
         self.assertNotIn('the barn burned', self.record())
         self.press('Try again', 'Done')
         self.assertEqual(self.record().count(f'{self.STORY} He told it twice.'), 1)
+
+
+@unittest.skipUnless(CHROME and serve.jinja2, 'there is no browser here, or no Jinja')
+class TestHowToUndoIt(InABrowser):
+    """The page loads again as soon as a change is made, and the dialog is gone
+    before he has read how to undo it. So the new page says it once more."""
+
+    LINE = "(document.querySelector('.wb-undo') || {innerText: ''}).innerText.split(/\\s+/).join(' ')"
+    DROP = """(function () {
+        var files = new DataTransfer();
+        files.items.add(new File(['Dear Margaret'], 'mill-letter.txt'));
+        document.getElementById('wb-drop').dispatchEvent(new DragEvent('drop', {dataTransfer: files}));
+    })()"""
+
+    def test_after_a_note_and_after_a_new_file(self):
+        page, before, undo = self.page, tree(self.archive), f'{_lib.fha_launcher()} undo'
+        self.write_a_note()
+        self.assertNotIn('To undo', self.dialog())
+        page.value('window.setTimeout = function () {}')         # so that this one stays, as with a warning
+        self.press('Apply', 'Done')
+        self.assertIn(f'To undo: {undo} 1 copy', ' '.join(self.dialog().split()))
+        page.value('location.reload()')
+        self.assertEqual(page.wait_for(self.LINE, 60), f'To undo what you just did: {undo} 1 copy Close')
+        for end, clear in (('0', 'true'), ('document.body.scrollHeight',
+                                           "document.querySelector('footer').getBoundingClientRect().bottom < at.top + 1")):
+            page.wait_for(f"(function () {{ scrollTo(0, {end}); var at = document.querySelector('.wb-undo')"
+                          f'.getBoundingClientRect(); return {clear} && Math.abs(at.bottom - innerHeight) < 1; }})()',
+                          what='the line to stand at the foot of the window, below all else')
+        page.value("document.querySelector('.wb-undo > button').click()")
+        self.assertEqual(page.value(self.LINE), '')
+        page.open(page.value('location.origin') + '/inbox', timeout=60)
+        self.assertEqual(page.value(self.LINE), '')
+        page.value(self.DROP)
+        self.press('Add to inbox')
+        self.assertIn(f'{undo} 2 ', page.wait_for(self.LINE, 60))
+        for n in (2, 1):
+            self.assertEqual(run(self.archive, f'undo {n} --yes')[0], 0)
+        self.assertEqual(tree(self.archive), before)
 
 
 class TestTheLockItself(Turns):

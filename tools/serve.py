@@ -2944,6 +2944,7 @@ def run_api_run(state: ServeState, verb: str, args: dict, dry_run: bool) -> tupl
 
     payload = result.as_dict()
     payload['cli_echo'] = spec['echo'](kw)
+    payload['undo'] = kept.way_back if kept else ''
     return 200, payload
 
 
@@ -3143,7 +3144,7 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
     line = f'Put {base} in the inbox (in the workbench)'
     with (_turn_for(state, ['upload'], line) as refused,
           contextlib.nullcontext() if refused else
-          undo_log.recording(['upload'], archive_root=state.archive_root, line=line)):
+          undo_log.recording(['upload'], archive_root=state.archive_root, line=line) as kept):
         if refused:
             return 200, _msg_payload(False, refused)
         inbox.mkdir(parents=True, exist_ok=True)
@@ -3241,6 +3242,7 @@ def run_api_upload(state: ServeState, filename: str, data: bytes,
             'next_step': None,
         })
     payload['changed'] = written
+    payload['undo'] = kept.way_back
     return 200, payload
 
 

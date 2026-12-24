@@ -8,7 +8,8 @@
  *     diffs and next-steps) plus the cli_echo (the exact fha command the button
  *     equals - the parity rule made visible).
  *   - after a live apply the page reloads (refresh-on-use: serve invalidated the
- *     snapshot, so the next GET rebuilds it fresh).
+ *     snapshot, so the next GET rebuilds it fresh), and says once at its foot
+ *     how to undo that.
  *   - the search box and the in-modal lookups call GET /api/find (debounced).
  *
  * Kept from the wireframe: template cloning, data-wb-fill prefill, the step
@@ -423,13 +424,35 @@
     return out || '<span class="ctx">(no changes)</span>';
   }
 
-  function cliBlock(result) {
-    var echo = result.cli_echo || '';
-    if (!echo) return '';
-    return '<p class="wb-cli-label">This button is exactly:</p>' +
-      '<div class="wb-cli"><code>' + esc(echo) + '</code>' +
+  function cliBlock(label, command) {
+    if (!command) return '';
+    return '<p class="wb-cli-label">' + label + '</p>' +
+      '<div class="wb-cli"><code>' + esc(command) + '</code>' +
       '<button type="button" class="btn btn-sm" data-wb-copy>copy</button></div>';
   }
+
+  /* A change is made: load the page again, to show it. A warning is to be read
+     first, so then that waits until he closes the dialog. The dialog says how
+     to undo the change, and is gone before he has read that, so the new page
+     says it once more, along its foot, until he closes that or goes on. */
+  function loadAgain(result) {
+    try { sessionStorage.setItem('wb-undo', result.undo || ''); } catch (e) { /* the dialog has said it */ }
+    var hasWarning = (result.messages || []).some(function (m) { return m.level === 'warning'; });
+    if (hasWarning) reloadOnClose = true;
+    else setTimeout(function () { location.reload(); }, 700);
+  }
+  (function () {
+    var undo = '';
+    try { undo = sessionStorage.getItem('wb-undo'); sessionStorage.removeItem('wb-undo'); } catch (e) { /* nothing kept */ }
+    if (!undo) return;
+    var line = document.createElement('div');
+    line.className = 'wb-undo';
+    line.setAttribute('role', 'status');
+    line.innerHTML = cliBlock('To undo what you just did:', undo) +
+      '<button type="button" class="btn btn-sm">Close</button>';
+    line.lastChild.addEventListener('click', function () { line.remove(); });
+    document.body.appendChild(line);
+  })();
 
   /* The shared body of the two-step /api/run flow. `dryRun` picks which of
      the two calls this is and, since the two calls differ only in wording
@@ -546,7 +569,7 @@
         '<p class="wb-kicker">' + (dryRun ? 'Dry run - nothing written yet' : (ok ? 'Applied' : 'Not applied')) + '</p>' +
         '<h3>' + (dryRun ? (ok ? 'Preview' : 'Cannot apply yet') : (ok ? 'Done' : 'Nothing was written')) + '</h3>' +
         explain + dupHtml + warnHtml + diffHtml +
-        cliBlock(result) +
+        cliBlock('This button is exactly:', result.cli_echo) + cliBlock('To undo:', result.undo) +
         /* data-wb-apply-label lets a verb name its own apply action
            ('Rebuild' for publish). */
         (dryRun
@@ -557,11 +580,7 @@
                    + 'Create a separate record anyway</button>' : ''))
           : ok ? DONE : notDone(modal, 'data-wb-apply-run'));
       showStep(modal, host);
-      if (!dryRun && ok) {
-        var hasWarning = (result.messages || []).some(function (m) { return m.level === 'warning'; });
-        if (hasWarning) reloadOnClose = true;
-        else setTimeout(function () { location.reload(); }, 700);
-      }
+      if (!dryRun && ok) loadAgain(result);
     }).catch(function (e) {
       setBusy(modal, false);
       showError(modal, (e && e.wbServerText && e.message) || 'Could not reach fha serve - is it still running?',
@@ -1117,14 +1136,10 @@
           var ok = result.ok !== false && result._http === 200;
           host.innerHTML = '<p class="wb-kicker">' + (ok ? 'In the inbox' : 'Not added') + '</p>' +
             '<h3>' + (ok ? 'Added' : 'Upload refused') + '</h3>' +
-            '<pre class="wb-diff">' + renderMessages(result) + '</pre>' +
+            '<pre class="wb-diff">' + renderMessages(result) + '</pre>' + cliBlock('To undo:', result.undo) +
             (ok ? DONE : notDone(modal, 'data-wb-upload-apply'));
           showStep(modal, host);
-          if (ok) {
-            var hasWarning = (result.messages || []).some(function (m) { return m.level === 'warning'; });
-            if (hasWarning) reloadOnClose = true;
-            else setTimeout(function () { location.reload(); }, 700);
-          }
+          if (ok) loadAgain(result);
         }).catch(function (e) {
           setBusy(modal, false);
           showError(modal, (e && e.wbServerText && e.message) || 'Upload failed - is fha serve still running?',

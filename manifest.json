@@ -2306,7 +2306,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "02077c42dde216a245cab7f15e73727860de5612c388533ceaabb5413bebf990",
+      "sha256": "df53735cef463b175b11ae26811e28d4d6c8e432920c01b82ef265e801458ce2",
       "spec_version": "2.97",
       "src": "tools/serve.py"
     },
@@ -3097,14 +3097,14 @@
     {
       "path": ".fha/tools/templates/workbench/workbench.css",
       "category": "operating",
-      "sha256": "8f0a68d248050272c5f9f62682599f659017513164845ee04a9e6da3a5199c4b",
+      "sha256": "e2eb5ed402820262fa0d876ffc7923cde565f6f95817049b66f5b202e1467f78",
       "spec_version": "2.97",
       "src": "tools/templates/workbench/workbench.css"
     },
     {
       "path": ".fha/tools/templates/workbench/workbench.js",
       "category": "operating",
-      "sha256": "41438bd5ec597117899eb7ac9aab7494759c637d3511f451b97b3b48dbde79c6",
+      "sha256": "4f8d5b988a7ff1fa3568c96d71c9bed6da16ba56a93d51faa8a2b7bc0f0186ab",
       "spec_version": "2.97",
       "src": "tools/templates/workbench/workbench.js"
     },
@@ -3125,7 +3125,7 @@
     {
       "path": ".fha/tools/undo_log.py",
       "category": "operating",
-      "sha256": "f72ac857371bb3db61e835562ada8e14f8b75b80d1df1a3c38bf019b62ffb78b",
+      "sha256": "1273d4a63045bb4f167f766a42120789d64270e77d04fc0f79031ee6b74510a7",
       "spec_version": "2.97",
       "src": "tools/undo_log.py"
     },
@@ -3273,14 +3273,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "01aca1788bdc3b13d173e499fe3ce850ae659351ff6fb0a0e6bdd661fb9003db",
+      "sha256": "5cb4128750ed1a849e6f91ca2e77c704a1db2780f779e56b7cff573b2d8448bd",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "98a80b98209239e4f95b4c361ec090624c05d13c33559ea415614d9d09c03e70",
+      "sha256": "53706042b3f310aa89e4db025f6ea8c4e524bfa0f74f2deac8da1cbeab6b7db2",
       "spec_version": "2.97"
     },
     {

@@ -684,7 +684,7 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
     then left something changed, he is told how to put that back. `quiet` keeps
     that line, or the one for a change too big to keep, for the caller to show,
     in `.notice`. A command he typed that changed something and has not said
-    how to undo it (`_lib.to_undo`) ends with a line that does."""
+    how to undo it (`_lib.to_undo`) ends with a line that does (`.way_back`)."""
     global _recorder
     words = [str(w) for w in words]
     verb = turns.verb_in(words)
@@ -711,9 +711,9 @@ def recording(words, *, archive_root: str | Path | None = None, line='',
             recorder.finish()
             if recorder.notice and not quiet:
                 print(recorder.notice, file=sys.stderr, flush=True)
-            elif recorder.ended and not recorder.failed and not _lib.way_back_named:
+            elif recorder.way_back and not _lib.way_back_named:
                 with contextlib.suppress(OSError):     # (a pipe that nobody reads any more)
-                    print(f'To undo: {fha_launcher()} undo {recorder.log.number}', flush=True)
+                    print(f'To undo: {recorder.way_back}', flush=True)
 
 
 def _writes_lists(words: list[str]) -> bool:
@@ -1720,6 +1720,12 @@ class _Recorder(_Change):
                 self.notice = ('To put that one back as it was: '
                                f'{fha_launcher()} undo {(inner if alone else self).log.number}')
             self.close()
+
+    @property
+    def way_back(self) -> str:
+        """What he types to undo this, once it is done; `''` when it changed
+        nothing, or `notice` says what there is to say."""
+        return f'{fha_launcher()} undo {self.log.number}' if self.ended and not (self.failed or self.notice) else ''
 
     def close(self) -> None:
         """Let go of the log."""
