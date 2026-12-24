@@ -1,0 +1,571 @@
+"""
+test_serve_quick.py - the workbench draws only the pages a change touches.
+
+After a saved change `fha serve` copies the pages on show into its other
+folder and runs the quick build there (`serve._build_snapshot_pages`,
+tools/site_changes.py). Two things are checked, neither with a clock:
+
+  - the folder it ends with holds the same files, byte for byte, as a full
+    build of the same archive (`_QuickCase.assert_like_a_full_build`), after
+    each kind of change the workbench's own pages show, after a handful of
+    random mixes, and after a rebuild stopped half way;
+  - how many record pages it drew: a few, and no more of them on an archive
+    several times as large.
+
+Run:
+    py -3.14 -m pytest tests/test_serve_quick.py -q
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import random
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+import _lib  # noqa: E402
+import confirm as confirm_mod  # noqa: E402
+import index as index_mod  # noqa: E402
+import person as person_mod  # noqa: E402
+import serve  # noqa: E402
+import site_changes  # noqa: E402
+import site_journal  # noqa: E402
+from site_equivalence import site_differences, site_files  # noqa: E402
+from test_site_changed import write_photo_catalog  # noqa: E402
+
+THOMAS = 'p-de957bcda1'
+FAIRVIEW = 'l-7c1a9f4e22'
+# Two people no tie and no record joins to Thomas or to each other.
+CAESAR, SUSAN = 'p-3kq9v8x2m1', 'p-s5a8g87at3'
+OBITUARY = 'sources/newspaper/fairview-gazette-hartley-obituary-1948_s-vme3hhkdm1.md'
+
+
+def _quiet(fn, *args, **kwargs):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return fn(*args, **kwargs)
+
+
+class _Stopped(BaseException):
+    """The machine went off in the middle of a build."""
+
+
+class _QuickCase(unittest.TestCase):
+    """An archive, its workbench, and every page built once."""
+    photos = False
+
+    def make_archive(self) -> None:
+        shutil.copytree(ROOT / 'example-archive', self.root,
+                        ignore=shutil.ignore_patterns('generated', '.cache'))
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / 'archive'
+        self.make_archive()
+        _quiet(index_mod.build_index, self.root, {})
+        if self.photos:
+            self.scan_photos()
+        self.new_session()
+        self.build()
+
+    def new_session(self) -> None:
+        self.state = serve.ServeState(self.root, _lib.load_fha_yaml(self.root), 8765)
+
+    def scan_photos(self, **changes) -> None:
+        """The photo catalog as `fha photoindex` would leave it now."""
+        write_photo_catalog(self.root, later=0, **changes)
+        now = time.time()
+        os.utime(self.root / '.cache' / 'photos.sqlite', (now, now))
+
+    # - changes -
+
+    def save(self, verb: str, **args) -> None:
+        _status, payload = _quiet(serve.run_api_run, self.state, verb, args, False)
+        self.assertTrue(payload['ok'], payload['messages'])
+
+    def edit(self, rel: str, change) -> None:
+        path = self.root / rel
+        old = path.read_text(encoding='utf-8')
+        new = change(old)
+        self.assertNotEqual(new, old, rel)
+        path.write_text(new, encoding='utf-8', newline='\n')
+        now = time.time_ns()
+        os.utime(path, ns=(now, now))
+
+    def rows(self, sql: str) -> list[tuple]:
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        try:
+            return conn.execute(sql).fetchall()
+        finally:
+            conn.close()
+
+    # - builds -
+
+    def build(self) -> dict:
+        """Ask for a page, as the browser does. Keeps the build's result in
+        `self.result` and the record pages it drew in `self.drawn`."""
+        self.state._mtime_memo = self.state._manifest_memo = None
+        self.drawn: list[str] = []
+        self.result = None
+        builder = self.state.site_mod._SiteBuilder
+        real_run = self.state.site_mod.run_site
+        patches = []
+        for name in ('build_source_page', 'build_person_page', 'build_place_page',
+                     'build_event_page'):
+            def counted(b, rid, _real=getattr(builder, name)):
+                self.drawn.append(rid)
+                return _real(b, rid)
+            patches.append(mock.patch.object(builder, name, counted))
+
+        def run(*args, **kwargs):
+            self.result = real_run(*args, **kwargs)
+            return self.result
+        patches.append(mock.patch.object(self.state.site_mod, 'run_site', run))
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            answer = _quiet(serve.ensure_snapshot, self.state, 300)
+        self.assertTrue(answer is None or answer.ok, answer and answer.messages)
+        self.assertFalse(serve.snapshot_is_stale(self.state))
+        return self.result
+
+    def pages(self) -> dict[str, bytes]:
+        files = site_files(self.state.snapshot_dir)
+        for name in serve._FOLDER_NOTES:
+            files.pop(name, None)
+        return files
+
+    def assert_quick(self) -> None:
+        self.assertIsNotNone(self.result['rebuilt'], self.result['notes'])
+
+    def assert_full(self, why: str) -> None:
+        self.assertIsNone(self.result['rebuilt'])
+        self.assertTrue(any(why in note for note in self.result['notes']), self.result['notes'])
+
+    def assert_like_a_full_build(self, msg: str = '') -> dict[str, bytes]:
+        full = self.root / '.cache' / 'serve' / 'full'
+        shutil.rmtree(full, ignore_errors=True)
+        result = _quiet(self.state.site_mod.run_site, self.root, full, linked=True, workbench=True)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        want = site_files(full)
+        shutil.rmtree(full)
+        site_changes.forget_build(self.root, full)
+        self.assertEqual(site_differences(self.pages(), want), [], msg)
+        return want
+
+    def changed(self, msg: str = '') -> dict[str, bytes]:
+        """Build, quickly, and compare."""
+        self.build()
+        self.assert_quick()
+        return self.assert_like_a_full_build(msg)
+
+
+class OneChangeTests(_QuickCase):
+    """What the workbench's own pages show, and the family site's do not."""
+
+    def test_an_accepted_claim(self):
+        cid = self.rows("SELECT id FROM claims WHERE status = 'suggested' ORDER BY id")[0][0]
+        every = len(self.pages())
+        before = site_changes.scan_outputs(self.state.snapshot_dir)
+        self.save('claim.review', claim_id=cid, status='accepted')
+        self.changed()
+        self.assertLess(len(self.drawn), every / 3)
+        # A page that comes out the same keeps its time.
+        after = site_changes.scan_outputs(self.state.snapshot_dir)
+        self.assertGreater(sum(after.get(rel) == sig for rel, sig in before.items()), every / 2)
+
+    def test_a_guessed_child_and_the_guess_taken_back(self):
+        self.save('person.add_family', person_id=THOMAS, relation_type='child', name='Otis Hartley',
+                  sex='M', force=True)
+        self.changed('added')
+        otis = self.rows("SELECT id FROM persons WHERE name = 'Otis Hartley'")[0][0]
+        self.save('person.add_family', person_id=otis, relation_type='child', name='Hilda Hartley',
+                  sex='F', force=True)
+        self.changed('a grandchild')
+        hilda = self.rows("SELECT id FROM persons WHERE name = 'Hilda Hartley'")[0][0]
+        # Thomas is tied to Hilda by two guesses and no record.
+        _quiet(person_mod.run_rename, self.root, THOMAS, 'Abel Edward Hartley')
+        self.changed('the grandfather renamed')
+        _quiet(person_mod.run_unrelate, self.root, hilda, otis)
+        self.changed('taken back')
+
+    def test_a_family_name_gained_on_other_peoples_pages(self):
+        # A page's trail names the family's page: spelling and address both
+        # depend on everyone who carries the name.
+        self.save('person.new', name='Jan Kowalska', sex='F', force=True)
+        self.changed('alone')
+        self.save('person.new', name='Adam Kowalski', sex='M', force=True)
+        jan = self.rows("SELECT id FROM persons WHERE name = 'Jan Kowalska'")[0][0]
+        self.build()
+        self.assertIn(jan, self.drawn)
+        self.assert_quick()
+        self.assert_like_a_full_build('joined')
+
+    def test_nothing_found_draws_the_page_of_the_person_searched_for(self):
+        self.save('confirm.search', person_id=THOMAS, repository='FamilySearch', terms='x',
+                  result='nil')
+        self.changed()
+        people = [rid for rid in self.drawn if rid.startswith('p-')]
+        self.assertEqual(people, [THOMAS])
+
+    def test_a_question_names_a_person_who_is_renamed(self):
+        self.edit('notes/questions.md', lambda t: t.rstrip('\n') + (
+            f'\n\n## Q: Where did he farm?\n- origin: human\n- status: open\n- refs: [{THOMAS}]\n'
+            f'- context: ask [[{CAESAR}]]\n'))
+        self.changed('asked')
+        _quiet(person_mod.run_rename, self.root, CAESAR, 'Dwight')
+        self.changed('renamed')
+        self.assertIn(THOMAS, self.drawn)
+
+    def test_a_record_that_moves_onto_and_off_the_related_lists(self):
+        # Two records at one farm in the same years name each other; nothing
+        # waits for a full build here, unlike on the family site.
+        claim = ('- value: worked the farm\n  id: {}\n  type: residence\n  persons: [{}]\n'
+                 '  date: {}\n  place: l-n97978c2y1\n  status: accepted\n  reviewed: 2026-06-12\n'
+                 '  confidence: high\n\n')
+        paths = [self.rows(f"SELECT path FROM sources WHERE id = '{sid}'")[0][0]
+                 for sid in ('s-vme3hhkdm1', 's-nm377ye4ty')]
+        for path, pid, cid in zip(paths, (CAESAR, SUSAN), ('c-aaaaaaaaaa', 'c-bbbbbbbbbb')):
+            self.edit(path, lambda t, p=pid, c=cid: t.replace(
+                '```yaml\n', '```yaml\n' + claim.format(c, p, 1890), 1))
+        self.changed('near')
+        for year, what in ((1790, 'far'), (1892, 'near again')):
+            self.edit(paths[0], lambda t, y=year: re.sub(r'date: \d+', f'date: {y}', t, count=1))
+            self.changed(what)
+            self.assertIn('s-nm377ye4ty', self.drawn)
+        self.assertEqual(_lib.pending_rebuild_read(_lib.pending_rebuild_path(
+            self.root, site_changes.log_target(self.state.snapshot_dir)))[1], [])
+
+    def test_people_merged_and_records_deleted(self):
+        _quiet(confirm_mod.run_confirm_merge, self.root, person_merged='p-83e768cacb',
+               into='p-c4b26bb4bc', reason='one woman')
+        self.changed('merged')
+        (self.root / OBITUARY).unlink()
+        self.changed('a source deleted')
+        path = self.rows("SELECT path FROM persons WHERE name = 'Edwin Pryor'")[0][0]
+        (self.root / path).unlink()
+        self.changed('a person deleted')
+
+    def test_a_place_and_the_home_page(self):
+        self.save('place.note', place_id=FAIRVIEW, text='The mill burned down.')
+        self.save('home.edit', text='# Home\n\nWelcome back.\n')
+        self.changed()
+
+    def test_a_setting_builds_every_page(self):
+        self.edit('fha.yaml', lambda t: t + '\nsite:\n  archive_name: The Hartleys\n')
+        self.build()
+        self.assert_full('the settings or the photo catalog changed')
+        self.assert_like_a_full_build()
+
+    def test_a_new_year_builds_every_page(self):
+        # The completeness ring counts who is old enough from the year.
+        self.save('home.edit', text='# Home\n\nHappy new year.\n')
+        with mock.patch.object(self.state.site_mod, '_today', lambda: '2199-01-01'):
+            self.build()
+        self.assert_full('a new year has begun')
+
+    def test_a_page_that_fails_does_not_mark_the_pages_after_it(self):
+        # Its source numbers used to go on to the event and place pages.
+        builder = self.state.site_mod._SiteBuilder
+        real = builder._person_family_groups
+
+        def fails(b, pid, page_dir):
+            if pid == CAESAR:
+                raise KeyError('made to fail')
+            return real(b, pid, page_dir)
+        with mock.patch.object(builder, '_person_family_groups', fails):
+            self.save('person.note', person_id=CAESAR, section='research', text='Look again.')
+            self.changed('failing')
+            self.assertEqual([s['key'] for s in self.result['skipped']], [f'p:{CAESAR}'])
+            self.assertEqual([rid for rid in self.drawn if rid.startswith('p-')], [CAESAR])
+        self.save('home.edit', text='# Home\n\nHe is back.\n')
+        self.changed('built again')
+        self.assertIn(CAESAR, self.drawn)
+
+
+class PhotoTests(_QuickCase):
+    """Any edit of a person's record puts the photo catalog out of date, and
+    a full build then shows no photos from it until `fha photoindex`."""
+    photos = True
+
+    def test_the_catalog_goes_out_of_date_and_comes_back(self):
+        self.assertIn('photos.html', self.pages())
+        everyone = len(self.drawn)
+        self.save('person.note', person_id=CAESAR, section='research', text='Look.')
+        self.assertNotIn('photos.html', self.changed('out of date'))
+        self.assertLess(len(self.drawn), everyone)
+        self.save('person.note', person_id=CAESAR, section='research', text='Again.')
+        self.changed('still out of date')
+        self.scan_photos()
+        self.assertIn('photos.html', self.changed('scanned again'))
+        # And round again, from pages that were kept both times.
+        self.save('person.note', person_id=CAESAR, section='research', text='Once more.')
+        self.changed('out of date again')
+
+    def test_a_photo_added(self):
+        shutil.copy(self.root / 'photos' / 'bradford-home-1954.jpg', self.root / 'photos' / 'new.jpg')
+        self.scan_photos(extra_files={'photos/new.jpg': [f'RELATED: {THOMAS}']})
+        self.build()
+        self.assert_full('the settings or the photo catalog changed')
+        self.assert_like_a_full_build()
+
+
+class StoppedAndOverlappingTests(_QuickCase):
+
+    def stop_half_way(self, after: int) -> None:
+        builder = self.state.site_mod._SiteBuilder
+        real, left = builder._build_unit, [after]
+
+        def unit(b, *args, **kwargs):
+            left[0] -= 1
+            if left[0] < 0:
+                raise _Stopped
+            return real(b, *args, **kwargs)
+        with mock.patch.object(builder, '_build_unit', unit), self.assertRaises(_Stopped):
+            _quiet(serve._build_once, self.state)
+
+    def test_a_rebuild_stopped_half_way_costs_nothing(self):
+        shown, before = self.state.snapshot_dir, self.pages()
+        self.save('claim.review', claim_id=self.rows('SELECT id FROM claims ORDER BY id')[0][0],
+                  status='disputed')
+        self.stop_half_way(60)
+        self.assertEqual((self.state.snapshot_dir, self.pages()), (shown, before))
+        self.new_session()                    # the machine is on again
+        self.assertTrue(serve._pages_on_show(self.state))
+        self.changed()
+
+    def test_a_save_while_it_works_out_what_to_draw(self):
+        # Half in the plan and half out, it could leave a page behind; so the
+        # build begins again, quick, before it writes anything.
+        real, calls = site_changes.plan_changed_build, []
+        cid = self.rows('SELECT id FROM claims ORDER BY id')[0][0]
+        self.save('home.edit', text='# Home\n\nOne.\n')
+
+        def plan(*args, **kwargs):
+            found = real(*args, **kwargs)
+            calls.append(1)
+            if len(calls) == 1:
+                self.save('claim.review', claim_id=cid, status='disputed')
+            return found
+        answers, run = [], self.state.site_mod.run_site
+
+        def noted(*args, **kwargs):
+            answers.append(run(*args, **kwargs))
+            return answers[-1]
+        with mock.patch.object(site_changes, 'plan_changed_build', plan), \
+                mock.patch.object(self.state.site_mod, 'run_site', noted):
+            self.build()
+        self.assertEqual([a['status'] for a in answers], ['records-moving', 'ok'])
+        self.assert_quick()
+        self.assert_like_a_full_build()
+
+    def test_a_copy_that_fails_builds_every_page(self):
+        self.save('home.edit', text='# Home\n\nOne.\n')
+        with mock.patch.object(site_journal, 'copy_site', side_effect=PermissionError('in use')):
+            self.build()
+        self.assertIsNone(self.result['rebuilt'])
+        self.assert_like_a_full_build()
+
+    def test_a_page_changed_by_hand_builds_every_page(self):
+        (self.state.snapshot_dir / 'people.html').write_text('mine', encoding='utf-8')
+        self.save('home.edit', text='# Home\n\nOne.\n')
+        self.build()
+        self.assert_full('the site folder is not as the last build left it')
+        self.assert_like_a_full_build()
+
+
+class CopySiteTests(unittest.TestCase):
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.src, self.dest = self.root / 'a', self.root / 'b'
+        for name, text in (('index.html', 'home'), ('persons/one.html', 'one'), ('.built', 'x')):
+            path = self.src / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+        record = site_journal.journal_path(self.root, self.src)
+        record.parent.mkdir(parents=True)
+        record.write_text('record', encoding='utf-8')
+        self.copied = []
+        self.real = shutil.copy2
+
+    def copy(self) -> None:
+        self.copied.clear()
+
+        def copy2(src, dest):
+            self.copied.append(Path(src).name)
+            return self.real(src, dest)
+        with mock.patch.object(shutil, 'copy2', copy2):
+            site_journal.copy_site(self.root, self.src, self.dest, ('.built',))
+
+    def test_only_the_files_that_differ_are_copied(self):
+        self.copy()
+        self.assertEqual(site_changes.scan_outputs(self.dest).keys(), {'index.html', 'persons/one.html'})
+        (self.dest / 'old.html').write_text('gone from the other', encoding='utf-8')
+        (self.src / 'index.html').write_text('home again', encoding='utf-8')
+        self.copy()
+        record = site_journal.journal_path(self.root, self.src).name
+        self.assertEqual(self.copied, ['index.html', record])
+        self.assertEqual((self.dest / 'index.html').read_text(encoding='utf-8'), 'home again')
+        self.assertFalse((self.dest / 'old.html').exists())
+
+    def test_a_file_in_use_is_tried_again_and_a_failed_copy_leaves_no_record(self):
+        # Windows refuses to replace a file while a browser has it open.
+        self.copy()
+        (self.src / 'index.html').write_text('home again', encoding='utf-8')
+        tries = []
+
+        def busy(src, dest):
+            tries.append(src)
+            if len(tries) < 3:
+                raise PermissionError(13, 'in use')
+            return self.real(src, dest)
+        with mock.patch.object(shutil, 'copy2', busy), mock.patch.object(time, 'sleep'):
+            site_journal.copy_site(self.root, self.src, self.dest, ('.built',))
+        self.assertEqual((self.dest / 'index.html').read_text(encoding='utf-8'), 'home again')
+        (self.src / 'index.html').write_text('and again', encoding='utf-8')
+        with mock.patch.object(shutil, 'copy2', side_effect=PermissionError(13, 'in use')), \
+                mock.patch.object(time, 'sleep'), self.assertRaises(PermissionError):
+            site_journal.copy_site(self.root, self.src, self.dest, ('.built',))
+        self.assertFalse(site_journal.journal_path(self.root, self.dest).exists())
+
+
+class RandomMixTests(_QuickCase):
+    """A handful of random mixes, one after another on one archive, each
+    compared with a full build. `FHA_RANDOM_MIXES=100` runs more."""
+    photos = True
+
+    def one_change(self, pick: random.Random) -> str:
+        person = lambda: pick.choice(self.rows(      # noqa: E731
+            'SELECT id, path FROM persons WHERE merged_into IS NULL ORDER BY id'))
+        claim = pick.choice(self.rows('SELECT id FROM claims ORDER BY id'))[0]
+        source, source_path = pick.choice(self.rows('SELECT id, path FROM sources ORDER BY id'))
+        place = pick.choice(self.rows('SELECT id FROM places ORDER BY id'))[0]
+        kind = pick.choice(['review', 'review', 'review', 'date', 'rename', 'new', 'guess', 'note',
+                            'merge', 'delete person', 'delete source', 'source note', 'place',
+                            'search', 'scan'])
+
+        def try_save(verb: str, **args) -> None:       # a refusal changes nothing
+            _quiet(serve.run_api_run, self.state, verb, args, False)
+        if kind == 'review':
+            try_save('claim.review', claim_id=claim,
+                     status=pick.choice(['accepted', 'disputed', 'rejected', 'suggested']))
+        elif kind == 'date':
+            try_save('claim.review', claim_id=claim, status='accepted',
+                     date=str(pick.randint(1840, 1950)))
+        elif kind == 'rename':
+            _quiet(person_mod.run_rename, self.root, person()[0],
+                   'Abel ' + pick.choice(['Hartley', 'Webb', 'Kowalski']))
+        elif kind == 'new':
+            try_save('person.new', name='Hilda ' + pick.choice(['Zimmer', 'Kowalska']), sex='F',
+                     force=True)
+        elif kind == 'guess':
+            try_save('person.relate', person_id=person()[0], target_id=person()[0], reciprocal=True,
+                     relation_type=pick.choice(['parent', 'child', 'spouse', 'sibling']))
+        elif kind == 'note':
+            try_save('person.note', person_id=person()[0], section='research',
+                     text=f'Ask [[{person()[0]}]] about [[{source}]].')
+        elif kind == 'merge':
+            _quiet(confirm_mod.run_confirm_merge, self.root, person_merged=person()[0],
+                   into=person()[0], reason='the same man')
+        elif kind == 'delete person':
+            (self.root / person()[1]).unlink(missing_ok=True)
+        elif kind == 'delete source':
+            (self.root / source_path).unlink(missing_ok=True)
+        elif kind == 'source note':
+            try_save('source.note', source_id=source, text='Read it again.')
+        elif kind == 'place':
+            self.edit('places/places.yaml', lambda t: re.sub(
+                r'(?m)^  name: .*', lambda m: f'  name: Town {pick.randint(1, 9999)}', t, count=1))
+            try_save('place.note', place_id=place, text='Seen from the road.')
+        elif kind == 'search':
+            try_save('confirm.search', person_id=person()[0], repository='FamilySearch', terms='x',
+                     result='nil')
+        else:
+            _quiet(index_mod.update_index, self.root, {}, changed=True)
+            self.scan_photos()
+        return kind
+
+    def test_random_mixes_match_a_full_build(self):
+        pick = random.Random(20261224)
+        for n in range(int(os.environ.get('FHA_RANDOM_MIXES', 8))):
+            mix = [self.one_change(pick) for _ in range(pick.choice([1, 1, 2, 3]))]
+            self.build()
+            self.assert_like_a_full_build(f'mix {n}: {mix}')
+
+
+class PagesDrawnTests(_QuickCase):
+    """Counted, never timed: the record pages drawn after one saved change,
+    on a small archive and on one five times as large."""
+    families = 4
+
+    def make_archive(self) -> None:
+        for folder in ('people/stubs', 'sources/census', 'places', 'notes', 'photos', 'documents'):
+            (self.root / folder).mkdir(parents=True)
+        (self.root / 'fha.yaml').write_text(f'root_person: {self.pid(0, 0)}\n', encoding='utf-8')
+        (self.root / 'places' / 'places.yaml').write_text(''.join(
+            f'- id: l-{f:010d}\n  name: Farm {f}\n  kind: farm\n' for f in range(self.families)),
+            encoding='utf-8')
+        for f in range(self.families):
+            for i, name in enumerate(('Thomas', 'Margaret', 'Calvin')):
+                (self.root / 'people' / 'stubs' / f'{name.lower()}_{self.pid(f, i)}.md').write_text(
+                    f'---\nid: {self.pid(f, i)}\nname: {name} Hartley\nsex: {"MFM"[i]}\n'
+                    f'living: false\ntier: stub\n---\n\n# {name} Hartley\n', encoding='utf-8')
+            for i in range(6):
+                sid = f's-{f * 10 + i:010d}'
+                (self.root / 'sources' / 'census' / f'census_{sid}.md').write_text(
+                    f'---\nid: {sid}\ntitle: Census {f}-{i}\nsource_type: census\n'
+                    f"source_date: '{1850 + i * 10}'\n---\n\n## Claims\n```yaml\n"
+                    f'- value: on the farm\n  id: c-{f * 10 + i:010d}\n  type: residence\n'
+                    f'  persons: [{self.pid(f, i % 3)}]\n  date: {1850 + i * 10}\n'
+                    f'  place: l-{f:010d}\n  status: {"suggested" if i == 5 else "accepted"}\n'
+                    '  confidence: high\n```\n', encoding='utf-8')
+
+    @staticmethod
+    def pid(family: int, who: int) -> str:
+        return f'p-{family * 10 + who:010d}'
+
+    def drawn_after(self, verb: str, **args) -> int:
+        self.save(verb, **args)
+        self.build()
+        self.assert_quick()
+        return len(self.drawn)
+
+    def counts(self) -> tuple[int, list[int]]:
+        every = len(self.drawn)
+        return every, [
+            self.drawn_after('claim.review', claim_id='c-0000000005', status='accepted'),
+            self.drawn_after('source.note', source_id='s-0000000002', text='Read it again.'),
+            self.drawn_after('person.note', person_id=self.pid(0, 0), section='research', text='Ask.'),
+            self.drawn_after('confirm.search', person_id=self.pid(0, 0), repository='FamilySearch',
+                             terms='x', result='nil')]
+
+    def test_no_more_pages_on_an_archive_five_times_as_large(self):
+        every, small = self.counts()
+        self.assertEqual(every, 10 * 4)           # 3 people, 6 records and a farm each
+        self.assertLessEqual(max(small), 10)
+        self.assertEqual(small[-1], 1)
+        shutil.rmtree(self.root)
+        with mock.patch.object(type(self), 'families', 20):
+            _QuickCase.setUp(self)
+            every_large, large = self.counts()
+        self.assertEqual(every_large, 10 * 20)
+        self.assertEqual(large, small)
+
+
+if __name__ == '__main__':
+    unittest.main()

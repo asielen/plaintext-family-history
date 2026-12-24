@@ -138,6 +138,7 @@ configure_utf8_stdout()
 # The engines serve drives in-process. Front-door imports (see module docstring).
 import site_home  # noqa: E402 - the home page words, written the same way as `fha site home`
 import site_css  # noqa: E402 - the owner's extra style sheets, linked on its pages too
+import site_journal  # noqa: E402 - copying the pages on show, for a quick build
 import site_sections  # noqa: E402 - page types for the workbench pages
 import capture  # noqa: E402
 import claim  # noqa: E402
@@ -373,6 +374,7 @@ class ServeState:
         self._build_running = False
         self._build_started_at = 0.0
         self._build_started_mono = 0.0
+        self._quick_restarts = 0      # in a row (`_MAX_QUICK_RESTARTS`)
         self._last_build_result: Result | None = None
         self._last_build_seconds: float | None = None
         # A build that failed, with what it was built from: (write count,
@@ -807,6 +809,11 @@ def _build_loop(state: ServeState) -> None:
                     'error', f'the workbench pages could not be rebuilt ({e}) - '
                              'see the terminal fha serve runs in.')
             status = result.data.get('status') if result is not None else None
+            if status == 'records-moving':
+                # Nothing was written. Begin again with the index caught up.
+                state._quick_restarts += 1
+                continue
+            state._quick_restarts = 0
             if result is not None and result.ok and status != 'busy':
                 state._last_build_seconds = time.monotonic() - started
             if result is not None and not result.ok and status != 'busy':
@@ -931,17 +938,18 @@ def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int,
     as of `stamp`, built from `manifest` (both taken before the build read
     anything - see `_build_once`), with `counts` in their bar. Caller holds
     `state.lock`."""
+    # Kept through saves, so the next session can show these pages while it
+    # builds its own (`_adopt_pages`). Written before the switch, so stopping
+    # at any moment leaves a whole folder for that session to start from.
+    today = datetime.date.today().isoformat()
+    (out_dir / '.session').write_text(f'{state.session_id}\n{counts[0]} {counts[1]}\n{today}\n',
+                                      encoding='utf-8')
     _switch_to(state, out_dir)
     # First line: the building session (see snapshot_is_stale);
     # second: a human-readable build time for anyone poking at .cache. The
     # file's time is the build's start, which `snapshot_is_stale` compares.
     state.marker.write_text(f'{state.session_id}\n{stamp}\n', encoding='utf-8')
     os.utime(state.marker, (stamp, stamp))
-    # Kept through saves, so the next session can show these pages while it
-    # builds its own (`_adopt_pages`).
-    today = datetime.date.today().isoformat()
-    (out_dir / '.session').write_text(f'{state.session_id}\n{counts[0]} {counts[1]}\n{today}\n',
-                                      encoding='utf-8')
     state.snapshot_counts = counts
     state.snapshot_built_on = today
     state.pages_built_this_session = True
@@ -958,40 +966,57 @@ def _show_new_pages(state: ServeState, out_dir: Path, write_gen: int,
         state._manifest_memo = None
 
 
+# The notes kept beside the pages in their folder, never part of the site.
+_FOLDER_NOTES = ('.built', '.session')
+# How often in a row a quick build begins again because a record was saved
+# while it worked out what to draw, before every page is built instead.
+_MAX_QUICK_RESTARTS = 20
+
+
 def _build_snapshot_pages(state: ServeState, out_dir: Path) -> Result:
-    """Write every workbench page into `out_dir`: today a full linked,
+    """Bring the workbench pages in `out_dir` up to date: a linked,
     workbench-mode `fha site` build.
 
-    THE HOOK for a targeted site build (#679): when `fha site` can rebuild
-    only the pages a change touched, call it here. `out_dir` is the folder
-    NOT on show (see `_build_once`), so a targeted build must start from a
-    copy of the pages on show (`state.snapshot_dir`), not from `out_dir`'s
-    older contents."""
-    return state.site_mod.run_site(
-        state.archive_root, out_dir,
-        linked=True, workbench=True,
-    )
+    `out_dir` is the folder NOT on show (see `_build_once`). It is first made
+    a copy of the pages on show, and the quick build (`site_changes`) then
+    draws only the pages the changes since reach; it builds every page when
+    it cannot tell. With nothing on show, or when the copy fails (a file held
+    open), every page is built. Status 'records-moving': a record was saved
+    while it worked out what to draw, and `_build_loop` begins again."""
+    for name in _FOLDER_NOTES:
+        (out_dir / name).unlink(missing_ok=True)
+    quick = (out_dir != state.snapshot_dir and _pages_on_show(state)
+             and state._quick_restarts < _MAX_QUICK_RESTARTS)
+    if quick:
+        try:
+            site_journal.copy_site(state.archive_root, state.snapshot_dir, out_dir, _FOLDER_NOTES)
+        except OSError as e:
+            print(f'fha serve: the pages on show could not be copied ({e}), so every page is '
+                  'built again.', file=sys.stderr)
+            quick = False
+    return state.site_mod.run_site(state.archive_root, out_dir, linked=True, workbench=True,
+                                   changed=quick)
 
 
 def _switch_to(state: ServeState, out_dir: Path) -> None:
     """Show the pages in `out_dir` from now on, and remember that for the
     next session. Caller holds `state.lock`."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    index = state._snapshot_dirs.index(out_dir)
-    if index != state._current:
-        # The old folder must never read as current again: its pages are
-        # rebuilt before they are shown next.
-        for name in ('.built', '.session'):
-            try:
-                (state.snapshot_dir / name).unlink()
-            except OSError:
-                pass
-        state._current = index
+    old_dir = state.snapshot_dir
+    state._current = state._snapshot_dirs.index(out_dir)
     try:
         state._current_pointer.parent.mkdir(parents=True, exist_ok=True)
         state._current_pointer.write_text(out_dir.name + '\n', encoding='utf-8')
     except OSError:
         pass   # the next session builds afresh; nothing is lost
+    if old_dir != out_dir:
+        # The old folder must never read as current again: its pages are
+        # rebuilt before they are shown next.
+        for name in _FOLDER_NOTES:
+            try:
+                (old_dir / name).unlink()
+            except OSError:
+                pass
 
 
 def _full_index_rebuild(state: ServeState) -> Result:

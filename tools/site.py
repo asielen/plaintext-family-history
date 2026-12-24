@@ -13586,8 +13586,11 @@ class _SiteBuilder:
         The next build that can read the catalog writes every photo page and
         gallery again (this build keeps no fingerprints for them), and every
         record page built meanwhile, which has no photos from the catalog
-        (`photos_held` on its record, `site_changes.plan_changed_build`)."""
-        if (plan is None or plan.resume or plan.all_shared or self.photos_status != 'stale'
+        (`photos_held` on its record, `site_changes.plan_changed_build`).
+
+        Never in the workbench: its quick build leaves exactly what a full
+        build would, which has no photo section then (`site_changes.photos_gone`)."""
+        if (self.workbench or plan is None or plan.resume or plan.all_shared or self.photos_status != 'stale'
                 or plan.photo_links_changed
                 or any(key.startswith(('ph:', 'g:')) for key in plan.outside_changed)
                 or not (any(key.startswith(('ph:', 'g:')) for key in plan.units)
@@ -15949,8 +15952,9 @@ class _SiteBuilder:
                                           | {_posix_rel(f, self.out_dir) for f in unit['files']})
                     rec['reads'] = sorted(set(rec['reads']) | unit['reads'])
                     rec['walks'] = sorted(set(rec['walks']) | unit['walks'])
-                    if 'no_catalog' in rec and unit.get('asked'):
-                        rec['no_catalog'] = sorted(set(rec['no_catalog']) | unit['asked'])
+                    kept = 'no_catalog' if 'no_catalog' in rec else 'asked'
+                    if kept in rec and unit.get('asked'):
+                        rec[kept] = sorted(set(rec[kept]) | unit['asked'])
                 rows_html = site_sections.label_sections(
                     self._filled(tmpl.render(rows=rows).strip(), path.name))
                 if not self.workbench:
@@ -16116,6 +16120,25 @@ class _SiteBuilder:
             lid = normalize_id(str(r['place_id']))
             if self._place_is_small(lid):
                 out.update(other for other, *_rest in self._facts_at_place(lid))
+        out.discard(sid)
+        return {o for o in out if o in self.source_pages}
+
+    def sources_that_would_list(self, sid: str) -> set[str]:
+        """Of those, the ones close enough to name this record now: of the
+        same event, or with a fact at the same small place within the years
+        "Same place and time" allows (`_near_at_place`). The workbench's
+        quick build writes them again."""
+        if sid not in self.source_pages:
+            return set()
+        out = {normalize_id(str(o)) for eid in self._events_of_source(sid)
+               for o in self.event_views[eid].sources}
+        for r in self.conn.execute(
+                'SELECT DISTINCT place_id FROM claims WHERE source_id = ? AND place_id IS NOT NULL',
+                (sid,)):
+            lid = normalize_id(str(r['place_id']))
+            if self._place_is_small(lid):
+                for lo, hi in {(f[1], f[2]) for f in self._facts_at_place(lid) if f[0] == sid}:
+                    out.update(o for o, _gap in self._near_at_place(sid, lid, lo, hi, True, frozenset()))
         out.discard(sid)
         return {o for o in out if o in self.source_pages}
 
@@ -26018,7 +26041,7 @@ class _SiteBuilder:
         about none of these shows what a full build shows
         (`site_changes.photos_back`). Raises sqlite3.DatabaseError when the
         catalog cannot be read."""
-        conn = self.photos_conn
+        conn = self.photos_conn or self.photos_gate_conn
         out: set[str] = set()
         for (ref,) in conn.execute('SELECT DISTINCT person_ref FROM photo_people'):
             if ref:
@@ -26031,8 +26054,10 @@ class _SiteBuilder:
                 out.add(normalize_id(f'path:{_live_alias(path)}'))
                 out.add(normalize_id(f'path:{path}'))
                 out.add(site_changes.catalog_name_key(_live_alias(path)))
-        for m in self._photo_marks().values():
-            out |= {normalize_id(str(t)) for t in m['related']}
+        for (keyword,) in conn.execute('SELECT DISTINCT keyword FROM photo_keywords'):
+            target = related_keyword_target(keyword)
+            if target:
+                out |= {normalize_id(str(target)), normalize_id(self._merge_survivor(target))}
         return out
 
     def _catalog_files(self) -> set[str]:
@@ -26042,7 +26067,8 @@ class _SiteBuilder:
         out of date is checked again (`site_changes.photos_back`). Raises
         sqlite3.DatabaseError when the catalog cannot be read."""
         out: set[str] = set()
-        for (path,) in self.photos_conn.execute('SELECT path FROM photos'):
+        conn = self.photos_conn or self.photos_gate_conn
+        for (path,) in conn.execute('SELECT path FROM photos'):
             if not path:
                 continue
             try:
@@ -38448,12 +38474,14 @@ class _SiteBuilder:
     def _ask_catalog(self, *ids) -> None:
         """The page being built (`_unit`) asked the photo catalog about these
         records (the photos they are in or tied to, a face cut from one, the
-        photo that is a record) while it could not answer: the catalog is
-        out of date, missing or unreadable, so the page shows none of it. Its
-        build record keeps them (`no_catalog`), so the first quick build that
-        can read the catalog rebuilds exactly the pages that asked about a
-        record the catalog now has photos for (`site_changes.photos_back`)."""
-        if self._unit is None or self.photos_conn is not None:
+        photo that is a record). When it could not answer (the catalog is out
+        of date, missing or unreadable) the page shows none of it, and its
+        build record keeps them as `no_catalog`, so the first quick build
+        that can read the catalog rebuilds exactly the pages that asked about
+        a record the catalog now has photos for (`site_changes.photos_back`).
+        When it could, the workbench's build record keeps them as `asked`,
+        for the build after it goes out of date (`site_changes.photos_gone`)."""
+        if self._unit is None:
             return
         self._unit.setdefault('asked', set()).update(
             normalize_id(str(i)) for i in ids if i)
@@ -38518,8 +38546,13 @@ class _SiteBuilder:
                 # that its pictures went unchecked against current tags no
                 # longer holds, and a full build would not give it.
                 rec = {**{k: v for k, v in rec.items() if k != 'no_catalog'},
+                       **({'asked': rec['no_catalog']} if self.workbench else {}),
                        'messages': [m for m in rec['messages']
                                     if not _is_unchecked_photo_warning(m)]}
+            elif 'asked' in rec and getattr(plan, 'photos_gone', None) is not None:
+                # Shows nothing of the catalog that went out of date: the
+                # same page a build without it makes.
+                rec = {**{k: v for k, v in rec.items() if k != 'asked'}, 'no_catalog': rec['asked']}
             self._replay_unit(key, rec)
             if not plan.resume:
                 # A quick build's journal lists every page of the folder; a
@@ -38560,6 +38593,10 @@ class _SiteBuilder:
             build(arg)
         except Exception as e:  # noqa: BLE001 - one record's failure must not end the build
             failed = e
+            # Its source numbers must not go on to the pages after it, which
+            # differ between a quick build and a full one.
+            self._footnotes = None
+            self._fn_on_page = False
         finally:
             self.status.unit_done()
             unit, self._unit = self._unit, None
@@ -38588,6 +38625,8 @@ class _SiteBuilder:
                 # asked it about (`_ask_catalog`), and, by being here, that
                 # its pictures were checked against no current tags.
                 rec['no_catalog'] = sorted(unit.get('asked', ()))
+            elif self.workbench:
+                rec['asked'] = sorted(unit.get('asked', ()))
             self._photo_seen_on, self._face_name_notes = seen_on, notes
             self._face_name_placed, self._unmarked_left_out = placed, unmarked
             self._recordings_without_ffmpeg = recordings_before
@@ -39096,7 +39135,38 @@ class _SiteBuilder:
             'kin:anchor': {'anchor': h((self._kinship_anchor(), self._kinship_anchor()
                                         and self._shown_row(self.person_meta[
                                             self._kinship_anchor()])['name']))},
+            **(self.workbench_decisions() if self.workbench else {}),
         }
+
+    def workbench_decisions(self) -> dict[str, dict]:
+        """`site_decisions` for what only the workbench's pages show, whose
+        quick build leaves nothing for a full one: the family-name pages
+        each person is on, the searches logged for them, the owner's family
+        guesses (`relationships:` with `status: hypothesis`, kept whole, since
+        a guess taken back must still reach the person it named), and the
+        year, which the completeness ring counts ages from."""
+        groups: dict[str, list] = {}
+        for g in self._surname_groups():
+            for pid in g['pids']:
+                groups.setdefault(pid, []).append([g['display'], g['slug']])
+        searches: dict[str, list] = {}
+        for r in self.conn.execute(
+                'SELECT person_id, date, repository, result FROM search_log ORDER BY date, rowid'):
+            searches.setdefault(str(r[0] or ''), []).append(list(r)[1:])
+        guesses: dict[str, list] = {}
+        for pid, row in self.person_meta.items():
+            path = self.archive_root / row['path']
+            try:
+                if b'hypothesis' not in path.read_bytes().lower():
+                    continue
+                meta = read_record(path, on_decode_error=_ignore_decode_error)['meta']
+            except Exception:  # noqa: BLE001 - an unreadable record adds no guesses
+                continue
+            ties = self._hypothesis_tie_ids_from_meta(meta, pid)
+            if ties:
+                guesses[pid] = [list(tie) for tie in ties]
+        return {'row:surname_groups': groups, 'row:search_log': searches, 'row:guess': guesses,
+                'row:year': {'year': _today()[:4]}}
 
     def _place_read_decisions(self) -> dict[str, str]:
         """`site_decisions`' 'row:place_read': for each place a vital claim
@@ -39320,7 +39390,8 @@ def _site_payload(
     the last build of `out_dir` reach, when that build's record says it can
     be done safely (`site_changes`); otherwise build everything and say why.
     The folder ends up the same either way. A quick build writes in place.
-    Library callers (serve, tests) get a full build unless they ask.
+    Library callers get a full build unless they ask; serve asks once the
+    folder holds a copy of the pages on show.
 
     A quick build with nothing to do stops at once (`site_noop`): when
     nothing has changed since the last finished build of `out_dir`, it
@@ -39343,6 +39414,8 @@ def _site_payload(
       'dry-run'     - would build N pages; nothing written. Carries an extra
                       'reset_preview' key: the existing files/subtrees a real
                       rebuild would first remove from the output dir
+      'records-moving' - a quick build of the workbench, and a record was saved
+                      while it worked out what to build: nothing written, ask again
       'ok'          - built; 'messages' non-empty means finished with warnings.
                       Carries an extra 'notes' key: plain lines about places
                       the address rule held back and about the
@@ -39528,6 +39601,7 @@ def _site_payload(
         how = None
         menu_note = None
         css_note = None
+        unmarked_css: list[str] = []
         journal = None
         if unfinished:
             journal = site_journal.read_journal(journal_file)
@@ -39567,6 +39641,11 @@ def _site_payload(
                          builder, manifest, inputs, mode=mode, tools=tools,
                          decisions=decisions, out_dir=out_dir, archive_root=archive_root,
                          photos_state=(builder.photos_sig, builder.photos_digest)))
+            if workbench and (index_stale or site_changes.records_moved(archive_root, inputs)):
+                # Serve goes on saving while it builds. A save that landed
+                # since this build listed the records could be half in the
+                # plan: serve asks again, before anything is written.
+                return {'status': 'records-moving', 'messages': [], 'out_dir': out_dir, 'pages': 0}
             if isinstance(found, str):
                 how = f'Built every page: {found}.'
             else:
@@ -39675,6 +39754,9 @@ def _site_payload(
                 waiting = (plan.privacy_changed
                            or site_changes.privacy_waiting(archive_root, out_dir, plan.deferred))
                 every_page = bool(went and not waiting)
+                if workbench:
+                    every_page = bool(unmarked_css) or site_changes.workbench_needs_every_page(
+                        manifest, after, plan, menu_keys)
                 if menu_keys and not every_page:
                     # A section came or went: write the new menu into the pages
                     # this build did not rebuild (site_menu). A page with no
@@ -39707,7 +39789,10 @@ def _site_payload(
                 else:
                     # Pages left as they were may miss a link to a new shared
                     # page, or (with a privacy change waiting, which already
-                    # keeps the folder from being shared) link one that went.
+                    # keeps the folder from being shared) link one that went. No
+                    # page of the workbench does (`workbench_needs_every_page`).
+                    if workbench:
+                        came, went = [], []
                     plan.deferred += [(rid, site_changes.PENDING_REBUILD_PRIVACY) for rid in went]
                     plan.deferred += [(rid, 'links') for rid in came]
                     menu_note = _menu_gained_note(manifest, after, menu_keys) or menu_note

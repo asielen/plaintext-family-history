@@ -39,10 +39,7 @@ ALWAYS A FULL BUILD (`plan_changed_build` returns the reason): no record
 for this folder, a record from other tools or another mode (shared, linked
 preview, workbench), a site folder that is not as the record left it (a
 file added, removed or edited by hand), a linked preview on a stale index,
-the workbench (it bakes per-session values into every page; to use this
-there, serve.py `_build_snapshot_pages` would copy the pages on show into
-the folder being built and first move those values out of the pages), and,
-found after the pages are written, a shared page that went (a family or
+and, found after the pages are written, a shared page that went (a family or
 gallery page, a menu item `site_menu` does not write into the pages, or a
 page with no menu markers) with no privacy change waiting, since a page
 left as it was would still link it. A photo catalog that is out of date
@@ -125,6 +122,15 @@ NOTED FOR THE NEXT FULL BUILD (reasons in the log):
   - `skipped`: a page a build written in place into a shared folder could
     not build (`skipped_entries`); a record page keeps its last good
     version and the next build tries it again.
+
+THE WORKBENCH (`fha serve`, mode 'workbench') leaves nothing for later: its
+folder must equal a full build. What the others note as `related` it
+rebuilds, and what they note for every page builds every page
+(`_WORKBENCH_FULL`, `workbench_needs_every_page`). It also compares what
+only its pages show (`_SiteBuilder.workbench_decisions`), and when the photo
+catalog goes out of date it draws the pages that show it again without it
+(`photos_gone`).
+
 While the log holds anything, a shared folder carries `NOT_READY_FILE`
 until the full build (`finish_build`). A log that exists but cannot be read reads as a privacy change on every page
 (`_lib.pending_rebuild_read`), and the next quick build is a full one.
@@ -376,6 +382,12 @@ def index_is_stale(archive_root: Path) -> bool:
     return snapshot.newest > mtime or record_manifest_is_stale(archive_root, snapshot.manifest)
 
 
+def records_moved(archive_root: Path, inputs: dict) -> bool:
+    """Was a record saved since `inputs` was listed, or is one newer than
+    the index (a save whose index update has not finished)?"""
+    return scan_inputs(archive_root) != inputs or index_is_stale(archive_root)
+
+
 def build_mode(linked: bool, workbench: bool) -> str:
     return 'workbench' if workbench else ('linked' if linked else 'standalone')
 
@@ -462,8 +474,11 @@ def record_reach(builder) -> dict:
         if unit is None and rel.startswith('places/'):
             lid = _id_in_name(rel, 'l')
             unit = f'l:{lid}' if lid else None
-        if unit:
-            cited.setdefault(normalize_id(str(token)), set()).add(unit)
+        units = {unit} if unit else set()
+        # An open question's words are on the page of everyone it is about.
+        units.update(f'p:{pid}' for pid in builder.question_refs.get(rel, ()))
+        if units:
+            cited.setdefault(normalize_id(str(token)), set()).update(units)
     return {'sources': sources, 'steps': steps, 'records': records, 'attached': attached,
             'generated': sorted(generated), 'events': events,
             'cited_by': {rid: sorted(keys) for rid, keys in cited.items()},
@@ -520,6 +535,10 @@ class Plan:
     # rather than noted (`_preview_privacy_seeds`). A shared page that went
     # meanwhile is then noted, as when a privacy change waits.
     privacy_changed: bool = False
+    # The workbench, whose photo catalog went out of date since the last
+    # build: the pages that show anything from it, built again without it
+    # as a full build would (`photos_gone`); None otherwise.
+    photos_gone: set[str] | None = None
 
     def previous_unit(self, key: str) -> dict:
         return self.units[key]
@@ -537,8 +556,6 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     `photos_state`: the photo catalog's size and time and contents now
     (`photo_catalog_state`, the pair the build's journal keeps), worked out
     here when not given."""
-    if mode == 'workbench':
-        return 'the workbench always builds every page'
     if manifest is None:
         return 'there is no record of the last build of this folder'
     if manifest.get('version') != MANIFEST_VERSION:
@@ -560,6 +577,9 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         before, now = old.get(category) or {}, decisions.get(category) or {}
         return {k for k in set(before) | set(now) if before.get(k) != now.get(k)}
 
+    workbench = mode == 'workbench'
+    if workbench and changed_in('row:year'):
+        return 'a new year has begun since the last build'
     units = manifest.get('units') or {}
     deferred: list[tuple[str, str]] = []
     people: set[str] = set()
@@ -587,7 +607,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # page it can place waits for `fha site --linked --full`.
     privacy_extra: set[str] = set()
     private_seen = bool(private)
-    if mode == 'linked':
+    if mode != 'standalone':
         private = _preview_privacy_seeds(builder, private, people, sources, privacy_extra)
     deferred += [(rid, PENDING_REBUILD_PRIVACY) for rid in sorted(private)]
     # The last build could not read the photo catalog for some pages and this
@@ -607,6 +627,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         if ((photos_digest is None or manifest.get('photos_digest') != photos_digest)
                 and not catalog_free):
             deferred.append(('*', PENDING_REBUILD_PRIVACY))
+    gone = photos_gone(builder, units) if workbench else None
 
     # Files outside the records a page read, copied or looked for: rebuild
     # exactly the pages that used one that changed, came or went.
@@ -675,6 +696,15 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     if changed_in('kin:anchor') or changed_in('kin:edge'):
         all_people = True
 
+    # What only the workbench's pages say (`_SiteBuilder.workbench_decisions`).
+    # A family guess names two people; a page shows its family name's own
+    # page above its title, and a place page groups its people by it.
+    guesses = [old.get('row:guess') or {}, decisions.get('row:guess') or {}]
+    for pid in changed_in('row:guess'):
+        people.update(other for ties in guesses for _group, other in ties.get(pid, ()))
+    extra |= {f'p:{pid}' for pid in changed_in('row:search_log')}
+    extra |= _pages_with_people_of(builder, changed_in('row:surname_groups'))
+
     old_inputs = manifest.get('inputs') or {}
     changed = sorted(rel for rel in set(inputs) | set(old_inputs)
                      if inputs.get(rel) != old_inputs.get(rel))
@@ -705,7 +735,8 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
             all_people = all_places = True
             continue
         if rel == _RESEARCH_LOG:
-            all_people = True     # "searched on …" lines on person pages
+            # "searched on …" lines on person pages; the workbench knows whose.
+            all_people = all_people or not workbench
             continue
         if rel.startswith('notes/'):
             # Every other note the site reads feeds a shared page only (the
@@ -742,7 +773,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 known[sid] = trees
 
     rebuild = _expand(builder, people, sources, old_reach, new_reach,
-                      places=places, events=events,
+                      places=places, events=events, guesses=guesses,
                       all_people=all_people, all_places=all_places, units=units)
     # A photo strip's pop-up names the people in each photo it shows and
     # the places it was taken (its `RELATED:` places and its record's), with
@@ -798,16 +829,20 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
         restep(sid)
     for sid in sorted(sources):
         restep(sid)
-        gone = (sid not in builder.source_pages
+        left = (sid not in builder.source_pages
                 or (not builder.linked and sid in builder._sources_naming_living))
         for lister in sorted(set(listed_by.get(sid, ())) - {sid}):
             if lister not in builder.source_pages:
                 continue
-            if gone:
+            if left or workbench:
                 rebuild.add(f's:{lister}')
             elif f's:{lister}' not in rebuild:
                 deferred.append((lister, 'related'))
-        if sid in builder.source_pages:
+        if workbench:
+            # Nothing waits here: the pages that listed it (above) and the
+            # ones that would list it now are built again.
+            rebuild.update(f's:{other}' for other in builder.sources_that_would_list(sid))
+        elif sid in builder.source_pages:
             deferred += [(other, 'related') for other in sorted(builder.sources_that_may_list(sid))
                          if f's:{other}' not in rebuild]
     # Prose that links a record by name or ID ([[p-…]]) shows its name, or
@@ -823,8 +858,11 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # the catalog can be read.
     if builder.photos_conn is not None:
         rebuild |= {key for key, rec in units.items() if rec.get('photos_held')}
-    if back:
-        rebuild |= back
+    rebuild |= (back or set()) | (gone or set())
+    if workbench and deferred:
+        # The other sites note these for the next full build. The workbench
+        # has no command of its own to run for one, so it builds it now.
+        return _WORKBENCH_FULL.get(deferred[0][1], 'a file changed that the build cannot place')
     expected = ({f's:{s}' for s in builder.source_pages} | {f'p:{p}' for p in builder.person_pages}
                 | {f'l:{p}' for p in builder.place_pages} | {f'e:{e}' for e in builder.event_views})
     # A page that is new has no record to read back: it is built.
@@ -842,7 +880,7 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # or a change that reaches every page, waits (`site_shared`).
     # A privacy decision the preview rebuilt at once counts too: what a photo
     # page or gallery reads includes every privacy decision.
-    privacy_changed = mode == 'linked' and private_seen
+    privacy_changed = mode != 'standalone' and private_seen
     all_shared = privacy_changed or any(entry == '*' or reason in (PENDING_REBUILD_PRIVACY, 'unknown')
                                         for entry, reason in deferred)
     return Plan(rebuild=rebuild, units=units, static_files=manifest.get('static') or [],
@@ -855,7 +893,43 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
                 photo_links_changed=(any(changed_in(cat) for cat in _SHOWN_ON_PHOTO_PAGES)
                                      or any(rel.startswith(_NARRATIVES) for rel in changed)),
                 photos_back=None if back is None else back & expected,
-                catalog_free=catalog_free, privacy_changed=privacy_changed)
+                catalog_free=catalog_free, privacy_changed=privacy_changed, photos_gone=gone)
+
+
+# Why the workbench builds every page where the other sites leave a note.
+_WORKBENCH_FULL = {PENDING_REBUILD_PRIVACY: 'the settings or the photo catalog changed'}
+
+
+def workbench_needs_every_page(manifest: dict, after: dict, plan: Plan,
+                               patched_menu: frozenset | set) -> bool:
+    """After a quick build of the workbench: may a page it left as it was
+    still show an old menu, or link or miss a photo page? Then every page is
+    built. No other shared page needs asking: whoever links a family,
+    surname, story or gallery page that came or went is rebuilt by the
+    change that made it so (`plan_changed_build`). The same holds for the
+    photo pages when the photo catalog went out of date or came back."""
+    old = manifest.get('decisions') or {}
+
+    def moved(category: str) -> set:
+        return set(old.get(category) or {}) ^ set(after.get(category) or {})
+    return bool(moved('after:menu') - set(patched_menu)
+                or (moved('after:photo') and plan.photos_back is None and plan.photos_gone is None))
+
+
+def _pages_with_people_of(builder, pids: set[str]) -> set[str]:
+    """The people's own pages and the pages of every place their records
+    name, with the larger places those are in."""
+    out = {f'p:{pid}' for pid in pids}
+    if not pids:
+        return out
+    for pid, lid in builder.conn.execute(
+            'SELECT DISTINCT cp.person_id, c.place_id FROM claims c '
+            'JOIN claim_persons cp ON cp.claim_id = c.id WHERE c.place_id IS NOT NULL'):
+        while pid in pids and lid and f'l:{lid}' not in out:
+            lid = normalize_id(str(lid))
+            out.add(f'l:{lid}')
+            lid = builder.place_meta[lid]['within'] if lid in builder.place_meta else None
+    return out
 
 
 def _place_reading_pages(builder, keys: set[str]) -> set[str]:
@@ -987,11 +1061,40 @@ def photos_back(builder, units: dict) -> set[str] | None:
     for key, rec in waiting.items():
         asked = rec['no_catalog']
         if (any(str(a).startswith(CATALOG_HELD) for a in asked)
-                or tied.intersection(asked)
-                or any(os.path.normcase(os.path.abspath(p)) in held for p in rec.get('reads') or ())
-                or any(catalog_name_key(ref) in tied for ref in rec.get('walks') or ())):
+                or _uses_catalog(rec, asked, tied, held)):
             out.add(key)
     return out
+
+
+def photos_gone(builder, units: dict) -> set[str] | None:
+    """The other way round (`photos_back`): the last build read the photo
+    catalog and now it is out of date, as after any edit of a person's
+    record until the next `fha photoindex`. A full build of the workbench
+    then shows no photos from it, so every page that shows any is built
+    again: one that asked about a record (`asked`) or read a picture the
+    catalog has something for, or that has a row of photos. The catalog
+    itself has not changed (`plan_changed_build` checks its contents), so it
+    still says which. None when nothing went out of date."""
+    waiting = {key: rec for key, rec in units.items() if 'no_catalog' not in rec}
+    if not waiting or builder.photos_conn is not None:
+        return None
+    if builder.photos_gate_conn is None:
+        return set(waiting)
+    try:
+        tied = builder._catalog_ties()
+        held = builder._catalog_files()
+    except sqlite3.DatabaseError:
+        return set(waiting)
+    return {key for key, rec in waiting.items()
+            if rec.get('seen') or _uses_catalog(rec, rec.get('asked') or (), tied, held)}
+
+
+def _uses_catalog(rec: dict, asked, tied: set[str], held: set[str]) -> bool:
+    """Does the catalog have something for this record page: for what it
+    `asked` about, a picture it read, or a photo it looked for by name?"""
+    return bool(tied.intersection(asked)
+                or any(os.path.normcase(os.path.abspath(p)) in held for p in rec.get('reads') or ())
+                or any(catalog_name_key(ref) in tied for ref in rec.get('walks') or ()))
 
 
 def catalog_name_key(ref: str) -> str:
@@ -1058,7 +1161,7 @@ def _id_in_name(rel: str, kind: str) -> str | None:
 
 def _expand(builder, changed_people: set[str], changed_sources: set[str],
             old_reach: dict, new_reach: dict, *, places: set[str] = frozenset(),
-            events: set[str] = frozenset(), all_people: bool = False,
+            events: set[str] = frozenset(), guesses: list[dict] = (), all_people: bool = False,
             all_places: bool = False, units: dict | None = None) -> set[str]:
     """The unit keys ('s:'/'p:'/'l:'/'e:' + id) of the record pages the
     changed people, sources, places and events reach (see the module
@@ -1111,6 +1214,15 @@ def _expand(builder, changed_people: set[str], changed_sources: set[str],
             parents.setdefault(a, set()).add(b)
         elif rel == 'child':
             parents.setdefault(b, set()).add(a)
+    # The owner's own guesses, which the workbench draws as family too.
+    for ties in guesses:
+        for a, found in ties.items():
+            for group, b in found:
+                neighbours.setdefault(a, set()).add(b)
+                neighbours.setdefault(b, set()).add(a)
+                if group in ('parents', 'children'):
+                    child, parent = (a, b) if group == 'parents' else (b, a)
+                    parents.setdefault(child, set()).add(parent)
     persons = set(people)
     frontier = set(people)
     for _step in range(_KIN_REACH):
