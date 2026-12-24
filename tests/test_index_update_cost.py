@@ -689,5 +689,34 @@ created: 2026-12-04
         self.check('the event deleted')
 
 
+class FileNameTests(unittest.TestCase):
+    """Reading and sorting the names of a folder without a Path for each."""
+
+    NAMES = ('hartley__thomas_p-de957bcda1.md', 'Hartley__Ann_timeline_P-DE957BCDA1.MD',
+             'cole__margaret_a_research_p-cd795c61e0.md', 'letter-b_s-9w8v7t6s5r.pdf',
+             'letter_s-9w8v7t6s5r', '_TEMPLATE.person.md', '.hidden', 'notes.v2_s-9w8v7t6s5r.md',
+             'plain.md', 'wedding_e-9w8v7t6s5r.md')
+
+    def test_a_file_name_is_read_without_making_a_path(self) -> None:
+        want = [_lib.parse_filename(Path('people') / 'a.b' / name) for name in self.NAMES]
+        self.assertEqual(sum(w is None for w in want), 3)
+        with mock.patch.object(_lib, 'Path', side_effect=AssertionError('a Path was made')):
+            for front in ('', 'people/a.b/', os.path.join('people', 'a.b', '')):
+                self.assertEqual([_lib.parse_filename(front + n) for n in self.NAMES], want)
+
+    def test_the_names_sort_as_paths_do(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ('b.md', 'a/z.md', 'a-b/c.md', 'a b/c.md', 'a.md', 'B/x.md', 'a/b/c.md',
+                        'a/B.md', 'a/b c.md', '\u00e9/a.md', 'a/_x.md', 'Z.md'):
+                _write(root, rel, '')
+            walked = sorted(_lib.walk_files(root, suffix='.md'))
+            self.assertEqual(len(walked), 12)
+            for scan in (_lib._scan_md_entries(root),
+                         _lib._scan_entries(str(root), lambda name: name.endswith('.md'))):
+                self.assertEqual([Path(item[1].path) for item in
+                                  sorted(scan, key=_lib._entry_order)], walked)
+
+
 if __name__ == '__main__':
     unittest.main()

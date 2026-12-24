@@ -11994,8 +11994,10 @@ def parse_filename(path: str | Path) -> dict | None:
     frontmatter - a rename planner, a path-shaped lookup - has to treat
     `is_companion` as the hint it is.
     """
-    name = Path(path).stem          # filename without extension
-    ext = Path(path).suffix.lower()
+    # As text, with no Path made: a walk asks this of every name in the archive,
+    # and two Path objects a name were half of the work.
+    name, ext = os.path.splitext(os.path.basename(os.fspath(path)))
+    ext = ext.lower()
 
     # Look for a trailing ID: -{10 crockford chars} after the last underscore
     id_match = re.search(r'_([PSCLHE]-[0-9a-hjkmnp-tv-z]{10})$', name, re.I)
@@ -15052,6 +15054,14 @@ def _scan_entries(root: str, keep_name, skip_top: frozenset[str] = frozenset()):
                 is_link = False
             if not is_link:
                 stack.append((entry.path, f'{rel}{entry.name}/'))
+
+
+def _entry_order(item: tuple[str, os.DirEntry]) -> list[str]:
+    """A sort key for the pairs `_scan_entries` and `_scan_md_entries` yield:
+    the order `sorted` puts their paths in as Path objects (folder by folder,
+    letter case ignored on Windows), at a third of the time."""
+    path = item[1].path
+    return (path.lower() if os.name == 'nt' else path).split(os.sep)
 
 
 def _entry_stat(entry: os.DirEntry) -> os.stat_result | None:
@@ -20573,10 +20583,11 @@ class LinkWriter:
             base = self.archive_root / sub
             if not base.is_dir():
                 continue
-            for path in sorted(walk_files(base, suffix='.md')):
+            for _folder, entry in sorted(_scan_md_entries(base), key=_entry_order):
+                path = Path(entry.path)
                 if is_template_file(path):
                     continue
-                parsed = parse_filename(path)
+                parsed = parse_filename(entry.name)
                 if not parsed or parsed.get('id_type') != kind:
                     continue
                 rid = parsed['id_str']
@@ -20591,7 +20602,7 @@ class LinkWriter:
                         continue
                     if person_file_kind(path, meta) != 'profile':
                         continue
-                stems[rid] = path.stem
+                stems[rid] = os.path.splitext(entry.name)[0]
                 self._paths[rid] = path
         return stems
 
@@ -28081,8 +28092,7 @@ def scan_person_merge_survivors(archive_root: str | Path) -> dict[str, str]:
     # folds case.
     for rel, entry in _scan_entries(os.fspath(people_dir),
                                     lambda name: os.path.normcase(name).endswith('.md')):
-        p = Path(entry.path)
-        parsed = parse_filename(p)
+        parsed = parse_filename(entry.name)
         if parsed is None or parsed['id_type'] != 'P' or parsed['kind'] != 'profile':
             continue
         pid = normalize_id(parsed['id_str'])
@@ -28090,7 +28100,7 @@ def scan_person_merge_survivors(archive_root: str | Path) -> dict[str, str]:
         st = _entry_stat(entry)
         hit, target = cache.get(rel, st)
         if not (hit and isinstance(target, str)):
-            target = _person_merge_target(p)
+            target = _person_merge_target(Path(entry.path))
             if target is None:
                 continue
             cache.put(rel, st, target)
@@ -28633,7 +28643,7 @@ def _claim_scan_paths(sources_dir: Path) -> list[tuple[Path, str, os.DirEntry]]:
     return sorted(
         ((Path(entry.path), rel, entry) for rel, entry in _scan_entries(
             os.fspath(sources_dir), lambda name: os.path.normcase(name).endswith('.md'))),
-        key=lambda item: item[0])
+        key=lambda item: _entry_order(item[1:]))
 
 
 class ClaimTable:
