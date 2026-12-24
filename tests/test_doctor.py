@@ -195,8 +195,10 @@ class StaleIndexCauseTests(unittest.TestCase):
         # trees `_index_freshness`'s own watermark computation had just
         # walked - the same duplicate-expensive-walk shape already fixed
         # once elsewhere in this suite (report.py's places.run_candidates()
-        # history). One `fha doctor` run must walk each record tree exactly
-        # once, whether or not a folder turns out to be unreadable.
+        # history). The diagnosis must walk each record tree exactly once,
+        # whether or not a folder turns out to be unreadable. The whole check
+        # is left out: it takes its own listing as it begins, so that a file
+        # saved while it runs is known to have changed (`last_check`).
         calls: list[Path] = []
         real = _lib._scan_md_entries
 
@@ -204,7 +206,8 @@ class StaleIndexCauseTests(unittest.TestCase):
             calls.append(Path(root))
             return real(root, *a, **kw)
 
-        with unittest.mock.patch.object(_lib, '_scan_md_entries', side_effect=spy):
+        with unittest.mock.patch.object(_lib, '_scan_md_entries', side_effect=spy), \
+                unittest.mock.patch('lint.run_lint_silent', return_value=(0, 0, [])):
             self._report(self.root / 'sources' / 'other')
         record_trees = (self.root / 'sources', self.root / 'people', self.root / 'notes')
         tree_calls = [p for p in calls if p in record_trees]
