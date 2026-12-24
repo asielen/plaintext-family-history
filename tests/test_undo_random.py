@@ -294,6 +294,18 @@ class MadeUpCommand:
         with contextlib.suppress(PermissionError, StopIteration):
             getattr(self, kind)()
 
+    def more_than_folders(self, before: dict) -> None:
+        """A folder that came or went is no change by itself, so nothing would
+        be kept of it. When there was nothing else, something is written as well."""
+        def files(state: dict) -> dict:
+            return {name: what[:2] for name, what in state.items() if what != 'folder'}
+        now = photograph(self.root)
+        if files(now) == files(before) and now.keys() != before.keys():
+            path = self.unlocked(self.root / 'more.md')
+            self.say('append to', path)
+            with open(path, 'ab') as fh:
+                fh.write(b'more\n')
+
     # -- Picking --------------------------------------------------------------
 
     def say(self, what: str, *paths: Path) -> None:
@@ -558,10 +570,13 @@ class Round:
                     now, things = self.rng.choice((1, 1, 2, 4)), things - 1
                     if not in_parts:
                         command.one_thing()
+                        if not things:
+                            command.more_than_folders(finished[0])
                         continue
                     with _lib.one_part('a part', 9) as not_put_back:
                         for _ in range(now):
                             command.one_thing()
+                        command.more_than_folders(finished[recorder._done])
                         failed = failed or self.rng.random() < .1 and not_put_back()
                     if not failed:
                         finished[recorder._done] = photograph(self.root)

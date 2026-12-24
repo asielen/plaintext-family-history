@@ -229,6 +229,9 @@ class TestDrafts(unittest.TestCase):
         for n in reversed(numbers):
             done = undo.run_undo(self.root, n)
             self.assertTrue(done.ok, done.messages)
+        if len(numbers) < most:               # stopped when it had only made a folder: that is no change
+            with contextlib.suppress(FileNotFoundError):
+                (self.root / 'people' / 'stubs').rmdir()
         self.assertEqual(self.look(), self.before)
 
     def test_cut_off_anywhere_both_ways_are_open(self) -> None:
