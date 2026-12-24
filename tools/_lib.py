@@ -10396,8 +10396,8 @@ _DIGIT_RE = re.compile(r'\d')
 def unreadable_names(value: Any) -> list[Any]:
     """The entries of a field that names people or places (`people:`, a
     claim's `persons:`) which are no name and no link: a number, a date, a yes
-    or no, a group of fields (`- Thomas: farmer`). Nobody can tell who they
-    mean, so a shared copy counts each as somebody living (SPEC §19). Marks
+    or no, a group of fields (`- Thomas: farmer`). Lint and the index report
+    them, and they hold nothing back, like a name that nobody goes by. Marks
     alone (`?`) say the person is unknown, as the word `Unknown` does."""
     bad = []
     for item in (value if isinstance(value, list) else [value]):
@@ -25966,10 +25966,6 @@ def claim_people_verdict(claim_type: Any, persons_with_roles: Iterable[tuple[str
     return CLAIM_UNWORDED if any(pid not in hidden for pid in about) else CLAIM_WITHHELD
 
 
-# Stands for whoever an entry that is no name at all means (`open_name_people`).
-UNREADABLE_PERSON = 'someone nobody can read'
-
-
 def open_name_people(conn: sqlite3.Connection, claim_id: str | None = None,
                      source_id: str | None = None) -> list[tuple[str, str, str, str | None]]:
     """(source id, claim id or '', person, role) for everyone a name the
@@ -25978,11 +25974,10 @@ def open_name_people(conn: sqlite3.Connection, claim_id: str | None = None,
     name, but SPEC §21 holds back what a record says of a living person, and
     nobody can tell it is not her. So whoever shares a copy counts each of
     these people the copy withholds as named (`indexed_claim_verdict`), and
-    never says it may be one of the others. An entry that is no name
-    (`people: 1912`) gives `UNREADABLE_PERSON`, whom every copy withholds.
-    A name nobody in the archive goes by gives no row, and neither does one
-    under `roles:` that somebody the claim's `persons:` links goes by: `child:
-    Calvin Hartley` beside a link to the dead Calvin means him.
+    never says it may be one of the others. A name nobody in the archive goes
+    by gives no row, and neither does one under `roles:` that somebody the
+    claim's `persons:` links goes by: `child: Calvin Hartley` beside a link to
+    the dead Calvin means him.
 
     `claim_id` asks about one claim, `source_id` about one source and its
     claims; without either, every one."""
@@ -25990,15 +25985,14 @@ def open_name_people(conn: sqlite3.Connection, claim_id: str | None = None,
              if value is not None]
     where = ''.join(f' AND o.{col} = ?' for col, _v in asked)
     args = [value for _col, value in asked]
-    return [(sid, cid, pid if name else UNREADABLE_PERSON, role)
-            for sid, cid, name, pid, role in conn.execute(
-                'SELECT DISTINCT o.source_id, o.claim_id, o.name, a.canonical_id, o.role '
-                'FROM open_names o LEFT JOIN aliases a '
-                "ON a.alias = o.name AND o.name != '' AND a.kind != 'claim' "
+    return [(sid, cid, pid, role)
+            for sid, cid, pid, role in conn.execute(
+                'SELECT DISTINCT o.source_id, o.claim_id, a.canonical_id, o.role '
+                "FROM open_names o JOIN aliases a ON a.alias = o.name AND a.kind != 'claim' "
                 'WHERE NOT (o.in_roles AND EXISTS (SELECT 1 FROM claim_persons p JOIN aliases b '
                 'ON b.canonical_id = p.person_id WHERE p.claim_id = o.claim_id AND b.alias = o.name))'
                 + where, args)
-            if not name or id_type_of(pid) == 'P']
+            if id_type_of(pid) == 'P']
 
 
 def indexed_claim_verdict(conn: sqlite3.Connection, claim_id: str, claim_type: Any, *,
@@ -26007,15 +26001,12 @@ def indexed_claim_verdict(conn: sqlite3.Connection, claim_id: str, claim_type: A
     """`claim_people_verdict` for one indexed claim, its people and roles read
     from `claim_persons` in the claim's own order (`claim_role_pairs`), with
     everyone withheld whom a name it leaves open can mean (`open_name_people`)."""
-    def held(pid: str) -> bool:
-        return pid == UNREADABLE_PERSON or withheld(pid)
-
     rows = [(normalize_id(str(r[0])), r[1]) for r in conn.execute(
         'SELECT person_id, role FROM claim_persons WHERE claim_id = ? ORDER BY position',
         (claim_id,))]
     rows += [(pid, role) for _sid, _cid, pid, role in open_name_people(conn, claim_id)
-             if held(pid) or restricted(pid)]
-    return claim_people_verdict(claim_type, claim_role_pairs(rows), withheld=held,
+             if withheld(pid) or restricted(pid)]
+    return claim_people_verdict(claim_type, claim_role_pairs(rows), withheld=withheld,
                                 restricted=restricted)
 
 

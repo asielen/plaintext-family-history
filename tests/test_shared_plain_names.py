@@ -313,22 +313,23 @@ class APrivateNameInAListTests(_Archive):
 
 
 class NoNameAtAllTests(_Archive):
-    """`people: 1912` or a number on a claim may be anybody."""
+    """`people: 1912`, or a note about a pass that an assistant wrote into the
+    wrong list, is somebody's slip. Lint names it, and it hides no record."""
     build_site = False
 
-    def test_it_counts_as_somebody_living(self) -> None:
+    def test_it_holds_nothing_back(self) -> None:
         self.write(f'sources/letter/letter_{LETTER}.md', _SOURCE.format(
-            id=LETTER, title='Letter from the mill', kind='letter', people='  - 1912\n',
+            id=LETTER, title='Letter from the mill', kind='letter',
+            people='  - 1912\n  - date: 2026-12-03\n    by: assistant\n    task: extracted claims\n',
             claims=_CLAIM.format(id='c-2wq8r5t7a5', type='birth', value='A birth',
                                  persons='1912', roles='{}', date='1951-04-17')))
         _run(index.update_index, self.root, load_fha_yaml(self.root), changed=True)
         conn = self.index_db()
-        self.assertEqual({row[1] for row in open_name_people(conn, source_id=LETTER)},
-                         {'', 'c-2wq8r5t7a5'})
+        self.assertEqual(open_name_people(conn, source_id=LETTER), [])
         self.assertEqual(indexed_claim_verdict(
-            conn, 'c-2wq8r5t7a5', 'birth', withheld=lambda _p: False,
-            restricted=lambda _p: False), CLAIM_WITHHELD)
-        self.assertIn('c-2wq8r5t7a5', self.builder(conn)._hidden_births)
+            conn, 'c-2wq8r5t7a5', 'birth', withheld=lambda _p: True,
+            restricted=lambda _p: True), CLAIM_SHOWN)
+        self.assertNotIn('c-2wq8r5t7a5', self.builder(conn)._hidden_births)
 
 
 if __name__ == '__main__':

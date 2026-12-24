@@ -1013,7 +1013,7 @@ Because nothing depends on it, a helper that stopped working weeks ago is no dan
 
 - **Reading what he probably meant.** `title: [Letter]` may be a supplied title or a list begun by mistake. A tool that picks one prints its guess on the family site, and nobody is told.
 - **Leaving `roots:` out like any other value.** Every photo and document would then look lost at once, which is a worse message than a refusal that names `fha.yaml`.
-- **Passing over a privacy value like any other.** Silence there means "may be shared". So `living:`, `restricted:`, `publication_ok:` and `people:` take the careful answer. Words that say something else do not: `rights: Public domain` names no rule for sharing, and `?` in a list of people says that nobody knows.
+- **Passing over a privacy value like any other.** Silence there means "may be shared". So `living:`, `restricted:` and `publication_ok:` take the careful answer. Words that say something else do not: `rights: Public domain` names no rule for sharing. Neither does an entry under `people:` that is no name, such as a note an assistant wrote into the wrong list. Hiding the record for it would take a page off the site for a slip that `fha lint` names anyway.
 
 ---
 

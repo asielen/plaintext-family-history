@@ -123,7 +123,7 @@ class OneSlipTests(unittest.TestCase):
         for rel, _old, new, said in SLIPS:
             if said:
                 with self.subTest(rel=rel, slip=new):
-                    self.assertTrue([line for line in lines if rel in line and said in line],
+                    self.assertTrue([line for line in lines if str(Path(rel)) in line and said in line],
                                     self.lint_out)
 
     def test_a_value_named_once_is_not_also_called_missing(self) -> None:

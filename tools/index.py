@@ -485,9 +485,9 @@ CREATE TABLE IF NOT EXISTS claim_role_people(
 -- could not be read as one person: two people go by it, or nobody does. Nothing
 -- derives from it, but a shared copy must hold back what it says when one of
 -- the people it can mean is private (SPEC §21, `_lib.open_name_people`, which
--- looks the name up in `aliases` when asked). `name` is lowercase, as there,
--- and '' for an entry that is no name at all (`people: 1912`). `in_roles` is 1
--- for a name only `roles:` gives: it may repeat somebody `persons:` links.
+-- looks the name up in `aliases` when asked). `name` is lowercase, as there.
+-- `in_roles` is 1 for a name only `roles:` gives: it may repeat somebody
+-- `persons:` links.
 CREATE TABLE IF NOT EXISTS open_names(
   source_id TEXT,
   claim_id TEXT,
@@ -1339,13 +1339,13 @@ def _resolve_link_field(value: object, alias_map: dict[str, str] | None) -> list
 
 def _open_names(value: object, alias_map) -> list[str]:
     """The names in a people field that mean no one person, as `aliases` holds
-    them, with '' for an entry that is no name (`_lib.unreadable_names`)."""
+    them. An entry that is no name (`_lib.unreadable_names`) is none."""
     unread = unreadable_names(value)
     items = value if isinstance(value, list) else [value]
-    names = [strip_link_wrapper(ref).lower()
-             for ref in link_field_refs([item for item in items if item not in unread])
-             if not resolve_typed_ref(ref, alias_map, want='P')]
-    return list(dict.fromkeys(names + ([''] if unread else [])))
+    return list(dict.fromkeys(
+        strip_link_wrapper(ref).lower()
+        for ref in link_field_refs([item for item in items if item not in unread])
+        if not resolve_typed_ref(ref, alias_map, want='P')))
 
 
 def _index_places(conn: sqlite3.Connection, archive_root: Path,
@@ -2600,8 +2600,7 @@ def _index_source(
             (sid, pid),
         )
 
-    # Who `people:` leaves open: a name two people go by, or an entry that is
-    # no name at all.
+    # Whom `people:` leaves open: a name that two people go by.
     open_names = [('', name, None, 0) for name in _open_names(meta.get('people'), alias_map)]
 
     # Places the source involves - optional location half of the graph surface.
