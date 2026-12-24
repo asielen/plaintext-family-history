@@ -1420,13 +1420,17 @@ def role_meaning(role: Any) -> str:
 
 
 # The roles whose loss is silent and costly: a parent, child, spouse or
-# deceased line that never derives. Only these are checked for near misses.
-_NEAR_MISS_TARGETS: tuple[str, ...] = ('parent', 'child', 'spouse', 'deceased')
+# deceased line that never derives, and brothers and sisters who are not known
+# to be, since that tie is read from `sibling:` alone. Only these are checked
+# for near misses.
+_NEAR_MISS_TARGETS: tuple[str, ...] = ('parent', 'child', 'spouse', 'deceased', 'sibling')
 _NEAR_MISS_PLURALS: dict[str, str] = {
     'parents': 'parent', 'children': 'child', 'childs': 'child',
     'spouses': 'spouse',
     'mothers': 'parent', 'fathers': 'parent', 'sons': 'child',
     'daughters': 'child', 'husbands': 'spouse', 'wives': 'spouse',
+    'siblings': 'sibling', 'brother': 'sibling', 'sister': 'sibling',
+    'brothers': 'sibling', 'sisters': 'sibling',
 }
 
 
@@ -1446,15 +1450,16 @@ def _one_edit_apart(a: str, b: str) -> bool:
 
 
 def role_near_miss(role: Any) -> str | None:
-    """The derivation role a `roles:` key was almost certainly meant to be, or
-    None.
+    """The role a `roles:` key was almost certainly meant to be, or None.
 
     SPEC §8.3 reads any word outside the role list as a descriptive role that
     places the person and derives nothing. That is right for `sibling:` or
     `grandparent:`, but `parents:` or a typed `parnet:` is somebody meaning
     `parent:`, and reading it as descriptive would keep the parents out of the
     tree with nothing said. Plurals and words one keystroke from `parent`,
-    `child`, `spouse` or `deceased` are reported instead."""
+    `child`, `spouse`, `deceased` or `sibling` are reported instead, and so are
+    `brother:` and `sister:`, since a tie of siblings is read from `sibling:`
+    alone."""
     word = role_meaning(role)
     if not word or word in CLAIM_ROLE_WORDS:
         return None
@@ -1467,7 +1472,7 @@ def role_near_miss(role: Any) -> str | None:
             return target
     # A transposed kin word (`mohter:`, `fahter:`, `huband:`) is meant as the
     # role that kin word names.
-    for synonym, meaning in CLAIM_ROLE_SYNONYMS.items():
+    for synonym, meaning in (*CLAIM_ROLE_SYNONYMS.items(), ('brother', 'sibling'), ('sister', 'sibling')):
         if len(synonym) >= 4 and _one_edit_apart(word, synonym):
             return meaning
     return None
