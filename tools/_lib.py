@@ -20012,6 +20012,19 @@ class RecordedKin(NamedTuple):
     claims: tuple[str, ...]
 
 
+    def said(self, a: str, b: str, who: Callable[[str], str]) -> str:
+        """It in words, for the two people it was asked about, with the claims
+        that say so. `who` gives the words for a p-id."""
+        claims = ', '.join(fmt_id_display(c) for c in self.claims)
+        if self.child:
+            return f'{who(self.parents[0])} is recorded as a parent of {who(self.child)} ({claims})'
+        if self.parents:
+            *first, last = map(who, self.parents)
+            return (f'{who(a)} and {who(b)} are both recorded as children of '
+                    f'{f"{", ".join(first)} and {last}" if first else last} ({claims})')
+        return f'{claims} {"records" if len(self.claims) == 1 else "record"} {who(a)} and {who(b)} as siblings'
+
+
 KIN_INDEX_TABLES = ('claims', 'claim_persons', 'relationships')
 
 

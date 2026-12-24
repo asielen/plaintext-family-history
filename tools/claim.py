@@ -784,15 +784,6 @@ def _already_kin(
     if kin is None:
         return known, None
     who = _naming(record_display_names(archive_root, [a, b, *kin.parents]))
-    claims = ', '.join(fmt_id_display(c) for c in kin.claims)
-    if kin.child:
-        says = f'{who(kin.parents[0])} is recorded as a parent of {who(kin.child)} ({claims})'
-    elif kin.parents:
-        says = (f'{who(a)} and {who(b)} are both recorded as children of '
-                f'{_and(map(who, kin.parents))} ({claims})')
-    else:
-        says = (f'{claims} {"records" if len(kin.claims) == 1 else "record"} {who(a)} and '
-                f'{who(b)} as siblings')
     # Whoever the claim already calls a spouse married; else the child, not the parent.
     written = _written_roles(claim)
     one = next(iter(_role_people(written)), None) or kin.child or a
@@ -802,7 +793,7 @@ def _already_kin(
                             'since, run `fha index` and try again.')
     swap = '' if kin.child else ' (swap the two if it was the other way round)'
     return known, _Ask(
-        f'Two people on a {claim_type} are taken as the couple, but {says}, so say who married. '
+        f'Two people on a {claim_type} are taken as the couple, but {kin.said(a, b, who)}, so say who married. '
         f'Nothing was written.{old}',
         offer({**(written or {'spouse': [one]}), part: [other]}, when=(
             f'If this is the {claim_type} of {who(one)}, with {who(other)} on it as a {part}{swap}:'))
@@ -4419,7 +4410,7 @@ class SourceInHand:
     ids: set[str]                                   # every id in the archive, and those drawn since
     index: Callable[[], tuple]                      # `open_index_quietly`, for `recorded_kin_between`
     places: Callable[[], dict]                      # the arguments of `match_place_text_to_registry`
-    said: Callable[[str, str], list[dict]]          # the facts of the whole file that name either of two people
+    kin_facts: Callable[[str, str], list[dict]]     # what the whole file says of who is a child of whom, for two people
 
 
 @listing_people_once()
@@ -4636,7 +4627,7 @@ def run_claim_new(
         archive_root, {'negated': negated}, claim_type, persons_norm, roles_norm, fill_couple=True,
         retyped=False, offer=offer, find=find,
         kin=lambda a, b: recorded_kin_between(
-            archive_root, a, b, [*(claims_in_text(before) or []), *(_in_hand.said(a, b) if _in_hand else ())],
+            archive_root, a, b, [*(claims_in_text(before) or []), *(_in_hand.kin_facts(a, b) if _in_hand else ())],
             index=_in_hand.index() if _in_hand else None))
     if settled.problem is not None:
         return _refuse(result, settled.problem)

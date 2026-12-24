@@ -1227,6 +1227,105 @@ class CoupleOrFamilyTests(_Case):
         self.assertEqual(rc, 0, said)
         self.assertEqual(self.values(BIBLE).count('Married'), 1)
 
+    def test_a_birth_with_a_mistake_in_it_counts(self) -> None:
+        for good, wrong in (('value: Born', 'value: Born, date: 1871-13'), ('value: Born', 'value: Born, dat: 1871'),
+                            ('type: birth', 'type: brith'), ('type: birth', 'tpye: birth'), ('role:', 'rolle:'),
+                            ('parent:', 'parnet:'), (CENSUS, 's-4f5f215e61'), ('facts:', 'fatcs:')):
+            with self.subTest(wrong):
+                self.root = self.copy(f'mistake{abs(hash(wrong))}')
+                before = self.files()
+                path = self.drafts(self.FIRST + self.HER_BIRTH.replace(good, wrong))
+                rc, said = self.both_ways(path)
+                self.assertEqual((rc, self.files()), (3, before), said)
+                self.assertIn('is recorded as a parent of Nell Reed', said)
+                self.assertIn('(line 9)', said)         # where it says so, since that fact has no id yet
+                self.mend(path, 'persons: [girl, father]', 'role: {spouse: girl, parent: father}')
+                self.mend(path, wrong, good)
+                rc, said = self.run_file(path)
+                self.assertEqual(rc, 0, said)
+                self.assertNotIn('Nothing was held back', said)
+
+    def test_a_birth_that_names_a_later_record_counts(self) -> None:
+        path = self.drafts(self.HER_BIRTH + self.FIRST)
+        rc, said = self.both_ways(path)
+        self.assertEqual(rc, 3, said)
+        self.assertIn('is recorded as a parent of', said)
+
+    def married(self) -> tuple[Path, str, str, str]:
+        """The marriage is in, by an earlier run. The file, and the ids."""
+        path = self.drafts(self.FIRST)
+        self.assertEqual(self.run_file(path)[0], 0)
+        text = path.read_text(encoding='utf-8')
+        return (path, *(re.search(rf'{before}id: (\S+),', text)[1] for before in ('girl: {', 'father: {', '- {')))
+
+    def test_a_birth_after_the_marriage_went_in_is_said(self) -> None:
+        path, girl, father, marriage = self.married()
+        with path.open('a', encoding='utf-8') as fh:
+            fh.write(self.HER_BIRTH)
+        rc, said = self.both_ways(path)
+        self.assertEqual(rc, 0, said)
+        birth, = [r for r in json.loads(said)['data']['records'] if r['source_id'] == CENSUS]
+        note, = [n for n in birth['notes'] if 'Nothing was held back' in n['text']]
+        self.assertEqual(note['line'], birth['facts'][0]['line'])
+        for word in (girl, father, marriage, birth['facts'][0]['id'], 'is recorded as a parent of Nell Reed'):
+            self.assertIn(word, note['text'])
+        self.assertIn(note['text'], self.run_file(path)[1])         # as long as it stands, also after a killed run
+        command = re.search(r'`[^`]*(claim c-[^`]*--role[^`]*)`', note['text'])[1]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = claim._standalone_main([*command.split()[1:], '--root', str(self.root)])
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertNotIn('Nothing was held back', self.run_file(path)[1])
+
+    def test_a_marriage_that_is_in_counts_while_its_record_waits(self) -> None:
+        """Its record has gained a fact with a mistake, and there is no index to ask."""
+        path, girl, father, _marriage = self.married()
+        birth = self.HER_BIRTH.replace(f'{BIBLE}/girl', girl).replace(f'{BIBLE}/father', father)
+        with path.open('a', encoding='utf-8') as fh:
+            fh.write('    - {type: residence, value: Here, dat: 1871}\n' + birth)
+        (self.root / '.cache' / 'index.sqlite').unlink()
+        rc, said = self.both_ways(path)
+        self.assertEqual(rc, 1, said)
+        self.assertIn('has the two as a couple', said)
+
+    def test_a_couple_of_the_archive_is_said_too(self) -> None:
+        """Their marriage is in no record of this file, only in the index."""
+        _path, girl, father, marriage = self.married()
+        facts = {
+            'parent of': f'{{type: birth, value: Born, role: {{child: {girl}, father: {father}}}}}',
+            'both recorded as children of': f'{{type: birth, value: Born, role: {{child: {girl}, parent: {AMY}}}}}\n'
+                            f'    - {{type: birth, value: Born too, role: {{child: {father}, parent: {AMY}}}}}',
+            'as siblings': f'{{type: relationship, subtype: biological, value: Of one family, '
+                           f'role: {{sibling: [{girl}, {father}]}}}}'}
+        for n, (says, fact) in enumerate(facts.items()):
+            with self.subTest(says):
+                rc, said = self.run_file(self.drafts(f'- source: {CENSUS}\n  facts:\n    - {fact}\n', f'{n}.yaml'),
+                                         '--dry-run')
+                self.assertEqual(rc, 0, said)
+                self.assertEqual(said.count('Nothing was held back'), 1, said)
+                self.assertIn(says, said)
+                self.assertIn(marriage, said)
+
+    def test_a_couple_who_are_no_family_or_never_married_are_not_named(self) -> None:
+        path, girl, father, _marriage = self.married()
+        with path.open('a', encoding='utf-8') as fh:
+            fh.write(f'- source: {CENSUS}\n  facts:\n'
+                     f'    - {{type: birth, value: A child, role: {{child: {THOMAS}, parent: [{girl}, {father}]}}}}\n'
+                     f'    - {{type: birth, value: Not his, negated: true, role: {{child: {girl}, parent: {father}}}}}\n')
+        rc, said = self.run_file(path)
+        self.assertEqual(rc, 0, said)
+        self.assertNotIn('Nothing was held back', said)
+
+    def test_what_is_said_of_either_of_the_two_counts(self) -> None:
+        """Brother and sister, by the birth of each on a record of its own."""
+        for pair in ('girl, father', 'father, girl'):
+            births = [f'- source: {sid}\n  facts:\n    - {{type: birth, value: Born, '
+                      f'role: {{child: {BIBLE}/{who}, parent: {THOMAS}}}}}\n'
+                      for sid, who in ((CENSUS, 'girl'), (NOTICE, 'father'))]
+            rc, said = self.both_ways(self.drafts(self.FIRST.replace('girl, father', pair) + ''.join(births)))
+            self.assertEqual(rc, 3, said)
+            self.assertIn('are both recorded as children of', said)
+
     def test_a_record_waits_with_the_earlier_one_of_its_source(self) -> None:
         text = (f'- source: {BIBLE}\n{self.PEOPLE}  facts:\n    - {{type: residence, value: Here, persons: [girl]}}\n'
                 f'- source: {CENSUS}\n  facts:\n    - {{type: marriage, value: Married, '
@@ -1244,6 +1343,27 @@ class CoupleOrFamilyTests(_Case):
         rc, said = self.run_file(path)
         self.assertEqual(rc, 0, said)
         self.assertEqual(self.values(CENSUS)[-2:], ['Married', 'Thomas Hartley kept bees'])
+
+    def test_many_marriages_of_one_couple_are_asked_about_once(self) -> None:
+        """What is gone through does not grow with the square of the records."""
+        real, seen = _lib.claim_owed_relationship_entries, {}
+        for records in (5, 20):
+            count = [0]
+
+            def owed(*args, **kw):
+                count[0] += 1
+                return real(*args, **kw)
+            marriage = '    - {type: marriage, value: Married, persons: [%s, %s]}\n' % (THOMAS, 'p-6f7g8h9jka')
+            sources = [p for p in _lib.walk_files(self.root / 'sources', suffix='.md')
+                       if '```yaml' in p.read_text(encoding='utf-8')]
+            text = ''.join(f'- source: {sources[n % len(sources)].stem[-12:]}\n  facts:\n{marriage}'
+                           for n in range(records))
+            with mock.patch.object(claim_file, 'claims_in_text', lambda _text: []), \
+                    mock.patch.object(claim, 'claims_in_text', lambda _text: []), \
+                    mock.patch.object(_lib, 'claim_owed_relationship_entries', owed):
+                rc, said = self.run_file(self.drafts(text), '--dry-run')
+            seen[records] = count[0]
+        self.assertLessEqual(seen[20], 4 * seen[5] + 4, seen)
 
 
 # ── One look, one index update ───────────────────────────────────────────────
