@@ -505,6 +505,20 @@ class RoundTests(ArchiveCase):
         self.assertEqual(self.ran, ['ahead', 'check'])
         self.assertEqual(helper.read_state(self.root)['long'], MIDDAY + 900)
 
+    def test_no_note_is_left_and_an_old_one_stops_nothing(self) -> None:
+        """A command can leave its note just as the round has ended."""
+        note, seen = _lib.helper_note_path(self.root), []
+
+        def start(_root: Path, name: str) -> tuple[int, str]:
+            seen.append(note.exists())
+            note.touch()
+            return 0, ''
+        for _round in range(2):
+            note.touch()
+            helper.run_round(self.root, clock=lambda: MIDDAY, idle=lambda: 0, start=start)
+            self.assertFalse(note.exists())
+        self.assertEqual(seen, [False, False])
+
     def test_the_rest_waits_when_somebody_is_back(self) -> None:
         self.settle(MIDDAY - HOUR)
         idle = iter([700, 700, 700, 5])
@@ -654,7 +668,6 @@ class StubbornCase(ExampleCase):
             self.assertLess(time.monotonic() - began, _lib.HELPER_STOPS_WITHIN_SECONDS)
             self.assertEqual(proc.communicate(timeout=30)[0].strip(), 'aside')
             self.assertFalse(_lib.pid_is_running(pid), 'the chore has ended')
-            self.assertFalse(_lib.helper_note_path(self.root).exists())
         finally:
             proc.kill()
             proc.communicate()
