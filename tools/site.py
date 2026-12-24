@@ -39140,11 +39140,14 @@ class _SiteBuilder:
 
     def workbench_decisions(self) -> dict[str, dict]:
         """`site_decisions` for what only the workbench's pages show, whose
-        quick build leaves nothing for a full one: the family-name pages
-        each person is on, the searches logged for them, the owner's family
+        quick build leaves nothing for a full one, or what it asks more
+        closely: the family-name pages each person is on, their number in the
+        family tree (it counts from the home person, so it can change far
+        from the edit), the searches logged for them, the owner's family
         guesses (`relationships:` with `status: hypothesis`, kept whole, since
-        a guess taken back must still reach the person it named), and the
-        year, which the completeness ring counts ages from."""
+        a guess taken back must still reach the person it named), the larger
+        place each place is in (kept whole too, for the one it was moved out
+        of), and the year, which the completeness ring counts ages from."""
         groups: dict[str, list] = {}
         for g in self._surname_groups():
             for pid in g['pids']:
@@ -39165,7 +39168,11 @@ class _SiteBuilder:
             ties = self._hypothesis_tie_ids_from_meta(meta, pid)
             if ties:
                 guesses[pid] = [list(tie) for tie in ties]
+        numbers = {pid: self._ancestor_number_here(pid) for pid in self.person_pages}
         return {'row:surname_groups': groups, 'row:search_log': searches, 'row:guess': guesses,
+                'row:family_number': {pid: n for pid, n in numbers.items() if n},
+                'row:within': {lid: normalize_id(str(row['within']))
+                               for lid, row in self.place_meta.items() if row['within']},
                 'row:year': {'year': _today()[:4]}}
 
     def _place_read_decisions(self) -> dict[str, str]:
@@ -39556,6 +39563,14 @@ def _site_payload(
         made._watch_both_sites(twin, both.donations)
 
     def new_builder(earlier: _SiteBuilder | None = None, **extra) -> _SiteBuilder:
+        nonlocal conn
+        if earlier is not None:
+            # A second pass asks afresh: SQLite refuses to replace the first
+            # pass's own functions on a connection that is being read.
+            again = open_index_db(archive_root, _REQUIRED_TABLES, strict=False)
+            if again is not None:
+                conn.close()
+                conn = again
         made = _SiteBuilder(conn, archive_root, fha_config, out_dir, linked=linked,
                             workbench=workbench, **extra)
         status.attach(made)
@@ -39783,7 +39798,8 @@ def _site_payload(
                     pages = builder.run()
                     after = builder.site_decisions('after')
                     plan = None
-                    how = ('Built every page: a page many pages link to went.' if went
+                    how = ('Built every page: the menu or the photo pages changed.' if workbench else
+                           'Built every page: a page many pages link to went.' if went
                            else 'Built every page: some pages were not made by these tools or '
                                 'were edited by hand, so the menu could not be changed in place.')
                 else:

@@ -693,7 +693,12 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     # tree, its family-tree number and charts). No other page says how
     # anyone is related to the home person; the relationship page, which
     # does when asked, is a shared page and always rebuilt.
-    if changed_in('kin:anchor') or changed_in('kin:edge'):
+    # The workbench compares each person's number (below), so there a tie
+    # reaches the two people it joins and their family, like an edit of both.
+    tied = changed_in('kin:edge')
+    if workbench:
+        people |= tied
+    if changed_in('kin:anchor') or (tied and not workbench):
         all_people = True
 
     # What only the workbench's pages say (`_SiteBuilder.workbench_decisions`).
@@ -702,8 +707,15 @@ def plan_changed_build(builder, manifest: dict | None, inputs: dict, *,
     guesses = [old.get('row:guess') or {}, decisions.get('row:guess') or {}]
     for pid in changed_in('row:guess'):
         people.update(other for ties in guesses for _group, other in ties.get(pid, ()))
-    extra |= {f'p:{pid}' for pid in changed_in('row:search_log')}
+    extra |= {f'p:{pid}' for pid in changed_in('row:search_log') | changed_in('row:family_number')}
     extra |= _pages_with_people_of(builder, changed_in('row:surname_groups'))
+    # A place moved out of a larger one: that one's page, and every place
+    # above it then, no longer counts its people and records.
+    was_in = old.get('row:within') or {}
+    for lid in changed_in('row:within'):
+        while lid in was_in and f'l:{was_in[lid]}' not in extra:
+            lid = was_in[lid]
+            extra.add(f'l:{lid}')
 
     old_inputs = manifest.get('inputs') or {}
     changed = sorted(rel for rel in set(inputs) | set(old_inputs)

@@ -258,10 +258,39 @@ class OneChangeTests(_QuickCase):
         (self.root / path).unlink()
         self.changed('a person deleted')
 
+    def test_two_people_gone_from_the_line_to_the_home_person(self):
+        # The people behind them lose their number in the family tree, however
+        # many generations away.
+        parents = ('p-4d5e6f7g8h', 'p-5e6f7g8h9j')
+        for (path,) in self.rows(f'SELECT path FROM persons WHERE id IN {parents}'):
+            (self.root / path).unlink()
+        self.changed()
+
+    def test_a_family_tie_set_aside_and_accepted_again(self):
+        every = len(self.rows('SELECT id FROM persons'))
+        for status in ('disputed', 'accepted'):
+            self.save('claim.review', claim_id='c-77a0c5e218', status=status)
+            self.changed(status)
+            self.assertLess(sum(rid.startswith('p-') for rid in self.drawn), every)
+
     def test_a_place_and_the_home_page(self):
         self.save('place.note', place_id=FAIRVIEW, text='The mill burned down.')
         self.save('home.edit', text='# Home\n\nWelcome back.\n')
         self.changed()
+
+    def test_a_place_moved_out_of_its_town(self):
+        # The town it was in no longer counts its people and records.
+        self.edit('places/places.yaml', lambda t: re.sub(
+            r'(  name: 88 Elm St\n(?:  .*\n)*?)  within: .*\n', r'\1', t, count=1))
+        self.save('claim.new', source_id='s-vme3hhkdm1', claim_type='residence', value='at home',
+                  date='1890', persons=[CAESAR], status='accepted', place='l-n97978c2y1')
+        self.changed()
+        self.edit('places/places.yaml', lambda t: t.replace(
+            '  name: 88 Elm St\n', '  name: 88 Elm St\n  within: l-7c1a9f4e22\n', 1))
+        self.changed('back in it')
+        self.edit('places/places.yaml', lambda t: t.replace(
+            '  name: 88 Elm St\n  within: l-7c1a9f4e22\n', '  name: 88 Elm St\n', 1))
+        self.changed('and out again')
 
     def test_a_setting_builds_every_page(self):
         self.edit('fha.yaml', lambda t: t + '\nsite:\n  archive_name: The Hartleys\n')
@@ -565,6 +594,18 @@ class PagesDrawnTests(_QuickCase):
             every_large, large = self.counts()
         self.assertEqual(every_large, 10 * 20)
         self.assertEqual(large, small)
+
+    def test_the_first_place_on_the_map_builds_every_page(self):
+        # The map comes with it, and every page may link one: found out only
+        # once the pages are drawn, so they are all drawn in a second pass.
+        self.edit('places/places.yaml', lambda t: t.replace(
+            '  name: Farm 0\n', '  name: Farm 0\n  within: l-0000000001\n', 1))
+        self.changed('a farm in a larger place')
+        self.save('place.set', place_id='l-0000000000', lat='40.1', lon='-91.2')
+        self.build()
+        self.assert_full('Built every page: the menu or the photo pages changed.')
+        self.assertIn('map.html', self.pages())
+        self.assert_like_a_full_build()
 
 
 if __name__ == '__main__':
