@@ -264,6 +264,29 @@ class SameAsTheSingleCommandsTests(_Case):
         self.assertEqual(rc, 3)
         self.assertIn('is recorded as a parent of', said)
 
+    def test_a_parent_and_child_of_another_record_are_not_made_a_couple(self) -> None:
+        """Only the index knows that Thomas is Calvin's father: the claim that
+        says so is on another source than the one this file adds to."""
+        calvin, before = 'p-fa7541e871', self.files()
+        self.assertFalse([c for c in _lib.claims_in_text(_lib.read_text_exact(self.source(CENSUS)))
+                          if calvin in str(c.get('persons'))])
+        rc, said = self.run_file(self.drafts(
+            f'source: {CENSUS}\nfacts:\n  - {{type: marriage, value: Married, persons: [{THOMAS}, {calvin}]}}\n'))
+        self.assertEqual(rc, 3, said)
+        self.assertIn('is recorded as a parent of', said)
+        self.assertEqual(self.files(), before)
+
+    def test_people_files_that_do_not_read_are_named(self) -> None:
+        """Nobody can say that Nell Penrose is new when a file that may be
+        hers does not read."""
+        spoilt = self.root / 'people' / 'stubs' / 'penrose__nell_p-9x8w7v6t5s.md'
+        spoilt.write_bytes('---\nid: p-9x8w7v6t5s\nname: Nell Penrosé\n---\n'.encode('cp1252'))
+        for more in (['--dry-run'], []):
+            rc, said = self.run_file(self.drafts(MARRIAGE), *more)
+            self.assertEqual(rc, 0, said)
+            self.assertIn('1 person file(s) or folder(s) could not be read', said)
+            self.assertIn(spoilt.name, said)
+
 
 # ── Only the owner accepts ───────────────────────────────────────────────────
 
