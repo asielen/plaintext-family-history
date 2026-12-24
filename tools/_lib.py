@@ -441,8 +441,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    scan_ids_in_tree          - full-tree scan used by id mint for collision checking
 #    read_set_aside            - {id: SetAside} from set-aside/*/MANIFEST.md (SPEC §9), the
 #                                readers' one view of what the owner set aside
-#    read_held_photos          - the photos each set-aside folder keeps off the shared site
-#                                (SPEC §21), whoever of it is back
+#    read_held_photos, held_photo_line - the photos each set-aside folder keeps off the
+#                                shared site (SPEC §21), whoever of it is back, and the line
+#                                in its MANIFEST.md for one of them
 #    set_aside_manifest_block  - the manifest's YAML block, the shape read_set_aside reads
 #    live_record_ids           - ids the live records hold (id:, claim ids, aliases:): a
 #                                set-aside id one of them holds was put back
@@ -15635,6 +15636,13 @@ def _set_aside_manifests(archive_root: str | Path) -> list[tuple[Path, str, dict
     return [(folder, f'{SET_ASIDE_DIR}/{folder.name}/{SET_ASIDE_MANIFEST}',
              _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST)
              if (folder / SET_ASIDE_MANIFEST).is_file() else None) for folder in folders]
+
+
+def held_photo_line(photo: str) -> str:
+    """The line for one photo under `photos_held:` in a MANIFEST.md, as `fha
+    set-aside` writes it: `- 'photos/Album #3/picnic.jpg'`. Without the
+    quotes YAML would read that path as `photos/Album`."""
+    return yaml.dump([photo], Dumper=_SetAsideManifestDumper, allow_unicode=True, width=1000).strip()
 
 
 def read_held_photos(archive_root: str | Path) -> dict[str, HeldPhotos]:

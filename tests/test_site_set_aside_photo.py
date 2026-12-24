@@ -419,16 +419,15 @@ class HeldForHerTests(_Case):
         self.read_again()
         self.assertEqual(self.shown(), set())
         # The build says why, and how to end it.
-        said = next(m for m in self.messages.split('\n') if f'set-aside/{first}/MANIFEST.md' in m)
-        for part in (PHOTO, f'`fha set-aside --undo {first}`', '`photos_held:`'):
-            self.assertIn(part, said)
+        for part in (f'set-aside/{first}/MANIFEST.md', f'`fha set-aside --undo {first}`', f'`- {PHOTO}`'):
+            self.assertIn(part, self.said())
         # Set aside again she has a second list, with nothing on it.
         self.she_goes('--apply')
         second = next(f for f in (self.a.root / 'set-aside').iterdir() if f.name != first)
         self.assertIn('\nphotos_held: []\n', (second / 'MANIFEST.md').read_text(encoding='utf-8'))
         self.read_again()
         self.assertEqual(self.shown(), set())
-        self.assertNotIn(first, self.messages)
+        self.assertEqual(self.said(), '')
         (second / NORA_FILE).rename(self.a.root / NORA_FILE)
         code, _out, err = self.a.undo('--apply')
         self.assertEqual(code, EXIT_CLEAN, err)
@@ -475,16 +474,106 @@ class HeldForHerTests(_Case):
             with self.subTest(why):
                 manifest.write_text(text.replace(listed, written), encoding='utf-8', newline='\n')
                 self.assertNotEqual(self.shown(), set())        # nothing keeps it home now
-                self.assertEqual(self.warned(), said)
+                self.assertEqual(self.said().split(':')[0], 'WARNING' if said else '')
         with self.subTest('the file is gone'):
             manifest.unlink()
             self.assertNotEqual(self.shown(), set())
-            self.assertTrue(self.warned())
+            self.assertEqual(self.said().split(':')[0], 'WARNING')
 
-    def warned(self) -> bool:
-        """Did the build warn, naming the manifest of the one set-aside?"""
-        return any(m.startswith('WARNING') and f'set-aside/{self.a.folder().name}/MANIFEST.md' in m
-                   for m in self.messages.split('\n'))
+    def said(self) -> str:
+        """What the build said of a list in `set-aside/`."""
+        return '\n'.join(m for m in self.messages.split('\n') if '/MANIFEST.md' in m)
+
+    # Two photos of her with one file name, and where he moves them. A third
+    # photo of that name shows Edwin at school.
+    PICNICS = {'photos/garden/picnic.jpg': 'photos/Album #3/picnic.jpg',
+               'photos/pryor/picnic.jpg': 'photos/Album #4/picnic.jpg'}
+    SCHOOL = 'photos/school/picnic.jpg'
+
+    def moved(self, quote: str) -> None:
+        """She is set aside, he moves the two, and the build has said what it
+        has to say. Then the list has their new places, in these quotes."""
+        for n, photos, people in (0, self.PICNICS, [EDWIN, NORA]), (1, [self.SCHOOL], [EDWIN]):
+            for photo in photos:
+                self.picture(photo)
+            self.a.write(f'sources/other/picnic-{n}_s-p1cn1c000{n}.md', alone_fixture.plan_fixture._source(
+                f's-p1cn1c000{n}', 'A picnic', people, ['[]\n'], files=[(photo, 'original') for photo in photos]))
+        self.read_again()
+        self.she_goes('--apply')
+        for was, now in self.PICNICS.items():
+            (self.a.root / now).parent.mkdir()
+            (self.a.root / was).rename(self.a.root / now)
+            self.edit('sources/other/picnic-0_s-p1cn1c0000.md', f'file: {was}\n', f"file: '{now}'\n")
+        self.read_again()
+        asked = []
+
+        def is_file(path: Path, real=Path.is_file, **kw) -> bool:
+            asked.append(path)
+            return real(path, **kw)
+        with mock.patch.object(Path, 'is_file', is_file):
+            self.build()
+        self.assertEqual([asked.count(self.a.root / was) for was in self.PICNICS], [1, 1])
+        for photo in (self.SCHOOL, *self.PICNICS.values()):
+            self.assertEqual(self.where(photo), set())
+        manifest = self.a.folder() / 'MANIFEST.md'
+        text = manifest.read_text(encoding='utf-8')
+        self.before = self.said()
+        for was, now in self.PICNICS.items():
+            self.assertIn(f'\n- {was}\n', text)
+            text = text.replace(f'\n- {was}\n', f'\n- {quote}{now}{quote}\n')
+        manifest.write_text(text, encoding='utf-8', newline='\n')
+        self.build()
+
+    def test_photos_on_the_list_that_he_moves(self) -> None:
+        # Every photo of that name stays home, and the build gives the lines
+        # to write, in quotes where the path has a # in it.
+        self.moved("'")
+        self.assertTrue(self.before.startswith('WARNING: '), self.before)
+        for part in ('In place of `- photos/garden/picnic.jpg` and `- photos/pryor/picnic.jpg`: '
+                     "`- 'photos/Album #3/picnic.jpg'`, `- 'photos/Album #4/picnic.jpg'` or "
+                     f'`- {self.SCHOOL}`.', f'`fha set-aside --undo {self.a.folder().name}`'):
+            self.assertEqual(self.before.count(part), 1, self.before)
+        self.assertEqual(self.said(), '')
+        self.assertEqual(self.where(self.SCHOOL), {'s-p1cn1c0001', 'thumbs'})
+        for now in self.PICNICS.values():
+            self.assertEqual(self.where(now), set())
+
+    def test_one_that_no_page_would_show(self) -> None:
+        # The catalog knows where he put it, also once it is out of date.
+        self.picture(PICNIC, NORA)
+        self.read_again()
+        self.she_goes('--apply')
+        (self.a.root / 'photos/old').mkdir()
+        (self.a.root / PICNIC).rename(self.a.root / 'photos/old/picnic.jpg')
+        self.scan()
+        self.build()
+        self.assertEqual(self.said(), '')
+        self.edit(NOTES, 'title: Pryor family notes', 'title: Notes of the Pryor family')
+        self.a.reindex()
+        self.build()
+        self.assertEqual(self.said(), '')
+
+    def test_a_scan_that_goes_later_with_its_record(self) -> None:
+        self.read_again()
+        self.she_goes('--apply')
+        code, _out, err = self.a.cli(MARRIAGE_SRC, '--alone', '--reason', REASON, '--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertFalse((self.a.root / alone_fixture.apply_fixture.MARRIAGE_JPG).exists())
+        self.read_again()
+        self.build()
+        self.assertEqual(self.said(), '')
+
+    def test_lines_on_the_list_that_fit_no_photo(self) -> None:
+        # Without the quotes YAML reads each path as far as the ` #`.
+        self.moved('')
+        self.assertNotEqual(self.where('photos/Album #3/picnic.jpg'), set())
+        said = self.said()
+        self.assertTrue(said.startswith('WARNING: '), said)
+        self.assertEqual(said.count('`- photos/Album`'), 1, said)
+        # With the photos drive off nobody can tell, and no photo shows.
+        (self.a.root / 'photos').rename(self.a.root / 'off')
+        self.build()
+        self.assertEqual(self.said(), '')
 
     def test_a_portrait_he_chose_shows_with_the_reason_it_had(self) -> None:
         # Edwin's own code is on it, so nothing else would keep it home.
@@ -960,7 +1049,7 @@ class QuickBuildTests(_ArchiveCase):
         self.assertNotIn('people', web_copies(site_files(self.out), other))
         # The build says why, and he writes the new place in the list.
         manifest = f'set-aside/{folder}/MANIFEST.md'
-        for part in (manifest, f'{other} (it says {was})', f'{moved} (it says {was})', '`photos_held:`'):
+        for part in (manifest, f'In place of `- {was}`: `- {other}` or `- {moved}`.', '`photos_held:`'):
             self.assertIn(part, said)
         # With the photos drive off, the build cannot tell that he moved it.
         (self.root / 'photos').rename(self.root / 'off')

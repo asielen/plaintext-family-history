@@ -634,6 +634,7 @@ from _lib import (
     TYPED_MARKS,
     read_record,
     read_restriction_marker,
+    held_photo_line,
     read_held_photos,
     read_set_aside,
     read_text_or_report,
@@ -11257,7 +11258,7 @@ class _SiteBuilder:
         self._set_aside_ids: dict = {}
         self._set_aside_photos: dict[str, list[str]] | None = None
         self._held_lists: dict = {}
-        self._held_by_name: dict[str, list[tuple[str, Path]]] = {}
+        self._held_by_name: dict[str, list[tuple[str, str, Path, bool]]] = {}
         self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
         self._listed_photos: set[str] | None = None
         # The records another was merged into (`_noted_picture`).
@@ -26128,7 +26129,9 @@ class _SiteBuilder:
         """{photo (`_lib.same_photo_key`): the records in `set-aside/` that
         list it, and the manifests there that keep it home for somebody
         (`photos_held:`; `_set_aside_code` answers no for them)}. Read once
-        per build, with what was set aside."""
+        per build, with what was set aside, and with `_held_by_name`: {file
+        name: (the manifest, the photo as it lists it, its place on disk,
+        whether it is gone from there)}."""
         if self._set_aside_photos is None:
             self._set_aside_photos = {}
             self._set_aside_ids = read_set_aside(self.archive_root)
@@ -26137,7 +26140,8 @@ class _SiteBuilder:
                 self._set_aside_codes[manifest] = False, self.archive_root / manifest
                 for photo in held.photos or ():
                     was = resolve_path(photo, self.fha_config, self.archive_root)
-                    self._held_by_name.setdefault(was.name.casefold(), []).append((manifest, was))
+                    self._held_by_name.setdefault(was.name.casefold(), []).append(
+                        (manifest, photo, was, not was.is_file()))
                     self._set_aside_photos.setdefault(same_photo_key(photo), []).append(manifest)
             for sid, entry in self._set_aside_ids.items():
                 if not sid.startswith('s-') or not entry.path:
@@ -26159,21 +26163,62 @@ class _SiteBuilder:
         when one is no longer where the manifest lists it, a photo with its
         file name is taken for it. `read` takes the places looked at."""
         listed, named = self._photos_listed_aside(), self._held_by_name.get(posixpath.basename(path).casefold(), [])
-        read.update(was for _manifest, was in named)
-        return listed.get(same_photo_key(path), []) + [manifest for manifest, was in named if not was.is_file()]
+        read.update(was for _manifest, _photo, was, _gone in named)
+        return listed.get(same_photo_key(path), []) + [manifest for manifest, _photo, _was, gone in named if gone]
+
+    def _photos_by_name(self, names: set[str]) -> tuple[dict[str, list[str]], set[str]]:
+        """({file name: the photos and scans on disk that have it}, the names
+        of those that a page would show if nothing kept them home), for these
+        file names, from the records and the fresh or out-of-date catalog."""
+        found: dict[str, dict[str, str]] = {}
+        shows: set[str] = set()
+        if not names:
+            return {}, shows
+        known = {(str(path), sid in self.source_pages) for sid, path in self._source_file_rows()}
+        conn = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        if conn is not None:
+            with contextlib.suppress(sqlite3.DatabaseError):
+                known.update((row['path'], conn is self.photos_conn and self._group_may_ship(row)) for row in
+                             conn.execute('SELECT group_id, path, source_id FROM photos WHERE path NOT LIKE ?',
+                                          (f'{_MISSING_PREFIX}%',))
+                             if posixpath.basename(row['path']).casefold() in names)
+        for path, would_show in sorted(known):
+            name = posixpath.basename(path).casefold()
+            if name in names and resolve_path(path, self.fha_config, self.archive_root).is_file():
+                found.setdefault(name, {})[path.casefold()] = path
+                shows |= {name} if would_show else set()
+        return {name: list(paths.values()) for name, paths in found.items()}, shows
 
     def _warn_held_photos(self) -> None:
         """Say when this site cannot keep to a list of the photos that stay
-        home for the people set aside (`photos_held:`): one that cannot be
-        read, or is gone with its MANIFEST.md, keeps none home, and a listed
-        photo that is gone from its place keeps home every photo with its
-        file name (`_aside_with`). Say too when a list still keeps photos
-        home though everyone it was made for is back, since he may not know
-        why they are missing."""
-        def first_ten(photos) -> str:
-            return ', '.join(photos[:10]) + (f' and {len(photos) - 10} more' if len(photos) > 10 else '')
-        self._photos_listed_aside()
+        home for the people set aside (`photos_held:`), with the lines to
+        write where there are any:
+
+        - a list that cannot be read, or is gone with its MANIFEST.md, keeps
+          none home;
+        - a listed photo that is gone from its place keeps home every photo
+          with its file name (`_aside_with`), also one that would show;
+        - and none at all when no photo has its file name.
+
+        Say too when a list still keeps photos home though everyone it was
+        made for is back, since he may not know why they are missing."""
+        def lines(photos, last: str) -> str:
+            quoted = [f'`{held_photo_line(photo)}`' for photo in photos[:10]]
+            quoted += [f'{len(photos) - 10} more'] if len(photos) > 10 else []
+            return f'{", ".join(quoted[:-1])} {last} {quoted[-1]}' if quoted[1:] else quoted[0]
+        aside = self._photos_listed_aside()
+        # With a drive not connected nobody can tell, and none of it shows.
+        there = {top: resolve_path(top, self.fha_config, self.archive_root).is_dir()
+                 for top in ('photos', 'documents')}
+        gone: dict[str, dict[str, list[str]]] = {}
+        for name, listed in self._held_by_name.items():
+            for manifest, photo, _was, is_gone in listed:
+                if is_gone and there.get(re.split(r'[\\/]', photo)[0].casefold(), True):
+                    old = gone.setdefault(manifest, {}).setdefault(name, [])
+                    old += [photo] if photo not in old else []
+        found, shows = self._photos_by_name({name for names in gone.values() for name in names})
         for manifest, (photos, people) in self._held_lists.items():
+            undo = f'`fha set-aside --undo {manifest.split("/")[1]}`'
             if photos is None:
                 trouble, mend = (
                     (f'the list of photos that stay home (`photos_held:`) in {manifest} cannot be read',
@@ -26186,24 +26231,28 @@ class _SiteBuilder:
             elif photos and people and all(pid in self.person_meta for pid in people):
                 self.messages.append(
                     f'NOTE: {manifest} still keeps photos off this site ({len(photos)}), though everyone set '
-                    f'aside there is back. To end that, run `fha set-aside --undo {manifest.split("/")[1]}`, or '
-                    f'take their lines out from under `photos_held:`: {first_ten(photos)}.')
-            gone = {posixpath.basename(photo).casefold(): photo for photo in photos or ()
-                    if not resolve_path(photo, self.fha_config, self.archive_root).is_file()}
-            if not gone:
-                continue
-            here = {path for sid, path in self._source_file_rows() if sid in self.source_pages}
-            here.update(row['path'] for rows in self._catalog_rows_by_key().values() for row in rows
-                        if posixpath.basename(row['path']).casefold() in gone and self._group_may_ship(row))
-            held = [f'{path} (it says {was})' for path in sorted(here)
-                    if (was := gone.get(posixpath.basename(path).casefold()))
-                    and resolve_path(path, self.fha_config, self.archive_root).is_file()]
-            if held:
+                    f'aside there is back. To end that, run {undo}, or take their lines out from under '
+                    f'`photos_held:`: {lines(photos, "and")}.')
+            old = gone.get(manifest, {})
+            moved = [name for name in old if name in shows]
+            if moved:
                 self.messages.append(
-                    f'NOTE: {manifest} lists a photo to stay home that is no longer where it says, so every '
-                    f'photo with its file name stays off the shared site: {first_ten(held)}. Under '
-                    '`photos_held:` in that file, write where the listed photo is now, or take its line out '
-                    'if it was deleted. The others can then show again.')
+                    f'WARNING: {manifest} keeps photos off this site that are no longer where it says, so every '
+                    'photo with the same file name stays off it too. Under `photos_held:` in that file, write '
+                    'where each one is now, or take out its line if you deleted it, and the others can show '
+                    'again. ' + ' '.join(f'In place of {lines(old[name], "and")}: {lines(found[name], "or")}.'
+                                         for name in moved[:10])
+                    + (f' And {len(moved) - 10} more.' if len(moved) > 10 else '') + f' {undo} ends the whole list.')
+            # A scan that went into `set-aside/` later, with its record, is not lost.
+            lost = [photo for name in old if name not in found for photo in old[name]
+                    if not any(rid in self._set_aside_ids for rid in aside[same_photo_key(photo)])]
+            if lost:
+                self.messages.append(
+                    f'WARNING: {manifest} lists photos to stay home that are not where it says, and the tools know '
+                    'of no photo or scan with their file name, so one of them may be on this site. Under '
+                    '`photos_held:` in that file, write where each one is now, in quotes if there is a # in the '
+                    f'path, or take out its line if you deleted it: {lines(lost, "and")}. Then build again before '
+                    'you share the site.')
 
     def _set_aside_code(self, sid: str) -> tuple[bool, Path | None]:
         """(may a photo of the record `sid`, which has no page here, be
