@@ -12,8 +12,9 @@ itself) ends by writing `.cache/findings.sqlite`, in one transaction: a check
 cut short leaves the one before it. The file has three tables:
   - run: one row, when the check began and ended, how long it took, which
     tools made it, and that it was whole;
-  - findings: one row each (record id, path, code, severity, message), and
-    `names`, the ids of the records it is about;
+  - findings: one row each (record id, path, code, severity, message),
+    `names`, the ids of the records it is about, and `missing`, the file it
+    says is not on the disk;
   - files: each record file and its time as the check began, so a file saved,
     added, moved or deleted since is known without opening any other.
 
@@ -25,6 +26,7 @@ CODE MAP
   files_now               - the record files and their times, from a listing
   made                    - a LastCheck from a check that has just run
   save / load             - the file, written and read
+  _sound                  - whether what was read can be what `save` wrote
   kept_for_today          - the kept check, or None when it is time to run one
   _named_by               - the ids that a few changed files hold and name
   when_text / describe    - the plain words about its age
@@ -38,6 +40,7 @@ from __future__ import annotations
 import datetime
 import os
 import sqlite3
+import sys
 import time
 from pathlib import Path
 from typing import NamedTuple
@@ -52,16 +55,21 @@ from _lib import (
 )
 
 CHECK_FILE = '.cache/findings.sqlite'
-_VERSION = 1
+_VERSION = 2
 # A check quicker than this is run again each time: nobody minds the wait, and
 # a fresh answer needs no words about its age.
 QUICK_SECONDS = 15
 OLD_AFTER_DAYS = 7
+# How long to wait for another program that holds the file, once to read it and
+# once to write it: two seconds at most for one command.
+WAIT_SECONDS = 1
+# How many missing files are looked for again when a kept check is shown.
+LOOK_AGAIN_FOR = 300
 
 _TABLES = """
 CREATE TABLE run(began REAL, ended REAL, seconds REAL, tools TEXT, whole INTEGER);
 CREATE TABLE findings(record_id TEXT, path TEXT, code TEXT, severity TEXT, message TEXT,
-  names TEXT);
+  names TEXT, missing TEXT);
 CREATE TABLE files(path TEXT PRIMARY KEY, mtime REAL);
 """
 
@@ -74,6 +82,7 @@ class KeptFinding(NamedTuple):
     severity: str
     message: str
     names: str       # ids of the records it is about, separated by spaces
+    missing: str = ''  # the file it says is not on the disk
 
 
 class LastCheck(NamedTuple):
@@ -85,6 +94,8 @@ class LastCheck(NamedTuple):
     left_out: list[KeptFinding] | tuple = ()   # on what has changed since: may be over
     changed: int = 0                   # records changed since
     settings_changed: bool = False     # fha.yaml has changed since
+    back: int = 0                      # missing files that are on the disk again
+    not_looked_for: int = 0            # missing files past `LOOK_AGAIN_FOR`
     live: bool = False                 # it ran just now, for this answer
 
     def as_dict(self) -> dict:
@@ -143,7 +154,7 @@ def made(archive_root: Path, seconds: float, findings: list, registry) -> LastCh
         names = {normalize_id(m.group(0)) for m in ID_RE.finditer(f.message)}
         names |= {registry.claim_ids[n] for n in names if n in registry.claim_ids}
         rows.append(KeptFinding(rid, f.path, f.code, f.severity, f.message,
-                                ' '.join(sorted(names | {rid} - {''}))))
+                                ' '.join(sorted(names | {rid} - {''})), f.missing))
     return LastCheck(time.time(), seconds, _tools(), rows, live=True)
 
 
@@ -153,12 +164,14 @@ def save(archive_root: Path, check: LastCheck, files: dict[str, float]) -> str:
     path = archive_root / CHECK_FILE
     if not path.parent.is_dir():
         return ''   # no index yet either: there is nothing to answer quickly from
-    rows = [f._replace(path=_key(f.path, archive_root)) for f in check.findings]
+    rows = [f._replace(path=_key(f.path, archive_root),
+                       missing=_key(f.missing, archive_root) if f.missing else '')
+            for f in check.findings]
     # A finding can be on a file that is no record (AGENTS.md, a folder).
     watched = {f.path: _mtime(archive_root / f.path) for f in rows if f.path != '.'} | files
     for again in (True, False):
         try:
-            conn = sqlite3.connect(str(path), timeout=30, isolation_level=None)
+            conn = sqlite3.connect(str(path), timeout=WAIT_SECONDS, isolation_level=None)
             try:
                 conn.execute('BEGIN IMMEDIATE')
                 for table in ('run', 'findings', 'files'):
@@ -168,7 +181,7 @@ def save(archive_root: Path, check: LastCheck, files: dict[str, float]) -> str:
                 conn.execute('INSERT INTO run VALUES (?,?,?,?,1)',
                              (check.ended - check.seconds, check.ended, check.seconds,
                               check.tools))
-                conn.executemany('INSERT INTO findings VALUES (?,?,?,?,?,?)', rows)
+                conn.executemany('INSERT INTO findings VALUES (?,?,?,?,?,?,?)', rows)
                 conn.executemany('INSERT INTO files VALUES (?,?)', watched.items())
                 conn.execute(f'PRAGMA user_version={_VERSION}')
                 conn.execute('COMMIT')
@@ -191,12 +204,13 @@ def save(archive_root: Path, check: LastCheck, files: dict[str, float]) -> str:
 
 def load(archive_root: Path) -> LastCheck | None:
     """The kept check, with what it said about records changed since moved to
-    `left_out`; None when there is none that can be read."""
+    `left_out`, and what it said is missing and is back on the disk; None when
+    there is none that can be read."""
     path = archive_root / CHECK_FILE
     if not path.is_file():
         return None
     try:
-        conn = sqlite3.connect(str(path), timeout=30, isolation_level=None)
+        conn = sqlite3.connect(str(path), timeout=WAIT_SECONDS, isolation_level=None)
         try:
             conn.execute('BEGIN')   # one run's rows, even while another is written
             if conn.execute('PRAGMA user_version').fetchone()[0] != _VERSION:
@@ -206,9 +220,13 @@ def load(archive_root: Path) -> LastCheck | None:
             then = dict(conn.execute('SELECT path, mtime FROM files'))
         finally:
             conn.close()
-    except (sqlite3.Error, TypeError):
+    except (sqlite3.Error, TypeError) as exc:
+        if getattr(exc, 'sqlite_errorcode', None) in (sqlite3.SQLITE_BUSY,
+                                                      sqlite3.SQLITE_CANTOPEN):
+            print('NOTE: another program is using the file that holds the last whole check '
+                  f'({CHECK_FILE}), so this command goes on without it.', file=sys.stderr)
         return None
-    if run is None:
+    if run is None or not _sound(run, rows, then):
         return None
 
     now = files_now(archive_root)
@@ -218,13 +236,40 @@ def load(archive_root: Path) -> LastCheck | None:
     # A folder of records (a couple's folder, say) changes with a file in it.
     folders = {p.as_posix() for c in changed for p in Path(c).parents} - {'.'}
     standing, left_out = [], []
+    looked_for = back = not_looked_for = 0
     for f in rows:
         gone = f.path in changed or f.path in folders or not about.isdisjoint(f.names.split())
+        if f.missing and not gone:
+            if looked_for < LOOK_AGAIN_FOR:
+                looked_for += 1
+                gone = (archive_root / f.missing).exists()
+                back += gone
+            else:
+                not_looked_for += 1
         (left_out if gone else standing).append(
             f._replace(path=str(archive_root / f.path)))
     records = {_id_in_name(p) or p for p in changed if p.endswith(('.md', '.yaml'))}
     return LastCheck(*run, findings=standing, left_out=left_out, changed=len(records),
-                     settings_changed='fha.yaml' in changed)
+                     settings_changed='fha.yaml' in changed,
+                     back=back, not_looked_for=not_looked_for)
+
+
+def _sound(run: tuple, rows: list[KeptFinding], then: dict) -> bool:
+    """Whether every value read is of the kind `save` writes. A file that
+    opens can still hold nonsense (another program, a half-repaired disk), and
+    a check with one impossible value in it is no check to go by."""
+    ended, seconds, tools = run
+    words = [tools, *(value for row in rows for value in row), *then]
+    numbers = [ended, seconds, *(mtime for mtime in then.values() if mtime is not None)]
+    if not (all(isinstance(w, str) and '\0' not in w for w in words)
+            and all(isinstance(n, (int, float)) for n in numbers)
+            and all(f.severity in ('E', 'W') for f in rows)):
+        return False
+    try:
+        datetime.datetime.fromtimestamp(ended).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return False   # no date at all
+    return True
 
 
 def kept_for_today(archive_root: Path) -> LastCheck | None:
@@ -306,7 +351,10 @@ def out_of_date(check: LastCheck, now: float | None = None) -> str:
         return 'It was made by another version of the tools'
     if check.settings_changed:
         return 'The settings in fha.yaml have changed since'
-    if (now or time.time()) - check.ended > OLD_AFTER_DAYS * 86400:
+    age = (now or time.time()) - check.ended
+    if age < 0:
+        return "By this computer's clock its date is still to come"
+    if age > OLD_AFTER_DAYS * 86400:
         return 'The check is more than seven days old'
     return ''
 
@@ -314,12 +362,21 @@ def out_of_date(check: LastCheck, now: float | None = None) -> str:
 def describe(check: LastCheck, command: str = 'fha lint') -> str:
     """The sentences the report and doctor print about a kept check."""
     text = f'Last whole check: {when_text(check.ended)}.'
+    since = []
     if check.changed:
-        text += (' 1 record has changed since' if check.changed == 1
-                 else f' {check.changed} records have changed since')
-        if check.left_out:
-            text += (f', so {len(check.left_out)} finding(s) about what changed are left out '
-                     'until the next check')
-        text += '.'
+        since.append('1 record has changed since' if check.changed == 1
+                     else f'{check.changed} records have changed since')
+    if check.back:
+        since.append('1 missing file is back' if check.back == 1
+                     else f'{check.back} missing files are back')
+    news = ' and '.join(since)
+    if check.left_out:
+        news += ((', so ' if news else '') + f'{len(check.left_out)} finding(s) about what '
+                 'changed are left out until the next check')
+    if news:
+        text += f' {news}.'
+    if check.not_looked_for:
+        text += (f' Only {LOOK_AGAIN_FOR} of the missing files were looked for again, '
+                 'so more may be back.')
     why = out_of_date(check)
     return text + (f' {why}: run `{command}` for a new one.' if why else '')

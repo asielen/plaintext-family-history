@@ -40740,13 +40740,16 @@ VENDOR_DIR = '.fha'
 class Finding:
     """A single lint finding (error or warning)."""
 
-    __slots__ = ('severity', 'code', 'path', 'message')
+    __slots__ = ('severity', 'code', 'path', 'message', 'missing')
 
-    def __init__(self, severity: str, code: str, path: str | Path, message: str):
+    def __init__(self, severity: str, code: str, path: str | Path, message: str,
+                 missing: str | Path = ''):
         self.severity = severity   # 'E' or 'W'
         self.code = code           # e.g. 'E001', 'W101'
         self.path = str(path)
         self.message = message
+        # The file it says is not on the disk: it is over once that is back.
+        self.missing = str(missing)
 
     def __str__(self) -> str:
         return f'{self.severity} {self.code} {self.path}: {self.message}'

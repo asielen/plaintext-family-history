@@ -437,11 +437,11 @@ class ChangedSinceTests(ExampleCase):
         self.assertIn('E018 agent-instruction drift', said())
         agents.write_text('Then run fha person promote-this.\n', encoding='utf-8')
         os.utime(agents, (1_800_000_000, 1_800_000_000))
+        self.assertNotIn('E018 agent-instruction drift', said())
+        self.assertIn('E018 findings: ⚠ the instruction files have changed since', said())
+        self.keep()
         self.assertIn('E018 findings: none', said())
 
-
-class FreshListTests(ExampleCase):
-    """Two lists come from the index, so a kept check never dates them."""
     def lint_line(self) -> tuple[str, dict]:
         """Doctor's `lint:` line and that check as data."""
         data = quietly(doctor.run_doctor, self.root, self.config).data
@@ -527,6 +527,9 @@ class FreshListTests(ExampleCase):
                           last_check.describe(check))
 
 
+class FreshListTests(ExampleCase):
+    """Two lists come from the index, so a kept check never dates them."""
+
     def test_both_lists_know_what_was_saved_a_minute_ago(self) -> None:
         self.keep()
         self.report()
@@ -553,6 +556,18 @@ class FreshListTests(ExampleCase):
         self.assertNotIn('Breton County clerk', '\n'.join(result['sections']['records-to-get']))
         self.assertEqual(result['sections']['needs-details'], [])
         assert_matches_full_rebuild(self, self.root, self.config)
+
+    def test_a_title_and_a_file_that_are_the_word_none(self) -> None:
+        path = self.root / 'sources/other/none_s-0000000001.md'
+        path.write_text('---\nid: s-0000000001\ntitle: None\nsource_type: other\n'
+                        'needs_info: true\noriginal: Easton library\nfiles:\n  - file: None\n'
+                        '---\n', encoding='utf-8')
+        result = self.report()
+        _findings, registry = lint._run_lint_core(self.root, self.config)
+        wanted = lint.sources_needing_details(registry)[0]
+        self.assertTrue(wanted.startswith('None, s-0000000001 (None): '), wanted)
+        self.assertEqual(result['sections']['needs-details'][0], f'- {wanted}')
+        self.assertIn('  - None [s-0000000001]', result['sections']['records-to-get'])
 
     def test_an_empty_title_reads_as_none(self) -> None:
         path = self.root / 'sources/other/empty_s-0000000001.md'
@@ -609,7 +624,54 @@ class KeptFileTests(ExampleCase):
                 self.assertEqual(quietly(doctor.run_doctor, self.root, self.config)
                                  .data['checks'][-1]['id'], 'backup')
 
+    def test_impossible_values_are_no_check_at_all(self) -> None:
+        self.keep()
+        path = self.root / last_check.CHECK_FILE
+        good = path.read_bytes()
+        for sql, value in (('UPDATE findings SET names = ?', None),
+                           ('UPDATE findings SET message = ?', b'\xff'),
+                           ('UPDATE findings SET severity = ?', 'X'),
+                           ('UPDATE findings SET path = ?', 'a\0b'),
+                           ('UPDATE files SET path = ? WHERE rowid = 1', None),
+                           ('UPDATE files SET mtime = ? WHERE rowid = 1', 'noon'),
+                           ('UPDATE run SET seconds = ?', None),
+                           ('UPDATE run SET tools = ?', None),
+                           ('UPDATE run SET ended = ?', 1e300)):
+            with self.subTest(sql=sql):
+                path.write_bytes(good)
+                alter(self.root, sql, value)
+                self.assertIsNone(last_check.load(self.root))
+        path.write_bytes(good)
+        alter(self.root, 'UPDATE findings SET names = NULL')
+        self.assertIn(THOMAS_GAP, self.report()['markdown'])
+
+    def test_a_file_another_program_holds_is_done_without(self) -> None:
+        self.keep()
+        waits: list[float] = []
+        connect = sqlite3.connect
+
+        def watched(database, *args, **kwargs):
+            if str(database).endswith('findings.sqlite'):
+                waits.append(kwargs['timeout'])
+            return connect(database, *args, **kwargs)
+        holder = connect(self.root / last_check.CHECK_FILE, isolation_level=None)
+        err = io.StringIO()
+        try:
+            holder.execute('BEGIN EXCLUSIVE')
+            with mock.patch.object(sqlite3, 'connect', watched), contextlib.redirect_stderr(err):
+                data = doctor.run_doctor(self.root, self.config).data
+        finally:
+            holder.close()
+        self.assertTrue(data['last_check']['live'])
+        self.assertEqual(len(waits), 2)      # once to read, once to write
+        self.assertLessEqual(sum(waits), 2)
+        self.assertIn('another program is using the file', err.getvalue())
+
     def test_two_at_once_leave_one_whole_check(self) -> None:
+        # Many writers on a slow disk: this asks who wins, not who waits.
+        patience = mock.patch.object(last_check, 'WAIT_SECONDS', 30)
+        patience.start()
+        self.addCleanup(patience.stop)
         _f, _r, check = lint.whole_check(self.root, self.config)
         one = check.findings[0]
         problems: list = []
@@ -641,18 +703,6 @@ class KeptFileTests(ExampleCase):
 
 
 class WordsTests(unittest.TestCase):
-    def test_a_title_and_a_file_that_are_the_word_none(self) -> None:
-        path = self.root / 'sources/other/none_s-0000000001.md'
-        path.write_text('---\nid: s-0000000001\ntitle: None\nsource_type: other\n'
-                        'needs_info: true\noriginal: Easton library\nfiles:\n  - file: None\n'
-                        '---\n', encoding='utf-8')
-        result = self.report()
-        _findings, registry = lint._run_lint_core(self.root, self.config)
-        wanted = lint.sources_needing_details(registry)[0]
-        self.assertTrue(wanted.startswith('None, s-0000000001 (None): '), wanted)
-        self.assertEqual(result['sections']['needs-details'][0], f'- {wanted}')
-        self.assertIn('  - None [s-0000000001]', result['sections']['records-to-get'])
-
     def test_when(self) -> None:
         now = datetime.datetime(2026, 12, 24, 9, 0)
         for then, words in (
@@ -670,6 +720,8 @@ class WordsTests(unittest.TestCase):
         for change, words in (
                 ({'ended': time.time() - 8 * 86400}, 'The check is more than seven days old'),
                 ({'tools': 'older'}, 'It was made by another version of the tools'),
+                ({'ended': time.time() + 400 * 86400},
+                 "By this computer's clock its date is still to come"),
                 ({'settings_changed': True}, 'The settings in fha.yaml have changed since')):
             self.assertIn(f'{words}: run `fha lint` for a new one.',
                           last_check.describe(check._replace(**change)))
