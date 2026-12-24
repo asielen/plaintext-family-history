@@ -16413,23 +16413,32 @@ class PageTextCache:
     Disposable like everything in `.cache/`: delete it and the next search
     rebuilds it. A missing, read-only or damaged cache only costs speed - the
     page is parsed as before and the search answers the same.
+
+    A damaged cache is noticed where the bad part is read, and started afresh
+    then. `check_whole=True` reads the whole file through once to look for
+    damage: minutes on a large archive, so only the full `fha index` asks.
     """
 
-    def __init__(self, archive_root: Path) -> None:
+    def __init__(self, archive_root: Path, check_whole: bool = False) -> None:
         self.conn: sqlite3.Connection | None = None
-        path = Path(archive_root) / '.cache' / 'page-text.sqlite'
+        self._path = Path(archive_root) / '.cache' / 'page-text.sqlite'
+        self._started_afresh = False
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.parent.mkdir(parents=True, exist_ok=True)
         except OSError:
             return
+        self._open(check_whole)
+
+    def _open(self, check_whole: bool = False) -> None:
         # A damaged cache file (a crash mid-write, a bad disk sector) would
         # otherwise make every search re-read every page, forever. It is
         # disposable, so it is deleted and started afresh, once.
+        path = self._path
         for _attempt in range(2):
             conn = None
             try:
                 conn = sqlite3.connect(str(path))
-                self._prepare(conn)
+                self._prepare(conn, check_whole)
                 self.conn = conn
                 return
             except sqlite3.OperationalError:
@@ -16448,9 +16457,9 @@ class PageTextCache:
                     return
 
     @staticmethod
-    def _prepare(conn: sqlite3.Connection) -> None:
-        """Check the file is a sound cache of this version, or make it one."""
-        if conn.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
+    def _prepare(conn: sqlite3.Connection, check_whole: bool) -> None:
+        """Check the file is a cache of this version, or make it one."""
+        if check_whole and conn.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
             raise sqlite3.DatabaseError('page-text cache is damaged')
         if conn.execute('PRAGMA user_version').fetchone()[0] != _PAGE_TEXT_CACHE_VERSION:
             conn.execute('DROP TABLE IF EXISTS page_text')
@@ -16459,41 +16468,56 @@ class PageTextCache:
             'CREATE TABLE IF NOT EXISTS page_text ('
             'path TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, text TEXT)')
 
-    def _cached(self, path: Path, st: os.stat_result) -> str | None:
+    def _start_afresh(self) -> None:
+        """Delete a cache file found damaged while in use and begin a new one.
+        Once per run: damaged again, the disk is bad, and the rest of the run
+        reads its pages with no cache."""
+        self.conn.close()
+        self.conn = None
+        if self._started_afresh:
+            return
+        self._started_afresh = True
+        try:
+            for name in (self._path.name, self._path.name + '-journal'):
+                self._path.with_name(name).unlink(missing_ok=True)
+        except OSError:
+            return   # another program has it open (Windows)
+        self._open()
+
+    def _execute(self, sql: str, values: tuple) -> tuple | None:
+        """Run one statement and return its first row; None when there is no
+        row or the cache cannot be used."""
         if self.conn is None:
             return None
         try:
-            row = self.conn.execute(
-                'SELECT mtime_ns, size, text FROM page_text WHERE path = ?',
-                (os.path.abspath(path),)).fetchone()
-        except sqlite3.Error:
+            return self.conn.execute(sql, values).fetchone()
+        except sqlite3.OperationalError:
+            return None   # read-only, locked or full: the page is parsed instead
+        except sqlite3.DatabaseError:
+            self._start_afresh()   # SQLite read a damaged part of the file
             return None
-        if row and row[0] == st.st_mtime_ns and row[1] == st.st_size:
-            return row[2] or ''
-        return None
 
     def is_fresh(self, path: Path) -> bool:
-        """Is this page's text already kept, unchanged since it was read?"""
+        """Is this page's text already kept, unchanged since it was read?
+
+        Leaves the text itself on the disk: it is most of the cache file."""
         try:
-            return self._cached(path, Path(path).stat()) is not None
+            st = Path(path).stat()
         except OSError:
             return True   # a page that cannot be read costs no parsing
+        return self._execute('SELECT mtime_ns, size FROM page_text WHERE path = ?',
+                             (os.path.abspath(path),)) == (st.st_mtime_ns, st.st_size)
 
     def text(self, path: Path) -> str:
         """The page's searchable text, parsed only when it changed. Raises OSError."""
         st = Path(path).stat()   # before reading: a save in between reads as changed
         key = os.path.abspath(path)
-        cached = self._cached(path, st)
-        if cached is not None:
-            return cached
+        row = self._execute('SELECT mtime_ns, size, text FROM page_text WHERE path = ?', (key,))
+        if row and row[:2] == (st.st_mtime_ns, st.st_size):
+            return row[2] or ''
         text = read_searchable_text(path)
-        if self.conn is not None:
-            try:
-                self.conn.execute(
-                    'INSERT OR REPLACE INTO page_text VALUES (?, ?, ?, ?)',
-                    (key, st.st_mtime_ns, st.st_size, text))
-            except sqlite3.Error:
-                pass   # read-only or full: the answer is unchanged, only slower
+        self._execute('INSERT OR REPLACE INTO page_text VALUES (?, ?, ?, ?)',
+                      (key, st.st_mtime_ns, st.st_size, text))
         return text
 
     def forget_all_but(self, keep: set[str]) -> None:
@@ -16522,16 +16546,24 @@ class PageTextCache:
 
 def warm_page_text_cache(
     archive_root: Path, fha_config: dict, on_many=None, many: int = 20,
+    only: list[Path] | None = None,
 ) -> int:
     """Read every new or changed saved page into the page cache. Returns how many.
+
+    `only` names the files to look at, for a quick update that knows which
+    sources changed: no other source's page is looked at, the cache is not
+    checked for damage as a whole, and no page is dropped from it. Nothing is
+    lost by that. A search takes its pages from the documents folder and
+    compares each one's size and date, so a page replaced by hand is read
+    again then, and the words of a deleted one are never found.
 
     The `fha index` command runs this (`fha serve` and `fha report` rebuild
     through build_index and do not), and the capture and filing skills run
     `fha index` afterwards, so the first search after a batch of captured
     records is as fast as the next one
     rather than spending half a minute reading the new pages while the person
-    at the keyboard wonders whether it has hung. Pages no longer in the
-    documents folder are dropped from the cache. Quiet, and never a failure:
+    at the keyboard wonders whether it has hung. Without `only`, pages no
+    longer in the documents folder are dropped from the cache. Quiet, and never a failure:
     a missing documents folder or a read-only `.cache/` just leaves the work
     to the search. `on_many(n)` is called first when more than `many` pages
     need reading, so the caller can say why this run takes longer.
@@ -16539,9 +16571,10 @@ def warm_page_text_cache(
     docs = resolve_path('documents', fha_config, archive_root)
     if not docs.is_dir():
         return 0
-    pages = [p for p in walk_documents(docs) if is_markup_text_file(p)]
-    cache = PageTextCache(archive_root) if pages or (
-        Path(archive_root) / '.cache' / 'page-text.sqlite').exists() else None
+    whole = only is None
+    pages = [p for p in (walk_documents(docs) if whole else only) if is_markup_text_file(p)]
+    cache = PageTextCache(archive_root, check_whole=whole) if pages or (whole and (
+        Path(archive_root) / '.cache' / 'page-text.sqlite').exists()) else None
     if cache is None or cache.conn is None:
         return 0
     read = 0
@@ -16555,7 +16588,8 @@ def warm_page_text_cache(
                 read += 1
             except OSError:
                 continue
-        cache.forget_all_but({os.path.abspath(p) for p in pages})
+        if whole:
+            cache.forget_all_but({os.path.abspath(p) for p in pages})
     finally:
         cache.close()
     return read
