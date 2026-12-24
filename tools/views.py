@@ -6814,7 +6814,7 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
             skipped += 1
             break
         profile = _profile_path_for(conn, pid, archive_root)
-        as_read = profile is not None and size_and_time(profile) == seen[profile]
+        as_read = profile is not None and size_and_time(profile) == seen.get(profile)
         for fn, label in (_per_person if pid in companion_ids else ()):
             for fmt_pass in fmt_passes:
                 out = _generate_or_warn(

@@ -31,7 +31,8 @@ import turns  # noqa: E402
 import undo  # noqa: E402
 import views  # noqa: E402
 from test_turns import WithRecords  # noqa: E402
-from test_undo_commands import MARGARET, THOMAS, THOMAS_RECORD, Keyboard, change, run  # noqa: E402
+from test_undo_commands import (  # noqa: E402
+    CALEB, MARGARET, THOMAS, THOMAS_RECORD, Keyboard, change, run)
 from test_undo_parts import LETTERS, Letters, file_one  # noqa: E402
 from test_undo_random import MadeUpCommand, made_up_exiftool, photograph  # noqa: E402
 
@@ -229,6 +230,13 @@ class TestTheLongCommands(WithRecords):
                 self.assertEqual((code, roster in self.record()), (0, True), said)
                 self.assertIn(read, run(self.archive, 'index --changed')[1])
         self.assertIn('also_known_as: [Tom, Ned]', self.record())
+
+    def test_a_page_that_got_another_place(self):
+        """The refresh comes to somebody whose record another command has just moved."""
+        with self.waiting(f'person promote {CALEB}'):
+            code, said = run(self.archive, f'views refresh --around {CALEB} --degrees 0')
+        self.assertEqual(code, 0, said)
+        self.assertIn('Generated 2 view file(s).', said)
 
     # When the other one asks something and nobody answers, the long one stops
     # between two things, and says what it has not come to.

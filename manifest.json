@@ -2878,7 +2878,7 @@
     {
       "path": ".fha/tools/views.py",
       "category": "operating",
-      "sha256": "56adc2ad8e41cbc510bf820f4b7df902b51c3c9d2754ca71286fa71dceb7b9ab",
+      "sha256": "6a6712c54337d691a58f4b7a247629a20fdc14f75541b720c19ed38fc8146f95",
       "spec_version": "2.96",
       "src": "tools/views.py"
     },
