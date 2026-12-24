@@ -124,6 +124,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from _lib import (
     EXIT_CLEAN,
+    BARE_FILE_BODY,
     HeldFiles,
     same_file_bytes,
     same_place,
@@ -860,7 +861,7 @@ def _resolve_recipe_result(
             bits = [result.title.rstrip('.'), result.repository]
             result.citation = '. '.join(b for b in bits if b) + f'. {url}'
         if not result.body.strip():
-            result.body = '*(no notes came with this file)*'
+            result.body = BARE_FILE_BODY
 
     return recipe_name, result
 

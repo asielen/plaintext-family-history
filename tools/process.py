@@ -270,6 +270,7 @@ from _lib import (
     EXIT_FAILURE,
     EXIT_WARNINGS,
     Result,
+    BARE_FILE_BODY,
     JPEG_ALIAS_SUFFIXES,
     PHOTO_EXTENSIONS,
     PHOTO_FILING_FOLDER_DEFAULT,
@@ -1556,6 +1557,19 @@ def _find_sidecar(file_path: Path) -> Path | None:
     return sidecar if sidecar.is_file() else None
 
 
+def _notes_say_something(notes: Path, file_path: Path) -> bool:
+    """Whether a file's notes hold more than `fha capture` writes beside a scan
+    dropped in with nothing else: its file name as the title, its type, and the
+    mark that its details are still to come. Notes that cannot be read do."""
+    try:
+        meta, body = _read_sidecar(notes)
+    except ProcessError:
+        return True
+    return (body not in ('', BARE_FILE_BODY)
+            or bool(meta.keys() - {'title', 'source_type', 'original_filename', 'needs_info', 'needs_info_reason'})
+            or _title_from_name(str(meta.get('title') or file_path.stem)) != _title_from_name(file_path.stem))
+
+
 def _is_sidecar_path(file_path: Path) -> bool:
     """True when `file_path` is a source-stub sidecar (`{stem}.notes.md`)."""
     return file_path.name.lower().endswith('.notes.md')
@@ -1658,7 +1672,7 @@ def _find_back_sibling(file_path: Path) -> Path | None:
             f'{names} - which one is "the" back cannot be guessed. Rename or move '
             'aside all but the intended one, then re-run.'
         )
-    if matches and _find_sidecar(matches[0]) is not None:
+    if matches and (notes := _find_sidecar(matches[0])) is not None and _notes_say_something(notes, matches[0]):
         raise ProcessError(
             f'{matches[0].name} has notes of its own, which the record of {file_path.name} would '
             f'lose. Put them in {file_path.stem}.notes.md, or file {matches[0].name} by itself first.'
@@ -3015,8 +3029,10 @@ def process_document(
     # file's bytes actually are right now.
     if back_sibling is None:
         back_sibling = _find_back_sibling(on_disk)
+    back_notes = None
     if back_sibling is not None and back_sibling.exists():
         _refuse_if_document_belongs_elsewhere(back_sibling, again, role='the back scan beside it')
+        back_notes = _find_sidecar(back_sibling)        # they say nothing (`_find_back_sibling`), and go
 
     # DNA sources always carry restricted: true and must live under
     # documents/dna/ (SPEC §8.5.5, lint E017) - refuse before scaffolding a
@@ -3190,6 +3206,8 @@ def process_document(
         undo.append((f'delete the half-written record {record_path.name}',
                      lambda: record_path.unlink(missing_ok=True)))
 
+        if back_notes is not None:
+            back_notes.unlink()
         if sidecar is not None:
             sidecar.unlink()
     except (KeyboardInterrupt, SystemExit):
@@ -9394,15 +9412,17 @@ def _run_process(args: argparse.Namespace) -> int:
                         _refuse_if_document_belongs_elsewhere(back_src, lost, role='the back scan beside it')
                         # Same resolved classification as the primary's own
                         # relocation just above (relocate_type, not the raw
-                        # --type) - see that call's comment. A back sibling
-                        # carries no sidecar of its own to hint from, so
-                        # without this it silently lost the primary's hint
-                        # and could land in the wrong root (#1 above).
+                        # --type) - see that call's comment. Without this the
+                        # back lost the primary's hint and could land in the
+                        # wrong root (#1 above). The notes `fha capture` wrote
+                        # beside a bare scan leave the inbox with it, so what
+                        # they say it was saved as is read first.
+                        back_original_name = _attached_original_name(
+                            back_src, back_src.with_name(jpeg_filing_name(back_src)))
                         back_sibling, _, back_relocate_undo = _relocate_from_inbox(
-                            archive_root, fha_config, back_src, None,
-                            source_type=relocate_type, dry_run=dry_run,
+                            archive_root, fha_config, back_src, _find_sidecar(back_src),
+                            source_type=relocate_type, dry_run=dry_run, kind='document',
                         )
-                        back_original_name = _attached_original_name(back_src, back_sibling)
                     rc = process_document(
                         archive_root, fha_config, file_path,
                         source_type=source_type or _DEFAULT_DOCUMENT_TYPE,

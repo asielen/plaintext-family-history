@@ -4549,6 +4549,10 @@ PICTURE_SUFFIXES: frozenset[str] = JPEG_SUFFIXES | {
 PHOTO_EXTENSIONS: frozenset[str] = PICTURE_SUFFIXES | CAMERA_RAW_SUFFIXES
 
 
+# What `fha capture` writes as the notes of a photo or scan that came with none.
+BARE_FILE_BODY = '*(no notes came with this file)*'
+
+
 def jpeg_filing_name(path: str | Path) -> str:
     """The name a file coming into the archive is filed under.
 
