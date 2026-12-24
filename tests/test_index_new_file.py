@@ -580,6 +580,19 @@ class NewIndexFileTests(unittest.TestCase):
         self.assertEqual(self.finds_bees(), 1)
         assert_matches_full_rebuild(self, self.root, {})
 
+    # Memory
+
+    def test_a_rebuild_keeps_to_the_memory_it_is_given(self):
+        # What no longer fits in memory is written to the new file before the
+        # rebuild is done. SQLite has no other way to say how much it holds.
+        with mock.patch.object(index, '_INDEX_CACHE_KB', 1024):
+            old, new = index._start_new_index(self.db)
+        self.addCleanup(old.close)
+        self.addCleanup(new.close)
+        new.executemany('INSERT INTO citations VALUES (?,?,?,?)',
+                        (('x' * 900, 's', f'notes/{i}.md', i) for i in range(5_000)))
+        self.assertGreater((self.cache / 'index-new.sqlite').stat().st_size, 3_000_000)
+
     # Large pages
 
     def page_bytes(self, name: str = 'index.sqlite') -> int:
