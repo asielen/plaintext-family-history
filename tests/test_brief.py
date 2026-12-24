@@ -177,6 +177,17 @@ class OneRecordTests(unittest.TestCase):
         self.assertEqual(not_these, {SON: 'not born yet, born 1873', OLD: 'dead before, died 1811'})
         self.assertEqual([e['because'] for e in who['carry'] if e['id'] == OLD], [['c-h000000004']])
 
+    def test_an_empty_namesake_is_not_taken_for_the_husband(self) -> None:
+        """The record says "Thomas Hartley", as records do of Thomas Edward Hartley.
+        Beside him an empty record of exactly that name, whose age would allow it."""
+        empty = 'p-h000000008'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _hartleys(tmp)
+            _person(root, empty, 'Thomas Hartley', 'living: false\nbirth: 1845~\n')
+            _index(root)
+            who = _ask(root, {'who': ['Thomas Hartley', 'Margaret Cole'], 'year': '1871', 'kind': 'marriage'})[0]['who'][0]
+        self.assertEqual([(e['id'], e['sure']) for e in who['carry'] if e['fits']], [(THOMAS, False), (empty, False)])
+
     def test_a_death_of_another_year_is_somebody_elses(self) -> None:
         a = self.ask(who=['Thomas Hartley'], year='1944', kind='death')
         self.assertEqual(a['who'][0]['carry'][0]['id'], SON)
@@ -226,8 +237,16 @@ class OneRecordTests(unittest.TestCase):
         self.assertEqual(self.ask(who=['Thomas Hartley'], place='Granton, Kansas')['where']['candidates'], [])
         other = self.ask(who=['Thomas Hartley'], place='Easton, Pennsylvania')['where']['candidates']
         self.assertEqual([p['agrees'] for p in other], [False])
+        # Nothing on the list says which state this one was in at every time.
+        unsure = self.ask(who=['Thomas Hartley'], place='Fairview, Nebraska', year='1871')
+        self.assertEqual([(p['id'], p['agrees']) for p in unsure['where']['candidates']], [(FAIRVIEW, None)])
+        self.assertFalse(unsure['who'][0]['carry'][0]['in_place'])
+        out = self.printed('--who', 'Thomas Hartley', '--place', 'Fairview, Nebraska')
+        self.assertIn(f'Fairview may be {FAIRVIEW} Fairview, Breton County, Kansas, USA', out)
+        self.assertIn(f'Fairview = {FAIRVIEW} ', self.printed('--who', 'Thomas Hartley', '--place', 'Fairview, Kans.'))
         street = self.ask(who=['Thomas Hartley'], place='9 Oak Lane, Fairview, Kansas')['where']
-        self.assertEqual((street['looked_up'], _ids(street['candidates'])[:1]), ('Fairview', [FAIRVIEW]))
+        self.assertEqual((street['looked_up'], [(p['id'], p['agrees']) for p in street['candidates']]),
+                         ('Fairview', [(FAIRVIEW, True)]))
 
     def test_living_and_private_names(self) -> None:
         a = self.ask(who=['Nell Quillfeather'], year='1990')
@@ -786,15 +805,42 @@ class NearNamesTests(unittest.TestCase):
         carry = self.ask(who=['Mary Ogden'], year='1885')['who'][0]['carry']
         self.assertEqual([(e['id'], e['sure']) for e in carry], [(MARY, False), (POLLY, False)])
 
-    def test_equals_stays_when_one_of_the_name_fits(self) -> None:
+    def test_equals_stays_when_one_who_goes_by_the_name_fits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = _near_names(tmp)
-            _source(root, 3, 'Fairview burials', '', [
-                _claim(20, 'death', 'John died', f'deceased: {FAIRVIEWER}', '1861')])
+
+            def fitting() -> list[tuple[str, bool]]:
+                carry = _ask(root, {'who': 'John Smithers', 'year': '1885', 'kind': 'census', 'place': 'Fairview'}
+                             )[0]['who'][0]['carry']
+                return [(e['id'], e['sure']) for e in carry if e['fits']]
+            deaths = [_claim(20, 'death', 'John died', f'deceased: {FAIRVIEWER}', '1861')]
+            _source(root, 3, 'Fairview burials', '', deaths)
             _index(root)
-            carry = _ask(root, {'who': 'John Smithers', 'year': '1885', 'kind': 'census', 'place': 'Fairview'}
-                         )[0]['who'][0]['carry']
-        self.assertEqual([(e['id'], e['sure']) for e in carry if e['fits']], [(EASTON, True), (JOHN_HENRY, False)])
+            self.assertEqual(fitting(), [(EASTON, False), (JOHN_HENRY, False)])      # he may be on the record too
+            deaths.append(_claim(21, 'death', 'John Henry died', f'deceased: {JOHN_HENRY}', '1862'))
+            _source(root, 3, 'Fairview burials', '', deaths)
+            _index(root)
+            self.assertEqual(fitting(), [(EASTON, True)])
+
+    def test_equals_does_not_rest_on_a_draft(self) -> None:
+        """The brief is asked again while the owner looks over the draft itself."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _near_names(tmp)
+            for status, sure in (('suggested', False), ('accepted', True)):
+                with self.subTest(status=status):
+                    _source(root, 4, 'Anna in the paper', '', [
+                        _claim(22, 'death', 'Mary died', f'deceased: {MARY}', '1899', status=status),
+                        _claim(23, 'death', 'Polly died', f'deceased: {POLLY}', '1860')])
+                    _index(root)
+                    who = _ask(root, {'who': 'Mary Ogden', 'year': '1899', 'kind': 'death'})[0]['who'][0]
+                    self.assertEqual([(e['id'], e['sure']) for e in who['carry'] if e['fits']], [(MARY, sure)])
+                with self.subTest(rules_a_namesake_out=status):
+                    _source(root, 5, 'Fairview burials', '', [
+                        _claim(24, 'death', 'John died', f'deceased: {FAIRVIEWER}', '1861', status=status),
+                        _claim(25, 'death', 'John Henry died', f'deceased: {JOHN_HENRY}', '1862')])
+                    _index(root)
+                    who = _ask(root, {'who': 'John Smithers', 'year': '1885', 'kind': 'census'})[0]['who'][0]
+                    self.assertEqual([(e['id'], e['sure']) for e in who['carry'] if e['fits']], [(EASTON, sure)])
 
 
 class AskedWrongTests(unittest.TestCase):

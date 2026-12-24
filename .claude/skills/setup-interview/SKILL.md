@@ -18,8 +18,8 @@ Right after `fha install`, once; `fha install`'s own "Next steps" points here. T
 
 - **Every `relationship`/`marriage` claim this skill drafts is `status: suggested`.** The informant is uniquely authoritative (he cannot be wrong about who his own parents, spouse, or children are), but the human's own review pass is still the only path to `accepted` (_STANDARD.md §3). The interview proposes; it never self-accepts.
 - **The person records it mints (himself and his named family) are not claims** and carry no `status:` field. Minting a stub, setting `sex:`, and setting `living:` are the same direct, confirmed-in-conversation writes `fha person new` / `set-sex` / `set-living` make everywhere else in this archive. They are gated by asking him plainly before writing, not by `fha claim`.
-- **Record the AI pass** as an entry in the interview source's `ai_passes:` frontmatter list before handing off (_STANDARD.md §3).
-- **Respect privacy** (_STANDARD.md §3): his immediate family is almost always living people, and `living:` defaults to `unknown` on a fresh stub. This skill sets it explicitly (true/false/unknown) for everyone it touches, because his own household is the case he can state with certainty. `sex:` gets the same treatment for the same reason, for everyone this skill touches and not only the newly minted: a `p-id` resolved via `fha find` never ran `fha person new`, so it never got `--sex` either, and needs its own `fha person set-sex` call.
+- **Record the AI pass** in the interview source's `ai_passes:` list before handing off (_STANDARD.md §3).
+- **Respect privacy** (_STANDARD.md §3): his immediate family is almost always living people, and `living:` defaults to `unknown` on a fresh stub. This skill sets it explicitly (true/false/unknown) for everyone it touches, because his own household is the case he can state with certainty. `sex:` gets the same treatment for the same reason, for everyone this skill touches and not only the newly minted: a person already in the archive gets a `fha person set-sex` call of their own.
 - **`root_person`/`root_generation` are written straight into `fha.yaml`**, which is documented as a plain, hand-editable file (SPEC §12.4). Unlike `places.yaml` or the index, nothing here needs a dedicated verb; it needs only a shown preview before the write.
 
 ## Flow
@@ -57,7 +57,7 @@ fha places candidates --include-suggested
 
 Ask his full name, and in the same breath: *"And for the tree's numbering: are you male, female, intersex, or would you rather I leave that blank?"* (`sex:` is what the Ahnentafel derivation reads to place a parent in the father or mother slot. Missing on the owner himself, it quietly throws off the whole tree's numbering.) A rough birth year is welcome but optional.
 
-- **Resolve first, never assume a blank slate:** run `fha find --sounds-like "<first given name> <surname>"` and `fha find --json "<first given name> <surname>" --kind person`, both every time. When neither finds him, run both once more with the surname alone and read the notes of anyone there who could be him, because a nickname may stand only in the notes. A session may be resuming, or he may already have a stub from other work. A clear match → confirm it's him and reuse that `p-id` for every step below. Several candidates → show them and let him pick. No match → mint on his confirmation:
+- **Resolve first, never assume a blank slate:** run `fha brief --who "<first given name> <surname>" "<surname>"`. When nobody has his name, read the notes of anyone of the surname who could be him, because a nickname may stand only in the notes. A session may be resuming, or he may already have a stub from other work. A clear match → confirm it's him and reuse that `p-id` for every step below. Several candidates → show them and let him pick. No match → mint on his confirmation:
   ```
   fha person new "<Full Name>" --sex <M|F|intersex|unknown> --birth "<rough year, if given>" --dry-run
   fha person new "<Full Name>" --sex <M|F|intersex|unknown> --birth "<rough year, if given>"
@@ -91,19 +91,8 @@ root_generation: children   # only if he chose that
 
 Ask, in plain sentences, and accept "I don't know" or "skip that one" at any point (_STANDARD.md §5): his **parents**, his **spouse(s)** (past or present; none is a fine answer), and his **children** (none is a fine answer). For each person: name, sex (for the same numbering reason as step 1; ask, don't assume), a rough birth year if he has one, and whether they're still living. If how he describes a parent isn't a straightforward biological tie ("she raised me but isn't my birth mother", "my dad adopted me at three"), translate that into the right `subtype:` (`adoptive`, `step`, `foster`, `social`, …, SPEC §8.2) rather than defaulting silently to `biological`.
 
-1. **Resolve every name first**, exactly as in step 1, with the same searches, before minting anything. Several candidates go to him as a pick, the same as an ambiguous name anywhere else in this archive.
-2. **Summarize the whole list back once** ("So: your parents are Richard and Linda Sample, your wife is Jane, and you have two kids, Emily and Michael. Everyone is still living except your dad, who passed away in 2015. Is that right?") and mint on that one confirmation, not a separate yes/no per person for a short list:
-   ```
-   fha person new "<Name>" [--surname <override>] --sex <M|F|intersex|unknown> --birth "<rough>" --dry-run
-   fha person new "<Name>" [--surname <override>] --sex <M|F|intersex|unknown> --birth "<rough>"
-   ```
-   A `duplicate-name` refusal (exit 3, nothing minted) names the record that already carries that name. Treat it as a step-1 match: show it and ask, and use that `p-id` if it is the same person. The real exception is a **father and son** (or mother and daughter) who share a name, such as "Roy Dodson" and his son "Roy Dodson": only once he has confirmed they are two people, mint the second with `--force`, and give the son his suffix in the name if the family uses one ("Roy Dodson Jr" files beside his father and needs no `--force` at all). Then, **for every person on the list, newly minted here or already found in step 1's resolve pass**, set `sex:`/`living:`/a given birth year explicitly. A resolved match never ran `fha person new`, so it never got `--sex`/`--birth`; this closes the same gap step 1 closes for the researcher himself:
-   ```
-   fha person set-sex <p-id> <M|F|intersex|unknown>
-   fha person set-living <p-id> true|false|unknown
-   fha person estimate <p-id> --birth "<rough, if given>"
-   ```
-   (Skip the `estimate` line for anyone he gave no year for.)
+1. **Look every name up first,** all of them in one `fha brief --who "<name>" "<name>" "<surname>"`, as in step 1. Several candidates go to him as a pick, the same as an ambiguous name anywhere else in this archive.
+2. **Summarize the whole list back once** ("So: your parents are Caleb and Chastina Hartley, your wife is Margaret, and you have two kids, Calvin and Ethel. Everyone is still living except your dad, who passed away in 2015. Is that right?"). That one confirmation is his yes to a record for each person who has none, not a separate yes/no per person for a short list. The records are written in item 5, with the facts.
 3. **Write up what he told you** as a plain dated note. This is the evidence file, not a hint wrapper, so it is a bare `.md`, not a `*.notes.md` sidecar. Organize it under short headings (Who I am / My parents / My spouse / My children) so the claim-drafting step below can cite a section by name:
    ```
    inbox/setup-interview-<slug of his name>.md
@@ -114,27 +103,55 @@ Ask, in plain sentences, and accept "I don't know" or "skip that one" at any poi
    fha process inbox/setup-interview-<slug>.md --type interview --title "Setup interview - <His Name>" --date <today>
    ```
    ```
-   fha source set <s-id> --repository "<His Name> (the researcher, self-reported at archive setup)" --citation "<who, what, when and how it was gathered, as a real sentence>" --add-person p-…,p-…
+   fha source set <s-id> --repository "<His Name> (the researcher, self-reported at archive setup)" --citation "<who, what, when and how it was gathered, as a real sentence>"
    ```
-   `--add-person` takes every person named this session. Then change one line by hand: `source_class: authored` (he is the informant *and* the record is written up from his own account, not a captured original; SPEC §8.5).
-5. **Record each claim with `fha claim new`.** It mints the id, writes the full shape and says who is who with `--role`; no record is opened. Pass `--status suggested` every time (the command's own default is `accepted`, which is his to say).
-   - **Parentage → `type: relationship`, never `type: birth`.** A birth claim's second person is as often an informant or a doctor as a parent; only an explicit `roles:` map says who is what, and asking him directly is how this skill gets one. One claim per child (including himself, as the child of his own parents), naming every parent he gave together:
-     ```
-     fha claim new --source <s-id> --type relationship --subtype biological --value "<Child>'s parents are <Parent A> and <Parent B>" --role child:p-child --role parent:p-parentA,p-parentB --status suggested --confidence high --information primary --evidence direct --anchor "'My parents' section" --notes "Self-reported by <His Name> during the setup interview."
-     ```
-     `--subtype` is what he actually described (`adoptive`, `step`, `foster`, `social`), and `--confidence` is `medium` or `low` if he hedged: translate the hedge, don't default it away.
-   - **A spousal bond → `type: marriage`** (SPEC's vital-significance type for a couple, scoped by `roles: spouse:`, not `type: relationship`), one per spouse he named:
-     ```
-     fha claim new --source <s-id> --type marriage --value "<Him> and <Spouse> are married" --persons p-him,p-spouse --status suggested --confidence high --information primary --evidence direct --anchor "'My spouse' section" --notes "Self-reported by <His Name> during the setup interview."
-     ```
-     Two people on a marriage are both recorded as spouses; no `--role` is needed.
+   Then change one line by hand: `source_class: authored` (he is the informant *and* the record is written up from his own account, not a captured original; SPEC §8.5).
+5. **Write the new people, every fact and the AI pass in one go,** with `drafts.yaml` in a temporary folder outside the archive:
+   ```yaml
+   - source: s-…
+     new_people:
+       father: {name: Caleb Hartley, sex: M, birth: about 1941}
+       mother: {name: Chastina Reed, sex: F}
+       wife: {name: Margaret Cole, sex: F}
+     facts:
+       - type: relationship
+         subtype: biological
+         value: <His Name>'s parents are Caleb Hartley and Chastina Reed
+         role: {child: p-…, parent: [father, mother]}
+         confidence: high
+         information: primary
+         evidence: direct
+         anchor: "'My parents' section"
+         notes: Self-reported by <His Name> during the setup interview.
+       - type: marriage
+         value: <His Name> and Margaret Cole are married
+         role: {spouse: [p-…, wife]}
+         confidence: high
+         information: primary
+         evidence: direct
+         anchor: "'My spouse' section"
+         notes: Self-reported by <His Name> during the setup interview.
+     ai_pass: {by: your model id, note: setup interview}
+   ```
+   ```
+   fha claim new --from-file drafts.yaml --dry-run
+   fha claim new --from-file drafts.yaml
+   ```
+   Every fact is written as `suggested`; accepting is his to do. The new ids are noted in the file, and the same command again finishes a stopped run. Someone he remembers later is a second file, or `fha person new` and one `fha claim new --source <s-id> --type relationship … --status suggested`.
+   - **Somebody "already has a record"** (nothing of the source is written): treat it as a step-1 match, show it and ask, and write that `p-…` in the facts if it is the same person. The real exception is a **father and son** (or mother and daughter) who share a name, such as "Calvin Hartley" and his son "Calvin Hartley": only once he has confirmed they are two people, give the second `force: true`, and give the son his suffix in the name if the family uses one ("Calvin Hartley Jr" files beside his father and needs no `force` at all). `surname:` sets the surname when the automatic split would get it wrong.
+   - **Parentage → `type: relationship`, never `type: birth`.** A birth claim's second person is as often an informant or a doctor as a parent; only an explicit part for each person says who is what, and asking him directly is how this skill gets one. One claim per child (including himself, as the child of his own parents), naming every parent he gave together. `subtype:` is what he actually described (`adoptive`, `step`, `foster`, `social`), and `confidence:` is `medium` or `low` if he hedged: translate the hedge, don't default it away.
+   - **A spousal bond → `type: marriage`** (SPEC's vital-significance type for a couple, not `type: relationship`), one per spouse he named.
    - `information: primary` / `evidence: direct` are not the generic interview default (TOOLING.md defaults interview claims to *low* confidence, because most interview content is hearsay about other people). They are the deliberate call for *this* narrow case: a person's own firsthand statement about who his own parents, spouse and children are is about as strong as non-documentary evidence gets. Keep `confidence: high` unless he actually hedges ("I think", "as far as I know"); then translate the hedge to `medium`/`low`, the same rule review-claims applies to any other claim.
    - Anything he says that doesn't map to a claim (how he met his spouse, a story about a parent) goes to `## Stories` or `## Notes`, the same routing rule as `process-source` step 7.
-6. **Record the AI pass:**
-   ```yaml
-   ai_passes:
-     - {date: <today>, by: {your-model-id}, task: claims,
-        note: "setup-interview relationship claims from the researcher's own account"}
+6. **Put everyone on the source and set who is living,** with the ids the run printed. The file cannot say who is living, and a new record starts as `unknown`:
+   ```
+   fha source set <s-id> --add-person p-…,p-…
+   fha person set-living <p-id> true|false|unknown
+   ```
+   Someone who was in the archive already also gets their sex and a given birth year this way, because the file sets those only for a new person:
+   ```
+   fha person set-sex <p-id> <M|F|intersex|unknown>
+   fha person estimate <p-id> --birth "<rough, if given>"
    ```
 
 ### 4. Write the family part of `START_HERE.md`
@@ -160,10 +177,8 @@ Say plainly what happens next: *"That's everything. I've drafted N facts from wh
 - Parentage is written **only** as a `relationship` claim with an explicit `roles: {child:, parent: […]}` map, never a `birth` claim.
 - A spousal bond is written as a `type: marriage` claim with `roles: {spouse: […]}`, the SPEC-correct type for a couple.
 - Every relationship/marriage claim drafted here is `status: suggested`; this skill **never** writes `status: accepted`, not even on facts the informant cannot be wrong about. That judgment belongs to `review-claims`, on his explicit word, the same as every other claim in this archive.
-- Every named person is resolved against the index (`fha find`) before minting, so no existing stub or curated record gets a silent duplicate.
+- Every named person is looked up (`fha brief`) before minting, so no existing stub or curated record gets a silent duplicate.
 - `living:` is set explicitly for every person this skill touches, not left at the `unknown` default; his own household is the case he can state with certainty.
-- `sex:` is set explicitly for every person this skill touches too, via its own `fha person set-sex` call, not only for the newly minted. A `p-id` resolved through `fha find` never ran `fha person new`, so a mint-time `--sex` never reaches it.
-- A given birth year gets the same treatment, via `fha person estimate --birth` on the resolved `p-id`, for the same reason.
 - `root_person`/`root_generation` are hand-edited into `fha.yaml` (a plain, documented-editable file), never into `places.yaml` or `.cache/`, which stay off-limits to hand-editing.
 - `root_generation: children` is written only when he actually chooses it; the unset default (`self`) is left unwritten, matching the template's own convention.
 - Any record ID written into prose (the source's `## Notes`, the hand-off sentence) is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only inside the claims-block YAML, frontmatter lists, and tool arguments (_STANDARD.md §11).

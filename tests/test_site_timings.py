@@ -32,7 +32,9 @@ _spec.loader.exec_module(site)
 class TimingFile(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.out, cls.result = example.example_site(site)
+        # A build of its own: the file tells of the last build of the archive, and the shared
+        # one may be older than another class's private preview, which has more pages.
+        cls.out, cls.result = example.example_site(site, copy=3)
         path = example._archive() / site_status.TIMINGS_FILE
         cls.path = path
         cls.data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
@@ -76,7 +78,7 @@ class TimingFile(unittest.TestCase):
         self.assertTrue(self.data['full'])
         self.assertEqual(self.data['passes'], 1)
         mode = self.data['mode']
-        self.assertTrue(mode)
+        self.assertEqual(mode, 'standalone')     # the build this class reads
         full = self.path.with_name(f'last-full-timings-{mode}.json')
         self.assertEqual(json.loads(full.read_text(encoding='utf-8')), self.data)
 

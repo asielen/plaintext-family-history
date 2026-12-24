@@ -77,9 +77,16 @@ class AttachingSkillsRunTheCheckTests(unittest.TestCase):
             with self.subTest(skill=path.parent.name):
                 text = re.sub(r'\s+', ' ', path.read_text(encoding='utf-8'))
                 self.assertIn('first given name and surname only', text)
-                self.assertIn('fha find --sounds-like "<first given name> <surname>"', text)
-                self.assertIn('fha find --sounds-like "<surname>"', text)
                 self.assertIn('a middle name shuts out the record that has none', text)
+        # The check itself names both searches; the two skills that run it for
+        # every record ask `fha brief`, which runs them, the surname as a name of its own.
+        check, filing, review = (re.sub(r'\s+', ' ', path.read_text(encoding='utf-8'))
+                                 for path in (SKILL, *self.PLACES[:2]))
+        self.assertIn('fha find --sounds-like "<first given name> <surname>"', check)
+        self.assertIn('fha find --sounds-like "<surname>"', check)
+        self.assertIn('fha brief --from-file waiting.yaml', filing)
+        self.assertIn('- who: [Hartley] # each surname alone, as an entry of its own', filing)
+        self.assertIn('fha brief --who "<first given name> <surname>" "<surname>" --kind death', review)
 
     def test_the_check_speaks_of_two_people_not_two_men(self) -> None:
         # The rule covers a woman's marriage and burial too.

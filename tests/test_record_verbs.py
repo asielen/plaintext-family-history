@@ -984,7 +984,7 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
             text = path.read_text(encoding='utf-8')
             self.assertNotIn('fha id mint c', text, f'{path.parent.name}/{path.name}')
         for name in ('process-source', 'mine-transcript', 'weigh-evidence', 'setup-interview'):
-            self.assertIn('fha claim new --source <s-id>', self._skill(name), name)
+            self.assertRegex(self._skill(name), 'fha claim new --(source <s-id>|from-file)', name)
         weigh = self._skill('weigh-evidence')
         self.assertIn('--type relationship --subtype biological --role child:p-…', weigh)
         self.assertNotIn('refuses `--type relationship`', weigh)
@@ -996,6 +996,11 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
             text = re.sub(r'\\\n\s*', ' ', path.read_text(encoding='utf-8'))
             for command in re.findall(r'fha claim new [^\n`]+', text):
                 shown += 1
+                if command.startswith('fha claim new --from-file'):
+                    # A file of drafts is always suggested, and one that asks
+                    # for another status is refused (tests/test_claim_file.py).
+                    self.assertNotIn('--status', command, f'{path.parent.name}/{path.name}')
+                    continue
                 self.assertIn('--status suggested', command, f'{path.parent.name}/{path.name}')
         self.assertGreater(shown, 5)
 

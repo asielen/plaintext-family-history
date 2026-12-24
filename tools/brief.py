@@ -604,12 +604,12 @@ class _Brief:
             return 'parent' if kind in ('birth', 'baptism') else 'named'
         return 'own'
 
-    def _misfit(self, pid: str, record: dict, part: str) -> tuple[str, list[str]]:
+    def _misfit(self, pid: str, record: dict, part: str, drafts: bool = True) -> tuple[str, list[str]]:
         """Why this person cannot be the one meant, with the claims that say
         so, or ('', []). The record is read as one more claim about them, by the
         rules `fha lint` checks dates with, and by `fha compare`'s for what
-        happens once in a life. Facts not reviewed yet count too: an
-        assistant has usually just drafted them."""
+        happens once in a life. Facts not reviewed yet count too, unless
+        `drafts` is False: an assistant has usually just drafted them."""
         date, kind = record['date'], record['kind']
         if not date:
             return '', []
@@ -625,7 +625,8 @@ class _Brief:
         new = {'id': _NEW, 'type': kind, 'status': 'accepted', 'date': date, 'persons': others, 'roles': roles}
         claims = []
         for c in self.claims_of(pid):
-            if c['type'] in _ONCE and c['date_edtf'] and c['status'] != 'disputed' and not c['negated']:
+            if c['type'] in _ONCE and c['date_edtf'] and not c['negated'] and (
+                    c['status'] == 'accepted' or drafts and c['status'] != 'disputed'):
                 roles = {}
                 for person, role in c['people']:
                     if role:
@@ -676,11 +677,13 @@ class _Brief:
 
     def _dates_agree(self, pid: str, record: dict, part: str) -> bool:
         """For somebody the date fits: does anything on file bear it out? For a birth
-        or a death that fact at that date; for any other a known birth or death."""
+        or a death that fact at that date; for any other a known birth or death. Only
+        an accepted fact or the estimate on the record counts: a draft would bear out
+        itself when the owner looks it over."""
         if not record['date']:
             return False
         row, claims = self.lists.persons[pid], [
-            c for c in self.claims_of(pid) if not c['negated'] and c['status'] != 'disputed']
+            c for c in self.claims_of(pid) if not c['negated'] and c['status'] == 'accepted']
         if part == 'own' and record['kind'] in _ONCE:
             asked = edtf_bounds(record['date'])     # a year off may be the same event, and still does not agree
             own = [_bounds(c) for c in claims if self._same_fact(pid, c, record)[0] and claim_has_dates(*_bounds(c))]
@@ -780,11 +783,13 @@ class _Brief:
         held = {lists.survivors.get(pid, pid) for pid in holding}
         carry = [{**e, 'held': e['id'] in held} for e in ranked(found)]
         by_marriage = ranked(married)
-        # The only one of exactly that name who fits, with dates that bear it out, is more than
-        # "may be". Of several, the only one tied to the place comes first and stays "may be".
+        # The only one of exactly that name who fits, with dates that bear it out, is more than "may
+        # be", unless somebody else who goes by it may be meant: "Thomas Hartley" on a record can be
+        # Thomas Edward Hartley. Of several, the only one tied to the place comes first and stays "may be".
         exact = [e for e in carry if e['match'] == 'same name' and e['fits']]
         there = [e for e in exact if e['in_place']]
-        first = exact if len(exact) == 1 and self._dates_agree(exact[0]['id'], record, part) else []
+        first = exact if (len(exact) == 1 and self._dates_agree(exact[0]['id'], record, part) and not any(
+            self._rival(e, record, part) for e in carry + by_marriage if e is not exact[0])) else []
         if first:
             first[0]['sure'] = True
         elif len(exact) > 1 and len(there) == 1:
@@ -812,6 +817,13 @@ class _Brief:
         out['show_all'] = {'carry': by_text if rest <= holding.keys() else by_sound if rest <= heard
                            else f'{by_text} and {by_sound}', 'alike': by_sound}
         return out
+
+    def _rival(self, entry: dict, record: dict, part: str) -> bool:
+        """May this other person who goes by the name be the one meant? Yes too when only
+        a draft says they do not fit. Whoever lacks a word that was asked ("part of the
+        name: James and Bradford") does not go by the name."""
+        return not entry['match'].startswith('part of the name:') and (
+            entry['fits'] or not self._misfit(entry['id'], record, part, drafts=False)[0])
 
     def _how_alike(self, readings: list[list[dict]], best: tuple) -> str:
         """How a name that is not spelled so still matched: by a nickname or a
@@ -881,9 +893,11 @@ class _Brief:
         """The registered places the wording may mean. The town is looked up by
         its name alone, as `fha find --json --kind place` wants it, starting with
         the smallest part; the rest of the wording then says which of two
-        towns of one name it is (`_lib.PlaceReader`)."""
+        towns of one name it is (`_lib.PlaceReader`): `agrees` is True or False,
+        and None when it cannot be told."""
         out = {'asked': typed, 'looked_up': '', 'candidates': [], 'more': 0, 'show_all': ''}
-        for part in filter(None, (p.strip() for p in typed.split(','))):
+        parts = [p.strip() for p in typed.split(',') if p.strip()]
+        for n, part in enumerate(parts):
             ranks = self.lists.holding('l', part)
             if not ranks:
                 continue
@@ -891,12 +905,12 @@ class _Brief:
             rows = []
             for lid, rank in ranks.items():
                 place = self.lists.places[lid]
-                verdict = self.places_reader.compare({'place_id': lid, 'place_text': ''},
-                                                     {'place_id': '', 'place_text': typed})
+                agrees = {PLACES_AGREE: True, PLACES_DISAGREE: False}.get(self.places_reader.compare(
+                    {'place_id': lid, 'place_text': ''}, {'place_id': '', 'place_text': ', '.join(parts[n:])}))
                 inside = place_within_chain(self.conn, lid)
-                rows.append((verdict == PLACES_DISAGREE, rank, place['name'] or '', {
+                rows.append((0 if agrees else 1 if agrees is None else 2, rank, place['name'] or '', {
                     'id': lid, 'name': place['name'], 'hierarchy': place['hierarchy'] or '', 'whole_name': rank[0] == 0,
-                    'agrees': verdict != PLACES_DISAGREE,
+                    'agrees': agrees,
                     'restricted': any(self._place_marked(p) for p in inside)}))
             rows.sort(key=lambda r: (*r[:3], r[3]['id']))
             shown = [r[3] for r in rows if best or r[1][0] == 0]
@@ -1252,7 +1266,7 @@ def _person_line(e: dict, place: str) -> str:
 
 def _who_lines(w: dict, place: str) -> list[str]:
     """The people one name may be. "=" is said only of somebody of that very
-    name with dates that agree, when nobody else of that name fits
+    name with dates that agree, when nobody else who goes by it fits
     (`_Brief.people`); of anyone else, "may be" and how the name matched."""
     lines, asked = [], w['asked']
     if not w['carry']:
@@ -1326,11 +1340,12 @@ def _where_lines(where: dict | None) -> list[str]:
         return [f'{where["asked"]}: not on the list of places']
     whole = where['looked_up'] == where['asked'].split(',')[0].strip()
     lines = [] if whole else [f'{where["asked"].split(",")[0]}: not on the list of places, but a larger part is']
-    if not any(p['agrees'] for p in where['candidates']):
+    if all(p['agrees'] is False for p in where['candidates']):
         lines = [f'{where["asked"]}: not on the list of places']
     for n, p in enumerate(where['candidates'][:SHOWN['places']]):
-        word = '  another place of that name:' if not p['agrees'] else '  or' if n else (
-            f'{where["looked_up"]} =' if p['whole_name'] else f'{where["looked_up"]}: only as part of a name:')
+        word = '  another place of that name:' if p['agrees'] is False else '  or' if n else (
+            f'{where["looked_up"]}: only as part of a name:' if not p['whole_name']
+            else f'{where["looked_up"]} {"=" if p["agrees"] else "may be"}')
         lines.append(f'{word} {p["id"]} {p["hierarchy"] or p["name"]}')
     more = where['more'] + max(0, len(where['candidates']) - SHOWN['places'])
     if more:
