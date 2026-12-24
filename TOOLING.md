@@ -2644,7 +2644,7 @@ All three feed the report and render in the FAN view as dashed provisional edges
 
 ## 14a3. `fha confirm`: the detection write-back layer
 
-The detectors only read; `fha confirm` writes what the human picks, from any caller (terminal, agent, workbench). Every verb is surgical (sibling claims, key order and hand comments survive), finds records by scanning `sources/`/`people/` (works with a stale or absent index), ships `--dry-run`, and returns a `Result` whose `changed[]` lists every file written.
+The detectors only read; `fha confirm` writes what the human picks, from any caller (terminal, agent, workbench). Every verb is surgical (sibling claims, key order and hand comments survive), finds records in the files under `sources/` and `people/` (works with a stale or absent index), ships `--dry-run`, and returns a `Result` whose `changed[]` lists every file written.
 
 | Verb | Write-back |
 |---|---|

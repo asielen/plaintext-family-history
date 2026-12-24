@@ -104,8 +104,8 @@ Every verb ships `--dry-run` (previews, writes nothing) and returns a `_lib.Resu
 whose `changed[]` lists each file written. Source/registry edits are **surgical**
 text edits (not a YAML round-trip) so sibling claims, key order, and hand comments
 survive - the same discipline as `fha claim` and `fha places geocode`. The `.md`
-files are archive truth, so claims/sources are located by scanning `sources/`
-directly; the write works even when `.cache/index.sqlite` is stale or absent.
+files are archive truth, so a claim or source counts only where its file
+holds it, whatever the index says; the write works even when `.cache/index.sqlite` is stale or absent.
 After a write the command line brings the index up to date itself
 (`_lib.index_after_write`, #658), places/places.yaml included (#699).
 

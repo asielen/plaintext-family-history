@@ -128,9 +128,9 @@ already perform by hand (issue #81) - a claim minted straight from
 The edit is **surgical**: only the one named claim's entry inside its source
 `.md` `## Claims` block is touched - its sibling claims, the block's key order,
 and any hand comments are preserved - mirroring `places geocode`'s surgical
-`places.yaml` edit and `process --more`'s frontmatter edit. The claim is located
-by scanning the `sources/` records directly (the `.md` files are the truth), so
-the command works even when `.cache/index.sqlite` is stale or absent. After a
+`places.yaml` edit and `process --more`'s frontmatter edit. The claim is read
+in its source file, which the index may name but never decides (the `.md` files
+are the truth, `_lib.locate_claim_records`), so the command works even when `.cache/index.sqlite` is stale or absent. After a
 write the command line brings the index up to date itself
 (`_lib.index_after_write`, #658); the engine's "run `fha index`" reminder is
 what shows when it cannot (no index yet, another fha command busy).

@@ -21214,8 +21214,7 @@ class LinkWriter:
     In `id` mode `convert` returns its text unchanged and nothing on disk is
     read. In Obsidian mode the file stems are read from file names under
     people/ and sources/ the first time one is needed, and a claim's source
-    is found by scanning sources/ for that claim (archive truth, never the
-    index). A place's stem is its place note's, read from the file names in
+    is the file that holds the claim (`locate_claim_records`). A place's stem is its place note's, read from the file names in
     places/; a place with no note keeps the ID form. A caller that already
     holds these maps (lint's registry) passes them in so nothing is scanned
     twice, and `fha views places` passes the place stems it is about to
