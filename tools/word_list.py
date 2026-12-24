@@ -81,8 +81,8 @@ _LIST_VERSION = zlib.crc32(
 
 _BATCH_PIECES = 2_000_000   # a batch is written when it holds this many: about 40 MB
 _ROW_PIECES = 4096          # about how many of them one row holds
-# `fha index` lists the files of small batches again, together, when a year of
-# single edits has left more than this many.
+# `fha index` lists the files of small batches again, together, when many
+# single edits have left more than this many of them.
 _SMALL_BATCHES = 50
 _SMALL_BATCH_ROWS = 16
 # More files than this to open for the list, and the command says so first.
@@ -160,6 +160,9 @@ def read_place_words(path: Path) -> str | None:
 
 # ── The list ──────────────────────────────────────────────────────────────────
 
+# SQLite's own message about a damaged file can be one Python cannot read, and
+# then the error is a UnicodeDecodeError.
+_LIST_ERRORS = (sqlite3.Error, UnicodeDecodeError)
 _HALF_LETTER = re.compile('[\ud800-\udfff]')
 
 
@@ -168,7 +171,7 @@ def _pieces(folded: str) -> set[str]:
     if not folded.isascii():
         # Half of a letter, which a site's data can hold, cannot be saved.
         folded = _HALF_LETTER.sub('?', folded)
-    return {folded[i:i + 3] for i in range(len(folded) - 2)}
+    return set(map(''.join, set(zip(folded, folded[1:], folded[2:]))))
 
 
 def _row_of(piece: str, rows: int) -> int:
@@ -236,7 +239,7 @@ class WordList:
                         COMMIT;''')
                 self.conn = conn
                 return
-            except sqlite3.DatabaseError as e:
+            except _LIST_ERRORS as e:
                 if conn is not None:
                     conn.close()
                 # Locked, read-only or not openable: leave it alone.
@@ -308,7 +311,7 @@ class WordList:
             row = self.conn.execute(
                 'SELECT size, mtime_ns, batch, number, seal FROM files WHERE name = ?',
                 (name,)).fetchone()
-        except sqlite3.Error as e:
+        except _LIST_ERRORS as e:
             self._failed(e)
             return None
         except UnicodeEncodeError:
@@ -323,7 +326,7 @@ class WordList:
         for batch, rows in self.conn.execute('SELECT batch, piece_rows FROM batches').fetchall():
             try:
                 holding[batch] = self._holders(batch, rows)
-            except sqlite3.Error:
+            except _LIST_ERRORS:
                 raise
             except Exception:
                 pass   # a damaged row, in whatever way: these files are opened
@@ -408,7 +411,7 @@ class WordList:
                               (batch, rows, len(self._new_files)))
             self._drop_empty_batches()
             self.conn.execute('COMMIT')
-        except sqlite3.Error as e:
+        except _LIST_ERRORS as e:
             self._failed(e)   # closing takes back what was half written
         self._forget_new()
 
@@ -438,7 +441,7 @@ class WordList:
                 self.conn.execute(f'DELETE FROM files WHERE batch IN ({small})')
             self._drop_empty_batches()
             self.conn.execute('COMMIT')
-        except sqlite3.Error as e:
+        except _LIST_ERRORS as e:
             self._failed(e)
 
     def close(self) -> None:
