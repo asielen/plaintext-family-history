@@ -192,9 +192,8 @@ class NotesFtsDeleteByRowidTests(unittest.TestCase):
                 ('people/a/hartley.md.bak', 'two'), ('people/a/hartley', 'three'),
                 ('people/a/Hartley.md', 'four')]
         conn.executemany('INSERT INTO notes_fts(path, content) VALUES (?,?)', rows)
-        ids = _lib.notes_fts_rowids_by_path(conn)
-        _lib.delete_notes_fts_path(conn, ids, 'people/a/hartley.md')
-        _lib.delete_notes_fts_path(conn, ids, 'people/a/hartley.md')   # second call is a no-op
+        _lib.delete_fts_rows(conn, 'notes_fts', 'people/a/hartley.md')
+        _lib.delete_fts_rows(conn, 'notes_fts', 'people/a/hartley.md')   # second call is a no-op
         left = sorted(r[0] for r in conn.execute('SELECT content FROM notes_fts'))
         self.assertEqual(left, ['four', 'three', 'two'])
         conn.close()

@@ -189,7 +189,7 @@ class MergedRecordScanTests(unittest.TestCase):
             self.assertEqual(scan_person_merge_survivors(root),
                              {'p-000000000t': 'p-0000000002'})
             self.assertEqual(source_alias_ids(root), [('s-000000000k', ['s-000000000m'])])
-            self.assertTrue((root / '.cache' / 'person_merges.json').is_file())
+            self.assertTrue((root / '.cache' / 'person_names.json').is_file())
             self.assertTrue((root / '.cache' / 'source_aliases.json').is_file())
             self.assertEqual((scan_person_merge_survivors(root), source_alias_ids(root)),
                              self._fresh(root))

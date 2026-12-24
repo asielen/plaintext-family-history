@@ -81,7 +81,7 @@ import unicodedata
 import urllib.parse
 from collections import deque
 from html.parser import HTMLParser
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, NamedTuple
 
@@ -456,6 +456,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    is_working_copy           - WORKING_COPY marker present at archive root?
 #    is_fixture_path           - path under example-archive/ or tests/fixtures/?
 #    find_person_record_path   - scan people/ for one P-id's record file (never the index)
+#    read_person_records / PersonRecords - every person record by P-id, each opened only
+#                                 when asked for
+#    _person_files / keep_person_names - the names in every person file, kept between runs
+#                                 in .cache/person_names.json
 #    listing_people_once       - for one command: people/ is walked once, whoever is asked about
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    source_id_held / lost_source_words - does any source have this id; what to do about
@@ -714,7 +718,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    GENERATED_PREFIX, is_generated_text, is_generated_file - GENERATED-header ownership test
 #    generated_marker_date, generated_text_differs - the date in a GENERATED marker
 #                                 means "last changed": a rewrite differing only there is skipped
-#    notes_fts_rowids_by_path, delete_notes_fts_path - drop one file's search rows by rowid
+#    fts_rowids, delete_fts_rows - find or drop one file's search rows by row id
 #
 #  Restricted places (SPEC §15): no page, link or pin for a private address
 #    place_marker_text         - a registry `restricted:` value as the index keeps it
@@ -2644,10 +2648,15 @@ class PlaceReader:
     A registered place is read by its whole path (`_registered_place_parts`)
     and by each path its `history:` records, a written-out one by its words.
     Reads `places` (id, name, hierarchy, within) and, when the index has
-    them, `place_names` and `place_history`."""
+    them, `place_names` and `place_history`.
+
+    Weighing the records of one fact also asks which source a derivative
+    was made from, and that is read from the source's own file: `obtained`
+    remembers it, so a batch opens each such file once."""
 
     def __init__(self, conn: Any):
         self.conn = conn
+        self.obtained = _index_source_obtained(conn)
         self._chains: dict[str, list[str]] = {}
         self._paths: dict[str, list[tuple[str, ...]]] = {}
         self._history: dict[str, list[tuple[str, ...]]] | None = None
@@ -3284,8 +3293,8 @@ def vital_pick_order(conn: Any, rows: Any,
     `person_id`; each person's facts are weighed apart. Weigh exactly the
     rows the caller will pick from, so a withheld record never tips the
     pick. `obtained` reads the source a derivative was made from (its s-id
-    -> the original's s-id or ''); by default it reads the derivative's
-    record file. `copy_groups` is `source_copy_groups(conn)` when the
+    -> the original's s-id or ''); by default `places` reads the
+    derivative's record file. `copy_groups` is `source_copy_groups(conn)` when the
     caller has it already (a site build asks once per person), and `places`
     its `PlaceReader`; by default each is read from the index.
 
@@ -3294,7 +3303,8 @@ def vital_pick_order(conn: Any, rows: Any,
     """
     rows = list(rows)
     recs = _vital_support_records(conn, rows)
-    reader = obtained or _index_source_obtained(conn)
+    places = places or PlaceReader(conn)
+    reader = obtained or places.obtained
     couples: dict[str, frozenset] = {}
     groups: dict[tuple[str, Any], dict[str, dict]] = {}
     for r in rows:
@@ -3319,7 +3329,6 @@ def vital_pick_order(conn: Any, rows: Any,
         groups.setdefault((person, rec.get('type')), {})[cid] = rec
     # Copies of one record (`copy_of:`) weigh as one (`fact_evidence_key`).
     fill_copy_groups(conn, recs.values(), copy_groups)
-    places = places or PlaceReader(conn)
 
     ranks: dict[tuple[str, str], int] = {}
     for (person, _ctype), by_id in groups.items():
@@ -4791,7 +4800,11 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # index has none of them, so bump to force the rebuild.
 # 26: a full rebuild is one step. A v25 index whose rebuild was cut short holds
 # nothing and reads as up to date, so nobody was found; bump so it is rebuilt.
-INDEX_SCHEMA_VERSION = 26
+# 27: names_in_sources and names_in_links, the names and ids each file uses, so
+# a renamed person is found in the files that name them without opening every
+# file. A v26 index has neither, and an empty list would read as "nobody uses
+# this name"; bump to force the rebuild that fills them.
+INDEX_SCHEMA_VERSION = 27
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
@@ -8126,10 +8139,7 @@ def edit_event_members(
         names = plan.names
         # A hand-listed record merged into someone already counts as him
         # (SPEC §9), so a claim naming the survivor lists him only once.
-        survivors = merge_survivor_map(
-            {pid: target for pid, (_p, meta) in people_records.items()
-             if (target := merge_pointer(meta.get('status'), meta.get('merged_into')))},
-            set(people_records))
+        survivors = alias_map.survivors
         listed_people = {survivors.get(p, p) for p in existing['people']}
 
         def add(field: str, rid: str) -> None:
@@ -9875,9 +9885,14 @@ def yaml_edtf(value: str) -> str:
 
 
 def _coerce_yaml(obj: Any) -> Any:
-    """Recursively coerce YAML scalars to types the index expects."""
+    """Recursively coerce YAML scalars to types the index expects.
+
+    The field names (`value`, `persons`, ...) are the same few words in every
+    record, so all records share one copy of each: `fha lint` holds every
+    claim of the archive at once."""
     if isinstance(obj, dict):
-        return {k: _coerce_yaml(v) for k, v in obj.items()}
+        return {sys.intern(k) if type(k) is str else k: _coerce_yaml(v)
+                for k, v in obj.items()}
     if isinstance(obj, list):
         return [_coerce_yaml(v) for v in obj]
     if isinstance(obj, bool):
@@ -12225,8 +12240,10 @@ def parse_filename(path: str | Path) -> dict | None:
     frontmatter - a rename planner, a path-shaped lookup - has to treat
     `is_companion` as the hint it is.
     """
-    name = Path(path).stem          # filename without extension
-    ext = Path(path).suffix.lower()
+    # As text, with no Path made: a walk asks this of every name in the archive,
+    # and two Path objects a name were half of the work.
+    name, ext = os.path.splitext(os.path.basename(os.fspath(path)))
+    ext = ext.lower()
 
     # Look for a trailing ID: -{10 crockford chars} after the last underscore
     id_match = re.search(r'_([PSCLHE]-[0-9a-hjkmnp-tv-z]{10})$', name, re.I)
@@ -15390,6 +15407,14 @@ def _scan_entries(root: str, keep_name, skip_top: frozenset[str] = frozenset()):
                 stack.append((entry.path, f'{rel}{entry.name}/'))
 
 
+def _entry_order(item: tuple[str, os.DirEntry]) -> list[str]:
+    """A sort key for the pairs `_scan_entries` and `_scan_md_entries` yield:
+    the order `sorted` puts their paths in as Path objects (folder by folder,
+    letter case ignored on Windows), at a third of the time."""
+    path = item[1].path
+    return (path.lower() if os.name == 'nt' else path).split(os.sep)
+
+
 def _entry_stat(entry: os.DirEntry) -> os.stat_result | None:
     try:
         return entry.stat()
@@ -15969,6 +15994,11 @@ def site_data_says_image_unsaved(path: Path) -> bool:
         data = json.loads(_decode_text_file(Path(path).read_bytes()))
     except (OSError, ValueError):
         return False
+    return _parsed_site_data_says_image_unsaved(data)
+
+
+def _parsed_site_data_says_image_unsaved(data: Any) -> bool:
+    """`site_data_says_image_unsaved` for a file already read and parsed."""
     if not isinstance(data, dict):
         return False
     rec = data.get('record')
@@ -15983,13 +16013,15 @@ def site_data_says_image_unsaved(path: Path) -> bool:
         for p in photos)
 
 
-def unsaved_image_checker(archive_root: Path, fha_config: dict):
+def unsaved_image_checker(archive_root: Path, fha_config: dict,
+                          known: dict[str, bool] | None = None):
     """An `image_unsaved(role, path)` for files_carry_searchable_text.
 
     Reads a `.json` entry (resolved through the archive's roots) only when
-    asked, and only once.
+    asked, and only once. `known` holds the answers a `site_data_reader`
+    noted while it had the files open, so those are not opened again.
     """
-    seen: dict[str, bool] = {}
+    seen: dict[str, bool] = {} if known is None else known
 
     def image_unsaved(role: str, path: str) -> bool:
         if _entry_suffix(path) != '.json':
@@ -16608,19 +16640,36 @@ def source_site_collection(meta: dict, read_site_data) -> tuple[str, str] | None
     return next(iter(found)) if len(found) == 1 else None
 
 
-def site_data_reader(archive_root: Path, fha_config: dict):
+def site_data_reader(archive_root: Path, fha_config: dict,
+                     image_unsaved: dict[str, bool] | None = None):
     """A `read_site_data(path)` for source_site_collection: a `.json` entry,
-    resolved through the archive's roots, read once; None when unreadable."""
+    resolved through the archive's roots, read once; None when unreadable.
+
+    It keeps the data of every file it read, about 50 KB each, so make a new
+    one for each source: kept for a whole archive they fill the memory.
+    `image_unsaved` collects, for each file read, what
+    `site_data_says_image_unsaved` answers for it."""
     seen: dict[str, dict | None] = {}
 
     def read(path: str):
         if _entry_suffix(path) != '.json':
             return None
         if path not in seen:
+            seen[path] = None
             try:
-                seen[path] = json.loads(resolve_path(path, fha_config, archive_root).read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                seen[path] = None
+                raw = resolve_path(path, fha_config, archive_root).read_bytes()
+            except (OSError, ValueError):   # ValueError: a mistyped path no system can open
+                return None
+            loose = None
+            try:
+                seen[path] = loose = json.loads(raw.decode('utf-8'))
+            except ValueError:
+                # Not UTF-8: no data for this reader. The other question also
+                # reads a file saved in an older encoding.
+                with contextlib.suppress(ValueError):
+                    loose = json.loads(_decode_text_file(raw))
+            if image_unsaved is not None:
+                image_unsaved[path] = _parsed_site_data_says_image_unsaved(loose)
         return seen[path]
 
     return read
@@ -16835,23 +16884,32 @@ class PageTextCache:
     Disposable like everything in `.cache/`: delete it and the next search
     rebuilds it. A missing, read-only or damaged cache only costs speed - the
     page is parsed as before and the search answers the same.
+
+    A damaged cache is noticed where the bad part is read, and started afresh
+    then. `check_whole=True` reads the whole file through once to look for
+    damage: minutes on a large archive, so only the full `fha index` asks.
     """
 
-    def __init__(self, archive_root: Path) -> None:
+    def __init__(self, archive_root: Path, check_whole: bool = False) -> None:
         self.conn: sqlite3.Connection | None = None
-        path = Path(archive_root) / '.cache' / 'page-text.sqlite'
+        self._path = Path(archive_root) / '.cache' / 'page-text.sqlite'
+        self._started_afresh = False
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.parent.mkdir(parents=True, exist_ok=True)
         except OSError:
             return
+        self._open(check_whole)
+
+    def _open(self, check_whole: bool = False) -> None:
         # A damaged cache file (a crash mid-write, a bad disk sector) would
         # otherwise make every search re-read every page, forever. It is
         # disposable, so it is deleted and started afresh, once.
+        path = self._path
         for _attempt in range(2):
             conn = None
             try:
                 conn = sqlite3.connect(str(path))
-                self._prepare(conn)
+                self._prepare(conn, check_whole)
                 self.conn = conn
                 return
             except sqlite3.OperationalError:
@@ -16870,9 +16928,9 @@ class PageTextCache:
                     return
 
     @staticmethod
-    def _prepare(conn: sqlite3.Connection) -> None:
-        """Check the file is a sound cache of this version, or make it one."""
-        if conn.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
+    def _prepare(conn: sqlite3.Connection, check_whole: bool) -> None:
+        """Check the file is a cache of this version, or make it one."""
+        if check_whole and conn.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
             raise sqlite3.DatabaseError('page-text cache is damaged')
         if conn.execute('PRAGMA user_version').fetchone()[0] != _PAGE_TEXT_CACHE_VERSION:
             conn.execute('DROP TABLE IF EXISTS page_text')
@@ -16881,41 +16939,56 @@ class PageTextCache:
             'CREATE TABLE IF NOT EXISTS page_text ('
             'path TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, text TEXT)')
 
-    def _cached(self, path: Path, st: os.stat_result) -> str | None:
+    def _start_afresh(self) -> None:
+        """Delete a cache file found damaged while in use and begin a new one.
+        Once per run: damaged again, the disk is bad, and the rest of the run
+        reads its pages with no cache."""
+        self.conn.close()
+        self.conn = None
+        if self._started_afresh:
+            return
+        self._started_afresh = True
+        try:
+            for name in (self._path.name, self._path.name + '-journal'):
+                self._path.with_name(name).unlink(missing_ok=True)
+        except OSError:
+            return   # another program has it open (Windows)
+        self._open()
+
+    def _execute(self, sql: str, values: tuple) -> tuple | None:
+        """Run one statement and return its first row; None when there is no
+        row or the cache cannot be used."""
         if self.conn is None:
             return None
         try:
-            row = self.conn.execute(
-                'SELECT mtime_ns, size, text FROM page_text WHERE path = ?',
-                (os.path.abspath(path),)).fetchone()
-        except sqlite3.Error:
+            return self.conn.execute(sql, values).fetchone()
+        except sqlite3.OperationalError:
+            return None   # read-only, locked or full: the page is parsed instead
+        except sqlite3.DatabaseError:
+            self._start_afresh()   # SQLite read a damaged part of the file
             return None
-        if row and row[0] == st.st_mtime_ns and row[1] == st.st_size:
-            return row[2] or ''
-        return None
 
     def is_fresh(self, path: Path) -> bool:
-        """Is this page's text already kept, unchanged since it was read?"""
+        """Is this page's text already kept, unchanged since it was read?
+
+        Leaves the text itself on the disk: it is most of the cache file."""
         try:
-            return self._cached(path, Path(path).stat()) is not None
-        except OSError:
+            st = Path(path).stat()
+        except (OSError, ValueError):   # ValueError: a mistyped path no system can open
             return True   # a page that cannot be read costs no parsing
+        return self._execute('SELECT mtime_ns, size FROM page_text WHERE path = ?',
+                             (os.path.abspath(path),)) == (st.st_mtime_ns, st.st_size)
 
     def text(self, path: Path) -> str:
         """The page's searchable text, parsed only when it changed. Raises OSError."""
         st = Path(path).stat()   # before reading: a save in between reads as changed
         key = os.path.abspath(path)
-        cached = self._cached(path, st)
-        if cached is not None:
-            return cached
+        row = self._execute('SELECT mtime_ns, size, text FROM page_text WHERE path = ?', (key,))
+        if row and row[:2] == (st.st_mtime_ns, st.st_size):
+            return row[2] or ''
         text = read_searchable_text(path)
-        if self.conn is not None:
-            try:
-                self.conn.execute(
-                    'INSERT OR REPLACE INTO page_text VALUES (?, ?, ?, ?)',
-                    (key, st.st_mtime_ns, st.st_size, text))
-            except sqlite3.Error:
-                pass   # read-only or full: the answer is unchanged, only slower
+        self._execute('INSERT OR REPLACE INTO page_text VALUES (?, ?, ?, ?)',
+                      (key, st.st_mtime_ns, st.st_size, text))
         return text
 
     def forget_all_but(self, keep: set[str]) -> None:
@@ -16944,16 +17017,24 @@ class PageTextCache:
 
 def warm_page_text_cache(
     archive_root: Path, fha_config: dict, on_many=None, many: int = 20,
+    only: list[Path] | None = None,
 ) -> int:
     """Read every new or changed saved page into the page cache. Returns how many.
+
+    `only` names the files to look at, for a quick update that knows which
+    sources changed: no other source's page is looked at, the cache is not
+    checked for damage as a whole, and no page is dropped from it. Nothing is
+    lost by that. A search takes its pages from the documents folder and
+    compares each one's size and date, so a page replaced by hand is read
+    again then, and the words of a deleted one are never found.
 
     The `fha index` command runs this (`fha serve` and `fha report` rebuild
     through build_index and do not), and the capture and filing skills run
     `fha index` afterwards, so the first search after a batch of captured
     records is as fast as the next one
     rather than spending half a minute reading the new pages while the person
-    at the keyboard wonders whether it has hung. Pages no longer in the
-    documents folder are dropped from the cache. Quiet, and never a failure:
+    at the keyboard wonders whether it has hung. Without `only`, pages no
+    longer in the documents folder are dropped from the cache. Quiet, and never a failure:
     a missing documents folder or a read-only `.cache/` just leaves the work
     to the search. `on_many(n)` is called first when more than `many` pages
     need reading, so the caller can say why this run takes longer.
@@ -16961,9 +17042,10 @@ def warm_page_text_cache(
     docs = resolve_path('documents', fha_config, archive_root)
     if not docs.is_dir():
         return 0
-    pages = [p for p in walk_documents(docs) if is_markup_text_file(p)]
-    cache = PageTextCache(archive_root) if pages or (
-        Path(archive_root) / '.cache' / 'page-text.sqlite').exists() else None
+    whole = only is None
+    pages = [p for p in (walk_documents(docs) if whole else only) if is_markup_text_file(p)]
+    cache = PageTextCache(archive_root, check_whole=whole) if pages or (whole and (
+        Path(archive_root) / '.cache' / 'page-text.sqlite').exists()) else None
     if cache is None or cache.conn is None:
         return 0
     read = 0
@@ -16977,7 +17059,8 @@ def warm_page_text_cache(
                 read += 1
             except OSError:
                 continue
-        cache.forget_all_but({os.path.abspath(p) for p in pages})
+        if whole:
+            cache.forget_all_but({os.path.abspath(p) for p in pages})
     finally:
         cache.close()
     return read
@@ -20154,41 +20237,84 @@ def _relationship_item_entry(item: list[str]) -> dict | None:
     return entry if isinstance(entry, dict) else None
 
 
-def read_person_records(archive_root: str | Path) -> dict[str, tuple[Path, dict]]:
+class PersonRecords(Mapping):
+    """{P-id: (record path, frontmatter)} for every person record under
+    people/, each record opened only when somebody asks for it.
+
+    Accepting one birth asks who a name means, which takes every person's
+    names, and then changes two or three records. The names come from the kept
+    list (`_person_files`, in `naming`); only the two or three records are
+    opened. A record is read once and then answers from memory, so one command
+    sees one version of it.
+
+    A record that will not open when it is asked for (another program holds
+    it) is left out from then on, as one that never read is, so the caller
+    says that it could not be read and never takes it for an empty record."""
+
+    def __init__(self, archive_root: str | Path):
+        # {P-id: its naming fields}, for `person_alias_map`.
+        self.naming: dict[str, dict] = {}
+        # The files that could not be read.
+        self.unread: list[Path] = []
+        self._paths: dict[str, Path] = {}
+        self._read: dict[str, tuple[Path, dict]] = {}
+        for path, parsed, fields, meta in sorted(
+                _person_files(archive_root, records_only=True), key=lambda item: item[0]):
+            if fields is None:
+                self.unread.append(path)
+            pid = normalize_id(parsed['id_str'])
+            if not fields or pid in self._paths:
+                continue
+            self._paths[pid] = path
+            self.naming[pid] = fields
+            if meta is not None:
+                self._read[pid] = (path, meta)
+
+    def __getitem__(self, pid: str) -> tuple[Path, dict]:
+        if pid not in self._read:
+            path = self._paths[pid]
+            meta = _person_frontmatter_all(path)
+            if meta is None:
+                del self._paths[pid]
+                raise KeyError(pid)
+            self._read[pid] = (path, meta)
+        return self._read[pid]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(list(self._paths))
+
+    def __len__(self) -> int:
+        return len(self._paths)
+
+    def items(self) -> list[tuple[str, tuple[Path, dict]]]:
+        """Every record, which opens them all."""
+        return [(pid, record) for pid in self if (record := self.get(pid)) is not None]
+
+
+def read_person_records(archive_root: str | Path) -> PersonRecords:
     """{P-id: (record path, frontmatter)} for every person record under
     people/, read from the files (the index may be stale). Generated
     companions are skipped; a record whose frontmatter does not read is
-    left out."""
-    people_dir = Path(archive_root) / 'people'
-    out: dict[str, tuple[Path, dict]] = {}
-    if not people_dir.is_dir():
-        return out
-    for path in sorted(walk_files(people_dir, suffix='.md')):
-        parsed = parse_filename(path)
-        if not parsed or parsed.get('id_type') != 'P' or parsed.get('is_companion'):
-            continue
-        pid = normalize_id(parsed['id_str'])
-        if pid in out:
-            continue
-        meta = _person_frontmatter_all(path)
-        if meta is not None:
-            out[pid] = (path, meta)
-    return out
+    left out. The records are opened as they are asked for (`PersonRecords`)."""
+    return PersonRecords(archive_root)
 
 
-def person_alias_map(people: dict[str, tuple[Path, dict]]) -> SurvivorAliasMap:
+def person_alias_map(people: Mapping[str, tuple[Path, dict]]) -> SurvivorAliasMap:
     """The alias map over person records alone, reading a merged record as
     its survivor (SPEC §9), so a name-linked or merged `persons:` entry names
-    the person `fha index` and `fha lint` would read."""
+    the person `fha index` and `fha lint` would read. Opens no record when
+    `people` is a `PersonRecords`."""
+    naming = (people.naming if isinstance(people, PersonRecords)
+              else {pid: meta for pid, (_path, meta) in people.items()})
     records = [{'id': pid, 'name': meta.get('name'),
                 'name_variants': meta.get('name_variants') or [],
                 'aliases': meta.get('aliases') or [], 'status': meta.get('status')}
-               for pid, (_path, meta) in people.items()]
-    pointers = {pid: target for pid, (_path, meta) in people.items()
+               for pid, meta in naming.items()]
+    pointers = {pid: target for pid, meta in naming.items()
                 for target in [merge_pointer(meta.get('status'), meta.get('merged_into'))]
                 if target}
     return SurvivorAliasMap(build_alias_map(records),
-                            merge_survivor_map(pointers, set(people)))
+                            merge_survivor_map(pointers, set(naming)))
 
 
 def _person_label(people: dict[str, tuple[Path, dict]], pid: str) -> str:
@@ -21032,10 +21158,11 @@ class LinkWriter:
             base = self.archive_root / sub
             if not base.is_dir():
                 continue
-            for path in sorted(walk_files(base, suffix='.md')):
+            for _folder, entry in sorted(_scan_md_entries(base), key=_entry_order):
+                path = Path(entry.path)
                 if is_template_file(path):
                     continue
-                parsed = parse_filename(path)
+                parsed = parse_filename(entry.name)
                 if not parsed or parsed.get('id_type') != kind:
                     continue
                 rid = parsed['id_str']
@@ -21050,7 +21177,7 @@ class LinkWriter:
                         continue
                     if person_file_kind(path, meta) != 'profile':
                         continue
-                stems[rid] = path.stem
+                stems[rid] = os.path.splitext(entry.name)[0]
                 self._paths[rid] = path
         return stems
 
@@ -22440,21 +22567,28 @@ def record_display_names(archive_root: str | Path, ids: Iterable[str]) -> dict[s
 
 def _person_frontmatter_all(path: Path) -> dict | None:
     """One file's frontmatter mapping, read up to the closing `---` only."""
-    lines: list[str] = []
     try:
-        with open(path, encoding='utf-8-sig', newline='') as fh:
-            if fh.readline().rstrip('\r\n') != '---':
-                return None
-            for line in fh:
-                if line.rstrip('\r\n') == '---':
-                    break
-                lines.append(line)
-            else:
-                return None
-        meta = safe_load_yaml(''.join(lines))
+        raw = _frontmatter_text(path)
+        meta = None if raw is None else safe_load_yaml(raw)
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
     return meta if isinstance(meta, dict) else None
+
+
+def _frontmatter_text(path: Path) -> str | None:
+    """The lines between one file's `---` fences, read no further than the
+    closing one, or None for a file without them. An OSError or a
+    UnicodeDecodeError is the caller's to answer."""
+    lines: list[str] = []
+    # utf-8-sig: a person saved as "UTF-8 with BOM" still has frontmatter.
+    with open(path, encoding='utf-8-sig', newline='') as fh:
+        if fh.readline().rstrip('\r\n') != '---':
+            return None
+        for line in fh:
+            if line.rstrip('\r\n') == '---':
+                return ''.join(lines)
+            lines.append(line)
+    return None
 
 
 def _record_alias_strings(rec: dict) -> list[str]:
@@ -23279,10 +23413,12 @@ def index_merge_survivors(conn: sqlite3.Connection) -> dict[str, str]:
     # Only the records that carry a pointer are read, and then only the ids
     # they point at: every gate calls this, some once per person, and an
     # archive holds thousands of people but few merges.
-    rows = conn.execute(
-        "SELECT id, status, merged_into FROM persons "
-        "WHERE merged_into IS NOT NULL AND merged_into != ''").fetchall()
-    pointers = {r[0]: t for r in rows if (t := merge_pointer(r[1], r[2]))}
+    # Sorted here, into the order the records were read: asking SQLite for that
+    # order makes it read every person instead of using its lookup.
+    rows = sorted(conn.execute(
+        "SELECT rowid, id, status, merged_into FROM persons "
+        "WHERE merged_into IS NOT NULL AND merged_into != ''"), key=lambda r: r[0])
+    pointers = {r[1]: t for r in rows if (t := merge_pointer(r[2], r[3]))}
     if not pointers:
         return {}
     targets = sorted(set(pointers.values()))
@@ -28369,6 +28505,9 @@ def update_path_manifest(
 # One writer for `notes/research-log.md`, shared by `fha capture` (a capture is
 # itself a logged search) and `fha confirm search` (the workbench's "nothing
 # found" button), so both write the same entry shape and keep the index in step.
+#    append_research_log_entry - one search into the log, and into the index
+#    ResearchLogSweep          - many searches in one run: the index once, at the end
+#    refresh_research_log_text - the log's row in the full-text table
 
 SEARCH_LOG_DDL = """CREATE TABLE IF NOT EXISTS search_log(
   date TEXT, person_id TEXT, question TEXT, repository TEXT, collection TEXT,
@@ -28437,6 +28576,7 @@ def append_research_log_entry(
     years: str = '',
     person_id: str | None = None,
     require_log: bool = False,
+    sweep: ResearchLogSweep | None = None,
 ) -> str:
     """Record one search in the research log (SPEC §17c).
 
@@ -28457,17 +28597,20 @@ def append_research_log_entry(
     the caller. With `require_log` (a search he files himself), a failed append
     to the file writes no index row either and returns 'none': an index row
     alone would say "logged" and then vanish at the next `fha index`.
+
+    A command that logs many searches passes one `ResearchLogSweep`. Each entry
+    is still in the file when this returns; only the index waits for the end.
     """
     archive_root = Path(archive_root)
     db_path = archive_root / '.cache' / 'index.sqlite'
     log_path = research_log_path(archive_root)
     log_rel = str(log_path.relative_to(archive_root))   # the index's own path form
+    index_later = sweep is not None
+    if sweep is None:
+        sweep = ResearchLogSweep(archive_root)   # one search: a sweep of one, indexed below
 
-    # Was the index up to date with the log BEFORE this write touched it?
-    # Only then may the write mark the log as read afterwards: an entry
-    # typed by hand or synced in from another machine must keep the index
-    # stale until `fha index` replays it (#304 review).
-    log_was_indexed = db_path.exists() and research_log_is_indexed(archive_root, log_path)
+    if db_path.exists():
+        sweep.before_entry()
 
     entry = render_research_log_entry(
         date=date, question=question, repository=repository,
@@ -28487,14 +28630,17 @@ def append_research_log_entry(
         if size is None:
             text = RESEARCH_LOG_HEADER + '\n' + entry
         elif size:
-            data = log_path.read_bytes()
-            ends_nl = data.endswith(b'\n')
+            # Only the first line and the last byte are read: the log grows
+            # with the archive, and a sweep adds to it hundreds of times.
+            with open(log_path, 'rb') as f:
+                first_line = f.readline()
+                f.seek(-1, os.SEEK_END)
+                ends_nl = f.read(1) == b'\n'
             text = ('\n' if ends_nl else '\n\n') + entry
             # A log he saved in Notepad stays CRLF, and still ends without a
             # newline if it did, so his next diff shows only the new search
             # (#448). The first line's ending decides, as for the records.
-            first_nl = data.find(b'\n')
-            if first_nl > 0 and data[first_nl - 1:first_nl] == b'\r':
+            if first_line.endswith(b'\r\n'):
                 if not ends_nl:
                     text = text[:-1]
                 text = text.replace('\n', '\r\n')
@@ -28507,30 +28653,14 @@ def append_research_log_entry(
             return 'none'
 
     if db_path.exists():
+        row = (date, person_id, question, repository, collection,
+               (years or None), terms, result, None, log_rel)
         try:
-            conn = sqlite3.connect(str(db_path))
-            try:
-                conn.execute(SEARCH_LOG_DDL)
-                conn.execute(
-                    """INSERT INTO search_log
-                       (date, person_id, question, repository, collection, years,
-                        terms, result, source_id, path)
-                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                    (date, person_id, question, repository, collection,
-                     (years or None), terms, result, None, log_rel),
-                )
-                if log_ok:
-                    refresh_research_log_text(conn, log_path, log_rel)
-                conn.commit()
-            finally:
-                conn.close()
-            # The research log is a freshness input (an index that has not
-            # read it is missing searches). This write just put its own row
-            # in the index, so record the log as read - otherwise every
-            # logged search would make `fha doctor` call a correct index stale.
-            if log_ok and log_was_indexed:
-                mark_research_log_indexed(archive_root, log_path)
-            return 'index'
+            in_index = sweep.add(row, log_ok, try_first=index_later)
+            if in_index and not index_later:
+                in_index = sweep.write_index()
+            if in_index:
+                return 'index'
         except Exception as e:  # noqa: BLE001
             print(f'WARNING: could not write search_log row ({e})'
                   + (' (still logged in the research log)' if log_ok else ''),
@@ -28539,60 +28669,192 @@ def append_research_log_entry(
     return 'log' if log_ok else 'none'
 
 
+class ResearchLogSweep:
+    """The searches of one run that are in the research log and not yet in the index.
+
+    For the owner: bringing in 500 captured pages takes little longer in a big
+    archive than in a small one. Each search goes into `notes/research-log.md`
+    at once, but bringing the index up to date means putting the whole log
+    into the full-text table again and reading and writing the list of every
+    indexed file, so that is done once, when the `with` block ends:
+
+        with ResearchLogSweep(archive_root) as sweep:
+            append_research_log_entry(archive_root, ..., sweep=sweep)
+
+    The block also ends on an error and on Ctrl+C. When the computer loses
+    power or the window is closed, nothing is lost: the list of indexed files
+    still has the log's old time, so the index reads as stale and the next
+    `fha index` or `fha index --changed` reads the log again, as after an edit
+    by hand.
+
+    Another command may update the index while a sweep runs, and an update that
+    touches any note reads the whole log again, our searches included. The
+    newest `search_log` row tells: when it is no longer the one from before our
+    first entry, this sweep adds nothing. The index then reads as stale until
+    `fha index --changed` adds what the other command came too early for.
+    """
+
+    def __init__(self, archive_root: Path) -> None:
+        self.archive_root = Path(archive_root)
+        self.db_path = self.archive_root / '.cache' / 'index.sqlite'
+        self.log_path = research_log_path(self.archive_root)
+        self.rows: list[tuple] = []          # search_log rows still to write
+        self.log_written = False             # an entry reached the file
+        self.log_was_indexed = False         # nothing in the log but ours is new to the index
+        self.log_mtime: float | None = None  # the log's time after our last entry
+        # The newest search_log row before our first entry; None until it is looked up.
+        self.newest_before: tuple | None = None
+        self.db_seen: tuple = ()             # the index files' times and sizes at the last look
+        self.overtaken = False               # another command changed search_log since
+
+    def __enter__(self) -> ResearchLogSweep:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        try:
+            self.write_index()
+        except Exception as e:  # noqa: BLE001 - the searches are safe in the log
+            print(f'WARNING: the searches are in the research log, but the index could not be updated '
+                  f'({e}). Run `fha index --changed` to add them.', file=sys.stderr)
+
+    def before_entry(self) -> None:
+        """Note, before an entry is written, whether the index is up to date
+        with the log. Only then may this run mark the log as read afterwards:
+        an entry typed by hand or synced in from another machine must keep the
+        index stale until `fha index` replays it (#304 review)."""
+        now = db_mtime(self.log_path)
+        if not self.rows:
+            listed = read_path_manifest(index_manifest_path(self.archive_root))
+            self.log_was_indexed = listed is not None and listed.get(self._rel()) == now
+            try:
+                self.newest_before = self._look()
+            except sqlite3.Error:
+                self.newest_before = ()      # writing says what is wrong with the index
+        elif now != self.log_mtime:
+            self.log_was_indexed = False     # someone else wrote in the log since our last entry
+
+    def add(self, row: tuple, log_ok: bool, *, try_first: bool) -> bool:
+        """Keep one search for the end; False when the index will not get it
+        from this sweep, because another command has updated the index.
+
+        With `try_first` the first search is tried on the index and taken back,
+        so an index that cannot be written (damaged, or locked by another
+        program) raises here, while he can still be told about this search, and
+        not after "Logged the search in the index"."""
+        if self.newest_before is None:
+            return False                     # the index appeared while this entry was written
+        if try_first and not self.rows:
+            conn = sqlite3.connect(str(self.db_path))
+            try:
+                self._insert(conn, [row])
+                conn.rollback()
+            finally:
+                conn.close()
+        # The index is opened again only when its files have changed.
+        if self.rows and not self.overtaken and self._db_files() != self.db_seen:
+            try:
+                self.overtaken = self._look() != self.newest_before
+            except sqlite3.Error:
+                pass                         # said at the end, when writing fails too
+        self.rows.append(row)
+        self.log_written = self.log_written or log_ok
+        self.log_mtime = db_mtime(self.log_path)
+        return not self.overtaken
+
+    def write_index(self) -> bool:
+        """Put the kept searches in the index and mark the log as read. False
+        when another command has updated the index: it may have read our
+        searches in the log, and adding them would list them twice."""
+        rows, self.rows = self.rows, []
+        if not rows or self.overtaken or not self.db_path.exists():
+            return False
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            conn.execute(SEARCH_LOG_DDL)
+            conn.execute('BEGIN IMMEDIATE')  # from the check to the commit, nobody else writes
+            if self._newest(conn) != self.newest_before:
+                return False
+            self._insert(conn, rows)
+            if self.log_written:
+                refresh_research_log_text(conn, self.log_path, rows[0][-1])
+            newest = self._newest(conn)
+            conn.commit()
+            if self.log_written and self.log_was_indexed:
+                self._mark_log_read(conn, newest)
+            return True
+        finally:
+            conn.close()
+
+    def _mark_log_read(self, conn: sqlite3.Connection, newest: tuple) -> None:
+        """Note in the list of indexed files that the index has read the log.
+
+        The list decides whether the index is up to date, so without this every
+        logged search would make `fha doctor` call a correct index stale. It is
+        written after the rows are safely in, and with the index locked: a
+        rebuild that came between could have read the log too early for our
+        last searches. Best effort: a failure here only costs one "run fha
+        index" suggestion."""
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            manifest_path = index_manifest_path(self.archive_root)
+            listed = read_path_manifest(manifest_path)
+            if (listed is not None and self._newest(conn) == newest
+                    and db_mtime(self.log_path) == self.log_mtime):
+                listed[self._rel()] = self.log_mtime
+                write_path_manifest(manifest_path, listed)
+        except Exception:  # noqa: BLE001 - never fail a write over cache bookkeeping
+            pass
+
+    @staticmethod
+    def _insert(conn: sqlite3.Connection, rows: list[tuple]) -> None:
+        conn.execute(SEARCH_LOG_DDL)
+        conn.executemany(
+            """INSERT INTO search_log
+               (date, person_id, question, repository, collection, years,
+                terms, result, source_id, path)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""", rows)
+
+    @staticmethod
+    def _newest(conn: sqlite3.Connection) -> tuple:
+        """The newest search_log row with its row number, () when there is none.
+        Reading the log again puts the log's last entry here."""
+        return conn.execute('SELECT rowid, * FROM search_log ORDER BY rowid DESC LIMIT 1').fetchone() or ()
+
+    def _look(self) -> tuple:
+        """`_newest` on a connection of its own."""
+        self.db_seen = self._db_files()
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            return self._newest(conn)
+        finally:
+            conn.close()
+
+    def _db_files(self) -> tuple:
+        """Time and size of the index file and its write-ahead log."""
+        seen = []
+        for path in (self.db_path, Path(f'{self.db_path}-wal')):
+            try:
+                st = path.stat()
+                seen.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                seen.append(None)
+        return tuple(seen)
+
+    def _rel(self) -> str:
+        """The log's name in the list of indexed files."""
+        return _manifest_relpath(self.log_path, self.archive_root)
+
+
 def refresh_research_log_text(conn: sqlite3.Connection, log_path: Path, log_rel: str) -> None:
     """Keep `fha find --text` in step: the research log is a note, and the
-    index holds its text in `notes_fts`. Replaced whole, as a rebuild would.
+    index holds its text in `notes_fts` and its links. Replaced whole, as a rebuild would.
     An index without that table (an old or partial one) is left alone."""
     try:
         content = log_path.read_text(encoding='utf-8')
-        conn.execute('DELETE FROM notes_fts WHERE path=?', (log_rel,))
+        delete_fts_rows(conn, 'notes_fts', log_rel)
         conn.execute('INSERT INTO notes_fts(path, content) VALUES (?,?)', (log_rel, content))
+        resync_file_links(conn, log_rel, content.splitlines())
     except (sqlite3.Error, OSError, UnicodeDecodeError):
-        pass
-
-
-def _research_log_rel(path: Path, archive_root: Path) -> str:
-    try:
-        return path.resolve().relative_to(Path(archive_root).resolve()).as_posix()
-    except (ValueError, OSError):
-        return path.as_posix()
-
-
-def research_log_is_indexed(archive_root: Path, log_path: Path) -> bool:
-    """True when the index's stored manifest records the research log exactly
-    as it is on disk now (same mtime, or absent on both sides) - i.e. every
-    entry in it is already in `search_log`. A missing or unreadable manifest
-    is False: nothing proves the index read the log."""
-    stored = read_path_manifest(index_manifest_path(archive_root))
-    if stored is None:
-        return False
-    try:
-        current = log_path.stat().st_mtime
-    except OSError:
-        current = None
-    return stored.get(_research_log_rel(log_path, archive_root)) == current
-
-
-def mark_research_log_indexed(archive_root: Path, log_path: Path) -> None:
-    """Patch the index's path manifest for the research log this run just wrote.
-
-    `fha index` lists every notes/ file among the ones it read, so a log
-    changed behind its back reads as stale. A write that also put its row
-    straight into `search_log` has kept the index exactly as current as the
-    file, the same contract `index.upsert_source` keeps for one source.
-    Called only when `research_log_is_indexed` held before the append - so the
-    one new entry is the caller's own, never a hand-typed or synced one the
-    index has not seen. Best effort: a failure here only costs one "run fha
-    index" suggestion.
-    """
-    try:
-        mtime = log_path.stat().st_mtime
-    except OSError:
-        mtime = None
-    try:
-        update_path_manifest(index_manifest_path(archive_root),
-                             {_research_log_rel(log_path, archive_root): mtime})
-    except Exception:  # noqa: BLE001 - never fail a write over cache bookkeeping
         pass
 
 
@@ -28688,52 +28950,22 @@ def scan_person_merge_survivors(archive_root: str | Path) -> dict[str, str]:
     its survivor, SPEC §9). Same rule: `merge_pointer` decides which records
     are merged, `merge_survivor_map` follows the chain.
 
-    Each person file's pointer is kept in `.cache/person_merges.json`
-    (`FileScanCache`), so only the person files whose size or time changed
-    since the last run are read: every command that writes links asks this,
-    and on an archive of 4,800 people reading them all took about a second."""
-    root = Path(archive_root)
-    people_dir = root / 'people'
-    if not people_dir.is_dir():
-        return {}
-    cache = FileScanCache(root, 'person_merges.json')
+    The pointers come from the kept list of person files (`_person_files`), so
+    only the files whose size or time changed since the last run are read:
+    every command that writes links asks this."""
     pointers: dict[str, str] = {}
     known: set[str] = set()
-    # The files `rglob('*.md')` matched: the suffix compared as the platform
-    # folds case.
-    for rel, entry in _scan_entries(os.fspath(people_dir),
-                                    lambda name: os.path.normcase(name).endswith('.md')):
-        p = Path(entry.path)
-        parsed = parse_filename(p)
-        if parsed is None or parsed['id_type'] != 'P' or parsed['kind'] != 'profile':
+    for path, parsed, fields, _meta in _person_files(archive_root, records_only=True):
+        # The files `rglob('*.md')` matches: the suffix compared as the
+        # platform folds case.
+        if not os.path.normcase(path.name).endswith('.md'):
             continue
         pid = normalize_id(parsed['id_str'])
         known.add(pid)
-        st = _entry_stat(entry)
-        hit, target = cache.get(rel, st)
-        if not (hit and isinstance(target, str)):
-            target = _person_merge_target(p)
-            if target is None:
-                continue
-            cache.put(rel, st, target)
+        target = merge_pointer(fields.get('status'), fields.get('merged_into')) if fields else None
         if target:
             pointers[pid] = target
-    cache.save()
     return merge_survivor_map(pointers, known)
-
-
-def _person_merge_target(path: Path) -> str | None:
-    """The id a person file's claims move to (`merge_pointer`), '' when they
-    move nowhere, or None when the file would not read."""
-    # Only a tombstone says `merged_into`; the rest need no YAML parse
-    # (#658: thousands of person files, a handful of merges).
-    try:
-        if b'merged_into' not in path.read_bytes():
-            return ''
-    except OSError:
-        return None
-    meta = _person_frontmatter_all(path) or {}
-    return merge_pointer(meta.get('status'), meta.get('merged_into')) or ''
 
 
 # {archive: _people_files}, kept only inside `listing_people_once`.
@@ -29255,7 +29487,7 @@ def _claim_scan_paths(sources_dir: Path) -> list[tuple[Path, str, os.DirEntry]]:
     return sorted(
         ((Path(entry.path), rel, entry) for rel, entry in _scan_entries(
             os.fspath(sources_dir), lambda name: os.path.normcase(name).endswith('.md'))),
-        key=lambda item: item[0])
+        key=lambda item: _entry_order(item[1:]))
 
 
 class ClaimTable:
@@ -30842,6 +31074,95 @@ def _person_meta_names(meta: dict) -> list[tuple[str, str]]:
     return names
 
 
+# What the kept list of person files holds of each, in this order: the fields
+# that name a person, and the two that say a record was merged. A file kept
+# under another number of fields is read again, so a field may be added here.
+_PERSON_LIST_FIELDS = (*_PERSON_NAME_FIELDS, 'status', 'merged_into')
+
+
+def _person_files(
+    archive_root: str | Path, *, records_only: bool = False, on_error=None,
+) -> Iterator[tuple[Path, dict | None, dict | None, dict | None]]:
+    """Yield (path, parsed file name, naming fields, frontmatter) for each
+    `.md` file under people/, in no order the caller may count on.
+
+    To add one person, or accept one birth, the tools must know every name in
+    the archive, and opening every person file for them takes minutes on a slow
+    disk. The fields that name a person (`_PERSON_LIST_FIELDS`) are therefore
+    kept, as they are written, in `.cache/person_names.json` (`FileScanCache`),
+    one entry a file, and only a file that is new or has changed is opened.
+    The one list answers `find_people_by_name`, `read_person_records` and
+    `scan_person_merge_survivors`; a full `fha index` fills it.
+
+    The naming fields are a dict; {} for a file that holds no person record (no
+    frontmatter, or one that is not a list of fields); None for a file that
+    could not be read, which is never kept, so it is tried again every time.
+    The frontmatter is given only for a file opened just now, else None.
+
+    `records_only` leaves out, unopened, every file whose name is not that of
+    a person record (a timeline, a note named by hand); without it only the
+    `_TEMPLATE` files are left out. `on_error` hears of a folder that could
+    not be listed.
+
+    A namesake must never be hidden, so whenever there is doubt the file is
+    opened. A file saved a moment ago is not kept, nor is one that seems to hold
+    no person, unless its name is that of a generated file. Fields that JSON would hand
+    back changed (`name: 1923-01-02` is a date to YAML) are not kept. The
+    file's `st_ctime` is kept too: on Mac and Linux it moves with every write,
+    so an edit whose size and time were both put back is still seen. On
+    Windows it is the day the file was made, and such an edit is missed."""
+    cache = FileScanCache(archive_root, 'person_names.json')
+    for folder, entry in _scan_md_entries(Path(archive_root) / 'people', on_error=on_error):
+        rel = f'{folder}{entry.name}'
+        st = _entry_stat(entry)
+        # Asked before the file may be left out, so its entry is kept.
+        hit, kept = cache.get(rel, st)
+        path = Path(entry.path)
+        parsed = parse_filename(path)
+        if records_only:
+            if not parsed or parsed['id_type'] != 'P' or parsed['is_companion']:
+                continue
+        elif is_template_file(path):
+            continue
+        if (hit and isinstance(kept, list) and kept[:1] == [st.st_ctime_ns]
+                and len(kept) in (1, 1 + len(_PERSON_LIST_FIELDS))):
+            yield path, parsed, dict(zip(_PERSON_LIST_FIELDS, kept[1:])), None
+            continue
+        try:
+            raw = _frontmatter_text(path)
+            meta = None if raw is None else safe_load_yaml(raw)
+        except (OSError, ValueError, yaml.YAMLError):
+            yield path, parsed, None, None
+            continue
+        values = []
+        if isinstance(meta, dict):
+            values = [meta.get(field) for field in _PERSON_LIST_FIELDS]
+        else:
+            meta = None
+        # A half-written record reads as holding nobody, so "nobody" is kept
+        # only for the generated files, where it is the usual answer.
+        generated = path.name == 'sources-index.md' or bool(parsed and parsed['is_companion'])
+        if st is not None and (values or generated) and _same_from_json(values):
+            cache.put(rel, st, [st.st_ctime_ns, *values])
+        yield path, parsed, dict(zip(_PERSON_LIST_FIELDS, values)), meta
+    cache.save()
+
+
+def _same_from_json(value: object) -> bool:
+    """Whether JSON hands a value back exactly as it was given."""
+    try:
+        return json.loads(json.dumps(value)) == value
+    except (TypeError, ValueError):
+        return False
+
+
+def keep_person_names(archive_root: str | Path) -> None:
+    """Bring the kept list of person files (`_person_files`) up to date, for a
+    command that has just read every person anyway."""
+    for _file in _person_files(archive_root):
+        pass
+
+
 def _person_frontmatter(path: Path, wanted_keys) -> dict | None:
     """The frontmatter mapping of one person file, read and parsed alone -
     or {} when it cannot name anyone in `wanted_keys`.
@@ -30862,22 +31183,12 @@ def _person_frontmatter(path: Path, wanted_keys) -> dict | None:
     file whose text does not hold the name cannot be that person, so it is
     not reported.
     """
-    lines: list[str] = []
     try:
-        # utf-8-sig: a person saved as "UTF-8 with BOM" still has frontmatter.
-        with open(path, encoding='utf-8-sig', newline='') as fh:
-            first = fh.readline()
-            if first.rstrip('\r\n') != '---':
-                return {}
-            for line in fh:
-                if line.rstrip('\r\n') == '---':
-                    break
-                lines.append(line)
-            else:
-                return {}
+        raw = _frontmatter_text(path)
     except (OSError, UnicodeDecodeError):
         return None
-    raw = ''.join(lines)
+    if raw is None:
+        return {}
     # The prefilter reads the text as written, so it only rules a file out
     # when it can see every letter: a YAML escape ("Wi\u015bniewska") spells
     # a letter the raw text does not hold, and such a file is parsed anyway.
@@ -30905,18 +31216,17 @@ def find_people_by_name(
     alternate-name fields. Placeholder names ("unknown", blank) never match
     anything: they are not names, and every unnamed stub shares them.
 
-    Every person file under `people/` is read from disk, every time. The
-    index cannot answer this on its own: a record minted since the last
+    Every person file under `people/` is looked at on disk, every time: its
+    names come from the kept list when its size and time are unchanged, and
+    from the file when they are not (`_person_files`). A file that may match,
+    or could not be read, is then opened and settles it. The index cannot answer this on its own: a record minted since the last
     `fha index` is only on disk (how three duplicates were minted in one
     unindexed overnight run, issue #282), and the index keeps no per-person
     "indexed at" time to tell a current row from a stale one. The database
     file's own mtime is not that time: `fha index --source` (`upsert_source`)
     moves it forward without re-reading any person, so a profile renamed
     from Ada Smith to Ada Jones before that upsert looks older than the index
-    while its indexed row still says Ada Smith. Only the frontmatter is
-    read, and only a frontmatter whose text holds the name's words is parsed
-    (`_person_frontmatter`), so the cost stays close to the whole-tree text
-    scan `mint_ids` runs on the same call.
+    while its indexed row still says Ada Smith.
 
     A file is identified the way `index._index_person` identifies it, so
     the two never disagree about who is on file: the frontmatter `id:` when
@@ -30953,8 +31263,13 @@ def find_people_by_name(
 
     found: dict[str, dict[str, dict]] = {}
     unlisted: list[Path] = []
-    paths = sorted(walk_files(people_dir, suffix='.md',
-                              on_error=unreadable_dir_recorder(unlisted)))
+    # The files that may match: a name wanted, or not known because the file
+    # could not be read.
+    paths = sorted(
+        path for path, _parsed, fields, _meta in _person_files(
+            archive_root, on_error=unreadable_dir_recorder(unlisted))
+        if fields is None or any(person_name_key(text) in wanted
+                                 for _field, text in _person_meta_names(fields)))
     if unreadable is not None:
         # A folder that will not list hides everyone in it from this check:
         # say so in the same warning as a file that will not read.
@@ -30965,8 +31280,6 @@ def find_people_by_name(
                 shown = folder.as_posix()
             unreadable.append(f'{shown}/ (folder could not be listed)')
     for path in paths:
-        if is_template_file(path):
-            continue
         meta = _person_frontmatter(path, wanted)
         if meta:
             try:
@@ -32428,7 +32741,13 @@ def kin_graph(conn: sqlite3.Connection,
     subtype, source_id and status (the last three from the backing claim; None
     when the claim is not in the index). Each pair from a half-sibling claim
     is asked too, as a row with rel 'sibling'. Works whatever the
-    connection's row_factory is."""
+    connection's row_factory is.
+
+    Reads every person and every tie in the index, so a run that asks about
+    many people builds one and passes it along (`kin=`). It is a copy, right
+    only until the `persons`, `relationships`, `claims` or `claim_persons`
+    rows change: keep it for one run over one unchanged index, and never on
+    anything that outlives the run (`fha serve` answers for days)."""
     def _dicts(cur) -> list[dict]:
         cols = [d[0] for d in cur.description]
         # A dict-like row (a caller's own row_factory) gives its keys when
@@ -37804,9 +38123,8 @@ def family_life_events(
     the rule `fha relate` uses); a caller building many pages passes one
     built once with the same edge test, else one is built here.
     `obtained` reads the source a derivative record was made from, for
-    weighing the records of one fact (`vital_pick_order`); a caller
-    building many pages passes one that caches, else one is made here and
-    reads each source once per call. `family` is `close_family`'s answer for
+    weighing the records of one fact (`vital_pick_order`); by default
+    `places` reads each such source once. `family` is `close_family`'s answer for
     the person under the same tests, when the caller already has it.
     `places` holds the records' places against each other; a caller building
     many pages passes one, so the registry is read once.
@@ -37860,8 +38178,8 @@ def family_life_events(
             out.append(r)
         return out
 
-    reader = obtained or _index_source_obtained(conn)
     places = places or PlaceReader(conn)
+    reader = obtained or places.obtained
 
     # A dated record he accepted is picked over a parked one, however exact
     # the parked date: in his private preview the birth he accepted must not
@@ -39330,37 +39648,30 @@ def _index_tables_with_path_column(conn: sqlite3.Connection) -> list[str]:
     return out
 
 
-def notes_fts_rowids_by_path(conn: sqlite3.Connection) -> dict[str, list[int]]:
-    """Every `notes_fts` row id, grouped by the file path it holds text for.
+def fts_rowids(conn: sqlite3.Connection, table: str, value: str,
+               column: int = 0) -> list[int]:
+    """The rows of a full-text table (`notes_fts`, `transcripts_fts`) whose
+    column number `column` is exactly `value`: one file's text, or one source's
+    transcripts.
 
-    `notes_fts` is an FTS5 table, and FTS5 keeps no index on an ordinary
-    column, so `DELETE ... WHERE path=?` reads the whole table, text and all,
-    every time. On a large archive that one statement, run once per profile,
-    was most of a several-minute `fha views refresh`. Reading the ids once and
-    deleting by rowid (which FTS5 does index) turns each delete into a lookup.
-    Pass the result to `delete_notes_fts_path` for each file.
-
-    The caller must already hold the write lock (`BEGIN IMMEDIATE` inside its
-    `with conn:` block) before calling this. Otherwise an `fha index` rebuild
-    in another process, the workbench beside the CLI for one, can renumber
-    the rows between this read and the deletes, and a stale id would delete
-    another file's search text."""
-    out: dict[str, list[int]] = {}
-    for rowid, path in conn.execute('SELECT rowid, path FROM notes_fts'):
-        out.setdefault(path, []).append(rowid)
-    return out
+    A full-text table keeps no index on an ordinary column, so `WHERE path=?`
+    on it reads the text of every record in the archive. FTS5 keeps the same
+    rows, under the same row ids, in the plain table `<table>_content` with the
+    columns named c0, c1, ..., and `fha index` puts a lookup on the ones asked
+    here (`index._DDL`)."""
+    return [row[0] for row in conn.execute(
+        f'SELECT id FROM {table}_content WHERE c{column}=?', (value,))]
 
 
-def delete_notes_fts_path(
-    conn: sqlite3.Connection, rowids: dict[str, list[int]], rel: str,
-) -> None:
-    """Delete one file's `notes_fts` rows, found by exact path in `rowids`
-    (from `notes_fts_rowids_by_path`), and forget them there so a second call
-    for the same path in one pass deletes nothing twice. A caller that then
-    inserts the file's new text records the new row id with
-    `rowids.setdefault(rel, []).append(cursor.lastrowid)`."""
-    for rowid in rowids.pop(rel, ()):
-        conn.execute('DELETE FROM notes_fts WHERE rowid=?', (rowid,))
+def delete_fts_rows(conn: sqlite3.Connection, table: str, value: str) -> None:
+    """Delete the rows of a full-text table whose first column is `value`: a
+    file's search text (`notes_fts`) or a source's transcripts
+    (`transcripts_fts`). See `fts_rowids`.
+
+    The caller already holds the write lock, so no `fha index` in another
+    window can renumber the rows between the look and the delete."""
+    for rowid in fts_rowids(conn, table, value):
+        conn.execute(f'DELETE FROM {table} WHERE rowid=?', (rowid,))
 
 
 def relocate_person_in_index(
@@ -39425,8 +39736,16 @@ def relocate_person_in_index(
                 if old_rel == new_rel:
                     continue
                 for table in tables:
-                    conn.execute(
-                        f'UPDATE "{table}" SET path=? WHERE path=?', (new_rel, old_rel))
+                    if table in ('notes_fts', 'transcripts_fts'):
+                        column = 0 if table == 'notes_fts' else 1
+                        for rowid in fts_rowids(conn, table, old_rel, column):
+                            conn.execute(f'UPDATE {table} SET path=? WHERE rowid=?',
+                                         (new_rel, rowid))
+                        continue
+                    # OR REPLACE: a file deleted by hand from the new place may
+                    # have left its rows there, and some tables allow one each.
+                    conn.execute(f'UPDATE OR REPLACE "{table}" SET path=? WHERE path=?',
+                                 (new_rel, old_rel))
                 manifest_updates[Path(old).relative_to(archive_root).as_posix()] = None
                 try:
                     manifest_updates[Path(new).relative_to(archive_root).as_posix()] = (
@@ -39444,10 +39763,11 @@ def relocate_person_in_index(
                     body = read_record(new_research).get('body') or ''
                 except Exception:
                     body = ''
-                delete_notes_fts_path(conn, notes_fts_rowids_by_path(conn), rel)
+                delete_fts_rows(conn, 'notes_fts', rel)
                 if body.strip():
                     conn.execute(
                         'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, body))
+                resync_file_links(conn, rel, _link_lines(Path(new_research)))
                 # A freshly scaffolded research companion is a new real file
                 # the manifest has never seen either - same treatment as a
                 # move's new path, just with no old key to retire.
@@ -39573,7 +39893,10 @@ def sync_generated_view_rows(
 
     targets_written = [r for r in (_written_row(p) for p in written) if r]
     targets_removed = [r for r in (_companion_row(p) for p in removed) if r]
-    if not targets_written and not targets_removed:
+    # The links of any `.md` file count, a couple folder's list included.
+    linked = {rel: path for rel, path in (
+        (_linked_file(archive_root, path), Path(path)) for path in (*removed, *written)) if rel}
+    if not targets_written and not targets_removed and not linked:
         return 'indexed'
 
     try:
@@ -39581,23 +39904,21 @@ def sync_generated_view_rows(
         try:
             with conn:
                 # Write lock first: the row ids must not change before the
-                # deletes (see `notes_fts_rowids_by_path`).
+                # deletes (see `delete_fts_rows`).
                 conn.execute('BEGIN IMMEDIATE')
-                fts_rowids = notes_fts_rowids_by_path(conn)
                 for rel, _pid, _kind in targets_removed:
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     conn.execute('DELETE FROM person_files WHERE path=?', (rel,))
                 for row in targets_written:
                     rel = row['rel']
                     # Delete before rewrite: notes_fts is an FTS5 table with no
                     # unique key, so a plain insert would stack a second body
                     # row for the same path on every regeneration.
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     if row['body'].strip():
-                        cur = conn.execute(
+                        conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)',
                             (rel, row['body']))
-                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
                     if row['is_person_record']:
                         # Her `person_files` row says 'profile' and must keep
                         # saying it: person_files is keyed by (person_id, kind,
@@ -39609,6 +39930,8 @@ def sync_generated_view_rows(
                         'INSERT OR REPLACE INTO person_files'
                         '(person_id, kind, path, generated) VALUES (?,?,?,?)',
                         (row['person_id'], row['kind'], rel, row['generated']))
+                for rel, path in linked.items():
+                    resync_file_links(conn, rel, _link_lines(path))
         finally:
             conn.close()
     except sqlite3.Error:
@@ -39646,7 +39969,8 @@ def resync_person_profile_rows(
     a person record's free-text body did, and that is exactly what
     `notes_fts` holds.
 
-    Deliberately narrow: only `notes_fts` is touched. `person_files` needs no
+    Deliberately narrow: only what the index holds of the file's words, links
+    and privacy facts is touched. `person_files` needs no
     update (the profile's path and kind never change - only its body did),
     and `persons` holds structured frontmatter fields this edit never
     touches. Returns 'indexed', 'index_absent' (no usable index to update -
@@ -39679,16 +40003,19 @@ def resync_person_profile_rows(
         try:
             with conn:
                 # Write lock first: the row ids must not change before the
-                # deletes (see `notes_fts_rowids_by_path`).
+                # deletes (see `delete_fts_rows`).
                 conn.execute('BEGIN IMMEDIATE')
-                fts_rowids = notes_fts_rowids_by_path(conn)
+                stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
+                                     (TOOLS_FINGERPRINT_KEY,)).fetchone()
+                ours = stamp is not None and stamp[0] == tools_fingerprint()
                 for path in paths:
                     try:
                         rel = str(path.relative_to(archive_root))
                     except ValueError:
                         continue   # an external/unresolvable path - nothing to key on
+                    stat_key = privacy_stat_key(path)   # before the read
                     try:
-                        body = read_record(path).get('body') or ''
+                        rec = read_record(path)
                     except Exception:
                         # A profile can be years old and was never guaranteed
                         # UTF-8-clean the way a file this process just wrote
@@ -39706,15 +40033,25 @@ def resync_person_profile_rows(
                         # this profile from full-text search.
                         had_read_error = True
                         continue
+                    body = rec.get('body') or ''
+                    # The privacy facts carry the file's time and size, so they
+                    # go stale with any edit. A new row is written only into an
+                    # index these tools built: the readers trust such an index
+                    # to hold no row worked out by another version.
+                    conn.execute(f'DELETE FROM {RECORD_PRIVACY_TABLE} WHERE path = ?', (rel,))
+                    row = record_privacy_row(rel, path, stat_key=stat_key, rec=rec) if ours else None
+                    if row is not None:
+                        conn.execute(
+                            f'INSERT INTO {RECORD_PRIVACY_TABLE} VALUES (?,?,?,?,?,?,?)', row)
+                    resync_file_links(conn, rel, _link_lines(path))
                     # Delete before rewrite: notes_fts is an FTS5 table with no
                     # unique key, so a plain insert would stack a second body
                     # row for the same path on every refresh.
-                    delete_notes_fts_path(conn, fts_rowids, rel)
+                    delete_fts_rows(conn, 'notes_fts', rel)
                     if body.strip():
-                        cur = conn.execute(
+                        conn.execute(
                             'INSERT INTO notes_fts(path, content) VALUES (?,?)',
                             (rel, body))
-                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
                     try:
                         resynced_mtimes[Path(rel).as_posix()] = path.stat().st_mtime
                     except OSError:
@@ -39756,6 +40093,57 @@ def resolve_map_from_aliases(
     return {a: next(iter(ids)) for a, ids in idx.items() if len(ids) == 1}
 
 
+class AliasLookup:
+    """What a name or id means, asked of the index one name at a time.
+
+    `.get` answers as `resolve_map_from_aliases(conn, record_types)` would,
+    clashes and all, for a caller that needs the few names one file uses and
+    not the hundred thousand of the archive. The on-demand claim aliases are
+    left out: they hold bare claim ids, which no reader looks up by name, and a
+    full build registers them after everything else is read. An answer is kept,
+    so ask again with a new one after the names have changed."""
+
+    def __init__(self, conn: sqlite3.Connection,
+                 record_types: tuple[str, ...] | None = None) -> None:
+        self._conn = conn
+        self._record_types = record_types
+        self._answers: dict[str, str | None] = {}
+
+    def get(self, alias: str, default: str | None = None) -> str | None:
+        if alias not in self._answers:
+            ids = {row[0] for row in self._conn.execute(
+                "SELECT canonical_id FROM aliases WHERE alias = ? AND kind != 'claim'", (alias,))
+                if self._record_types is None or id_type_of(row[0]) in self._record_types}
+            self._answers[alias] = ids.pop() if len(ids) == 1 else None
+        found = self._answers[alias]
+        return default if found is None else found
+
+
+class NotingNames:
+    """A name map that adds each name it is asked for to `asked`, found or not.
+
+    What the index holds of a file follows from the file's words and from what
+    these answers were. So the names asked while a file was read are exactly
+    the names whose change of meaning must send the update back to it, however
+    they were typed: `[[Thomas Hartley]]`, `Thomas Hartley` or an id."""
+
+    def __init__(self, answers, asked: set[str]) -> None:
+        self._answers = answers or {}
+        self._asked = asked
+
+    def get(self, name: str, default: str | None = None) -> str | None:
+        self._asked.add(name)
+        return self._answers.get(name, default)
+
+
+def replace_link_names(conn: sqlite3.Connection, rel: str, names: Iterable[str]) -> None:
+    """Keep in `names_in_links` the names the file at `rel` (an index path)
+    links to, in place of the ones kept before."""
+    conn.execute('DELETE FROM names_in_links WHERE path = ?', (rel,))
+    conn.executemany('INSERT INTO names_in_links(name, path) VALUES (?,?)',
+                     [(name, rel) for name in sorted(names)])
+
+
 def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
                   ) -> list[tuple[str, str, int]]:
     """(canonical id, kind letter, line number) for every citation in `lines`,
@@ -39779,6 +40167,56 @@ def citation_rows(lines: list[str], alias_map: dict[str, str] | None,
                 if resolved:
                     rows.append((resolved, resolved[0].upper(), lineno))
     return rows
+
+
+def resync_file_links(conn: sqlite3.Connection, rel: str, lines: Iterable[str]) -> None:
+    """Put the links in one file's `lines` into the index in place of the ones
+    it had (`rel` is the index's own path; no lines for a file that is gone):
+    its `citations`, its `names_in_links`, and the on-demand alias of each fact
+    it cites or no longer cites.
+
+    Every writer that changes a file's rows beside `fha index` calls this. The
+    quick update reads only the files a change concerns, so a link left out
+    here stays out until the next full rebuild."""
+    sql = "SELECT DISTINCT token FROM citations WHERE path = ? AND kind = 'C'"
+    claims = {row[0] for row in conn.execute(sql, (rel,))}
+    conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
+    asked: set[str] = set()
+    rows = citation_rows(list(lines), NotingNames(AliasLookup(conn), asked))
+    replace_link_names(conn, rel, asked)
+    conn.executemany('INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
+                     [(token, kind, rel, lineno) for token, kind, lineno in rows])
+    claims |= {token for token, kind, _lineno in rows if kind == 'C'}
+    for cid in sorted(claims):
+        conn.execute("DELETE FROM aliases WHERE alias = ? AND kind = 'claim'", (cid,))
+        conn.execute(
+            "INSERT INTO aliases(alias, canonical_id, kind) "
+            "SELECT id, LOWER(TRIM(source_id)), 'claim' FROM claims "
+            "WHERE id = ? AND TRIM(COALESCE(source_id, '')) != '' "
+            "AND EXISTS (SELECT 1 FROM citations WHERE token = ? AND kind = 'C')", (cid, cid))
+
+
+def _linked_file(archive_root: Path, path: str | Path) -> str | None:
+    """A file's path as the index stores it, when the index reads the links of
+    a file there (`index._index_citations`); None for any other."""
+    path = Path(path)
+    try:
+        rel = path.relative_to(archive_root)
+    except ValueError:
+        return None
+    if (path.suffix.lower() != '.md' or is_template_file(path)
+            or rel.parts[0] in ('out', SET_ASIDE_DIR)
+            or '.cache' in rel.parts or DOCUMENTS_SET_ASIDE_DIR in rel.parts):
+        return None
+    return str(rel)
+
+
+def _link_lines(path: Path) -> list[str]:
+    """A file's lines as the index's link scan reads them; none when it is gone."""
+    try:
+        return path.read_text(encoding='utf-8', errors='ignore').splitlines()
+    except OSError:
+        return []
 
 
 def resync_place_page_rows(
@@ -39825,16 +40263,14 @@ def resync_place_page_rows(
         try:
             with conn:
                 conn.execute('BEGIN IMMEDIATE')
-                fts_rowids = notes_fts_rowids_by_path(conn)
-                alias_map = resolve_map_from_aliases(conn)
                 for path in removed:
                     try:
                         rel = str(path.relative_to(archive_root))
                     except ValueError:
                         had_error = True
                         continue
-                    delete_notes_fts_path(conn, fts_rowids, rel)
-                    conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
+                    delete_fts_rows(conn, 'notes_fts', rel)
+                    resync_file_links(conn, rel, ())
                     mtimes[Path(rel).as_posix()] = None
                 for path in paths:
                     try:
@@ -39843,33 +40279,18 @@ def resync_place_page_rows(
                     except (ValueError, OSError, UnicodeDecodeError):
                         had_error = True
                         continue
-                    delete_notes_fts_path(conn, fts_rowids, rel)
-                    conn.execute('DELETE FROM citations WHERE path = ?', (rel,))
-                    if not is_place_page(path, text):
+                    delete_fts_rows(conn, 'notes_fts', rel)
+                    page = is_place_page(path, text)
+                    resync_file_links(conn, rel, place_page_prose_lines(text) if page else ())
+                    if not page:
                         # No longer a page (its `aliases:` lost the ID): its
                         # rows go, and the manifest forgets it.
                         mtimes[Path(rel).as_posix()] = None
                         continue
                     search = place_page_search_text(text)
                     if search:
-                        cur = conn.execute(
-                            'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, search))
-                        fts_rowids.setdefault(rel, []).append(cur.lastrowid)
-                    rows = citation_rows(place_page_prose_lines(text), alias_map)
-                    conn.executemany(
-                        'INSERT INTO citations(token, kind, path, line) VALUES (?,?,?,?)',
-                        [(t, k, rel, n) for t, k, n in rows])
-                    # A claim he cites on the page opens its source, as after
-                    # a full build (index `_register_cited_claim_aliases`):
-                    # one alias row per cited claim, added once.
-                    for cid in sorted({t for t, k, _n in rows if k == 'C'}):
                         conn.execute(
-                            "INSERT INTO aliases(alias, canonical_id, kind) "
-                            "SELECT ?, LOWER(TRIM(source_id)), 'claim' FROM claims "
-                            "WHERE id = ? AND TRIM(COALESCE(source_id, '')) != '' "
-                            "AND NOT EXISTS (SELECT 1 FROM aliases "
-                            "WHERE alias = ? AND kind = 'claim')",
-                            (cid, cid, cid))
+                            'INSERT INTO notes_fts(path, content) VALUES (?,?)', (rel, search))
                     try:
                         mtimes[Path(rel).as_posix()] = path.stat().st_mtime
                     except OSError:

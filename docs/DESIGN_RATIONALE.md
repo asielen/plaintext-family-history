@@ -902,3 +902,17 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Weighting a record step by how many people the record names.** A weighted answer cannot be explained in a sentence: "3 steps, 1 through a record" can, "a score of 2.4" cannot.
 - **Storing every pair of people who share a record.** 2,000 people make two million pairs. The search reads who a record names when it reaches someone in it.
 - **Counting two people at one place in one year as a step.** That is a lead for the report, too loose to call a connection.
+
+---
+
+## 46. The index keeps a list of the names each file uses
+
+**The rule.** While a file is read into the index, every name and id it asks about is noted, whether it leads to a record or not. When a name comes to mean someone else (Margaret Cole is renamed, or a second Thomas Hartley is added), the quick update asks that list which files to read again.
+
+**Why.** On a hard disk, opening a file for the first time takes up to a twentieth of a second, so looking through 100,000 files for one name takes most of an hour. A list made from the questions themselves cannot miss a way of typing a name: it does not look for names in the text, it notes what the reader asked. A name that leads nowhere is kept too, because the next new person may be the one it means.
+
+**Rejected.**
+
+- **Searching the archive's full text.** The search table holds the prose, not the fields and claims where most names are, and indexing the whole of every file a second time would add far more to the index than the names do.
+- **One list for both uses.** A source must be read again whole, while a note only has its links checked. Two small tables say which is which without a column to explain.
+- **A fallback that opens every file when the list is missing.** The list is part of the index's schema, so an index without it is an old one, and the full rebuild it gets reads every file anyway.
