@@ -333,6 +333,12 @@ class HandedOverIdTests(ArchiveCase):
         (self.root / _source_rel(2)).unlink()
         self.assertEqual(ids_in_use(self.root, [_rid('c', 2)]), set())
 
+    def test_an_id_edited_out_of_a_file_that_remains_is_free(self) -> None:
+        self.build()
+        _write(self.root, _source_rel(2), _source_text(2), old=False)
+        self.assertEqual(ids_in_use(self.root, [_rid('c', 2)]), set())
+        self.assertEqual(self.new_claim(_rid('c', 2)).data['status'], 'ok')
+
     def test_a_discovery_refers_only_to_what_exists(self) -> None:
         self.build()
 
