@@ -450,6 +450,7 @@ class _Change:
         self._noted: dict[tuple, set[str]] = {}    # and what was in it when exiftool began on it, or on a copy
         self._beside: dict[int, _Item] = {}   # a file that exiftool was to make -> the photo it was to go over
         self.stamps: dict[str, dict] = {}     # what fha had last written in the lists of its records
+        self.unsure: list[int] = []           # photos somebody may have changed or moved (`undo.torn_photos`)
         self.path: Path | None = None         # its log
         self.is_undo = False                  # what an undo did, not a command
 

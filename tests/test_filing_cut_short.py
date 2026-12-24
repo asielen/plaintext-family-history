@@ -529,22 +529,60 @@ class BothDied(CutShortBase):
     def test_the_copy_is_neither_of_the_two(self):
         """The power cut spoiled it, or he has changed it since. It may be his,
         so it stays, and he hears what to do with it."""
-        for beside_it in (True, False):
-            with self.subTest(beside_it=beside_it):
+        before, photo, _beside = self.half_way('inbox/farm.png')
+        photo.write_bytes(photo.read_bytes()[:-60] + bytes(60))
+        now = self.held()
+        [said] = self.notices('inbox/none.txt', 'x')
+        self.assertRegex(said, r' at inbox/farm\.png\. Run `.*undo 1 .*` to see what you have to do first\.')
+        code, said = self.undo()
+        self.assertEqual((code, self.held()), (EXIT_ERRORS, now))
+        self.assertIn(f'  1. Move {photo.relative_to(self.archive).as_posix()} out of the archive', said)
+        photo.rename(self.archive.parent / 'farm.png')
+        code, said = self.undo()
+        self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), said)
+        self.assertEqual(self.notices('inbox/none.txt', 'x'), [])
+
+    def test_he_has_moved_the_copy_since(self):
+        """From the folder that fha files in to one of his own, which is what
+        that is for. With the scan back in his inbox that copy would stay, and
+        filing it again would make a second one."""
+        before, photo, beside = self.half_way('inbox/farm.png')
+        photo.write_bytes(made_up_exiftool.last[2])
+        beside.unlink()
+        now = photo.with_name('1962') / photo.name
+        now.parent.mkdir()
+        photo.rename(now)
+        held, name = self.held(), now.relative_to(self.archive).as_posix()
+        code, said = self.undo()
+        self.assertEqual((code, self.held()), (EXIT_ERRORS, held), said)
+        self.assertIn(f' (it is {name} now)', said)
+        self.assertIn(f'  1. Move {name} out of the archive, to your desktop for instance.\n', said)
+        now.rename(self.archive.parent / photo.name)
+        now.parent.rmdir()
+        code, said = self.undo()
+        self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), said)
+
+    def test_exiftool_finished_the_copy_by_itself(self):
+        """He closed the window, and that one went on. The scan is whole, so the
+        filing can go back at once. He may have written something in the copy
+        since, so there is one of that for him."""
+        for at in ('its last bytes', 'its words'):
+            with self.subTest(at=at):
                 self.start_again()
                 before, photo, beside = self.half_way('inbox/farm.png')
-                photo.write_bytes(photo.read_bytes()[:-60] + bytes(60))
-                if not beside_it:
-                    beside.unlink()
-                now = self.held()
+                beside.unlink()
+                new = made_up_exiftool.last[2]
+                photo.write_bytes(new[:-3] + b'xyz' if at == 'its last bytes' else new.replace(b'SOURCE', b'Source'))
+                now = photo.read_bytes()
                 [said] = self.notices('inbox/none.txt', 'x')
-                self.assertRegex(said, r' at inbox/farm\.png\. Run `.*undo 1 .*` to see what you have to do first\.')
-                code, said = self.undo()
-                self.assertEqual((code, self.held()), (EXIT_ERRORS, now))
-                self.assertIn(f'  1. Move {photo.relative_to(self.archive).as_posix()} out of the archive', said)
-                photo.rename(self.archive.parent / 'farm.png')
+                self.assertRegex(said, r' Run `.*undo 1 .*` to put that one back, then the same command again\.')
                 code, said = self.undo()
                 self.assertEqual((code, photograph(self.archive)), (EXIT_CLEAN, before), said)
+                name = photo.relative_to(self.archive).as_posix()
+                copy = f'.cache/undo/earlier/000001/{name}'
+                self.assertIn(f'  fha cannot tell whether somebody has changed {name} since. So a copy of it as it is '
+                              f'now goes to {copy} first.\n', said)
+                self.assertEqual((self.archive / copy).read_bytes(), now)
                 self.assertEqual(self.notices('inbox/none.txt', 'x'), [])
 
 

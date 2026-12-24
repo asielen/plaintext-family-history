@@ -86,7 +86,9 @@ Moving files around within the documents or photos folder is a different thing: 
 
 **What happened.** The scans filed before that are in the archive, and the ones after it are still in your inbox. Only the one that was being filed can be half done: the scan itself in `inbox/processed/`, a copy of it in your library, and no record yet.
 
-**Fix.** Run `fha doctor`. It names that scan and the command that puts it back, such as `fha undo 412`. Run that one, and on your yes the scan is in your inbox again as it was, with its notes and its back. The scans filed before it stay filed. Then run your first command again, and it files the rest. It's the same for one scan or one folder that you filed by itself.
+**Fix.** Run `fha doctor`. It names that scan and the command that puts it back, such as `fha undo 412`. Run that one, and on your yes the scan is in your inbox again as it was, with its notes and its back. The scans filed before it stay filed. Then run your first command again, and it files the rest. It's the same for one scan or one folder that you filed by itself, and when you closed the window in the middle.
+
+The answer may name a copy of the photo in `.cache/undo/earlier`. You need that only if you had already written something into the photo in your library, a caption for instance.
 
 You don't have to remember any of this: `fha process` names the scan and the command too, until you have done it. Until then nothing of that scan is filed, so its back never becomes a source of its own.
 

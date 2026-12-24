@@ -41,7 +41,7 @@ import test_undo_random  # noqa: E402
 import undo  # noqa: E402
 import undo_log  # noqa: E402
 from keyword_fixture_files import EXIFTOOL, fixture_bytes  # noqa: E402
-from test_undo_random import Trouble, made_up_exiftool  # noqa: E402
+from test_undo_random import SwitchedOff, Trouble, made_up_exiftool  # noqa: E402
 from test_undo_recorder import SmallArchive  # noqa: E402
 
 WORDS = ['-at=100', '-drop=20', '-words=' + b'Thomas Hartley and Margaret, 1931'.hex()]
@@ -169,6 +169,28 @@ class Photos(SmallArchive):
         self.assertEqual(self.look(), self.before)
         self.assertEqual(list((self.root / '.cache' / 'undo').glob('*.aside')), [])
 
+    def assert_undone_with_a_copy(self, photo: Path) -> None:
+        """exiftool had come to its end, and the log does not say so. He is not
+        asked whose work that is, and it is kept for him where he hears that it is."""
+        now, name = photo.read_bytes(), self.name(photo)
+        place = f'.cache/undo/earlier/000001/{name}'
+        for moment in (1, 4):                 # (the undo is cut off as well, twice)
+            plan = undo.plan_undo(self.root)
+            self.assertTrue(plan.ok, plan.messages)
+            self.assertIn(f'fha cannot tell whether somebody has changed {name} since. So a copy of it as it is now '
+                          f'goes to {place} first.', plan.data['cut'])
+            with Trouble('off', random.Random(1), moment) as trouble, contextlib.suppress(SwitchedOff):
+                trouble.early = trouble.in_the_log = False
+                undo.run_undo(self.root, 1)
+            self.assertTrue(trouble.came)
+        result = undo.run_undo(self.root, 1)
+        self.assertTrue(result.ok, result.messages)
+        self.assertIn(f'{name} as it was until now is in {place}, in case somebody had changed it.',
+                      [m.text for m in result.messages])
+        self.assertEqual(self.look(), self.before)
+        self.assertEqual((self.root / place).read_bytes(), now)
+        self.assertNotIn('cannot tell', ''.join(undo.plan_undo(self.root, redo=True).data['cut']))
+
     def name(self, photo: Path) -> str:
         return f'photos/{photo.relative_to(self.photos).as_posix()}'
 
@@ -194,9 +216,9 @@ class Photos(SmallArchive):
 
 class TestAtEveryMoment(Photos):
     """Whenever it is killed: the photo goes back exactly, and at once, also
-    when it is part the old one and part the new one. He is asked only when
-    exiftool had finished and nothing says so, or when what it was then is
-    whole nowhere, because it was written into a second time."""
+    when it is part the old one and part the new one, or when exiftool had
+    finished it and nothing says so. He is asked only when it was written into
+    a second time, and is torn: what it was in between is whole nowhere."""
 
     @mock.patch.object(os, 'fsync', new=lambda _fd: None)     # which takes most of the time
     def play(self, command, photo: Path, twice: bool = False) -> None:
@@ -212,7 +234,9 @@ class TestAtEveryMoment(Photos):
                     what += ', and the new one is beside it'
                 with self.subTest(early=early, moment=moment, what=what):
                     found.add(what)
-                    if came and (what == 'finished' or twice and what.startswith('torn')):
+                    if came and what == 'finished':
+                        self.assert_undone_with_a_copy(photo)
+                    elif came and twice and what.startswith('torn'):
                         self.he_makes_it_right(photo)
                     elif what.startswith('torn'):
                         self.assert_undone_for_good(photo)
@@ -249,6 +273,87 @@ class TestAtEveryMoment(Photos):
             now()
             self.write(self.photos / 'filed.jpg', AT_THE_END)
         self.play(command, self.photos / 'filed.jpg', twice=True)
+
+
+class TestExiftoolWentOnByItself(Photos):
+    """He closes the window in the middle of a pile. exiftool may live on, and
+    finish the photo it was at. Nothing shows then that nobody else did that."""
+
+    def finished(self) -> bytes:
+        """fha is gone, and exiftool was done with the photo. Returns what is in that."""
+        self.assertTrue(self.cut_off(self.once, 9))
+        new = made_up_exiftool.last[2]
+        self.assertEqual((self.photo.read_bytes(), self.beside.exists()), (new, False))
+        return new
+
+    def test_he_wrote_something_in_it_at_once(self):
+        """With another program, which may even put the date back. What he wrote
+        is in the copy."""
+        self.finished()
+        date = self.photo.stat().st_mtime_ns
+        for his in (b'Thomas Hartman', b'Thomas Hartley and all of us'):
+            self.photo.write_bytes(self.photo.read_bytes().replace(b'Thomas Hartley', his))
+        os.utime(self.photo, ns=(date, date))
+        self.assert_undone_with_a_copy(self.photo)
+
+    def test_later_it_is_his(self):
+        """Or another picture altogether. That one is left alone, as ever."""
+        for seconds, his in ((130, None), (-10, None), (0, os.urandom(len(self.PHOTO))), (0, b'cropped'), (0, b'')):
+            with self.subTest(seconds=seconds, his=his and his[:9]):
+                new = self.finished()
+                self.photo.write_bytes(new if his is None else his)
+                then = undo._History(self.root).glance(1)['at'] + seconds
+                os.utime(self.photo, (then, then))
+                self.he_makes_it_right(self.photo)
+                self.start_again()
+
+    def test_he_has_moved_it_since(self):
+        """Before exiftool had written in it: he hears where it is, and no
+        second one is put in its old place."""
+        for moment in (1, 2):
+            with self.subTest(moment=moment):
+                self.assertTrue(self.cut_off(self.once, moment))
+                now = self.photos / 'wedding.jpg'
+                self.photo.rename(now)
+                self.assert_refused('  photos/1962/wedding.jpg  (it is photos/wedding.jpg now)\n',
+                                    '\n  1. Move photos/wedding.jpg back to where it was.\n')
+                now.rename(self.photo)
+                self.assert_undone()
+                self.start_again()
+
+    def test_he_has_deleted_it_since(self):
+        """Or moved it to where fha does not find it, or cannot know it."""
+        self.finished()
+        self.photo.rename(self.photos / '1962' / 'the wedding.jpg')
+        plan = undo.plan_undo(self.root, 1).data
+        self.assertIn('photos/1962/wedding.jpg is not there any more. The earlier one comes back, and if you moved '
+                      'this one, it stays where it is now.', plan['cut'])
+        self.assertEqual(plan['what'], [('Put back the earlier keywords and caption of', ['photos/1962/wedding.jpg'])])
+        self.assertNotIn('does not find', undo.run_undo(self.root, 1).messages[0].text)
+        (self.photos / '1962' / 'the wedding.jpg').unlink()
+        self.assertEqual(self.look(), self.before)
+
+    def test_until_he_asks_for_it_the_whole_one_stays(self):
+        self.finished()
+        with mock.patch.multiple(undo_log, KEEP_BYTES=150_000, KEEP_CHANGES=1, KEEP_DAYS=-1):
+            for name in 'xyz':
+                with self.command():
+                    (self.root / 'people' / f'{name}.md').write_text(name, encoding='utf-8')
+        self.assertEqual((self.root / '.cache' / 'undo' / '000001.1.aside').read_bytes(), self.PHOTO)
+        self.assertEqual(self.take_back(1), '')
+        self.assertEqual(self.photo.read_bytes(), self.PHOTO)
+
+    def test_he_takes_an_older_change_back_first(self):
+        """How the photo was then is written down before that, and also that
+        nobody knows whose work it is."""
+        with self.command():
+            (self.root / 'people' / 'a.md').write_text('one', encoding='utf-8')
+        self.finished()
+        self.assertEqual(self.take_back(1), '')
+        self.assertIn('fha cannot tell whether somebody has changed photos/1962/wedding.jpg since',
+                      ''.join(undo.plan_undo(self.root, 2).data['cut']))
+        self.assertEqual(self.take_back(2), '')
+        self.assertEqual(self.look(), self.before)
 
 
 class TestHeWentOnWithThePhoto(Photos):
@@ -827,16 +932,12 @@ with undo_log.recording(['process', 'inbox'], archive_root=root):
         self.assertEqual(self.look(), self.before)
 
     def test_exiftool_went_on_to_its_end_without_the_command(self):
-        """Nothing shows then that what is there now is not his."""
         self.killed_after(5, exiftool_too=False)
-        now = self.look()
-        self.assertGreater(len(self.photo.read_bytes()), len(self.old))
-        said = self.take_back()
-        self.assertIn('  photos/1962/wedding.jpg  (the command was cut off while writing this', said)
-        self.assertEqual(self.look(), now)
-        shutil.copy2(self.root / said.partition('before the command: ')[2].splitlines()[0], self.photo)
+        new = self.photo.read_bytes()
+        self.assertGreater(len(new), len(self.old))
         self.assertEqual(self.take_back(), '')
         self.assertEqual(self.look(), self.before)
+        self.assertEqual((self.root / '.cache/undo/earlier/000001/photos/1962/wedding.jpg').read_bytes(), new)
 
 
 class TestWhatHeReads(Photos):

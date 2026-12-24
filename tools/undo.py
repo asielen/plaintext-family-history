@@ -75,7 +75,7 @@ from turns import shorten  # noqa: E402
 from undo_log import (  # noqa: E402
     _BESIDE, _FORMAT, HISTORY_FOLDER, KEEP_BYTES, _NONE, _NOT_KEPT, _SPARE_BYTES, _UNREADABLE,
     _WRITES, _Change, _Damaged, _Item, _Log, _Places, _Recorder, _Refused, _Step, _below, _delete,
-    _ends, _finished, _fold, _free_at, _history_numbers, _listen, _long, _look, _names_in,
+    _differences, _ends, _finished, _fold, _free_at, _history_numbers, _listen, _long, _look, _names_in,
     _no_ctrl_c, _one_at_a_time, _patiently, _read, _same, _sha_of, _short, _still_open, _unlock,
     _writes_lists,
 )
@@ -85,6 +85,7 @@ configure_utf8_stdout()
 _UNDO_KEEPS_BYTES = 64 * 1024 * 1024          # a bigger file is not kept for --redo
 _JUST_AFTER = 10                              # seconds in which the rest was done, when a log has lost its end
 _CHANGED_SINCE = ('file', -1, 0, 0)           # no file looks like this, so it is left alone
+_RAN_ON = 120                                 # seconds in which exiftool is done with a photo, if fha is gone
 
 
 # ── Taking back ───────────────────────────────────────────────────────────────
@@ -186,7 +187,8 @@ class _Kept(_Change):
         """Write down how something that was cut off stands now, so that it is
         not judged by the disk again when that has changed."""
         end = {'end': self.end['end'] if self.end else self.path.stat().st_mtime,
-               'files': self.count_files(), 'since': self.since, **more}
+               'files': self.count_files(), 'since': self.since,
+               **({'unsure': self.unsure} if self.unsure else {}), **more}
         log = self.go_on()
         try:
             for item in self.items:
@@ -290,6 +292,7 @@ class _Kept(_Change):
             self.finishing = entry['finishing']
         elif 'end' in entry:
             self.end, self.stub = entry, entry.get('stub', self.stub)
+            self.unsure = entry.get('unsure', [])
         elif 'stub' in entry:
             self.stub = entry['stub']
 
@@ -355,23 +358,37 @@ class _Kept(_Change):
 
         Of a photo exiftool was at when the command was cut off, this first
         makes sure what is there now: the photo as it was, or nothing but bytes
-        of that and of the new one, which is beside it still. Anything else is
-        taken for changed since."""
+        of that and of the new one, which is beside it still. With nothing beside
+        it, exiftool may have gone on to its end by itself, as it does when he
+        closes the window. A photo that was written then, and is mostly the
+        whole one, is taken for its work, but it is `unsure`: an undo leaves a
+        copy of it for him. So is one that is not there any more: he has moved
+        or deleted it, because exiftool does neither. Anything else is taken for
+        changed since."""
         while self._at_photos:
             step = self._at_photos.pop()
             photo = step.pairs[0][0]
             there, beside = _look(photo.path), self.by_key[self.key(photo.base, photo.rel + _BESIDE)].path
+            now, holds, edits = step.before[photo.n]
             if there[0] != 'file':
+                if step.n in self.waiting:
+                    photo.now, photo.holds, photo.edits = now, None, holds or edits
+                    self.unsure.append(photo.n)
                 continue
-            _now, holds, edits = step.before[photo.n]
             photo.now, photo.sha = there, _sha_of(photo.path, sys.maxsize)
             if photo.sha == step.sha:
                 photo.holds, photo.edits = holds, edits
                 continue
             photo.holds, photo.edits = None, holds or edits
-            if _look(beside)[0] != 'file' or photo.sha != _sha_of(beside, sys.maxsize) and not (
-                    (whole := self.whole(photo)) and _is_made_of(photo.path, beside, whole)):
-                photo.now, photo.sha = _CHANGED_SINCE, None
+            whole, left = self.whole(photo), _look(beside)[0] == 'file'
+            if left and (photo.sha == _sha_of(beside, sys.maxsize)
+                         or whole and _is_made_of(photo.path, beside, whole)):
+                continue
+            if whole and not left and photo.base != 'outside' and (
+                    step.at - 2 <= there[2] / 1e9 <= step.at + _RAN_ON) and _differences(whole, photo.path):
+                self.unsure.append(photo.n)
+                continue
+            photo.now, photo.sha = _CHANGED_SINCE, None
         torn = []
         for beside in self.items:
             photo, left = self.photo_of(beside), _look(beside.path)[0] == 'file'
@@ -775,7 +792,7 @@ def _plan(change: _Change, careful: bool = False, mending: bool = False) -> _Pla
             plan.conflicts.append((item, ('link',)))
         elif change.as_left(item, there, careful):
             found[item.n] = there, item.holds or item.edits, bool(item.edits)
-        elif change.as_before(item, there, careful):
+        elif change.as_before(item, there, careful) or there == _NONE and item.n in change.unsure:
             found[item.n] = there, None if there == _NONE else item.n, False
         elif (item.edits and there[0] == 'file' and (kept := change.items[item.edits - 1].kept)
                 and kept['size'] == there[1] and _sha_of(item.path, sys.maxsize) == kept['sha']):
@@ -1317,7 +1334,8 @@ def _look_for_gone(history: _History, plan: _Plan,
     without that one would leave it where it is, with nothing it belongs to.
     Returns where newer commands have put them, and where he has (`_moved_to`),
     both by their numbers. Those, and what a newer command has deleted, are in
-    the way of the undo. Any other is `nowhere`, and no obstacle."""
+    the way of the undo. Any other is no obstacle, and `nowhere` when it does
+    not come back either."""
     change, here, his = plan.change, {}, {}
     at_home = {i.n for i in change.items if i.was[0] == 'file' and change.as_before(i, _look(i.path))}
     gone = [i for i in change.changed() if i.now[0] == 'file' and _look(i.path) == _NONE
@@ -1335,7 +1353,7 @@ def _look_for_gone(history: _History, plan: _Plan,
             here[item.n] = at.shown
     moved = {} if mending else _moved_to(history, change, newer, his.values())
     known = {i.n for i, _there in plan.conflicts}
-    plan.nowhere = [i for i in his.values() if i.n not in moved.keys() | known]
+    plan.nowhere = [i for i in his.values() if i.n not in moved.keys() | known and i.was == _NONE]
     plan.conflicts += [(i, _NONE) for i in gone if i.n not in known and (i.n not in his or i.n in moved)]
     return here, moved
 
@@ -1482,13 +1500,24 @@ def _since(item: _Item, there: tuple) -> str:
     return ''
 
 
+def _place_of_copy(history: _History, change: _Kept, item: _Item) -> Path:
+    return history.folder / 'earlier' / f'{change.number:06d}' / item.base / item.rel
+
+
+def _unsure(history: _History, change: _Kept) -> list[tuple[_Item, Path, str]]:
+    """The photos that somebody may have changed after the command was cut off,
+    each with the place for a copy of it, and that place as he reads it."""
+    return [(i, path := _place_of_copy(history, change, i), path.relative_to(history.archive_root).as_posix())
+            for i in change.items if i.n in change.unsure and _look(i.path)[0] == 'file']
+
+
 def _earlier_copy(history: _History, change: _Kept, item: _Item) -> str | None:
     """Write out a file as it was before the command, for him to copy from by
     hand, and say where it is."""
     was = change.original(item) or item
     if was.was[0] != 'file' or not was.kept or was.base == 'outside':
         return None
-    path = history.folder / 'earlier' / f'{change.number:06d}' / was.base / was.rel
+    path = _place_of_copy(history, change, was)
     sha, found = was.kept['sha'], hashlib.sha256()
     try:
         if _look(str(path))[0] == 'file' and _sha_of(str(path), sys.maxsize) == sha:
@@ -1850,7 +1879,7 @@ def _waits(folder: Path, n: int) -> bool:
         change = history.change(n)
         return bool(any(history.places.missing(i.base) for i in change.items) or change.torn_photos()
                     or any('aside' in ((change.original(i) or i).kept or ()) for i in change.items
-                           if i in change.damaged or i.now == _CHANGED_SINCE)
+                           if i in change.damaged or i.n in change.unsure or i.now == _CHANGED_SINCE)
                     or entry['state'] == 'cut short' and _is_filing(entry['words'])
                     and change.at.get('name') and 'text' in _cut_filing(history, entry, change))
     except (_Refused, ValueError):            # he has gone on with it some other way, or it never began
@@ -1947,7 +1976,12 @@ def plan_undo(archive_root: str | Path, number: int | None = None, *, redo: bool
         plain=_in_plain_words(entry['line']), state=entry['state'], before=before,
         cut=[_about_the_cut(history, change)] * (entry['state'] == 'cut short') + [
             f'{said}. fha kept it as it was before, and puts that one back.'
-            for n, said in _damage(change).items() if change.original(change.items[n - 1])],
+            for n, said in _damage(change).items() if change.original(change.items[n - 1])] + [
+            f'fha cannot tell whether somebody has changed {item.shown} since. So a copy of it as it is now '
+            f'goes to {place} first.' for item, _path, place in _unsure(history, change) if not redo] + [
+            f'{i.shown} is not there any more. The earlier one comes back, and if you moved this one, it stays '
+            'where it is now.' for i in change.items if not redo and i.n in change.unsure and i.was[0] == 'file'
+            and _look(i.path) == _NONE],
         part=change.at.get('name'),
         what=_describe(change, redo, staying) + [
             ('Leave these out, because fha does not find them any more (one that you moved stays where it is now)',
@@ -2046,7 +2080,8 @@ def _why(e: BaseException) -> str:
 
 def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]:
     """Take change `n` back, or make it again (`redo`). Returns what to say
-    about the folders that had to stay, and the files that are `nowhere`.
+    about the folders that had to stay and of copies that were made for him, and
+    the files that are `nowhere`.
 
     Both keep a log of their own while they work, the same way a command does:
     `.undo` and `.redo`. It says exactly how far they came, so one that stops
@@ -2054,6 +2089,7 @@ def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]
     settled, stayed_then = _put_right_cut_off(history, n)
     if history.undone(n) != redo:
         return stayed_then, []                # that was all there was left to do
+    copied = []
     try:
         log = history.change(n, '.undo' if redo else '.change')
         _refuse_shared(history, log)
@@ -2065,6 +2101,10 @@ def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]
         _refuse_open_files(plan)
         if not redo:
             _refuse_named_since(history, log)
+            for item, path, place in _unsure(history, log):
+                os.makedirs(_long(str(path.parent)), exist_ok=True)
+                shutil.copy2(_long(item.path), _long(str(path)))
+                copied.append(f'{item.shown} as it was until now is in {place}, in case somebody had changed it.')
             if log.unended:
                 log.finish(cut=True)
         history.note_cut_short_since(n)
@@ -2093,7 +2133,7 @@ def _carry(history: _History, n: int, redo: bool) -> tuple[list[str], list[str]]
         if not recorder.ended:
             raise _StoppedPartWay('\n'.join([_put_right(recorder, e), *stayed_then])) from e
     # (The other folders were wanted again, and are in use.)
-    return stayed + more, [i.shown for i in plan.nowhere]
+    return stayed + more + copied, [i.shown for i in plan.nowhere]
 
 
 def _put_right(recorder: _Recorder, e: BaseException) -> str:

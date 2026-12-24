@@ -105,17 +105,16 @@ made_up_exiftool.last = None
 def settle_the_photo(root: Path) -> str:
     """The computer went off. If that was while exiftool was at a photo, the
     undo puts the whole earlier one back by itself, also when the one there is
-    part the old one and part the new. It asks him only when nothing shows
-    whose work that is: exiftool had just finished, and nothing says so, or the
-    photo as exiftool found it is whole nowhere. Then he does what he is told;
-    returns what that was."""
+    part the old one and part the new, or when exiftool had just finished and
+    nothing says so. It asks him only when the photo as exiftool found it is
+    whole nowhere. Then he does what he is told; returns what that was."""
     photo, old, new = made_up_exiftool.last or (root / 'none', b'', b'')
     beside, did = photo.with_name(photo.name + '_exiftool_tmp'), []
     is_whole = any(path.read_bytes() == old for path in [
         *(root / '.cache').rglob('*.aside'), *(p for p in root.rglob('*') if '.cache' not in p.parts)]
         if path.is_file())
-    by_itself = not photo.exists() or photo.read_bytes() == old or beside.exists() and (
-        is_whole or photo.read_bytes() == new)
+    now = photo.read_bytes() if photo.exists() else old
+    by_itself = now == old or (now == new) + beside.exists() + is_whole > 1
     for _ in range(3):
         now, plan = photograph(root), undo.plan_undo(root)
         said = plan.messages[0].text if plan.messages else ''
