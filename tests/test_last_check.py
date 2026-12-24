@@ -455,6 +455,12 @@ class ChangedSinceTests(ExampleCase):
         self.assertIn('E018 findings: ⚠ the instruction files have changed since', said())
         self.keep()
         self.assertIn('E018 findings: none', said())
+        # Nothing was wrong with them at the check: a first fault shows too.
+        agents.write_text('Then run fha promote.\n', encoding='utf-8')
+        os.utime(agents, (1_800_000_100, 1_800_000_100))
+        self.assertIn('E018 findings: ⚠ the instruction files have changed since', said())
+        self.keep()
+        self.assertIn('E018 agent-instruction drift', said())
 
     def lint_line(self) -> tuple[str, dict]:
         """Doctor's `lint:` line and that check as data."""

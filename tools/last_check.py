@@ -55,6 +55,7 @@ from _lib import (
 )
 
 CHECK_FILE = '.cache/findings.sqlite'
+INSTRUCTIONS = 'AGENTS.md'
 _VERSION = 2
 # A check quicker than this is run again each time: nobody minds the wait, and
 # a fresh answer needs no words about its age.
@@ -95,6 +96,7 @@ class LastCheck(NamedTuple):
     left_out: list[KeptFinding] | tuple = ()   # on what has changed since: may be over
     changed: int = 0                   # records changed since
     settings_changed: bool = False     # fha.yaml has changed since
+    instructions_changed: bool = False # AGENTS.md has changed since
     back: int = 0                      # missing files that are on the disk again
     not_looked_for: int = 0            # missing files past `LOOK_AGAIN_FOR`
     live: bool = False                 # it ran just now, for this answer
@@ -128,8 +130,13 @@ def _mtime(path: Path) -> float | None:
 
 
 def files_now(archive_root: Path) -> dict[str, float]:
-    """Every record file and its time, from folder listings: opens none."""
-    return dict(record_freshness_snapshot(archive_root).manifest)
+    """Every record file and its time, from folder listings, and AGENTS.md,
+    whose words lint checks too (E018). Opens none."""
+    files = dict(record_freshness_snapshot(archive_root).manifest)
+    instructions = _mtime(archive_root / INSTRUCTIONS)
+    if instructions is not None:
+        files[INSTRUCTIONS] = instructions
+    return files
 
 
 # Taken once, as this file loads, like the index's own mark: an update of the
@@ -168,7 +175,7 @@ def save(archive_root: Path, check: LastCheck, files: dict[str, float]) -> str:
     rows = [f._replace(path=_key(f.path, archive_root),
                        missing=_key(f.missing, archive_root) if f.missing else '')
             for f in check.findings]
-    # A finding can be on a file that is no record (AGENTS.md, a folder).
+    # A finding can be on a file that is no record (README.md, a folder).
     watched = {f.path: _mtime(archive_root / f.path) for f in rows if f.path != '.'} | files
     for again in (True, False):
         try:
@@ -233,7 +240,7 @@ def load(archive_root: Path) -> LastCheck | None:
     now = files_now(archive_root)
     now.update((p, _mtime(archive_root / p)) for p in then if p not in now)
     changed = {p for p in then.keys() | now.keys() if then.get(p) != now.get(p)}
-    about = _named_by(archive_root, changed)
+    about = _named_by(archive_root, changed - {INSTRUCTIONS})   # its ids are examples
     # A folder of records (a couple's folder, say) changes with a file in it.
     folders = {p.as_posix() for c in changed for p in Path(c).parents} - {'.'}
     standing, left_out = [], []
@@ -252,6 +259,7 @@ def load(archive_root: Path) -> LastCheck | None:
     records = {_id_in_name(p) or p for p in changed if p.endswith(('.md', '.yaml'))}
     return LastCheck(*run, findings=standing, left_out=left_out, changed=len(records),
                      settings_changed='fha.yaml' in changed,
+                     instructions_changed=INSTRUCTIONS in changed,
                      back=back, not_looked_for=not_looked_for)
 
 

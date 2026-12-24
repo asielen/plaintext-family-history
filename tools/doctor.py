@@ -2521,6 +2521,7 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
 
     e018_findings: list = []
     left_out: list | tuple = ()
+    instructions_changed = False
     check_info: dict | None = None
     try:
         import last_check
@@ -2529,6 +2530,7 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
             n_errors = sum(1 for f in kept.findings if f.severity == 'E')
             n_warnings = sum(1 for f in kept.findings if f.severity == 'W')
             e018_findings = [f for f in kept.findings if f.code == 'E018']
+            instructions_changed = kept.instructions_changed
             check_info = kept.as_dict()
         else:
             from lint import run_lint_silent
@@ -2747,7 +2749,7 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
             lines.append(f'  {rel}: {f.message}')
         lines.append(f'  next: run `{lint_cmd}` and repair the listed instruction files')
         checks.append({'id': 'e018', 'status': 'warn', 'detail': f'{len(e018_findings)} finding(s)', 'next_step': lint_cmd})
-    elif any(f.code == 'E018' for f in left_out):
+    elif instructions_changed:
         lines.append(f'E018 findings: {_WARN} the instruction files have changed since the last '
                      f'whole check  next: run `{lint_cmd}` to check them again')
         checks.append({'id': 'e018', 'status': 'warn', 'detail': 'changed since the last check',
