@@ -284,8 +284,11 @@ class WordList:
             known = self.may_hold(name, state)
             if known is None or (known and not self._only_new):
                 to_open.append((path, name, state, known))
-        unread = sum(1 for path, _name, state, known in to_open if known is None
-                     and is_markup_text_file(path) and not self._page_cache().is_fresh(path, state))
+        # A page the list knows can still be one whose text is not kept: the
+        # list goes by its name in the archive and the page cache by its whole
+        # path, so an archive that has moved has every page to read again.
+        unread = sum(1 for path, _name, state, _known in to_open
+                     if is_markup_text_file(path) and not self._page_cache().is_fresh(path, state))
         if unread > _MANY_FILES:
             print(f'Reading {unread} saved web pages for the first time; '
                   'later searches are fast.', file=sys.stderr, flush=True)

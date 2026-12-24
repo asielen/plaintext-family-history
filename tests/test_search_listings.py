@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _lib  # noqa: E402
 import find  # noqa: E402
 import index  # noqa: E402
+import word_list  # noqa: E402
 from made_up_archive import files_asked_about, make_archive  # noqa: E402
 
 SEARCHES = {
@@ -174,6 +175,43 @@ class LateListingTests(unittest.TestCase):
                 self.assertIn(name, self.search('Lindqvist'))
                 self.assertNotIn(name, self.search('Marsh'))
                 path.unlink()
+
+
+class LongWaitTests(unittest.TestCase):
+    """He is told why a search takes long: many saved pages to read again."""
+
+    PAGES = word_list._MANY_FILES + 5
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / 'archive'
+        folder = self.root / 'documents' / 'census'
+        folder.mkdir(parents=True)
+        (self.root / 'fha.yaml').write_text('roots: {}\n', encoding='utf-8')
+        for n in range(self.PAGES):
+            (folder / f'census-{n}.html').write_text(f'<p>Margaret Cole, line {n}</p>', encoding='utf-8')
+        (folder / 'letter.html').write_text('<p>Thomas Hartley</p>', encoding='utf-8')
+        self.search('Margaret')
+
+    def search(self, words: str) -> str:
+        return quietly(find._standalone_main, ['--text', words, '--root', str(self.root)])
+
+    def check(self) -> None:
+        line = f'Reading {self.PAGES} saved web pages for the first time; later searches are fast.'
+        self.assertNotIn('Reading', self.search('Hartley'))   # one page to read
+        said = self.search('Margaret')
+        self.assertIn(line, said)
+        self.assertNotIn('new or changed files', said)
+        self.assertNotIn('Reading', self.search('Margaret'))
+
+    def test_after_the_archive_folder_has_moved(self) -> None:
+        self.root = self.root.rename(self.root.with_name('moved'))
+        self.check()
+
+    def test_after_the_page_texts_are_deleted(self) -> None:
+        (self.root / '.cache' / 'page-text.sqlite').unlink()
+        self.check()
 
 
 if __name__ == '__main__':
