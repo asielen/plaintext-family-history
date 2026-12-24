@@ -687,6 +687,16 @@ class NewIndexFileTests(unittest.TestCase):
         self.assertEqual(self.number(), number)
         self.assert_whole()
 
+    def test_what_a_stopped_rebuild_left_counts_as_room(self):
+        self.edit_thomas()
+        left = self.cache / 'index-new.sqlite'
+        left.write_bytes(bytes(2 * self.db.stat().st_size))
+        with mock.patch.object(index.shutil, 'disk_usage', lambda p: _Usage(10, 10, 0)):
+            self.assertEqual(self._run()[0], _lib.EXIT_CLEAN)
+            self.assertFalse(left.exists())
+            self.assert_says_no_room(self._run())
+        self.assertEqual(self.finds_bees(), 1)
+
     def test_a_disk_that_fills_up_meanwhile_is_said_too(self):
         self.edit_thomas()
         real = index._index_events

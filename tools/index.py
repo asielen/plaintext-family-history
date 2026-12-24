@@ -979,11 +979,16 @@ def _new_index_path(db_path: Path) -> Path:
     return db_path.with_name('index-new.sqlite')
 
 
+def _half_made_files(db_path: Path) -> list[Path]:
+    """The new file of a rebuild beside this index, and what SQLite keeps beside that."""
+    new = _new_index_path(db_path)
+    return [new, *(new.with_name(new.name + end) for end in ('-journal', '-wal', '-shm'))]
+
+
 def _drop_half_made(db_path: Path) -> None:
     """Remove the new file of a rebuild that did not finish. The caller holds
     the index's write lock."""
-    new = _new_index_path(db_path)
-    for path in (new, *(new.with_name(new.name + end) for end in ('-journal', '-wal', '-shm'))):
+    for path in _half_made_files(db_path):
         try:
             path.unlink()
         except OSError:
@@ -995,13 +1000,17 @@ def _room_problem(db_path: Path, was_full: bool = False) -> str | None:
 
     It takes the size of the index as it is and a quarter more, for the
     archive may have grown. Filling the old file again needs as much, for its
-    `-wal` journal. `was_full`: a rebuild has just found the disk full, so what
-    is free now was too little."""
+    `-wal` journal. What a stopped rebuild left counts as free, for the next one
+    removes it before anything else. `was_full`: a rebuild has just found the
+    disk full, so what is free now was too little."""
+    def size_of(paths: list[Path]) -> int:
+        return sum(p.stat().st_size for p in paths if p.exists())
     try:
         real = db_path.resolve()        # a linked index is filled on its own disk
-        size = sum(p.stat().st_size for p in (real, real.with_name(real.name + '-wal'))
-                   if p.exists())
+        size = size_of([real, real.with_name(real.name + '-wal')])
         free = shutil.disk_usage(real.parent).free
+        if not was_full:
+            free += size_of(_half_made_files(real))
     except OSError:
         size = free = 0     # it cannot say: then the rebuild finds out
     need = (max(size, free) if was_full else size) * 5 // 4
