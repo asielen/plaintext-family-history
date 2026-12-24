@@ -11,8 +11,8 @@ tool leaves it exactly as written. Covered:
   * the one formatter: an embed keeps its `!` and its own display, and gets
     no display added; picture and scan embeds are untouched;
   * a photo put in his writing by source ID (`![[s-…|caption]]`, the family
-    site's photo form) stays in the ID form in both modes, with no W161, and
-    follows a source merge to the keeper's ID;
+    site's photo form) stays as written in both modes, with no W161, through
+    a merge of its source too;
   * an embed or link of Tom's research notes or a view stays on that file
     and follows his rename to its new name;
   * the read-back an export copies through (`links_to_id_form`);
@@ -190,14 +190,19 @@ class PhotoEmbedTests(_Tmp):
                 self.assertIn(line, home.read_text(encoding='utf-8'))
                 self.assertEqual([Path(f.path).name for f in _codes(root, 'W161')], [])
 
-    def test_a_source_merge_moves_it_to_the_keeper_by_id(self):
+    def test_a_source_merge_leaves_it_as_written(self):
+        # The kept record lists the photos of both, and its `merged_from:`
+        # says which one this ID shows (SPEC §14). With the keeper's ID the
+        # caption could stand under the other photo.
         root = self._obsidian()
         note = root / 'notes' / 'photo.md'
-        note.write_text(f'# Wedding\n\n![[{RETIREE}|The wedding]]\n', encoding='utf-8', newline='')
+        text = f'# Wedding\n\n![[{RETIREE}|The wedding]] and [[{RETIREE}|its record]]\n'
+        note.write_text(text, encoding='utf-8', newline='')
         result = _quiet(source.run_source_merge, root, load_fha_yaml(root), KEEPER, RETIREE)
         self.assertEqual(result.data['status'], 'ok')
+        [keeper] = (root / 'sources').rglob(f'*_{KEEPER}.md')
         self.assertEqual(note.read_text(encoding='utf-8'),
-                         f'# Wedding\n\n![[{KEEPER}|The wedding]]\n')
+                         text.replace(f' [[{RETIREE}|', f' [[{keeper.stem}|'))
         self.assertEqual([Path(f.path).name for f in _codes(root, 'W161')], [])
 
 

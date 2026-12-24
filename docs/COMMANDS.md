@@ -725,7 +725,7 @@ nothing is written.
 
 ## `fha compare`
 
-Every record about one fact of one person, side by side.
+Every record about one fact of one person, or two people, side by side.
 
 ```text
 Every record about one fact, side by side.
@@ -739,12 +739,20 @@ Every record about one fact, side by side.
   fha compare p-xxxxxxxxxx --include-rejected   Also show rejected and superseded records
   fha compare p-xxxxxxxxxx --json        The same answer as machine-readable JSON
 
+Two people side by side, for "is this the same Thomas?":
+
+  fha compare p-xxxxxxxxxx p-yyyyyyyyyy  Names, dates, places, relatives and shared records in two
+                                         columns: what cannot both be true of one person, what
+                                         agrees, what only one of them has. The ruling is yours
+  fha compare "Thomas Hartley" "Thos. Hartley"   Names work for both (--fact is for one person)
+
 Read-only: nothing is written.
 ```
 
 | Argument | What it does |
 |---|---|
 | `p-id` | The person, by ID or by full name |
+| `[p-id-2]` | A second person: shows the two side by side |
 | `--fact` `FACT` | birth, death, marriage, parents, name, residence or any claim type (default: list the facts whose records disagree) |
 | `--accepted-only` | Only accepted claims (default also shows suggested and disputed) |
 | `--include-rejected` | Also show rejected and superseded claims |
@@ -3130,14 +3138,23 @@ is written until you run the same command with --apply.
   fha set-aside --group-of P-ID --reason "..."   Everyone tied to that person
   fha set-aside P-ID P-ID S-ID --reason "..."    These people and records
   fha set-aside --from-file FILE --reason "..."  The ids in a file, one a line
+  fha set-aside S-ID --alone --reason "..."      One record filed by mistake
 
 The plan lists every person and record that would go, the records kept with
 them taken off, each claim and event entry that changes, each link that
-becomes a plain name (by file and line), each document file and its new
-place, the photos left where they are, and any record they share with the
-family. A person tied to root_person's family is refused unless you add
+comes out or becomes plain words (by file and line), each document file and
+its new place, the photos left where they are, and any record they share
+with the family. A person tied to root_person's family is refused unless you add
 --despite-tie; the root person, the site's home and featured people and the
 numbered direct line are never set aside.
+
+--alone takes a wrongly filed record out with the claims in it and leaves
+everyone it names. Its plan says first what that costs: the facts and ties
+no other record gives as fully, under the name of the person whose page
+loses them, with what the nearest other record says, and every life story,
+relationship, event, place page, proof, record and note that mentions it,
+with what becomes of each mention. When a record that stays lists the same
+photo or document, it gives the command that joins the two instead.
 
 --apply makes the plan again and carries it out: the records move to
 set-aside/{date}_{name}/, their document files to documents/_set-aside/,
@@ -3165,6 +3182,7 @@ the next run says so, and --resume-undo puts everything back as it was.
 | `[ID ...]` | p- and s- ids to set aside |
 | `--group-of` `P-ID` | Everyone joined to this person by accepted family and tie relationships |
 | `--from-file` `FILE` | A file with one p- or s- id on each line (# starts a comment) |
+| `--alone` | Take records (s- ids) out by themselves, with the claims in them, and leave everyone they name |
 | `--reason` `TEXT` | Why they do not belong (required) |
 | `--despite-tie` | Set aside people tied to the family, and those ties, anyway |
 | `--root` `PATH` | Archive root (overrides auto-detection) |
