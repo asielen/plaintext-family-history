@@ -907,8 +907,8 @@ class TestTheFileAsItCameIsGone(Undo):
                 original = self.path('inbox/processed/mill-letter.txt')
                 original.unlink()
                 said = self.refused(original.name)
-                self.assertIn('  inbox/processed/mill-letter.txt  (deleted, or moved out of the archive)\n'
-                              f'    the same file is also at {older}\n', said)
+                self.assertIn('  inbox/processed/mill-letter.txt  (deleted or moved)\n'
+                              f'    the same file is at {older}\n', said)
                 self.assertIn(f'  1. Copy {older} to inbox/processed/mill-letter.txt.\n  2. Run this again.\n', said)
                 self.assertNotIn('Move', said)
                 shutil.copy2(self.path(older), original)
