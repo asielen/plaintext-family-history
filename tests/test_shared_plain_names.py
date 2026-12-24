@@ -35,6 +35,7 @@ from _lib import (  # noqa: E402
 site = load_site_module()
 
 THOMAS, ETHEL, TWIN = 'p-de957bcda1', 'p-c4b26bb4bc', 'p-2wq8r5t7y9'
+OLDER = 'p-2wq8r5t7y8'    # a third Calvin, long dead
 REGISTER, LETTER, CARD = 's-2wq8r5t7y1', 's-2wq8r5t7y2', 's-2wq8r5t7y3'
 TWIN_FILE = f'people/stubs/hartley__calvin_george_{TWIN}.md'
 
@@ -83,6 +84,7 @@ BIRTH, CENSUS, DEATH, PLAIN = 'c-2wq8r5t7a1', 'c-2wq8r5t7a2', 'c-2wq8r5t7a3', 'c
 DEAD_CALVIN = 'p-fa7541e871'
 LINKED, NOBODY = 'c-2wq8r5t7a6', 'c-2wq8r5t7a7'
 JUNIOR, BOTH, TWICE, GROUP = 'c-2wq8r5t7b1', 'c-2wq8r5t7b2', 'c-2wq8r5t7b3', 'c-2wq8r5t7b4'
+TWO_DEAD, HIS_PART = 'c-2wq8r5t7b5', 'c-2wq8r5t7b6'
 CLAIMS = ''.join((
     _CLAIM.format(id=NOBODY, type='marriage', value='Thomas wed again in Granton',
                   persons=f"{THOMAS}, '?'", roles="{spouse: [%s, '?']}" % THOMAS, date='1899'),
@@ -103,9 +105,9 @@ LINKED_CLAIM = _CLAIM.format(
     id=LINKED, type='birth', value='Calvin of the mill born',
     persons=f'"[[{DEAD_CALVIN}|{NAME}]]"', roles='{child: %s}' % NAME, date='1884')
 
-# The living son of the dead Calvin has his father's name. Each of these links
-# the father, and the plain name beside the link is somebody else: the father
-# has his own part already, or the name stands twice, or under `persons:` too.
+# The living son of the dead Calvin has his father's name, and in each of these
+# the plain name can be his: the father it links has his own part already, the
+# name stands twice or under `persons:` too, or two dead men of it are linked.
 SONS_CLAIMS = ''.join((
     _CLAIM.format(id=JUNIOR, type='birth', value='A son born at the brick house',
                   persons=DEAD_CALVIN, roles='{child: %s, parent: %s}' % (NAME, DEAD_CALVIN),
@@ -116,6 +118,12 @@ SONS_CLAIMS = ''.join((
     _CLAIM.format(id=TWICE, type='residence', value='Two of one name at the brick house',
                   persons=DEAD_CALVIN, roles='{household_member: [%s, %s]}' % (NAME, NAME),
                   date='1962'),
+    _CLAIM.format(id=TWO_DEAD, type='birth', value='One of them born at the brick house',
+                  persons=f'{DEAD_CALVIN}, {OLDER}', roles='{child: %s}' % NAME, date='1951-04-20'),
+    # The son is linked, and his part is told by the name.
+    _CLAIM.format(id=HIS_PART, type='residence', value='The son moved to the brick house',
+                  persons=f'{TWIN}, {THOMAS}', roles='{subject: %s, witness: %s}' % (NAME, THOMAS),
+                  date='1971-05-02'),
     # Written as a group of fields, which no command reads as a person.
     _CLAIM.format(id=GROUP, type='birth', value='Born over the brick house',
                   persons='{id: %s, role: child}' % TWIN, roles='{}', date='1951-04-19'),
@@ -141,6 +149,7 @@ class _Archive(unittest.TestCase):
         shutil.copytree(ROOT / 'example-archive', cls.root,
                         ignore=shutil.ignore_patterns('generated', '.cache'))
         cls.write(TWIN_FILE, _PERSON.format(id=TWIN, living=cls.living, extra=cls.extra))
+        cls.write(TWIN_FILE.replace(TWIN, OLDER), _PERSON.format(id=OLDER, living='false', extra=''))
         cls.write(f'sources/other/register_{REGISTER}.md', _SOURCE.format(
             id=REGISTER, title='Fairview register', kind='other', claims=CLAIMS,
             people=f'  - {THOMAS}\n  - {NAME}\n  - Zebulon Penrose\n'))
@@ -190,13 +199,13 @@ class OneOfThemIsLivingTests(_Archive):
     def test_a_name_beside_the_dead_one_is_not_always_his(self) -> None:
         conn = self.index_db()
         for cid, kind in ((JUNIOR, 'birth'), (BOTH, 'residence'), (TWICE, 'residence'),
-                          (GROUP, 'birth')):
+                          (TWO_DEAD, 'birth'), (HIS_PART, 'residence'), (GROUP, 'birth')):
             with self.subTest(claim=cid):
                 self.assertEqual(indexed_claim_verdict(
                     conn, cid, kind, withheld=lambda p: p == TWIN,
                     restricted=lambda _p: False), CLAIM_WITHHELD)
         for words in ('brick house', '1951-04-18', 'April 18, 1951', '1951-04-19',
-                      'April 19, 1951', JUNIOR, GROUP):
+                      'April 19, 1951', 'April 20, 1951', 'May 2, 1971', JUNIOR, GROUP):
             with self.subTest(words=words):
                 self.assertEqual(self.pages_with(words), [])
         self.assertNotIn('18 APR 1951', self.gedcom_text())
@@ -215,10 +224,10 @@ class OneOfThemIsLivingTests(_Archive):
         self.assertFalse(builder._calendar_event_is_shown(event))
         self.assertTrue(builder._calendar_event_is_shown({**event, 'claims': [LINKED]}))
 
-    def test_the_quick_build_knows_the_record_touches_both(self) -> None:
+    def test_the_quick_build_knows_the_record_touches_all_of_that_name(self) -> None:
         builder = self.builder(self.index_db())
         people = site_changes.record_reach(builder)['sources'][LETTER][0]
-        self.assertEqual(people, sorted([TWIN, DEAD_CALVIN]))
+        self.assertEqual(people, sorted([TWIN, OLDER, DEAD_CALVIN]))
         self.assertIn(LETTER, site_changes._records_of(builder, {TWIN}))
 
     def test_his_birth_is_on_no_page(self) -> None:
@@ -305,6 +314,11 @@ class OneOfThemAskedToBeLeftOutTests(_Archive):
         claim['roles'] = {'child': NAME, 'parent': DEAD_CALVIN}
         self.assertEqual(packet._left_out_claim(claim, left), ('withhold', None))
         claim['roles'] = {'child': [NAME, NAME]}
+        self.assertEqual(packet._left_out_claim(claim, left), ('withhold', None))
+        # Two dead men of the name are linked: whose part it is, nobody can tell.
+        left.names[OLDER] = NAME
+        claim['persons'].append(OLDER)
+        claim['roles'] = {'child': NAME}
         self.assertEqual(packet._left_out_claim(claim, left), ('withhold', None))
 
     def test_a_plain_name_loses_the_wording_as_a_link_does(self) -> None:

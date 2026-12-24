@@ -25975,8 +25975,8 @@ def open_name_people(conn: sqlite3.Connection, claim_id: str | None = None,
     nobody can tell it is not her. So whoever shares a copy counts each of
     these people the copy withholds as named (`indexed_claim_verdict`), and
     never says it may be one of the others. A name nobody in the archive goes
-    by gives no row, and neither does one that tells the part of somebody the
-    claim links: `child: Calvin Hartley` beside a link to the dead Calvin means
+    by gives no row. One that tells the part of somebody the claim links gives
+    his alone: `child: Calvin Hartley` beside a link to the dead Calvin means
     him, as long as he is the one person of that name linked and has no part
     yet. With `parent: p-…` for him beside it, the child is his son.
 
@@ -25993,7 +25993,8 @@ def open_name_people(conn: sqlite3.Connection, claim_id: str | None = None,
                 # One person of the name linked, and no part for him: 1 + 0.
                 'WHERE NOT (o.in_roles AND 1 = (SELECT count(DISTINCT p.person_id) + count(p.role) '
                 'FROM claim_persons p JOIN aliases b ON b.canonical_id = p.person_id '
-                'WHERE p.claim_id = o.claim_id AND b.alias = o.name))' + where, args)
+                'WHERE p.claim_id = o.claim_id AND b.alias = o.name) AND a.canonical_id NOT IN '
+                '(SELECT person_id FROM claim_persons WHERE claim_id = o.claim_id))' + where, args)
             if id_type_of(pid) == 'P']
 
 
