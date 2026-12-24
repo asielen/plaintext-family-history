@@ -1727,6 +1727,22 @@ def _find_back_sibling(file_path: Path, source_type: str | None = None) -> Path 
     return matches[0] if matches else None
 
 
+def _new_names_with_its_back(front: Path) -> str:
+    """What a refusal that asks for another name adds when a back waits beside
+    this front: renamed by itself, the front would leave its back behind."""
+    try:
+        back = _find_back_sibling(front)
+    except ProcessError:
+        return ''
+    if back is None:
+        return ''
+    parsed = parse_media_filename(front.stem)
+    name = f'{parsed.base_id}-2'
+    side = '-front' if parsed.part_kind == 'front' else ''
+    return (f' {back.name} is its back, so give both the same new beginning, such as '
+            f'{name}{side}{front.suffix} and {name}-back{back.suffix}.')
+
+
 def _companion_for_sidecar(sidecar: Path) -> Path | None:
     """Return the single same-stem asset paired with a source-stub sidecar.
 
@@ -1966,7 +1982,7 @@ def _relocate_from_inbox(
                     'File this one into a folder of the library with --dest, e.g. '
                     f'`fha process "{_inbox_shown(file_path, fha_config, archive_root)}" '
                     f'--type photo --dest {_dest_example(file_path, inbox_root, fha_config)}`, or rename '
-                    'it in the inbox first. Nothing was moved.')
+                    'it in the inbox first. Nothing was moved.' + _new_names_with_its_back(file_path))
             elif kind == 'photo' and taken_hint:
                 message += f' - {taken_hint} Nothing was moved.'
             raise ProcessError(message)
@@ -2000,7 +2016,8 @@ def _relocate_from_inbox(
                 f'destination already exists: {_rel(parked, archive_root)} - an earlier item '
                 f'with the same name is already kept there, from an earlier filing. Compare '
                 f'the two; then rename this one in the inbox, or remove the earlier kept copy '
-                f'if it is not needed, and run this again. Nothing was moved.')
+                f'if it is not needed, and run this again. Nothing was moved.'
+                + _new_names_with_its_back(file_path))
 
     if _RUN is not None:
         _RUN.moved[file_path] = [parked_path, new_path]

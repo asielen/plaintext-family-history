@@ -167,6 +167,24 @@ class FrontAndBack(PhotoKindBase):
                 self.assertIn(words, record.read_text(encoding='utf-8'))
                 self.assertEqual(len(self.record()['files']), 2)
 
+    def test_a_second_letter_of_the_same_name_is_renamed_front_and_back(self) -> None:
+        self.bring_in('letter-front.pdf', 'letter-back.pdf')
+        self.assertEqual(self.file_all()[0], EXIT_CLEAN)
+        for name in ('letter-front.pdf', 'letter-back.pdf'):
+            self.drop(name, b'%PDF-1.4 another ' + name.encode())
+        self.ingest()
+        rc, shown, err = self.run_process('inbox/*', '--yes')
+        told = shown + err
+        self.assertIn('letter-back.pdf is its back, so give both the same new beginning, such as '
+                      'letter-2-front.pdf and letter-2-back.pdf.', told)
+        for side in ('front', 'back'):
+            (self.inbox / f'letter-{side}.pdf').rename(self.inbox / f'letter-2-{side}.pdf')
+        self.notes('letter-front').rename(self.notes('letter-2-front'))
+        self.notes('letter-back').unlink()
+        self.assertEqual(self.file_all()[0], EXIT_CLEAN)
+        self.assertEqual(self.filed(), [['letter-2-front.pdf', 'letter-2-back.pdf'],
+                                        ['letter-front.pdf', 'letter-back.pdf']])
+
     def test_empty_notes_of_a_back_go_with_a_photo_set(self) -> None:
         self.bring_in('farm.jpg', 'farm-back.jfif')
         rc, said = self.file_all('--variants', 'one')
