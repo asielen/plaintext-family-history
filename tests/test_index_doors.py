@@ -11,8 +11,10 @@ compares every table with a full rebuild made in a folder of its own.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
+import json
 import os
 import shutil
 import sqlite3
@@ -256,6 +258,54 @@ class SharedIdTests(_Archive):
         (self.root / rels[2]).unlink()
         self.changed()
         self.assert_same_as_rebuild()
+
+    def test_an_unfinished_id_in_two_records_stops_nothing(self) -> None:
+        # `id: c-todo` pasted into two records, or a new record copied before
+        # its id was filled in: every later update still works, and the index
+        # is right again once both are finished.
+        text = (self.root / ROSTER).read_text(encoding='utf-8')
+        cid = self.rows("SELECT id FROM claims WHERE source_id='s-3m7k9n2p4q' ORDER BY id")[0][0]
+        twin = text.replace('s-3m7k9n2p4q', 's-9w8v7t6s5m')
+        for (other,) in self.rows("SELECT id FROM claims WHERE source_id='s-3m7k9n2p4q'"):
+            twin = twin.replace(other, other[:-1] + ('0' if other[-1] != '0' else '1'))
+        new = cid[:-1] + ('0' if cid[-1] != '0' else '1')
+        rel = 'sources/other/twin_s-9w8v7t6s5m.md'
+        short = ['sources/other/one.md', 'sources/other/two.md']
+        self.write(ROSTER, text.replace(cid, 'c-todo'))
+        self.write(rel, twin.replace(new, 'c-todo'))
+        for path in short:
+            self.write(path, '---\nid: s-short\ntitle: Not finished\nsource_type: other\n---\n')
+        self.rebuild()
+        self.assertEqual(sorted(json.loads(self.rows(
+            "SELECT value FROM meta WHERE key='shared_ids'")[0][0])), ['c-todo', 's-short'])
+        self.write('notes/an-idea.md', '# An idea\n\nAsk about [[%s]].\n' % THOMAS)
+        self.changed()
+        self.write(ROSTER, text)
+        self.write(rel, twin)
+        for path in short:
+            (self.root / path).unlink()
+        self.changed()
+        self.assert_same_as_rebuild()
+
+    def test_updating_one_record_says_what_a_whole_rebuild_met(self) -> None:
+        # After a tools update, `fha index --source` reads everything again. A
+        # record whose facts could not be read is named then too, or they
+        # would be gone from the index without a word.
+        self.edit(ROSTER, 'id: c-', 'id: [c-')
+        args = argparse.Namespace(root=str(self.root), source='s-3m7k9n2p4q')
+
+        def run() -> tuple[int, str]:
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                return index._run_index(args), err.getvalue()
+
+        code, said = run()
+        self.assertEqual((code, 'hartley-lodge-roster' in said), (_lib.EXIT_WARNINGS, True), said)
+        conn = sqlite3.connect(str(self.db))
+        with contextlib.closing(conn), conn:
+            conn.execute("DELETE FROM meta WHERE key='tools_fingerprint'")
+        code, said = run()
+        self.assertEqual((code, 'hartley-lodge-roster' in said), (_lib.EXIT_WARNINGS, True), said)
 
 
 if __name__ == '__main__':

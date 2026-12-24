@@ -23877,9 +23877,18 @@ _RUNNING_FINGERPRINT = fingerprint_of_tools(Path(__file__).resolve().parent)
 def tools_fingerprint() -> str:
     """`fingerprint_of_tools` for the tools that are running, whatever has
     become of their files since. Every stamp and every check uses this, so an
-    index an older program wrote is rebuilt by the next command of the new
-    tools."""
+    index an older program wrote is rebuilt when a command of the new tools
+    next updates it, or when `fha serve` next starts."""
     return _RUNNING_FINGERPRINT
+
+
+def index_has_our_rules(conn: sqlite3.Connection) -> bool:
+    """Whether the index behind `conn` was built by the rules the running
+    tools have. One without a stamp was not made by `fha index`, and is
+    taken as it is."""
+    stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
+                         (TOOLS_FINGERPRINT_KEY,)).fetchone()
+    return stamp is None or stamp[0] == tools_fingerprint()
 
 
 class RecordPrivacyFacts(NamedTuple):
