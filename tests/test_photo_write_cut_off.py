@@ -481,12 +481,15 @@ class RealExiftoolCutOffTests(unittest.TestCase):
         self.assert_nothing_touches_them([tmp_of(self.photo)], says='may be the only whole copy, so do not delete it')
         self.put_back()
 
-        # Or he has looked at both, and puts the whole one in its place.
+        # Or he has looked at both, and puts the whole one in its place. In the first two
+        # minutes that could be exiftool too, which goes on by itself in a closed window.
         self.setUp()
         self.half_copied()
         tmp_of(self.photo).replace(self.photo)
         self.assertIsNone(_lib.write_embedded_keywords(
             self.photo, add=['farm'], backup=OriginalBackup(self.archive, {}), command='t'))
+        self.assertIn('was cut short, and has to be put back first', self.said('process', str(self.photo))[1])
+        os.utime(self.photo, (time.time() + 200,) * 2)
         # It carries the id of a record that was never written, and is filed under it.
         rc, said = self.said('process', str(self.photo))
         self.assertEqual(rc, EXIT_CLEAN, said)
