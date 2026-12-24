@@ -3721,8 +3721,8 @@ def _set_list_items(path: Path, text: str, meta: dict, key: str, items: list,
 
 def _people_aliases(archive_root: Path, listed: list, claims: list[dict]) -> SurvivorAliasMap:
     """Who a name or a merged record's id written in this source counts as, the
-    way `fha index` reads it. Every person record is read only when someone
-    is written by name."""
+    way `fha index` reads it. Everybody's names are read only when someone is
+    written by name."""
     refs = [*link_field_refs(listed), *(ref for claim in claims for ref in _claim_person_refs(claim))]
     if all(id_type_of(ref) for ref in refs):
         return SurvivorAliasMap({}, scan_person_merge_survivors(archive_root))

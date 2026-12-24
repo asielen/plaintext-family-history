@@ -1125,8 +1125,8 @@ def _say_parts(result: Result, settled: _Settled, claim_type: str, who: Who, cid
 
 def _name_finder(archive_root: Path) -> Callable[[str], str | None]:
     """The p-id a name link on a claim means, as the index reads it, or None.
-    Every person record is read for it, at the first name asked about, so a
-    claim that lists p-ids costs nothing."""
+    Everybody's names are read for it (`_lib.read_person_records`), at the
+    first name asked about, so a claim that lists p-ids costs nothing."""
     aliases: list[dict[str, str]] = []
 
     def find(name: str) -> str | None:

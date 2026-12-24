@@ -22,11 +22,13 @@ implementation's output.
 
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -552,20 +554,22 @@ class UnlistableFolderTests(unittest.TestCase):
         tmp, root = _new_archive()
         self.addCleanup(tmp.cleanup)
         (root / 'people' / 'locked').mkdir()
-        import os
-        from unittest import mock
-        real_walk = os.walk
+        # A namesake in the locked folder, which an earlier check has read.
+        namesake = root / 'people' / 'locked' / 'quillfeather__ada_p-0000000001.md'
+        namesake.write_text('---\nid: p-0000000001\nname: Ada Quillfeather\n---\n',
+                            encoding='utf-8')
+        (root / '.cache').mkdir()
+        os.utime(namesake, (1e9, 1e9))
+        self.assertEqual(person.run_new(root, 'Ada Quillfeather').data['status'],
+                         'duplicate-name')
+        real_scandir = os.scandir
 
-        def walk(top, onerror=None, **kw):
-            for dirpath, dirnames, filenames in real_walk(top, onerror=onerror, **kw):
-                if 'locked' in dirnames:
-                    dirnames.remove('locked')
-                    if onerror is not None:
-                        onerror(PermissionError(13, 'Permission denied',
-                                                os.path.join(dirpath, 'locked')))
-                yield dirpath, dirnames, filenames
+        def scandir(top='.'):
+            if os.path.basename(os.fspath(top)) == 'locked':
+                raise PermissionError(13, 'Permission denied', os.fspath(top))
+            return real_scandir(top)
 
-        with mock.patch('os.walk', walk):
+        with mock.patch('os.scandir', scandir):
             result = person.run_new(root, 'Ada Quillfeather', dry_run=True)
         warnings = [m.text for m in result.messages if m.level == 'warning']
         self.assertTrue(any('people/locked' in w for w in warnings), warnings)

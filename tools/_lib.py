@@ -81,7 +81,7 @@ import unicodedata
 import urllib.parse
 from collections import deque
 from html.parser import HTMLParser
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, NamedTuple
 
@@ -440,6 +440,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    is_working_copy           - WORKING_COPY marker present at archive root?
 #    is_fixture_path           - path under example-archive/ or tests/fixtures/?
 #    find_person_record_path   - scan people/ for one P-id's record file (never the index)
+#    read_person_records / PersonRecords - every person record by P-id, each opened only
+#                                 when asked for
+#    _person_files / keep_person_names - the names in every person file, kept between runs
+#                                 in .cache/person_names.json
 #    listing_people_once       - for one command: people/ is walked once, whoever is asked about
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    source_id_held / lost_source_words - does any source have this id; what to do about
@@ -7891,10 +7895,7 @@ def edit_event_members(
         names = plan.names
         # A hand-listed record merged into someone already counts as him
         # (SPEC §9), so a claim naming the survivor lists him only once.
-        survivors = merge_survivor_map(
-            {pid: target for pid, (_p, meta) in people_records.items()
-             if (target := merge_pointer(meta.get('status'), meta.get('merged_into')))},
-            set(people_records))
+        survivors = alias_map.survivors
         listed_people = {survivors.get(p, p) for p in existing['people']}
 
         def add(field: str, rid: str) -> None:
@@ -19695,41 +19696,80 @@ def _relationship_item_entry(item: list[str]) -> dict | None:
     return entry if isinstance(entry, dict) else None
 
 
-def read_person_records(archive_root: str | Path) -> dict[str, tuple[Path, dict]]:
+class PersonRecords(Mapping):
+    """{P-id: (record path, frontmatter)} for every person record under
+    people/, each record opened only when somebody asks for it.
+
+    Accepting one birth asks who a name means, which takes every person's
+    names, and then changes two or three records. The names come from the kept
+    list (`_person_files`, in `naming`); only the two or three records are
+    opened. A record is read once and then answers from memory, so one command
+    sees one version of it.
+
+    A record that will not open when it is asked for (another program holds
+    it) is left out from then on, as one that never read is, so the caller
+    says that it could not be read and never takes it for an empty record."""
+
+    def __init__(self, archive_root: str | Path):
+        # {P-id: its naming fields}, for `person_alias_map`.
+        self.naming: dict[str, dict] = {}
+        self._paths: dict[str, Path] = {}
+        self._read: dict[str, tuple[Path, dict]] = {}
+        for path, parsed, fields, meta in sorted(
+                _person_files(archive_root, records_only=True), key=lambda item: item[0]):
+            pid = normalize_id(parsed['id_str'])
+            if not fields or pid in self._paths:
+                continue
+            self._paths[pid] = path
+            self.naming[pid] = fields
+            if meta is not None:
+                self._read[pid] = (path, meta)
+
+    def __getitem__(self, pid: str) -> tuple[Path, dict]:
+        if pid not in self._read:
+            path = self._paths[pid]
+            meta = _person_frontmatter_all(path)
+            if meta is None:
+                del self._paths[pid]
+                raise KeyError(pid)
+            self._read[pid] = (path, meta)
+        return self._read[pid]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(list(self._paths))
+
+    def __len__(self) -> int:
+        return len(self._paths)
+
+    def items(self) -> list[tuple[str, tuple[Path, dict]]]:
+        """Every record, which opens them all."""
+        return [(pid, record) for pid in self if (record := self.get(pid)) is not None]
+
+
+def read_person_records(archive_root: str | Path) -> PersonRecords:
     """{P-id: (record path, frontmatter)} for every person record under
     people/, read from the files (the index may be stale). Generated
     companions are skipped; a record whose frontmatter does not read is
-    left out."""
-    people_dir = Path(archive_root) / 'people'
-    out: dict[str, tuple[Path, dict]] = {}
-    if not people_dir.is_dir():
-        return out
-    for path in sorted(walk_files(people_dir, suffix='.md')):
-        parsed = parse_filename(path)
-        if not parsed or parsed.get('id_type') != 'P' or parsed.get('is_companion'):
-            continue
-        pid = normalize_id(parsed['id_str'])
-        if pid in out:
-            continue
-        meta = _person_frontmatter_all(path)
-        if meta is not None:
-            out[pid] = (path, meta)
-    return out
+    left out. The records are opened as they are asked for (`PersonRecords`)."""
+    return PersonRecords(archive_root)
 
 
-def person_alias_map(people: dict[str, tuple[Path, dict]]) -> SurvivorAliasMap:
+def person_alias_map(people: Mapping[str, tuple[Path, dict]]) -> SurvivorAliasMap:
     """The alias map over person records alone, reading a merged record as
     its survivor (SPEC §9), so a name-linked or merged `persons:` entry names
-    the person `fha index` and `fha lint` would read."""
+    the person `fha index` and `fha lint` would read. Opens no record when
+    `people` is a `PersonRecords`."""
+    naming = (people.naming if isinstance(people, PersonRecords)
+              else {pid: meta for pid, (_path, meta) in people.items()})
     records = [{'id': pid, 'name': meta.get('name'),
                 'name_variants': meta.get('name_variants') or [],
                 'aliases': meta.get('aliases') or [], 'status': meta.get('status')}
-               for pid, (_path, meta) in people.items()]
-    pointers = {pid: target for pid, (_path, meta) in people.items()
+               for pid, meta in naming.items()]
+    pointers = {pid: target for pid, meta in naming.items()
                 for target in [merge_pointer(meta.get('status'), meta.get('merged_into'))]
                 if target}
     return SurvivorAliasMap(build_alias_map(records),
-                            merge_survivor_map(pointers, set(people)))
+                            merge_survivor_map(pointers, set(naming)))
 
 
 def _person_label(people: dict[str, tuple[Path, dict]], pid: str) -> str:
@@ -21904,21 +21944,28 @@ def record_display_names(archive_root: str | Path, ids: Iterable[str]) -> dict[s
 
 def _person_frontmatter_all(path: Path) -> dict | None:
     """One file's frontmatter mapping, read up to the closing `---` only."""
-    lines: list[str] = []
     try:
-        with open(path, encoding='utf-8-sig', newline='') as fh:
-            if fh.readline().rstrip('\r\n') != '---':
-                return None
-            for line in fh:
-                if line.rstrip('\r\n') == '---':
-                    break
-                lines.append(line)
-            else:
-                return None
-        meta = safe_load_yaml(''.join(lines))
+        raw = _frontmatter_text(path)
+        meta = None if raw is None else safe_load_yaml(raw)
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
     return meta if isinstance(meta, dict) else None
+
+
+def _frontmatter_text(path: Path) -> str | None:
+    """The lines between one file's `---` fences, read no further than the
+    closing one, or None for a file without them. An OSError or a
+    UnicodeDecodeError is the caller's to answer."""
+    lines: list[str] = []
+    # utf-8-sig: a person saved as "UTF-8 with BOM" still has frontmatter.
+    with open(path, encoding='utf-8-sig', newline='') as fh:
+        if fh.readline().rstrip('\r\n') != '---':
+            return None
+        for line in fh:
+            if line.rstrip('\r\n') == '---':
+                return ''.join(lines)
+            lines.append(line)
+    return None
 
 
 def _record_alias_strings(rec: dict) -> list[str]:
@@ -28060,52 +28107,22 @@ def scan_person_merge_survivors(archive_root: str | Path) -> dict[str, str]:
     its survivor, SPEC §9). Same rule: `merge_pointer` decides which records
     are merged, `merge_survivor_map` follows the chain.
 
-    Each person file's pointer is kept in `.cache/person_merges.json`
-    (`FileScanCache`), so only the person files whose size or time changed
-    since the last run are read: every command that writes links asks this,
-    and on an archive of 4,800 people reading them all took about a second."""
-    root = Path(archive_root)
-    people_dir = root / 'people'
-    if not people_dir.is_dir():
-        return {}
-    cache = FileScanCache(root, 'person_merges.json')
+    The pointers come from the kept list of person files (`_person_files`), so
+    only the files whose size or time changed since the last run are read:
+    every command that writes links asks this."""
     pointers: dict[str, str] = {}
     known: set[str] = set()
-    # The files `rglob('*.md')` matched: the suffix compared as the platform
-    # folds case.
-    for rel, entry in _scan_entries(os.fspath(people_dir),
-                                    lambda name: os.path.normcase(name).endswith('.md')):
-        p = Path(entry.path)
-        parsed = parse_filename(p)
-        if parsed is None or parsed['id_type'] != 'P' or parsed['kind'] != 'profile':
+    for path, parsed, fields, _meta in _person_files(archive_root, records_only=True):
+        # The files `rglob('*.md')` matches: the suffix compared as the
+        # platform folds case.
+        if not os.path.normcase(path.name).endswith('.md'):
             continue
         pid = normalize_id(parsed['id_str'])
         known.add(pid)
-        st = _entry_stat(entry)
-        hit, target = cache.get(rel, st)
-        if not (hit and isinstance(target, str)):
-            target = _person_merge_target(p)
-            if target is None:
-                continue
-            cache.put(rel, st, target)
+        target = merge_pointer(fields.get('status'), fields.get('merged_into')) if fields else None
         if target:
             pointers[pid] = target
-    cache.save()
     return merge_survivor_map(pointers, known)
-
-
-def _person_merge_target(path: Path) -> str | None:
-    """The id a person file's claims move to (`merge_pointer`), '' when they
-    move nowhere, or None when the file would not read."""
-    # Only a tombstone says `merged_into`; the rest need no YAML parse
-    # (#658: thousands of person files, a handful of merges).
-    try:
-        if b'merged_into' not in path.read_bytes():
-            return ''
-    except OSError:
-        return None
-    meta = _person_frontmatter_all(path) or {}
-    return merge_pointer(meta.get('status'), meta.get('merged_into')) or ''
 
 
 # {archive: _people_files}, kept only inside `listing_people_once`.
@@ -30214,6 +30231,91 @@ def _person_meta_names(meta: dict) -> list[tuple[str, str]]:
     return names
 
 
+# What the kept list of person files holds of each, in this order: the fields
+# that name a person, and the two that say a record was merged. A file kept
+# under another number of fields is read again, so a field may be added here.
+_PERSON_LIST_FIELDS = (*_PERSON_NAME_FIELDS, 'status', 'merged_into')
+
+
+def _person_files(
+    archive_root: str | Path, *, records_only: bool = False, on_error=None,
+) -> Iterator[tuple[Path, dict | None, dict | None, dict | None]]:
+    """Yield (path, parsed file name, naming fields, frontmatter) for each
+    `.md` file under people/, in no order the caller may count on.
+
+    To add one person, or accept one birth, the tools must know every name in
+    the archive, and opening every person file for them takes minutes on a slow
+    disk. The fields that name a person (`_PERSON_LIST_FIELDS`) are therefore
+    kept, as they are written, in `.cache/person_names.json` (`FileScanCache`),
+    one entry a file, and only a file that is new or has changed is opened.
+    The one list answers `find_people_by_name`, `read_person_records` and
+    `scan_person_merge_survivors`.
+
+    The naming fields are a dict; {} for a file that holds no person record (no
+    frontmatter, or one that is not a list of fields); None for a file that
+    could not be read, which is never kept, so it is tried again every time.
+    The frontmatter is given only for a file opened just now, else None.
+
+    `records_only` leaves out, unopened, every file whose name is not that of
+    a person record (a timeline, a note named by hand); without it only the
+    `_TEMPLATE` files are left out. `on_error` hears of a folder that could
+    not be listed.
+
+    A namesake must never be hidden, so whenever there is doubt the file is
+    opened. A file saved a moment ago is not kept. Fields that JSON would hand
+    back changed (`name: 1923-01-02` is a date to YAML) are not kept. The
+    file's `st_ctime` is kept too: on Mac and Linux it moves with every write,
+    so an edit whose size and time were both put back is still seen. On
+    Windows it is the day the file was made, and such an edit is missed."""
+    cache = FileScanCache(archive_root, 'person_names.json')
+    for folder, entry in _scan_md_entries(Path(archive_root) / 'people', on_error=on_error):
+        rel = f'{folder}{entry.name}'
+        st = _entry_stat(entry)
+        # Asked before the file may be left out, so its entry is kept.
+        hit, kept = cache.get(rel, st)
+        path = Path(entry.path)
+        parsed = parse_filename(path)
+        if records_only:
+            if not parsed or parsed['id_type'] != 'P' or parsed['is_companion']:
+                continue
+        elif is_template_file(path):
+            continue
+        if (hit and isinstance(kept, list) and kept[:1] == [st.st_ctime_ns]
+                and len(kept) in (1, 1 + len(_PERSON_LIST_FIELDS))):
+            yield path, parsed, dict(zip(_PERSON_LIST_FIELDS, kept[1:])), None
+            continue
+        try:
+            raw = _frontmatter_text(path)
+            meta = None if raw is None else safe_load_yaml(raw)
+        except (OSError, ValueError, yaml.YAMLError):
+            yield path, parsed, None, None
+            continue
+        values = []
+        if isinstance(meta, dict):
+            values = [meta.get(field) for field in _PERSON_LIST_FIELDS]
+        else:
+            meta = None
+        if st is not None and _same_from_json(values):
+            cache.put(rel, st, [st.st_ctime_ns, *values])
+        yield path, parsed, dict(zip(_PERSON_LIST_FIELDS, values)), meta
+    cache.save()
+
+
+def _same_from_json(value: object) -> bool:
+    """Whether JSON hands a value back exactly as it was given."""
+    try:
+        return json.loads(json.dumps(value)) == value
+    except (TypeError, ValueError):
+        return False
+
+
+def keep_person_names(archive_root: str | Path) -> None:
+    """Bring the kept list of person files (`_person_files`) up to date, for a
+    command that has just read every person anyway."""
+    for _file in _person_files(archive_root):
+        pass
+
+
 def _person_frontmatter(path: Path, wanted_keys) -> dict | None:
     """The frontmatter mapping of one person file, read and parsed alone -
     or {} when it cannot name anyone in `wanted_keys`.
@@ -30234,22 +30336,12 @@ def _person_frontmatter(path: Path, wanted_keys) -> dict | None:
     file whose text does not hold the name cannot be that person, so it is
     not reported.
     """
-    lines: list[str] = []
     try:
-        # utf-8-sig: a person saved as "UTF-8 with BOM" still has frontmatter.
-        with open(path, encoding='utf-8-sig', newline='') as fh:
-            first = fh.readline()
-            if first.rstrip('\r\n') != '---':
-                return {}
-            for line in fh:
-                if line.rstrip('\r\n') == '---':
-                    break
-                lines.append(line)
-            else:
-                return {}
+        raw = _frontmatter_text(path)
     except (OSError, UnicodeDecodeError):
         return None
-    raw = ''.join(lines)
+    if raw is None:
+        return {}
     # The prefilter reads the text as written, so it only rules a file out
     # when it can see every letter: a YAML escape ("Wi\u015bniewska") spells
     # a letter the raw text does not hold, and such a file is parsed anyway.
@@ -30277,18 +30369,17 @@ def find_people_by_name(
     alternate-name fields. Placeholder names ("unknown", blank) never match
     anything: they are not names, and every unnamed stub shares them.
 
-    Every person file under `people/` is read from disk, every time. The
-    index cannot answer this on its own: a record minted since the last
+    Every person file under `people/` is looked at on disk, every time: its
+    names come from the kept list when its size and time are unchanged, and
+    from the file when they are not (`_person_files`). A file that may match,
+    or could not be read, is then opened and settles it. The index cannot answer this on its own: a record minted since the last
     `fha index` is only on disk (how three duplicates were minted in one
     unindexed overnight run, issue #282), and the index keeps no per-person
     "indexed at" time to tell a current row from a stale one. The database
     file's own mtime is not that time: `fha index --source` (`upsert_source`)
     moves it forward without re-reading any person, so a profile renamed
     from Ada Smith to Ada Jones before that upsert looks older than the index
-    while its indexed row still says Ada Smith. Only the frontmatter is
-    read, and only a frontmatter whose text holds the name's words is parsed
-    (`_person_frontmatter`), so the cost stays close to the whole-tree text
-    scan `mint_ids` runs on the same call.
+    while its indexed row still says Ada Smith.
 
     A file is identified the way `index._index_person` identifies it, so
     the two never disagree about who is on file: the frontmatter `id:` when
@@ -30325,8 +30416,13 @@ def find_people_by_name(
 
     found: dict[str, dict[str, dict]] = {}
     unlisted: list[Path] = []
-    paths = sorted(walk_files(people_dir, suffix='.md',
-                              on_error=unreadable_dir_recorder(unlisted)))
+    # The files that may match: a name wanted, or not known because the file
+    # could not be read.
+    paths = sorted(
+        path for path, _parsed, fields, _meta in _person_files(
+            archive_root, on_error=unreadable_dir_recorder(unlisted))
+        if fields is None or any(person_name_key(text) in wanted
+                                 for _field, text in _person_meta_names(fields)))
     if unreadable is not None:
         # A folder that will not list hides everyone in it from this check:
         # say so in the same warning as a file that will not read.
@@ -30337,8 +30433,6 @@ def find_people_by_name(
                 shown = folder.as_posix()
             unreadable.append(f'{shown}/ (folder could not be listed)')
     for path in paths:
-        if is_template_file(path):
-            continue
         meta = _person_frontmatter(path, wanted)
         if meta:
             try:
