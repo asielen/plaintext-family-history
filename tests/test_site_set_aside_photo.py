@@ -48,6 +48,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import _lib  # noqa: E402
+import serve  # noqa: E402
 import set_aside  # noqa: E402
 import site_changes  # noqa: E402
 from _lib import EXIT_CLEAN, EXIT_FAILURE, load_fha_yaml, same_photo_key  # noqa: E402
@@ -755,6 +756,8 @@ class HeldForHerTests(_Case):
                                  ' Then run `fha site` again.'):
                         self.assertIn(part, result['messages'][0])
                     self.assertEqual(site_files(self.out), before)
+        button = _quiet(serve._verb_publish, mock.Mock(archive_root=self.a.root, site_mod=site), {}, True)
+        self.assertIn(f'(`photos_held:`) in {name} cannot be read', button.messages[0].text)
         # His own preview shows everybody, so no list counts there.
         self.assertEqual(_quiet(site.run_site, self.a.root, self.out.with_name('preview'), linked=True)['status'], 'ok')
         for why, written, shows in (
