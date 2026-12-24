@@ -123,6 +123,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _preview_and_ask / _read_ahead - the preview, and what it reads first
 #    _look_for_copies / _why_a_double - what he has already, and what to do about it
 #    _file_the_copies          - how to file copies of a front and back that their names do not pair
+#    _say_he_has_it            - the same said of one file that is named by itself
 #    _notes_it_would_lose / _notes_come_first - a set that cannot be one source yet
 #    _command_to_file / _what_he_saw / _typed_again - the command a preview ends with, which
 #                                files what it showed and nothing else (`--yes --expect LIST`)
@@ -8552,6 +8553,36 @@ def _file_the_copies(args: argparse.Namespace, item: _BatchItem, copies: list[Pa
             + ('' if stays else ', with the s-id that the first one shows'))
 
 
+def _say_he_has_it(args: argparse.Namespace, path: Path, back: Path | None, archive_root: Path,
+                   fha_config: dict) -> None:
+    """Say of a file named by itself that he has it already, and in which
+    source, before anything is written. A pile leaves such a file where it is
+    and says to name it by itself, so here it is filed all the same."""
+    item = _BatchItem(path, _typed_path(path, fha_config, archive_root), files=[path, *([back] if back else [])])
+    held = HeldFiles(archive_root, fha_config, resolve_path('inbox', fha_config, archive_root),
+                     inbox=False, every_kind=True)
+    try:
+        held.wait_for(item.files)
+        _look_for_copies(item, held)
+    finally:
+        held.close()
+    if not item.copies:
+        return
+    aliases = {copy: path_to_alias(copy, root, fha_config, archive_root) for copy in item.copies.values()
+               for root in ASSET_ROOT_ALIASES if _is_under(copy, resolve_path(root, fha_config, archive_root))}
+    listing = _who_lists(archive_root, aliases.values()) if aliases else {}
+    for one, copy in item.copies.items():
+        records = [_rel(record, archive_root) for record, spelled in listing.get(aliases.get(copy), ()) if spelled]
+        said = f'Note: {_typed_path(one, fha_config, archive_root)} is {_same_as_words(one, copy, {}, archive_root)}'
+        if records:
+            print(f'{said}. It is listed in {" and ".join(records)}. Named by itself it is filed all the same, and '
+                  'you would then have it twice.')
+        else:
+            command = _command_for(args, [copy], archive_root, fha_config)
+            print(f'{said}. No record lists that copy yet. Named by itself this one is filed all the same, and '
+                  f'you would then have it twice. To file the other instead, run `{command}`.')
+
+
 def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
     report = item.report
     print(f'\n{number:>3}. {item.name}' + (f' ({len(item.files)} files)' if item.kind == 'folder' else ''))
@@ -9903,6 +9934,10 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
         if dest is not None:
             _refuse_dest_for(archive_root, fha_config, file_path, relocate_type, dest,
                              rule=rule_used)
+        if item is None and not args.more:
+            back = None if classify_asset(file_path, fha_config, archive_root, source_type=relocate_type) == 'photo' \
+                else _find_back_sibling(file_path, relocate_type)
+            _say_he_has_it(args, file_path, back, archive_root, fha_config)
         with_dest = functools.partial(
             _into_another_folder, args, pre_move_path, item, archive_root, fha_config) if offer_dest else None
         file_path, sidecar_path, relocate_undo = _relocate_from_inbox(

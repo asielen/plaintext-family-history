@@ -558,3 +558,41 @@ class OneHeHasAlready(PrintedBase):
                 code, out, err = self.run_cli(*shlex.split(second.replace("<its s-id>", sid)))
                 self.assertEqual(code, EXIT_CLEAN, out + err)
                 self.assertEqual([f.get('role') for f in read_record(record)['meta']['files']], [None, 'back'])
+
+    def test_one_file_named_by_itself(self):
+        """He is told where the copy is and which record lists it, first; then it is filed as he asked."""
+        for files, stype in (({'farm.png': FRONT}, 'photo'), (LETTER, 'letter'), (PAIR, 'letter')):
+            with self.subTest(files=list(files), stype=stype):
+                self.fresh(self.filed(files, stype=stype))
+                [record] = self.records()
+                self.lay('inbox/visit', files)
+                name = f'inbox/visit/{next(iter(files))}'
+                for more in (['--dry-run'], []):
+                    code, out, err = self.run_cli(name, '--type', stype, *more)
+                    self.assertEqual(code, EXIT_CLEAN, err)
+                    self.assertTrue(out.startswith(f'Note: {name} is the same '), out)
+                    said = f'It is listed in {record.relative_to(self.archive).as_posix()}.'
+                    self.assertEqual(out.count(said), len(files), out)
+                    self.assertEqual(len(self.records()), 1 if more else 2)
+
+    def test_one_file_whose_copy_no_record_lists(self):
+        self.lay('documents/letter', LETTER)
+        self.lay('inbox/visit', LETTER)
+        _code, out, _err = self.run_cli('inbox/visit/will.txt', '--dry-run')
+        self.assertIn('No record lists that copy yet', out)
+        [command] = self.printed(out)
+        self.assertEqual(self.run_cli(*command)[0], EXIT_CLEAN)
+        [record] = self.records()
+        self.assertEqual(self.waiting(), ['inbox/visit/will.txt'])
+
+    def test_the_look_does_not_read_every_file(self):
+        self.lay('documents/letter', {f'{n}.txt': b'x' * (100 + n) for n in range(20)} | LETTER)
+        self.lay('inbox/visit', LETTER)
+        real, read = _lib.same_file_bytes, []
+        with mock.patch.object(_lib, 'same_file_bytes', lambda a, b: read.append(b) or real(a, b)):
+            self.run_cli('inbox/visit/will.txt', '--dry-run')
+        self.assertEqual({path.name for path in read}, {'will.txt'})
+
+
+if __name__ == '__main__':
+    unittest.main()
