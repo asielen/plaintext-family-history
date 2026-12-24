@@ -96,6 +96,7 @@ from _lib import (
     INDEX_SCHEMA_VERSION,
     PICTURE_SUFFIXES,
     person_public_variants,
+    plainly_without,
     TEXT_COMPANION_ROLES,
     TRANSCRIPT_TEXT_SUFFIXES,
     FhaConfigError,
@@ -4330,6 +4331,8 @@ class _IdLineCache:
                 if read_ok and key is not None and key[0] < settled_before:
                     fresh.append((rel, top, key[0], key[1], name_id, values))
             if rel in skip:
+                continue
+            if name_id not in wanted and plainly_without(values, wanted):
                 continue
             hits = {name_id} & wanted
             for value in values.split():
