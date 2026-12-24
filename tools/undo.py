@@ -4150,13 +4150,15 @@ def _print_list(data: dict) -> None:
     if not changes:
         print('fha has kept no changes for this archive yet.')
         return
+    import textwrap
     wide = max(len(_when(c['at'])) for c in changes)
     for c in changes:
         files = c.get('files')
-        print(f'{c["n"]:>5}  {_when(c["at"]):<{wide}}  '
-              f'{_count(files, "file") if files is not None else "?":>10}  '
-              f'{_cut(c["line"], 90)}'
-              + (f'  [{c["state"]}{c.get("where", "")}]' if c['state'] else ''))
+        start = (f'{c["n"]:>5}  {_when(c["at"]):<{wide}}  '
+                 f'{_count(files, "file") if files is not None else "?":>10}  ')
+        state = f'  [{c["state"]}{c.get("where", "")}]' if c['state'] else ''
+        print(textwrap.fill(start + _cut(c['line'], 90) + state, 80, break_long_words=False,
+                            break_on_hyphens=False, subsequent_indent=' ' * len(start)))
     if data['older']:
         print(f'       and {_count(data["older"], "older change")}')
     print(f'\nTo take one back: {fha_launcher()} undo NUMBER')

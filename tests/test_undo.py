@@ -98,11 +98,15 @@ class Undo(unittest.TestCase):
     def assert_as_it_was(self) -> None:
         self.assertEqual(tree(self.archive), self.before)
 
-    def states(self) -> list[str]:
-        """What `--list` says of each change, the oldest first."""
+    def listed(self) -> list[str]:
+        """What `--list` says, one string for each change, the oldest first. It
+        fits in a window of 80 columns."""
         said = self.fha('undo --list')
-        return [(re.findall(r'\[([^\]]+)\]$', line) or [''])[0]
-                for line in reversed(said.splitlines()) if re.match(r' *\d+  ', line)]
+        self.assertLessEqual(max(map(len, said.splitlines())), 80, said)
+        return [' '.join(one.split()) for one in reversed(re.findall(r'(?m)^ *\d+  .+(?:\n {20}.+)*', said))]
+
+    def states(self) -> list[str]:
+        return [(re.findall(r'\[([^\]]+)\]$', one) or [''])[0] for one in self.listed()]
 
 
 class TestHeTakesItBack(Undo):
@@ -182,9 +186,8 @@ class TestHeTakesItBack(Undo):
         self.fha(SEX)
         self.fha(TITLE)
         self.fha(ROSE)
-        said = self.fha('undo --list', gives=0)
-        self.assertRegex(said, rf'(?s)    3  today .* {as_shown(ROSE)}.*    2 .*    1  today at '
-                               rf'\d\d:\d\d +1 file  {as_shown(SEX)}')
+        for n, (one, words) in enumerate(zip(self.listed(), (SEX, TITLE, ROSE), strict=True), 1):
+            self.assertRegex(one, rf'^{n} today at \d\d:\d\d 1 file {as_shown(words)}')
         self.fha('undo 1 --yes', gives=0)
         now = tree(self.archive)
         thomas = os.path.split(THOMAS_RECORD)
