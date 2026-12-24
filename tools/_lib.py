@@ -4559,6 +4559,14 @@ CAMERA_RAW_SUFFIXES: frozenset[str] = frozenset({'.cr2', '.nef', '.dng', '.arw',
 PICTURE_SUFFIXES: frozenset[str] = JPEG_SUFFIXES | {
     '.png', '.tif', '.tiff', '.bmp', '.gif', '.webp', '.heic', '.heif'}
 PHOTO_EXTENSIONS: frozenset[str] = PICTURE_SUFFIXES | CAMERA_RAW_SUFFIXES
+# Files Windows leaves in a folder by itself. A Mac's start with a dot.
+_SYSTEM_FILES = frozenset({'thumbs.db', 'ehthumbs.db', 'desktop.ini'})
+
+
+def is_system_file(name: str) -> bool:
+    """Whether a file name is one Windows, a Mac or a cloud program puts in a
+    folder by itself (`desktop.ini`, `Thumbs.db`, `.DS_Store`), not the owner's."""
+    return name.startswith('.') or name.lower() in _SYSTEM_FILES
 
 
 def jpeg_filing_name(path: str | Path) -> str:

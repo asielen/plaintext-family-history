@@ -104,6 +104,7 @@ from _lib import (
     ID_RE,
     INDEX_SCHEMA_VERSION,
     PICTURE_SUFFIXES,
+    is_system_file,
     person_public_variants,
     TEXT_COMPANION_ROLES,
     TRANSCRIPT_TEXT_SUFFIXES,
@@ -1781,16 +1782,15 @@ class _Reach:
         """Whether a root folder is out of reach. An empty one is when records
         have files `listed` in it: that is how a drive that is not plugged in
         looks where its folder stays behind (Linux), and a cloud folder before
-        it syncs. A folder that fha.yaml does not name counts when it is one
+        it syncs. The system's own files do not count. A folder that fha.yaml does not name counts when it is one
         of the usual two and has files listed; any other name is a slip in a
         record."""
         if alias in self.away:
             return True
         base = self.place(alias)
         try:
-            with os.scandir(base) as entries:
-                if next(entries, None) is not None or not listed:
-                    return False
+            if not _is_empty(base) or not listed:
+                return False
         except FileNotFoundError:
             if alias not in self._named and not (listed and alias in self._USUAL):
                 return False
@@ -1836,6 +1836,13 @@ class _Reach:
                 self.add(_archive_relative(folder, self._root))
                 return True
         return False
+
+
+def _is_empty(folder: Path) -> bool:
+    """Whether a folder holds nothing, or only files the system or a cloud
+    program put there. OSError when it is not there or does not open."""
+    with os.scandir(folder) as entries:
+        return all(is_system_file(entry.name) for entry in entries)
 
 
 def _reads(path: Path) -> bool:

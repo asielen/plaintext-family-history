@@ -454,6 +454,16 @@ class OutOfReachTests(ArchiveCase):
         self.assert_away(*self.catch_up(), self.drive.as_posix())
         self.assertEqual(self.rows()['transcripts_fts'], self.before['transcripts_fts'])
 
+    def test_a_drive_that_leaves_a_folder_with_system_files(self) -> None:
+        self.unplug()
+        self.drive.mkdir()
+        for name in ('desktop.ini', 'Thumbs.db', '.DS_Store'):
+            (self.drive / name).write_bytes(b'written by the computer itself')
+        self.assert_away(*self.catch_up(), self.drive.as_posix())
+        after = self.rows()
+        for table in ('source_files', 'transcripts_fts'):
+            self.assertEqual(after[table], self.before[table])
+
     def test_a_drive_pulled_out_during_the_look(self) -> None:
         real = index._refresh_plan
 
