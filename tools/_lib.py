@@ -13244,6 +13244,11 @@ SOURCE_FOLDER_MIN_FILES = 2
 _DOCUMENTS_NAME_SID_RE = re.compile(r'_(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
 
 
+def documents_folder_sid(name: str) -> bool:
+    """Whether a folder under `documents/` is one source's own: its name ends in a source id."""
+    return _DOCUMENTS_NAME_SID_RE.search(name) is not None
+
+
 def source_documents_type_folder(source_type: str) -> str:
     """The folder under `documents/` that one `source_type`'s files belong in.
 
@@ -28299,6 +28304,12 @@ def index_manifest_path(archive_root: str | Path) -> Path:
     return Path(archive_root) / '.cache' / 'index_manifest.json'
 
 
+def loose_files_path(archive_root: str | Path) -> Path:
+    """Where `fha index` notes the files in filed sources' folders that no
+    record lists: {`documents/...` path: size} (`index._note_loose_files`)."""
+    return Path(archive_root) / '.cache' / 'index_loose_files.json'
+
+
 def photoindex_manifest_path(archive_root: str | Path) -> Path:
     """Where the #48 path manifest for `.cache/photos.sqlite` lives. See
     `index_manifest_path` for why this is a sibling JSON file, not a table."""
@@ -41601,11 +41612,12 @@ class HeldFiles:
     documents folder of its own is not even listed when the index has read its
     record: the index keeps the size, the time and the picture fingerprint of
     each file a record lists, and the folder is opened only when one of them
-    may be the file asked for (`_open_likely`). Those rows only pick where to
-    look; the files as they are now decide. So a file laid by hand into such a
-    folder, which no record lists, is found only when the folder is opened for
-    another file, and a file changed or replaced by hand goes by its old size
-    and picture until `fha index` or `fha report` has seen it. The photo
+    may be the file asked for (`_open_likely`). A file no record lists counts
+    too, as the last full `fha index` or `fha report` found it there. Those
+    rows only pick where to look; the files as they are now decide. So a file
+    laid by hand into such a folder since then, and a filed file edited or
+    replaced by hand, goes by what the index saw until one of those two has
+    run (TOOLING §6 "How a copy is looked for"). The photo
     library may be large and slow, so outside the filing folder only a photo
     the catalog or a record points to is read there. `notes` says what could
     not be checked.
@@ -41743,7 +41755,7 @@ class HeldFiles:
             root, *parts = [part for part in str(alias).replace('\\', '/').split('/') if part not in ('', '.')] or ['']
             if root not in roots or not parts or '..' in parts:
                 return None
-            own = next((n for n, part in enumerate(parts[:-1], 1) if _DOCUMENTS_NAME_SID_RE.search(part)), 0)
+            own = next((n for n, part in enumerate(parts[:-1], 1) if documents_folder_sid(part)), 0)
             return (os.path.normcase(os.path.join(roots[root], *parts)),
                     os.path.normcase(os.path.join(roots[root], *parts[:own])) if own and root == 'documents' else '',
                     os.path.join(*parts[own:]))
@@ -41763,6 +41775,19 @@ class HeldFiles:
             self._filed_folders.setdefault(folder, []).append(name)
         for folder in unsure | {''}:
             self._filed_folders.pop(folder, None)
+        # What lay in those folders at the last full `fha index` and is in no record.
+        for alias, size in self._loose_files().items():
+            found = place(alias)
+            if found and found[1] in self._filed_folders and found[0] not in self._filed and isinstance(size, int):
+                self._filed[found[0]] = (size, 0, None)
+                self._filed_folders[found[1]].append(found[2])
+
+    def _loose_files(self) -> dict[str, int]:
+        try:
+            loose = json.loads(loose_files_path(self.archive_root).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+        return loose if isinstance(loose, dict) else {}
 
     def _from_index(self, folder: Path) -> list[tuple[int, Path]]:
         """What `_list` gives for a source's own folder, from the index, with the folder left unopened."""

@@ -285,6 +285,44 @@ class TheSameAnswer(ArchiveBase):
                 see()
                 self.assertEqual(self.same_without_index(new, 'better.png'), self.folder(1) / 'scan.png')
 
+    def test_a_file_no_record_lists_is_missed_until_the_next_full_index_or_report(self):
+        """Laid by hand into a source's folder, or moved there from another
+        source. `fha lint` names it too (E011) when it carries the id."""
+        words = b'words on the back, laid here by hand'
+        for n, see in enumerate((lambda: self.build(), lambda: index.refresh_index(self.root, self.config))):
+            with self.subTest(n=n):
+                laid = self.folder(1) / f'back-{n}.txt'
+                laid.write_bytes(words + b'.' * n)
+                self.filed(7 + n, moved__png=_png(50 + n))
+                self.build()
+                laid_later = self.folder(2 + n) / f'later-{n}.txt'
+                laid_later.write_bytes(b'laid here after the index' + b'.' * n)
+                moved = (self.folder(7 + n) / 'moved.png').rename(self.folder(2 + n) / f'moved-{n}.png')
+                self.assertIsNone(self.held(laid_later.read_bytes(), 'back.txt'))
+                self.assertIsNone(self.held(_png(50 + n), 'back.png'))
+                see()
+                self.assertEqual(self.same_without_index(laid.read_bytes(), 'back.txt'), laid)
+                self.assertEqual(self.same_without_index(laid_later.read_bytes(), 'back.txt'), laid_later)
+                self.assertEqual(self.same_without_index(_png(50 + n, b'a caption'), 'back.png'), moved)
+        self.all_found()
+
+    def test_a_folder_with_such_a_file_stays_closed_for_any_other(self):
+        (self.folder(1) / 'back.txt').write_bytes(b'words on the back, laid here by hand')
+        self.build()
+        with opened(self.root) as found:
+            self.assertIsNone(self.held(b'new', 'new.txt'))
+        self.assertFalse([p for p in found if _sid(1) in p])
+        self.record(2, self.folder(2) / 'deed.pdf', self.folder(2) / 'gone.pdf')
+        with opened(self.root) as found:
+            index.update_index(self.root, self.config, changed=True)
+        self.assertFalse([p for p in found if p.startswith('documents') and _sid(1) in p],
+                         'a quick update looked in the folder of another source')
+
+    def test_a_damaged_list_of_such_files_is_no_list(self):
+        for text in ('', '[]', '{"documents/letter": "x"}', '{"documents/letter/a": null}'):
+            _lib.loose_files_path(self.root).write_text(text, encoding='utf-8')
+            self.all_found()
+
     def test_a_file_in_no_folder_of_a_filed_source_is_always_found(self):
         loose = self.root / 'documents' / 'letter' / 'loose.txt'
         loose.write_bytes(b'in no folder of a source')

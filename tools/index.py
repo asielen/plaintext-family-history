@@ -131,6 +131,8 @@ from _lib import (
     role_meaning,
     parse_filename,
     kept_fingerprint,
+    documents_folder_sid,
+    loose_files_path,
     fingerprint_of_today,
     place_marker_text,
     place_kind_text,
@@ -218,6 +220,7 @@ configure_utf8_stdout()
 #    _FiledFiles             - size, time and picture fingerprint kept of a filed file
 #    fill_fingerprints       - reads the pictures that have none yet, a minute at a time,
 #                              after the heavy-run lock is given back
+#    _note_loose_files       - the files in the folders of filed sources that no record lists
 #    _index_source           - one source .md → sources + claims + claim_persons
 #                              + claim_links + source_files + source_people
 #                              (a merged person's refs land on the survivor)
@@ -1816,6 +1819,41 @@ def fill_fingerprints(archive_root: Path, fha_config: dict, on_start=None) -> in
     return done
 
 
+def _note_loose_files(archive_root: Path, fha_config: dict) -> None:
+    """Note the files in the folders of filed sources that no record lists, with
+    their size, for `_lib.HeldFiles`: it does not open those folders, so a file
+    he laid there by hand would not be found when a copy of it comes in.
+
+    This lists the documents folder, so only a full rebuild and `fha report`
+    (which looks at every filed file anyway) do it, never a quick update. It is
+    a file beside the index, not a table in it: a quick update keeps every
+    table as a rebuild would write it, and cannot know this."""
+    documents = resolve_path('documents', fha_config, archive_root)
+    out = loose_files_path(archive_root)
+    loose: dict[str, int] = {}
+    try:
+        with contextlib.closing(sqlite3.connect(str(archive_root / '.cache' / 'index.sqlite'))) as conn:
+            listed = {os.path.normcase(str(path).replace('\\', '/'))
+                      for (path,) in conn.execute('SELECT path FROM source_files')}
+        for here, folders, names in os.walk(documents):
+            inside = Path(here).relative_to(documents).parts
+            folders[:] = [f for f in folders if not f.startswith('.') and (inside or f != DOCUMENTS_SET_ASIDE_DIR)]
+            if not any(documents_folder_sid(part) for part in inside):
+                continue
+            for name in names:
+                alias = '/'.join(('documents', *inside, name))
+                if name.startswith('.') or is_template_file(name) or os.path.normcase(alias) in listed:
+                    continue
+                seen = _stat_key(os.path.join(here, name))
+                if seen is not None:
+                    loose[alias] = seen[1]
+        tmp = out.with_name(out.name + '.tmp')
+        tmp.write_text(json.dumps(loose), encoding='utf-8')
+        os.replace(tmp, out)
+    except (OSError, ValueError, sqlite3.Error):
+        pass        # the list stays as it was; the next rebuild writes it
+
+
 def _index_source(
     conn: sqlite3.Connection,
     path: Path,
@@ -3262,6 +3300,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     if not preview:
         write_path_manifest(index_manifest_path(archive_root), manifest_before_read)
         _write_refresh_inputs(archive_root, outside_before_read[0], text_stats)
+        _note_loose_files(archive_root, fha_config)
         # So the next new person or accepted birth opens no other record.
         keep_person_names(archive_root)
 
@@ -3698,6 +3737,7 @@ def refresh_index(archive_root: Path, fha_config: dict) -> Result:
         # change saved meanwhile shows next time.
         texts.update(reread_texts)
         _write_refresh_inputs(archive_root, outside, texts)
+        _note_loose_files(archive_root, fha_config)
 
     # The notes in the order a rebuild gives them: places, roots:, folders,
     # files not saved as UTF-8, records that would not read.
