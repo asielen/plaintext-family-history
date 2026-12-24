@@ -19,7 +19,9 @@ A LONG COMMAND LETS OTHERS IN, or a note would wait ten minutes for a filing of
 300 scans (`_lib.let_others_in`, `have_turn_back`, `between_two_parts`): while
 it only looks, asks, waits for a long run or updates the index, and every few
 seconds between two of the things it does. It looks at each thing again just
-before it does it, so it never writes over what somebody did meanwhile.
+before it does it, so it never writes over what somebody did meanwhile. What
+`fha undo` makes of a file that two commands changed by turns is in undo.py
+(`_Item.shared`).
 
 A QUESTION otherwise keeps the turn: what he says yes to must still be true
 when he answers. So the command that waits says what the other one is asking.

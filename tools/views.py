@@ -137,6 +137,7 @@ import shutil
 import sqlite3
 import sys
 from collections import deque
+from collections.abc import Iterator
 from html import escape as html_escape
 from pathlib import Path
 
@@ -177,6 +178,9 @@ from _lib import (
     compare_same_fact,    # the fha compare rule: do two records of one fact agree,
     PLACES_AGREE,
     PlaceReader,
+    between_two_parts,                  # others may write while a long refresh is at work (turns.py)
+    let_others_in,
+    size_and_time,
     spouse_parties,       # which couple a marriage record is of,
     couple_folder_dirs,   # digit-prefixed dirs under people/ (not stubs/connections),
     couple_folder_for_prefix,   # canonical on-disk couple folder for a number, or None,
@@ -603,11 +607,15 @@ def _region_stamps(archive_root: Path) -> GeneratedRegionStamps:
 
 def _saves_region_stamps(fn):
     """Save the run's region stamps when `fn` returns or raises, then forget
-    them, so a long-lived front door (fha serve) reads them fresh next run."""
+    them, so a long-lived front door (fha serve) reads them fresh next run.
+    Also when the run is to stop half way (`_others_first`), which it says."""
     @functools.wraps(fn)
     def run(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
+        except _Stopped as stopped:
+            print(f'WARNING: {stopped}', file=sys.stderr)
+            return _views_result(EXIT_WARNINGS)
         finally:
             stamps = list(_REGION_STAMPS.values())
             _REGION_STAMPS.clear()
@@ -5488,13 +5496,30 @@ def _owned_place_note(path: Path) -> bool:
     return is_owned_place_note(path)
 
 
-def _place_record_files(archive_root: Path) -> list[Path]:
+class _Stopped(Exception):
+    """Another command had a turn, and this one is not to wait for it any longer."""
+
+
+def _others_first() -> None:
+    """Every few seconds other commands have a turn between two of the many
+    files a run looks at and may write. Each is read after that."""
+    if refused := between_two_parts():
+        raise _Stopped(f'It stopped half way. {refused} Then run the same command again.')
+
+
+def _place_record_files(archive_root: Path) -> Iterator[Path]:
     """The record files whose place links follow a rename: every .md under
     people/, sources/, events/ and notes/ that is not a template or a
     generated file (a generated file is rebuilt, never edited), and every
     place page, so a wedding's `place:` and the story on the family home's
-    page follow the town's new name too (`_lib.link_record_files`)."""
-    return link_record_files(archive_root)
+    page follow the town's new name too (`_lib.link_record_files`). Finding
+    them can take a minute, and other commands write meanwhile."""
+    let_others_in()
+    paths = link_record_files(archive_root)
+    for path in [None, *paths]:               # its turn back before anything else, also when there are none
+        _others_first()
+        if path is not None:
+            yield path
 
 
 def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
@@ -5715,6 +5740,7 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
         stats['removed'].append(path)
 
     for place in places:
+        _others_first()
         path = places_dir / f'{planned[place["id"]]}.md'
         content = rewrite_record_links_to_stems(_place_note_text(place, names), links)[0]
         rel = _rel_display(path, archive_root)
@@ -5831,6 +5857,7 @@ def _place_pages_pass(conn: sqlite3.Connection, archive_root: Path, *,
     stats = {'written': [], 'unchanged': 0, 'skipped': 0}
     would = 'would ' if dry_run else ''
     for place in places:
+        _others_first()
         path = archive_root / 'places' / f'{place_note_stem(place["id"], place["name"])}.md'
         source = path
         if dry_run and moved_from and place['id'] in moved_from:
@@ -6732,7 +6759,8 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
     """Write every per-person view `fha views refresh` keeps for `people`, in
     that order: timeline and draft-queue for those in `companion_ids` (curated
     and filed), and every one's `## Sources` and summary regions. Prints a
-    line per file and returns the tally the index sync needs.
+    line per file and returns the tally the index sync needs. Other commands
+    have a turn between two people.
 
     With `plan` (a dict), nothing is written: `plan[pid]` lists the views each
     person would get, in the order they would be written."""
@@ -6776,7 +6804,17 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
                         skipped += 1
         return {'count': count, 'skipped': skipped, 'changed': [], 'profiles_touched': [],
                 'profiles_written': set()}
-    for pid in people:
+    # Each profile as the index has read it, and then as this run leaves it. The
+    # index has yet to read one that another command changes meanwhile.
+    seen = {p: size_and_time(p) for pid in people if (p := _profile_path_for(conn, pid, archive_root))}
+    for reached, pid in enumerate(people):
+        if refused := between_two_parts():
+            print(f'WARNING: the refresh stopped there, with {len(people) - reached} people to go. {refused} '
+                  'Then run the same command again.', file=sys.stderr)
+            skipped += 1
+            break
+        profile = _profile_path_for(conn, pid, archive_root)
+        as_read = profile is not None and size_and_time(profile) == seen[profile]
         for fn, label in (_per_person if pid in companion_ids else ()):
             for fmt_pass in fmt_passes:
                 out = _generate_or_warn(
@@ -6822,8 +6860,10 @@ def _refresh_people_pass(conn: sqlite3.Connection, archive_root: Path,
                 count += 1
             else:
                 skipped += 1
-    return {'count': count, 'skipped': skipped, 'changed': changed,
-            'profiles_touched': profiles_touched, 'profiles_written': profiles_written}
+        if as_read:
+            seen[profile] = size_and_time(profile)
+    return {'count': count, 'skipped': skipped, 'changed': changed, 'profiles_touched': profiles_touched,
+            'profiles_written': {p for p in profiles_written if size_and_time(p) == seen.get(p)}}
 
 
 def _refresh_people_sync(archive_root: Path, conn: sqlite3.Connection, tally: dict,

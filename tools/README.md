@@ -80,7 +80,7 @@ CLI recovery contract: `fha` prints help on no args; unknown subcommands get a "
 | `site_slots.py` | One page render filled in for either site: the marked slots where the shared site and the preview put different words, filled in when a page is written, and the check that no slot mark reaches a site (TOOLING §12) |
 | `source.py` | fha source: deterministic source-record write-backs, and merging two records of one piece of evidence (TOOLING §3d). `set`: `--date`, `--type`, `--citation`, `--repository`, `--add-person`, `--remove-person`, `--add-link`, `--remove-link`, `--clear`, `--dry-run`, `--root` all ✓ implemented. `set-title`, `set-display-title`, `set-display-note`, `restrict` (a privacy change; `--off`) and `clear-needs-info`: `--dry-run`, `--root` ✓ implemented |
 | `stubs.py` | fha stubs: mint person stubs for unresolved P-id references |
-| `turns.py` | One command at a time changes an archive: which commands wait, and the lock (TOOLING §1) |
+| `turns.py` | One command at a time changes an archive: which commands wait, how a long one lets others in, and the lock (TOOLING §1) |
 | `views.py` | fha views: generate view files from the index |
 | `wikitree.py` | fha wikitree: render a curated profile to the WikiTree dialect |
 | `working_copy.py` | fha working-copy: working-copy mode for a synced records core |

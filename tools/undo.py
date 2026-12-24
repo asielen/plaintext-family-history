@@ -130,6 +130,7 @@ import contextlib
 import dataclasses
 import datetime
 import errno
+import functools
 import hashlib
 import itertools
 import json
@@ -400,6 +401,7 @@ class _Item:
     kept: dict | None = None                  # where the earlier bytes are
     lost: str | None = None                   # why they could not be kept
     copy_of: str | None = None                # the file this one is a fresh copy of
+    shared: bool = False                      # another command changed it between two writes of this one
 
     @property
     def shown(self) -> str:
@@ -608,8 +610,9 @@ class _Change:
                    and (i.was[0] == 'file' or self.original(i) is None))
 
     def as_left(self, item: _Item, there: tuple, careful: bool = False) -> bool:
-        """Whether a path is still as the command left it."""
-        return _same(item.now, there, item.path, item.sha, careful)
+        """Whether a path is still as the command left it, and nobody else's
+        work is in that."""
+        return not item.shared and _same(item.now, there, item.path, item.sha, careful)
 
     def as_before(self, item: _Item, there: tuple, careful: bool = False) -> bool:
         """Whether a path is as it was before the command."""
@@ -767,7 +770,7 @@ def _listen(recorder: '_Recorder'):
         _listening = True
     watchers = {'outside_write_watcher': recorder.outside_write, 'leftover_can_go': recorder.leftover_can_go,
                 'part_watcher': recorder.one_part, 'minted_watcher': recorder.minted,
-                'change_number': recorder.number}
+                'others_watcher': recorder.others, 'change_number': recorder.number}
     before = {name: getattr(_lib, name) for name in watchers}
     vars(_lib).update(watchers)
     _recorder = recorder
@@ -953,6 +956,9 @@ class _Recorder(_Change):
         self._writing: set[int] = set()       # items still being written, as far as we know
         self._in_place: set[int] = set()      # items opened and written, not renamed into place
         self._told: set[int] = set()          # items the log says something happened to
+        self._before_others: set[int] = set() # those of them from before others were let in, not looked at since
+        self._theirs: set[int] = set()        # and those that had been changed by then
+        self._let_in = False                  # others have been let in
         self._asides: set[str] = set()        # photos kept whole while exiftool is at them
         self._steps = 0
         self._ids: list[str] = []             # that it has minted and the log does not say yet
@@ -1026,6 +1032,21 @@ class _Recorder(_Change):
             self._unused |= {rid for rid in map(str.lower, ids) if rid.startswith('s-')}
             if self._inner is not None:
                 self._inner.minted(ids)
+
+    def others(self) -> None:
+        """Other commands may write from here on (`_lib.let_others_in`). What
+        this one has written is closed, so look at it before they do."""
+        with self._ours():
+            try:
+                self.look_over([self.items[n - 1] for n in self._in_place | self._writing])
+                self._in_place.clear()
+                self._writing.clear()
+                self._before_others, self._let_in = set(self._told), True
+            except Exception as e:  # noqa: BLE001 - as in `see`
+                self._missed_one = True
+                self._give_up(f'something went wrong while its earlier files were kept ({e})')
+            if self._inner is not None:
+                self._inner.others()
 
     def number(self) -> int | None:
         """The number of this change, once the command has written something
@@ -1357,6 +1378,10 @@ class _Recorder(_Change):
         key = self.key(base, rel)
         item = self.by_key.get(key)
         if item is not None:
+            if item.n in self._before_others:
+                self._before_others.discard(item.n)
+                if not self.as_left(item, _look(item.path)):
+                    self._theirs.add(item.n)
             return item
         path = self.places.path_of(base, rel)
         was = _look(path)
@@ -1537,6 +1562,11 @@ class _Recorder(_Change):
         items = [i for pair in step.pairs for i in pair if i is not None]
         step.before = {i.n: (i.now, i.holds, i.edits) for i in items}
         self._since |= step.before.keys()
+        for a, b in step.pairs if self._theirs else ():
+            for item in filter(None, (a, b)):
+                if not item.shared and (a.shared or item.n in self._theirs):
+                    item.shared = True        # nobody can take the two apart, so neither is taken back
+                    self._note({'shared': item.n})
         if self._ids:
             self._note({'ids': self._ids})
             self._ids = []
@@ -1734,14 +1764,9 @@ class _Recorder(_Change):
                 if item.n in self._in_place:  # closed only at the end, it may have changed until then
                     self._look_again(item)
                 elif item.n in self._told and self._only_touched(item, there):
-                    item.now = there
-                elif item.n in self._told and there[0] == item.now[0] == 'file':
-                    # Somebody else has written it since the command did. Nothing
-                    # matches this look, so an undo will leave it alone and say so.
-                    item.now, item.sha = _CHANGED_SINCE, None
-                    if item.holds == item.n:
-                        item.holds = None
-                elif there == _NONE and item.now[0] == 'file' and item.holds == item.n:
+                    item.now = there          # (else an undo sees that somebody has written it since)
+                elif (there == _NONE and item.now[0] == 'file' and item.holds == item.n
+                        and not self._let_in):
                     # Gone, and nobody announced it: whatever did that, an undo
                     # that keeps quiet about it would be worse than none.
                     item.now, item.holds = there, None
@@ -2159,6 +2184,8 @@ class _Kept(_Change):
                 self._failed = None
         elif 'lost' in entry:
             self.items[entry['lost'] - 1].lost = entry['why']
+        elif 'shared' in entry:
+            self.items[entry['shared'] - 1].shared = True
         elif 'look' in entry:
             item = self.items[entry['look'] - 1]
             item.now, item.holds, item.edits, item.sha = tuple(entry['now']), None, None, None
@@ -3257,17 +3284,22 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
                        + ', '.join(plan.missing) + '. Is its drive plugged in?')
     if not plan.conflicts:
         return
-    newer = history.newer_than(plan.change)
+
+    @functools.cache
+    def waits_for_this(newer: _Kept) -> bool:
+        """Whether that one cannot be taken back first either: the one of the
+        two let the other in, and went on after that."""
+        return any(c and c.number == plan.change.number
+                   for _item, _there, c in _in_the_way(history, _plan(newer)))
     by_change: dict[int, list[str]] = {}
+    by_turns: dict[str, int] = {}             # a file -> the other one that changed it
     by_hand = []
-    for item, there in plan.conflicts:
-        whose = [c.number for c in newer
-                 if (other := c.by_key.get(c.key(item.base, item.rel)))
-                 and (c.is_changed(other) or c.is_dated(other) and other.now == there)]
-        if whose:
-            by_change.setdefault(max(whose), []).append(item.shown)
+    for item, there, newest in _in_the_way(history, plan):
+        if newest and not waits_for_this(newest):
+            by_change.setdefault(newest.number, []).append(item.shown)
         else:
             by_hand.append((item, there))
+            by_turns |= {item.shown: newest.number} if newest else {}
     out = [f'This change cannot be {word}, because files it touched have been changed since.']
     if by_change:
         out.append('A newer fha command changed them. Take that back first'
@@ -3276,10 +3308,13 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
             entry = history.glance(n)
             out.append(f'  {_number(entry)}    ({_cut(entry["line"], 60)}: {_some(by_change[n])})')
     if by_hand:
-        out.append('Somebody changed these by hand or with another program, and that is left alone:')
+        out.append('Somebody changed these by hand or with another program'
+                   + ', or two fha commands did by turns' * bool(by_turns) + ', and that is left alone:')
         copied, new = [], []
         for item, there in by_hand:
-            out.append(f'  {item.shown}{_since(item, there)}')
+            out.append(f'  {item.shown}' + (
+                f'  (change {n} changed it too, by turns with this one: {_cut(history.glance(n)["line"], 60)})'
+                if (n := by_turns.get(item.shown)) else _since(item, there)))
             copy = _earlier_copy(history, plan.change, item) if copies and not redo else None
             did = ['moved it'] * ((item.holds or item.edits) not in (None, item.n)) + (
                 ['wrote words into it'] * bool(item.edits))
@@ -3303,6 +3338,16 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
                    f'  {fha_launcher()} set-aside --undo {folder}')
     out.append('Nothing was changed.')
     raise _Refused('\n'.join(out))
+
+
+def _in_the_way(history: _History, plan: _Plan):
+    """Each file that is not as a change left it: (its item, what is there now,
+    the newest change that did something to it since, or None)."""
+    newer = history.newer_than(plan.change) if plan.conflicts else []
+    for item, there in plan.conflicts:
+        yield item, there, max((c for c in newer if (other := c.by_key.get(c.key(item.base, item.rel)))
+                                and (c.is_changed(other) or c.is_dated(other) and other.now == there)),
+                               key=lambda c: c.number, default=None)
 
 
 def _set_aside_folder(change: _Kept) -> str | None:

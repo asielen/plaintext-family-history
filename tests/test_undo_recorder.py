@@ -709,7 +709,8 @@ class TestNothingHereStopsHisCommand(SmallArchive):
         self.assert_undone_and_redone()
 
     def test_one_that_has_another_date_and_cannot_be_read(self):
-        """Nothing says that it is the same, so it is left alone and named."""
+        """Not at that moment. When he takes the change back it can be, and
+        what is in it says that it is the same."""
         new, record = self.root / 'people' / 'new.tmp', self.root / 'people' / 'new.md'
         with self.command() as kept:
             new.write_text('Margaret\n', encoding='utf-8')
@@ -720,7 +721,7 @@ class TestNothingHereStopsHisCommand(SmallArchive):
             with mock.patch.object(undo, '_sha_of', side_effect=PermissionError(errno.EACCES, 'in use')):
                 kept.look_over()
         self.assertIsNone(kept.notice)
-        self.assertIn('  people/new.md', self.take_back())
+        self.assert_undone_and_redone()
 
     def test_the_photo_that_was_put_aside_is_in_use(self):
         """It is not needed any more, and goes a little later."""

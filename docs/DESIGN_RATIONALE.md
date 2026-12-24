@@ -906,3 +906,16 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **A copy of the archive before every command.** Complete and simple, but copying thousands of records takes longer than most commands do, and the photos wouldn't fit.
 - **Taking back the files that are unchanged and leaving the rest.** Half of a merge or a rename taken back is a worse archive than either whole.
 - **Working around the later edit.** `fha set-aside --undo` does that for the one change whose files are known. For any change at all it would have to guess which lines are his.
+
+## 47. A long command lets others in between two things, and a file that two changed by turns is settled by hand
+
+**The rule.** One command at a time changes the archive. A long one (a filing of many scans, an ingest, a refresh of every page) gives whoever waits a turn every five seconds, when one thing is finished and the next is not looked at yet, and also while it only looks, asks or updates the index. When the long one changed a file, the other changed it too and then the long one again, `fha undo` takes neither of the two back, and names the file.
+
+**Why.** Forty scans would keep a note of one line waiting for most of a minute, and three hundred for ten, while the workbench refuses every save. He would think that the archive hangs, or do the same thing twice. Between two scans nothing is half done, so somebody else can write there. The price is that two changes can meet in one file, and there an undo of the long one would take the other one's words with it, which nothing else holds. That is rare, and settling it by hand takes a minute.
+
+**Rejected.**
+
+- **Letting others write at any moment.** The long one reads a record, somebody changes it, and the long one writes the old text back. The turn is there to prevent that.
+- **A turn after every scan.** Whoever waits needs a fifth of a second to notice that the archive is free. After every scan that makes a filing a quarter longer, and once in five seconds it is hardly felt.
+- **A change of its own for every scan.** He filed them with one yes, and would have to take them back forty times.
+- **An undo that takes the two apart, line by line.** It would have to guess which lines are whose, as with an edit made later (§46).
