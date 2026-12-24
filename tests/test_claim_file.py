@@ -552,6 +552,47 @@ class StoppedAndRunAgainTests(_Case):
         index.build_index(self.root, _lib.load_fha_yaml(self.root))
         self.assertFalse(index_differences(rows, index_table_rows(self.root / '.cache' / 'index.sqlite')))
 
+    def index_is_right(self) -> None:
+        rows = index_table_rows(self.root / '.cache' / 'index.sqlite')
+        index.build_index(self.root, _lib.load_fha_yaml(self.root))
+        self.assertFalse(index_differences(rows, index_table_rows(self.root / '.cache' / 'index.sqlite')))
+
+    def test_the_index_catches_up_with_a_killed_run(self) -> None:
+        """Killed after any write, with no index update. The next run reads
+        what the killed one left, whether or not it writes anything itself."""
+        class Killed(BaseException):
+            pass
+        for stop_at in range(2, 7):
+            with self.subTest(stop_at=stop_at):
+                self.root = self.copy(f'killed{stop_at}')
+                path, real, count = self.drafts(self.TEXT), claim_file.write_text_exact_atomic, [0]
+
+                def write(target, text):
+                    real(target, text)
+                    count[0] += 1
+                    if count[0] == stop_at:
+                        raise Killed
+                with mock.patch.object(claim_file, 'write_text_exact_atomic', write), \
+                        mock.patch.object(Path, 'unlink', lambda *a, **k: None), self.assertRaises(Killed):
+                    self.run_file(path)
+                rc, said = self.run_file(path)
+                self.assertEqual(rc, 0, said)
+                self.assertIn('The search index had not read', said)
+                self.assertIn(_lib.WRITE_THROUGH_DONE_TEXT, said)
+                self.assertNotIn('Run `fha index`', said)
+                self.index_is_right()
+                rc, said = self.run_file(path)          # and then there is nothing left to say
+                self.assertNotIn('search index', said)
+
+    def test_an_index_that_cannot_catch_up_is_not_called_up_to_date(self) -> None:
+        path = self.drafts(CENSUS_RECORD)
+        (self.root / '.cache' / 'index.sqlite').unlink()
+        for _twice in range(2):
+            rc, said = self.run_file(path)
+            self.assertEqual(rc, 0)
+            self.assertNotIn('up to date', said)
+            self.assertIn('Run `fha index`', said)
+
     def test_the_ids_are_noted_and_every_other_word_is_kept(self) -> None:
         for newline in ('\n', '\r\n'):
             for mark in ('', '\ufeff'):

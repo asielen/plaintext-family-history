@@ -4901,10 +4901,10 @@ def _cmd_claim_new_from_file(args: argparse.Namespace) -> int:
     archive_root = resolve_root_arg(args)
     if archive_root is None:
         return EXIT_FAILURE
-    result = index_after_write(
-        run_claims_from_file(archive_root, args.from_file, new_claim=run_claim_new,
-                             in_hand=SourceInHand, dry_run=args.dry_run),
-        archive_root, command='fha claim new', dry_run=args.dry_run)
+    result = run_claims_from_file(archive_root, args.from_file, new_claim=run_claim_new,
+                                  in_hand=SourceInHand, dry_run=args.dry_run)
+    result = index_after_write(result, archive_root, command='fha claim new', dry_run=args.dry_run,
+                               also=result.data.get('index_behind') or ())
     if args.json:
         print(json.dumps(result.as_dict(), indent=2, ensure_ascii=False))
         return result.exit_code

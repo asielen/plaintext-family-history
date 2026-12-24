@@ -52,9 +52,10 @@ from _lib import (
     EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, FRONT_RE, KIN_INDEX_TABLES, Result,
     SOURCE_FRONTMATTER_KEY_ORDER, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
     claims_in_text, find_people_by_name, find_person_record_path, format_edtf_error,
-    frontmatter_edit_problem, id_type_of, is_placeholder_name, is_valid_id, list_person_file,
+    frontmatter_edit_problem, id_type_of, index_manifest_path, is_placeholder_name, is_valid_id, list_person_file,
     listing_people_once, normalize_date, normalize_id, open_index_quietly, parse_filename,
-    person_name_key, prepare_place_registry, read_places_registry, read_text_exact, reapply_newline,
+    person_name_key, prepare_place_registry, read_path_manifest, read_places_registry, read_text_exact,
+    reapply_newline,
     record_display_names, result_fail, safe_load_yaml, scan_ids_in_tree, unreadable_people_note,
     walk_files, write_text_exact_atomic,
 )
@@ -362,9 +363,10 @@ class _Drafts:
         noted = self.noted_id(node, fields.get('id'), 'P')
         if len(self.wrong) > mistakes:
             return None
-        if noted and find_person_record_path(self.root, noted) is not None:
+        there = find_person_record_path(self.root, noted) if noted else None
+        if there is not None:
             name = record_display_names(self.root, [noted]).get(noted, given['name'])
-            record.people.append({'label': label, 'id': noted, 'name': name, 'new': False})
+            record.people.append({'label': label, 'id': noted, 'name': name, 'new': False, 'path': there})
             return noted
         if noted:
             self.not_elsewhere(fields['id'], noted, 'as a person')
@@ -595,6 +597,25 @@ def _write(record: _Record, changed: list[str]) -> None:
                     path.unlink(missing_ok=True)
 
 
+def _index_behind(root: Path, records: list[_Record]) -> list[Path]:
+    """The files that hold what is in the archive already, but that the search
+    index has not read as they are now. A run that was killed leaves such
+    files, since it reaches the index last. The index keeps the time of every
+    file it has read (`index_manifest_path`), so this looks at these files
+    alone."""
+    read = (read_path_manifest(index_manifest_path(root)) or {}
+            if (root / '.cache' / 'index.sqlite').exists() else {})
+    held = {person['path'] for r in records for person in r.people if not person['new']}
+    held |= {r.path for r in records if r.path and (
+        r.state == 'in' or any(not entry['new'] for entry in [*r.people, *r.facts]))}
+    behind = []
+    for path in sorted(held):
+        with contextlib.suppress(OSError):              # one that is gone has nothing to be read
+            if read.get(path.relative_to(root).as_posix()) != path.stat().st_mtime:
+                behind.append(path)
+    return behind
+
+
 # ── The run ──────────────────────────────────────────────────────────────────
 
 @listing_people_once()
@@ -608,7 +629,9 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
     when none could go in. `data` is {'status': 'ok'|'waits'|'stopped'|
     'refused', 'dry_run', 'records': [{'source_id', 'title', 'line', 'status':
     'written'|'would-write'|'already-in'|'waits'|'not-reached', 'people',
-    'facts', 'notes', 'why'}]}. An id that is in no record yet is None.
+    'facts', 'notes', 'why'}], 'index_behind': the files in the archive already
+    that the caller has the index read too}. An id that is in no record yet is
+    None.
     """
     result = Result(data={'status': None, 'dry_run': dry_run, 'records': []})
     path = Path(file_path)
@@ -659,6 +682,15 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
         result.add('warning', unreadable_people_note(drafts.unreadable))
     _count_lines_again(records, noted)
     _report(result, records, path.name, dry_run)
+    if not dry_run:
+        written = set(result.changed)
+        behind = [str(p) for p in _index_behind(archive_root, records) if str(p) not in written]
+        result.data['index_behind'] = behind
+        if behind:
+            result.add('info', f'The search index had not read {_count(len(behind), "file", "files")} '
+                               'of what was in already.')
+        if behind or written:                           # gives way when the index has caught up
+            result.add('info', 'Run `fha index`, so that searches and pages know all of this.', next_step='fha index')
     return result
 
 

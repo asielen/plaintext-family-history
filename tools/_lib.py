@@ -41182,7 +41182,8 @@ def _is_index_reminder(msg: Message) -> bool:
 
 
 def index_after_write(result: Result, archive_root: str | Path | None, *,
-                      command: str, dry_run: bool = False) -> Result:
+                      command: str, dry_run: bool = False,
+                      also: Iterable[str | Path] = ()) -> Result:
     """Fold write-through indexing into a write command's Result (the `_cmd_*`
     layer calls this between the engine and the renderer).
 
@@ -41191,15 +41192,17 @@ def index_after_write(result: Result, archive_root: str | Path | None, *,
     to date. Busy: those reminders give way to WRITE_THROUGH_BUSY_TEXT.
     Stopped (Ctrl+C): the same, with WRITE_THROUGH_STOPPED_TEXT. Otherwise
     the Result is returned as it was. A dry run wrote nothing, so it updates
-    nothing.
+    nothing. `also` are records this run did not write but found the index
+    behind on, left so by a run that was killed; they are read with the rest.
 
     The exit code changes in one case only: an engine whose own in-place
     index update failed (`fha person promote`, status 'ok-index-stale') exits
     1 for that alone, and once the write-through has read the records the
     index is right after all, so the write counts as the success it was."""
-    if dry_run or archive_root is None or not result.changed:
+    also = list(also)
+    if dry_run or archive_root is None or not (result.changed or also):
         return result
-    status, line, warnings = write_through_index(archive_root, command, result.changed)
+    status, line, warnings = write_through_index(archive_root, command, [*result.changed, *also])
     if status == 'updated':
         result.messages = [m for m in result.messages if not _is_index_reminder(m)]
         if result.data.get('status') == 'ok-index-stale' and not any(
