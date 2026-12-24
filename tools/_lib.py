@@ -81,7 +81,7 @@ import unicodedata
 import urllib.parse
 from collections import deque
 from html.parser import HTMLParser
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, NamedTuple
 
@@ -20995,6 +20995,10 @@ class LinkWriter:
         self._only: set[str] | None = None
         self._old_stems: dict[str, str] = {}
         self._follow_only = False
+        # False once `expect_renamed` names only people, places or events: a
+        # claim link names a source's file, so none can change, and looking up
+        # where each claim sits could open every source.
+        self._follows_claims = True
         # Set by `rewrite_stale_stem_links(keep_stems=…)`: lowercased file
         # stems a follow-only link is left on, because a file has that name.
         self._keep_stems: set[str] = set()
@@ -21150,7 +21154,7 @@ class LinkWriter:
         took many minutes. The answers are the ones the line-by-line lookups
         would give, so call it at the moment the rewriting starts: a claim
         looked up here is not looked up again if its source is written later."""
-        if not self.obsidian or self._claims_complete:
+        if not self.obsidian or self._claims_complete or not self._follows_claims:
             return
         cids: set[str] = set()
         for text in texts:
@@ -21225,6 +21229,7 @@ class LinkWriter:
             self._old_stems[str(old).strip().lower()] = normalize_id(str(rid))
             only.add(normalize_id(str(rid)))
         self._only = only
+        self._follows_claims = any(id_type_of(i) in ('S', 'C') for i in only)
         self._follow_only = follow_only
 
     def _is_expected(self, tid: str, kind: str, written: str) -> bool:
@@ -21235,7 +21240,7 @@ class LinkWriter:
             return True
         if tid in self._only:
             return True
-        if kind != 'C':
+        if kind != 'C' or not self._follows_claims:
             return False
         if self.claim_source(tid) in self._only:
             return True
@@ -21299,9 +21304,10 @@ class LinkWriter:
         matches = list(_WRITE_LINK_RE.finditer(text))
         if not matches:
             return text, 0, []
-        claims = _linked_claim_ids(matches)
-        if claims:
-            self.find_claims(claims)
+        if self._follows_claims:
+            claims = _linked_claim_ids(matches)
+            if claims:
+                self.find_claims(claims)
         if table is None:
             starts = [0] + [k + 1 for k, ch in enumerate(text) if ch == '\n']
             mask = table_line_mask(text.split('\n'))
@@ -22102,9 +22108,9 @@ def convert_written_links(before: str, after: str, links: LinkWriter | None) -> 
 #      the rename (new stems, survivors, moved claims) and touches only the
 #      links to the renamed records. In `id` mode it is None.
 #   2. `plan_rename_links` runs `rewrite_record_links_to_stems`, the same
-#      rewrite `fha normalize-links --obsidian` and lint W161 use, over every
-#      record file, before anything is written, so `--dry-run` shows the
-#      same count the real run writes.
+#      rewrite `fha normalize-links --obsidian` and lint W161 use, over the
+#      record files that name one of the renamed records, before anything is
+#      written, so `--dry-run` shows the same count the real run writes.
 #   3. The verb writes the planned edits inside its own undo, or with
 #      `write_rename_links`, which puts every file back on a failure.
 
@@ -22123,26 +22129,86 @@ class RenameLinkEdit(NamedTuple):
 LINK_RECORD_DIRS = ('people', 'sources', EVENTS_DIR, 'notes')
 
 
-def link_record_files(archive_root: str | Path) -> list[Path]:
-    """Every record file whose prose and frontmatter carry links a person
-    wrote or a tool keeps: `.md` files under people/, sources/, events/ and
-    notes/, without the `_TEMPLATE` teaching files and GENERATED views (`fha
-    views` rebuilds those), and the place pages in places/ (never the
-    generated place notes). The walk `fha normalize-links` and the rename
-    verbs share, so a renamed person or a merged source never leaves a
+def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None, *,
+                      also: Collection[Path] = ()) -> Iterator[tuple[Path, str | None]]:
+    """(path, text) for every record file whose prose and frontmatter carry
+    links a person wrote or a tool keeps: `.md` files under people/, sources/,
+    events/ and notes/, without the `_TEMPLATE` teaching files and GENERATED
+    views (`fha views` rebuilds those), and the place pages in places/ (never
+    the generated place notes). `fha normalize-links` and the rename verbs
+    share this walk, so a renamed person or a merged source never leaves a
     wedding's record, or the story on the family home's page, pointing at a
-    file that is gone (SPEC §18)."""
+    file that is gone (SPEC §18).
+
+    Each file is opened once: the same read says whether it is generated and
+    gives its text. The text is None for a file that is not UTF-8; a file that
+    will not open is left out.
+
+    With `ids`, a file that names none of them is left out, and most such
+    files are not even opened. On a slow disk opening is what costs time, and
+    one person is named in a handful of the archive's files. Which IDs a file
+    holds is remembered in `.cache/id_scan.json` (`FileScanCache`) with the
+    size and time the file had; a file that has changed since, or is not in
+    there, is opened. Every written form of a link holds its record's ID in
+    plain sight. One link can still be missed: in a file that another program
+    changed and left with the size and time it had. `fha lint` names it
+    afterwards (W161). The index is not asked: its `citations`
+    rows leave out a link with a space inside its brackets (`[[ p-… ]]`), and
+    a record edited by hand since `fha index` would be missed. Files in `also`
+    are handed out whatever they name."""
     root = Path(archive_root)
-    out: list[Path] = []
-    for sub in LINK_RECORD_DIRS:
-        base = root / sub
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob('*.md')):
-            if is_template_file(path) or is_generated_file(path):
+    wanted = None if ids is None else {normalize_id(i) for i in ids}
+    if wanted is not None and not wanted and not also:
+        return
+    known = FileScanCache(root, 'id_scan.json') if wanted is not None else None
+    learned = 0
+    for sub in (*LINK_RECORD_DIRS, 'places'):
+        in_places = sub == 'places'
+        chosen: list[tuple[Path, str, os.DirEntry]] = []
+        # The names `rglob('*.md')` matches; in places/, any case.
+        fold = str.lower if in_places else os.path.normcase
+        for rel, entry in _scan_entries(os.fspath(root / sub),
+                                        lambda name: fold(name).endswith('.md')):
+            # A place page sits directly in places/.
+            if '/' in rel if in_places else is_template_file(entry.name):
                 continue
-            out.append(path)
-    return out + place_page_files(root)
+            rel = f'{sub}/{rel}'
+            path = Path(entry.path)
+            if known is not None and path not in also:
+                hit, held = known.get(rel, _entry_stat(entry))
+                if hit and isinstance(held, str) and wanted.isdisjoint(held.split()):
+                    continue
+            chosen.append((path, rel, entry))
+        for path, rel, entry in sorted(chosen, key=lambda item: item[0]):
+            st = _entry_stat(entry)     # from the folder listing, so from before the read
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            # Read as the tests for a generated file and a place page read it.
+            loose = raw.decode('utf-8', 'ignore').replace('\r\n', '\n').replace('\r', '\n')
+            if known is not None:
+                held = _ids_in_text(loose)
+                if not known.get(rel, st)[0]:
+                    known.put(rel, st, held)
+                    learned += 1
+                if path not in also and wanted.isdisjoint(held.split()):
+                    continue
+            if not is_place_page(path, loose) if in_places else is_generated_text(loose):
+                continue
+            try:
+                yield path, raw.decode('utf-8')
+            except UnicodeDecodeError:
+                yield path, None
+    if known is not None and learned > _CLAIM_SCAN_SAVE_AFTER:
+        known.keep_unseen()
+        known.save()
+
+
+def link_record_files(archive_root: str | Path) -> list[Path]:
+    """The paths alone of `link_record_texts`: every record file whose links
+    follow a rename."""
+    return [path for path, _text in link_record_texts(archive_root)]
 
 
 def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: Iterable[str], *,
@@ -22163,11 +22229,35 @@ def rename_link_writer(archive_root: str | Path, fha_config: dict | None, ids: I
     return links
 
 
+def _ids_a_rename_looks_for(archive_root: str | Path, links: LinkWriter) -> set[str] | None:
+    """The IDs a file must name one of to hold a link this rename changes, or
+    None when every file has to be read.
+
+    They are the renamed records' own IDs, and for a source also the claim IDs
+    in its record: `[[c-…]]` names a claim without naming the source. A
+    link by a retired file name (`[[old name]]`) names no ID at all, so with
+    one of those to follow every file is read."""
+    if links._old_stems:
+        return None
+    ids = set(links._only or ())
+    sources = [i for i in ids if id_type_of(i) == 'S']
+    if sources:
+        for path in walk_files(Path(archive_root) / 'sources', suffix='.md'):
+            if any(sid in path.name.lower() for sid in sources):
+                try:
+                    held = _ids_in_text(path.read_bytes().decode('utf-8', 'ignore'))
+                except OSError:
+                    return None     # its claims are not known, so look everywhere
+                ids.update(i for i in held.split() if id_type_of(i) == 'C')
+    return ids
+
+
 def plan_rename_links(archive_root: str | Path, links: LinkWriter | None, *,
                       pending: dict[Path, str] | None = None,
                       gone: Iterable[Path] = ()) -> list[RenameLinkEdit]:
     """The link edits a rename needs, one per file, computed without
-    writing anything.
+    writing anything. Only the files that name one of the renamed records are
+    read (`link_record_texts`).
 
     `pending` holds the text a verb is about to write to a file (keyed by
     the file's path now): the plan reads that text instead of the disk, so
@@ -22179,22 +22269,12 @@ def plan_rename_links(archive_root: str | Path, links: LinkWriter | None, *,
         return []
     pending = dict(pending or {})
     skip = {Path(p) for p in gone}
-    paths = link_record_files(archive_root)
-    seen = set(paths)
-    paths += [p for p in pending if p not in seen]
-    texts: list[tuple[Path, str]] = []
-    for path in paths:
-        if path in skip:
-            continue
-        if path in pending:
-            text = pending[path]
-        else:
-            try:
-                text = read_text_exact(path)
-            except (OSError, UnicodeDecodeError):
-                continue
-        if '[[' in text:
-            texts.append((path, text))
+    ids = _ids_a_rename_looks_for(archive_root, links)
+    records = {path: text for path, text in link_record_texts(archive_root, ids, also=pending)
+               if path in pending or (text is not None and '[[' in text)}
+    records.update(pending)     # a pending file keeps its place in the order
+    texts = [(path, text) for path, text in records.items()
+             if path not in skip and '[[' in text]
     # Every file is read before any is rewritten, so the claims they all link
     # are found in one pass over sources/, not one pass per file.
     links.find_claim_links(text for _path, text in texts)
