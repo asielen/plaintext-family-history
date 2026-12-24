@@ -2070,8 +2070,9 @@ def _squeezes(data: bytes) -> bool:
 def _tidy(folder: Path, newest: int) -> None:
     """Drop the oldest changes: past the last KEEP_CHANGES and KEEP_DAYS old,
     and past KEEP_BYTES in all. The newest always stays. So does one whose undo
-    was cut off, until that is finished, one that `_waits`, and with the log of
-    one part the one of the parts before it, which says where it belongs."""
+    was cut off, until that is finished, one that is still being made or that
+    `_waits`, and with the log of one part the one of the parts before it, which
+    says where it belongs."""
     files: dict[int, list[tuple[str, os.stat_result]]] = {}
     with os.scandir(folder) as entries:       # Windows gives size and date with the names, at no cost
         for entry in entries:
@@ -2103,12 +2104,16 @@ def _tidy(folder: Path, newest: int) -> None:
 
 
 def _waits(folder: Path, n: int) -> bool:
-    """Whether a change that was cut off is not settled yet: a photo may be
-    damaged, or a filing is neither finished nor put back. What is kept of it
-    may be the only way then. (So it stays as well when that cannot be told
-    now, because his photos are on a drive that is not plugged in, say.)"""
+    """Whether a change is not settled yet: its command is still at work, or was
+    cut off, and a photo may be damaged or a filing is neither finished nor put
+    back. What is kept of it may be the only way then. (So it stays as well when
+    that cannot be told now, because his photos are on a drive that is not
+    plugged in, say.)"""
     history = _History(folder.parent.parent)
     try:
+        head, end = _ends(history.path(n))
+        if not end and _at_work(head):
+            return True
         entry = history.glance(n)
         if entry is None or entry['state'] == 'taken back':
             return False
@@ -2117,7 +2122,7 @@ def _waits(folder: Path, n: int) -> bool:
                     or any(i.now == _CHANGED_SINCE and 'aside' in (i.kept or ()) for i in change.items)
                     or entry['state'] == 'cut short' and _is_filing(entry['words'])
                     and change.at.get('name') and 'text' in _cut_filing(history, entry, change))
-    except _Refused:                          # he has gone on with it some other way
+    except (_Refused, ValueError):            # he has gone on with it some other way, or it never began
         return False
     except OSError:
         return True

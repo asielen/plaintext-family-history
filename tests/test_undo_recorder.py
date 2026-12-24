@@ -1218,6 +1218,22 @@ class TestTheHistory(SmallArchive):
             undo._tidy(self.root / '.cache' / 'undo', 3)
         self.assertEqual(self.numbers(), [1, 3])
 
+    def test_one_that_is_still_at_work_stays(self):
+        """While scans are being filed he changes a record. That command drops
+        old changes when it ends, however big the log of the other one is."""
+        self.make(1)
+        folder = self.root / '.cache' / 'undo'
+        with self.command('process', 'inbox') as recorder:
+            for name in ('one', 'two'):
+                with _lib.one_part(name, 2):
+                    (self.root / 'sources' / f'{name}.md').write_text(name, encoding='utf-8')
+            with _lib.one_part('three', 3):
+                (self.root / 'sources' / 'census.md').write_text('three', encoding='utf-8')
+                with recorder._ours(), mock.patch.object(undo, 'KEEP_BYTES', 10):
+                    undo._tidy(folder, 99)
+                left = sorted(p.name for p in folder.iterdir())
+        self.assertEqual(left, ['000002.change', '000002.open', '000003.change', '000003.open', '000003.part'])
+
     def test_a_long_one_is_not_read_through(self):
         """With assistants at work every day thousands of changes are kept, and
         a virus scanner looks at each one that is opened."""
