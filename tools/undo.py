@@ -2125,10 +2125,29 @@ def _privacy_in(items: list[_Item]) -> dict[str, list[str]]:
     return out
 
 
-def _has_shared_site(archive_root: Path) -> bool:
-    """Whether he has built the site that he shares. (The preview is his own.)"""
-    from set_aside import _site_targets       # only now: that is a big file
-    return any(mode in ('standalone', None) for mode in _site_targets(archive_root).values())
+def _shown_otherwise(archive_root: Path, items: list[_Item]) -> bool:
+    """Whether a site that he shares shows these records as something else than
+    they are now. A build notes the date and size that each file had, and an
+    undo brings the old date back too, so a site from before the change is right
+    again. One that cannot tell counts as out of date. (The preview is his own.)"""
+    import site_changes                       # only now: those are big files
+    import site_journal
+    from set_aside import _site_targets
+    on_it = [i for i in items if not i.base and i.rel.split('/')[0] in (
+        *site_changes._INPUT_DIRS, *site_changes._INPUT_FILES)]
+    for target, mode in _site_targets(archive_root).items() if on_it else ():
+        if mode not in ('standalone', None):
+            continue
+        noted, last = {}, b''
+        with contextlib.suppress(OSError, ValueError, TypeError, KeyError), open(
+                archive_root / site_journal.JOURNAL_DIR / f'journal-{target.removeprefix("site-")}.jsonl', 'rb') as fh:
+            noted = dict(json.loads(fh.readline())['inputs'])
+            for last in fh:                   # (its last line says that it was finished)
+                pass
+        if not last.startswith(b'{"t":"end"') or any(
+                noted.get(i.rel) != site_journal.file_sig(i.path) for i in on_it):
+            return True
+    return False
 
 
 def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Result:
@@ -2200,10 +2219,10 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     if (cache / 'photos.sqlite').exists() and (back or any(
             history.places.is_photo(i.path) for i in changed if 'file' in (i.was[0], i.now[0]))):
         result.add('info', f'Next: run `{fha_launcher()} photoindex` to refresh the photo catalog.')
-    now = _privacy_in(changed)
-    if (any(i.rel.startswith('set-aside/') for i in changed)
-            or any(private[path] != now[path] for path in private.keys() & now.keys())
-            ) and _has_shared_site(history.archive_root):
+    now, aside = _privacy_in(changed), any(i.rel.startswith('set-aside/') for i in changed)
+    theirs = [i for i in changed if private.get(i.path) != now.get(i.path)
+              and (aside or i.path in private and i.path in now)]
+    if theirs and _shown_otherwise(history.archive_root, theirs):
         result.add('info', 'This changes who or what is kept off the shared site, and the one you built earlier '
                    'still shows things as they were. Run `fha site --full` before you share it again.')
     return result

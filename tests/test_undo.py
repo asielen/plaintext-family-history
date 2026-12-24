@@ -39,6 +39,7 @@ for folder in (HERE.parent, HERE.parent / 'tools', HERE):
 import fha  # noqa: E402
 import photoindex  # noqa: E402
 import serve  # noqa: E402
+import site_changes  # noqa: E402
 import undo  # noqa: E402
 import undo_log  # noqa: E402
 from _lib import (  # noqa: E402
@@ -390,6 +391,41 @@ class TestAfterwards(Undo):
             self.assertIn(sentence, self.fha(words, gives=0))
         self.fha(f'person set-sex {ALEX} F')
         self.assertNotIn(sentence, self.fha('undo --yes', gives=0))
+
+    def test_a_site_from_before_the_change_is_right_again(self):
+        """He keeps somebody private and takes that back at once. The site he
+        built that morning shows them as it should, and to build it again takes
+        most of an hour. So he hears of it only when it does show otherwise."""
+        def built(finished: bool = True) -> None:
+            folder = self.path('.cache/site-builds')
+            folder.mkdir(exist_ok=True)
+            head = {'t': 'head', 'mode': 'standalone', 'inputs': site_changes.scan_inputs(self.archive)}
+            (folder / 'journal-0123456789abcdef.jsonl').write_text(
+                ''.join(json.dumps(line, separators=(',', ':')) + '\n' for line in (
+                    head, {'t': 'unit'}, *[{'t': 'end', 'outputs': {}}] * finished)), encoding='utf-8')
+
+        def hears(words: str) -> bool:
+            return 'Run `fha site --full` before you share it again.' in self.fha(f'{words} --yes', gives=0)
+        for words in (f'person restrict {CAESAR}', f'person set-living {ALEX} true', f'source restrict {CENSUS}',
+                      SET_ASIDE):
+            with self.subTest(words):
+                built()
+                self.fha(words, 'y\n')
+                self.assertFalse(hears('undo'))
+                self.assertTrue(hears('undo --redo'))
+                built()                       # one that knows of it
+                self.assertTrue(hears('undo'))
+                self.assertFalse(hears('undo --redo'))
+                self.assertTrue(hears('undo'))
+        # He lifts it, and takes only that back: the site from before shows them.
+        built()
+        self.fha(f'person restrict {CAESAR}')
+        self.fha(f'person restrict {CAESAR} --off')
+        self.assertTrue(hears('undo'))
+        self.assertFalse(hears('undo'))
+        built(finished=False)                 # nobody can tell what is in the folder
+        self.fha(f'person restrict {CAESAR}')
+        self.assertTrue(hears('undo'))
 
     def test_a_command_that_only_wrote_lists_points_at_the_change_before_it(self):
         self.fha(SEX)
