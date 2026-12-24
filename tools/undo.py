@@ -1207,12 +1207,15 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
         else:
             by_hand.append((item, there))
             by_turns |= {item.shown: newest.number} if newest else {}
-    out = [f'{this} cannot be {word}, because files it touched have been changed since.']
+    unsure = all(item.now == _CHANGED_SINCE for item, _there in by_hand)
+    out = [f'{this} cannot be {word}, because files it touched '
+           f'{"may " * (unsure and not by_change)}have been changed since.']
     if by_change:
         out += _those_first(history, plan.change, by_change, 'changed them',
                             {plan.change.key(i.base, i.rel) for i, _there in plan.conflicts})
     if by_hand:
-        out.append('Somebody changed these by hand or with another program'
+        out.append('fha cannot tell whether somebody changed these, and leaves them alone:' if unsure else
+                   'Somebody changed these by hand or with another program'
                    + ', or two fha commands did by turns' * bool(by_turns) + ', and that is left alone:')
         words, others, gone, new = [], [], [], []    # what he can do about each of them
         for item, there in by_hand:

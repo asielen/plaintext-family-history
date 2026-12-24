@@ -182,6 +182,8 @@ class Photos(SmallArchive):
         that the command had made. The rest is done for him."""
         said = self.assert_refused(f'\n  {self.name(photo)}  (the command was cut off while writing '
                                    'this, and it may have been changed since)')
+        self.assertIn('files it touched may have been changed since.\nfha cannot tell whether somebody '
+                      'changed these, and leaves them alone:\n', said)
         if photo.name == 'filed.jpg':
             self.assertIn(f'  1. Move {self.name(photo)} out of the archive', said)
             photo.unlink()
