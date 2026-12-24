@@ -191,8 +191,10 @@ CODE MAP
     _photo_people_paths           - photo_people rows for this pid (a/b/c union, already resolved)
     _expand_photo_groups          - path set → full variation-group path set
     _name_only_group_aliases      - paths whose whole photo group is an unverified name match
-    _source_image_paths           - image-suffixed files among included sources' assets (d)
-    _left_out_photo_groups        - photo groups tagged with someone the packet leaves out
+    _left_out_photo_groups        - photo groups tagged with someone the packet leaves out,
+                                     or kept home for someone set aside
+    _set_aside_photos             - the photos kept home for someone set aside whose record
+                                     the packet leaves out (SPEC §9, §21)
 
   Timeline
     _build_timeline_text          - self-contained fresh timeline.md content, filtered to the
@@ -241,6 +243,7 @@ CODE MAP
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import datetime
 import re
@@ -332,8 +335,10 @@ from _lib import (
     resolve_typed_ref,
     person_merge_chain,
     photoindex_status,
+    read_held_photos,
     read_record,
     read_restriction_marker,
+    read_set_aside,
     read_text_exact,
     resolve_path,
     resolve_root_arg,
@@ -350,6 +355,7 @@ from _lib import (
     yaml_inline,
     safe_load_yaml,
     same_name_key,
+    same_photo_key,
 )
 
 configure_utf8_stdout()
@@ -2514,9 +2520,11 @@ def _expand_photo_groups(photos_conn: sqlite3.Connection, paths: set[str]) -> se
 
 
 def _left_out_photo_groups(photos_conn: sqlite3.Connection, paths: set[str],
-                           left_out: Callable[[str], bool]) -> set[str]:
+                           left_out: Callable[[str], bool],
+                           on_list: Callable[[str], bool]) -> set[str]:
     """Every path in a photo group (front, back, crops) on which someone the
-    packet leaves out is tagged, among the groups of `paths`.
+    packet leaves out is tagged, or that is `on_list` for someone set aside
+    (`_set_aside_photos`), among the groups of `paths`.
 
     A relative who asked to be left out (`by-request`, or another restriction
     the flags keep closed) vanishes from packet content (SPEC §21). A photo
@@ -2524,7 +2532,7 @@ def _left_out_photo_groups(photos_conn: sqlite3.Connection, paths: set[str],
     name, so the copy cannot be cleaned: the whole logical photo stays home.
     Packet photos are chosen automatically, not picked by the owner, so
     nothing is lost that he asked for, and the README says nothing about it,
-    which would hint that he exists."""
+    which would hint that he exists. It counts the photos on a list."""
     groups = _expand_photo_groups(photos_conn, paths)
     if not groups:
         return set()
@@ -2534,8 +2542,45 @@ def _left_out_photo_groups(photos_conn: sqlite3.Connection, paths: set[str],
             f'SELECT path, person_ref FROM photo_people WHERE path IN ({placeholders})',
             list(groups)).fetchall()
         if left_out(str(row['person_ref'] or ''))
-    }
+    } | {path for path in groups if on_list(_live_alias(path))}
     return _expand_photo_groups(photos_conn, tagged) if tagged else set()
+
+
+def _set_aside_photos(archive_root: Path, fha_config: dict, messages: list[str],
+                      left_out: Callable[[str], bool], *,
+                      include_restricted: bool, include_dna: bool) -> Callable[[str], bool]:
+    """A test for the photos on the list (`photos_held:` in MANIFEST.md) of
+    each folder in `set-aside/` with somebody the packet leaves out.
+
+    Nobody is tagged on her photos once she is set aside, but the list has
+    them, and her record in the folder says whether she is restricted.
+    Somebody who is back in the archive follows her own record (`left_out`).
+    With nobody restricted a list counts for nothing here: a packet shows the
+    living. A scan under `documents/` goes with its record, as it did before.
+    A photo gone from its place on the list is known by its file name, as on
+    the shared site."""
+    def closed(pid: str) -> bool:
+        if pid not in aside:
+            return left_out(pid)
+        value, trouble = _record_restriction(archive_root / aside[pid].folder / aside[pid].path)
+        return trouble is not None or not _restricted_included(
+            value, include_restricted=include_restricted, include_dna=include_dna)
+
+    aside, keys, names = read_set_aside(archive_root), set(), set()
+    for manifest, (photos, people) in read_held_photos(archive_root).items():
+        if photos is None:
+            messages.append(
+                f'WARNING: the list of photos that stay home (`photos_held:`) in {manifest} cannot '
+                'be read, so a photo of somebody private who was set aside there may be in this '
+                'packet. Put that file back from your backup, then build the packet again.')
+        elif any(map(closed, people)):
+            for photo in photos:
+                if re.match(r'photos[\\/]', photo, re.I):
+                    keys.add(same_photo_key(photo))
+                    place = resolve_path(photo, fha_config, archive_root)
+                    if not place.is_file():
+                        names.add(place.name.casefold())
+    return lambda path: same_photo_key(path) in keys or Path(path).name.casefold() in names
 
 
 def _name_only_group_aliases(photos_conn: sqlite3.Connection, pid: str) -> set[str]:
@@ -2564,18 +2609,6 @@ def _name_only_group_aliases(photos_conn: sqlite3.Connection, pid: str) -> set[s
         _expand_photo_groups(photos_conn, name_matched)
         - _expand_photo_groups(photos_conn, verified)
     )
-
-
-def _source_image_paths(
-    source_files_by_id: dict[str, list[Path]],
-) -> set[Path]:
-    """Image-suffixed asset files among the included sources (gathering rule d)."""
-    found: set[Path] = set()
-    for paths in source_files_by_id.values():
-        for p in paths:
-            if _is_image_path(p):
-                found.add(p)
-    return found
 
 
 # ── Claim-level restriction ────────────────────────────────────────────────────
@@ -4027,6 +4060,56 @@ def _packet_payload(
         )
         unsafe_source_ids = {sid for sid, mode in copy_plan.items() if mode == 'unsafe'}
 
+        # Who the packet leaves out of its photos: a `restricted:` marker the
+        # flags keep closed (by-request never opens), read from the person's
+        # record and every record merged into them, the tag's merged
+        # survivor included.
+        photo_survivors = index_merge_survivors(conn)
+
+        def photo_left_out(ref: str) -> bool:
+            pid_ref = normalize_id(ref)
+            for who in {pid_ref, photo_survivors.get(pid_ref, pid_ref)}:
+                marker = left_rules.person_restriction(who)
+                if marker is not None and not _restricted_included(
+                        marker, include_restricted=include_restricted,
+                        include_dna=include_dna):
+                    return True
+            return False
+
+        # Source-linked images aren't under photos/ control by tag, but a
+        # scan/copy of one may still share a photo_groups entry with a
+        # tagged photo (front/back/crop of the same physical item) - convert
+        # each to alias form and union with the tagged paths *before*
+        # expanding through photo_groups, so those siblings are captured too
+        # (TOOLING §9: a logical photo is the whole group, not one file).
+        # path_to_alias falls back to the absolute path's forward-slash form
+        # when the file isn't under the photos root at all; track those
+        # originals so they can still be copied directly.
+        asset_aliases = {path_to_alias(p, 'photos', fha_config, archive_root): p
+                         for paths in files_by_source.values() for p in paths}
+        source_alias_map = {alias: p for alias, p in asset_aliases.items() if _is_image_path(p)}
+        # A photo with a relative the packet leaves out on it stays home, its
+        # whole group with it, and nothing says so. So does one kept home for
+        # somebody set aside, and those are counted, in the preview too.
+        # Neither goes in files/ with a record that lists it, so every file is
+        # asked about here, a camera's raw file too.
+        on_list = _set_aside_photos(archive_root, fha_config, messages, photo_left_out,
+                                    include_restricted=include_restricted, include_dna=include_dna)
+        photos_home = {alias for alias in asset_aliases if on_list(alias)}
+        if not no_photos:
+            try:
+                with contextlib.closing(sqlite3.connect(archive_root / '.cache' / 'photos.sqlite')) as pconn:
+                    pconn.row_factory = sqlite3.Row
+                    photos_home = _left_out_photo_groups(
+                        pconn, _photo_people_paths(pconn, pid) | set(asset_aliases),
+                        photo_left_out, on_list)
+            except sqlite3.DatabaseError as e:
+                return {'status': 'write-failed', 'packet_dir': None, 'zip_path': None,
+                        'messages': messages + [f'ERROR: packet build failed: {e}']}
+        kept_out |= {asset_aliases[alias] for alias in photos_home if alias in asset_aliases}
+        kept_photos = len({same_photo_key(alias) for alias in photos_home
+                           if on_list(alias) and not _is_missing_key(alias)})
+
         # Caution list combines structured-data matches now - only from the
         # sources and claims that actually ship - and gets extended with
         # prose-citation (read from the written copies) and photo-only
@@ -4097,6 +4180,7 @@ def _packet_payload(
             return {
                 'status': 'dry-run', 'packet_dir': packet_dir, 'zip_path': zip_path,
                 'messages': messages, 'kept_recordings': kept_recording_names,
+                'kept_photos': kept_photos,
             }
 
         redaction_notes: list[str] = []
@@ -4378,24 +4462,6 @@ def _packet_payload(
             photo_count = 0
             unverified_count = 0
             if not no_photos:
-                # Who the packet leaves out: a `restricted:` marker the flags
-                # keep closed (by-request never opens), read from the person's
-                # record and every record merged into them, the tag's merged
-                # survivor included.
-                person_rules = _packet_event_rules(
-                    conn, archive_root, shipped_sources=set(), withheld_claims=set())
-                photo_survivors = index_merge_survivors(conn)
-
-                def photo_left_out(ref: str) -> bool:
-                    pid_ref = normalize_id(ref)
-                    for who in {pid_ref, photo_survivors.get(pid_ref, pid_ref)}:
-                        marker = person_rules.person_restriction(who)
-                        if marker is not None and not _restricted_included(
-                                marker, include_restricted=include_restricted,
-                                include_dna=include_dna):
-                            return True
-                    return False
-
                 photos_db = archive_root / '.cache' / 'photos.sqlite'
                 pconn = sqlite3.connect(str(photos_db))
                 pconn.row_factory = sqlite3.Row
@@ -4412,26 +4478,8 @@ def _packet_payload(
                     # back is left to copy.
                     name_only_aliases = _name_only_group_aliases(pconn, pid)
 
-                    # Source-linked images aren't under photos/ control by tag, but a
-                    # scan/copy of one may still share a photo_groups entry with a
-                    # tagged photo (front/back/crop of the same physical item) - convert
-                    # each to alias form and union with the tagged paths *before*
-                    # expanding through photo_groups, so those siblings are captured too
-                    # (TOOLING §9: a logical photo is the whole group, not one file).
-                    # path_to_alias falls back to the absolute path's forward-slash form
-                    # when the file isn't under the photos root at all; track those
-                    # originals so they can still be copied directly.
-                    source_alias_map: dict[str, Path] = {}
-                    for src_image_path in _source_image_paths(files_by_source):
-                        alias = path_to_alias(src_image_path, 'photos', fha_config, archive_root)
-                        source_alias_map[alias] = src_image_path
-
                     combined_paths = set(people_paths) | set(source_alias_map)
-                    expanded_aliases = _expand_photo_groups(pconn, combined_paths)
-                    # A photo with a relative the packet leaves out on it stays
-                    # home, its whole group with it, and nothing says so.
-                    expanded_aliases -= _left_out_photo_groups(
-                        pconn, combined_paths, photo_left_out)
+                    expanded_aliases = _expand_photo_groups(pconn, combined_paths) - photos_home
 
                     def _is_photo_alias(a: str) -> bool:
                         return a == 'photos' or a.startswith('photos/')
@@ -4544,6 +4592,9 @@ def _packet_payload(
             for r in _citation_named_persons(conn, copied_records, pid):
                 other_named_by_id.setdefault(r['id'], r)
 
+            if kept_photos:
+                redaction_notes.append(_plural_note(kept_photos, 'photo', 'the packet'))
+
             # README.txt
             # A living relative the packet leaves out is not named even in
             # the caution: they vanish from packet content (SPEC §21).
@@ -4589,7 +4640,7 @@ def _packet_payload(
             }
 
         return {'status': 'ok', 'packet_dir': packet_dir, 'zip_path': zip_path, 'messages': messages,
-                'kept_recordings': kept_recording_names}
+                'kept_recordings': kept_recording_names, 'kept_photos': kept_photos}
     finally:
         conn.close()
 
@@ -4729,6 +4780,10 @@ def _cmd_packet(args: argparse.Namespace) -> int:
               'source has died, and you marked it recording_ok):')
         for name in kept:
             print(f'  {name}')
+    if result.get('kept_photos'):
+        print(f'{result["kept_photos"]} photo(s) kept in the archive, not put in the packet '
+              '(they stay home for somebody you set aside, whose record is marked restricted '
+              'or cannot be read; MANIFEST.md in that folder in set-aside/ lists them)')
     if status == 'dry-run':
         print('(dry run - no changes written)')
         print(f'Would write: {_display_path(result["packet_dir"], archive_root)}')
