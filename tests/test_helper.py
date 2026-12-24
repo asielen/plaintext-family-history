@@ -25,6 +25,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -971,7 +972,9 @@ class RealRoundTests(ExampleCase):
                     code, said = fha_says(*command, '--root', str(root))
                     # Its line in doctor, and when the documents were last looked
                     # through, are all it may add. Answers that rank alike come
-                    # in any order.
+                    # in any order, and by how many seconds a file is older than
+                    # another depends on the computer.
+                    said = re.sub(r'\bby \d+s\b', 'by some seconds', said)
                     answers.append((code, sorted(
                         line for line in said.replace(str(root), 'ROOT').replace(root.as_posix(), 'ROOT').splitlines()
                         if line and not line.startswith(('helper: ', 'Transcripts and attached files were last')))))
