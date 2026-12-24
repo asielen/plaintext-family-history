@@ -29,7 +29,7 @@ import argparse
 
 COMMANDS = (
     'id', 'index', 'lint', 'check', 'stubs', 'views', 'doctor', 'find', 'search',
-    'relate', 'metrics', 'compare', 'calendar', 'date', 'repositories', 'photoindex', 'xref', 'cooccur', 'report', 'packet', 'places',
+    'relate', 'metrics', 'compare', 'brief', 'calendar', 'date', 'repositories', 'photoindex', 'xref', 'cooccur', 'report', 'packet', 'places',
     'gedcom', 'wikitree', 'process', 'capture', 'convert-mining', 'claim', 'confirm',
     'person', 'source', 'event', 'story', 'site', 'serve', 'install', 'update-tools',
     'working-copy',
@@ -51,6 +51,7 @@ TOOL_MODULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('relate', ('relate',)),
     ('metrics', ('metrics',)),
     ('compare', ('compare',)),
+    ('brief', ('brief',)),
     ('anniversaries', ('calendar',)),
     ('dates', ('date',)),
     ('repositories', ('repositories',)),
