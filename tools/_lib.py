@@ -16601,7 +16601,7 @@ def site_data_reader(archive_root: Path, fha_config: dict,
             seen[path] = None
             try:
                 raw = resolve_path(path, fha_config, archive_root).read_bytes()
-            except OSError:
+            except (OSError, ValueError):   # ValueError: a mistyped path no system can open
                 return None
             loose = None
             try:
@@ -16917,7 +16917,7 @@ class PageTextCache:
         Leaves the text itself on the disk: it is most of the cache file."""
         try:
             st = Path(path).stat()
-        except OSError:
+        except (OSError, ValueError):   # ValueError: a mistyped path no system can open
             return True   # a page that cannot be read costs no parsing
         return self._execute('SELECT mtime_ns, size FROM page_text WHERE path = ?',
                              (os.path.abspath(path),)) == (st.st_mtime_ns, st.st_size)
