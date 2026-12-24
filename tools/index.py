@@ -178,6 +178,7 @@ from _lib import (
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import read_text_waiting  # a read refused mid-swap waits it out
+from word_list import fill_word_list  # which words are in which file, for searches
 
 import yaml  # noqa: F401 - a missing PyYAML fails here, where fha.py explains it
 
@@ -5427,6 +5428,7 @@ def _run_index(args: argparse.Namespace) -> int:
             result = build_index(archive_root, fha_config,
                                  verbose=getattr(args, 'verbose', False))
             warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+            fill_word_list(archive_root, fha_config)
             for m in result.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
             what = ('the list of what was waiting was damaged' if damaged else
@@ -5501,8 +5503,10 @@ def _run_index(args: argparse.Namespace) -> int:
             )
         result = build_index(archive_root, fha_config, verbose=getattr(args, 'verbose', False))
         # Read new or changed saved pages now, so the first search after a
-        # capture batch is fast (_lib.warm_page_text_cache).
+        # capture batch is fast (_lib.warm_page_text_cache), and list which
+        # words are in which file, so it opens only the files it needs.
         warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+        fill_word_list(archive_root, fha_config)
         # Render the Result's warnings (the _cmd layer's job): each already
         # names the record and the fix, per the next-step rule.
         for m in result.messages:
@@ -5536,6 +5540,7 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
             return result.exit_code
         print(f'Rebuilt the whole index, because {reason}.')
         warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+        fill_word_list(archive_root, fha_config)
         return result.exit_code
     if data.get('nothing'):
         print('No record file has changed since the last update. Files outside the '

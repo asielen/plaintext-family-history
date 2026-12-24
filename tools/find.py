@@ -99,8 +99,6 @@ from _lib import (
     EXIT_ERRORS,
     EXIT_FAILURE,
     EXIT_WARNINGS,
-    EVENTS_DIR,
-    TEXT_SEARCH_SUFFIXES,
     TRANSCRIPT_TEXT_SUFFIXES,
     FhaConfigError,
     Result,
@@ -132,12 +130,8 @@ from _lib import (
     index_merge_survivors,
     merged_source_holder,
     normalize_place_text,
-    PageTextCache,
-    is_markup_text_file,
-    read_searchable_text,
-    place_page_files,
+    is_place_page_file,
     place_page_id,
-    place_page_search_text,
     read_places_registry,
     open_index_db,
     print_index_pending_note,
@@ -153,7 +147,6 @@ from _lib import (
     unsaved_image_checker_for_index,
     unreadable_dir_recorder,
     walk_files,
-    walk_documents,
     read_set_aside,
     set_aside_words,
     SET_ASIDE_DIR,
@@ -180,6 +173,14 @@ from _lib import (
     yaml_list_link_text,
     person_alias_mirror,
     person_restricted_names,
+)
+from word_list import (
+    WordList,
+    place_files,
+    place_list_name,
+    read_place_words,
+    searched_folders,
+    searched_name,
 )
 
 configure_utf8_stdout()
@@ -212,6 +213,7 @@ configure_utf8_stdout()
 #                                 (_as_written: a word such a table reads as two)
 #    _match_context            - a short line of words around a text match
 #    _find_text                - FTS (when index fresh), then the words of the files themselves
+#                                 (word_list.py says which of them to open)
 #
 #  --related: neighborhood queries over the relational index
 #    (opened via _lib.open_index_db with the full relational table set - see
@@ -1356,10 +1358,6 @@ def _indexed_transcript_paths(conn: sqlite3.Connection | None) -> set[str]:
         return set()   # old-schema or damaged index: the search still runs
 
 
-# More unread saved pages than this and the search says it is reading them.
-_FIRST_READ_NOTE_AT = 20
-
-
 def _match_context(text: str, start: int, end: int) -> str:
     """The words around a match at `text[start:end]`, as one short line for
     the result list.
@@ -1445,20 +1443,6 @@ def _find_text(
         except Exception:
             pass   # FTS tables absent (index built without note content) - fall through
 
-    # Then the files of all record directories.
-    # The documents root is read for every plain-text kind a source can hold
-    # (_lib.TEXT_SEARCH_SUFFIXES): transcripts, a family tree exported as a
-    # GEDCOM, a captured page's saved copy and a site's data (#316). Without
-    # that, a name that appears only in the tree export comes back "not found"
-    # with no hint that the tree was never read.
-    # Resolve the documents root via fha.yaml 'roots:' so external asset roots work.
-    doc_root_raw = (fha_config or {}).get('roots', {}).get('documents')
-    if doc_root_raw:
-        doc_root_p = Path(str(doc_root_raw))
-        docs_root = doc_root_p if doc_root_p.is_absolute() else archive_root / doc_root_p
-    else:
-        docs_root = archive_root / 'documents'
-
     typed = _Typed(query)
 
     def words_around(text: str) -> str | None:
@@ -1466,115 +1450,66 @@ def _find_text(
         place = typed.find(text)
         return _match_context(text, *place) if place else None
 
-    scan_dirs = [
-        (archive_root / 'sources', ('*.md',)),
-        (archive_root / 'people',  ('*.md',)),
-        (archive_root / EVENTS_DIR, ('*.md',)),   # "Hartley-Cole wedding": FTS rejects the hyphen
-        (archive_root / 'notes',   ('*.md',)),
-        (docs_root,               tuple(f'*{s}' for s in sorted(TEXT_SEARCH_SUFFIXES))),
-    ]
-    # Same error seam as the id scan: this pass IS the answer when the index is
-    # absent, and a folder that will not list turns "no results" into a wrong
-    # answer the human has no way to question.
+    # Then the files themselves. The list of the words in each file
+    # (word_list.py) says which files cannot hold what was typed; the others,
+    # and those that are new or changed, are opened and looked through.
+    # Marks alone are not in the list: then every file is opened.
+    words = WordList(archive_root, typed.plain if typed.read is fold_typed else '')
+
+    # A folder that will not list turns "no results" into a wrong answer the
+    # human has no way to question, so it is reported (as in the id scan).
     text_unreadable: list[Path] = []
-    text_on_error = unreadable_dir_recorder(text_unreadable)
-    page_cache: PageTextCache | None = None   # opened on the first saved page
-    for scan_dir, globs in scan_dirs:
-        if not scan_dir.is_dir():
-            continue
-        suffixes = tuple(g.lstrip('*').lower() for g in globs)
-        # The documents root without its `_set-aside/` folder (SPEC §12.1).
-        walk = walk_documents if scan_dir == docs_root else walk_files
-        files = sorted(
-            f for f in walk(scan_dir, on_error=text_on_error)
-            if f.name.lower().endswith(suffixes)
-        )
-        pages = [f for f in files if is_markup_text_file(f)]
-        if pages:
-            if page_cache is None:
-                page_cache = PageTextCache(archive_root)
-            unread = sum(1 for f in pages if not page_cache.is_fresh(f))
-            if unread > _FIRST_READ_NOTE_AT:
-                # Say so before the wait, so a long first search does not
-                # look like a hang. `fha index` normally does this reading.
-                print(f'Reading {unread} saved web pages for the first time; '
-                      'later searches are fast.', file=sys.stderr, flush=True)
-        for p in files:
-            # `rel` is the line printed, and for a record or note it is also
-            # the name notes_fts keys it by (`str(relative_to)`, this
-            # platform's slashes). A documents-root file prints with forward
-            # slashes, like the transcript hits above, or as its absolute
-            # path when the documents root is on another drive.
-            if scan_dir == docs_root:
-                try:
-                    rel = p.relative_to(archive_root).as_posix()
-                except ValueError:
-                    rel = str(p)
-            else:
-                rel = str(p.relative_to(archive_root))
-            if rel in seen_paths:
+    for _folder, in_documents, files in searched_folders(
+            archive_root, fha_config, on_error=unreadable_dir_recorder(text_unreadable)):
+        named = ((p, searched_name(p, archive_root, in_documents)) for p in files)
+        for p, rel, text in words.look_through(
+                (file for file in named if file[1] not in seen_paths),
+                words.read_words, say=sys.stderr):
+            context = words_around(text)
+            if context is None or rel in seen_paths:
                 continue
-            try:
-                # A saved page is read by what it shows and a site's data by
-                # its values (_lib.read_searchable_text), so a search never
-                # matches a tag, a script or a field name. A page's text comes
-                # from the page cache, so it is parsed once, not every search.
-                if is_markup_text_file(p):
-                    if page_cache is None:
-                        page_cache = PageTextCache(archive_root)
-                    text = page_cache.text(p)
-                else:
-                    text = read_searchable_text(p)
-                context = words_around(text)
-                if context is not None:
-                    # The index keys a transcript by its alias-form path
-                    # ('documents/charts/…', forward slashes) whichever drive
-                    # the documents root is on. path_to_alias gives that name,
-                    # so a transcript the full-text pass above already listed
-                    # is not listed a second time under its disk path, and an
-                    # archive whose documents live on another drive gets the
-                    # same marker as one that keeps them inside.
-                    key = rel
-                    if scan_dir == docs_root:
-                        key = path_to_alias(
-                            p, 'documents', fha_config or {}, archive_root)
-                        if key in seen_paths:
-                            continue
-                    # The transcript's own text is already in hand from the read
-                    # above, so deciding the marker state costs nothing extra.
-                    unchecked = (
-                        key in transcript_paths
-                        and transcript_text_is_unchecked(text))
-                    hits.append((rel, context, unchecked))
-                    seen_paths.update((rel, key))
-            except OSError:
-                pass
-    if page_cache is not None:
-        page_cache.close()
+            # The index keys a transcript by its alias-form path
+            # ('documents/charts/…', forward slashes) whichever drive the
+            # documents root is on. path_to_alias gives that name, so a
+            # transcript the full-text pass above already listed is not listed
+            # a second time under its disk path, and an archive whose
+            # documents live on another drive gets the same marker as one that
+            # keeps them inside.
+            key = rel
+            if in_documents:
+                key = path_to_alias(p, 'documents', fha_config or {}, archive_root)
+                if key in seen_paths:
+                    continue
+            # The transcript's own text is already in hand from the read
+            # above, so deciding the marker state costs nothing extra.
+            unchecked = key in transcript_paths and transcript_text_is_unchecked(text)
+            hits.append((rel, context, unchecked))
+            seen_paths.update((rel, key))
 
     # Place pages (SPEC §15): the owner's own words about Fairview, never the
     # lists the tools keep on the page, so a name that is only in a list is
     # not a hit here. Each hit says which place the page is for.
+    page_ids: dict[str, str] = {}
+    place_names = {p: str(p.relative_to(archive_root)) for p in place_files(archive_root)}
+    for p, rel in place_names.items():
+        if rel in seen_paths and is_place_page_file(p):
+            page_ids[rel] = place_page_id(p)
+    for p, _name, text in words.look_through(
+            ((p, place_list_name(p)) for p, rel in place_names.items() if rel not in seen_paths),
+            read_place_words, say=sys.stderr):
+        context = words_around(text)
+        if context is not None:
+            hits.append((place_names[p], context, False))
+            seen_paths.add(place_names[p])
+            page_ids[place_names[p]] = place_page_id(p)
+    words.close()
     page_places: dict[str, str] = {}
-    pages = place_page_files(archive_root)
-    if pages:
+    if page_ids:
         registry_rows, _problem = read_places_registry(archive_root)
-        place_names = {normalize_id(str(r.get('id', ''))): str(r.get('name') or '').strip()
-                       for r in registry_rows}
-        for p in pages:
-            rel = str(p.relative_to(archive_root))
-            lid = place_page_id(p)
-            page_places[rel] = place_names.get(lid) or fmt_id_display(lid)
-            if rel in seen_paths:
-                continue
-            try:
-                text = place_page_search_text(p.read_text(encoding='utf-8', errors='ignore'))
-            except OSError:
-                continue
-            context = words_around(text)
-            if context is not None:
-                hits.append((rel, context, False))
-                seen_paths.add(rel)
+        registered = {normalize_id(str(r.get('id', ''))): str(r.get('name') or '').strip()
+                      for r in registry_rows}
+        page_places = {rel: registered.get(lid) or fmt_id_display(lid)
+                       for rel, lid in page_ids.items()}
 
     # places/places.yaml is the record store for places (TOOLING) but isn't a
     # directory of .md files like the scan_dirs above, so it needs its own pass.
