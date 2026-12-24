@@ -100,7 +100,7 @@ class SmallArchive(unittest.TestCase):
         file operation, or the one after that (2): when that has been noted
         and before it is done, or `early`, before it is noted."""
         with Trouble(how, random.Random(1), 10 ** 9) as trouble:
-            trouble.early, trouble.in_the_log = early, False
+            trouble.early, trouble.in_the_log, trouble.cuts = early, False, False
             trouble.half_written = lambda *_args: None       # nothing of it is written yet
             yield lambda n=1: setattr(trouble, 'at', trouble.moments + n)
         self.assertTrue(trouble.came)
@@ -874,6 +874,103 @@ with undo.recording(['process', 'inbox/scan.pdf'], archive_root=root):
         log.write_bytes(whole[:lines[0] - 1])     # nothing had been changed then
         self.assertEqual(self.numbers(), [])
         self.assertIn('There is nothing to take back', self.take_back(None))
+
+
+class TestThePowerGoes(SmallArchive):
+    """What the disk has not been told to hold may be gone then. Telling it so
+    takes as long as writing a record, so that is done where there would be no
+    other way back, and once more at the end."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.held = self.waits = 0            # how much of the log the disk holds; how often it was told so
+        sync = undo._Log.sync
+
+        def note(log) -> None:
+            sync(log)
+            self.held, self.waits = os.fstat(log.fd).st_size, self.waits + 1
+        for patch in (mock.patch.object(undo._Log, 'sync', note),
+                      mock.patch.object(undo, '_HOLD_SECONDS', 10 ** 6, create=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def write(self, rel: str, text: str) -> None:
+        _lib.write_text_exact_atomic(self.root / rel, text)
+
+    def test_the_log_is_on_the_disk_before_anything_goes_that_only_it_can_bring_back(self):
+        root = self.root
+        for name in 'bcde':
+            (root / 'people' / f'{name}.md').write_text(name, encoding='utf-8')
+            os.utime(root / 'people' / f'{name}.md', (10 ** 9, 10 ** 9))
+
+        def exiftool() -> None:
+            with _lib.outside_write(self.photo):
+                self.assertEqual(self.held, recorder.log.size)
+        with self.command() as recorder:
+            self.write('people/new.md', 'new')
+            self.assertEqual(self.held, 0)
+            for what, do, there in (
+                    ('a date', (root / 'people/a.md').touch, False),
+                    ('one that it asks about first', lambda: os.close(os.open(root / 'people/a.md', os.O_WRONLY)),
+                     False),
+                    ('the first that is written again: or there might be no log at all',
+                     lambda: self.write('people/a.md', 'two'), True),
+                    ('another record', lambda: self.write('people/b.md', 'two'), False),
+                    ('a copy', lambda: shutil.copy2(root / 'people/c.md', root / 'sources/c.md'), False),
+                    ('one that moves', lambda: (root / 'people/c.md').rename(root / 'sources/d.md'), True),
+                    ('that one, written again', lambda: self.write('sources/d.md', 'two'), True),
+                    ('one written over where it lies', lambda: (root / 'people/d.md').write_text('two'), True),
+                    ('one changed where it lies', lambda: open(root / 'people/d.md', 'r+b').close(), True),
+                    ('the new one, deleted', (root / 'people/new.md').unlink, False),
+                    ('one from before, deleted', (root / 'people/e.md').unlink, True),
+                    ('a photo exiftool writes into', exiftool, True)):
+                do()
+                with self.subTest(what):
+                    self.assertEqual(self.held == recorder.log.size, there)
+        self.assertEqual(self.held, recorder.log.size)
+
+    def test_a_record_costs_no_more_than_the_first(self):
+        for names in ('a', 'ab', 'abcdef'):
+            with self.subTest(records=len(names)):
+                for name in names:
+                    self.write(f'people/{name}.md', 'one')
+                self.waits = 0
+                with self.command():
+                    for name in names:
+                        self.write(f'people/{name}.md', 'two')
+                self.assertEqual(self.waits, 2)
+
+    def test_not_for_long(self):
+        """A command may be at it for an hour, and little of that may be lost."""
+        with mock.patch.object(undo, '_HOLD_SECONDS', 0, create=True), self.command() as recorder:
+            for name in 'abc':
+                self.write(f'people/{name}.md', 'two')
+                self.assertEqual(self.held, recorder.log.size)
+
+    def test_what_was_not_noted_any_more_is_named(self):
+        """The disk holds all that he had written, but not the end of the log."""
+        for name in 'bcd':
+            self.write(f'people/{name}.md', 'one')
+        (self.root / 'people' / 'd.md').rename(self.root / 'people' / 'his.md')
+        os.utime(self.root / 'people' / 'his.md', (10 ** 9, 10 ** 9))
+        before = self.look()['archive']
+        with self.command('normalize-links') as recorder:
+            for name in 'abcd':
+                self.write(f'people/{name}.md', 'two')
+            shutil.copy2(self.photo, self.photos / 'copy.jpg')
+            log, left = recorder.log.path, recorder.log.path.read_bytes()[:self.held]
+        log.write_bytes(left)
+        log.with_suffix('.open').touch()
+        with mock.patch.object(undo, 'pid_is_running', return_value=False):
+            result = undo.run_undo(self.root, 1)
+        self.assertEqual((result.ok, result.exit_code), (True, 1), result.messages)
+        said = '\n'.join(m.text for m in result.messages)
+        self.assertNotIn('very file is as it was', said)
+        for name in ('people/b.md', 'people/c.md', 'people/d.md', 'photos/copy.jpg'):
+            self.assertIn(f'\n  {name}', said)
+        for name in ('people/a.md', 'people/his.md', 'wedding.jpg'):
+            self.assertNotIn(name, said)
+        self.assertEqual(self.look()['archive']['people/a.md'], before['people/a.md'])
 
 
 class TestAnUndoThatWasCutOff(SmallArchive):

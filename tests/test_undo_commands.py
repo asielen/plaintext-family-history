@@ -48,6 +48,7 @@ import fha  # noqa: E402
 import serve  # noqa: E402
 import site_css  # noqa: E402
 import turns  # noqa: E402
+import undo  # noqa: E402
 from _lib import load_fha_yaml  # noqa: E402
 from keyword_fixture_files import EXIFTOOL, fixture_bytes, legacy_iptc_write  # noqa: E402
 from site_snapshot import find_browser  # noqa: E402
@@ -714,6 +715,23 @@ def _add_groups() -> None:
 
 
 _add_groups()
+
+
+class TestWhatItCosts(unittest.TestCase):
+    def test_one_claim_waits_twice_for_the_disk(self):
+        """Once for the text that he had, and once for the end of the log. Each
+        takes as long as writing the record."""
+        folder = tempfile.TemporaryDirectory(prefix='fha-undo-test-')
+        self.addCleanup(folder.cleanup)
+        archive, sync, waits = make_archive(Path(folder.name)), undo._Log.sync, []
+
+        def note(log) -> None:
+            waits.append(log.path.suffix)
+            sync(log)
+        with mock.patch.object(undo._Log, 'sync', note), mock.patch.object(
+                undo, '_HOLD_SECONDS', 10 ** 6, create=True):
+            code, said = run(archive, f'claim {SUGGESTED} --status accepted')
+        self.assertEqual((code, waits), (0, ['.change'] * 2), said)
 
 
 class TestNoCommandIsForgotten(unittest.TestCase):

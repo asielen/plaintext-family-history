@@ -190,6 +190,8 @@ _COMPARE_BYTES = 64 * 1024 * 1024             # a bigger file is known by size a
 _COMPARE_MOVED_BYTES = 256 * 1024             # and one that was only moved from this size on
 _UNDO_KEEPS_BYTES = 64 * 1024 * 1024          # a bigger file is not kept for --redo
 _SPARE_BYTES = 8 * 1024 * 1024                # what is always left free of the drive
+_HOLD_SECONDS = 2                             # the disk itself holds what is in a log after so long, and
+_JUST_AFTER = 10                              # so long after its last line the rest was done, if that is lost
 _BESIDE = _lib.EXIFTOOL_TMP_SUFFIX            # exiftool makes the new version in <photo>_exiftool_tmp
 
 # Folders at the top of the archive that hold nothing an undo should touch: what
@@ -842,17 +844,16 @@ class _Log:
     """The file one change is written to, in order, while the command runs.
 
     Each entry is one line of JSON; a `keep` line is followed by the earlier
-    bytes of a file. An entry goes to the disk before the write it describes.
-    A line that was cut off is the last thing in the file and is not read."""
+    bytes of a file. An entry is written before the write it describes. A line
+    that was cut off is the last thing in the file and is not read."""
 
     def __init__(self, folder: Path, ending: str, number: int | None = None, *,
-                 size: int | None = None, waited: float = 0.0, part: bool = False) -> None:
+                 size: int | None = None, part: bool = False) -> None:
         """A new log, for the next change or for `number`; with a `size`, one
-        that was cut off there and is now gone on with. `waited` is how long
-        this command has waited for the disk already (see `sync`). For who
-        looks through thousands of logs, an empty file beside it says that the
-        command has not come to its end (`.open`), and another that the log is
-        only for one `part` of it."""
+        that was cut off there and is now gone on with. For who looks through
+        thousands of logs, an empty file beside it says that the command has
+        not come to its end (`.open`), and another that the log is only for
+        one `part` of it."""
         folder.mkdir(parents=True, exist_ok=True)
         flags = os.O_RDWR | getattr(os, 'O_BINARY', 0) | (
             os.O_CREAT | os.O_EXCL if size is None else 0)
@@ -871,11 +872,11 @@ class _Log:
         self.beside = [self.path.with_suffix(name) for name in ('.open', '.part')[:1 + part]
                        if ending == '.change' and size is None]
         for path in self.beside:
-            path.touch()
+            os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
         self.size = size or 0
         self._untidy = size is not None
-        self.waited = waited
-        self._synced = 0.0
+        self.synced = time.monotonic()        # when the disk was last told to hold it,
+        self.held = False                     # and whether it ever was
 
     def add(self, entry: dict, body=None, *, sync: bool = False) -> int:
         """Write one entry; returns where its body starts."""
@@ -892,7 +893,7 @@ class _Log:
                 end += len(piece)
             self._write(b'\n')
             end += 1
-        if sync and (self.waited < 3 or time.monotonic() - self._synced > 0.25):
+        if sync:
             self.sync()
         self.size, self._untidy = end, False
         return start
@@ -904,14 +905,11 @@ class _Log:
 
     def sync(self) -> None:
         """Have the disk itself hold what was written, so a power cut cannot
-        take it. A command that rewrites thousands of records would wait
-        minutes for that, so after three seconds of waiting in all, `add` does
-        it four times a second instead of at every file."""
+        take it. That takes as long as writing a record."""
         now = time.monotonic()
         os.fsync(self.fd)
-        self._synced = time.monotonic()
-        self.waited += self._synced - now
-        if self._synced - now > 0.5:          # what follows is written after this (`_judge_cut_short`)
+        self.synced, self.held = time.monotonic(), True
+        if self.synced - now > 0.5:           # what follows is written after this (`_judge_cut_short`)
             os.utime(self.path)
 
     def start_again(self) -> None:
@@ -992,7 +990,7 @@ class _Recorder(_Change):
         self._then: dict[int, tuple] = {}     # what they had made of each file by then
         self._since: set[int] = set()         # items something has happened to after that
         self._inner: _Recorder | None = None  # keeps what comes after it by itself
-        self._waited = 0.0                    # for the disk, in the parts before this one
+        self._outer: _Recorder | None = None  # and this is the one of the whole command
         self._lock = threading.RLock()
         self._inside: set[int] = set()        # threads doing our own reading and writing
 
@@ -1080,7 +1078,7 @@ class _Recorder(_Change):
             names.append(os.fsdecode(args[i]))
         if event == 'sqlite3.connect' and (not names[0] or names[0].startswith((':', 'file:'))):
             return                            # in memory, or opened for reading only
-        getattr(self, method)(*names, me)
+        getattr(self, method)(*names, me, **({'flags': args[2]} if event == 'open' else {}))
 
     def _covers(self, path: str, me: int) -> tuple[str, str] | None:
         """The name of a file to keep, or None (noting what was made elsewhere)."""
@@ -1101,7 +1099,7 @@ class _Recorder(_Change):
         return name if isinstance(name, tuple) else (
             'outside', os.path.abspath(path).replace(os.sep, '/'))
 
-    def _on_write(self, path: str, me: int, source: str | None = None) -> None:
+    def _on_write(self, path: str, me: int, source: str | None = None, flags: int = os.O_TRUNC) -> None:
         name = self._covers(path, me)
         if name is None:
             return
@@ -1116,7 +1114,9 @@ class _Recorder(_Change):
         if there == ('folder',):
             return                            # tempfile asking whether it may write here
         self._keep(item, there)
-        self._begin(_Step('copy' if source else 'write', [(item, None)], source=source), me)
+        over = flags & (os.O_TRUNC | os.O_RDWR)       # (else it is added to, or only asked about)
+        self._begin(_Step('copy' if source else 'write', [(item, None)], source=source), me,
+                    sync=bool(over) and self._was_there(item) if over or flags & os.O_CREAT else None)
 
     def _on_copy(self, source: str, path: str, me: int) -> None:
         self._on_write(path, me, source=self.places.full(source))
@@ -1149,7 +1149,7 @@ class _Recorder(_Change):
         for item, _b in pairs:
             if item.holds is None and item.edits is None:
                 self._look_again(item)
-        self._begin(_Step('rename', pairs), me)
+        self._begin(_Step('rename', pairs), me, sync=any(self._was_there(item) for item, _b in pairs))
 
     def _on_remove(self, path: str, me: int) -> None:
         name = self.places.name_of(path)
@@ -1169,9 +1169,9 @@ class _Recorder(_Change):
         copy = self._good_copy(item, there)
         if copy is None:
             self._keep(item, there)
-        else:
+        elif self._alone:
             _to_the_disk(copy.path)           # it is about to be the only one
-        self._begin(_Step('remove', [(item, copy)]), me)
+        self._begin(_Step('remove', [(item, copy)]), me, sync=self._was_there(item))
 
     def _on_rmtree(self, path: str, me: int) -> None:
         name = self._covers(path, me)
@@ -1182,7 +1182,8 @@ class _Recorder(_Change):
         items += [self._item(name[0], f'{name[1]}/{rel}') for rel in _all_under(items[0].path)]
         for item in items:
             self._keep(item, _look(item.path))
-        self._begin(_Step('remove', [(item, None) for item in items]), me)
+        self._begin(_Step('remove', [(item, None) for item in items]), me,
+                    sync=any(map(self._was_there, items)))
 
     def _on_mkdir(self, path: str, me: int) -> None:
         name = self.places.name_of(path)
@@ -1235,7 +1236,7 @@ class _Recorder(_Change):
         # A file beside it that is there already is not of this command, and
         # exiftool stops at that.
         self._begin(_Step('outside', [(i, None) for i in (item, beside)
-                                      if i is item or _look(i.path) == _NONE], told=told), me)
+                                      if i is item or _look(i.path) == _NONE], told=told), me, sync=True)
 
     # -- A command in many parts ----------------------------------------------
 
@@ -1302,14 +1303,19 @@ class _Recorder(_Change):
         self.log.sync()                       # only then is the log of the part not needed any more
         self._since.clear()
         before, self._inner = self._inner, _Recorder(self.words, line=self.line, covered=self.covered)
-        self._inner.places, self._inner.started = self.places, self._mark['at']
+        self._inner.places, self._inner.started, self._inner._outer = self.places, self._mark['at'], self
         self._inner.part = {'whole': self.log.number, 'after': self._mark['mark'],
                             'parts': self._done, 'of': of, 'name': None, 'files': []}
         self._unused -= {m.group().lower() for item in items for m in ID_RE.finditer(item.rel)}
         self._inner.minted(sorted(self._unused))      # the next part may use them
         if before is not None:
             before.drop()
-            self._inner._waited = before.log.waited if before.log else before._waited
+
+    @property
+    def _alone(self) -> bool:
+        """Whether this log is the one that counts if the command is cut off
+        now: there is none for the part that it is at."""
+        return self._inner is None or bool(self._inner.stub)
 
     def drop(self) -> None:
         """Let go of the log of one part: that is finished, and in the log of
@@ -1425,7 +1431,7 @@ class _Recorder(_Change):
         try:
             if outside:
                 if self._has_room(2 * size):  # for exiftool to make a whole one as well
-                    self._put_aside(owner, data)
+                    self._put_aside(owner, item, data)
             elif self.finishing:
                 owner.lost = f'{item.shown} was too big to keep'
             elif self._like and item.holds and self._put_version(owner, item, data, size):
@@ -1475,10 +1481,21 @@ class _Recorder(_Change):
             kept['at'] = self._note({**keep, **kept}, (packed,))
         owner.kept = kept
 
-    def _put_aside(self, owner: _Item, data) -> None:
+    def _put_aside(self, owner: _Item, item: _Item, data) -> None:
         """Keep a photo whole in a file of its own while exiftool is at it.
-        Which of its bytes are worth keeping is only known afterwards."""
-        size, sha = self._spare(self.aside(owner), data)
+        Which of its bytes are worth keeping is only known afterwards. When
+        the log of the whole command has just done so, that same file gets a
+        second name for this one."""
+        path, size, sha = self.aside(owner), 0, None
+        whole = self._outer and self._outer.by_key.get(self.key(item.base, item.rel))
+        whole = whole and item.holds and whole.holds and self._outer.original(whole)
+        if whole and 'aside' in (whole.kept or ()):
+            with contextlib.suppress(OSError):          # not every kind of drive can do that
+                os.link(self._outer.aside(whole), path)
+                self._asides.add(path)
+                size, sha = whole.kept['size'], whole.kept['sha']
+        if sha is None:
+            size, sha = self._spare(path, data)
         owner.kept = {'aside': owner.n, 'size': size, 'sha': sha}
         self._note(owner.kept)
 
@@ -1497,11 +1514,13 @@ class _Recorder(_Change):
 
     def _drop_spare(self, path: str, photo: _Item) -> None:
         """exiftool is done with a photo. The one that was kept whole goes when
-        the disk itself holds the new one, and what the log says of it."""
-        if photo.now[0] == 'file' and not photo.holds:
-            _to_the_disk(photo.path)
-        if not self.stub:
-            self.log.sync()
+        the disk itself holds the new one, and what the log says of it. (The
+        log of one part sees to that for the one of the whole command.)"""
+        if self._alone:
+            if photo.now[0] == 'file' and not photo.holds:
+                _to_the_disk(photo.path)
+            if not self.stub:
+                self.log.sync()
         self._delete_spares(path)             # (when a virus scanner has it open, `close` does that)
 
     def _delete_spares(self, *paths: str) -> None:
@@ -1557,8 +1576,20 @@ class _Recorder(_Change):
         owner.kept = {**kept, 'at': self._note({'keep': owner.n, 'on': on.n, **kept}, (packed,))}
         on.edits = owner.n
 
-    def _begin(self, step: _Step, me: int) -> None:
-        """Say what is about to happen, on the disk, before it does."""
+    def _was_there(self, item: _Item) -> bool:
+        """Whether a file from before the command is at this path, or was."""
+        return item.was != _NONE or self.original(item) is not None
+
+    def _begin(self, step: _Step, me: int, *, sync: bool | None = False) -> None:
+        """Say what is about to happen, before it does. The disk itself holds
+        that (`sync`) before a file from before the command moves, is deleted
+        or is written over where it lies, and before exiftool runs: only the
+        log could tell then what there was. A record gets a new file in its
+        place, so after a power cut the one or the other is there, whole.
+        Only the first of those waits, or there might be no log at all, and any
+        that the command had moved. Which others were written when the end of
+        the log is lost, their dates say (`_after_the_log`). An undo waits every
+        time: it has to know exactly how far it came."""
         self._steps += 1
         step.n, step.at = self._steps, round(time.time(), 3)
         items = [i for pair in step.pairs for i in pair if i is not None]
@@ -1569,10 +1600,16 @@ class _Recorder(_Change):
             self._ids = []
         source = self._pair(step.source) if step.source else None
         self.follow(step, source)
+        was_there = any(map(self._was_there, items))
+        if self.is_undo:
+            sync = was_there or step.kind != 'times'      # (the date and mode of its spare file can)
+        elif was_there and sync is not None and step.kind != 'times':
+            sync = sync or not (self.log and self.log.held) or any(
+                (i.holds or i.edits) not in (None, i.n) for i in items)
         self._note({'do': step.kind, 'n': step.n, 'at': step.at, **({'source': source} if source else {}),
                     'pairs': [[a.n, b.n if b else 0] for a, b in step.pairs],
                     'open': sorted(self._writing), **({'told': step.told} if step.told else {})},
-                   sync=True)
+                   sync=bool(sync) and self._alone)
         self.waiting[me] = step
 
     def _look_again(self, item: _Item) -> bool:
@@ -1633,7 +1670,8 @@ class _Recorder(_Change):
                     if b is not None and b is not a and a.now == _NONE:
                         self._is_copy_of(b, a.copy_of)
                         a.copy_of = None
-            self._note({'done': step.n, 'now': [[i.n, *state] for i, *state in found]})
+            self._note({'done': step.n, 'at': round(time.time(), 3),
+                        'now': [[i.n, *state] for i, *state in found]})
             if step.kind in ('write', 'copy'):
                 self._fingerprint(first)
             elif step.kind == 'rename':
@@ -1679,10 +1717,11 @@ class _Recorder(_Change):
             return 0
         if self.log is None:
             self.log = _Log(self.places.archive_root / '.cache' / HISTORY_FOLDER, self.ending,
-                            self.undo_of, waited=self._waited, part=self.part is not None)
+                            self.undo_of, part=self.part is not None)
             self.path = self.log.path
             self.log.add(self._head())
-        return self.log.add(entry, body, sync=sync)
+        late = time.monotonic() - self.log.synced > _HOLD_SECONDS and self._alone
+        return self.log.add(entry, body, sync=sync or late)
 
     def _head(self) -> dict:
         key, part = ('part', self.part) if self.part else ('first', self._at)
@@ -2126,6 +2165,7 @@ class _Kept(_Change):
         self.stub: str | None = None
         self.finishing: dict | None = None    # an undo: the steps left past the point of return
         self.good = 0                         # how far the log is whole
+        self.since: float | None = None       # of one that was cut off: when it says something last
         self.last_step = 0
         self.mark: dict | None = None         # a part was finished, and nothing begun after that
         self._first: dict | None = None       # or it had not come to the end of this one yet
@@ -2152,6 +2192,8 @@ class _Kept(_Change):
             # finished was cut off; a command may still be at work.
             if self.path.suffix != '.change' or not _at_work(self.head):
                 self._judge_cut_short()
+        else:
+            self.since = self.end.get('since')
         for item in self.items:
             if item.kept and 'aside' in item.kept and not os.path.exists(self.aside(item)):
                 item.kept = None
@@ -2160,7 +2202,7 @@ class _Kept(_Change):
         """Write down how something that was cut off stands now, so that it is
         not judged by the disk again when that has changed."""
         end = {'end': self.end['end'] if self.end else self.path.stat().st_mtime,
-               'files': self.count_files(), **more}
+               'files': self.count_files(), 'since': self.since, **more}
         log = log or self.go_on()
         try:
             for item in self.items:
@@ -2186,6 +2228,7 @@ class _Kept(_Change):
 
     def _take(self, entry: dict, at: int) -> None:
         """One line of the log."""
+        self.since = entry.get('at', self.since)
         if 'fha' in entry:
             if entry['fha'] != _FORMAT:
                 raise _Refused(f'Change {self.number} was kept by another version of fha, which '
@@ -2282,6 +2325,9 @@ class _Kept(_Change):
                 # Its date may be older than the command, which can set that.
                 since = max(self._begun.get(item.n, 0), item.now[2] / 1e9 if item.now[0] == 'file' else 0)
                 noted[item.n] = (item.now, None, None), since, None
+        for item in self.items:               # a file that an undo made, whatever date it has given it since
+            if _SPARE_RE.search(item.rel) and not (item.holds or item.edits):
+                noted[item.n] = ((), None, None), 0, None
         if self._failed:
             self._at_photos.append(self._failed)
         for step in self.waiting.values():
@@ -3535,24 +3581,51 @@ def _since_then(mtime_ns: int, at: float) -> bool:
     return mtime_ns / 1e9 >= at - (0.05 if mtime_ns % 1_000_000_000 else 2)
 
 
-def _records_since(archive_root: Path, at: float):
-    """The record files written since then: (name in the archive, path)."""
-    waiting = [archive_root]
+def _files_in(top: str, but: frozenset[str] = frozenset()):
+    """Every file in a folder and the ones in it, but not in those named `but`
+    at the top: its path, and what the system says of it, which on Windows
+    comes with the names at no cost."""
+    waiting = [top]
     while waiting:
         folder = waiting.pop()
-        try:
-            entries = list(os.scandir(_long(str(folder))))
-        except OSError:
-            continue
-        for entry in entries:
-            path = folder / entry.name
-            if entry.is_dir(follow_symlinks=False):
-                if folder != archive_root or entry.name.lower() not in _NOT_KEPT | {
-                        'photos', 'tools', 'docs'}:
+        with contextlib.suppress(OSError), os.scandir(_long(folder)) as entries:
+            for entry in entries:
+                path = os.path.join(folder, entry.name)
+                if not entry.is_dir(follow_symlinks=False):
+                    yield path, entry.stat(follow_symlinks=False)
+                elif folder != top or entry.name.lower() not in but:
                     waiting.append(path)
-            elif (entry.name.lower().endswith(_RECORD_SUFFIXES)
-                    and _since_then(entry.stat(follow_symlinks=False).st_mtime_ns, at)):
-                yield path.relative_to(archive_root).as_posix(), _long(str(path))
+
+
+def _records_since(archive_root: Path, at: float):
+    """The record files written since then: (name in the archive, path)."""
+    for path, st in _files_in(str(archive_root), _NOT_KEPT | {'photos', 'tools', 'docs'}):
+        if path.lower().endswith(_RECORD_SUFFIXES) and _since_then(st.st_mtime_ns, at):
+            yield _below(path, str(archive_root)), _long(path)
+
+
+def _after_the_log(history: _History, change: _Kept) -> list[str]:
+    """The files that were written just after the last thing that the log of a
+    command says, when that was cut off. If the power went, the end of the log
+    may be lost (`_Recorder._begin`), and these are what it would have named."""
+    if change.since is None:
+        return []
+    newer, out = {key for c in history.newer_than(change) for key in c.by_key}, []
+
+    def is_known(key: tuple[str, str]) -> bool:
+        """Whether a log does say what happened to a file."""
+        item = change.by_key.get(key)
+        return key in newer or item is not None and (
+            change.is_changed(item) or change.as_before(item, _look(item.path)))
+    for base, top in history.places.tops.items():
+        for path, st in _files_in(top, frozenset() if base else _NOT_KEPT):
+            # (A copy has the date of what it was made from, and one of its own beside that.)
+            if any(change.head['at'] <= at / 1e9 < change.since + _JUST_AFTER and _since_then(at, change.since)
+                   for at in (st.st_mtime_ns, st.st_ctime_ns)):
+                name = history.places.name_of(path)
+                if isinstance(name, tuple) and not is_known(change.key(*name)):
+                    out.append('/'.join(filter(None, name)))
+    return sorted(out)
 
 
 def _refuse_no_room(plan: _Plan) -> None:
@@ -3892,11 +3965,18 @@ def run_undo(archive_root: str | Path, number: int, *, redo: bool = False) -> Re
     GeneratedRegionStamps(history.archive_root).forget([i.path for i in changed])
     part = change.head.get('part') or {}
     left = [i.shown for i in changed if i.was == _NONE and _look(i.path)[0] == 'file']
-    result.add('info', 'Put back again. Every file is as it was before you took it back.' if redo
-               else (f'Taken back, all but {_some(left)}. Every other file' if left else 'Taken back. Every file')
-               + ' is as it was before '
-               + (f'the command came to {part["name"]}.' if part.get('name') else 'that command.'
-                  if not part else 'that.'))
+    if redo:
+        result.add('info', 'Put back again. Every file is as it was before you took it back.')
+    elif after := _after_the_log(history, change):
+        result.exit_code = EXIT_WARNINGS
+        result.add('warning', 'Taken back, as far as fha had noted what that command did. It was cut off, '
+                   'and these were written just after that. Look at each of them: it may be as the command '
+                   'left it.\n' + '\n'.join(f'  {name}' for name in after))
+    else:
+        result.add('info', (f'Taken back, all but {_some(left)}. Every other file' if left else
+                            'Taken back. Every file') + ' is as it was before '
+                   + (f'the command came to {part["name"]}.' if part.get('name') else
+                      'that command.' if not part else 'that.'))
     for folder in stayed:
         result.add('info', folder)
     if not redo and (whole := _before_that(history, change)):

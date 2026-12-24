@@ -110,7 +110,7 @@ class TestKilled(Letters):
         for early, in_the_log in ((False, False), (True, False), (True, True)):
             for moment in itertools.count(1):
                 trouble = Trouble('off', random.Random(moment), moment)
-                trouble.early, trouble.in_the_log = early, in_the_log
+                trouble.early, trouble.in_the_log, trouble.cuts = early, in_the_log, False
                 with trouble:
                     self.file_them()
                 with self.subTest(early=early, in_the_log=in_the_log, moment=moment):
@@ -401,6 +401,28 @@ class TestNotKilled(Letters):
                 self.assert_undone_and_redone()
             self.doCleanups()
             self.setUp()
+
+    def test_a_photo_is_written_out_only_once(self):
+        """The log of the whole command and the one of that part both need it
+        whole until exiftool is done, and a scan may have 80 MB. The disk is
+        waited for before that, after it (for the photo as well), and when the
+        part is finished."""
+        photos = [self.photos / f'{n}.jpg' for n in range(3)]
+        for photo in photos:
+            photo.write_bytes(os.urandom(40_000))
+        self.before, whole, waits = self.look(), [], []
+        with (mock.patch.object(os, 'fsync', waits.append),
+              mock.patch.object(undo, '_HOLD_SECONDS', 10 ** 6, create=True),
+              self.command('process', 'photos')):
+            for photo in photos:
+                with (_lib.one_part(photo.name, len(photos)), _lib.outside_write(photo),
+                      undo._recorder._ours()):
+                    asides = [p.stat() for p in (self.root / '.cache' / 'undo').glob('*.aside')]
+                    whole.append((len(asides), len({(st.st_dev, st.st_ino) for st in asides})))
+                    made_up_exiftool(['-at=500', '-drop=9', f'-words={b"a caption".hex()}', str(photo)])
+        self.assertEqual(whole, [(1, 1), (2, 1), (2, 1)])      # (so many names, for one file)
+        self.assertLessEqual(len(waits), 5 * len(photos) + 1)
+        self.assert_undone_and_redone()
 
     def test_he_looks_while_it_is_at_work(self):
         """`fha undo --list` in another window, just when a letter is finished:

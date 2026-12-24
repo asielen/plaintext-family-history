@@ -11,7 +11,9 @@ The rounds are played with trouble on the way as well, at a random moment: a
 file that cannot be written, Ctrl+C, and the computer switched off, while an
 undo is at work, while that is being put right, or while the command itself is
 running. An undo then says nothing was done, and nothing is, or it says to run
-it again, and that finishes it.
+it again, and that finishes it. When the end of the log of a command is lost
+with the power, every file that is not as it was is named, and he makes those
+right himself.
 
 Some of the commands do what they do in parts (`_lib.one_part`). One of those
 that is switched off leaves two changes: the parts that were finished, and what
@@ -167,6 +169,8 @@ class Trouble:
         self.moments = 0
         self.last: tuple = ('', ())           # what was announced before this
         self.logs: dict = {}                  # each log written to: how much the disk holds for sure
+        self.cuts = True                      # whether the rest of it may be gone
+        self.lost: set[int] = set()           # the changes that this has happened to
 
     def moment(self, do, of_exiftool: bool = False) -> None:
         """One file operation: `do` it, or have the trouble strike."""
@@ -266,8 +270,11 @@ class Trouble:
         for log, held in self.logs.items():
             if self.off and log.fd >= 0:
                 size = os.fstat(log.fd).st_size
-                if self.rng.random() < .5:    # (a log that was given up began again, shorter)
-                    os.ftruncate(log.fd, self.rng.randrange(min(held, size), size + 1))
+                if self.cuts and self.rng.random() < .5:
+                    # (A log that was given up began again, shorter.)
+                    left = self.rng.randrange(min(held, size), size + 1)
+                    os.ftruncate(log.fd, left)
+                    self.lost |= {log.number} if left < size and log.path.suffix == '.change' else set()
                 os.close(log.fd)
                 log.fd = -1
         return isinstance(error, SwitchedOff)
@@ -566,6 +573,7 @@ class Round:
         self.story = [f'round {seed}, trouble {trouble}']
         self.over = False                     # putting it back again would not give the same now
         self.settled = False                  # an undo that was cut off has been put right
+        self.lost: set[int] = set()           # the changes with a log that has lost its end
 
     def play(self) -> None:
         for sub in ('people', 'sources/census', 'notes'):
@@ -639,6 +647,7 @@ class Round:
                 self.fail(recorder.notice)
             now, history = photograph(self.root), undo._History(self.root)
             kept = [k for k in history.numbers if k not in self.numbers and history.glance(k)]
+            self.lost |= getattr(trouble, 'lost', set())
             if kept:
                 if part := history.glance(kept[-1]).get('part'):
                     self.story.append(f'    ({part["parts"]} parts are a change by themselves)')
@@ -650,12 +659,19 @@ class Round:
                 self.numbers += kept
                 self.states.append(now)
             else:
+                for name in reversed(sorted(now.keys() - self.states[-1].keys())
+                                     if getattr(trouble, 'lost', ()) else ()):
+                    # No more than a new file or folder had been made by then.
+                    (self.root / name).rmdir() if now.pop(name) == 'folder' else (self.root / name).unlink()
                 self.compare(self.states[-1], now, 'nothing was kept', dates=False)
                 self.states[-1] = now
 
     def carry(self, n: int, redo: bool, before: dict, after: dict) -> None:
         """Take change `n` back or put it back again, through all the trouble."""
         what, before = f'{"redo" if redo else "undo"} {n}', dict(before)
+        looks = not redo and n in self.lost
+        if looks:
+            self.he_makes_way(n, after)
         for left in (3, 2, 1, 0):
             if left < 3:
                 history = undo._History(self.root)
@@ -663,7 +679,7 @@ class Round:
                     self.compare(after, photograph(self.root), f'{what}, which was done', before)
                     return                    # it went off after the last file
                 self.settled = self.settled or bool(history.cut_off(n))
-            if self.rng.random() < .3 and self.after_his_edit(n, redo, before, after, what):
+            if not looks and self.rng.random() < .3 and self.after_his_edit(n, redo, before, after, what):
                 return
             plan = undo.plan_undo(self.root, n, redo=redo)
             if redo and not plan.ok and 'too big to keep' in plan.messages[0].text:
@@ -694,6 +710,8 @@ class Round:
                         self.fail('the other way about is not where it says it is')
                     self.compare(before, photograph(self.root), f'{what}, then the other way', after)
             elif result.ok:
+                if looks:
+                    self.he_makes_right('\n'.join(m.text for m in result.messages), after)
                 self.compare(after, photograph(self.root), what, before,
                              stays=[m.text for m in result.messages if ' stays' in m.text])
                 return
@@ -706,6 +724,33 @@ class Round:
                 elif 'Some of the files' not in said and 'could not be put right' not in said:
                     self.fail(f'{what}: {said}')
         self.fail(f'{what} does not get done')
+
+    def he_makes_way(self, n: int, want: dict) -> None:
+        """The end of a log is lost. If that said something more of a file that
+        it speaks of before, the undo is refused, and he does as he is told."""
+        for _ in range(9):
+            plan = undo.plan_undo(self.root, n)
+            if plan.ok:
+                return
+            self.story.append(f'undo {n}: {plan.messages[0].text}')
+            self.he_makes_right(plan.messages[0].text, want)
+
+    def he_makes_right(self, said: str, want: dict) -> None:
+        """What he is told to look at, he makes as it was. Nothing but that:
+        the rest has to be right by itself."""
+        self.over = self.settled = True
+        state = {undo._fold(name.removeprefix('./')): (name, it) for name, it in want.items()}
+        for name in re.findall(r'^  (\S.*?)(?:  \(.*\))?$', said, re.M):
+            path, (_name, it) = self.root / name, state.get(undo._fold(name), (name, None))
+            if path.is_file():
+                path.chmod(0o666)
+                path.unlink()
+            if isinstance(it, tuple):
+                path = self.root / _name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(it[0])
+                os.utime(path, ns=(it[2], it[2]))
+                path.chmod(0o666 if it[1] else 0o444)
 
     def after_his_edit(self, n: int, redo: bool, before: dict, after: dict, what: str) -> bool:
         """The same, just after he changed a file himself. Returns whether it
