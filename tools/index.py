@@ -3284,6 +3284,7 @@ def _require_existing_index(cache_dir: Path) -> bool:
 
 def upsert_source(
     archive_root: Path, fha_config: dict, source_id: str, on_parse_error=None,
+    on_rebuild=None,
 ) -> str:
     """
     Incremental re-index of one source and its claims.
@@ -3302,7 +3303,8 @@ def upsert_source(
     follows from the change (a note using a name the source just gained, the
     family ties, the link of a fact it cites) is as after a full rebuild. Like
     every targeted update it rebuilds everything when the index cannot be
-    trusted at all.
+    trusted at all. `on_rebuild` is then called with the rebuild's Result: what
+    it has to say (a record it could not read) is not said here.
 
     `on_parse_error` is the same recorder the full rebuild uses (see
     `_parse_error_recorder`), and it is here because the two paths have to
@@ -3349,9 +3351,11 @@ def upsert_source(
     finally:
         conn.close()
     # Where the index read it from last, too: the file may have moved.
-    update_index(archive_root, fha_config,
-                 paths=[found.relative_to(archive_root), *stored],
-                 on_parse_error=on_parse_error)
+    result = update_index(archive_root, fha_config,
+                          paths=[found.relative_to(archive_root), *stored],
+                          on_parse_error=on_parse_error)
+    if on_rebuild is not None and result.data.get('fallback'):
+        on_rebuild(result)
     return 'indexed'
 
 
@@ -5006,6 +5010,8 @@ def _settled_ids(conn: sqlite3.Connection, archive_root: Path) -> tuple[list[str
     waiting: list[str] = []
     files: set[str] = set()
     for rid in json.loads(raw) if raw else []:
+        if not is_valid_id(rid):
+            continue   # an unfinished id, `c-todo` say: `fha lint` asks for a real one
         top, sql = {
             'P': ('people', 'SELECT path FROM person_files WHERE person_id = ?'),
             'S': ('sources', 'SELECT path FROM sources WHERE id = ?'),
@@ -5553,9 +5559,10 @@ def _run_index(args: argparse.Namespace) -> int:
     if getattr(args, 'source', None):
         # Same seam as the full rebuild: collect, then render at this layer.
         parse_warnings: list[tuple[str, str, str]] = []
+        rebuilds: list[Result] = []
         status = upsert_source(
             archive_root, fha_config, args.source,
-            _parse_error_recorder(parse_warnings, archive_root),
+            _parse_error_recorder(parse_warnings, archive_root), rebuilds.append,
         )
         if status == 'invalid_id':
             print(
@@ -5587,6 +5594,12 @@ def _run_index(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_FAILURE
+        for rebuilt in rebuilds:   # the whole index, so everything it met is said
+            for m in rebuilt.messages:
+                print(f'WARNING: {m.text}', file=sys.stderr)
+            print(f'Rebuilt the whole index, because {rebuilt.data["fallback"]}.')
+            warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+            return rebuilt.exit_code
         print(f'Upserted source {args.source}')
         note = index_pending_note(archive_root)
         if note:   # it shares an id with another file, say
