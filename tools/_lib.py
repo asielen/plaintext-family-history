@@ -460,6 +460,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    _person_files / keep_person_names - the names in every person file, kept between runs
 #                                 in .cache/person_names.json
 #    listing_people_once       - for one command: people/ is walked once, whoever is asked about
+#    list_person_file          - inside it: a person's record that is not in people/ yet
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
 #    source_id_held / lost_source_words - does any source have this id; what to do about
 #                                files that carry one no source has (W218)
@@ -15409,10 +15410,13 @@ def _entry_stat(entry: os.DirEntry) -> os.stat_result | None:
         return None
 
 
-def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
+def scan_ids_in_tree(archive_root: str | Path, *, but: str | Path | None = None) -> set[str]:
     """
     Scan the archive tree for all ID strings (case-normalized).
     Used by id mint to verify non-existence without a built index.
+
+    `but` is one file to pass by: the list of drafts a command is working
+    from, whose noted ids say nothing of what is in the archive.
 
     Every mint pays for this scan, so it skips the archive-root folders
     that never hold a record's own ID (issue #291: in a large archive it
@@ -15446,6 +15450,8 @@ def scan_ids_in_tree(archive_root: str | Path) -> set[str]:
     for rel, entry in _scan_entries(
             root, lambda name: os.path.splitext(name)[1] in _ID_SCAN_SUFFIXES,
             _ID_SCAN_SKIP_DIRS):
+        if but is not None and entry.name == Path(but).name and os.path.samefile(entry.path, but):
+            continue
         st = _entry_stat(entry)
         hit, ids = cache.get(rel, st)
         if hit and isinstance(ids, str):
@@ -29078,6 +29084,13 @@ def _people_files(archive_root: str | Path) -> dict[str, list[Path]]:
     if kept is not None:
         kept[root] = files
     return files
+
+
+def list_person_file(archive_root: str | Path, person_id: str, path: Path | None) -> None:
+    """Inside `listing_people_once`: count `path` as this person's record too,
+    or, with None, no longer. For `fha claim new --from-file`, whose new people
+    lie in a temporary folder while the facts about them are checked."""
+    _people_files(archive_root)[normalize_id(person_id)] = [] if path is None else [path]
 
 
 def find_person_record_path(
