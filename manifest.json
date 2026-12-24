@@ -13,7 +13,7 @@
     {
       "path": ".agents/skills/_STANDARD.md",
       "category": "operating",
-      "sha256": "1b70deaee680dd3c3d47a6ee12447b43b3938ecf028ddd1eff5a8f91492ece47",
+      "sha256": "2b6b9ccbe25c432d91ff99c7dca76c34fb3ab4b84e9766216d25f38db354d6bc",
       "spec_version": "2.97",
       "src": ".claude/skills/_STANDARD.md"
     },
@@ -335,7 +335,7 @@
     {
       "path": ".agents/skills/write-biography/import-biography.md",
       "category": "operating",
-      "sha256": "fb08242389bfbabc76f4157e3392483697936bc80c21c15fab1a808eb50cbb08",
+      "sha256": "f4fb5c226a48cf337cd18a07f48c34db20eb3070826e8a2149ed3b9e2ed9fb93",
       "spec_version": "2.97",
       "src": ".claude/skills/write-biography/import-biography.md"
     },
@@ -376,7 +376,7 @@
     {
       "path": ".claude/skills/_STANDARD.md",
       "category": "operating",
-      "sha256": "1b70deaee680dd3c3d47a6ee12447b43b3938ecf028ddd1eff5a8f91492ece47",
+      "sha256": "2b6b9ccbe25c432d91ff99c7dca76c34fb3ab4b84e9766216d25f38db354d6bc",
       "spec_version": "2.97"
     },
     {
@@ -652,7 +652,7 @@
     {
       "path": ".claude/skills/write-biography/import-biography.md",
       "category": "operating",
-      "sha256": "fb08242389bfbabc76f4157e3392483697936bc80c21c15fab1a808eb50cbb08",
+      "sha256": "f4fb5c226a48cf337cd18a07f48c34db20eb3070826e8a2149ed3b9e2ed9fb93",
       "spec_version": "2.97"
     },
     {
