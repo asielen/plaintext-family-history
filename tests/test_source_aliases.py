@@ -221,7 +221,7 @@ class MoreAcceptsARetiredIdTests(InboxFilingTestCase):
         rc, _out, err = self._run(str(primary), '--more', str(old_page), 'page-2')
 
         self.assertEqual(rc, EXIT_ERRORS)
-        self.assertIn('already listed', err)
+        self.assertIn('is on this source already', err)
         self.assertTrue(old_page.is_file())
         self.assertEqual(record.read_text(encoding='utf-8'), before)
 
@@ -240,7 +240,7 @@ class MoreAcceptsARetiredIdTests(InboxFilingTestCase):
         rc, _out, err = self._run(str(primary), '--more', str(page), 'page-2')
 
         self.assertEqual(rc, EXIT_ERRORS)
-        self.assertIn('already listed', err)
+        self.assertIn('is on this source already', err)
         self.assertTrue(page.is_file())
         self.assertEqual(record.read_text(encoding='utf-8'), before)
 

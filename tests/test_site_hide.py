@@ -442,7 +442,7 @@ class VerbTests(_Copy):
         self.put(THOMAS_FILE, HIDE_TWO, HIDE_TWO + 'site:\n  hide: [lifemap, timeline, stories]\n')
         code, out = _run(self.root, 'unhide', THOMAS, 'lifemap', 'stories')
         self.assertEqual(code, 0, out)
-        self.assertIn(' undo 1\n', out)       # `fha site hide` would put back only one of the two
+        self.assertIn(' undo 1 ', out)       # `fha site hide` would put back only one of the two
         self.assertNotIn(' site hide ', out)
         self.assertIn('Taken out: lifemap', out)
         code, out = _run(self.root, 'unhide', THOMAS, 'timeline')

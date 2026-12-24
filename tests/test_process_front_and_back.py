@@ -42,6 +42,10 @@ class FrontAndBack(PhotoKindBase):
         res, out, err = self.ingest()
         self.assertEqual(res.exit_code, EXIT_CLEAN, out + err)
 
+    @property
+    def root(self) -> str:
+        return f' --root {shell_quote(str(self.archive))}'
+
     def notes(self, stem: str) -> Path:
         return self.inbox / f'{stem}.notes.md'
 
@@ -275,8 +279,9 @@ class FrontAndBack(PhotoKindBase):
                                      source_type='letter', slug=None, title=None, source_date=None, dry_run=True)
 
     def run_printed(self, said: str, ending: str, naming: str = '') -> tuple[int, str]:
-        """Run the one command in the output that ends so (and names that file), as he would paste it."""
-        [command] = [c for c in re.findall(r'`([^`]+)`', said) if c.endswith(ending) and naming in f' {c} ']
+        """Run the one command in the output that ends so, before its `--root`, (and names that file),
+        as he would paste it."""
+        [command] = [c for c in re.findall(r'`([^`]+)`', said) if c.endswith(ending + self.root) and naming in f' {c} ']
         self.assertTrue(command.startswith(f'{fha_launcher()} process '), command)
         words = shlex.split(command.removeprefix(f'{fha_launcher()} process '))
         rc, out, err = self.run_process(*words, *(['--yes'] if len([w for w in words if '/' in w]) > 1 else []))
@@ -289,7 +294,7 @@ class FrontAndBack(PhotoKindBase):
                 for file in (f'{name}-front.jpg', f'{name}-back.pdf', 'farm.jpg'):
                     self.put(f'inbox/{file}', b'%PDF-1.4 back' if file.endswith('.pdf') else picture(file))
                 _rc, said, _err = self.run_process('inbox/*', '--dry-run')
-                self.assertIn(f'process {shell_quote(f"inbox/{name}-front.jpg")} --type letter`', said)
+                self.assertIn(f'process {shell_quote(f"inbox/{name}-front.jpg")} --type letter{self.root}`', said)
                 rc, said = self.run_printed(said, '--type letter')
                 self.assertEqual((rc, self.filed()), (EXIT_CLEAN, [[f'{name}-front.jpg', f'{name}-back.pdf']]), said)
                 self.assertTrue((self.inbox / 'farm.jpg').is_file())

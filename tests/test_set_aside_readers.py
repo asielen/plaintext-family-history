@@ -176,7 +176,7 @@ class ReadSetAsideTests(_SetAsideArchive):
         # back in the archive, which ends no list. Edwin's record is there.
         self.write(f'people/curated/pryor__nora_{NORA}.md', _person(NORA, 'Nora Pryor'))
         manifest, photo = f'{FOLDER}/MANIFEST.md', 'photos/pryor/nora.jpg'
-        for extra, held in (({'photos_held': [photo, None]}, (photo,)), ({'photos_held': photo}, None),
+        for extra, held in (({'photos_held': [photo, None, photo]}, (photo,)), ({'photos_held': photo}, None),
                             ({'photos_held': None}, ()), ({'Photos_held': [photo]}, ()), ({}, ())):
             with self.subTest(extra):
                 self.write(manifest, _lib.set_aside_manifest_block(

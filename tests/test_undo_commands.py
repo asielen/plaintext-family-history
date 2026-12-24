@@ -366,6 +366,9 @@ CHANGES = {
         Row(f'process {POEM} --more inbox/page-two.txt transcript', put('inbox/page-two.txt', LETTER)),
         Row(f'process refile {POEM} --to photos --yes',
             stays_home(f'documents/creative-work/the-evening-freight_{POEM}.txt')),
+        Row(f'process refile {POEM} --to photos --dest Poems --yes', change(     # another record lists it too
+            f'sources/census/1880-census-fairview-hartley-household_{CENSUS_1880}.md', 'files:\n',
+            f'files:\n  - file: documents/creative-work/the-evening-freight_{POEM}.txt\n    role: page-2\n')),
         Row('capture --path "D:/Pictures/the mill.jpg" --note "The mill in the flood."'),
         Row('reconcile', move(f'documents/creative-work/the-evening-freight_{POEM}.txt',
                               f'documents/poems/the-evening-freight_{POEM}.txt')),
