@@ -2861,7 +2861,8 @@ def run_report(
             documents_note = (
                 'The nightly job last finished its look through the document folders '
                 f'{last_check.when_text(old_look)}, so this report looked through them itself, '
-                'which takes longer. To see what stops the job: `fha index --catch-up`.')
+                'which takes longer. `fha index --catch-up` finishes the look now, or names what '
+                'stands in its way.')
         closing_note = index_rebuild_reminder(archive_root)
         put_right = index_rounds(archive_root).get('put_right', 0)
         put_right_note = index_put_right_text(put_right) if put_right else ''

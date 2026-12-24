@@ -1880,9 +1880,17 @@ def away_text(archive_root: Path, fha_config: dict, names) -> str:
     else:
         holds = (f'The index keeps what it had from {listing(kept)}. It has nothing from '
                  f'{listing(lost)} now, so search does not find that. ')
+    emptied = []
+    for name, alias in reach.root_names().items():
+        with contextlib.suppress(OSError):
+            if name in names and _is_empty(reach.place(alias)):
+                emptied.append(name)
     return (f'Could not be reached, and so not looked through: {listing(names)}. {holds}'
             'Connect the drive, or let the cloud folder sync (a folder that has moved needs its '
-            'new place under `roots:` in fha.yaml), and the next `fha report` reads it again.')
+            'new place under `roots:` in fha.yaml), and the next `fha report` reads it again.'
+            + (f' Or, if you emptied {listing(emptied)} yourself, put a file in there, a short note '
+               'for example: the next `fha report` then takes the old files as deleted.'
+               if emptied else ''))
 
 
 def _index_has_from(archive_root: Path, reach: _Reach, names: list[str]) -> list[str]:

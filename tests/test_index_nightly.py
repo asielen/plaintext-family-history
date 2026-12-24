@@ -566,6 +566,33 @@ class OutOfReachTests(ArchiveCase):
         self.assertGreater(self.found(self.WORD), 0)
         assert_matches_full_rebuild(self, self.root)
 
+    def test_a_folder_he_emptied_himself(self) -> None:
+        said = f'Or, if you emptied documents ({self.drive.as_posix()}) yourself, put a file in there'
+        self.unplug()
+        self.assertNotIn('emptied', self.catch_up()[1])      # it is not there at all
+        self.drive.mkdir()
+        self.assertIn(said, self.catch_up()[1])
+        self.assertIn(said, self.fha_index()[1])
+        (self.drive / 'emptied.txt').write_text('Moved to the attic.\n', encoding='utf-8')
+        self.assertNotIn('Could not be reached', self.report())
+        code, text = self.catch_up()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.found(self.WORD), 0)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_after_one_night_without_the_drive_catch_up_finishes_the_look(self) -> None:
+        # What docs/TROUBLESHOOTING.md says of a report that is slow again.
+        self.unplug()
+        self.catch_up()
+        self.plug_in()
+        said = 'The nightly job last finished its look'
+        text = self.report()
+        self.assertIn(said, text)
+        self.assertIn('`fha index --catch-up` finishes the look now', text)
+        code, text = self.catch_up()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn(said, self.report())
+
     LOST = 'The index has nothing from there now, so search does not find it.'
 
     def fha_index(self, *more: str) -> tuple[int, str]:
