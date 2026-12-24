@@ -552,6 +552,7 @@ class Round:
             made_up_exiftool.last = None
             with trouble, undo.recording(['test', str(n)], archive_root=self.root,
                                          quiet=True) as recorder:
+                time.sleep(.02)               # the clock that files are dated by is a little behind
                 while things > 0:
                     now, things = self.rng.choice((1, 1, 2, 4)), things - 1
                     if not in_parts:
@@ -598,14 +599,14 @@ class Round:
     def carry(self, n: int, redo: bool, before: dict, after: dict) -> None:
         """Take change `n` back or put it back again, through all the trouble."""
         what, before = f'{"redo" if redo else "undo"} {n}', dict(before)
-        looks = not redo and n in self.lost
+        looks, stays = not redo and n in self.lost, []
         if looks:
             self.he_makes_way(n, after)
         for left in (3, 2, 1, 0):
             if left < 3:
                 history = undo._History(self.root)
                 if history.undone(n) != redo and not history.cut_off(n):
-                    self.compare(after, photograph(self.root), f'{what}, which was done', before)
+                    self.compare(after, photograph(self.root), f'{what}, which was done', before, stays=stays)
                     return                    # it went off after the last file
                 self.settled = self.settled or bool(history.cut_off(n))
             plan = undo.plan_undo(self.root, n, redo=redo)
@@ -619,6 +620,7 @@ class Round:
             if not (plan.data['what'] or plan.data['staying'] or plan.data['nothing_left']
                     or plan.data['state'].startswith('partly')):
                 self.fail(f'{what}: he is not shown what will happen')
+            stays += plan.data['staying']
             trouble, result = contextlib.nullcontext(), None
             if left and self.trouble != 'none':
                 trouble = Trouble(self.trouble, self.rng)
@@ -630,7 +632,9 @@ class Round:
                     # He changes his mind.
                     result = undo.run_undo(self.root, n, redo=not redo)
                     if not result.ok and 'cut off has been finished' in result.messages[0].text:
-                        continue              # past the point of return, so it went on to the end
+                        self.compare(after, photograph(self.root), f'{what}, past the point of return', before,
+                                     stays=result.messages[0].text.splitlines())
+                        return
                     if not result.ok:
                         self.fail(f'the other way about: {result.messages[0].text}')
                     if undo._History(self.root).undone(n) != redo:

@@ -3957,8 +3957,9 @@ def _carry(history: _History, n: int, redo: bool) -> list[str]:
         history.settle_newer(n)
     except (_Refused, OSError) as e:
         why = str(_unread(e) if isinstance(e, OSError) else e)
-        raise _Refused(settled + why.replace('Nothing was', 'Nothing else was') if settled
-                       else why) from e
+        if settled:
+            why = '\n'.join([settled, *stayed_then, why.replace('Nothing was', 'Nothing else was')])
+        raise _Refused(why) from e
     more, spoiled = history.places.read_again(log.changed()), '. '.join(_damage(log).values())
     recorder = _Recorder(['undo', str(n)], archive_root=history.archive_root, undo_of=n,
                          ending='.redo' if redo else '.undo')
@@ -4039,13 +4040,13 @@ def _settle_cut_off(history: _History, n: int) -> tuple[str, list[str]]:
             if begun.finishing is not None:
                 stayed = _finish_up(_Plan(of, **begun.finishing))
                 begun.finish(stub='a file was too big to keep')
-                said = 'The undo that was cut off has been finished.\n'
+                said = 'The undo that was cut off has been finished.'
             else:
                 recorder = _Recorder(begun.head.get('words', ()), undo_of=n, ending=found)
                 try:
                     recorder.go_on(begun)
                     stayed = _put_back(recorder)
-                    said = 'The undo that was cut off has been put right first.\n'
+                    said = 'The undo that was cut off has been put right first.'
                 finally:
                     recorder.close()
         except (_Changed, OSError, KeyboardInterrupt) as e:

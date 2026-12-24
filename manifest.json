@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.97",
-  "generated": "2026-12-23",
+  "generated": "2026-12-24",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -2871,7 +2871,7 @@
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "f774783d3a48722485b3443ff3ff47caecc187d93ec320549342d249cb5741a4",
+      "sha256": "07e695c5d16d9a97dcdfada2148f466bffa0a946037c586d74b6a7d37f5dc41a",
       "spec_version": "2.97",
       "src": "tools/undo.py"
     },
