@@ -43615,17 +43615,24 @@ def index_pending_note(archive_root: str | Path) -> str | None:
 # (`.cache/index_rounds.json`), as one flat mapping. Every value is about the
 # index beside it; a missing one means "never", so a lost file only costs work
 # done again.
-#   documents - when the nightly job last looked through all document folders
-#   rebuilt   - when the last full rebuild began
+#   documents - when the nightly job last looked through all document folders,
+#               and `fha report` may go by that look
+#   documents_before - when it last did, once a later look failed or could not
+#               reach every folder: only told, never gone by
 #   part      - which of the thirty parts of the records the nightly job reads next
-#   proven    - when it last came to the end of the thirtieth
+#   read_0 … read_29 - when it began to read each part
+#   proven    - since when it has read every record again: the oldest of those
+#               thirty, once all are there
 #   put_right - how many files' rows it put right since the last report
+# One more is kept in the index itself, since nothing would do that work again
+# if it were lost:
+#   rebuilt   - when the last full rebuild began (`INDEX_REBUILT_KEY` in `meta`)
 _INDEX_ROUNDS_FILE = 'index_rounds.json'
+INDEX_REBUILT_KEY = 'rebuilt'
 _REBUILD_OLD_DAYS = 60
 
 
-def index_rounds(archive_root: str | Path) -> dict:
-    """The notes of the last rounds; {} when there are none to read."""
+def _index_rounds_file(archive_root: str | Path) -> dict:
     try:
         notes = json.loads(read_text_waiting(Path(archive_root) / '.cache' / _INDEX_ROUNDS_FILE))
     except (OSError, ValueError):
@@ -43635,12 +43642,37 @@ def index_rounds(archive_root: str | Path) -> dict:
     return {key: value for key, value in notes.items() if type(value) in (int, float)}
 
 
-def note_index_rounds(archive_root: str | Path, **notes: float) -> None:
-    """Change these notes and keep the others. A note that cannot be written is
-    let go: the round it is about is then done again."""
+def _index_rebuilt(archive_root: str | Path) -> dict:
+    """{'rebuilt': when the index was last rebuilt in full}, as the index says
+    itself; {} when it does not say."""
+    db_path = Path(archive_root) / '.cache' / 'index.sqlite'
+    if not db_path.is_file():
+        return {}
+    try:
+        conn = sqlite3.connect(sqlite_readonly_uri(db_path), uri=True)
+        try:
+            row = conn.execute('SELECT value FROM meta WHERE key=?', (INDEX_REBUILT_KEY,)).fetchone()
+        finally:
+            conn.close()
+        return {INDEX_REBUILT_KEY: float(row[0])} if row else {}
+    except (sqlite3.Error, ValueError):
+        return {}
+
+
+def index_rounds(archive_root: str | Path) -> dict:
+    """The notes of the last rounds, and when the index was last rebuilt in
+    full; {} when there are none to read."""
+    return _index_rounds_file(archive_root) | _index_rebuilt(archive_root)
+
+
+def note_index_rounds(archive_root: str | Path, **notes: float | None) -> None:
+    """Change these notes and keep the others; None takes a note out. A note
+    that cannot be written is let go: the round it is about is then done again."""
+    kept = {key: value for key, value in (_index_rounds_file(archive_root) | notes).items()
+            if value is not None}
     try:
         write_text_exact_atomic(Path(archive_root) / '.cache' / _INDEX_ROUNDS_FILE,
-                                json.dumps(index_rounds(archive_root) | notes, sort_keys=True))
+                                json.dumps(kept, sort_keys=True))
     except OSError:
         pass
 
@@ -43649,8 +43681,9 @@ def index_rebuild_reminder(archive_root: str | Path) -> str:
     """One plain line when the last full rebuild of the index is more than
     sixty days old, else ''. A quick update can miss a change nobody thought
     of, and only a full rebuild reads every record again; or the nightly job,
-    a part each night: nothing is said while it has gone through all of them
-    in those sixty days."""
+    a part each time: nothing is said while it has read every one of them in
+    those sixty days. A job that runs once a week needs 210 days for that, so
+    it does not count."""
     notes = index_rounds(archive_root)
     rebuilt = notes.get('rebuilt')
     if rebuilt is None:

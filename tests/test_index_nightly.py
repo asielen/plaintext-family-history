@@ -88,6 +88,14 @@ class ArchiveCase(unittest.TestCase):
         finally:
             conn.close()
 
+    def rebuilt(self, days_ago: float) -> None:
+        """Say in the index that its last full rebuild was so long ago."""
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        with conn:
+            conn.execute('INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)',
+                         (_lib.INDEX_REBUILT_KEY, repr(time.time() - days_ago * DAY)))
+        conn.close()
+
     def living(self, pid: str = THOMAS) -> str:
         return self.ask('SELECT living FROM persons WHERE id=?', pid)[0][0]
 
@@ -330,9 +338,6 @@ class RebuildReminderTests(ArchiveCase):
 
     WORDS = 'The index was last rebuilt in full'
 
-    def rebuilt(self, days_ago: float) -> None:
-        _lib.note_index_rounds(self.root, rebuilt=time.time() - days_ago * DAY)
-
     def lines(self) -> list[tuple[str, int]]:
         """(the line, its place from the end) in the report, and in doctor."""
         out = []
@@ -371,6 +376,15 @@ class RebuildReminderTests(ArchiveCase):
         conn.close()
         quietly(index.update_index, self.root, self.config, changed=True, dry_run=True)
         self.assertGreater(time.time() - _lib.index_rounds(self.root)['rebuilt'], 69 * DAY)
+
+
+    def test_the_date_outlives_the_notes_of_the_rounds(self) -> None:
+        self.rebuilt(75.5)
+        notes = self.root / '.cache' / 'index_rounds.json'
+        for damage in (lambda: notes.unlink(missing_ok=True),
+                       lambda: notes.write_text('{"part": ', encoding='utf-8')):
+            damage()
+            self.assertIn(f'{self.WORDS} 75 days ago, on ', _lib.index_rebuild_reminder(self.root))
 
 
 class PartEachNightTests(ArchiveCase):
@@ -566,14 +580,32 @@ class PartEachNightTests(ArchiveCase):
         self.assertEqual(_lib.index_pending_count(self.root), (0, False))
 
     def test_the_rounds_take_the_place_of_a_full_rebuild(self) -> None:
-        long_ago = time.time() - 90 * DAY
-        _lib.note_index_rounds(self.root, rebuilt=long_ago)
+        self.rebuilt(90)
         self.rounds(index._PARTS - 1)
         self.assertTrue(_lib.index_rebuild_reminder(self.root))
         self.rounds(1)
         self.assertEqual(_lib.index_rebuild_reminder(self.root), '')
         _lib.note_index_rounds(self.root, proven=time.time() - 61 * DAY)   # the job has stopped
         self.assertIn('90 days ago', _lib.index_rebuild_reminder(self.root))
+
+
+    def rounds_every(self, days: float, count: int) -> list[float]:
+        """Do a round every so many days; on which days a reminder came."""
+        now, said = time.time(), []
+        for n in range(count):
+            with mock.patch.object(time, 'time', return_value=now + n * days * DAY):
+                self.rounds(1)
+                if _lib.index_rebuild_reminder(self.root):
+                    said.append(n * days)
+        return said
+
+    def test_rounds_too_far_apart_do_not_silence_the_reminder(self) -> None:
+        # Once a week, all thirty parts take 210 days and the reminder says sixty.
+        said = self.rounds_every(7, 40)
+        self.assertEqual(said, [day for day in range(0, 280, 7) if day > 60])
+
+    def test_a_night_missed_now_and_then_brings_no_reminder(self) -> None:
+        self.assertEqual(self.rounds_every(1.4, 95), [])
 
 
 _asked: list[Path] = []

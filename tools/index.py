@@ -88,6 +88,7 @@ from _lib import (
     index_pending_count,
     index_pending_note,
     index_put_right_text,
+    INDEX_REBUILT_KEY,
     index_rounds,
     note_index_rounds,
     index_merge_survivors,
@@ -3263,6 +3264,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             # sources whose files moved (`_roots_stamp`).
             _set_meta(conn, _ROOTS_KEY, _roots_stamp(fha_config))
             _set_meta(conn, _SHARED_IDS_KEY, json.dumps(sorted({rid for *_, rid in taken})))
+            _set_meta(conn, INDEX_REBUILT_KEY, repr(began))
     finally:
         # Without this, every build_index call leaks one open sqlite3.Connection
         # (the `with conn:` context manager only commits/rolls back - it never
@@ -3346,7 +3348,6 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     if not preview:
         # A full rebuild settles everything a quick update left for it.
         pending_rebuild_clear(archive_root, INDEX_PENDING_TARGET)
-        note_index_rounds(archive_root, rebuilt=began)
     return Result(
         exit_code=EXIT_WARNINGS if warned else EXIT_CLEAN,
         data={
@@ -4244,6 +4245,7 @@ def _prove_part(archive_root: Path, fha_config: dict) -> int:
 
     A file saved while this runs is not counted: its rows were right until
     then, and the list of read files says whether they are now."""
+    began = time.time()
     part = _next_part(archive_root)
     db_path = archive_root / '.cache' / 'index.sqlite'
     files, always = _tonights_part(archive_root, part)
@@ -4263,11 +4265,13 @@ def _prove_part(archive_root: Path, fha_config: dict) -> int:
         after = _rows_of_files(db_path, compared)
         wrong = sum(before[rel] != after[rel] and file_stamp(archive_root / rel) == stamp
                     for rel, stamp in compared.items())
-    notes = {'part': (part + 1) % _PARTS,
-             'put_right': index_rounds(archive_root).get('put_right', 0) + wrong}
-    if part == _PARTS - 1:
-        notes['proven'] = time.time()
-    note_index_rounds(archive_root, **notes)
+    done = index_rounds(archive_root) | {f'read_{part}': began}
+    read = [done.get(f'read_{n}') for n in range(_PARTS)]
+    note_index_rounds(archive_root, **{
+        'part': (part + 1) % _PARTS, f'read_{part}': began,
+        'put_right': done.get('put_right', 0) + wrong,
+        # Every record has been read again since the oldest of the thirty.
+        'proven': None if None in read else min(read)})
     return wrong
 
 
