@@ -134,6 +134,8 @@ _PAGES_READ, _NEAR_READ = 200, 10
 _SAME_KIND = {'census': ('census', 'residence'), 'residence': ('residence', 'census')}
 _ONCE = ('birth', 'baptism', 'death', 'burial')      # these happen once in a life
 _COUPLE = ('marriage', 'divorce')
+# A sound-alike with a birth, baptism, death or burial this many years off or fewer is always shown.
+_NEAR_YEARS = 2
 _LEFT_OUT = ('rejected', 'superseded')
 _NEW, _GUESS, _PARTNER = 'new-record', 'estimate', 'p-zzzzzzzzzz'   # stand-ins in the date rules
 _VERB = {'birth': 'born', 'baptism': 'baptised', 'death': 'died', 'burial': 'buried'}
@@ -687,6 +689,24 @@ class _Brief:
             c['type'] in _ONCE and claim_has_dates(*_bounds(c)) and compare.claim_about_fact(
                 pid, c['type'], c['type'], c['people']) for c in claims)
 
+    def _near_in_years(self, pid: str, record: dict, part: str) -> bool:
+        """Does a birth, baptism, death or burial of this person's own, or an
+        estimate of one, lie within `_NEAR_YEARS` of the date asked about? For
+        somebody's own birth or death only that fact counts, a baptism for a
+        birth and a burial for a death: being born in the year another person
+        died tells nothing."""
+        if not record['date']:
+            return False
+        facts = ('birth', 'death')
+        if part == 'own' and record['kind'] in _ONCE:
+            facts = (compare._fact_of_type(record['kind']),)
+        row, asked = self.lists.persons[pid], edtf_bounds(record['date'])
+        dates = [_bounds(c) for c in self.claims_of(pid) for fact in facts
+                 if c['type'] in compare._FACT_TYPES[fact] and not c['negated']
+                 and compare.claim_about_fact(pid, fact, c['type'], c['people'])]
+        dates += [edtf_bounds(str(row[f])) for f in facts if row[f] and is_valid_edtf(str(row[f]))]
+        return any(_years_off(d, asked) <= _NEAR_YEARS for d in dates)
+
     def _entry(self, pid: str, record: dict, part: str, place: dict | None, match: str, written: str = '') -> dict:
         why, because = self._misfit(pid, record, part)
         once = part == 'own' and record['kind'] in _ONCE
@@ -762,9 +782,14 @@ class _Brief:
             sure[0]['sure'] = True
             carry.sort(key=lambda e: not e['sure'])
         sounding = ranked({p: v for p, v in alike.items() if p not in married})
-        # Somebody who only sounds alike and does not fit is counted, unless nobody else is
-        # near the name and what does not fit is the very date asked about.
-        kept = [e for e in sounding if e['fits'] or (e['another_date'] and not carry and not by_marriage)]
+        # Somebody who only sounds alike and does not fit is counted, unless a birth or a death of
+        # theirs is near the date asked about, or nobody else is near the name and what does not
+        # fit is that very date.
+        kept = []
+        for e in sounding:
+            e['near'] = self._near_in_years(e['id'], record, part)
+            if e['fits'] or e['near'] or (e['another_date'] and not carry and not by_marriage):
+                kept.append(e)
         out = {'asked': name, 'part': part, 'carry': carry, 'by_marriage': by_marriage, 'alike': kept,
                'alike_misfits': len(sounding) - len(kept), 'named_in': self.named_in(name, short),
                'cannot_compare': refusal or ''}
@@ -904,7 +929,8 @@ class _Brief:
         ones). They are those of everyone who has the name and fits, and of
         whoever has a birth or a death on file under another date. When some have the
         name, those who only sound alike or married into it count with what can be
-        this very event. `same_event` is set on a claim that can be."""
+        this very event, and with a birth, baptism, death or burial near its date:
+        a burial tells of the death. `same_event` is set on a claim that can be."""
         new = edtf_bounds(record['date']) if record['date'] else None
         followed = dict.fromkeys(p for w in own for p in w['followed'])
         also = dict.fromkeys(p for w in own for p in w['also'] if p not in followed)
@@ -915,7 +941,9 @@ class _Brief:
             for c in self.claims_of(pid) + self.left_out_of(pid):
                 about, near = self._same_fact(pid, c, record)
                 may_be = pid not in otherwise and self._may_be_it(c, record, near) and self._together(c, own)
-                if not about or (pid in also and not may_be):
+                near_it = (record['kind'] in _ONCE and new and not c['negated']
+                           and _years_off(_bounds(c), new) <= _NEAR_YEARS)
+                if not about or (pid in also and not (may_be or near_it)):
                     continue
                 into = left_out if c['status'] in _LEFT_OUT else found
                 item = into.setdefault(c['id'], {**c, 'about': [], 'same_event': False,
@@ -1099,11 +1127,13 @@ class _Brief:
         for w in who:
             w['rest'] = {}
             for group, limit in (('carry', 'people'), ('by_marriage', 'people'), ('alike', 'alike')):
-                w['rest'][group] = [e['id'] for e in w[group][SHOWN[limit]:]]
-                w[f'more_{group}'] = len(w['rest'][group])
+                # A near birth or death is never cut.
+                rest = w['rest'][group] = [e['id'] for e in w[group][SHOWN[limit]:] if not e.get('near')]
+                cut = set(rest)
+                w[f'more_{group}'] = len(rest)
                 if group == 'alike':
                     w['more_alike'] += w.pop('alike_misfits')
-                w[group] = [{**e, **self.card(e['id'])} for e in w[group][:SHOWN[limit]]]
+                w[group] = [{**e, **self.card(e['id'])} for e in w[group] if e['id'] not in cut]
         shown = [e['id'] for w in who for group in ('carry', 'by_marriage', 'alike') for e in w[group]]
         followed = list(dict.fromkeys(p for w in who for p in w['followed']))
         questions, unread = self.questions(followed or list(dict.fromkeys(shown)))
@@ -1111,6 +1141,8 @@ class _Brief:
         for w in who:
             for e in w['carry']:
                 del e['held']
+            for e in w['alike']:
+                del e['near']
         keep = ('id', 'type', 'date_edtf', 'place_id', 'place_text', 'value', 'status', 'source_id', 'about', 'same_event',
                 'restricted', 'copies')
         return {'asked': record, 'here': here, 'who': who, 'where': where,

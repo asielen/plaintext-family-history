@@ -663,6 +663,87 @@ class NothingLeftOutTests(unittest.TestCase):
             self.assertIn('fha index', printed)
 
 
+ANNE, ANN, ANNA = 'p-a000000001', 'p-a000000002', 'p-a000000003'
+EASTON, FAIRVIEWER, JOHN_HENRY = 'p-s000000001', 'p-s000000002', 'p-s000000003'
+MARY, POLLY = 'p-s000000004', 'p-s000000005'
+
+
+def _near_names(folder: str) -> Path:
+    """Two women whose names sound alike, and two men of one name."""
+    root = Path(folder) / 'archive'
+    _write(root, 'fha.yaml', 'roots: {}\n')
+    _person(root, ANNE, 'Anne Tolley')
+    _person(root, ANN, 'Ann Tolley')
+    _person(root, ANNA, 'Anna Tolley')
+    _person(root, EASTON, 'John Smithers')
+    _person(root, FAIRVIEWER, 'John Smithers')
+    _person(root, JOHN_HENRY, 'John Henry Smithers')
+    _person(root, MARY, 'Mary Ogden')
+    _person(root, POLLY, 'Polly Ogden', 'living: false\nname_variants:\n  - Mary Ogden\n')
+    _source(root, 1, 'Tolley register', '', [
+        _claim(1, 'death', 'Ann died', f'deceased: {ANN}', '1888-04-01'),
+        _claim(2, 'death', 'Anna died', f'deceased: {ANNA}', '1858'),
+        _claim(3, 'baptism', 'Ann baptised', f'child: {ANN}', '1820-05-01')])
+    _source(root, 2, 'Smithers papers', '', [
+        _claim(10, 'birth', 'John born', f'child: {EASTON}', '1850'),
+        _claim(11, 'residence', 'John in Easton', f'subject: {EASTON}', '1885', '  place_text: Easton\n'),
+        _claim(12, 'residence', 'John in Fairview', f'subject: {FAIRVIEWER}', '1885', '  place_text: Fairview\n'),
+        _claim(13, 'birth', 'Mary born', f'child: {MARY}', '1850')])
+    _index(root)
+    return root
+
+
+class NearNamesTests(unittest.TestCase):
+    """A sound-alike whose death may be this one, and "=" beside a namesake."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.root = _near_names(cls._tmp.name)
+
+    def ask(self, **record) -> dict:
+        return _ask(self.root, record)[0]
+
+    def test_a_sound_alike_who_died_a_year_before_is_said_and_clashes(self) -> None:
+        a = self.ask(who=['Anne Tolley'], year='1889', kind='death')
+        self.assertEqual(_ids(a['who'][0]['carry']), [ANNE])
+        self.assertEqual(_ids(a['who'][0]['alike']), [ANN])      # Anna, thirty years off, stays out
+        self.assertEqual(a['who'][0]['more_alike'], 1)
+        self.assertEqual([c['id'] for c in a['said']], ['c-h000000001'])
+        self.assertEqual([(c['person'], c['claims']) for c in a['clashes']], [(ANN, ['c-h000000001'])])
+        code, out, _err = _quietly(fha.main, ['brief', '--root', str(self.root), '--who', 'Anne Tolley',
+                                              '--year', '1889', '--kind', 'death'])
+        self.assertEqual(code, 0)
+        self.assertIn(f'under another date: {ANN} Ann Tolley (sounds alike), died 1 April 1888', out)
+
+    def test_two_years_is_near_and_three_is_not(self) -> None:
+        for year, near in (('1890', [ANN]), ('1891', []), ('1886', [ANN]), ('1885', [])):
+            with self.subTest(year=year):
+                a = self.ask(who=['Anne Tolley'], year=year, kind='death')
+                self.assertEqual((_ids(a['who'][0]['alike']), [c['person'] for c in a['clashes']]), (near, near))
+
+    def test_a_burial_counts_for_a_death_and_does_not_clash_with_it(self) -> None:
+        a = self.ask(who=['Anne Tolley'], year='1889', kind='burial')
+        self.assertIn(ANN, _ids(a['who'][0]['alike']))
+        self.assertEqual([c['id'] for c in a['said']], ['c-h000000001'])
+        self.assertEqual(a['clashes'], [])
+
+    def test_a_baptism_counts_for_a_birth(self) -> None:
+        a = self.ask(who=['Anne Tolley'], year='1819', kind='birth')
+        self.assertIn(ANN, _ids(a['who'][0]['alike']))
+        self.assertEqual(([c['id'] for c in a['said']], a['clashes']), (['c-h000000003'], []))
+
+    def test_a_sound_alike_dead_just_before_a_census_is_listed(self) -> None:
+        alike = self.ask(who=['Anne Tolley'], year='1889', kind='census')['who'][0]['alike']
+        self.assertEqual([(e['id'], e['why_not']) for e in alike], [(ANN, 'dead before, died 1 April 1888')])
+
+    def test_a_near_death_is_not_cut_from_a_long_list(self) -> None:
+        with mock.patch.dict(brief.SHOWN, alike=0):
+            who = self.ask(who=['Anne Tolley'], year='1889', kind='burial')['who'][0]
+        self.assertEqual((_ids(who['alike']), who['rest']['alike']), ([ANN], [ANNA]))
+
+
 class AskedWrongTests(unittest.TestCase):
 
     def refused(self, raw: object, *wanted: str) -> None:
