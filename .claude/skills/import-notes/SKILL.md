@@ -1,15 +1,7 @@
 ---
 name: import-notes
 description: >
-  Run when the human hands over a pile of freeform research notes: "import my old notes", "sort this
-  notes file into the archive", "here's everything I jotted down over the years", "I found my old
-  research notebook". Chunks the pile, proposes a home for each chunk under the routing rule (evidence
-  someone asserted → inbox → source; a thing to find out → open question; a testable belief → a
-  working answer on that question; a search already run → research log; everything else →
-  notes/research/), and writes each chunk only on the human's confirmation. Drafts no claims:
-  evidence gets its claims later through process-source and review-claims. Never deletes or rewrites
-  the original notes; a scraps file is dissolved only on an explicit say-so after everything in it
-  has landed.
+  "Import my old notes", "sort out this folder of research notes", "here's a page I typed years ago". Sorts his own loose notes into the archive, each piece to its place: what people told him, questions, guesses and searches already run. His wording is kept, and his own file is never changed.
 ---
 
 # import-notes
@@ -81,11 +73,3 @@ Intake for legacy notes. The archive has a home for every kind of research paper
 - Any record ID written into prose is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured slots (a `refs:` list, tool arguments), per _STANDARD.md §11. A stub sidecar's `people:` holds names, never p-ids (a stub is pre-source).
 - `source_type:` hints come from the controlled vocabulary (`letter`, `interview`, `book`, `website`, `artifact`, `other`, …). `fha process` refuses an out-of-vocabulary hint, so a mistyped type would stall the hand-off to `process-source`.
 - Prose written into `notes/research/`, a question's context or a working answer keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- A messy, multi-topic notes file imports in a session on `example-archive`: chunked on natural seams, each chunk proposed a home under the routing rule with names resolved to IDs, the human's grouped ruling captured, and every confirmed chunk written in its home's SPEC format.
-- Evidence lands in `inbox/` (the whole file in keep mode, attributed chunk documents in scraps mode, each with sidecar hints) and is handed off to `process-source`, with **zero** claims drafted by this skill.
-- Imported questions, working answers and log entries carry `origin: human`, a dated import note and `[[ ]]`-wrapped IDs in prose; nothing duplicates an existing question or working answer, and every search landed in `notes/research-log.md`.
-- The original pile is byte-for-byte intact, with its resume state in a `{stem}.import.md` sidecar or a `notes/research/` scratch note, unless the human explicitly dissolved a fully filed throwaway scratch file.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).

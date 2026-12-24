@@ -130,6 +130,7 @@ from _lib import (
     strip_link_wrapper,
     fmt_id_display,
     index_merge_survivors,
+    merged_source_holder,
     normalize_place_text,
     PageTextCache,
     is_markup_text_file,
@@ -516,26 +517,6 @@ def _print_source_citation_sites(conn: sqlite3.Connection, sid: str, heading: st
     for site in sites:
         via = f'  (claim {site["claim"]})' if site['claim'] else ''
         print(f'    {site["path"]}:{site["line"]}{via}')
-
-
-def merged_source_holder(conn: sqlite3.Connection, sid: str) -> str | None:
-    """The source a merged-away S-id now belongs to, or None.
-
-    A source merged into another (SPEC §9) has no record of its own: its id
-    lives on in the kept record's `aliases:`, links to it still lead there,
-    and so does every lookup by id here (`fha find`, `--related`, `--json`
-    and the workbench pickers, which share `_bare_id_hit`). None when the id
-    is in no other source's aliases, or in more than one (that is for lint to
-    report, not for a lookup to guess)."""
-    try:
-        rows = conn.execute(
-            "SELECT DISTINCT a.canonical_id FROM aliases a JOIN sources s ON s.id = a.canonical_id "
-            "WHERE a.alias = ? AND a.canonical_id != ?",
-            (sid.lower(), sid)).fetchall()
-    except sqlite3.OperationalError:
-        # An index too old to hold the aliases table: no merge to follow.
-        return None
-    return rows[0][0] if len(rows) == 1 else None
 
 
 def _merged_source_line(sid: str, kept: str) -> str:

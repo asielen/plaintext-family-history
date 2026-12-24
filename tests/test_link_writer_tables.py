@@ -323,11 +323,12 @@ class OnePassPerRenameTests(unittest.TestCase):
     source read again. Each verb now asks for all of them at once."""
 
     # (name, passes allowed, the verb). A person merge asks twice: once for
-    # the lines it writes itself, once for the links across the archive.
+    # the lines it writes itself, once for the links across the archive. A
+    # person rename changes no claim link, so it asks for none.
     VERBS = [
         ('source merge', 1, lambda root, dry: source.run_source_merge(
             root, load_fha_yaml(root), 's-fa1234567b', 's-fb2345678c', dry_run=dry)),
-        ('person rename', 1, lambda root, dry: person.run_rename(
+        ('person rename', 0, lambda root, dry: person.run_rename(
             root, TOM, 'Thomas E. Hartley', dry_run=dry)),
         ('confirm merge', 2, lambda root, dry: confirm.run_confirm_merge(
             root, person_merged='p-fa7541e871', into=TOM, reason='one person', dry_run=dry)),
@@ -366,8 +367,9 @@ class OnePassPerRenameTests(unittest.TestCase):
             for dry in (True, False):
                 with self.subTest(name, dry_run=dry):
                     passes, _said, _files = self._run(verb, dry)
-                    self.assertGreater(passes, 0, 'the fixture links claims')
                     self.assertLessEqual(passes, allowed)
+                    if allowed:
+                        self.assertGreater(passes, 0, 'the fixture links claims')
 
     def test_the_preview_and_the_files_are_those_of_one_lookup_per_link(self):
         for name, allowed, verb in self.VERBS:
@@ -375,7 +377,8 @@ class OnePassPerRenameTests(unittest.TestCase):
                 with self.subTest(name, dry_run=dry):
                     _n, said, files = self._run(verb, dry)
                     old_n, old_said, old_files = self._run(verb, dry, one_by_one=True)
-                    self.assertGreater(old_n, allowed)
+                    if allowed:
+                        self.assertGreater(old_n, allowed)
                     self.assertEqual(said, old_said)
                     self.assertEqual(files, old_files)
 

@@ -1,11 +1,7 @@
 ---
 name: place-research
 description: >
-  Run when the human says "fill in Suwałki's history" / "what was this town like then?" / "flesh out this
-  place". Pulls the place's neighborhood, drafts dated `history:` entries, a short registry note and
-  longer prose for the place's page (context prose, loose citations OK, AI-DRAFT marked), links
-  `[[l-…]]`/`[[p-…]]`, and proposes registry entries for `fha confirm place` to write. Never edits
-  `places.yaml` coordinates without human confirmation, and never writes inside a page's generated lists.
+  "Fill in the town's history", "what was this town like then?", "which county was it in?", "add this place", "put it on the map". Researches one place and drafts its history and past names for him to approve.
 ---
 
 # place-research
@@ -104,10 +100,3 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
 - A `kind:` is a word from the list or from `place_kinds:`; a new word is proposed, never invented.
 - Any record ID written into place notes or history prose is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only in structured registry fields and tool arguments (_STANDARD.md §11).
 - Place notes, page prose and `history:` prose keep each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- Researching a place in a session on `example-archive` drafts dated `history:` with `[[l-…]]` links and proposes any registry write via `fha confirm place`.
-- Longer prose lands on the place's page inside `<!-- AI-DRAFT … -->` markers, the page made only on the human's yes, and the page's GENERATED regions are byte for byte as `fha views places` wrote them.
-- **No** coordinate in `places.yaml` is changed without an explicit human confirmation.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9), and `fha places lint` stays clean.
