@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
 import _lib  # noqa: E402
+import doctor  # noqa: E402
 import index as index_mod  # noqa: E402
 import photoindex  # noqa: E402
 import report  # noqa: E402
@@ -388,6 +389,56 @@ class PhotoTimesFromTheListingTests(_Archives):
         (away / 'far.jpg').write_bytes(b'x')
         entered = [f for f, _d, _e in _lib._walk_file_entries(photos)]
         self.assertEqual(sorted(entered), sorted([str(photos), str(photos / 'album')]))
+
+
+# ── Back scans ───────────────────────────────────────────────────────────────
+
+class BackScanFolderTests(_Archives):
+    def _check(self, root: Path):
+        lines: list[str] = []
+        doctor._check_orphaned_back_photos(root, CFG, lines, [])
+        return lines
+
+    def _work(self, name: str, n: int) -> tuple[int, int]:
+        root = self.archive(name, photos=n, sources=n, backs=True)
+        listed, asked = [], []
+        scandir, listdir, stat = os.scandir, os.listdir, os.stat
+        album = str(root / 'photos' / 'album')
+
+        def count(real, into, wanted):
+            def call(path='.', *args, **kwargs):
+                if wanted(str(path)):
+                    into.append(path)
+                return real(path, *args, **kwargs)
+            return call
+
+        with mock.patch('os.scandir', count(scandir, listed, lambda p: p == album)), \
+                mock.patch('os.listdir', count(listdir, listed, lambda p: p == album)), \
+                mock.patch('os.stat', count(stat, asked, lambda p: p.endswith('.jpg'))):
+            lines = self._check(root)
+        self.assertEqual(len(lines), n // 4)
+        return len(listed), len(asked)
+
+    def test_a_folder_is_listed_once_however_many_sources_use_it(self) -> None:
+        small_listed, small_asked = self._work('small', 8)
+        large_listed, large_asked = self._work('large', 80)
+        self.assertEqual(large_listed, small_listed)
+        self.assertLessEqual(large_asked, 10 * small_asked)
+
+    def test_every_kind_of_back_is_still_found(self) -> None:
+        root = self.archive('kinds', photos=6, sources=6)
+        album = root / 'photos' / 'album'
+        for name in ('hartley-00000-BACK.jpg', 'HARTLEY-00001-back.jpeg', 'hartley-00002_back.png',
+                     'hartley-00003-back.md', 'hartley-00004b-back.jpg',
+                     'hartley-00005-back.jpg', 'hartley-00005_back.tif'):
+            (album / name).write_bytes(b'x')
+        (album / 'hartley-00003-back.jpg').mkdir()   # a folder named like a back
+        said = '\n'.join(self._check(root))
+        for name in ('hartley-00000-BACK.jpg', 'HARTLEY-00001-back.jpeg', 'hartley-00002_back.png'):
+            self.assertIn(f'orphaned back scan: photos/album/{name}', said)
+        self.assertIn('ambiguous back scan', said)
+        self.assertNotIn('hartley-00003-back', said)
+        self.assertNotIn('hartley-00004b-back', said)
 
 
 if __name__ == '__main__':

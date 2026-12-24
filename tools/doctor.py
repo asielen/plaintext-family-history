@@ -118,7 +118,7 @@ from _lib import (
     normalize_id,
     parse_filename,
     parse_media_filename,
-    path_to_alias,
+    path_to_alias_mapper,
     PHOTOINDEX_SCHEMA_VERSION,
     photo_reconcile_route,
     photoindex_status,
@@ -885,19 +885,28 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
         the full list and names every candidate in its finding, and a human
         resolves it by hand from there.
         """
-        base_id_norm = base_id.lower()
+        if parent_dir not in backs_by_folder:
+            backs_by_folder[parent_dir] = _backs_in(parent_dir)
+        return backs_by_folder[parent_dir].get(base_id.lower(), [])
+
+    # Each photo folder is listed once however many sources list a photo in
+    # it: one folder can hold thousands of photos, each with its own source.
+    backs_by_folder: dict[Path, dict[str, list[Path]]] = {}
+
+    def _backs_in(folder: Path) -> dict[str, list[Path]]:
+        """Every back scan in `folder`, by the lowercase name it shares with its front."""
         try:
-            siblings = list(parent_dir.iterdir())
+            siblings = list(folder.iterdir())
         except OSError:
-            return []
-        matches = []
+            return {}
+        backs: dict[str, list[Path]] = {}
         for candidate in siblings:
             # A note beside a scan (`x-back.md`, a Lightroom `x-back.xmp`) is
             # not a scan of the back: the shared rule `process` files by (#276).
-            if not candidate.is_file() or not is_back_scan_candidate(candidate):
+            if not is_back_scan_candidate(candidate):
                 continue
             candidate_parsed = parse_media_filename(candidate.stem)
-            if candidate_parsed.part_kind != 'back':
+            if candidate_parsed.part_kind != 'back' or not candidate.is_file():
                 continue
             # The back of print B ('x-01400b-back') belongs to print B, and a
             # crop of a back is a detail of it, not a second back. Neither is
@@ -907,9 +916,8 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
             if (candidate_parsed.variant_id is not None or candidate_parsed.is_crop
                     or candidate_parsed.is_restored):
                 continue
-            if grouping_stem(candidate_parsed).lower() == base_id_norm:
-                matches.append(candidate)
-        return matches
+            backs.setdefault(grouping_stem(candidate_parsed).lower(), []).append(candidate)
+        return backs
 
     findings: list[str] = []
     # Counted separately from `findings` (issue #169 followup review, finding
@@ -944,6 +952,7 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
         for _item in _files:
             if isinstance(_item, dict) and str(_item.get('file') or '').startswith('photos/'):
                 listed_anywhere.add(str(_item['file']))
+    alias_of = path_to_alias_mapper('photos', fha_config, archive_root)
     route = None   # photo_reconcile_route, worked out on first need (it walks photos/)
     for record_path, rec in records:
         if rec.get('undecodable') or rec.get('parse_errors'):
@@ -1005,14 +1014,12 @@ def _check_orphaned_back_photos(archive_root: Path, fha_config: dict,
             # that needs no attention at all.
             unlisted = [
                 c for c in candidates
-                if path_to_alias(c, 'photos', fha_config, archive_root) not in listed
-                and path_to_alias(c, 'photos', fha_config, archive_root) not in listed_anywhere
+                if alias_of(c) not in listed and alias_of(c) not in listed_anywhere
             ]
             if not unlisted:
                 continue
-            primary_alias = path_to_alias(disk_path, 'photos', fha_config, archive_root)
-            candidate_aliases = sorted(
-                path_to_alias(c, 'photos', fha_config, archive_root) for c in unlisted)
+            primary_alias = alias_of(disk_path)
+            candidate_aliases = sorted(alias_of(c) for c in unlisted)
 
             if not disk_path.is_file():
                 # #145 followup review, finding 5, and issue #169 followup
