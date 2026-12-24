@@ -109,6 +109,7 @@ from _lib import (
     resolve_map_from_aliases,
     is_valid_id,
     is_working_copy,
+    keep_person_names,
     link_field_refs,
     load_fha_yaml,
     normalize_id,
@@ -2960,6 +2961,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     if not preview:
         write_path_manifest(index_manifest_path(archive_root), manifest_before_read)
         _write_refresh_inputs(archive_root, outside_before_read[0], text_stats)
+        # So the next new person or accepted birth opens no other record.
+        keep_person_names(archive_root)
 
     # `fha index` is the one command every workflow runs right after editing
     # fha.yaml, so it is the earliest place a roots: change that orphaned
@@ -5373,6 +5376,21 @@ def _run_index_or_schedule_help(args: argparse.Namespace) -> int:
     return EXIT_CLEAN
 
 
+def _document_files_of(archive_root: Path, fha_config: dict, wanted) -> list[Path]:
+    """The files under the documents folder that some sources list, from the
+    index just updated. `wanted(id, record path)` picks the sources."""
+    conn = sqlite3.connect(str(archive_root / '.cache' / 'index.sqlite'))
+    try:
+        sids = [sid for sid, path in conn.execute('SELECT id, path FROM sources')
+                if wanted(sid, path)]
+        listed = [str(file_path).replace('\\', '/') for sid in sids for (file_path,) in
+                  conn.execute('SELECT path FROM source_files WHERE source_id=?', (sid,))]
+    finally:
+        conn.close()
+    return [resolve_path(f, fha_config, archive_root) for f in dict.fromkeys(listed)
+            if f.startswith('documents/')]
+
+
 def _say_reading_pages(count: int) -> None:
     """One line before a long read of new saved pages, so it is not taken for a hang."""
     print(f'Reading {count} new saved web pages so searches of them are fast; '
@@ -5466,7 +5484,10 @@ def _run_index(args: argparse.Namespace) -> int:
             )
             return EXIT_FAILURE
         print(f'Upserted source {args.source}')
-        warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+        warm_page_text_cache(
+            archive_root, fha_config, on_many=_say_reading_pages,
+            only=_document_files_of(archive_root, fha_config,
+                                    lambda sid, _path: sid == normalize_id(args.source)))
         if parse_warnings:
             for _rel, _code, text in parse_warnings:
                 print(f'WARNING: {text}', file=sys.stderr)
@@ -5566,7 +5587,10 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
         if verbose:
             for entry, why in deferred.items():
                 print(f'  {entry}: {_DEFERRED_WHY.get(why, why)}')
-    warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
+    warm_page_text_cache(
+        archive_root, fha_config, on_many=_say_reading_pages,
+        only=_document_files_of(archive_root, fha_config,
+                                lambda _sid, path: _posix(path) in reread))
     return result.exit_code
 
 

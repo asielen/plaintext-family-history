@@ -28,6 +28,7 @@ import contextlib
 import io
 import re
 import shutil
+import os
 import sys
 import tempfile
 import unittest
@@ -438,15 +439,19 @@ class SurvivorTableTests(unittest.TestCase):
         self.assertNotIn('second-copy_s-zzzzzzzzz6.md', parsed)     # its own ID only
         self.assertLess(len(parsed), 4)
 
-    def test_person_scan_matches_and_skips_living_profiles(self):
+    def test_person_scan_matches_and_opens_each_person_once(self):
         merged = scan_person_merge_survivors(self.root)
         self.assertEqual(merged, {'p-zzzzzzzzz2': TOM})
+        (self.root / '.cache').mkdir(exist_ok=True)
+        for path in (self.root / 'people').rglob('*.md'):
+            os.utime(path, (1e9, 1e9))      # long settled, so it is kept
+        scan_person_merge_survivors(self.root)
         read = []
-        real = _lib._person_frontmatter_all
-        with mock.patch.object(_lib, '_person_frontmatter_all',
+        real = _lib._frontmatter_text
+        with mock.patch.object(_lib, '_frontmatter_text',
                                lambda p: read.append(p.name) or real(p)):
-            scan_person_merge_survivors(self.root)
-        self.assertEqual(read, ['MERGED-INTO-hartley__tom_dup_p-zzzzzzzzz2.md'])
+            self.assertEqual(scan_person_merge_survivors(self.root), merged)
+        self.assertEqual(read, [])
 
 
 if __name__ == '__main__':
