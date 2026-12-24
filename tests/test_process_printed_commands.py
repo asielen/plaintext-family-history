@@ -353,13 +353,14 @@ class PrintedCommands(PrintedBase):
                     self.assertEqual((rc, out.count('which you already have')), (EXIT_CLEAN, 2), out)
 
     def test_a_pair_that_is_filed_already_and_has_notes_on_its_back(self):
-        """One source for it would be refused, so that is not what he is given."""
+        """One source for it would be refused, and of a source each both would be
+        left out as copies, so he is given the reason and no command."""
         self.filed(PAIR)()
         self.lay('inbox', PAIR | {'farm-back.notes.md': b'---\ntitle: Farm\n---\nIn the hand of Ada.\n'})
         for typed in ([], ['--variants', 'one']):
             _rc, out, _err = self.run_cli('inbox/farm*', *typed)
             self.assertIn('which you already have', out)
-            self.assertEqual([c[-2:] for c in self.printed(out)], [['--variants', 'separate']])
+            self.assertEqual(self.printed(out), [])
 
     def test_naming_both_does_not_file_a_pair_whose_copies_have_no_source(self):
         self.lay('photos/1880', PAIR)
@@ -519,3 +520,21 @@ class FromAnotherFolder(PrintedBase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = process._standalone_main(words)
         return code, out.getvalue(), err.getvalue()
+
+
+class OneHeHasAlready(PrintedBase):
+    def test_a_filed_pair_whose_back_has_notes(self):
+        """For a source each every file would be left out as a copy, so that is not offered."""
+        self.filed(PAIR)()
+        self.lay('inbox/visit', PAIR | {'farm-back.notes.md': b'---\ntitle: Farm\n---\nBy Margaret Hartley.\n'})
+        both = ['inbox/visit/farm.png', 'inbox/visit/farm-back.png']
+        for names in (['inbox/visit/*'], ['inbox/visit/*', '--variants', 'one'], both, [*both, '--variants', 'one']):
+            with self.subTest(names=names):
+                code, out, _err = self.run_cli(*names)
+                self.assertEqual((code, self.printed(out)), (EXIT_ERRORS, []), out)
+                self.assertIn('Copy what they say into farm.notes.md', out)
+        # He does what it says, and then there is a command, and it works.
+        (self.archive / 'inbox/visit/farm-back.notes.md').rename(self.archive / 'inbox/visit/farm.notes.md')
+        _code, out, _err = self.run_cli('inbox/visit/*')
+        [command] = self.printed(out)
+        self.assertEqual(self.run_cli(*command)[0], EXIT_CLEAN)

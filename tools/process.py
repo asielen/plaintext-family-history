@@ -8109,6 +8109,7 @@ class _BatchItem:
     why: str = ''                                                   # why it was not filed
     by_itself: bool = False     # a set, and he named its files and nothing else: as one file named by itself
     waits: str = ''             # what he has to say or do first, when it is not one he has already
+    apart: str = ''             # what he can do instead of that, unless he has every file of it
     noted: bool = False         # and that is about the notes of its back, or of another of the set
     parts: list[_BatchItem] = dataclasses.field(default_factory=list)   # a photo and its back that is a document
 
@@ -8296,7 +8297,8 @@ def _batch_items(
             item.empty = [notes for i in group if i is not item for notes in i.others]
             items[os.path.normcase(item.path)] = item
             if noted := _notes_it_would_lose(item.path, item.members, source_type):
-                item.noted, item.waits = True, _notes_come_first(args, item, noted, archive_root, fha_config)
+                item.noted = True
+                item.waits, item.apart = _notes_come_first(args, item, noted, archive_root, fha_config)
             elif args.variants is None:
                 item.waits = _variants_question(args, item.files, item.files, archive_root, fha_config)
     # What lies in his library goes first: of a photo there and a copy of it in
@@ -8318,9 +8320,10 @@ def _notes_it_would_lose(main: Path, others: list[Path], source_type: str | None
 
 
 def _notes_come_first(args: argparse.Namespace, item: _BatchItem, noted: list[tuple[Path, Path]],
-                      archive_root: Path, fha_config: dict) -> str:
-    """Why a set cannot be one source yet. The only command is the one that
-    would run now."""
+                      archive_root: Path, fha_config: dict) -> tuple[str, str]:
+    """Why a set cannot be one source yet, and the command that files it as
+    several now. That one is no use for files he has already: each would be
+    left out as a copy."""
     names = '' if args.variants else (f'the names say {" and ".join(p.name for p in item.files)} may be one photo '
                                       f'({_batch_type(item.files)[1]}), but ')
     separate = _command_for(args, item.files, archive_root, fha_config, variants='separate')
@@ -8328,7 +8331,7 @@ def _notes_come_first(args: argparse.Namespace, item: _BatchItem, noted: list[tu
                               for path, _notes in noted)
             + f', which one source for the set would lose. Copy what they say into {item.path.stem}.notes.md, '
             f'beside the main photo, delete {" and ".join(notes.name for _path, notes in noted)}, and run this '
-            f'again. Or give them a source each: `{separate}`')
+            f'again', f'. Or give them a source each: `{separate}`')
 
 
 def _variants_question(args: argparse.Namespace, files: list[Path], waiting: list[Path],
@@ -8805,7 +8808,8 @@ def _preview_and_ask(
                 continue
             has = f'{_which_he_has(item, going, archive_root)}; ' if item.copies else ''
             if item.waits:
-                skipped.append((item.name, has + item.waits))
+                all_his = len(item.copies) == len(item.files)
+                skipped.append((item.name, has + item.waits + ('' if all_his else item.apart)))
                 continue
             rc = _run_batch_item(args, item, dry_run=True, told=told)
             if rc == EXIT_CLEAN and _RUN.no_exiftool and any(
