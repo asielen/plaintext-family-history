@@ -2075,7 +2075,7 @@
     {
       "path": ".fha/tools/photoindex.py",
       "category": "operating",
-      "sha256": "96da176d230c732a6f976e5b1c2e8b8a7a145fef19b066c1220fd0ae8d8bd87a",
+      "sha256": "3788026a4f22f2f5b47b1abd75d834056a024ad01c2c5065d71ee366519fd56a",
       "spec_version": "2.98",
       "src": "tools/photoindex.py"
     },
@@ -3280,7 +3280,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "c8e0fcde4a0f26a93e0e3bfeb82b8aa65c330d5ede45b3e50db1184991abdc6f",
+      "sha256": "c76b225e934e4cb16566669771bf5a857dc1cc8d10ffd0c947bc185ad4219380",
       "spec_version": "2.98",
       "src": "TOOLING.md"
     },

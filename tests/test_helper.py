@@ -11,6 +11,7 @@ What each group holds the helper to:
                     in, and no chore runs);
   StepAsideTests  - a real second process holds the archive as the helper, and
                     whoever wants it gets it in time;
+  PhotoTests      - the photo commands beside a scan of the helper's;
   RealRoundTests  - real chores on example-archive: no record is changed, and
                     find, report and doctor answer the same without it.
 """
@@ -42,6 +43,7 @@ import _lib  # noqa: E402
 import fha  # noqa: E402
 import helper  # noqa: E402
 import last_check  # noqa: E402
+import photoindex  # noqa: E402
 
 AWKWARD = "Ann's Hartley & Côté 100% <old> archive"
 MIDDAY = datetime.datetime(2026, 12, 24, 12, 0).timestamp()
@@ -408,7 +410,7 @@ from pathlib import Path
 signal.signal(signal.SIGINT, signal.SIG_IGN)
 conn = sqlite3.connect('INDEX')
 conn.execute('BEGIN IMMEDIATE')
-conn.execute('DELETE FROM sources')
+conn.execute('DELETE FROM TABLE')
 Path('READY').write_text(str(os.getpid()))
 time.sleep(60)
 """
@@ -469,13 +471,13 @@ class ExampleCase(unittest.TestCase):
             return conn.execute('SELECT count(*) FROM sources').fetchone()[0]
 
 
-class StepAsideTests(ExampleCase):
+class StubbornCase(ExampleCase):
 
     @contextlib.contextmanager
-    def stubborn_round(self):
+    def stubborn_round(self, database: str = 'index.sqlite', table: str = 'sources'):
         ready = self.root / 'ready.txt'
-        chore = (_STUBBORN.replace('INDEX', (self.root / '.cache' / 'index.sqlite').as_posix())
-                 .replace('READY', ready.as_posix()))
+        chore = (_STUBBORN.replace('INDEX', (self.root / '.cache' / database).as_posix())
+                 .replace('READY', ready.as_posix()).replace('TABLE', table))
         proc = subprocess.Popen([sys.executable, '-c', _ROUND, str(TOOLS), str(self.root), chore],
                                 stdout=subprocess.PIPE, text=True)
         try:
@@ -489,6 +491,9 @@ class StepAsideTests(ExampleCase):
         finally:
             proc.kill()
             proc.communicate()
+
+
+class StepAsideTests(StubbornCase):
 
     def test_the_lock_is_had_in_time(self) -> None:
         for wait in (False, True):
@@ -557,6 +562,79 @@ class StepAsideTests(ExampleCase):
         with (mock.patch.object(helper, 'run_system', FakeComputer()),
               mock.patch.object(helper, 'this_system', lambda: 'linux'), self.stubborn_round()):
             self.assertTrue(helper.run_off(self.root).ok)
+
+
+class PhotoTests(StubbornCase):
+    """The photo catalog, while the helper is at work on it. No exiftool: a
+    function answers in its place."""
+
+    PHOTO = 'photos/thomas-hartley-portrait.jpg'
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        with mock.patch.object(photoindex, '_run_exiftool', cls.captions('An old barn')):
+            photoindex.run_scan(cls.template, _lib.load_fha_yaml(cls.template))
+
+    @staticmethod
+    def captions(words: str):
+        return lambda paths, fields=None: [
+            {'SourceFile': str(path), 'Caption-Abstract': words, 'Keywords': []} for path in paths]
+
+    def find(self, words: str) -> tuple[str, int]:
+        found = photoindex.run_find(self.root, self.config, text=words)
+        return found['status'], len(found['rows'])
+
+    def test_photos_are_found_while_they_are_scanned(self) -> None:
+        for n in range(60):
+            (self.root / 'photos' / f'scan {n:02}.jpg').write_bytes(b'made up')
+        seen = []
+
+        def slowly(paths, fields=None):
+            seen.append(self.find('barn'))
+            return self.captions('A new wagon ' * 9000)(paths)      # 100 KB each
+        with (mock.patch.object(photoindex, '_run_exiftool', slowly),
+              mock.patch.object(photoindex, '_EXIFTOOL_BATCH_SIZE', 30)):
+            photoindex.run_scan(self.root, self.config, full=True)
+        self.assertEqual(seen, [('stale', 10)] * 3)
+        self.assertEqual(self.find('barn')[1], 0)
+        self.assertEqual(self.find('wagon')[1], 70)
+
+    def test_a_scan_that_is_ended_leaves_the_catalog_readable(self) -> None:
+        code = (f'import os, sys; sys.path.insert(0, {str(TOOLS)!r}); import _lib, photoindex\n'
+                f'from pathlib import Path\nroot = Path({str(self.root)!r})\n'
+                'asked = []\n'
+                'def answer(paths, fields=None):\n'
+                '    asked.append(paths)\n'
+                '    if len(asked) == 10: os._exit(9)\n'
+                '    return [{"SourceFile": str(p), "Caption-Abstract": "wagon " * 900000} for p in paths]\n'
+                'photoindex._run_exiftool, photoindex._EXIFTOOL_BATCH_SIZE = answer, 1\n'
+                'photoindex.run_scan(root, _lib.load_fha_yaml(root), full=True)')
+        self.assertEqual(subprocess.run([sys.executable, '-c', code], timeout=60).returncode, 9)
+        # Lint and others open it read-only, and so cannot undo what was not finished.
+        with contextlib.closing(sqlite3.connect(
+                _lib.sqlite_readonly_uri(self.root / '.cache' / 'photos.sqlite'), uri=True)) as conn:
+            self.assertEqual(conn.execute('SELECT DISTINCT caption FROM photos').fetchall(), [('An old barn',)])
+
+    def test_the_photo_commands_ask_the_helper_to_step_aside(self) -> None:
+        person, path = 'p-de957bcda1', self.root / self.PHOTO
+        item = {'path': self.PHOTO, 'add': ['SITE: yes'], 'remove': []}
+        done = {path: None}
+        for what, seam, answer, run in (
+                ('tagged', '_run_exiftool_write', done,
+                 lambda: photoindex.apply_tag_person(self.root, self.config, person, [self.PHOTO])),
+                ('untagged', '_run_exiftool_remove', done,
+                 lambda: photoindex.apply_untag_person(self.root, self.config, person, [self.PHOTO], {})),
+                ('written', '_run_exiftool_write_comment', done,
+                 lambda: photoindex.run_set_summary(self.root, self.config, 'A barn', [self.PHOTO])),
+                ('written', 'write_embedded_keywords', None,
+                 lambda: photoindex.apply_publish(self.root, self.config, [item]))):
+            with (self.subTest(seam), mock.patch.object(photoindex, seam, lambda *a, _said=answer, **k: _said),
+                  mock.patch.object(photoindex, '_run_exiftool_read_comments', lambda paths: {path: ('', None)}),
+                  contextlib.redirect_stderr(io.StringIO())):
+                (self.root / 'ready.txt').unlink(missing_ok=True)
+                with self.stubborn_round('photos.sqlite', 'photos'):
+                    self.assertEqual(run()[what], [self.PHOTO])
 
 
 class RealRoundTests(ExampleCase):

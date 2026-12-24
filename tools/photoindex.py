@@ -4868,6 +4868,11 @@ def _open_and_apply_schema(
     """
     conn = sqlite3.connect(str(db_path))
     try:
+        # A scan is one transaction and can take an hour. What it has not
+        # committed stays in memory (some 100 MB for 60,000 photos): SQLite
+        # would otherwise put part of it in the file early, and from then on
+        # nobody could read the catalog until the scan was done.
+        conn.execute('PRAGMA cache_spill=OFF')
         had_face_regions = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='photo_face_regions'"
         ).fetchone() is not None

@@ -1759,7 +1759,7 @@ Events sort by their known date bound, as the timeline sorts claims ("circa 1850
 
 ## 9. `fha photoindex`: photo metadata catalog
 
-Scrapes embedded metadata for the `photos/` tree into the disposable `.cache/photos.sqlite`, so the library is searchable without the photo organizer. Embedded metadata is the durable layer.
+Scrapes embedded metadata for the `photos/` tree into the disposable `.cache/photos.sqlite`, so the library is searchable without the photo organizer. Embedded metadata is the durable layer. A scan is one transaction, kept in memory until it is done (`PRAGMA cache_spill=OFF`), so every command can read the catalog as it was meanwhile. The catalog is not in WAL mode, because its file's own time says how fresh it is (`photoindex_status`, `_hold_cache_stale`), and WAL changes that time later than the rows.
 
 ### Settings and freshness
 
