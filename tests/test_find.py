@@ -2369,6 +2369,41 @@ class UncheckedTranscriptHitTests(unittest.TestCase):
         self.assertEqual(buf.getvalue().count(name), 1, buf.getvalue())
 
 
+class SideQuestionTests(unittest.TestCase):
+    """Every search also asks which sources have a transcript, for its note
+    about what it could not read, and which files are one, for the label on a
+    hit. A lookup answers both. The full-text table reads every transcript to
+    answer them, which in an archive of 100,000 records is 3 GB a search."""
+
+    def test_a_lookup_answers_them(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = _make_index(Path(tmp))
+            self.addCleanup(conn.close)
+            typed_out = 'documents/interviews/farm-transcript_S-3j5n7q9s1t.md'
+            for sid, scan in ((_MUTE_SID, 'chart.pdf'), (_SPOKEN_SID, 'farm.jpg')):
+                _add_source(conn, sid, scan)
+                conn.execute('INSERT INTO source_files(source_id, path, role, derived, '
+                             'exists_on_disk, in_inventory) VALUES (?,?,?,0,1,1)',
+                             (sid, f'documents/other/{scan}', 'page-1'))
+            conn.execute('INSERT INTO transcripts_fts(source_id, path, content) VALUES (?,?,?)',
+                         (_SPOKEN_SID, typed_out, 'Rose Harkness kept the west field.'))
+            asked: list[str] = []
+            conn.set_trace_callback(asked.append)
+            unread = find._count_sources_without_text(conn)
+            transcripts = find._indexed_transcript_paths(conn)
+            conn.set_trace_callback(None)
+            self.assertEqual(unread, (1, 1, 2))
+            self.assertEqual(transcripts, {typed_out})
+            about_transcripts = [sql for sql in asked
+                                 if sql.startswith('SELECT') and 'transcripts_fts' in sql]
+            self.assertEqual(len(about_transcripts), 2)
+            for sql in about_transcripts:
+                with self.subTest(sql):
+                    plan = ' | '.join(row[-1] for row in conn.execute('EXPLAIN QUERY PLAN ' + sql))
+                    self.assertIn('USING COVERING INDEX idx_transcripts_fts_', plan)
+            conn.close()
+
+
 class JsonCoverageNoteTests(unittest.TestCase):
     """`fha find --json` says what it could not read - on stderr, never stdout.
 

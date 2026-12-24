@@ -1068,7 +1068,10 @@ def _start_new_index(db_path: Path) -> tuple[sqlite3.Connection, sqlite3.Connect
         _drop_half_made(db_path)
         # The tables are dropped too: Windows keeps a half-made file that a
         # scanner is reading, and its rows must not end up in this index.
+        # The limit on memory is set again after the page size: SQLite holds it
+        # as a number of pages of the old size, and as many of these are 4 GB.
         new = _open_index(_new_index_path(db_path), f'PRAGMA page_size={SQLITE_PAGE_BYTES};\n'
+                          f'PRAGMA cache_size=-{_INDEX_CACHE_KB};\n'
                           'BEGIN;\n' + _DROP_TABLES + _SCHEMA, 0)
         _index_claim_places(new)
     except BaseException:
