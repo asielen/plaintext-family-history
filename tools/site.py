@@ -282,6 +282,9 @@ CODE MAP
   Builder
     _SiteBuilder               - holds conn, mode, maps, page sets, jinja env
       .prepare                 - load persons/sources, decide which pages exist
+      ._add_missing_people     - a person number with no record gets a stand-in
+                                 that counts as living, on a shared build;
+                                 `_missing_people_message` lists them at the end
       ._decide_places          - ask `_lib.restricted_places` which places a shared
                                  build holds back (SPEC §15); the linked preview
                                  asks a shared twin (`_public_twin`) and marks them
@@ -569,7 +572,6 @@ from _lib import (
     place_history_context, place_history_phrase, place_visits_from_rows, insert_context_rows,
     fmt_id_display,
     contribution_mailto,
-    kin_graph,
     kin_relationship,
     connection_graph,
     person_life_dates,
@@ -602,7 +604,6 @@ from _lib import (
     merge_survivor,
     normalize_id,
     noted_picture,
-    person_other_name_entries,
     open_index_db,
     parse_filename,
     parse_questions,
@@ -651,6 +652,7 @@ from _lib import (
     strip_unaccepted_drafts,
     unreadable_dir_recorder,
     walk_files,)
+from _lib import TEXT_READ, text_was_read  # noqa: E402 - what a shared build read, for its last look
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 from _lib import VITAL_TYPES as _COPY_SAME_EVENT_TYPES  # noqa: E402 - one event per copy (`_fold_copy_rows`)
@@ -11467,6 +11469,11 @@ class _SiteBuilder:
         self.copy_failures: list[str] = []
 
         self.person_meta: dict[str, sqlite3.Row] = {}
+        # On a shared build, each person number no record answers to, with the
+        # files that use it (`_add_missing_people`).
+        self.missing_people: dict[str, list[str]] = {}
+        # What a shared build does between two pages (`_check_stop`).
+        self.between_pages = None
         self.source_meta: dict[str, dict] = {}
         self._linked_source_ids: set[str] = set()
         self.place_meta: dict[str, sqlite3.Row] = {}
@@ -11846,6 +11853,8 @@ class _SiteBuilder:
         self._open_photos()
         if self.linked:
             self._decide_places()
+        else:
+            self._add_missing_people()
         self._decide_privacy()
         if not self.linked:
             self._year_only_facts()
@@ -11909,6 +11918,87 @@ class _SiteBuilder:
             self.place_meta[row['id']] = row
             self.place_names[row['id']] = row['name'] or ''
 
+    def _add_missing_people(self) -> None:
+        """Count every person whose record is missing as living, on a shared
+        build (SPEC §21).
+
+        Somebody dragged Amy Tillman's file into notes/, or half an archive
+        was copied. The records that name her still carry her number, and
+        nobody can say whether she is alive. So each person number in use
+        that has no record gets a stand-in row here, `living: unknown` and
+        with no name, and every privacy rule that asks `person_meta` treats
+        her as it treats any living person. A name written with no number is
+        not touched: SPEC has its own rules for those.
+
+        The files that use each number are kept in `missing_people`, for the
+        line the build ends with (`_missing_people_message`)."""
+        uses: dict[str, set[str]] = {}
+
+        def note(rows) -> None:
+            for pid, path in rows:
+                pid = normalize_id(str(pid or ''))
+                if id_type_of(pid) == 'P' and pid not in self.person_meta:
+                    uses.setdefault(pid, set()).add(str(path or '').replace('\\', '/'))
+
+        of_claims = ('SELECT DISTINCT x.person_id, s.path FROM {} x '
+                     'JOIN claims c ON c.id = x.claim_id JOIN sources s ON s.id = c.source_id')
+        for sql in (
+                of_claims.format('claim_persons'), of_claims.format('claim_role_people'),
+                'SELECT x.person_id, s.path FROM source_people x JOIN sources s ON s.id = x.source_id',
+                'SELECT x.person_id, s.path FROM source_named_as x JOIN sources s ON s.id = x.source_id',
+                'SELECT x.person_id, e.path FROM event_people x JOIN events e ON e.id = x.event_id',
+                'SELECT merged_into, path FROM persons WHERE merged_into IS NOT NULL',
+                "SELECT DISTINCT token, path FROM citations WHERE kind = 'P' AND path NOT IN "
+                '(SELECT path FROM person_files WHERE generated = 1)'):
+            try:
+                note(self.conn.execute(sql))
+            except sqlite3.OperationalError:
+                pass    # an index from before the table: nothing to read there
+        for sid in self._recording_source_ids():
+            rec = self._recording_record(sid)
+            if rec is not None:
+                note((ref, self.source_meta[sid]['path'])
+                     for ref in self._resolve_person_refs(rec['meta'].get('speakers'))[1])
+        # A photo keeps the number of a person set aside on purpose (SPEC §9),
+        # so that one is held back like the rest but not reported.
+        in_records = set(uses)
+        photos = self.photos_conn if self.photos_conn is not None else self.photos_gate_conn
+        if photos is not None:
+            try:
+                note(photos.execute('SELECT DISTINCT person_ref, path FROM photo_people').fetchall())
+            except sqlite3.DatabaseError:
+                pass    # an unreadable catalog: its own warning says so
+        set_aside = read_set_aside(self.archive_root) if set(uses) - in_records else {}
+        for pid, paths in sorted(uses.items()):
+            self.person_meta[pid] = {
+                'id': pid, 'name': '', 'surname': '', 'sex': '', 'living': 'unknown',
+                'tier': 'stub', 'status': 'active', 'merged_into': None, 'path': '',
+                'broken': 'missing'}
+            if pid in in_records or pid not in set_aside:
+                self.missing_people[pid] = sorted(paths)
+
+    def _has_record(self, pid: str) -> bool:
+        """Does a person record answer to this number (rather than nothing, or
+        the stand-in `_add_missing_people` puts in its place)?"""
+        row = self.person_meta.get(pid)
+        return row is not None and bool(row['path'])
+
+    def _missing_people_message(self) -> str | None:
+        """The line a shared build ends with when it counted people as living
+        for want of a record: three of the numbers, each with one file that
+        uses it, and what to do (`fha lint` names them all). None when every
+        number has its record."""
+        if not self.missing_people:
+            return None
+        n = len(self.missing_people)
+        listed = '; '.join([f'{fmt_id_display(pid)} (in {Path(paths[0]).name})'
+                            for pid, paths in list(self.missing_people.items())[:3]]
+                           + ([f'and {n - 3} more'] if n > 3 else []))
+        return (f'WARNING: {n} person number{"s have" if n != 1 else " has"} no record, so the shared '
+                f'site counts {"them" if n != 1 else "that person"} as living and leaves '
+                f'{"them" if n != 1 else "the person"} out: {listed}. '
+                'Run `fha lint` to see where they are used.')
+
     def _decide_privacy(self) -> None:
         """Decide who and which sources a shared build withholds, and register
         the SQL functions (`fha_person_redacted`, `fha_claim_withheld`) the
@@ -11917,8 +12007,8 @@ class _SiteBuilder:
         # `_person_is_redacted` (merges followed) and handed to SQL as
         # `fha_person_redacted(id)`, so the queries below and the claim
         # filters (`_NO_REDACTED_PERSON_SQL`) ask the same rule the names,
-        # links and photos do (#237). An id the index does not hold is not
-        # in the set, as it never matched the old `JOIN persons` either.
+        # links and photos do. A number with no record is in the set too
+        # (`_add_missing_people`).
         redacted_ids: set[str] = set()
         if not self.linked:
             redacted_ids = {pid for pid, row in self.person_meta.items()
@@ -12352,6 +12442,7 @@ class _SiteBuilder:
         twin.photos_conn = self.photos_conn
         twin.photos_gate_conn = self.photos_gate_conn
         twin.photos_status = self.photos_status
+        twin._add_missing_people()
         twin._decide_privacy()
         return twin
 
@@ -12641,6 +12732,7 @@ class _SiteBuilder:
             if self.linked:
                 info['quotes_public'] = True
                 continue
+            unknown_speakers += [fmt_id_display(p) for p in speakers if p in self.missing_people]
             for ref in unknown_speakers:
                 self.messages.append(
                     f'WARNING: {row["path"]} lists speaker {ref}, who is not in the index; '
@@ -13786,8 +13878,8 @@ class _SiteBuilder:
             chain = self._merge_chain(row)
             end = chain[-1]
             broken = end.get('broken') if isinstance(end, dict) else None
-            if not broken:
-                continue
+            if not broken or len(chain) == 1:
+                continue    # whole, or a missing record's own stand-in
             culprit = chain[-2]
             why = ('its chain of merges loops back on itself' if broken == 'loop'
                    else f'no person {fmt_id_display(end["id"])} is in the index')
@@ -13944,6 +14036,8 @@ class _SiteBuilder:
         # right where their reference appears - person.new reuses the P-id
         # passed via data-wb-args, so every claim naming them keeps pointing
         # at the same person once the stub exists.
+        if kind == 'P' and self._withholds(lambda: self._pid_is_redacted(pid)):
+            return f'<span class="redacted">{_LIVING_LABEL}</span>'
         if self.workbench and kind == 'P':
             args = html.escape(json.dumps({'person_id': display}), quote=True)
             return (f'<mark>[{_escape(display)}]</mark>'
@@ -15665,6 +15759,8 @@ class _SiteBuilder:
         def add_person(pid: str, rs) -> tuple[str, str] | None:
             meta = self.person_meta.get(pid)
             if meta is None:
+                if self._withholds(lambda: self._pid_is_redacted(pid)):
+                    return None
                 if pid in ghost_names:
                     add(('ghost', pid), rs)
                     return ('ghost', pid)
@@ -15720,7 +15816,9 @@ class _SiteBuilder:
             add_person(normalize_id(str(r['person_id'] or '')), ())
         # A name that is nobody in the tree counts as living (SPEC §19): a
         # record kept for the dead while it names the living never lists it.
-        unresolved_ok = not self._withholds(lambda: sid in self._kept_home)
+        # A number with no record beside it says nothing about that name.
+        unresolved_ok = not self._withholds(
+            lambda: sid in self._kept_home and self._names_withheld_record(sid))
         for pid, name, kind in listed:
             if kind == 'known':
                 add_person(pid, ())
@@ -15756,6 +15854,15 @@ class _SiteBuilder:
                 row['printed'] = _printed_as_line(*printed_as[ident])
             out.append(row)
         return out
+
+    def _names_withheld_record(self, sid: str) -> bool:
+        """Does this source name anyone the shared site withholds who has a
+        record (rather than only numbers with none, `_add_missing_people`)?"""
+        named = {r[0] for r in self.conn.execute(
+            'SELECT person_id FROM source_people WHERE source_id = ? UNION '
+            'SELECT cp.person_id FROM claim_persons cp JOIN claims c ON c.id = cp.claim_id '
+            'WHERE c.source_id = ?', (sid, sid))} | self._source_extra_named.get(sid, set())
+        return any(pid in self._redacted_ids and self._has_record(pid) for pid in named)
 
     def _note_related_sources(self, sid: str, row, shown_rows: list) -> bool:
         """Remember which records to show under "Related records" on this
@@ -28953,6 +29060,8 @@ class _SiteBuilder:
                 'or who is kept private')
 
     def _by_request_pid(self, pid: str) -> bool:
+        if not self._has_record(pid):
+            return False    # no record to say so; it is held back all the same
         try:
             return bool(self._person_is_by_request(pid)) or bool(
                 self._person_is_by_request(self._merge_survivor(pid)))
@@ -29508,6 +29617,7 @@ class _SiteBuilder:
         except (OSError, UnicodeDecodeError) as e:
             self.messages.append(f'WARNING: could not read {rel} ({e}); skipping its prose.')
             return out
+        text_was_read(path, text)
         dp = not self._for_preview()
         if dp and self._prose_anonymizer is None:
             self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
@@ -31454,9 +31564,9 @@ class _SiteBuilder:
         root = normalize_id(str(self.fha_config.get('root_person', '')))
         home = (normalize_id(str(site_cfg.get('home_person') or ''))
                 if isinstance(site_cfg, dict) else '')
-        if self.workbench and root in self.person_meta:
+        if self.workbench and self._has_record(root):
             return root
-        seed = home if home in self.person_meta else (root if root in self.person_meta else '')
+        seed = home if self._has_record(home) else (root if self._has_record(root) else '')
         if not seed:
             return None
         # Worked out once for the whole site (`_kinship_context`), which
@@ -32824,8 +32934,8 @@ class _SiteBuilder:
         site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
         root_person = normalize_id(str(self.fha_config.get('root_person', '')))
         configured_home = normalize_id(str(site_cfg.get('home_person') or ''))
-        root_valid = bool(root_person) and root_person in self.person_meta
-        home_valid = bool(configured_home) and configured_home in self.person_meta
+        root_valid = bool(root_person) and self._has_record(root_person)
+        home_valid = bool(configured_home) and self._has_record(configured_home)
         if configured_home and not home_valid:
             self.messages.append(
                 f"WARNING: fha.yaml site.home_person {fmt_id_display(configured_home)} is not in "
@@ -34096,9 +34206,9 @@ class _SiteBuilder:
         site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
         home = normalize_id(str(site_cfg.get('home_person') or ''))
         root = normalize_id(str(self.fha_config.get('root_person', '')))
-        if home and home in self.person_meta:
+        if home and self._has_record(home):
             return home
-        return root if root and root in self.person_meta else ''
+        return root if root and self._has_record(root) else ''
 
     def _portrait_shape(self, pid: str) -> dict | None:
         """Caleb's portrait on the home page in its own shape: a tall
@@ -35250,9 +35360,12 @@ class _SiteBuilder:
         return True
 
     def _pid_is_redacted(self, pid: str) -> bool:
-        """`_person_is_redacted` for an id; an id with no record is not."""
+        """`_person_is_redacted` for an id. An id with no record counts as
+        living on a shared build (SPEC §21), and as nobody on the preview."""
         meta = self.person_meta.get(pid)
-        return meta is not None and self._person_is_redacted(meta)
+        if meta is None:
+            return not self.linked
+        return self._person_is_redacted(meta)
 
     def _pid_is_restricted(self, pid: str) -> bool:
         """Does this person, or anyone on their merge chain, carry a
@@ -36714,7 +36827,7 @@ class _SiteBuilder:
         generations: list[dict] = []
         site_cfg = self.fha_config.get('site') if isinstance(self.fha_config.get('site'), dict) else {}
         seed = normalize_id(str(site_cfg.get('home_person') or ''))
-        if seed not in self.person_meta:
+        if not self._has_record(seed):
             seed = normalize_id(str(self.fha_config.get('root_person', '')))
         levels: list[list[str]] = []
         if seed in eligible:
@@ -38798,8 +38911,11 @@ class _SiteBuilder:
 
     def _check_stop(self) -> None:
         """Between units: end the build here when asked to (`fha site
-        --stop`), never inside a unit."""
+        --stop`), never inside a unit; and a shared build's short look at
+        what was saved meanwhile (`site_changes.note_saves`)."""
         self.status.check_stop()
+        if self.between_pages is not None:
+            self.between_pages()
 
     def _stage(self, key: str) -> None:
         """Begin stage `key`: timed, reported, and noted in the journal, so a
@@ -39447,6 +39563,12 @@ def _site_payload(
       'bad-output'  - output dir would clobber archive content, or is a non-empty
                       folder fha site never built into (no .fha-site marker) -
                       the message names the fix in both cases
+      'made-private' - a shared build finished, but the records changed while
+                      it ran in a way that keeps something off the shared
+                      site (the last look, `site_changes.privacy_changes`):
+                      nothing was put in place, or, for a quick build, which
+                      writes in place, the folder stays marked not ready to
+                      share. `index_first`: `fha index` must run first
       'no-swap'     - `swap`, but no finished build waits in staging, or the
                       records changed since it was made (the message says)
       'dry-run'     - would build N pages; nothing written. Carries an extra
@@ -39624,14 +39746,21 @@ def _site_payload(
                            workbench=workbench)
     status.attach(builder)
     writer = site_journal.JournalWriter(journal_file)
+    # What the last look of a shared build is held against: how things stand
+    # now, and from here on what the build reads in files saved meanwhile.
+    last_look = not (linked or dry_run)
+    started = site_changes.privacy_start(conn) if last_look else {}
+    reads = site_changes.keep_reads(archive_root, inputs, started) if last_look else None
     try:
         builder.timings.begin('ready')
         builder.prepare()
         both_ready(builder)
         builder.timings.end()
+        missing_line = builder._missing_people_message()
         if dry_run:
             return {
-                'status': 'dry-run', 'messages': builder.messages, 'out_dir': out_dir,
+                'status': 'dry-run', 'out_dir': out_dir,
+                'messages': builder.messages + ([missing_line] if missing_line else []),
                 'pages': builder._page_count(),
                 # What a real rebuild would first clear from the output dir -
                 # the preview half of _reset_output's delete (never a warning,
@@ -39645,6 +39774,27 @@ def _site_payload(
             # sheets and links included.
             return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0,
                     'messages': [f'ERROR: {exc.plain()}']}
+
+        def between_pages() -> None:
+            site_changes.note_saves(archive_root, inputs, started)
+
+        def made_private(in_place: bool) -> dict | None:
+            """The last look (`site_changes.privacy_changes`): the payload that
+            stops a shared build when something was made private while it ran.
+            It leaves no finished journal, so the next build trusts nothing
+            this one wrote."""
+            found = [] if linked else site_changes.privacy_changes(builder, inputs, started)
+            if not found:
+                return None
+            if in_place:
+                site_changes.mark_quick_build_started(out_dir, mode)
+            index_first = site_changes.index_waits(archive_root)
+            return {'status': 'made-private', 'out_dir': out_dir, 'pages': 0,
+                    'index_first': index_first,
+                    'messages': [*builder.messages, site_changes.privacy_stop_message(
+                        found, out_dir, _display_path(out_dir, archive_root),
+                        in_place=in_place, index_first=index_first)]}
+
         tools = site_changes.site_tools_fingerprint()
         config_sig = site_journal.file_sig(archive_root / 'fha.yaml')
         decisions = builder.site_decisions('before')
@@ -39674,6 +39824,9 @@ def _site_payload(
                             and _nothing_changed(builder, journal, inputs, decisions,
                                                  archive_root)):
                         # Finished before, but not put in place: only the swap.
+                        stopped = made_private(in_place=False)
+                        if stopped:
+                            return stopped
                         if announce is not None:
                             announce(how)
                         return _finish_swap(archive_root, out_dir, staging, journal, writer,
@@ -39724,6 +39877,7 @@ def _site_payload(
         def start_journal(made: _SiteBuilder, carried: list[dict]) -> None:
             made.journal = writer
             made.journal_decisions = decisions
+            made.between_pages = None if linked else between_pages
             # The preview can be opened while it builds (staging folder);
             # the shared site never shows a half-built folder.
             made.early_look = staged and linked and not workbench
@@ -39867,6 +40021,8 @@ def _site_payload(
                 'Close any programs using those files and run `fha site` again.'
             )
             return {'status': 'reset-failed', 'messages': [msg], 'out_dir': out_dir, 'pages': 0}
+        if missing_line:
+            builder.messages.append(missing_line)
         writer.write({'t': 'built', 'decisions': after, 'external': builder.external_reads,
                       'photo_names': builder.photo_name_walks, 'static': builder.static_files(),
                       'owned': builder.owned_paths(), 'skipped': builder.skipped,
@@ -39884,6 +40040,9 @@ def _site_payload(
             if builder.skipped and mode == 'standalone':
                 builder.messages.append(_held_back_message(builder.skipped, out_dir, archive_root))
             else:
+                stopped = made_private(in_place=False)
+                if stopped:
+                    return stopped
                 problem = site_journal.swap(out_dir, staging, builder.owned_paths())
                 if problem:
                     builder.messages.append(_swap_failed_message(problem, out_dir, archive_root))
@@ -39896,6 +40055,9 @@ def _site_payload(
                     writer.write({'t': 'end', 'outputs': outputs})
                     _keep_key(archive_root, out_dir, start, builder, writer, outputs, pages)
         else:
+            stopped = made_private(in_place=True)
+            if stopped:
+                return stopped
             # The list of what a quick build left for the next full one, and
             # the shared folder's "not ready to share" file, before the
             # folder's files are listed for the record.
@@ -39931,6 +40093,8 @@ def _site_payload(
                 'deferred': None if plan is None or resume else list(plan.deferred),
                 'skipped': list(builder.skipped), 'swapped': swapped}
     finally:
+        if reads is not None:
+            TEXT_READ.reset(reads)
         writer.close()
         builder.close()
         conn.close()
@@ -39977,6 +40141,9 @@ def run_both(archive_root: Path, shared_out: Path, linked_out: Path, *, changed:
                            both=site_both.BothRun(True, donations, linked_out) if gives else None)
     out = {'status': shared['status'], 'shared': shared, 'linked': None,
            'both': donations.counts()}
+    if shared['status'] == 'made-private':
+        shared['messages'].append('Your private preview was not built this time either: the same '
+                                  'command builds both.')
     if shared['status'] != 'ok':
         return out
     if status is not None and hasattr(status, 'next_site'):
@@ -40398,7 +40565,7 @@ def run_site(
     # Result.exit_code see a failed build as a failure, not a clean 0.
     if status in ('ok', 'dry-run'):
         exit_code = EXIT_WARNINGS if payload.get('messages') else EXIT_CLEAN
-    else:  # no-jinja, no-index, bad-config, bad-output, reset-failed, no-swap
+    else:  # no-jinja, no-index, bad-config, bad-output, reset-failed, no-swap, made-private
         exit_code = EXIT_FAILURE
     result = Result(ok=(status in ('ok', 'dry-run')), exit_code=exit_code,
                     data=payload, changed=changed)
@@ -40659,6 +40826,7 @@ def _both_result(archive_root: Path, raw: dict) -> dict:
         'notes': list(dict.fromkeys(notes)),
         'out_dir': last['out_dir'],
         'pages': sum(part.get('pages') or 0 for part, _name in ok),
+        'index_first': bool(raw['shared'].get('index_first')),
         'swapped': all(part.get('swapped') is not False for part, _name in ok),
         'parts': ok,
         'both': raw['both'],
@@ -40980,13 +41148,17 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
     nothing_built = ok and all(part.get('up_to_date')
                                for part in [p for p, _n in result.get('parts') or []] or [result])
     if reporter is not None:
+        private = result['status'] == 'made-private'
         reporter.finish('finished' if ok else 'failed', pages=result['pages'] if ok else None,
-                        notes=notes,
+                        notes=notes, reason='made-private' if private else '',
+                        index_first=bool(result.get('index_first')),
                         warnings=[_plain_note(m, full=True) for m in loud + held])
-        if (ok and not nothing_built) or result['status'] == 'reset-failed':
-            _write_build_log(archive_root, command, list(result['messages']),
+        if (ok and not nothing_built) or result['status'] in ('reset-failed', 'made-private'):
+            why = [m for m in messages if private and str(m).startswith('ERROR')]
+            _write_build_log(archive_root, command, [m for m in messages if m not in why],
                              list(result.get('notes') or []),
-                             captured.getvalue() if captured is not None else '')
+                             captured.getvalue() if captured is not None else '',
+                             error='\n'.join(why))
     if not (ok and screen) or nothing_built:
         # On a terminal the end summary already carries these (not after a
         # build that stopped at once, which draws no summary); the full text
@@ -41012,7 +41184,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         return EXIT_FAILURE   # the refusal message is already in result['messages']
     if status == 'reset-failed':
         return EXIT_FAILURE   # the OSError detail is already in result['messages']
-    if status == 'no-swap':
+    if status in ('no-swap', 'made-private'):
         return EXIT_FAILURE   # why is already in result['messages']
     if status == 'working-copy':
         return EXIT_CLEAN   # the refusal warning is already in result['messages']

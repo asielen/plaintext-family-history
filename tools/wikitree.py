@@ -329,7 +329,7 @@ def _person_info(conn: sqlite3.Connection, pid: str, cache: dict) -> tuple[str |
     row = chain[0] if chain else None
     shown = merge_survivor(chain) or row
     name = shown['name'] if shown else None
-    living = None
+    living = 'unknown'      # a number with no record counts as living (SPEC §21)
     if row:
         living = ('true' if any((r['living'] or '') in ('true', 'unknown') for r in chain)
                   else row['living'])
@@ -1264,7 +1264,7 @@ def _claim_verdict(
     """What WikiTree may do with one claim, by who it names: the shared
     rule (`_lib.claim_people_verdict`, SPEC §21) with WikiTree's own
     readers. Living means `person_is_living` (living or unknown, merges
-    followed); restricted means anyone on a named person's merge chain is in
+    followed), or a number with no record; restricted means anyone on a named person's merge chain is in
     `privacy.restricted_persons` - a record-file `restricted` marker (any
     value, including by-request), or a record that could not be read to
     check (fail closed) - the set `fha gedcom` reads (#438).
@@ -1279,7 +1279,7 @@ def _claim_verdict(
     # already counts a survivor a restricted record was merged into.
     return indexed_claim_verdict(
         conn, claim_id, claim_type,
-        withheld=lambda pid: person_is_living(conn, pid),
+        withheld=lambda pid: person_is_living(conn, pid) or not person_merge_chain(conn, pid),
         restricted=lambda pid: any(r['id'] in privacy.restricted_persons
                                    for r in person_merge_chain(conn, pid)))
 
