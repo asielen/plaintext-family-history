@@ -1970,7 +1970,7 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "4989e311faf01950a2596687cdec62190a441ad71ade7d692d227ad1b3423319",
+      "sha256": "8205f68a238a64b666ca19bddb3e616a3f0ac08a1ac676df7573a8aa63a88f71",
       "spec_version": "2.97",
       "src": "tools/find.py"
     },
@@ -3132,7 +3132,7 @@
     {
       "path": ".fha/tools/word_list.py",
       "category": "operating",
-      "sha256": "5eaf1e0d48e6ed163a4941b9d868d97c91e4afc35c94053c9b4a8de065c87967",
+      "sha256": "054a9d5fc75131d97d67c45c46310a8b45b84d91d0d051c55546181ab5b64a0c",
       "spec_version": "2.97",
       "src": "tools/word_list.py"
     },
@@ -3259,7 +3259,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "3f4e410d8487b4442f9fe0e21d1d2733f2d7969b01dd9d80b2b613dca756ad46",
+      "sha256": "d3ea60796a99545cb56e19de2b5aa45919ec414b1ca88190b1bcd90fa42bdd81",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
