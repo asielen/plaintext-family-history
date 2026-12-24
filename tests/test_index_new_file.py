@@ -628,30 +628,49 @@ class NewIndexFileTests(unittest.TestCase):
         self.assertEqual(conn.execute(ask).fetchone()[0], total)
         self.assertLess(_bytes_read() - start, 1_000_000)
 
-    @unittest.skipUnless(_OWN_IO.exists(), 'only Linux counts what a program reads')
-    def test_a_search_of_saved_pages_takes_few_reads(self):
+    # The kept texts of saved pages
+
+    def _save_pages(self) -> list[Path]:
+        """Sixty saved pages with some 35 KB of text each, and that text kept."""
         docs = self.root / 'documents' / 'other'
         for n in range(60):
             (docs / f'saved-{n}_s-00000000{n:02d}.html').write_text(
-                f'<p>Letter {n} from the Hartley box.</p>' + '<p>Fairview, Kansas</p>' * 1500,
+                f'<p>Letter {n} from the Hartley box.</p>' + '<p>Fairview, Kansas</p>' * 2000,
                 encoding='utf-8')
-
-        def look() -> tuple[list[str], int]:
-            before = int(_OWN_IO.read_text().split()[5])      # syscr: reads made
-            cache = _lib.PageTextCache(self.root)
-            texts = [cache.text(p) for p in sorted(docs.glob('saved-*.html'))]
-            cache.close()
-            return texts, int(_OWN_IO.read_text().split()[5]) - before
         _lib.warm_page_text_cache(self.root, {})
-        large, few = look()
+        return sorted(docs.glob('saved-*.html'))
+
+    def _read_pages(self, pages: list[Path]) -> list[str]:
+        cache = _lib.PageTextCache(self.root)
+        texts = [cache.text(p) for p in pages]
+        cache.close()
+        return texts
+
+    def test_the_texts_of_saved_pages_fill_the_file_that_keeps_them(self):
+        pages = self._save_pages()
+        held = sum(len(text.encode()) for text in self._read_pages(pages))
+        self.assertLess((self.cache / 'page-text.sqlite').stat().st_size, held * 1.1)
+
+    def test_a_file_of_page_texts_made_by_older_tools_is_left_as_it_is(self):
+        pages = self._save_pages()
+        texts = self._read_pages(pages)
         self._with_small_pages('page-text.sqlite')
-        small, many = look()
-        self.assertEqual(small, large)
-        self.assertLess(few * 4, many)
-        _lib.warm_page_text_cache(self.root, {})        # as every `fha index` does
-        again, reads = look()
-        self.assertEqual(again, large)
-        self.assertLess(reads * 4, many)
+        size = (self.cache / 'page-text.sqlite').stat().st_size
+        _lib.warm_page_text_cache(self.root, {})        # as every full `fha index` does
+        self.assertEqual(self.page_bytes('page-text.sqlite'), 4096)
+        self.assertEqual((self.cache / 'page-text.sqlite').stat().st_size, size)
+        self.assertEqual(self._read_pages(pages), texts)
+
+    @unittest.skipUnless(_OWN_IO.exists(), 'only Linux counts what a program reads')
+    def test_a_search_of_saved_pages_takes_fewer_reads_than_small_pages_would(self):
+        def reads(pages: list[Path]) -> int:
+            before = int(_OWN_IO.read_text().split()[5])      # syscr: reads made
+            self._read_pages(pages)
+            return int(_OWN_IO.read_text().split()[5]) - before
+        pages = self._save_pages()
+        few = reads(pages)
+        self._with_small_pages('page-text.sqlite')
+        self.assertLess(few * 3, reads(pages) * 2)
 
     # Where a new file is not made
 

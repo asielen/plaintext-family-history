@@ -6284,6 +6284,10 @@ def db_mtime(db_path: Path) -> float | None:
 # The first command after a pause makes about a tenth of the trips. A file
 # keeps the page size it was made with, and either size works.
 SQLITE_PAGE_BYTES = 65536
+# Smaller for the kept texts of saved pages: one text is 30 to 40 KB and is read
+# by itself, so pages of 64 KB would stand half empty and nearly double the
+# file. Pages of 8 KB take the room that 4 KB do, for half the trips.
+PAGE_TEXT_PAGE_BYTES = 8192
 
 # Memory for the pages of the index a command has open, in KB; only what is used
 # is taken. SQLite's own choice, 2 MB, is 31 of these pages, so a report read
@@ -17415,7 +17419,7 @@ class PageTextCache:
     @staticmethod
     def _prepare(conn: sqlite3.Connection, check_whole: bool) -> None:
         """Check the file is a cache of this version, or make it one."""
-        conn.execute(f'PRAGMA page_size = {SQLITE_PAGE_BYTES}')   # for a new file
+        conn.execute(f'PRAGMA page_size = {PAGE_TEXT_PAGE_BYTES}')   # for a new file
         if check_whole and conn.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
             raise sqlite3.DatabaseError('page-text cache is damaged')
         if conn.execute('PRAGMA user_version').fetchone()[0] != _PAGE_TEXT_CACHE_VERSION:
@@ -17515,17 +17519,6 @@ class PageTextCache:
             # Locked, read-only or full: the files are read again next time.
             with contextlib.suppress(sqlite3.Error):
                 self.conn.rollback()
-
-    def use_large_pages(self) -> None:
-        """Rewrite a cache made with small pages, once. Every search reads the
-        pages it needs in a fraction of the reads afterwards."""
-        if self.conn is None:
-            return
-        try:
-            if self.conn.execute('PRAGMA page_size').fetchone()[0] != SQLITE_PAGE_BYTES:
-                self.conn.execute('VACUUM')
-        except sqlite3.Error:
-            pass   # no room, or in use: it goes on working as it is
 
     def forget_all_but(self, keep: set[str]) -> None:
         """Drop the kept text of every page not in `keep` (absolute paths)."""
@@ -17645,8 +17638,6 @@ def warm_page_text_cache(
         return 0
     read = 0
     try:
-        if only is None:
-            cache.use_large_pages()     # reads the whole file: not for a quick update
         unread = [p for p, state in pages.items() if not cache.is_fresh(p, state)]
         if on_many is not None and len(unread) > many:
             on_many(len(unread))
