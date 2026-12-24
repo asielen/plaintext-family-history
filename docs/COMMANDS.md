@@ -1010,15 +1010,22 @@ Cross-reference accepted/parked claims for corroboration/contradiction candidate
 ```text
 Find which of your facts back each other up and which ones conflict.
 
-  fha xref
+  fha xref                Every pair in the archive, person by person
+  fha xref --around ID    Only the pairs around one record: a source (s-...), one
+                          fact on it (c-...) or a person (p-...)
 
 Read-only: it lists pairs that agree, pairs that conflict, and pairs whose dates
 agree but whose places you should check. Record what you decide with
 `fha confirm xref`. It never writes to the archive.
+
+--around is the one to use after reviewing a record. It lists the same pairs the
+whole list has, those that conflict first, and reads only the facts of the people
+concerned, so it stays short and quick in a large archive.
 ```
 
 | Argument | What it does |
 |---|---|
+| `--around` `ID [ID ...]` | Show only the pairs around these records: a source or one of its claims (the pairs it is one side of), or a person (every pair of theirs). |
 | `--root` `PATH` | Archive root (auto-detected if omitted). |
 
 ## `fha cooccur`
