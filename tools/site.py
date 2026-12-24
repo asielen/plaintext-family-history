@@ -26237,8 +26237,9 @@ class _SiteBuilder:
         """Were the photos of the set-aside record at `path` free to be on
         the shared site (SPEC §21)? Taking something out never puts a photo
         there that was not there before, so not when the record is marked
-        `restricted:`, is DNA or is not for publication, and not when it
-        names someone with no record here, who may have been set aside too.
+        `restricted:`, is DNA or is not for publication, and not when somebody
+        set aside since may have kept them home: it names someone with no
+        record here, or one of its pictures is on a list (`photos_held:`).
 
         Nor when it had no page for the sake of somebody the site withholds,
         whom it names or who is tagged on one of its pictures: always for
@@ -26280,7 +26281,9 @@ class _SiteBuilder:
         found, no_record = self._resolve_person_refs(named)
         tagged, unknown = self._resolve_person_refs(self._tagged_on(files))
         found += tagged
+        aside = self._photos_listed_aside()
         if (no_record or any(self._pid_is_restricted(pid) for pid in found)
+                or any(by in self._held_lists for file in files for by in aside.get(same_photo_key(file), ()))
                 or own and any(self._pid_is_redacted(pid) for pid in self._resolve_person_refs(people)[0])):
             return False
         if not unknown and not any(self._pid_is_redacted(pid) for pid in found):

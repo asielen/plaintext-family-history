@@ -352,6 +352,20 @@ class NothingComesOutTests(_Case):
         self.edit(NORA_FILE, '\n---\n', '\nrestricted: by-request\n---\n')
         self.nowhere()
 
+    def test_and_she_is_set_aside_after_the_notes(self) -> None:
+        # The catalog ties no photo to her now. The list has the picnic.
+        self.on_the_picnic()
+        self.edit(NORA_FILE, '\n---\n', '\nrestricted: by-request\n---\n')
+        self.set_aside()
+        self.a.reindex()
+        self.scan()
+        code, _out, err = self.a.cli(NORA, '--despite-tie', '--reason', REASON, '--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.a.reindex()
+        self.scan()
+        self.build()
+        self.assertEqual((self.where(PHOTO), self.photo_pages()), (set(), 0))
+
     # She is living, and the claim that would give the notes a page is not in
     # the index as an accepted one.
 
