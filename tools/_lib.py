@@ -20455,22 +20455,58 @@ def read_person_records(archive_root: str | Path) -> PersonRecords:
     return PersonRecords(archive_root)
 
 
-def person_alias_map(people: Mapping[str, tuple[Path, dict]]) -> SurvivorAliasMap:
+class PersonAliasMap(Mapping):
+    """A `SurvivorAliasMap` over the names of a `PersonRecords`, put together
+    the first time something is looked up in it.
+
+    Accepting one birth used to work through every name in the archive even
+    when the claim gives its people by id. `resolve_typed_ref` reads an id as
+    itself and asks only `survivors`, so for such a claim no name is needed."""
+
+    def __init__(self, naming: Mapping[str, dict], survivors: dict[str, str]):
+        self._naming = naming
+        self.survivors = survivors
+
+    @functools.cached_property
+    def _names(self) -> dict[str, str]:
+        return _alias_map_of_naming(self._naming)
+
+    def __getitem__(self, key: str) -> str:
+        return self._names[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+
+def _alias_map_of_naming(naming: Mapping[str, dict]) -> dict[str, str]:
+    """`build_alias_map` over {P-id: naming fields}."""
+    return build_alias_map(
+        {'id': pid, 'name': meta.get('name'),
+         'name_variants': meta.get('name_variants') or [],
+         'aliases': meta.get('aliases') or [], 'status': meta.get('status')}
+        for pid, meta in naming.items())
+
+
+def person_alias_map(
+    people: Mapping[str, tuple[Path, dict]],
+) -> SurvivorAliasMap | PersonAliasMap:
     """The alias map over person records alone, reading a merged record as
     its survivor (SPEC §9), so a name-linked or merged `persons:` entry names
-    the person `fha index` and `fha lint` would read. Opens no record when
-    `people` is a `PersonRecords`."""
-    naming = (people.naming if isinstance(people, PersonRecords)
-              else {pid: meta for pid, (_path, meta) in people.items()})
-    records = [{'id': pid, 'name': meta.get('name'),
-                'name_variants': meta.get('name_variants') or [],
-                'aliases': meta.get('aliases') or [], 'status': meta.get('status')}
-               for pid, meta in naming.items()]
+    the person `fha index` and `fha lint` would read. When `people` is a
+    `PersonRecords` it opens no record, and goes through the names only once
+    a name is looked up (`PersonAliasMap`)."""
+    kept = isinstance(people, PersonRecords)
+    naming = people.naming if kept else {pid: meta for pid, (_path, meta) in people.items()}
     pointers = {pid: target for pid, meta in naming.items()
                 for target in [merge_pointer(meta.get('status'), meta.get('merged_into'))]
                 if target}
-    return SurvivorAliasMap(build_alias_map(records),
-                            merge_survivor_map(pointers, set(naming)))
+    survivors = merge_survivor_map(pointers, naming.keys())
+    if kept:
+        return PersonAliasMap(naming, survivors)
+    return SurvivorAliasMap(_alias_map_of_naming(naming), survivors)
 
 
 def _person_label(people: dict[str, tuple[Path, dict]], pid: str) -> str:
@@ -20667,7 +20703,15 @@ def plan_relationship_entries(
     problems: list[str] = []
     no_list: list[tuple[str, str, str, str]] = []
     unreadable: set[Path] = set()
-    resolve = (lambda ref: resolve_ref(ref, alias_map)) if alias_map is not None else None
+    recorded = people.naming if isinstance(people, PersonRecords) else people
+
+    def person_meant(ref: str) -> str | None:
+        # The id of somebody on record needs no name looked up. Should another
+        # person list it among their aliases, the map gives no answer, and the
+        # tie then counts under this same id (`relationship_tie_key`).
+        return normalize_id(ref) if normalize_id(ref) in recorded else resolve_ref(ref, alias_map)
+
+    resolve = person_meant if alias_map is not None else None
     for claim in claims:
         if not isinstance(claim, dict):
             continue
