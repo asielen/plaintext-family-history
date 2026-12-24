@@ -4778,7 +4778,9 @@ GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-inde
 # (SPEC §14, Appendix A.6): the title and note written for relatives, the
 # other copies of one record, and how a record prints a person's name. A v24
 # index has none of them, so bump to force the rebuild.
-INDEX_SCHEMA_VERSION = 25
+# 26: a full rebuild is one step. A v25 index whose rebuild was cut short holds
+# nothing and reads as up to date, so nobody was found; bump so it is rebuilt.
+INDEX_SCHEMA_VERSION = 26
 # 2 (#49): photos.fingerprint, a content identity for re-tying moved photos.
 # A schema-1 catalog is upgraded in place, not rebuilt (photoindex
 # `_migrate_v1_catalog`).
