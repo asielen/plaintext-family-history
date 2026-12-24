@@ -434,7 +434,10 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    is_nonspec_photo_date_keyword - is this DATE: keyword outside the §20 grammar?
 #
 #  ID utilities
-#    mint_ids                  - mint collision-checked Crockford IDs
+#    mint_ids                  - mint Crockford IDs no record or note uses yet
+#    IdsInUse                  - what a mint checks: the index, or the tree without one
+#    locate_source_record      - one source's file, by the index and then the folders
+#    ids_in_use                - exactly which of some handed-over ids stand in the archive
 #    normalize_id              - lowercase for consistent set/dict keying
 #    is_valid_id               - syntactic validity check
 #    id_type_of                - extract P/S/C/L/H/E type prefix
@@ -443,7 +446,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    contradiction_question_heading - value:-quoting ## Q: heading for a
 #                              contradicts: pair, shared by lint.py's
 #                              --spawn-questions and confirm.py's xref write
-#    scan_ids_in_tree          - full-tree scan used by id mint for collision checking
+#    scan_ids_in_tree          - every id in the tree: the exact, slow answer
 #    read_set_aside            - {id: SetAside} from set-aside/*/MANIFEST.md (SPEC §9), the
 #                                readers' one view of what the owner set aside
 #    set_aside_manifest_block  - the manifest's YAML block, the shape read_set_aside reads
@@ -6302,6 +6305,19 @@ def sqlite_cache_schema_status(
     conn: sqlite3.Connection | None = None
     try:
         conn = sqlite3.connect(str(db_path))
+        return _open_cache_schema_status(conn, expected_version, required_tables)
+    except Exception as exc:
+        return ('unreadable', str(exc))
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _open_cache_schema_status(
+    conn: sqlite3.Connection, expected_version: int, required_tables: tuple[str, ...],
+) -> tuple[str, str]:
+    """`sqlite_cache_schema_status` for a cache already open; never 'absent'."""
+    try:
         meta_exists = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
         ).fetchone()
@@ -6333,13 +6349,8 @@ def sqlite_cache_schema_status(
         for table in required_tables:
             conn.execute(f'SELECT 1 FROM {table} LIMIT 1')
         return ('fresh', '')
-    except sqlite3.DatabaseError as exc:
-        return ('unreadable', str(exc))
     except Exception as exc:
         return ('unreadable', str(exc))
-    finally:
-        if conn is not None:
-            conn.close()
 
 
 def read_cache_meta(db_path: str | Path, key: str) -> str | None:
@@ -6513,6 +6524,36 @@ def open_index_quietly(
         return sqlite3.connect(str(db_path)), current
     except sqlite3.Error:
         return None, False
+
+
+# How long a question about an id waits for an index another program has
+# locked before the files are read instead.
+_INDEX_LOOKUP_WAIT_SECONDS = 1
+
+
+def _open_index_for_lookup(
+    archive_root: str | Path, required_tables: tuple[str, ...],
+) -> sqlite3.Connection | None:
+    """`.cache/index.sqlite` for a few lookups by id, or None when it is
+    missing, damaged, of another schema or locked for more than a moment.
+
+    Unlike `open_index_quietly` this does not say whether the index is
+    current, because that means listing every record folder. The callers either
+    do not need to know (`mint_ids`) or check the answer in the file it names
+    (`ids_in_use`, `locate_claim_records`). The caller closes the connection."""
+    db_path = Path(archive_root) / '.cache' / 'index.sqlite'
+    conn: sqlite3.Connection | None = None
+    try:
+        if not db_path.is_file():     # connect() would create it
+            return None
+        conn = sqlite3.connect(str(db_path), timeout=_INDEX_LOOKUP_WAIT_SECONDS)
+        if _open_cache_schema_status(conn, INDEX_SCHEMA_VERSION, required_tables)[0] == 'fresh':
+            return conn
+    except (OSError, sqlite3.Error):
+        pass
+    if conn is not None:
+        conn.close()
+    return None
 
 
 def photos_ignore_patterns(fha_config: dict) -> list[str]:
@@ -14383,16 +14424,17 @@ def _mint_candidate(prefix: str) -> str:
 
 
 def mint_ids(prefix: str, count: int, archive_root: str | Path,
-             existing: set[str] | None = None) -> list[str]:
-    """Mint fresh IDs of one type, collision-checked against the archive tree.
+             used: 'IdsInUse | None' = None) -> list[str]:
+    """Mint fresh IDs of one type, each checked against the ids in use.
 
     ID minting is shared archive infrastructure, so it lives in `_lib.py`
     rather than in the `id` CLI module. That keeps later tools such as
     `fha process` inside the project rule that tools do not import other tools
-    while still using the same Crockford alphabet and collision scan everywhere.
+    while still using the same Crockford alphabet and check everywhere.
 
-    `existing` is the caller's own `scan_ids_in_tree`, for a run that mints
-    many IDs one at a time; each new one is added to it.
+    The check asks the search index and lists no folder (`IdsInUse`). `used`
+    is the caller's own, for a run that mints many IDs one at a time; each new
+    one is added to it.
     """
     prefix = prefix.upper()
     if prefix not in ID_TYPES:
@@ -14400,14 +14442,17 @@ def mint_ids(prefix: str, count: int, archive_root: str | Path,
     if count < 1:
         raise ValueError('count must be at least 1')
 
-    if existing is None:
-        existing = scan_ids_in_tree(archive_root)
+    if used is None:
+        used = IdsInUse(archive_root)
     result: list[str] = []
     while len(result) < count:
-        candidate = _mint_candidate(prefix)
-        if candidate not in existing:
-            result.append(candidate)
-            existing.add(candidate)
+        drawn = [_mint_candidate(prefix) for _ in range(count - len(result))]
+        taken = used.taken(drawn)
+        for candidate in drawn:
+            if candidate not in taken:
+                result.append(candidate)
+                taken.add(candidate)    # the same id drawn twice in one go
+                used.given.add(candidate)
     return result
 
 
@@ -15475,15 +15520,17 @@ def _entry_stat(entry: os.DirEntry) -> os.stat_result | None:
 
 def scan_ids_in_tree(archive_root: str | Path, *, but: str | Path | None = None) -> set[str]:
     """
-    Scan the archive tree for all ID strings (case-normalized).
-    Used by id mint to verify non-existence without a built index.
+    Scan the archive tree for all ID strings (case-normalized): the exact
+    answer to which ids are in use, whatever the index has read. A mint falls
+    back on it when there is no usable index (`IdsInUse`), and `ids_in_use`
+    when the index cannot show that an id is there.
 
     `but` is one file to pass by: the list of drafts a command is working
     from, whose noted ids say nothing of what is in the archive.
 
-    Every mint pays for this scan, so it skips the archive-root folders
-    that never hold a record's own ID (issue #291: in a large archive it
-    took 8-10 s a person): `.git` (its objects alone can be tens of
+    It lists every folder, so it skips the archive-root folders
+    that never hold a record's own ID (in a large archive they
+    took 8-10 s): `.git` (its objects alone can be tens of
     thousands of files), `.cache`, the installed `.fha/` tools, `.claude`,
     an editor's `.obsidian`, and the `generated/` site (`_ID_SCAN_SKIP_DIRS`).
     Only those, and only at the top: a dot-folder deeper down
@@ -15496,16 +15543,8 @@ def scan_ids_in_tree(archive_root: str | Path, *, but: str | Path | None = None)
 
     The IDs each file holds are kept in `.cache/id_scan.json`
     (`FileScanCache`), so a scan reads only the files whose size or time
-    changed since the last one: filing an inbox item on an archive of 7,400
-    sources no longer reads every file to mint its one ID. The answer is
-    the one a full read gives, file for file.
-
-    The index is deliberately NOT used as a shortcut, although its ID
-    tables are faster to read. It holds only the records, not every ID
-    written anywhere in the tree (a note, a research log, a backup copy),
-    and an ID typed into a record since the last index would read as
-    absent. A collision guard has to be right, not usually right; the walk
-    is.
+    changed since the last one. The answer is the one a full read gives,
+    file for file.
     """
     root = os.fspath(archive_root)
     cache = FileScanCache(archive_root, 'id_scan.json')
@@ -15536,6 +15575,129 @@ def _ids_in_text(text: str) -> str:
     """Every ID token in one file's text, as `.cache/id_scan.json` keeps it:
     lowercase, sorted, separated by spaces."""
     return ' '.join(sorted({m.group(0).lower() for m in ID_RE.finditer(text)}))
+
+
+# Where the index holds ids of each kind: the records themselves, and the
+# places that only mention one. Every column here has an index, so a lookup
+# reads a few rows however large the archive is (tests/test_quick_ids.py holds
+# it to that).
+_ID_COLUMNS_ANY_KIND = (
+    ('citations', 'token'), ('aliases', 'alias'),
+    ('names_in_sources', 'name'), ('names_in_links', 'name'))
+_ID_COLUMNS = {
+    'P': (('persons', 'id'), ('claim_persons', 'person_id'),
+          ('source_people', 'person_id'), ('search_log', 'person_id')),
+    'S': (('sources', 'id'),),
+    'C': (('claims', 'id'),),
+    'L': (('places', 'id'), ('source_places', 'place_id')),
+    'H': (('hypotheses', 'id'),),
+    'E': (('events', 'id'),),
+}
+_ID_TABLES = tuple(dict.fromkeys(
+    table for columns in (_ID_COLUMNS_ANY_KIND, *_ID_COLUMNS.values()) for table, _ in columns))
+
+# Files that should hold an id, by what the index read from them.
+_ID_FILE_QUERIES_ANY_KIND = ('SELECT path FROM citations WHERE token = ? LIMIT 3',)
+_ID_FILE_QUERIES = {
+    'P': ('SELECT path FROM persons WHERE id = ?',
+          'SELECT s.path FROM claim_persons p JOIN claims c ON c.id = p.claim_id '
+          'JOIN sources s ON s.id = c.source_id WHERE p.person_id = ? LIMIT 3'),
+    'S': ('SELECT path FROM sources WHERE id = ?',),
+    'C': ('SELECT s.path FROM claims c JOIN sources s ON s.id = c.source_id WHERE c.id = ?',),
+    'L': ("SELECT 'places/places.yaml' FROM places WHERE id = ?",),
+    'H': ('SELECT path FROM hypotheses WHERE id = ?',),
+    'E': ('SELECT path FROM events WHERE id = ?',),
+}
+
+
+def _ids_the_index_knows(archive_root: str | Path, ids: Collection[str]) -> set[str] | None:
+    """Those of `ids` (normalized) the index has as a record or a mention, or
+    None when there is no index that can be asked. No folder is listed and no
+    record opened."""
+    conn = _open_index_for_lookup(archive_root, _ID_TABLES)
+    if conn is None:
+        return None
+    known: set[str] = set()
+    try:
+        with contextlib.closing(conn):
+            for rid in ids:
+                columns = _ID_COLUMNS_ANY_KIND + _ID_COLUMNS.get(id_type_of(rid) or '', ())
+                if any(conn.execute(f'SELECT 1 FROM {table} WHERE {column} = ? LIMIT 1',
+                                    (rid,)).fetchone() for table, column in columns):
+                    known.add(rid)
+    except sqlite3.Error:      # damaged further in, or locked meanwhile
+        return None
+    return known
+
+
+class IdsInUse:
+    """Which random ids a run may not give out: those the index knows, and
+    those the run has `given` out itself (they may be in no file yet).
+
+    The index is enough for a random id, even one that is a little behind.
+    There are 32 to the power of ten ids: with 600,000 facts one new fact in
+    about two billion draws an id in use, and the index knows nearly all of
+    those. Asking it costs the same in every archive, while a walk lists every
+    folder for each new record. Without a usable index the tree is walked,
+    once per run. An id that was not drawn at random needs `ids_in_use`.
+    `walked` is the caller's own `scan_ids_in_tree`, when it has one."""
+
+    def __init__(self, archive_root: str | Path, walked: set[str] | None = None):
+        self._root = archive_root
+        self._walked = walked
+        self.given: set[str] = set()
+
+    def taken(self, ids: Collection[str]) -> set[str]:
+        """Those of `ids` (lowercase) that are in use."""
+        known = None if self._walked is not None else _ids_the_index_knows(self._root, ids)
+        if known is None:
+            if self._walked is None:
+                self._walked = scan_ids_in_tree(self._root)
+            known = self._walked.intersection(ids)
+        return known | self.given.intersection(ids)
+
+
+def ids_in_use(archive_root: str | Path, ids: Iterable[str]) -> set[str]:
+    """Those of `ids` that stand anywhere in the archive's text files, exactly
+    as `scan_ids_in_tree` would find them.
+
+    For an id somebody hands over: one copied from a preview, which must still
+    be free, or one a note is about to refer to, which must exist. Such an id
+    is not random, so an index that is behind is not enough. The index only
+    says which file should hold the id. That file is opened, and an id that
+    is in it is in use. Every other id is decided by one walk of the tree. A
+    current index does not settle those: it never reads a record that was set
+    aside, a note waiting in the inbox, or fha.yaml."""
+    wanted = {normalize_id(i) for i in ids}
+    if not wanted:
+        return set()
+    found = _ids_in_the_files_indexed(archive_root, wanted)
+    if found != wanted:
+        found |= scan_ids_in_tree(archive_root) & wanted
+    return found
+
+
+def _ids_in_the_files_indexed(archive_root: str | Path, wanted: set[str]) -> set[str]:
+    """Those of `wanted` found in a file the index names for them. Only a file
+    `scan_ids_in_tree` reads too counts."""
+    conn = _open_index_for_lookup(archive_root, _ID_TABLES)
+    if conn is None:
+        return set()
+    files: dict[str, None] = {}
+    with contextlib.closing(conn), contextlib.suppress(sqlite3.Error):
+        for rid in sorted(wanted):
+            for sql in _ID_FILE_QUERIES.get(id_type_of(rid) or '', ()) + _ID_FILE_QUERIES_ANY_KIND:
+                files.update(dict.fromkeys(str(row[0]) for row in conn.execute(sql, (rid,))))
+    found: set[str] = set()
+    for rel in files:
+        path = Path(rel)
+        if (found == wanted or path.is_absolute() or path.suffix not in _ID_SCAN_SUFFIXES
+                or path.parts[0] in _ID_SCAN_SKIP_DIRS):
+            continue
+        with contextlib.suppress(OSError):
+            text = (Path(archive_root) / path).read_text(encoding='utf-8', errors='ignore')
+            found |= wanted.intersection(_ids_in_text(text).split())
+    return found
 
 
 # ── Set-aside records (SPEC §9 "Setting aside", TOOLING §3g) ─────────────────
@@ -21335,8 +21497,7 @@ class LinkWriter:
     In `id` mode `convert` returns its text unchanged and nothing on disk is
     read. In Obsidian mode the file stems are read from file names under
     people/ and sources/ the first time one is needed, and a claim's source
-    is found by scanning sources/ for that claim (archive truth, never the
-    index). A place's stem is its place note's, read from the file names in
+    is the file that holds the claim (`locate_claim_records`). A place's stem is its place note's, read from the file names in
     places/; a place with no note keeps the ID form. A caller that already
     holds these maps (lint's registry) passes them in so nothing is scanned
     twice, and `fha views places` passes the place stems it is about to
@@ -28468,7 +28629,8 @@ class RecordSnapshot(NamedTuple):
     manifest: dict[str, float]  # `record_path_manifest`
 
 
-def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
+def record_freshness_snapshot(archive_root: str | Path,
+                              sources: list | None = None) -> RecordSnapshot:
     """The record files the index reads, with their times, from one walk.
 
     Every command that reads the index first checks that it is current, and
@@ -28483,6 +28645,9 @@ def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
     `newest_record_mtime_with_unreadable_dirs` and `record_path_manifest`
     are now views of this, so the watermark and the file list cannot
     disagree about which files count.
+
+    A list handed in as `sources` receives what `_scan_md_entries` gave for
+    sources/, for a caller that looks at those files next.
     """
     archive_root = Path(archive_root)
     unreadable: list[Path] = []
@@ -28493,6 +28658,8 @@ def record_freshness_snapshot(archive_root: str | Path) -> RecordSnapshot:
         for rel, entry in _scan_md_entries(archive_root / top, on_error=on_error):
             name = entry.name
             key = f'{top}/{rel}{name}'
+            if sources is not None and top == 'sources':
+                sources.append((rel, entry))
             if top == 'places':
                 # A place page sits directly in places/ (`is_place_note_path`).
                 if rel:
@@ -29831,14 +29998,21 @@ _CLAIM_ID_IN_BYTES_RE = re.compile(rb'(?=(c-[0-9a-hjkmnp-tv-z]{10}))')
 
 
 def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tuple[Path, dict]]:
-    """One pass over `sources/` finding every claim id in `targets`.
+    """The source file each claim id in `targets` stands in, and the claim.
 
     Targets are normalized ids (`normalize_id`). Shared by `fha claim` and
-    `fha confirm`, which both locate claims by scanning the `.md` files (archive
-    truth - never the index, so a stale index can't misdirect a write).
+    `fha confirm`, whose writes go where this points, so a file always
+    decides. The index names the file that should hold a claim, that file is
+    opened, and the claim counts only when it is in there
+    (`_claims_in_the_files_indexed`). The ids left over, and all of them
+    without a usable index, are looked for in one pass over `sources/`.
 
-    Returns {normalized id: (path, claim)} for each id found, the first match in
-    sorted path order (the answer one full scan per id gave).
+    Returns {normalized id: (path, claim)} for each id found, in sorted path
+    order. An id written in two files gives the one the index names, for as long
+    as the id is in there, so every decision about one source goes into one file.
+    Without a usable index it gives the first of them.
+
+    The rest of this is about that pass.
 
     Speed (#225): on a 3,231-source archive, parsing every record took ~18 s
     per claim, so a 119-claim batch took ~36 minutes and reviewers fell back
@@ -29875,6 +30049,10 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     found: dict[str, tuple[Path, dict]] = {}
     sources_dir = archive_root / 'sources'
     if not remaining or not sources_dir.is_dir():
+        return found
+    found = _claims_in_the_files_indexed(archive_root, remaining)
+    remaining -= found.keys()
+    if not remaining:
         return found
     known = (FileScanCache(archive_root, 'id_scan.json')
              if all(ID_RE.fullmatch(t) for t in remaining) else None)
@@ -29919,7 +30097,54 @@ def locate_claim_records(archive_root: Path, targets: list[str]) -> dict[str, tu
     if learned > _CLAIM_SCAN_SAVE_AFTER:
         known.keep_unseen()
         known.save()
-    return found
+    return _in_path_order(found)
+
+
+def _in_path_order(found: dict[str, tuple[Path, dict]]) -> dict[str, tuple[Path, dict]]:
+    """`found` in the order the pass over sources/ meets the files
+    (`_entry_order`), whichever way each claim was found."""
+    def key(item) -> list[str]:
+        path = os.fspath(item[1][0])
+        return (path.lower() if os.name == 'nt' else path).split(os.sep)
+    return dict(sorted(found.items(), key=key))
+
+
+def _claims_in_the_files_indexed(
+    archive_root: Path, targets: Collection[str],
+) -> dict[str, tuple[Path, dict]]:
+    """{claim id: (path, claim)} for each of `targets` that stands in the file
+    the index names for it, in path order. One open per file, and no folder is
+    listed. This suits a long list too: the pass over sources/ opens the same
+    files, and lists every folder besides. When two files hold an id, the index
+    keeps naming one of them, so the copy is never written to by turns."""
+    conn = _open_index_for_lookup(archive_root, ('sources', 'claims'))
+    if conn is None:
+        return {}
+    by_file: dict[str, list[str]] = {}
+    try:
+        with contextlib.closing(conn):
+            for cid in targets:
+                hit = conn.execute(
+                    'SELECT s.path FROM claims c JOIN sources s ON s.id = c.source_id '
+                    'WHERE c.id = ?', (cid,)).fetchone()
+                if hit:
+                    by_file.setdefault(str(hit[0]), []).append(cid)
+    except (sqlite3.Error, ValueError, TypeError):
+        return {}
+    found: dict[str, tuple[Path, dict]] = {}
+    for rel, cids in by_file.items():
+        path = Path(archive_root) / rel
+        if Path(rel).parts[0] != 'sources':
+            continue
+        try:
+            blob = path.read_bytes().lower()
+        except OSError:
+            continue
+        # The two tests the pass makes: the text names the id, a claim has it.
+        named = [c for c in cids if not c.isascii() or c.encode('ascii') in blob]
+        claims = record_claims_by_id(path) if named else {}
+        found.update((c, (path, claims[c])) for c in named if c in claims)
+    return _in_path_order(found)
 
 
 # How many files `locate_claim_records` reads anew before it saves what it
@@ -29944,8 +30169,9 @@ class ClaimTable:
     `fha normalize-links` asks once per record file it converts; on an archive
     of 7,400 sources each `locate_claim_records` walk took most of a second,
     so a read-only run took 20 minutes (#658). The table gives the same answer
-    a fresh `locate_claim_records` call would: for each id, the first file in
-    the same sorted order whose raw text names the id and whose claims hold it.
+    a `locate_claim_records` call without an index would: for each id, the first
+    file in the same sorted order whose raw text names the id and whose claims
+    hold it.
     A run that writes a source file calls `refresh` for it, so later answers
     read what the file now says. An id that is not a plain `c-…` claim id
     (never one a link carries) is still looked up by a walk."""
@@ -30071,6 +30297,25 @@ def find_source_record_path(
         if parsed.get('id_type') == 'S':
             return path
     return None
+
+
+def locate_source_record(archive_root: str | Path, source_id: str) -> Path | None:
+    """`find_source_record_path` without listing sources/ when the index names
+    the record's file and that file is still there under the id. Otherwise the
+    folders decide."""
+    sid = normalize_id(source_id)
+    conn = _open_index_for_lookup(archive_root, ('sources',))
+    if conn is not None:
+        row = None
+        with contextlib.closing(conn), contextlib.suppress(sqlite3.Error, ValueError, TypeError):
+            row = conn.execute('SELECT path FROM sources WHERE id = ?', (sid,)).fetchone()
+        if row is not None and Path(row[0]).parts[:1] == ('sources',):
+            path = Path(archive_root) / row[0]
+            parsed = parse_filename(path)
+            if (parsed and parsed.get('id_str') == sid and parsed.get('id_type') == 'S'
+                    and path.is_file()):
+                return path
+    return find_source_record_path(archive_root, sid)
 
 
 def source_id_held(archive_root: str | Path, source_id: str) -> bool:

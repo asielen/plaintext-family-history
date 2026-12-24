@@ -3142,6 +3142,16 @@ def _derive_relationships(conn: sqlite3.Connection, people: set[str] | None = No
 
 # ── Full build ────────────────────────────────────────────────────────────────
 
+def _source_files_named(db_path: Path) -> set[str]:
+    """The source files the index at `db_path` keeps rows of, by stored path;
+    none when it cannot be read."""
+    if db_path.is_file():
+        with contextlib.suppress(sqlite3.Error):
+            with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+                return {row[0] for row in conn.execute('SELECT path FROM sources')}
+    return set()
+
+
 def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
                 *, cache_dir: Path | None = None) -> Result:
     """Rebuild the index from scratch; return a Result summarizing the build.
@@ -3218,6 +3228,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     outside_before_read = None if preview else _outside_md_snapshot(archive_root)
 
     filed = _FiledFiles.of_index(db_path)      # before the tables are emptied
+    named_before = _source_files_named(db_path)
     # Ids that two files hold (`_SHARED_IDS_KEY`).
     taken: list[tuple[int, str, str]] = []
 
@@ -3268,8 +3279,13 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             sources_root = archive_root / 'sources'
             source_count = 0
             if sources_root.exists():
-                for path in read_ahead(
-                        walk_files(sources_root, suffix='.md', on_error=on_error)):
+                # Of two files with one id the last one read is kept. So a file
+                # the index did not name before, such as a copy made by hand,
+                # goes first, and the record his decisions went into stays.
+                files = sorted(
+                    walk_files(sources_root, suffix='.md', on_error=on_error),
+                    key=lambda p: str(p.relative_to(archive_root)) in named_before)
+                for path in read_ahead(files):
                     def text_warning(text: str, path: Path = path) -> None:
                         printed_warnings.append(text)
                         warned_files.add(_archive_relative(path, archive_root))
@@ -4273,8 +4289,8 @@ class _IdLineCache:
         except sqlite3.Error:
             return {}
 
-    def files_declaring(self, top: str, wanted: set[str],
-                        skip) -> dict[Path, set[str]]:
+    def files_declaring(self, top: str, wanted: set[str], skip,
+                        listed: list | None = None) -> dict[Path, set[str]]:
         """`_files_declaring` for ids that all match `_CACHEABLE_ID`."""
         noted = self._noted(top)
         fresh: list[tuple] = []
@@ -4282,8 +4298,9 @@ class _IdLineCache:
         unreadable: list[Path] = []
         settled_before = time.time_ns() - _ID_LINE_SETTLE_NS
         found: dict[Path, set[str]] = {}
-        for folder, entry in _scan_md_entries(self.root / top,
-                                              on_error=unreadable_dir_recorder(unreadable)):
+        entries = listed if listed is not None else _scan_md_entries(
+            self.root / top, on_error=unreadable_dir_recorder(unreadable))
+        for folder, entry in entries:
             rel = f'{top}/{folder}{entry.name}'
             seen.add(rel)
             try:
@@ -4349,13 +4366,15 @@ class _IdLineCache:
             self.conn = None
 
 
-def _files_declaring(archive_root: Path, top: str, ids,
-                     skip=frozenset()) -> dict[Path, set[str]]:
+def _files_declaring(archive_root: Path, top: str, ids, skip=frozenset(),
+                     listed: list | None = None) -> dict[Path, set[str]]:
     """{file: the ids it may declare} for the `.md` files under `top` whose
     text has an `id` key naming one of `ids` (a record's own id, or a claim
     or working-answer id in a list), or whose file name carries one. Callers
     confirm each hit by reading the file; a link to an id elsewhere in the
-    text is not a hit. `skip` holds forward-slash paths to leave out.
+    text is not a hit. `skip` holds forward-slash paths to leave out. `listed`
+    is a listing of all of `top` made a moment ago (`_scan_md_entries`), which
+    saves making another.
 
     The key is matched in every way YAML writes it, not only at the start of
     a line: `id : …`, `"id": …` and a claim pasted as a flow mapping
@@ -4371,7 +4390,7 @@ def _files_declaring(archive_root: Path, top: str, ids,
     if not wanted:
         return found
     if all(_CACHEABLE_ID.fullmatch(w) for w in wanted):
-        return _IdLineCache(archive_root).files_declaring(top, set(wanted), skip)
+        return _IdLineCache(archive_root).files_declaring(top, set(wanted), skip, listed)
     pattern = re.compile(
         rb'(?<![\w-])["\']?id["\']?[ \t]*:[ \t]*["\']?('
         + b'|'.join(re.escape(w.encode('ascii', 'ignore')) for w in wanted)
@@ -4545,7 +4564,7 @@ def _ids_without_files(archive_root: Path, ids) -> list[str]:
 
 def _work_for_changes(
     archive_root: Path, stored: dict[str, float] | None,
-    unreadable: list[Path] | None = None,
+    unreadable: list[Path] | None = None, sources: list | None = None,
 ) -> tuple[dict[str, str], str | None]:
     """Every record file added, edited or deleted since the index last read
     it, from the path manifest: ({path: why}, full-rebuild reason or None).
@@ -4553,11 +4572,12 @@ def _work_for_changes(
     The files inside a folder that will not open are not listed, so they
     would read as deleted. They are left as the index has them instead (the
     folder goes into `unreadable`, and the caller notes it for the next full
-    rebuild): a drive that is briefly away must not empty the index."""
+    rebuild): a drive that is briefly away must not empty the index.
+    `sources` receives the listing of sources/ (`record_freshness_snapshot`)."""
     if stored is None:
         return {}, 'there is no record of which files the index last read'
     # One walk gives both the folders that would not open and the files.
-    snapshot = record_freshness_snapshot(archive_root)
+    snapshot = record_freshness_snapshot(archive_root, sources)
     blocked = tuple(_archive_relative(p, archive_root).rstrip('/') + '/'
                     for p in snapshot.unreadable)
     if unreadable is not None:
@@ -4722,7 +4742,8 @@ def _source_file_ids(path: Path) -> tuple[str, set[str]]:
     return sid, {c for c in cids if c.startswith('c-')}
 
 
-def _check_shared_source_ids(conn: sqlite3.Connection, root: Path, rels) -> dict[str, str]:
+def _check_shared_source_ids(conn: sqlite3.Connection, root: Path, rels,
+                             listed: list | None = None) -> dict[str, str]:
     """Check the source files about to be re-read against every other source
     file, before anything is forgotten. Returns {other file: why} for the
     files that now hold an id the index still files under one of `rels`
@@ -4756,7 +4777,7 @@ def _check_shared_source_ids(conn: sqlite3.Connection, root: Path, rels) -> dict
         if not wanted:
             return extra
         added = False
-        for path in sorted(_files_declaring(root, 'sources', wanted, set(rels))):
+        for path in sorted(_files_declaring(root, 'sources', wanted, set(rels), listed)):
             sid, cids = _source_file_ids(path)
             if not sid:
                 continue
@@ -4863,7 +4884,7 @@ def _apply_targeted(
     on_parse_error=None, on_decode_error=None, citation_only=(),
     text_stats: dict | None = None, on_text_warning=None,
     skip=frozenset(), unreadable: list[Path] | None = None,
-    seconds_left: list[float] | None = None,
+    seconds_left: list[float] | None = None, listed: list | None = None,
 ) -> dict:
     """Bring the index up to date for the files in `work` inside the caller's
     open transaction. Returns what was read and why, and the path-manifest
@@ -4875,7 +4896,8 @@ def _apply_targeted(
     still count as read in the manifest, since the caller notes them for the
     next full rebuild. A folder that would not open is added to `unreadable`
     rather than stopping the update. `seconds_left` is the time there is for
-    reading pictures (`_FiledFiles`)."""
+    reading pictures (`_FiledFiles`). `listed` is the listing of sources/ this
+    update has made already, if any."""
     root = archive_root
     if unreadable is None:
         unreadable = []
@@ -5053,7 +5075,8 @@ def _apply_targeted(
         read.add(rel)
         manifest[rel] = _mtime_or_none(root / rel)
         referrers.append(rel)
-    for rel, why in _check_shared_source_ids(conn, root, by_kind['source'] + referrers).items():
+    for rel, why in _check_shared_source_ids(conn, root, by_kind['source'] + referrers,
+                                             listed).items():
         if rel in skip:
             continue
         reread[rel] = why
@@ -5352,6 +5375,7 @@ def _update_index(
     reason: str | None = None
     work: dict[str, str] = {}
     unreadable_records: list[Path] = []
+    listed: list | None = None
     conn = sqlite3.connect(str(db_path))
     try:
         row = conn.execute('SELECT value FROM meta WHERE key=?',
@@ -5373,7 +5397,10 @@ def _update_index(
             for rel, why in found.items():
                 work.setdefault(rel, why)
         if reason is None and changed:
-            found, reason = _work_for_changes(archive_root, stored, unreadable_records)
+            listing: list = []
+            found, reason = _work_for_changes(archive_root, stored, unreadable_records, listing)
+            # Listed whole, it serves the look for shared ids too.
+            listed = None if unreadable_records else listing
             for rel, why in found.items():
                 work.setdefault(rel, why)
     finally:
@@ -5444,7 +5471,8 @@ def _update_index(
                     undecodable_file_recorder(undecodable),
                     citation_only={_posix(r) for r in citation_paths},
                     text_stats=text_stats, on_text_warning=printed.append,
-                    skip=frozenset(skip), unreadable=unreadable, seconds_left=seconds_left)
+                    skip=frozenset(skip), unreadable=unreadable, seconds_left=seconds_left,
+                    listed=listed)
             except _FullRebuildNeeded as need:
                 conn.rollback()
                 fresh = [p for p in need.paths if p not in skip]
