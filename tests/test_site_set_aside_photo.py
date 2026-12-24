@@ -50,7 +50,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import _lib  # noqa: E402
 import set_aside  # noqa: E402
 import site_changes  # noqa: E402
-from _lib import EXIT_CLEAN, load_fha_yaml, same_photo_key  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_FAILURE, load_fha_yaml, same_photo_key  # noqa: E402
 from site_equivalence import site_files  # noqa: E402
 from test_site_changed import (  # noqa: E402
     PORTRAIT, _ArchiveCase, _quiet, index_mod, site, write_photo_catalog,
@@ -729,26 +729,41 @@ class HeldForHerTests(_Case):
         backup.rename(folder)
         self.assertEqual(self.shown(changed=True), set())
 
-    def test_a_list_that_cannot_be_read_is_said(self) -> None:
+    def test_a_list_that_cannot_be_read_stops_the_build(self) -> None:
         self.read_again()
         self.she_goes('--apply')
         self.scan()
-        manifest = self.a.folder() / 'MANIFEST.md'
+        self.build()
+        before, name = self.files, f'set-aside/{self.a.folder().name}/MANIFEST.md'
+        manifest = self.a.root / name
         text = manifest.read_text(encoding='utf-8')
         listed = re.search(r'^photos_held:\n(?:- .*\n)+', text, flags=re.M).group(0)
-        for why, written, said in (
-                ('the block will not read', 'photos_held: [\n', True),
-                ('one path, not a list', f'photos_held: {PHOTO}\n', True),
-                ('he took every photo off it', 'photos_held:\n', False),
-                ('set aside before there was a list', '', False)):
-            with self.subTest(why):
-                manifest.write_text(text.replace(listed, written), encoding='utf-8', newline='\n')
-                self.assertNotEqual(self.shown(), set())        # nothing keeps it home now
-                self.assertEqual(self.said().split(':')[0], 'WARNING' if said else '')
-        with self.subTest('the file is gone'):
+        for why, written, by_hand in (
+                ('the block will not read', text.replace(listed, 'photos_held: [\n'), 'correct'),
+                ('one path, not a list', text.replace(listed, f'photos_held: {PHOTO}\n'), 'correct'),
+                ('no block in it', 'She was no family of ours.\n', 'correct'),
+                ('the file is gone', '', 'write')):
             manifest.unlink()
-            self.assertNotEqual(self.shown(), set())
-            self.assertEqual(self.said().split(':')[0], 'WARNING')
+            if written:
+                manifest.write_text(written, encoding='utf-8', newline='\n')
+            for how in ({}, {'changed': True}, {'dry_run': True}):
+                with self.subTest(why, **how):
+                    result = _quiet(site.run_site, self.a.root, self.out, **how)
+                    self.assertEqual((result['status'], result.exit_code), ('held-list-unreadable', EXIT_FAILURE))
+                    for part in (f'ERROR: The family site was not built. The list of photos that stay home '
+                                 f'(`photos_held:`) in {name} cannot be read', f'or {by_hand} it by hand: ',
+                                 ' Then run `fha site` again.'):
+                        self.assertIn(part, result['messages'][0])
+                    self.assertEqual(site_files(self.out), before)
+        # His own preview shows everybody, so no list counts there.
+        self.assertEqual(_quiet(site.run_site, self.a.root, self.out.with_name('preview'), linked=True)['status'], 'ok')
+        for why, written, shows in (
+                ('written by hand, as the build says', f'```yaml\nphotos_held:\n- {PHOTO}\n```\n', False),
+                ('he took every photo off it', text.replace(listed, 'photos_held:\n'), True),
+                ('set aside before there was a list', text.replace(listed, ''), True)):
+            with self.subTest(why):
+                manifest.write_text(written, encoding='utf-8', newline='\n')
+                self.assertEqual((bool(self.shown()), self.said()), (shows, ''))
 
     def said(self) -> str:
         """What the build said of a list in `set-aside/`."""

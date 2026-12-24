@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import packet  # noqa: E402
 import test_site_set_aside_photo as fixture  # noqa: E402
-from _lib import EXIT_CLEAN, EXIT_WARNINGS  # noqa: E402
+from _lib import EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS  # noqa: E402
 
 EDWIN, EDWIN_FILE, NORA, NORA_FILE = fixture.EDWIN, fixture.EDWIN_FILE, fixture.NORA, fixture.NORA_FILE
 WALTER, WALTER_FILE = fixture.WALTER, fixture.WALTER_FILE
@@ -71,15 +71,18 @@ class PacketOfEdwinTests(fixture._Case):
         self.a.name = self.a.folder().name
         self.read_again()
 
-    def photos(self, *flags: str) -> list[str]:
-        """The photos of the two in Edwin's packet, made now. `said` has the
-        lines, of the command and the README, about photos left out."""
+    def command(self, *flags: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = packet._standalone_main([EDWIN, '--root', str(self.a.root), '-o', str(self.packets),
                                             '--overwrite', *flags])
-        self.assertIn(code, (EXIT_CLEAN, EXIT_WARNINGS), err.getvalue())
-        self.warned, words = err.getvalue(), out.getvalue()
+        return code, out.getvalue(), err.getvalue()
+
+    def photos(self, *flags: str) -> list[str]:
+        """The photos of the two in Edwin's packet, made now. `said` has the
+        lines, of the command and the README, about photos left out."""
+        code, words, err = self.command(*flags)
+        self.assertIn(code, (EXIT_CLEAN, EXIT_WARNINGS), err)
         files = [p for p in self.packets.glob('*/*/*') if p.is_file()]
         if files:
             words += (files[0].parents[1] / 'README.txt').read_text(encoding='utf-8')
@@ -249,19 +252,27 @@ class PacketOfEdwinTests(fixture._Case):
         self.left_out(2, '--include-restricted')
 
     def test_the_list_cannot_be_read(self) -> None:
-        # Nobody can tell which photos were on it, so he is told that.
+        # Nobody can tell which photos were on it, so no packet is made.
         self.she_is('restricted: by-request')
         self.she_goes()
-        manifest = self.a.folder() / 'MANIFEST.md'
-        manifest.write_text(manifest.read_text(encoding='utf-8').replace('\nphotos_held:\n', '\nphotos_held: |\n'),
-                            encoding='utf-8')
-        for flags in ((), ('--dry-run',)):
-            self.photos(*flags)
-            self.assertIn(f'WARNING: the list of photos that stay home (`photos_held:`) in set-aside/{self.a.name}/'
-                          'MANIFEST.md cannot be read', self.warned)
-        manifest.unlink()
-        self.photos()
-        self.assertIn(f'set-aside/{self.a.name}/MANIFEST.md', self.warned)
+        name = f'set-aside/{self.a.name}/MANIFEST.md'
+        manifest = self.a.root / name
+        not_read = f'The list of photos that stay home (`photos_held:`) in {name} cannot be read'
+        damaged = manifest.read_text(encoding='utf-8').replace('\nphotos_held:\n', '\nphotos_held: |\n')
+        for change, words in (
+                (lambda: manifest.write_text(damaged, encoding='utf-8'), f'{not_read}, so'),
+                (manifest.unlink, f'{not_read} (the file is gone), so'),
+                # A set-aside that was cut off has written no list yet.
+                (lambda: (manifest.parent / 'UNFINISHED.json').write_text('{}', encoding='utf-8'),
+                 'Run `fha set-aside --resume-undo` to put everything back')):
+            change()
+            for flags in ((), ('--dry-run',), ('--no-photos',)):
+                with self.subTest(words, flags=flags):
+                    code, _out, err = self.command(*flags)
+                    self.assertEqual((code, self.packets.exists()), (EXIT_FAILURE, False))
+                    self.assertIn('ERROR: The packet was not made. ', err)
+                    self.assertIn(words, err)
+                    self.assertTrue(err.endswith(' Then run `fha packet` again.\n'), err)
 
 
 if __name__ == '__main__':

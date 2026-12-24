@@ -453,6 +453,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    read_held_photos, held_photo_line - the photos each set-aside folder keeps off the
 #                                shared site (SPEC §21), whoever of it is back, and the line
 #                                in its MANIFEST.md for one of them
+#    held_photos_trouble       - why the shared site and a packet stop: a list that
+#                                cannot be read, and what to do
 #    set_aside_people          - {id: AsidePerson}: is each person set aside living or
 #                                private, by their record in the folder (SPEC §21)
 #    set_aside_photo_people    - who is in a photo though the catalog does not say so: by
@@ -16216,6 +16218,26 @@ def read_held_photos(archive_root: str | Path) -> dict[str, HeldPhotos]:
             tuple(str(photo) for photo in photos if photo) if isinstance(photos, list) else None,
             frozenset(rid for rid in ids if rid.startswith('p-')))
     return held
+
+
+def held_photos_trouble(archive_root: str | Path) -> str:
+    """'' when every folder in `set-aside/` can say which photos stay home
+    (`read_held_photos`), else which cannot and what he can do. The shared
+    site and a packet stop with these words, since nothing else says who is
+    in those photos. A set-aside cut off part way has no MANIFEST.md yet."""
+    for manifest, held in read_held_photos(archive_root).items():
+        if held.photos is None:
+            path = Path(archive_root) / manifest
+            if (path.parent / SET_ASIDE_JOURNAL).is_file():
+                return unfinished_set_aside_text(archive_root, [path.parent])
+            there = path.is_file()
+            return (f'The list of photos that stay home (`photos_held:`) in {manifest} cannot be read'
+                    f'{"" if there else " (the file is gone)"}, so nobody can tell which photos show somebody '
+                    'living or private who was set aside there. Put the file back from your backup, or '
+                    f'{"correct" if there else "write"} it by hand: between a line ```yaml and a line ``` it says '
+                    '`photos_held:`, and under that a line like `- photos/1950s/picnic.jpg` for each photo '
+                    'that stays home.')
+    return ''
 
 
 def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:

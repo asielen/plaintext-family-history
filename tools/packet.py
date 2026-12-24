@@ -311,6 +311,7 @@ from _lib import (
     withhold_private_and_drafts,
     file_path_key,
     fmt_id_display,
+    held_photos_trouble,
     is_placeholder_name,
     is_working_copy,
     load_fha_yaml,
@@ -2553,7 +2554,7 @@ def _left_out_photo_groups(photos_conn: sqlite3.Connection, paths: set[str],
     return _expand_photo_groups(photos_conn, theirs) if theirs else set()
 
 
-def _set_aside_photos(archive_root: Path, fha_config: dict, messages: list[str],
+def _set_aside_photos(archive_root: Path, fha_config: dict,
                       left_out: Callable[[str], bool]) -> Callable[[str], bool]:
     """A test for the photos on the list (`photos_held:` in MANIFEST.md) of
     each folder in `set-aside/` with somebody the packet leaves out.
@@ -2564,13 +2565,8 @@ def _set_aside_photos(archive_root: Path, fha_config: dict, messages: list[str],
     with its record, as it did before. A photo gone from its place on the
     list is known by its file name, as on the shared site."""
     keys, names = set(), set()
-    for manifest, (photos, people) in read_held_photos(archive_root).items():
-        if photos is None:
-            messages.append(
-                f'WARNING: the list of photos that stay home (`photos_held:`) in {manifest} cannot '
-                'be read, so a photo of somebody private who was set aside there may be in this '
-                'packet. Put that file back from your backup, then build the packet again.')
-        elif any(map(left_out, people)):
+    for photos, people in read_held_photos(archive_root).values():
+        if any(map(left_out, people)):
             for photo in photos:
                 if re.match(r'photos[\\/]', photo, re.I):
                     keys.add(file_path_key(photo))
@@ -3803,7 +3799,7 @@ def _packet_payload(
 
       {'status': 'ok'|'dry-run'|'not-found'|'not-curated'|'living-subject'|
        'restricted-subject'|'no-index'|'no-photoindex'|'output-exists'|
-       'write-failed'|'bad-config'|'bad-output-path',
+       'write-failed'|'bad-config'|'bad-output-path'|'held-list-unreadable',
        'packet_dir': Path|None, 'zip_path': Path|None,
        'messages': [str, ...]}
 
@@ -3855,6 +3851,13 @@ def _packet_payload(
         return {
             'status': 'bad-config', 'packet_dir': None, 'zip_path': None,
             'messages': [f'ERROR: {e}'],
+        }
+
+    trouble = held_photos_trouble(archive_root)
+    if trouble:
+        return {
+            'status': 'held-list-unreadable', 'packet_dir': None, 'zip_path': None,
+            'messages': [f'ERROR: The packet was not made. {trouble} Then run `fha packet` again.'],
         }
 
     conn = open_index_db(archive_root, _REQUIRED_TABLES, strict=True)
@@ -4091,7 +4094,7 @@ def _packet_payload(
         # somebody set aside, and those are counted, in the preview too.
         # Neither goes in files/ with a record that lists it, so every file is
         # asked about here, a camera's raw file too.
-        on_list = _set_aside_photos(archive_root, fha_config, messages, photo_left_out)
+        on_list = _set_aside_photos(archive_root, fha_config, photo_left_out)
         photos_home = {alias for alias in asset_aliases if on_list(alias)}
         if not no_photos:
             try:
@@ -4698,7 +4701,7 @@ def run_packet(
         exit_code = EXIT_WARNINGS if payload.get('messages') else EXIT_CLEAN
     elif status in ('not-found', 'not-curated'):
         exit_code = EXIT_WARNINGS
-    else:  # no-index, bad-output-path, bad-config, living-subject,
+    else:  # no-index, bad-output-path, bad-config, held-list-unreadable, living-subject,
            # restricted-subject, no-photoindex, output-exists, write-failed
         exit_code = EXIT_FAILURE
     return Result(
@@ -4753,6 +4756,8 @@ def _cmd_packet(args: argparse.Namespace) -> int:
     if status == 'bad-output-path':
         return EXIT_FAILURE
     if status == 'bad-config':
+        return EXIT_FAILURE
+    if status == 'held-list-unreadable':
         return EXIT_FAILURE
     if status == 'not-found':
         print(f'{pid}: not found in index.', file=sys.stderr)

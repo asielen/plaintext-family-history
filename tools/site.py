@@ -638,6 +638,7 @@ from _lib import (
     read_restriction_marker,
     SET_ASIDE_DIR,
     held_photo_line,
+    held_photos_trouble,
     read_held_photos,
     read_set_aside,
     set_aside_people,
@@ -26221,12 +26222,10 @@ class _SiteBuilder:
         return {name: list(paths.values()) for name, paths in found.items()}, shows
 
     def _warn_held_photos(self) -> None:
-        """Say when this site cannot keep to a list of the photos that stay
-        home for the people set aside (`photos_held:`), with the lines to
-        write where there are any:
+        """Say when a list of the photos that stay home for the people set
+        aside (`photos_held:`) is out of date, with the lines to write where
+        there are any:
 
-        - a list that cannot be read, or is gone with its MANIFEST.md, keeps
-          none home;
         - a listed photo that is gone from its place keeps home every photo
           with its file name (`_aside_with`), also one that would show;
         - and none at all when no photo has its file name.
@@ -26250,16 +26249,7 @@ class _SiteBuilder:
         found, shows = self._photos_by_name({name for names in gone.values() for name in names})
         for manifest, (photos, people) in self._held_lists.items():
             undo = f'`fha set-aside --undo {manifest.split("/")[1]}`'
-            if photos is None:
-                trouble, mend = (
-                    (f'the list of photos that stay home (`photos_held:`) in {manifest} cannot be read',
-                     'Correct that list, or put') if (self.archive_root / manifest).is_file() else
-                    (f'{manifest} is missing, and with it the list of photos that stay home (`photos_held:`)',
-                     'Put'))
-                self.messages.append(
-                    f'WARNING: {trouble}, so a photo of somebody living who was set aside there may be on this '
-                    f'site. {mend} the file back from your backup, then build again before you share the site.')
-            elif photos and people and all(pid in self.person_meta for pid in people):
+            if photos and people and all(pid in self.person_meta for pid in people):
                 self.messages.append(
                     f'NOTE: {manifest} still keeps photos off this site ({len(photos)}), though everyone set '
                     f'aside there is back. To end that, run {undo}, or take their lines out from under '
@@ -39457,6 +39447,9 @@ def _site_payload(
       'bad-config'  - fha.yaml is malformed (message carries the detail)
       'set-aside-unfinished' - a shared build refused while a `fha set-aside`
                       run cut off part way is not put back (the message says how)
+      'held-list-unreadable' - a shared build refused while a MANIFEST.md in
+                      `set-aside/` cannot say which photos stay home (the
+                      message names it and says what to do)
       'bad-output'  - output dir would clobber archive content, or is a non-empty
                       folder fha site never built into (no .fha-site marker) -
                       the message names the fix in both cases
@@ -39517,6 +39510,12 @@ def _site_payload(
                 'ERROR: The family site was not built. '
                 + unfinished_set_aside_text(archive_root, cut_off)
                 + ' Then run `fha site` again.'], 'out_dir': out_dir, 'pages': 0}
+    if not linked and not workbench:
+        trouble = held_photos_trouble(archive_root)
+        if trouble:
+            return {'status': 'held-list-unreadable', 'messages': [
+                f'ERROR: The family site was not built. {trouble} Then run `fha site` again.'],
+                    'out_dir': out_dir, 'pages': 0}
 
     # The staging folder a full build writes into (TOOLING §12, "Journal,
     # staging folder and resume"), checked like the output folder itself.
@@ -41021,7 +41020,7 @@ def _cmd_site_build(args: argparse.Namespace) -> int:
         return EXIT_FAILURE   # the config error message is already in result['messages']
     if status == 'bad-output':
         return EXIT_FAILURE   # the refusal message is already in result['messages']
-    if status == 'set-aside-unfinished':
+    if status in ('set-aside-unfinished', 'held-list-unreadable'):
         return EXIT_FAILURE   # the refusal message is already in result['messages']
     if status == 'reset-failed':
         return EXIT_FAILURE   # the OSError detail is already in result['messages']
