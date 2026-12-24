@@ -225,6 +225,23 @@ class TestKilled(Letters):
         self.assertEqual(now['archive'].pop('letters/'), 'folder')      # had to stay, as was said
         self.assertEqual(now, self.before)
 
+    def test_a_lot_of_other_commands_after_that(self):
+        """More than the history holds. This is not settled, so it stays."""
+        def others() -> None:
+            with mock.patch.multiple(undo, KEEP_BYTES=10, KEEP_CHANGES=1, KEEP_DAYS=-1):
+                for text in ('one', 'two', 'three'):
+                    with self.command():
+                        (self.root / 'people' / 'a.md').write_text(text, encoding='utf-8')
+        self.killed_at('1931.txt')
+        others()
+        self.assertEqual(self.numbers()[:2], [1, 2])
+        self.assertEqual(self.take_back(2), '')
+        after = self.look()
+        self.assertEqual({k: v for k, v in after['archive'].items() if k != 'people/a.md'},
+                         {k: v for k, v in self.after[2]['archive'].items() if k != 'people/a.md'})
+        others()                              # it is settled, and it goes
+        self.assertGreater(self.numbers()[0], 2)
+
     def test_the_log_of_the_unfinished_one_is_lost(self):
         """Then the whole command is one change, and nothing is forgotten."""
         self.killed_at('1931.txt')

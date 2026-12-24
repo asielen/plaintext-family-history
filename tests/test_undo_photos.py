@@ -493,6 +493,70 @@ class TestTheFileBesideIt(Photos):
         self.assert_undone_and_redone()
 
 
+class TestUntilThatIsSettled(Photos):
+    """What is kept of a photo that may be damaged stays, however much he does in
+    the meantime, however long he waits, and however big the photo is."""
+
+    def a_lot_of_commands(self) -> None:
+        """More than the history holds, each of them later than it reaches back."""
+        with mock.patch.multiple(undo, KEEP_BYTES=150_000, KEEP_CHANGES=1, KEEP_DAYS=-1):
+            for _ in range(3):
+                with self.command():
+                    (self.elsewhere / 'scan').write_bytes(os.urandom(100_000))
+                    os.replace(self.elsewhere / 'scan', self.root / 'sources' / 'scan.pdf')
+
+    def assert_it_stays(self) -> None:
+        for _ in range(2):
+            self.a_lot_of_commands()
+            self.earlier_copy(self.names(self.photo, self.beside))
+        self.assertEqual(self.numbers()[0], 1)
+        self.assertLess(len(self.numbers()), 5)              # those before it are gone, and those after
+
+    def test_when_the_command_was_killed(self):
+        self.assertTrue(self.cut_off(self.once, 4))
+        self.assert_it_stays()
+        self.he_puts_the_earlier_one_back(self.photo, self.beside)
+        self.a_lot_of_commands()
+        self.assertGreater(self.numbers()[0], 1)
+        self.assertEqual(list((self.root / '.cache' / 'undo').glob('*.aside')), [])
+
+    def test_when_exiftool_alone_failed(self):
+        """The photo is more than the history may hold. The rest of the change
+        is kept all the same."""
+        with mock.patch.object(undo, 'KEEP_BYTES', len(self.PHOTO) - 1):
+            self.exiftool_fails(self.once)
+        self.assert_it_stays()
+        self.he_keeps_the_new_one(self.photo, self.beside)
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual(self.look()['photos'], self.before['photos'])
+        self.assertFalse((self.root / 'people' / 'x.md').exists())
+
+    def test_when_the_command_changed_too_much_after_that(self):
+        aside, left = self.root / '.cache' / 'undo' / '000001.1.aside', [True] * 4
+
+        def moment(do) -> None:
+            if not left:
+                raise OSError('the drive did not answer')
+            left.pop()
+            do()
+        with mock.patch.object(undo, 'KEEP_BYTES', 1000), self.command():
+            with mock.patch.object(Trouble, 'now', moment), contextlib.suppress(OSError):
+                self.write(self.photo)
+            (self.elsewhere / 'scan').write_bytes(os.urandom(100_000))
+            os.replace(self.elsewhere / 'scan', self.root / 'sources' / 'census.md')
+            (self.root / 'sources' / 'census.md').unlink()
+        self.a_lot_of_commands()
+        self.assertIn('it is too big', self.take_back(1))
+        self.assertEqual(aside.read_bytes(), self.PHOTO)
+
+    def test_the_drive_with_the_photos_is_not_plugged_in(self):
+        self.assertTrue(self.cut_off(self.once, 4))
+        self.photos.rename(self.top / 'away')
+        self.a_lot_of_commands()
+        (self.top / 'away').rename(self.photos)
+        self.earlier_copy(self.names(self.photo, self.beside))
+
+
 class TestAScanThatIsNotWhole(Photos):
     """The copy in the library is half written, and nothing shows that the scan
     it was made from is still as it was. Then the file beside the copy may be

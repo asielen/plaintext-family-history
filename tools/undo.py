@@ -1410,7 +1410,8 @@ class _Recorder(_Change):
         holds a file from before the command, have that file's bytes in the
         log first."""
         owner = self.original(item)
-        if owner is None or there[0] != 'file' or self.stub or owner.n == self._ready:
+        if (owner is None or there[0] != 'file' or self.stub or owner.n == self._ready
+                or 'aside' in (owner.kept or ())):     # whole in a file of its own, since exiftool failed
             return
         if item.holds:
             if owner.lost or owner.kept and 'pieces' not in owner.kept:
@@ -1452,12 +1453,10 @@ class _Recorder(_Change):
             self._give_up('there is too little room on the drive to keep the earlier files')
         return not self.stub
 
-    def _put_in_log(self, owner: _Item, data, size: int, on: _Item | None = None) -> None:
-        """Keep a file whole (`on` is the one that was made from it)."""
+    def _put_in_log(self, owner: _Item, data, size: int) -> None:
+        """Keep a file whole."""
         sha = hashlib.sha256()
         keep = {'keep': owner.n}
-        if on is not None:
-            keep['on'], on.edits = on.n, owner.n
         if size > _COMPARE_BYTES:             # a piece at a time, as it is, and then the fingerprint
             def passing():
                 for piece in data:
@@ -1514,21 +1513,22 @@ class _Recorder(_Change):
     def _sum_up(self, item: _Item, owner: _Item, beside: list[_Item]) -> None:
         """exiftool is done with a photo: keep what it changed, and let go of
         the whole one. If it failed, and has left its own file `beside` that,
-        he will put another version in the place of the photo (`_refuse_torn`),
-        so what sets this one apart is not enough then."""
+        the photo may be damaged, and the whole one stays until he has settled
+        that (`_waits`)."""
         path = self.aside(owner)
         if item.holds:                        # it changed nothing
             owner.kept = None
             self._note({'unkept': owner.n})
-        else:
-            found = None if beside else _differences(path, item.path)
-            size = owner.kept['size']
-            if found:
-                self._put_pieces(owner, item, *found)
-            elif self._fits(size):
-                self._put_in_log(owner, _read(path, size), size, item if beside else None)
-            for i in (*beside, item):
-                self._fingerprint(i)
+        elif beside:
+            self._asides.discard(path)
+            item.edits = owner.n
+            self._note({**owner.kept, 'on': item.n})
+            return
+        elif found := _differences(path, item.path):
+            self._put_pieces(owner, item, *found)
+        elif self._fits(owner.kept['size']):
+            self._put_in_log(owner, _read(path, owner.kept['size']), owner.kept['size'])
+        self._fingerprint(item)
         self._drop_spare(path, item)
 
     def _put_version(self, owner: _Item, item: _Item, data, size: int) -> bool:
@@ -1697,17 +1697,21 @@ class _Recorder(_Change):
 
     def _give_up(self, why: str) -> None:
         """Stop keeping earlier files, and give the disk back what they took:
-        his command matters more than its undo."""
+        his command matters more than its undo. (Not of a photo that may be
+        damaged: the log goes on saying where that is.)"""
         if self.stub:
             return
         self.stub = why
         self._delete_spares(*self._asides)
         if self.log is not None:
             try:
-                self.log.start_again()
-                self.log.add({**self._head(), 'stub': why})
-                if self._mark:                # the part it is at has a log of its own
-                    self.log.add(self._mark)
+                if any('aside' in (i.kept or ()) for i in self.items):
+                    self.log.add({'stub': why})
+                else:
+                    self.log.start_again()
+                    self.log.add({**self._head(), 'stub': why})
+                    if self._mark:            # the part it is at has a log of its own
+                        self.log.add(self._mark)
                 self.log.sync()
             except OSError:
                 pass
@@ -2026,8 +2030,9 @@ def _squeezes(data: bytes) -> bool:
 
 def _tidy(folder: Path, newest: int) -> None:
     """Drop the oldest changes: past the last KEEP_CHANGES and KEEP_DAYS old,
-    and past KEEP_BYTES in all. The newest always stays, and so does one whose
-    undo was cut off, until that is finished."""
+    and past KEEP_BYTES in all. The newest always stays. So does one whose undo
+    was cut off, until that is finished, one that `_waits`, and with the log of
+    one part the one of the parts before it, which says where it belongs."""
     files: dict[int, list[tuple[str, os.stat_result]]] = {}
     with os.scandir(folder) as entries:       # Windows gives size and date with the names, at no cost
         for entry in entries:
@@ -2036,20 +2041,47 @@ def _tidy(folder: Path, newest: int) -> None:
                     n = int(m[1])             # (of a file that is open they are out of date)
                     st = os.stat(entry.path) if n == newest else entry.stat()
                     files.setdefault(n, []).append((entry.path, st))
-    total, full = 0, False
+    total, full, stay = 0, False, {newest}
     for place, n in enumerate(sorted(files, reverse=True)):
-        size = sum(st.st_size for _path, st in files[n])
+        # (A photo that may be damaged does not push the others out.)
+        size = sum(st.st_size for path, st in files[n] if not path.endswith('.aside'))
         made = max(st.st_mtime for _path, st in files[n])
         full = full or total + size > KEEP_BYTES
         old = place >= KEEP_CHANGES and time.time() - made > KEEP_DAYS * 86400
-        if n == newest or not (full or old) or any(
-                path.endswith(('.undo', '.redo')) and not _finished(Path(path)) for path, _st in files[n]):
+        kinds = {os.path.splitext(path)[1]: Path(path) for path, _st in files[n]}
+        if n in stay or not (full or old) or any(
+                not _finished(kinds[ending]) for ending in ('.undo', '.redo') if ending in kinds) or (
+                kinds.keys() & {'.aside', '.open'} and _waits(folder, n)):
             total += size
+            if '.part' in kinds:
+                with contextlib.suppress(OSError, *_UNREADABLE):
+                    stay.add(_ends(kinds['.change'])[0]['part']['whole'])
             continue
         shutil.rmtree(folder / 'earlier' / f'{n:06d}', ignore_errors=True)
         for path, _st in sorted(files[n], key=lambda f: f[0].endswith('.change')):    # that one last
             with contextlib.suppress(OSError):
                 _delete(Path(path))
+
+
+def _waits(folder: Path, n: int) -> bool:
+    """Whether a change that was cut off is not settled yet: a photo may be
+    damaged, or a filing is neither finished nor put back. What is kept of it
+    may be the only way then. (So it stays as well when that cannot be told
+    now, because his photos are on a drive that is not plugged in, say.)"""
+    history = _History(folder.parent.parent)
+    try:
+        entry = history.glance(n)
+        if entry is None or entry['state'] == 'taken back':
+            return False
+        change = history.change(n)
+        return bool(any(history.places.missing(i.base) for i in change.items) or change.torn_photos()
+                    or any(i.now == _CHANGED_SINCE and 'aside' in (i.kept or ()) for i in change.items)
+                    or entry['state'] == 'cut short' and _is_filing(entry['words'])
+                    and change.at.get('name') and 'text' in _cut_filing(history, entry, change))
+    except _Refused:                          # he has gone on with it some other way
+        return False
+    except OSError:
+        return True
 
 
 def _delete(path: Path) -> None:
@@ -2169,14 +2201,13 @@ class _Kept(_Change):
         elif 'was' in entry:
             item = self.items[entry['was'] - 1]
             item.was = item.now = tuple(entry['is'])
-        elif 'keep' in entry:
-            self.items[entry['keep'] - 1].kept = {**entry, 'at': at}
+        elif 'keep' in entry or 'aside' in entry:
+            n = entry.get('keep') or entry['aside']
+            self.items[n - 1].kept = {**entry, 'at': at}
             if 'on' in entry:
-                self.items[entry['on'] - 1].edits = entry['keep']
+                self.items[entry['on'] - 1].edits = n
         elif 'kept' in entry:
             self.items[entry['kept'] - 1].kept['sha'] = entry['sha']
-        elif 'aside' in entry:
-            self.items[entry['aside'] - 1].kept = entry
         elif 'unkept' in entry:
             self.items[entry['unkept'] - 1].kept = None
         elif 'left' in entry:
@@ -2232,6 +2263,8 @@ class _Kept(_Change):
             self.finishing['done'] = entry['step']
         elif 'end' in entry:
             self.end, self.stub = entry, entry.get('stub')
+        elif 'stub' in entry:
+            self.stub = entry['stub']
 
     def _judge_cut_short(self) -> None:
         """The command was cut off: its last write may or may not have
