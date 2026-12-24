@@ -353,6 +353,24 @@ class HeldForHerTests(_Case):
         self.read_again()
         self.assertEqual(self.shown(), set())
 
+    def test_a_list_that_cannot_be_read_is_said(self) -> None:
+        self.read_again()
+        self.she_goes('--apply')
+        self.scan()
+        manifest = self.a.folder() / 'MANIFEST.md'
+        text = manifest.read_text(encoding='utf-8')
+        listed = re.search(r'^photos_held:\n(?:- .*\n)+', text, flags=re.M).group(0)
+        for why, written, said in (
+                ('the block will not read', 'photos_held: [\n', True),
+                ('one path, not a list', f'photos_held: {PHOTO}\n', True),
+                ('he took every photo off it', 'photos_held:\n', False),
+                ('set aside before there was a list', '', False)):
+            with self.subTest(why):
+                manifest.write_text(text.replace(listed, written), encoding='utf-8', newline='\n')
+                self.assertNotEqual(self.shown(), set())        # nothing keeps it home now
+                self.assertEqual([m for m in self.messages.split('\n') if m.startswith('WARNING')
+                                  and f'set-aside/{self.a.folder().name}/MANIFEST.md' in m] != [], said)
+
     def test_a_portrait_he_chose_shows_with_the_reason_it_had(self) -> None:
         # Edwin's own code is on it, so nothing else would keep it home.
         self.a.write(EDWIN_FILE, self.a.person_text(EDWIN, f'profile_photo: {Path(PHOTO).name}\n'))
@@ -795,7 +813,7 @@ class QuickBuildTests(_ArchiveCase):
         self.assertEqual(self.shown(), {self.CARD_SRC, self.PORTRAIT_SRC, 'people'})
 
     def test_somebody_living_in_it_goes_and_then_he_moves_it(self) -> None:
-        self.frank_goes()
+        folder = self.frank_goes()
         # Another photo has the same file name. It shows for as long as the
         # portrait is where MANIFEST.md lists it.
         name = Path(self.PICTURE).name
@@ -812,9 +830,22 @@ class QuickBuildTests(_ArchiveCase):
             self.edit(record, self.PICTURE, moved)
         _quiet(index_mod.build_index, self.root, {})
         write_photo_catalog(self.root, extra_files=marked, folders={name: 'studio'})
-        self.PICTURE = moved
-        self.quick()
+        was, self.PICTURE = self.PICTURE, moved
+        said = '\n'.join(self.quick()['messages'])
         self.assertEqual(self.shown(), set())
+        self.assertNotIn('people', web_copies(site_files(self.out), other))
+        # The build says why, and he writes the new place in the list.
+        manifest = f'set-aside/{folder}/MANIFEST.md'
+        for part in (manifest, f'{other} (it says {was})', f'{moved} (it says {was})', '`photos_held:`'):
+            self.assertIn(part, said)
+        # With the photos drive off, the build cannot tell that he moved it.
+        (self.root / 'photos').rename(self.root / 'off')
+        self.assertNotIn(manifest, '\n'.join(self.quick()['messages']))
+        (self.root / 'off').rename(self.root / 'photos')
+        self.edit(manifest, f'photos_held:\n- {was}\n', f'photos_held:\n- {moved}\n')
+        self.assertNotIn(manifest, '\n'.join(self.quick()['messages']))
+        self.assertEqual(self.shown(), set())
+        self.assertIn('people', web_copies(site_files(self.out), other))
 
     def test_a_private_record_that_lists_it_goes(self) -> None:
         # The portrait carries the code of the record that stays. It stays

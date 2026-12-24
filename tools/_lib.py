@@ -15461,7 +15461,7 @@ class SetAside(NamedTuple):
     `has_manifest` is False for a folder with no MANIFEST.md; `source` is a
     claim's source id, '' for a record or when not known; `photos_held` are,
     for a person, the photos the shared site keeps home while the folder is
-    there."""
+    there, None when that list cannot be read."""
     id: str
     folder: str
     date: str
@@ -15470,7 +15470,7 @@ class SetAside(NamedTuple):
     path: str = ''
     has_manifest: bool = True
     source: str = ''
-    photos_held: tuple[str, ...] = ()
+    photos_held: tuple[str, ...] | None = ()
 
 
 def set_aside_manifest_block(date: str, reason: str, command: str,
@@ -15639,7 +15639,8 @@ def read_set_aside(archive_root: str | Path) -> dict[str, SetAside]:
         data = _read_set_aside_manifest(folder / SET_ASIDE_MANIFEST) if has_manifest else {}
         m = _SET_ASIDE_DATE_RE.match(folder.name)
         date = _set_aside_day(data.get('date'), m.group(1) if m else '')
-        held = tuple(map(str, held)) if isinstance(held := data.get('photos_held'), list) else ()
+        held = data.get('photos_held') or ([] if data or not has_manifest else None)
+        held = tuple(map(str, held)) if isinstance(held, list) else None
         here: dict[str, SetAside] = {}
 
         def add(rid: str, name: str = '', path: str = '', source: str = '') -> None:

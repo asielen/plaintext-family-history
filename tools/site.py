@@ -11254,6 +11254,7 @@ class _SiteBuilder:
         self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
         self._set_aside_ids: dict = {}
         self._set_aside_photos: dict[str, list[str]] | None = None
+        self._held_lists: dict[str, tuple[str, ...] | None] = {}
         self._held_by_name: dict[str, list[tuple[str, Path]]] = {}
         self._set_aside_codes: dict[str, tuple[bool, Path | None]] = {}
         self._listed_photos: set[str] | None = None
@@ -12008,6 +12009,7 @@ class _SiteBuilder:
             self._kept_home = {sid for sid in self._sources_naming_living
                                if sid in self.source_pages}
             self._year_only_kept_dates()
+            self._warn_held_photos()
 
     def _claim_role_people(self) -> list[tuple[str, str, str]]:
         """(claim id, person id, roles) for each person a claim's `roles:`
@@ -26170,18 +26172,21 @@ class _SiteBuilder:
 
     def _photos_listed_aside(self) -> dict[str, list[str]]:
         """{photo (`_lib.same_photo_key`): the records in `set-aside/` that
-        list it, and the people there it stays home for (`photos_held:` in the
-        manifest, which answers `_set_aside_code` for them)}. Read once per
-        build, with what was set aside."""
+        list it, and the manifests there that keep it home for somebody
+        (`photos_held:`; `_set_aside_code` answers no for them)}. Read once
+        per build, with what was set aside."""
         if self._set_aside_photos is None:
             self._set_aside_photos = {}
             self._set_aside_ids = read_set_aside(self.archive_root)
-            for sid, entry in self._set_aside_ids.items():
-                for photo in entry.photos_held:
+            self._held_lists = {entry.manifest: entry.photos_held for rid, entry
+                                in sorted(self._set_aside_ids.items()) if rid.startswith('p-')}
+            for manifest, photos in self._held_lists.items():
+                self._set_aside_codes[manifest] = False, self.archive_root / manifest
+                for photo in photos or ():
                     was = resolve_path(photo, self.fha_config, self.archive_root)
-                    self._held_by_name.setdefault(was.name.casefold(), []).append((sid, was))
-                    self._set_aside_photos.setdefault(same_photo_key(photo), []).append(sid)
-                    self._set_aside_codes[sid] = False, self.archive_root / entry.manifest
+                    self._held_by_name.setdefault(was.name.casefold(), []).append((manifest, was))
+                    self._set_aside_photos.setdefault(same_photo_key(photo), []).append(manifest)
+            for sid, entry in self._set_aside_ids.items():
                 if not sid.startswith('s-') or not entry.path:
                     continue
                 try:
@@ -26201,8 +26206,38 @@ class _SiteBuilder:
         when one is no longer where the manifest lists it, a photo with its
         file name is taken for it. `read` takes the places looked at."""
         listed, named = self._photos_listed_aside(), self._held_by_name.get(posixpath.basename(path).casefold(), [])
-        read.update(was for _pid, was in named)
-        return listed.get(same_photo_key(path), []) + [pid for pid, was in named if not was.is_file()]
+        read.update(was for _manifest, was in named)
+        return listed.get(same_photo_key(path), []) + [manifest for manifest, was in named if not was.is_file()]
+
+    def _warn_held_photos(self) -> None:
+        """Say when this site cannot keep to a list of the photos that stay
+        home for the people set aside (`photos_held:`): one that cannot be
+        read keeps none home, and a listed photo that is gone from its place
+        keeps home every photo with its file name (`_aside_with`)."""
+        self._photos_listed_aside()
+        for manifest, photos in self._held_lists.items():
+            if photos is None:
+                self.messages.append(
+                    f'WARNING: the list of photos that stay home (`photos_held:`) in {manifest} cannot be read, '
+                    'so a photo of somebody living who was set aside there may be on this site. Correct that '
+                    'list, or put the file back from your backup, then build again before you share the site.')
+            gone = {posixpath.basename(photo).casefold(): photo for photo in photos or ()
+                    if not resolve_path(photo, self.fha_config, self.archive_root).is_file()}
+            if not gone:
+                continue
+            here = {path for sid, path in self._source_file_rows() if sid in self.source_pages}
+            here.update(row['path'] for rows in self._catalog_rows_by_key().values() for row in rows
+                        if posixpath.basename(row['path']).casefold() in gone and self._group_may_ship(row))
+            held = [f'{path} (it says {was})' for path in sorted(here)
+                    if (was := gone.get(posixpath.basename(path).casefold()))
+                    and resolve_path(path, self.fha_config, self.archive_root).is_file()]
+            if held:
+                more = f' and {len(held) - 10} more' if len(held) > 10 else ''
+                self.messages.append(
+                    f'NOTE: {manifest} lists a photo to stay home that is no longer where it says, so every '
+                    f'photo with its file name stays off the shared site: {", ".join(held[:10])}{more}. Under '
+                    '`photos_held:` in that file, write where the listed photo is now, or take its line out '
+                    'if it was deleted. The others can then show again.')
 
     def _set_aside_code(self, sid: str) -> tuple[bool, Path | None]:
         """(may a photo of the record `sid`, which has no page here, be
@@ -28822,7 +28857,7 @@ class _SiteBuilder:
 
     def _source_reason(self, sids) -> str:
         for sid in sids:
-            if str(sid).startswith('p-'):
+            if sid in self._held_lists:
                 return self._shows_reason('')
             row = self.source_meta.get(normalize_id(str(sid))) if sid else None
             if row is not None and (row['source_type'] or '') == 'dna':

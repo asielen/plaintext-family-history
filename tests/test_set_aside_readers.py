@@ -172,17 +172,23 @@ class ReadSetAsideTests(_SetAsideArchive):
         self.assertEqual(_lib.read_set_aside(self.root)[EDWIN].date, '2026-12-20')
 
     def test_the_photos_held_go_with_the_people(self) -> None:
-        # The shared site keeps these home while the folder is there.
+        # The shared site keeps these home while the folder is there. A list
+        # that cannot be read is None, so the site can say so.
         photo = 'photos/pryor/nora.jpg'
-        for written, held in (([photo], (photo,)), (photo, ()), (None, ())):
-            with self.subTest(written=written):
+        for extra, held in (({'photos_held': [photo]}, (photo,)), ({'photos_held': photo}, None),
+                            ({'photos_held': None}, ()), ({}, ())):
+            with self.subTest(extra):
                 self.write(f'{FOLDER}/MANIFEST.md', _lib.set_aside_manifest_block(
                     '2026-12-14', 'No family of ours', f'fha set-aside {NORA}',
                     [{'id': NORA}, {'id': NOTES_SRC}], [{'id': C_LEFT, 'source': CENSUS_SRC}],
-                    extra={'photos_held': written}))
+                    extra=extra))
                 self.assertEqual(
                     {rid: gone.photos_held for rid, gone in _lib.read_set_aside(self.root).items()},
                     {EDWIN: held, NORA: held, NOTES_SRC: (), C_LEFT: (), C_NOTES: ()})
+        self.write(f'{FOLDER}/MANIFEST.md', '```yaml\nphotos_held: [\n```\n')
+        self.assertIsNone(_lib.read_set_aside(self.root)[EDWIN].photos_held)
+        (self.root / FOLDER / 'MANIFEST.md').unlink()
+        self.assertEqual(_lib.read_set_aside(self.root)[EDWIN].photos_held, ())
 
     def test_no_folder_is_nothing_set_aside(self) -> None:
         shutil.rmtree(self.root / 'set-aside')
