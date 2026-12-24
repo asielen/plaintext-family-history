@@ -23,8 +23,10 @@ HOW A RUN GOES, in `run_claims_from_file`:
      the two single commands, so checks, defaults and texts are theirs. A
      record with a mistake waits as a whole. When all are known, each two
      people taken as the couple of a marriage are looked at again
-     (`couples_again`): a later record may say that they are father and
-     daughter.
+     (`couples_again`): a later record, or a fact with a mistake in it, may
+     say that they are father and daughter. Where such a couple is in the
+     archive already, or was given its parts, a line says so
+     (`couples_who_are_family`).
   4. Look for people whose names are close to the new ones, in the archive and
      among the new ones themselves (`close_names`). Nobody waits for that: it
      is said, for the reader to judge.
@@ -47,24 +49,26 @@ import dataclasses
 import datetime
 import difflib
 import functools
+import itertools
 import re
 import sqlite3
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 import yaml
 
 from _lib import (
-    EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, FRONT_RE, KIN_INDEX_TABLES, IdsInUse, Result,
-    SOURCE_FRONTMATTER_KEY_ORDER, VITAL_SUBJECT_ROLES, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
-    claims_in_text, fha_launcher, find_people_by_name, find_person_record_path, format_edtf_error,
-    frontmatter_edit_problem, id_type_of, index_manifest_path, is_placeholder_name, is_valid_id,
-    list_person_file, listing_people_once, normalize_date, normalize_id, open_index_quietly, parse_filename,
-    person_name_key, prepare_place_registry, read_path_manifest, read_places_registry, read_text_exact,
-    reapply_newline, record_display_names, result_fail, safe_load_yaml, scan_ids_in_tree, shell_flag,
-    unreadable_people_note, walk_files, write_text_exact_atomic,
+    EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, FRONT_RE, KIN_INDEX_TABLES, SOURCE_FRONTMATTER_KEY_ORDER,
+    VITAL_SUBJECT_ROLES, IdsInUse, RecordedKin, Result, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
+    claim_pids_in_role, claim_role_pairs, claim_spouse_pids, claims_in_text, clean_role_word, fha_launcher,
+    find_people_by_name, find_person_record_path, format_edtf_error, frontmatter_edit_problem, id_type_of,
+    index_manifest_path, is_placeholder_name, is_valid_id, link_field_refs, list_person_file, listing_people_once,
+    locate_claim_records, normalize_date, normalize_id, open_index_quietly, parse_filename, person_name_key,
+    prepare_place_registry, read_path_manifest, read_places_registry, read_text_exact, reapply_newline,
+    record_display_names, recorded_kin_between, resolve_typed_ref, result_fail, role_meaning, role_near_miss,
+    safe_load_yaml, scan_ids_in_tree, shell_flag, unreadable_people_note, walk_files, write_text_exact_atomic,
 )
 from find import close_names, close_to_each_other
 from person import NewPeople, run_new
@@ -76,6 +80,9 @@ _PERSON_KEYS = ('name', 'sex', 'gender', 'birth', 'birth_place', 'death', 'death
 _FACT_KEYS = ('type', 'value', 'date', 'place', 'place_text', 'persons', 'role', 'subtype', 'negated',
               'confidence', 'information', 'evidence', 'anchor', 'notes', 'status', 'id')
 _PASS_KEYS = ('by', 'task', 'date', 'note')
+
+# The facts that make two people parent and child, or brother and sister.
+_KIN_FACTS = ('birth', 'relationship')
 
 # How many people of a close name are listed for one new person. A new person
 # with one common word for a name is close to everybody who has it.
@@ -130,6 +137,38 @@ def _line_now(line: int) -> str:
     return f'\0{line}\0'
 
 
+def _couple(claim: dict) -> list[str]:
+    """Whom a claim makes a couple. Nobody, when it says they never married or
+    was set aside."""
+    if claim.get('negated') in (True, 'true') or claim.get('status') not in ('accepted', 'suggested'):
+        return []
+    if VITAL_SUBJECT_ROLES.get(claim.get('type')) == 'spouse':
+        return sorted(claim_spouse_pids(claim))
+    return sorted(claim_pids_in_role(claim, 'spouse')) if claim.get('type') == 'relationship' else []
+
+
+def _one_spouse(claim: dict, one: str, other: str, part: str) -> str:
+    """The `--role` flags that leave a marriage one of its couple and give the
+    other a part. Everybody else is named with theirs, since `--role` replaces
+    all of them. '' when somebody is named without a p-id: a flag cannot."""
+    roles: dict[str, list[str]] = {'spouse': []}
+    if not all(resolve_typed_ref(ref, None, want='P') for ref in link_field_refs(claim.get('persons'))):
+        return ''
+    for word, value in (claim.get('roles') or {}).items():
+        people = [resolve_typed_ref(ref, None, want='P') for ref in link_field_refs(value)]
+        if not all(people):
+            return ''
+        meant = role_near_miss(word)            # a brother on a marriage stays a brother
+        word = meant if meant not in (None, 'sibling') else re.sub(r'[\s-]+', '_', clean_role_word(word).lower())
+        married = role_meaning(word) == 'spouse'
+        roles.setdefault(word, []).extend(p for p in people if not (married and p == other))
+    if not any(one in people for word, people in roles.items() if role_meaning(word) == 'spouse'):
+        roles['spouse'].append(one)
+    if part == 'parent' or not any(other in people for people in roles.values()):
+        roles.setdefault(part, []).append(other)
+    return ' '.join(f'--role {word}:{",".join(dict.fromkeys(people))}' for word, people in roles.items() if people)
+
+
 class _Mistake(Exception):
     """Something in the file that keeps its record waiting: the line and why."""
 
@@ -156,10 +195,26 @@ class _Record:
     after: str = ''
     stubs: list[tuple[Path, str]] = dataclasses.field(default_factory=list)
     leans_on: list[_Record] = dataclasses.field(default_factory=list)   # whose new people it names
+    follows: _Record | None = None  # the record before it of the same source: `before` holds its facts
 
     def wait(self, why: str, line: int | None = None) -> None:
         self.state = 'waits'
         self.why.append((line or self.line, why))
+
+    def wait_with_others(self) -> bool:
+        """Wait when a record that this one needs does not go in."""
+        def out(other: _Record) -> bool:
+            return other.state not in ('new', 'written', 'in')
+
+        gone = next(filter(out, self.leans_on), None)
+        if gone is not None:
+            self.wait(f'it names a new person of {gone.sid}, and that record waits.')
+        elif self.follows is not None and out(self.follows):
+            self.wait(f'the record of line {_line_now(self.follows.line)} adds to {self.sid} as well and comes first, '
+                      'and that record waits.')
+        else:
+            return False
+        return True
 
 
 # ── Working out the records ──────────────────────────────────────────────────
@@ -192,8 +247,10 @@ class _Drafts:
             sid, words = _new_people_of(record.node)
             for word in dict.fromkeys(str(label.value) for label in words):
                 self.called.setdefault(f'{sid}/{word}', []).append(record)
-        self.facts_of: dict[str, list[dict]] = {}       # p-id -> the facts of this file that name them
-        self.couples: list[tuple[_Record, yaml.Node, Callable[..., Result]]] = []
+        self.kin_facts_of: dict[str, list[dict]] = {}   # p-id -> the births and relationships that name them
+        self.families: dict[tuple[str, ...], RecordedKin | None] = {}   # what `family` found
+        # The marriages whose couple was filled in, with the claim and what makes it.
+        self.couples: list[tuple[_Record, yaml.Node, dict, Callable[..., Result]]] = []
         self.noted = Counter(normalize_id(value) for key, value in typed if key == 'id')
         self.seen: set[int] = set()
         self._index: tuple | None = None
@@ -210,12 +267,12 @@ class _Drafts:
             self._places = {'registry': registry, 'prepared': prepare_place_registry(registry[0])}
         return self._places
 
-    def said(self, a: str, b: str) -> list[dict]:
-        return [*self.facts_of.get(a, ()), *self.facts_of.get(b, ())]
+    def kin_facts(self, a: str, b: str) -> list[dict]:
+        return [*self.kin_facts_of.get(a, ()), *self.kin_facts_of.get(b, ())]
 
     def hand(self, record: _Record, text: str) -> object:
         return self.in_hand(path=record.path, text=text, ids=self.ids, index=self.index, places=self.places,
-                            said=self.said)
+                            kin_facts=self.kin_facts)
 
     def close(self) -> None:
         if self._index is not None and self._index[0] is not None:
@@ -360,9 +417,9 @@ class _Drafts:
             raise _Mistake(node, f'{sid!r} is not a source here. ' + (
                 'No source record has this id: check it with `fha find`.' if is_valid_id(sid)
                 else 'The ids of sources look like s-fa1234567b.'))
-        earlier = [r.after for r in self.records if r.path == path and r.state == 'new']
+        record.follows = next((r for r in reversed(self.records) if r.path == path and r.state == 'new'), None)
         try:
-            record.before = earlier[-1] if earlier else read_text_exact(path)
+            record.before = record.follows.after if record.follows else read_text_exact(path)
             front = FRONT_RE.match(record.before)
             meta = safe_load_yaml(front.group(1)) if front else None
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
@@ -535,10 +592,10 @@ class _Drafts:
         if len(self.wrong) > mistakes or '' in [*(persons or []), *(p for ids in (roles or {}).values() for p in ids)]:
             return
         kind = given.pop('type')
-        said = {'type': kind, 'value': given['value'], 'line': line}
+        said = {'type': kind, 'value': given['value'], 'line': line, 'at': node.start_mark.index}
         if noted in there:
             self.remember(there[noted])
-            record.facts.append({**said, 'id': noted, 'new': False})
+            record.facts.append({**said, 'id': noted, 'new': False, 'claim': there[noted]})
             if (str(there[noted].get('type')), str(there[noted].get('value')).strip()) != (kind, given['value']):
                 record.notes.append((line, 'warning', f'{noted} is in already and says something else there '
                                      'now. The archive\'s words stay; change them with `fha claim`.'))
@@ -547,14 +604,14 @@ class _Drafts:
             self.not_elsewhere(fields['id'], noted, f'on {record.sid}')
         new_claim = functools.partial(
             self.new_claim, self.root, source_id=record.sid, claim_type=kind, **given, persons=persons,
-            roles=roles, negated=negated, status='suggested', claim_id=noted)
-        made = new_claim(dry_run=self.dry_run, _in_hand=hand)
+            roles=roles, negated=negated, status='suggested')
+        made = new_claim(claim_id=noted, dry_run=self.dry_run, _in_hand=hand)
         if not made.ok:
             raise _Mistake(node, made.messages[-1].text)
         self.remember(made.data['claim'])
         if not roles and VITAL_SUBJECT_ROLES.get(kind) == 'spouse':
-            self.couples.append((record, node, new_claim))
-        record.facts.append({**said, 'id': made.data['claim_id'], 'new': True})
+            self.couples.append((record, node, made.data['claim'], new_claim))
+        record.facts.append({**said, 'id': made.data['claim_id'], 'new': True, 'claim': made.data['claim']})
         if self.dry_run:
             record.facts[-1]['shown'] = self.fact_lines(made.data['claim'])
         if not noted:
@@ -562,23 +619,156 @@ class _Drafts:
         record.notes += [(line, m.level, m.text) for m in made.messages]
 
     def remember(self, claim: dict) -> None:
-        for pid in claim_person_pids(claim):
-            self.facts_of.setdefault(pid, []).append(claim)
+        if claim.get('type') in _KIN_FACTS:
+            for pid in claim_person_pids(claim):
+                self.kin_facts_of.setdefault(pid, []).append(claim)
+
+    def remember_refused(self) -> None:
+        """The births and relationships of the records that wait, as far as they
+        can be read. A slip in the date of her birth does not make her father
+        her husband. Nothing is written from this: it only makes a couple wait.
+        A misspelled word counts as the nearest one, and the line stands in for
+        the id."""
+        called = {f'{r.sid}/{person["label"]}': person['id'] for r in self.records for person in r.people}
+
+        def near(word: object, words: Iterable[str]) -> str:
+            return next(iter(difflib.get_close_matches(str(word).lower().replace('-', '_'), words, 1)), '')
+
+        def fields(node: yaml.Node, keys: tuple[str, ...]) -> dict[str, yaml.Node]:
+            return {near(key.value, keys): value for key, value in node.value} \
+                if isinstance(node, yaml.MappingNode) else {}
+
+        def people(record: _Record, node: yaml.Node) -> list[str]:
+            words = [word.strip() for one in (node.value if isinstance(node, yaml.SequenceNode) else [node])
+                     if isinstance(one, yaml.ScalarNode) for word in one.value.split(',')]
+            return [called.get(f'{record.sid}/{word}') or called.get(word) or normalize_id(word) for word in words]
+
+        for record in self.records:
+            facts = fields(record.node, _RECORD_KEYS).get('facts') if record.state == 'waits' else None
+            read = {fact['at'] for fact in record.facts}
+            for node in facts.value if isinstance(facts, yaml.SequenceNode) else []:
+                given = fields(node, _FACT_KEYS)
+                typed = {key: value.value for key, value in given.items() if isinstance(value, yaml.ScalarNode)}
+                kind = near(typed.get('type', 'birth'), _KIN_FACTS)
+                if kind and node.start_mark.index not in read and isinstance(given.get('role'), yaml.MappingNode):
+                    roles: dict[str, list[str]] = {}
+                    for part, who in given['role'].value:
+                        word = role_near_miss(part.value) or role_meaning(part.value)
+                        roles.setdefault(word, []).extend(people(record, who))
+                    self.remember({
+                        'id': f'line {_line_now(node.start_mark.line + 1)}', 'type': kind, 'status': 'suggested',
+                        'subtype': typed.get('subtype'), 'negated': typed.get('negated', '').lower(),
+                        'roles': roles, 'persons': [pid for ids in roles.values() for pid in ids]})
+
+    def family(self, a: str, b: str) -> RecordedKin | None:
+        """Whether this file or the archive makes two people parent and child,
+        or brother and sister. Asked when every record is known, and once for
+        each two people."""
+        pair = tuple(sorted((a, b)))
+        if pair not in self.families:
+            self.families[pair] = recorded_kin_between(self.root, *pair, self.kin_facts(*pair), index=self.index())[1]
+        return self.families[pair]
 
     def couples_again(self) -> None:
         """Ask again about everybody who was taken as the couple of a marriage
         because nobody was given a part. A fact further down the file may say
         that the two are father and daughter. Their record waits then, and so
-        do those that name its new people."""
-        for record, node, new_claim in self.couples:
-            if record.state == 'new':
+        do those that need it."""
+        self.remember_refused()
+        for record, node, claim, new_claim in self.couples:
+            couple = _couple(claim)
+            if record.state == 'new' and len(couple) == 2 and self.family(*couple):
                 made = new_claim(dry_run=True, _in_hand=self.hand(record, record.after))
                 if not made.ok:
                     record.wait(made.messages[-1].text, node.start_mark.line + 1)
         for record in self.records:
-            gone = next((other for other in record.leans_on if other.state == 'waits'), None)
-            if gone is not None and record.state == 'new':
-                record.wait(f'it names a new person of {gone.sid}, and that record waits.')
+            if record.state == 'new':
+                record.wait_with_others()
+
+    def couples_who_are_family(self) -> None:
+        """Say where a marriage and a birth or relationship disagree about two
+        people, when a fact of this file is one of the two.
+
+        Such a record does not wait. The marriage may have been in the archive
+        for years and be the mistake, and then the birth that shows it has to
+        get in. The line is said for as long as both facts stand, so the run
+        after a killed one says it too."""
+        facts = [(record, fact) for record in self.records if record.state != 'waits' for fact in record.facts]
+        facts.sort(key=lambda pair: not pair[1]['new'])         # said on the line of a new one, if there is one
+        lines = {fact['id']: fact['line'] for _record, fact in facts}
+        married: dict[str, dict[str, str]] = {}                 # p-id -> whom they married, and which claim says so
+
+        def marry(cid: str, claim: dict) -> None:
+            for a, b in itertools.permutations(_couple(claim), 2):
+                married.setdefault(a, {}).setdefault(b, cid)
+
+        def children(claim: dict) -> list[str]:
+            """Whose family a fact tells more about."""
+            return sorted(claim_pids_in_role(claim, 'child') | claim_pids_in_role(claim, 'sibling')) \
+                if claim.get('type') in _KIN_FACTS else []
+
+        for record in self.records:
+            for fact in record.facts:
+                if record.state != 'waits' or not fact['new']:
+                    marry(fact['id'], fact['claim'])
+        for pid in {pid for _record, fact in facts for pid in children(fact['claim'])}:
+            for claim in self.indexed_couples(pid):
+                if claim['id'] not in lines:
+                    marry(claim['id'], claim)
+
+        said = set()
+        for record, fact in facts:
+            couple = _couple(fact['claim'])
+            for a, b in [*itertools.combinations(couple, 2),
+                         *((pid, other) for pid in children(fact['claim']) for other in married.get(pid, ()))]:
+                kin = None if frozenset((a, b)) in said else self.family(a, b)
+                if kin and (fact['id'] in kin.claims or {a, b} <= set(couple)):
+                    said.add(frozenset((a, b)))
+                    marriage = married[a][b]
+                    claim = next((f['claim'] for _record, f in facts if f['id'] == marriage), None) \
+                        or locate_claim_records(self.root, [marriage]).get(marriage, (None, {}))[1]
+                    record.notes.append((fact['line'], 'warning', self.disagree(kin, a, b, marriage, claim, lines)))
+
+    def disagree(self, kin: RecordedKin, a: str, b: str, marriage: str, claim: dict, lines: dict[str, int]) -> str:
+        """What is said of a couple who are family, and what the owner can do."""
+        names = record_display_names(self.root, [a, b, *kin.parents])
+        one = kin.child or a
+        other = b if one == a else a
+        says = kin.said(a, b, lambda pid: f'{names.get(pid, "")} ({pid})'.strip())
+        says = re.sub(r'\bc-\w{10}\b', lambda m: (
+            f'{m[0]} on line {_line_now(lines[m[0]])}' if m[0] in lines else m[0]),
+            f'{says}, but {marriage} has the two as a couple.')
+        flags = _one_spouse(claim, one, other, 'parent' if kin.child else 'witness')
+        if claim.get('type') == 'relationship':
+            way = (f'reject that fact with `{fha_launcher()} claim {marriage} --status rejected`, and enter anew what '
+                   'else it says')
+        elif flags:
+            way = f'say who did: `{fha_launcher()} claim {marriage} {flags}`'
+        else:
+            way = f'say who did in {marriage} by hand, since it names somebody without a p-id'
+        return (f'{says} Nothing was held back, since either may be the mistake. If they did not marry each other, '
+                f'{way}. If they are not '
+                f'{"parent and child" if kin.child else "brother and sister"}, correct the fact that says so.')
+
+    def indexed_couples(self, pid: str) -> list[dict]:
+        """The marriages and divorces in the index that name one person,
+        accepted or not yet reviewed, as far as `_couple` reads them."""
+        conn, _current = self.index()
+        rows: dict[str, tuple[str, list]] = {}
+        with contextlib.suppress(sqlite3.Error):
+            for cid, kind, person, role in conn.execute(
+                    'SELECT c.id, c.type, x.person_id, x.role FROM claim_persons p JOIN claims c ON c.id = p.claim_id '
+                    "JOIN claim_persons x ON x.claim_id = c.id WHERE p.person_id = ? AND c.status IN ('accepted', "
+                    "'suggested') AND COALESCE(c.negated, 0) = 0 ORDER BY c.id, x.position", (pid,)) if conn else ():
+                rows.setdefault(cid, (kind, []))[1].append((person, role))
+        claims = []
+        for cid, (kind, named) in rows.items():
+            roles: dict[str, list[str]] = {}
+            for person, role in claim_role_pairs(named):
+                roles.setdefault(role or 'named', []).append(person)
+            claims.append({'id': cid, 'type': kind, 'status': 'suggested', 'roles': roles,
+                           'persons': [person for person, _role in named]})
+        return claims
 
     def add_pass(self, record: _Record, node: yaml.Node) -> None:
         """Note the assistant's pass (`ai_passes:`, SPEC §14) in the source,
@@ -688,9 +878,8 @@ def _write(record: _Record, changed: list[str]) -> None:
                     'nothing was added. Run the same command again.')
         return True
 
-    for other in record.leans_on:
-        if other.state not in ('written', 'in'):
-            return record.wait(f'it names a new person of {other.sid}, and that record waits.')
+    if record.wait_with_others():
+        return
     made: list[Path] = []
     try:
         if saved_meanwhile():
@@ -797,6 +986,7 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
                 for record in records:
                     drafts.work_out(record)
                 drafts.couples_again()
+                drafts.couples_who_are_family()
                 unchecked = drafts.close_names()
         ready = [] if dry_run else [r for r in records if r.state == 'new']
         noted = [pair for record in ready for pair in record.ids]
@@ -860,9 +1050,12 @@ def _person_line(person: dict) -> str:
 
 def _report(result: Result, records: list[_Record], name: str, dry_run: bool) -> None:
     """A line for each record, then what waits and why; the same in `data`."""
-    drafted = {entry['id'] for r in records if r.state not in ('written', 'in')
+    drafted = {entry['id']: entry['line'] for r in records if r.state not in ('written', 'in')
                for entry in [*r.people, *r.facts] if entry['new']}
     for r in records:
+        # A fact that is not in the archive goes by its line.
+        r.why = [(line, re.sub(r'\bc-[0-9a-z]{10}\b', lambda m: (
+            f'line {drafted[m[0]]}' if m[0] in drafted else m[0]), why)) for line, why in r.why]
         r.notes = [(line, level, re.sub(r'\b[pc]-[0-9a-z]{10}\b', lambda m: (
             f'{m[0][:2]}…' if m[0] in drafted else m[0]), text)) for line, level, text in r.notes]
         for entry in [*r.people, *r.facts]:

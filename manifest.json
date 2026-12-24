@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "4400ae18806d6bd94e041c960cef8a37657bcfb90cbe0bc5fa3d26e35e6cce8b",
+      "sha256": "c330a7b9b870f4bc9209546f122c222d00db1056d6971d17dd47eacb6cb55436",
       "spec_version": "2.98",
       "src": "tools/_lib.py"
     },
@@ -1914,14 +1914,14 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "c6aebff63605248e674bffe95a4582e8d5c1e8943abecf9382c6feda643a739c",
+      "sha256": "10a5d0f447b9c7e5f974a0a43574ab5e6a826f223f1e89b507d1148878de4706",
       "spec_version": "2.98",
       "src": "tools/claim.py"
     },
     {
       "path": ".fha/tools/claim_file.py",
       "category": "operating",
-      "sha256": "b34e8a8ca863a96fb42f08633db0f905148481eb09756a04c5b28f5c982f1e82",
+      "sha256": "55566743d5a0a330c54790789f7316ed97206baacecd487a826f63fc66760ae5",
       "spec_version": "2.98",
       "src": "tools/claim_file.py"
     },
@@ -2019,7 +2019,7 @@
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "08a57ad8d25fd95ac4a21178fcb85a5267d4eae1dd98acf77b4b44a0907ff73a",
+      "sha256": "6a2c838c0c1f80250bc16799b335d3c6af60eb68e288878f1a320a33f035f250",
       "spec_version": "2.98",
       "src": "tools/index_code.json"
     },
@@ -2040,7 +2040,7 @@
     {
       "path": ".fha/tools/lint.py",
       "category": "operating",
-      "sha256": "6ff57fb6eff1d0be15d8ac6b66d55d5f8b79ee61ba6ed8ed2d57bea6ad6c9ff4",
+      "sha256": "98d2cef01baebcaeb71607a1a0e434270e984fc3f73c199bdf531ca317ef4f78",
       "spec_version": "2.98",
       "src": "tools/lint.py"
     },
@@ -2096,7 +2096,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "53746c48c92429dec7280d62f82568c763f2f093b70ea0f449c342d61e3be565",
+      "sha256": "2357f7b36337aeb0efacc41ff5f73d37401fa9b4fef9843c9514dd614fa46470",
       "spec_version": "2.98",
       "src": "tools/process.py"
     },
@@ -2341,7 +2341,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "1c8552a0e534c629f87b17a2d09026f5670e855136ef3f24d780ae5230c713a3",
+      "sha256": "a3c762b84e3de9dbe485fb4457abe05f4616b4f102422423842ac12b64d93deb",
       "spec_version": "2.98",
       "src": "tools/serve.py"
     },
@@ -3294,7 +3294,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "c625b8e08e78aadc3cee328856887e4a31c1a786c8a49063d3c3eec40918c66f",
+      "sha256": "b8d626881a78647e85a5ad91c0c3bacc05842c5f7d3aa9d446c2140bd4e7e420",
       "spec_version": "2.98",
       "src": "TOOLING.md"
     },

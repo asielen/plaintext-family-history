@@ -1430,13 +1430,17 @@ def role_meaning(role: Any) -> str:
 
 
 # The roles whose loss is silent and costly: a parent, child, spouse or
-# deceased line that never derives. Only these are checked for near misses.
-_NEAR_MISS_TARGETS: tuple[str, ...] = ('parent', 'child', 'spouse', 'deceased')
+# deceased line that never derives, and brothers and sisters who are not known
+# to be, since that tie is read from `sibling:` alone. Only these are checked
+# for near misses.
+_NEAR_MISS_TARGETS: tuple[str, ...] = ('parent', 'child', 'spouse', 'deceased', 'sibling')
 _NEAR_MISS_PLURALS: dict[str, str] = {
     'parents': 'parent', 'children': 'child', 'childs': 'child',
     'spouses': 'spouse',
     'mothers': 'parent', 'fathers': 'parent', 'sons': 'child',
     'daughters': 'child', 'husbands': 'spouse', 'wives': 'spouse',
+    'siblings': 'sibling', 'brother': 'sibling', 'sister': 'sibling',
+    'brothers': 'sibling', 'sisters': 'sibling',
 }
 
 
@@ -1456,15 +1460,16 @@ def _one_edit_apart(a: str, b: str) -> bool:
 
 
 def role_near_miss(role: Any) -> str | None:
-    """The derivation role a `roles:` key was almost certainly meant to be, or
-    None.
+    """The role a `roles:` key was almost certainly meant to be, or None.
 
     SPEC §8.3 reads any word outside the role list as a descriptive role that
     places the person and derives nothing. That is right for `sibling:` or
     `grandparent:`, but `parents:` or a typed `parnet:` is somebody meaning
     `parent:`, and reading it as descriptive would keep the parents out of the
     tree with nothing said. Plurals and words one keystroke from `parent`,
-    `child`, `spouse` or `deceased` are reported instead."""
+    `child`, `spouse`, `deceased` or `sibling` are reported instead, and so are
+    `brother:` and `sister:`, since a tie of siblings is read from `sibling:`
+    alone."""
     word = role_meaning(role)
     if not word or word in CLAIM_ROLE_WORDS:
         return None
@@ -1477,7 +1482,7 @@ def role_near_miss(role: Any) -> str | None:
             return target
     # A transposed kin word (`mohter:`, `fahter:`, `huband:`) is meant as the
     # role that kin word names.
-    for synonym, meaning in CLAIM_ROLE_SYNONYMS.items():
+    for synonym, meaning in (*CLAIM_ROLE_SYNONYMS.items(), ('brother', 'sibling'), ('sister', 'sibling')):
         if len(synonym) >= 4 and _one_edit_apart(word, synonym):
             return meaning
     return None
@@ -20414,6 +20419,19 @@ class RecordedKin(NamedTuple):
     claims: tuple[str, ...]
 
 
+    def said(self, a: str, b: str, who: Callable[[str], str]) -> str:
+        """It in words, for the two people it was asked about, with the claims
+        that say so. `who` gives the words for a p-id."""
+        claims = ', '.join(fmt_id_display(c) for c in self.claims)
+        if self.child:
+            return f'{who(self.parents[0])} is recorded as a parent of {who(self.child)} ({claims})'
+        if self.parents:
+            *first, last = map(who, self.parents)
+            return (f'{who(a)} and {who(b)} are both recorded as children of '
+                    f'{f"{", ".join(first)} and {last}" if first else last} ({claims})')
+        return f'{claims} {"records" if len(self.claims) == 1 else "record"} {who(a)} and {who(b)} as siblings'
+
+
 KIN_INDEX_TABLES = ('claims', 'claim_persons', 'relationships')
 
 
@@ -30491,7 +30509,8 @@ def source_id_held(archive_root: str | Path, source_id: str) -> bool:
 _LOST_FILES_NAMED = 5
 
 
-def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | None = None) -> str:
+def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | None = None,
+                      command: str | None = None) -> str:
     """What to do about files (as aliases) that carry the id of a source that
     is not there, in the words of `fha lint` (W218), `fha reconcile` and
     `fha process`.
@@ -30501,7 +30520,8 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
     lost one would be empty, so getting the record back comes first. The
     commands can be run as they are printed. They take his words from a notes
     file only when it lies beside the file under its name. `folder` names the
-    folder the files are in now, when that is what is filed.
+    folder the files are in now, when that is what is filed. `command` is the
+    whole command, when he was filing them and it has to keep what he typed.
     """
     sid, files = fmt_id_display(source_id), sorted(files)
     several = len(files) > 1
@@ -30523,8 +30543,16 @@ def lost_source_words(source_id: str, files: Iterable[str], *, folder: str | Non
             f'record for {it}, get that back first, from a backup, or from git if you use it: it belongs in '
             f'sources, and its name ends in _{sid}.md. If there never was one, because the filing was '
             f'cut short,{first} file {it} under the same id with '
-            + ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED])
+            + (f'`{command}`' if command else
+               ', then '.join(f'`{fha_launcher()} process {c}`' for c in commands[:_LOST_FILES_NAMED]))
             + (', and the others in the same way' if len(commands) > _LOST_FILES_NAMED else '') + '.')
+
+
+def type_of_filed_document(alias: str) -> str | None:
+    """The type a document was filed under, which the folder of its type says."""
+    at = PurePosixPath(alias)
+    return next((t for t in sorted(SOURCE_TYPES) if at.parts[0] != 'photos' and len(at.parts) > 2
+                 and source_documents_type_folder(t) == at.parts[1]), None)
 
 
 def _file_again_commands(sid: str, files: list[str]) -> tuple[str, list[str]]:
@@ -30535,10 +30563,7 @@ def _file_again_commands(sid: str, files: list[str]) -> tuple[str, list[str]]:
     documents = [f for f in files if not f.startswith('photos/')]
     scans = [f for f in documents if PurePosixPath(f).suffix.lower() in EMBEDDED_KEYWORD_DOCUMENT_SUFFIXES]
     main = select_variation_primary(scans or documents or files, parsed.__getitem__)
-    at = PurePosixPath(main)
-    # The folder a tool filed the document in says its type.
-    stype = next((t for t in sorted(SOURCE_TYPES) if documents and len(at.parts) > 2
-                  and source_documents_type_folder(t) == at.parts[1]), None)
+    at, stype = PurePosixPath(main), type_of_filed_document(main)
     of_one_photo = {f for f in files if f != main and not documents and PurePosixPath(f).parent == at.parent
                     and grouping_stem(parsed[f]) == grouping_stem(parsed[main])}
     return main, [shell_quote(main) + (f' --type {stype}' if stype else '')
