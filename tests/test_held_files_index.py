@@ -77,8 +77,10 @@ def each_picture_takes(seconds: float, also=lambda path: None):
         read.append(Path(path).name)
         now[0] += seconds
         return real(path)
+    def nap(length):
+        now[0] += length
     clock = mock.Mock(wraps=time)
-    clock.monotonic = lambda: now[0]
+    clock.monotonic, clock.sleep = lambda: now[0], nap
     with mock.patch.object(index, 'time', clock), mock.patch.object(index, 'kept_fingerprint', slow):
         yield read
 
@@ -609,8 +611,8 @@ class ReadingPicturesAfterwards(ArchiveBase):
                         self.root / 'sources' / 'letter' / f'letter-{n}_{_sid(n)}.md'])[0])
                     with contextlib.closing(sqlite3.connect(self.db)) as conn:
                         seen.append(conn.execute('SELECT COUNT(*) FROM sources').fetchone()[0])
-            with self.subTest(words=words), contextlib.closing(sqlite3.connect(self.db)) as conn:
-                with conn:
+            with self.subTest(words=words):
+                with contextlib.closing(sqlite3.connect(self.db)) as conn, conn:
                     conn.execute('UPDATE source_files SET fingerprint = NULL')
                 with each_picture_takes(0.1, in_a_second_window) as read:
                     self.assertEqual(self.run_index(*words), EXIT_CLEAN)

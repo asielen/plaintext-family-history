@@ -20,8 +20,9 @@ SPEC record model: persons, sources, claims, and derived tables (relationships,
 citations, FTS) built for query efficiency.
 
 Two modes:
-  Full rebuild (build_index):     drop all tables and re-index everything from
-    scratch.  Use after any structural change (new person files, moved records).
+  Full rebuild (build_index):     re-index everything from scratch into a new
+    file, which takes the old one's place at the end.  Use after any structural
+    change (new person files, moved records).
   One source (upsert_source):  the older `--source` form of the targeted
     update below, for one source file.
   Targeted update (update_index):  re-read the named or changed files, plus
@@ -54,6 +55,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import sqlite3
 import stat
 import sys
@@ -75,6 +77,7 @@ from _lib import (
     read_capture_log_lines,
     capture_log_path,
     get_roots,
+    format_size,
     pending_rebuild_add,
     pending_rebuild_clear,
     pending_rebuild_path,
@@ -196,6 +199,8 @@ from _lib import (
     read_path_manifest,
 )
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
+from _lib import _replace_retries_permission_errors  # Windows: no rename onto an open file
+from _lib import SQLITE_PAGE_BYTES  # large pages: fewer trips to the disk
 from _lib import read_text_waiting  # a read refused mid-swap waits it out
 from word_list import fill_word_list  # which words are in which file, for searches
 
@@ -258,7 +263,12 @@ configure_utf8_stdout()
 #    _derive_relationships   - accepted claims → relationships adjacency list
 #
 #  Top-level build functions
-#    build_index             - full rebuild: drop, re-index everything, derive
+#    _open_index             - open the index file with its write lock, waiting
+#                              for another command's update
+#    _start_new_index        - the new file a full rebuild fills, the old locked
+#    _put_in_place           - give it the old one's name, when nobody has that open
+#    _copy_into_old          - or copy it into the old one, when somebody keeps that open
+#    build_index             - full rebuild: re-index everything, derive
 #    upsert_source           - incremental: re-index one source, re-derive
 #    update_index            - targeted: re-read named/changed files and the
 #                              records that refer to a changed name or merge,
@@ -301,8 +311,7 @@ def _is_restricted_value(value) -> bool:
 # WAL journal mode: a crash during indexing leaves the prior index readable.
 # kind column in person_files: profile | research | timeline | sources-index | draft-queue
 
-_DDL = f"""
-PRAGMA journal_mode=WAL;
+_SCHEMA = f"""
 PRAGMA foreign_keys=OFF;
 PRAGMA user_version={INDEX_SCHEMA_VERSION};
 
@@ -725,6 +734,7 @@ CREATE INDEX IF NOT EXISTS idx_notes_fts_path ON notes_fts_content(c0);
 CREATE INDEX IF NOT EXISTS idx_transcripts_fts_source_id ON transcripts_fts_content(c0);
 CREATE INDEX IF NOT EXISTS idx_transcripts_fts_path ON transcripts_fts_content(c1);
 """
+_DDL = 'PRAGMA journal_mode=WAL;' + _SCHEMA
 
 # One home for the vocabulary: `_lib.SOCIAL_TIE_SUBTYPES` is both the set of
 # subtypes that derive a social edge here and the set of `roles:` keys
@@ -858,7 +868,15 @@ _TABLES = (
     'events', 'event_people', 'event_sources', 'event_claims',
     RECORD_PRIVACY_TABLE,
 )
+_DROP_TABLES = ''.join(f'DROP TABLE IF EXISTS {table};\n' for table in _TABLES)
+# How long a rebuild waits for another command's update, which can take minutes
+# too; how long a quick update waits for the index; and how long a finished
+# rebuild waits for the old index to be closed. A backup or a page of the
+# workbench has it open for seconds, a virus scanner that reads a large index
+# from a hard disk for a minute or two.
 _REBUILD_WAIT_SECONDS = 600
+_UPDATE_WAIT_SECONDS = 5
+_SWAP_WAIT_SECONDS = 120
 
 # Memory for the pages of the index a build or update has open, in KB. SQLite's
 # own choice is 2 MB, so on an index of several GB it wrote pages out and read
@@ -866,37 +884,75 @@ _REBUILD_WAIT_SECONDS = 600
 _INDEX_CACHE_KB = 256 * 1024
 
 
+def _open_index(db_path: Path, begin: str, wait: float, *,
+                say_so: bool = False) -> sqlite3.Connection:
+    """The index file, open, after running the SQL `begin`, which asks for the
+    write lock. While another command has that lock it tries again for `wait`
+    seconds, then raises SQLite's own "database is locked"; with `say_so` it
+    says after a second that it is waiting.
+
+    Between two tries the file is closed: a full rebuild can only put its new
+    file in place while nobody has the old one open, and a command waiting
+    here must not be what holds it up."""
+    started = time.monotonic()
+    told = False
+    while True:
+        before = _file_number(db_path)
+        conn = sqlite3.connect(str(db_path), timeout=0)
+        try:
+            conn.execute(f'PRAGMA cache_size=-{_INDEX_CACHE_KB}')
+            conn.executescript(begin)
+            if before in (None, _file_number(db_path)):
+                return conn
+            conn.close()    # a rebuild put a new file here meanwhile: open that one
+            continue
+        except sqlite3.OperationalError as e:
+            conn.close()
+            waited = time.monotonic() - started
+            if 'locked' not in str(e) or waited >= wait:
+                raise
+            if say_so and waited >= 1 and not told:
+                told = True
+                print('Another command is updating the index. Waiting for it to finish.',
+                      file=sys.stderr)
+        except BaseException:
+            conn.close()
+            raise
+        time.sleep(0.1)
+
+
+def _file_number(path: Path) -> int | None:
+    """The number the disk knows this file by; another file of the same name
+    has another. None when there is no file."""
+    try:
+        return os.stat(path).st_ino
+    except OSError:
+        return None
+
+
 def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
     """The index, open, with every table it needs.
 
-    `start_over`, for a full rebuild: with every table empty, in a transaction
-    that the caller commits once they are filled. The tables used to be emptied
-    first and for good, so while a rebuild ran (minutes on a big archive), and
-    after one that was cut short, `fha find` and `fha xref` answered as if the
-    archive held nothing."""
+    `start_over`, for a full rebuild inside the file that is there: with every
+    table empty, in a transaction that the caller commits once they are
+    filled, so other commands see the old rows until then. SQLite reads the
+    whole old file to empty its tables, so a rebuild makes a new file
+    whenever it can (`_start_new_index`)."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     db_path = cache_dir / 'index.sqlite'
-    conn = sqlite3.connect(str(db_path))
-    conn.execute(f'PRAGMA cache_size=-{_INDEX_CACHE_KB}')
     if start_over:
-        # It waits for another command's update, which can take minutes too. It
-        # asks once a second, so Ctrl+C is heard.
-        conn.execute('PRAGMA busy_timeout=1000')
-        begin = 'BEGIN IMMEDIATE;\n' + ''.join(
-            f'DROP TABLE IF EXISTS {table};\n' for table in _TABLES) + _DDL
-        for turn in range(_REBUILD_WAIT_SECONDS, -1, -1):
-            try:
-                conn.execute('PRAGMA journal_mode=WAL')     # not possible inside the transaction
-                conn.executescript(begin)
-                break
-            except sqlite3.OperationalError as e:
-                if 'locked' not in str(e) or not turn:
-                    raise
-                if turn == _REBUILD_WAIT_SECONDS:
-                    print('Another command is updating the index. Waiting for it to finish.',
-                          file=sys.stderr)
+        conn = _open_index(
+            db_path, 'PRAGMA journal_mode=WAL;\nBEGIN IMMEDIATE;\n' + _DROP_TABLES + _SCHEMA,
+            _REBUILD_WAIT_SECONDS, say_so=True)
+        _drop_half_made(db_path)
     else:
-        conn.executescript(_DDL)
+        conn = _open_index(db_path, _DDL, _UPDATE_WAIT_SECONDS)
+        conn.execute(f'PRAGMA busy_timeout={_UPDATE_WAIT_SECONDS * 1000}')
+    _index_claim_places(conn)
+    return conn
+
+
+def _index_claim_places(conn: sqlite3.Connection) -> None:
     # A place page and a place's gallery ask for the claims at one place; with
     # no index that read every claim once per place. It is made here, not in
     # `_DDL`: a cache from before claims had a `place_id` column is still on
@@ -905,7 +961,226 @@ def _get_db(cache_dir: Path, *, start_over: bool = False) -> sqlite3.Connection:
     # indexes in `_DDL` (no schema bump; the next write adds it).
     if any(row[1] == 'place_id' for row in conn.execute('PRAGMA table_info(claims)')):
         conn.execute('CREATE INDEX IF NOT EXISTS idx_claims_place_id ON claims(place_id)')
-    return conn
+
+
+# ── A full rebuild makes a new file ───────────────────────────────────────────
+#
+# Emptying the old tables makes SQLite read every page of the old index, which
+# on a hard disk takes hours once the index is several GB. So a rebuild fills a
+# new file beside the old one and gives it the old one's name at the end:
+#
+#   1. `_start_new_index` takes the old index's write lock and keeps it. Other
+#      commands go on reading the old rows; one that wants to write waits, as
+#      for any other update.
+#   2. `build_index` fills the new file in one transaction.
+#   3. `_put_in_place` swaps the two, once nobody else has the old one open.
+#      If somebody keeps it open, the new rows are copied into the old file.
+#
+# A run that is stopped at any point leaves the old index whole. The next
+# rebuild or update removes the half-made file, under the same write lock, so
+# it is never one that is still being filled.
+
+
+def _new_index_path(db_path: Path) -> Path:
+    return db_path.with_name('index-new.sqlite')
+
+
+def _half_made_files(db_path: Path) -> list[Path]:
+    """The new file of a rebuild beside this index, and what SQLite keeps beside that."""
+    new = _new_index_path(db_path)
+    return [new, *(new.with_name(new.name + end) for end in ('-journal', '-wal', '-shm'))]
+
+
+def _drop_half_made(db_path: Path) -> None:
+    """Remove the new file of a rebuild that did not finish. The caller holds
+    the index's write lock."""
+    for path in _half_made_files(db_path):
+        try:
+            path.unlink()
+        except OSError:
+            pass    # there is none, or a scanner has it: the next run tries again
+
+
+def _room_problem(db_path: Path, was_full: bool = False) -> str | None:
+    """What to tell him when the disk has no room for another index, or None.
+
+    It takes the size of the index as it is and a quarter more, for the
+    archive may have grown. Filling the old file again needs as much, for its
+    `-wal` journal. What a stopped rebuild left counts as free, for the next one
+    removes it before anything else. `was_full`: a rebuild has just found the
+    disk full, so what is free now was too little."""
+    def size_of(paths: list[Path]) -> int:
+        return sum(p.stat().st_size for p in paths if p.exists())
+    try:
+        real = db_path.resolve()        # a linked index is filled on its own disk
+        size = size_of([real, real.with_name(real.name + '-wal')])
+        free = shutil.disk_usage(real.parent).free
+        if not was_full:
+            free += size_of(_half_made_files(real))
+    except OSError:
+        size = free = 0     # it cannot say: then the rebuild finds out
+    need = (max(size, free) if was_full else size) * 5 // 4
+    if free >= need and not was_full:
+        return None
+    return ('The disk that holds the search index is too full to rebuild it: that takes about '
+            f'{format_size(need)} of free space and there is {format_size(free)}. '
+            + ('The index as it was is still in use, without what changed since. ' if size else '')
+            + 'Make room on that disk, for instance by emptying the Recycle Bin or Trash, '
+            'then run `fha index` again.')
+
+
+def _start_new_index(db_path: Path) -> tuple[sqlite3.Connection, sqlite3.Connection]:
+    """(the old index with its write lock held, the new one with empty tables
+    in an open transaction)."""
+    old = _open_index(db_path, 'BEGIN IMMEDIATE;', _REBUILD_WAIT_SECONDS, say_so=True)
+    try:
+        _drop_half_made(db_path)
+        # The tables are dropped too: Windows keeps a half-made file that a
+        # scanner is reading, and its rows must not end up in this index.
+        new = _open_index(_new_index_path(db_path), f'PRAGMA page_size={SQLITE_PAGE_BYTES};\n'
+                          'BEGIN;\n' + _DROP_TABLES + _SCHEMA, 0)
+        _index_claim_places(new)
+    except BaseException:
+        old.close()
+        raise
+    return old, new
+
+
+def _data_version(conn: sqlite3.Connection) -> int:
+    """A number that changes when another connection commits to this index."""
+    return conn.execute('PRAGMA data_version').fetchone()[0]
+
+
+def _index_head(db_path: Path) -> bytes:
+    """The first bytes of an index whose `-wal` journal is off. Every commit
+    changes them: SQLite counts it there, or notes that the journal is on."""
+    with open(db_path, 'rb') as f:
+        return f.read(100)
+
+
+_STILL_IN_USE = 'The index is still in use'
+_CHANGED_MEANWHILE = 'Another command has just updated the index'
+
+
+def _put_in_place(old: sqlite3.Connection, db_path: Path) -> str | None:
+    """Give the finished new index the old one's name; None when done.
+
+    Otherwise the old index is as it was, and the answer says why, for the line
+    he sees before it is filled again: another program kept it open for
+    `_SWAP_WAIT_SECONDS` and the new rows could not be copied into it either
+    (`_copy_into_old`), or a command updated it in a moment when nobody held
+    its lock, and the new file does not have that update.
+
+    `locking_mode=EXCLUSIVE` makes SQLite open the transaction only when nobody
+    else has the file open, and keep that lock from then on. So nothing can be
+    written between the look at `data_version` and the rename. Turning the
+    `-wal` journal off writes what it still holds into the old index and
+    deletes it; it would otherwise be read as part of the new one."""
+    new = _new_index_path(db_path)
+    seen, whole = _data_version(old), _stat_key(new)
+    started = time.monotonic()
+    give_up = started + _SWAP_WAIT_SECONDS
+    told = False
+    try:
+        while True:
+            old.rollback()
+            old.execute('PRAGMA locking_mode=EXCLUSIVE')
+            try:
+                old.execute('BEGIN EXCLUSIVE')
+                break
+            except sqlite3.OperationalError as e:
+                if 'locked' not in str(e):
+                    return _STILL_IN_USE
+            old.execute('PRAGMA locking_mode=NORMAL')
+            if time.monotonic() >= give_up:
+                return _copy_into_old(old, seen, whole, db_path)
+            if not told and time.monotonic() - started >= 1:
+                told = True
+                print('Another program has the index open. Waiting for it to finish.',
+                      file=sys.stderr)
+            try:
+                old.execute('BEGIN IMMEDIATE')      # nobody updates it while this waits
+            except sqlite3.OperationalError:
+                return _CHANGED_MEANWHILE           # somebody is
+            time.sleep(0.1)
+        if _data_version(old) != seen or _stat_key(new) != whole:
+            return _CHANGED_MEANWHILE
+        old.rollback()
+        old.execute('PRAGMA journal_mode=DELETE')
+        if not _replace_retries_permission_errors():
+            os.replace(new, db_path)
+            return None
+        # Windows renames onto a file only when nobody has it open, this
+        # program included, so the lock has to go first. Until the rename
+        # succeeds, each turn looks whether a command wrote to the old index,
+        # and whether another rebuild began to fill the new file.
+        head = _index_head(db_path)
+        old.close()
+        while True:
+            try:
+                if _index_head(db_path) != head or _stat_key(new) != whole:
+                    return _CHANGED_MEANWHILE
+                os.replace(new, db_path)
+                return None
+            except PermissionError:
+                if time.monotonic() >= give_up:
+                    break
+                time.sleep(0.1)
+        # The journal goes on again, so that others can read while the rows are
+        # copied. SQLite counts that as a change of its own.
+        old = sqlite3.connect(str(db_path))
+        if _index_head(db_path) != head:
+            return _CHANGED_MEANWHILE
+        old.execute('PRAGMA journal_mode=WAL')
+        return _copy_into_old(old, _data_version(old), whole, db_path)
+    except FileNotFoundError:
+        return _CHANGED_MEANWHILE   # it took the new file for a half-made one
+    except sqlite3.OperationalError:
+        return _STILL_IN_USE
+    finally:
+        old.close()
+
+
+def _copy_into_old(old: sqlite3.Connection, seen: int, whole: list[int] | None,
+                   db_path: Path) -> str | None:
+    """Copy the finished new index over the old one, which another program
+    keeps open; None when done, else as `_put_in_place`.
+
+    SQLite's own backup does it, page by page in one transaction: other
+    commands read the old rows until the end, and a copy that is cut short
+    leaves them. It has the write lock from its first step to its last, so a
+    look at `data_version` after a step sees every update made before that. It
+    cannot change the page size of an index in use, so an old index with small
+    pages is filled from the records instead."""
+    print(f'{_STILL_IN_USE}, so the new rows are being copied into the old file.',
+          file=sys.stderr, flush=True)
+
+    class Changed(Exception):
+        pass
+
+    def look(status: int, _left: int, _total: int) -> None:
+        # Somebody else is writing, or has written. (Any other answer ends the
+        # copy by itself, and after the last step the change is this one.)
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or status == sqlite3.SQLITE_OK and (
+                _data_version(old) != seen or _stat_key(_new_index_path(db_path)) != whole):
+            raise Changed
+    try:
+        with (contextlib.closing(sqlite3.connect(_new_index_path(db_path))) as source,
+              contextlib.closing(sqlite3.connect(db_path)) as target):
+            count = source.execute('PRAGMA page_count').fetchone()[0]
+            # Never all of it in the first step: that would be done before the look.
+            source.backup(target, pages=max(1, min(500, count // 2)), progress=look, sleep=0)
+    except Changed:
+        return _CHANGED_MEANWHILE
+    except sqlite3.Error:
+        return _STILL_IN_USE
+    try:
+        old.execute('BEGIN IMMEDIATE')
+        _drop_half_made(db_path)
+        old.rollback()
+    except sqlite3.OperationalError:
+        pass        # who has the lock now removes it
+    return None
 
 
 def _privacy_row(path: Path, archive_root: Path, stat_key: tuple[int, int] | None,
@@ -3155,7 +3430,7 @@ def _source_files_named(db_path: Path) -> set[str]:
 
 
 def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
-                *, cache_dir: Path | None = None) -> Result:
+                *, cache_dir: Path | None = None, in_place: bool = False) -> Result:
     """Rebuild the index from scratch; return a Result summarizing the build.
 
     The `verbose` progress lines stay inline (they narrate each build step as it
@@ -3164,7 +3439,30 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     `changed`, and `data['mode'] = 'full'` to distinguish this drop-and-rebuild
     from the incremental `upsert_source` path.  An in-process caller (e.g.
     `fha report`'s refresh) can read what was built without parsing the logs.
+
+    The new index is made in a file beside the old one and put in its place at
+    the end. `in_place` fills the old file again instead, when it could not be
+    replaced. On a disk without room for either, the Result has EXIT_FAILURE
+    and one message saying how much is needed, and the old index stays as it
+    was.
     """
+    db_path = (archive_root / '.cache' if cache_dir is None else Path(cache_dir)) / 'index.sqlite'
+    problem = _room_problem(db_path)
+    if problem is None:
+        try:
+            return _build_index(archive_root, fha_config, verbose, cache_dir, in_place)
+        except sqlite3.OperationalError as e:
+            if getattr(e, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+                raise
+            problem = _room_problem(db_path, was_full=True)
+    return Result(ok=False, exit_code=EXIT_FAILURE,
+                  data={'mode': 'full', 'db_path': str(db_path), 'no_room': True},
+                  messages=[Message(level='error', text=problem, next_step='fha index')])
+
+
+def _build_index(archive_root: Path, fha_config: dict, verbose: bool,
+                 cache_dir: Path | None, in_place: bool) -> Result:
+    """`build_index`, on a disk that seems to have room."""
     # `cache_dir` builds somewhere else: a dry run's preview of a full
     # rebuild, which writes nothing under the archive (no manifest, no
     # roots stamp) and is thrown away by its caller.
@@ -3234,7 +3532,15 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
     # Ids that two files hold (`_SHARED_IDS_KEY`).
     taken: list[tuple[int, str, str]] = []
 
-    conn = _get_db(cache_dir, start_over=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    # A link keeps pointing where he made it point, so that file is filled again.
+    in_place = in_place or preview or db_path.is_symlink()
+    old: sqlite3.Connection | None = None
+    finished = False
+    if in_place:
+        conn = _get_db(cache_dir, start_over=True)
+    else:
+        old, conn = _start_new_index(db_path)
     try:
         with conn:
             # Places. Coord-shape warnings are collected (not printed) so they
@@ -3248,8 +3554,8 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
 
             # People
             #
-            # `walk_files` with a recorder, not rglob: this build DROPS every
-            # table first, so a folder that will not list does not merely go
+            # `walk_files` with a recorder, not rglob: this build starts
+            # from empty tables, so a folder that will not list does not merely go
             # unread - the persons, claims and citations that live under it
             # disappear from the index while the build reports success. The
             # rows themselves are rebuildable from the records (the index is a
@@ -3335,6 +3641,9 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             # sources whose files moved (`_roots_stamp`).
             _set_meta(conn, _ROOTS_KEY, _roots_stamp(fha_config))
             _set_meta(conn, _SHARED_IDS_KEY, json.dumps(sorted({rid for *_, rid in taken})))
+        if not in_place:
+            conn.execute('PRAGMA journal_mode=WAL')     # as every index is
+        finished = True
     finally:
         # Without this, every build_index call leaks one open sqlite3.Connection
         # (the `with conn:` context manager only commits/rolls back - it never
@@ -3343,6 +3652,14 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
         # test's cleanup, or `fha photoindex tag-person` writing right after a
         # `fha report` refresh in the same process.
         conn.close()
+        if old is not None and not finished:
+            _drop_half_made(db_path)
+            old.close()
+    why = _put_in_place(old, db_path) if old is not None else None
+    if why:
+        print(f'{why}, so it is being rebuilt in the old file. This takes longer.',
+              file=sys.stderr, flush=True)
+        return build_index(archive_root, fha_config, verbose, in_place=True)
 
     if verbose:
         size_kb = db_path.stat().st_size // 1024
@@ -5472,6 +5789,8 @@ def _update_index(
         conn = sqlite3.connect(str(db_path)) if dry_run else _get_db(archive_root / '.cache')
         try:
             conn.execute('BEGIN IMMEDIATE')
+            if not dry_run:
+                _drop_half_made(db_path)
             try:
                 plan = _apply_targeted(
                     conn, archive_root, fha_config, work, stored,
@@ -5756,6 +6075,16 @@ def _say_reading_pictures(count: int) -> None:
           'does no harm.', flush=True)
 
 
+def _said_no_room(result: Result) -> bool:
+    """Whether a full rebuild stopped because the disk is too full, after
+    printing what to do about it."""
+    if not result.data.get('no_room'):
+        return False
+    for m in result.messages:
+        print(f'ERROR: {m.text}', file=sys.stderr)
+    return True
+
+
 @heavy_command('fha index')
 def _run_index(args: argparse.Namespace) -> int:
     """argparse → build_index / upsert_source bridge; returns the exit code.
@@ -5788,6 +6117,8 @@ def _run_index(args: argparse.Namespace) -> int:
                 return EXIT_CLEAN
             result = build_index(archive_root, fha_config,
                                  verbose=getattr(args, 'verbose', False))
+            if _said_no_room(result):
+                return result.exit_code
             _ready_searches(archive_root, fha_config)
             for m in result.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
@@ -5849,6 +6180,8 @@ def _run_index(args: argparse.Namespace) -> int:
             )
             return EXIT_FAILURE
         for rebuilt in rebuilds:   # the whole index, so everything it met is said
+            if _said_no_room(rebuilt):
+                return rebuilt.exit_code
             for m in rebuilt.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
             print(f'Rebuilt the whole index, because {rebuilt.data["fallback"]}.')
@@ -5877,6 +6210,8 @@ def _run_index(args: argparse.Namespace) -> int:
                 f'Index cache is out of date or unreadable{suffix}; rebuilding from archive files.'
             )
         result = build_index(archive_root, fha_config, verbose=getattr(args, 'verbose', False))
+        if _said_no_room(result):
+            return result.exit_code
         _ready_searches(archive_root, fha_config)
         # Render the Result's warnings (the _cmd layer's job): each already
         # names the record and the fix, per the next-step rule.
@@ -5898,6 +6233,8 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
     result = update_index(archive_root, fha_config, ids=ids,
                           changed=bool(getattr(args, 'changed', False)),
                           dry_run=dry_run)
+    if _said_no_room(result):
+        return result.exit_code
     data = result.data
     for m in result.messages:
         prefix = 'ERROR' if m.level == 'error' else 'WARNING'
