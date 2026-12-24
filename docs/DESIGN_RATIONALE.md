@@ -936,11 +936,13 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ---
 
-## 48. What goes round the whole archive happens at night
+## 50. What goes round the whole archive happens at night
 
-**The rule.** One nightly job, which the helper runs (§49), goes round the whole archive. It looks through every document folder, reads a thirtieth of the records again and compares them with the index, and checks every record. `fha report` then leaves the document folders alone for two days, and says when they were last looked through (TOOLING §2).
+**The rule.** One nightly job, which the helper runs (§51), goes round the whole archive. It looks through every document folder, reads a thirtieth of the records again and compares them with the index, and checks every record. `fha report` then leaves the document folders alone for two days, and says when they were last looked through (TOOLING §2).
 
 **Why.** On a hard disk, listing 100,000 folders takes about half an hour, and "What should I work on?" is asked every morning. A correction typed into a transcript by hand can wait a night, as long as the report says from when its answer is. Two days let one night with the computer off pass unnoticed.
+
+A drive that is not plugged in says nothing about the files on it. The index keeps what it had from there, because losing the words of every transcript for a loose cable is worse than an answer that is a few days old, and the job and the report both name the drive.
 
 **Rejected.**
 
@@ -948,10 +950,12 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Choosing the thirtieth by the date.** A computer that is off every Sunday would never reach the same files. The rounds done are counted instead.
 - **Cutting the list of files into thirty pieces.** Every new file would move others from one piece to the next, and some would be passed over. A checksum of its path keeps each file where it is.
 - **Running it when the report asks.** That is the wait this takes away.
+- **Counting the end of a round, without when its parts were read.** A job that runs once a week ends a round every 210 days, and the reminder about a full rebuild would keep silent for records that nobody has read again in half a year.
+- **Keeping rows in a full rebuild too.** A full rebuild is what the files say and nothing else, so that an index can always be thrown away. The nightly job waits with one until the drive is back.
 
 ---
 
-## 49. One helper may work ahead, and nothing needs it
+## 51. One helper may work ahead, and nothing needs it
 
 **The rule.** `fha helper on` puts one entry in the computer's own scheduler. Every 15 minutes it starts a short round, and once a day a long one, and each round ends when its work is done. It writes only what can be made again, it stops within about two seconds when anyone wants the archive, and every command gives the same answer without it (TOOLING §13g).
 

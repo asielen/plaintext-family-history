@@ -38,6 +38,12 @@ If you move the archive or install another Python, run `fha helper on` again. Th
 
 **If you corrected a transcript by hand,** search finds the new words after the next daily part. To have them now, run `fha index s-<id>` for its source, or `fha report --live`, which looks through everything.
 
+**When a drive is not plugged in.** If your documents or photos are on another drive and it is not there at night, or a cloud folder has not synced, the nightly run leaves out what it cannot reach and still picks up the records you edited. Search keeps what it had from that drive. The run names the drive or folder that is missing, and the next `fha report` looks through your documents itself, so connect the drive before you run it. A full `fha index` is different: run without the drive, it leaves out everything on it, and says so. Connect the drive and run `fha report`, and search finds it all again.
+
+**When you emptied the folder yourself.** An empty folder looks just like a drive that is not plugged in, so you are asked every day to connect it. Put any file in the folder, a short note for example. The next `fha report` then takes the old files as deleted, and the question stops. If you moved the files to another folder, put its new place under `roots:` in `fha.yaml` instead.
+
+**When the report is slow again.** `fha report` tells you when the nightly run last finished looking through your document folders, if that is more than two days ago or something was missing since. Run `fha index --catch-up` yourself. If a drive is missing, it names it. If it finishes without a complaint, the look is done and the report is quick again. One night with the drive away is enough to bring this message, so you need do nothing more. If the message comes back, either the drive is away at night again or the nightly task no longer runs; check the task as described above.
+
 ---
 
 ## I renamed or moved a photo and now it seems disconnected

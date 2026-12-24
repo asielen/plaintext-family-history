@@ -108,6 +108,7 @@ from _lib import (  # noqa: E402
     EXIT_FAILURE,
     FhaConfigError,
     fmt_id_display,
+    index_has_our_rules,
     is_working_copy,
     load_fha_yaml,
     load_site_module,
@@ -174,8 +175,9 @@ def _tool_files() -> dict[str, tuple[int, int]]:
 
 
 _TOOL_FILES_AT_START = _tool_files()   # what this program was loaded from
-_TOOLS_UPDATED_TEXT = ('The tools were updated while this window was open. '
-                       'Close it and start `fha serve` again.')
+_TOOLS_UPDATED_TEXT = ('The tools were updated while the workbench was running. '
+                       'Press Ctrl+C in the window where `fha serve` runs, then '
+                       'start `fha serve` again.')
 
 
 def _tools_updated() -> bool:
@@ -255,6 +257,9 @@ def run_serve_preflight(archive_root: Path, *, port: int = DEFAULT_PORT) -> Resu
     # update; only an index that cannot be trusted at all (none, another
     # schema, other tools) is rebuilt whole (#699).
     conn = open_index_db(archive_root, ('persons', 'sources', 'claims'), strict=True)
+    if conn is not None and not index_has_our_rules(conn):
+        conn.close()
+        conn = None
     if conn is None:
         # Starting up in a terminal, like any CLI command: wait its turn.
         with heavy_run_lock_or_refusal(archive_root, 'fha serve') as refused:

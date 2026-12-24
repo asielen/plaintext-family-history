@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
 
 import index  # noqa: E402
 from _lib import (  # noqa: E402
+    INDEX_REBUILT_KEY,
     db_mtime, load_fha_yaml, newest_record_mtime, record_manifest_is_stale,
 )
 
@@ -54,6 +55,8 @@ def index_table_rows(db_path: str | Path) -> dict[str, list[tuple]]:
             if any(name == v + s for v in virtual for s in _FTS_SHADOW_SUFFIXES):
                 continue
             rows = [tuple(r) for r in conn.execute(f'SELECT * FROM "{name}"')]
+            if name == 'meta':       # when it was rebuilt differs each time
+                rows = [row for row in rows if row[0] != INDEX_REBUILT_KEY]
             out[name] = sorted(rows, key=_sort_key)
         return out
     finally:

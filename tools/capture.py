@@ -132,6 +132,7 @@ from _lib import (
     downloads_dir,
     PHOTO_EXTENSIONS,
     PICTURE_SUFFIXES,
+    is_system_file,
     free_filing_name,
     jpeg_filing_name,
     jpeg_filing_note,
@@ -2050,8 +2051,6 @@ def _park_ingested(bundle: Path, ingested_dir: Path) -> None:
 
 # Every kind of picture the archive shows, and PDF.
 _LOOSE_SUFFIXES = (*sorted(PICTURE_SUFFIXES), '.pdf')
-# Files Windows and macOS leave in a folder by themselves (a Mac's start with a dot).
-_SYSTEM_FILES = frozenset({'thumbs.db', 'ehthumbs.db', 'desktop.ini'})
 # The add-on's own record of a batch download, `_{site}-batch-ledger.json`.
 _BATCH_LEDGER_RE = re.compile(r'^_.+-batch-ledger.*\.json$', re.I)
 # A file changed this recently may still be being copied in: it is looked at
@@ -2091,7 +2090,7 @@ def _loose_files(staging: Path) -> list[Path]:
     names first, so of `farm.jpg` and `farm (1).jpg` the plain name is kept."""
     return sorted(
         (p for p in staging.iterdir()
-        if p.is_file() and not p.name.startswith('.') and p.name.lower() not in _SYSTEM_FILES
+        if p.is_file() and not is_system_file(p.name)
         and not _is_unfinished(p.name) and not _BATCH_LEDGER_RE.match(p.name)
         and not _BATCH_LIST_RE.match(p.name)),
         key=lambda p: (len(p.stem), p.name.lower()),

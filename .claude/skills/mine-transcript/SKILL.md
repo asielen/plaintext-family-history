@@ -25,7 +25,7 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 
 ## Flow
 
-1. **Read the transcript source.** Locate it (`fha find <s-id>` or `fha find <text>`), open the source `.md` and its transcript file. Read the whole thing before drafting, because the substantive assertions are scattered.
+1. **Read the transcript source.** Locate it (`fha find <s-id>`, or `fha find --json "<words of its title>" --kind source`), open the source `.md` and its transcript file. Read the whole thing before drafting, because the substantive assertions are scattered.
 
    **If the source carries more than one transcript of the same recording, read them side by side and mine from the comparison.** An app/phone transcript and a local whisper pass (roles `transcript` and `whisper-transcript`) are each right about something the other gets wrong: the app knows the turn structure and who spoke, and whisper is far better on proper names, places and numbers, which is what genealogy needs most. `fha find <s-id>` lists every attached transcript; mine the whisper text for content and consult the app transcript for speaker turns.
 
@@ -56,10 +56,13 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 
 3. **Resolve each named person against the index. Propose; don't guess.**
    ```
-   fha find "Ethel"                  # resolve the name to a p-id
-   fha find --related <p-id>         # disambiguate when a name is shared
+   fha find --sounds-like "Ethel Hartley"          # resolve the name to a p-id: first given name and surname
+   fha find --json "Ethel Hartley" --kind person   # every time too: names marked private, other alphabets
+   fha find --sounds-like "Hartley"                # once, before you make a new person: the surname alone
+   fha find --json "Hartley" --kind person         # with it: a private person who has a middle name
+   fha find --related <p-id>                       # disambiguate when a name is shared
    ```
-   An ambiguous name gets a candidate list for the human. For a new person, create the stub *record* on confirmation with `fha stubs --from-names "Name"` (dry-run, then apply). This mints the p-id **and** the `people/stubs/` record together, so a drafted claim's `persons:` never dangles. `fha stubs` mints a **fresh random** `p-…` each run, so the dry-run's ID is illustrative only: use the `p-…` the **apply** command prints when you set the claim's `persons:`. A bare `fha id mint p` only returns an ID with no record, so a claim using it would trip lint **E005**. Never write a silent guess as a claim's `persons:`. If `fha stubs` refuses because the name **already has a record** (`REFUSED: … already has a record: p-… (people/…)`, exit 3, nothing written), treat that record as the candidate: show it to the human (`fha find <p-id>`) or hand off to **merge-identities**, and use its `p-…` if he says it is the same person. Add `--force` only after he says it is a different person who shares the name. The refusal naming the flag is not permission to use it.
+   Run the first two for every name, also when the first has found someone: another person may have that name only as a private one. An ambiguous name gets a candidate list for the human. When neither search finds the person, run the next two, open the record of each one who could be this person and read the notes, because a nickname may stand only there. Still no one: create the stub *record* on confirmation with `fha stubs --from-names "Name"` (dry-run, then apply; several in one command as `"Name; Name"`). This mints the p-id **and** the `people/stubs/` record together, so a drafted claim's `persons:` never dangles. `fha stubs` mints a **fresh random** `p-…` each run, so the dry-run's ID is illustrative only: use the `p-…` the **apply** command prints when you set the claim's `persons:`. A bare `fha id mint p` only returns an ID with no record, so a claim using it would trip lint **E005**. Never write a silent guess as a claim's `persons:`. If `fha stubs` refuses because the name **already has a record** (`REFUSED: … already has a record: p-… (people/…)`, exit 3, nothing written), treat that record as the candidate: show it to the human (`fha find <p-id>`) or hand off to **merge-identities**, and use its `p-…` if he says it is the same person. Add `--force` only after he says it is a different person who shares the name. The refusal naming the flag is not permission to use it.
 
 4. **Route narrative to `## Stories`; leave the rest in the transcript.** Story-shaped passages (an anecdote about the railroad job, a description of the family home) go to the source's `## Stories` section as narrative chunks tagged with `[[p-…]]` refs, as material for a future biography. Everything else **stays in the transcript**, unchanged and searchable: `fha index` loads every `role: transcript` / `transcription` / `extracted-text` companion into `transcripts_fts`, so `fha find --text` reaches inside it.
 
@@ -73,10 +76,10 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
    ```
    Who later accepts a claim is recorded on the claim (`reviewed:`), never on the pass.
 
-6. **Offer the hand-off, then close out.** Report the result plainly ("I pulled four facts and two stories out of the interview, and the transcript itself is untouched. The four facts are ready for you to check whenever you like.") and offer to hand off to `review-claims` right away. If the human takes the hand-off, **stop here**: review-claims' close-out (`fha index --changed` for what was written by hand, xref, view refresh, lint) covers this source, and running it twice in a row repeats work. Only when the session ends *without* an immediate review do you close out yourself:
+6. **Offer the hand-off, then close out.** Report the result plainly ("I pulled four facts and two stories out of the interview, and the transcript itself is untouched. The four facts are ready for you to check whenever you like.") and offer to hand off to `review-claims` right away. If the human takes the hand-off, **stop here**: review-claims' close-out (`fha index --changed` for what was written by hand, `fha xref --around` this source, view refresh, lint) covers this source, and running it twice in a row repeats work. Only when the session ends *without* an immediate review do you close out yourself, once for every transcript mined:
    ```
    fha index --changed           # the stories and the AI pass were written straight into the source file
-   fha lint
+   fha lint --changed            # plain `fha lint` in an archive without Git
    ```
 
 ## Guardrails

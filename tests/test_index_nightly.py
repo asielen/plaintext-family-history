@@ -88,6 +88,14 @@ class ArchiveCase(unittest.TestCase):
         finally:
             conn.close()
 
+    def rebuilt(self, days_ago: float) -> None:
+        """Say in the index that its last full rebuild was so long ago."""
+        conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
+        with conn:
+            conn.execute('INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)',
+                         (_lib.INDEX_REBUILT_KEY, repr(time.time() - days_ago * DAY)))
+        conn.close()
+
     def living(self, pid: str = THOMAS) -> str:
         return self.ask('SELECT living FROM persons WHERE id=?', pid)[0][0]
 
@@ -97,6 +105,31 @@ class ArchiveCase(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = index._standalone_main(['--catch-up', '--no-wait', '--root', str(self.root), *more])
         return code, out.getvalue()
+
+
+@contextlib.contextmanager
+def shut_folder(folder: Path):
+    """Nobody may look into this folder, nor ask for a file in it (the tests
+    can run as an administrator, whom no right on the disk would stop)."""
+    real = {'os.scandir': os.scandir, 'os.stat': os.stat, 'os.lstat': os.lstat,
+            'builtins.open': open, 'io.open': io.open}
+
+    def refusing(name, itself):
+        def call(path='.', *args, **kwargs):
+            if isinstance(path, (str, os.PathLike)):
+                asked = Path(path)
+                if folder in asked.parents or (itself and asked == folder):
+                    raise PermissionError(13, 'Permission denied', os.fspath(path))
+            return real[name](path, *args, **kwargs)
+        return call
+    with contextlib.ExitStack() as patches:
+        for name in real:
+            patches.enter_context(mock.patch(name, refusing(name, name == 'os.scandir')))
+        # What the interpreter asks of the disk by itself (3.12 and later).
+        exists = os.path.exists
+        patches.enter_context(mock.patch(
+            'os.path.exists', lambda path: folder not in Path(path).parents and exists(path)))
+        yield
 
 
 class SizeAndTimeTests(ArchiveCase):
@@ -201,8 +234,8 @@ class DocumentLookTests(ArchiveCase):
 
     def test_nothing_changed(self) -> None:
         _code, text = self.catch_up()
-        self.assertEqual(text, 'Nothing has changed since the last update, in the records or in '
-                               'the document folders.\n')
+        self.assertEqual(text.splitlines()[0], 'Nothing has changed since the last update, in the '
+                                               'records or in the document folders.')
 
     def test_a_dry_run_names_what_changed_and_notes_nothing(self) -> None:
         self.correct_transcript()
@@ -261,6 +294,7 @@ class DocumentLookTests(ArchiveCase):
         assert_matches_full_rebuild(self, self.root)
 
     def test_a_round_stopped_half_way_leaves_no_note(self) -> None:
+        self.set_look(1)          # nor that of the night before
         self.correct_transcript()
         for where in ('_index_events', '_write_refresh_inputs'):
             with self.subTest(where), mock.patch.object(index, where, side_effect=KeyboardInterrupt):
@@ -279,6 +313,17 @@ class DocumentLookTests(ArchiveCase):
         (self.root / 'away').rename(documents)
         self.refresh()
         assert_matches_full_rebuild(self, self.root)
+
+    def test_the_time_noted_is_from_before_the_look(self) -> None:
+        # A file saved while the look runs may have been passed already.
+        real, seen = index._refresh_plan, []
+
+        def plan(*args, **kwargs):
+            seen.append(time.time())
+            return real(*args, **kwargs)
+        with mock.patch.object(index, '_refresh_plan', plan):
+            self.catch_up()
+        self.assertLessEqual(self.looked(), seen[0])
 
     def test_changes_made_during_the_round_are_read_afterwards(self) -> None:
         # A claim accepted, and a transcript corrected, just after they were read.
@@ -325,13 +370,389 @@ class DocumentLookTests(ArchiveCase):
         self.assertEqual(self.found('Larkspur'), 1)
 
 
+class OutOfReachTests(ArchiveCase):
+    """The documents are on another drive, and it is not there at night."""
+
+    PLACE = '{} could not be reached'
+    WORD = 'Fairview'
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.drive = self.root.parent / 'drive'
+        (self.root / 'documents').rename(self.drive)
+        self.point('documents', self.drive)
+        quietly(index.build_index, self.root, self.config)
+        self.catch_up()
+        self.before = self.rows()
+        self.assertGreater(self.found(self.WORD), 0)
+
+    def point(self, alias: str, folder: Path) -> None:
+        self.edit('fha.yaml', f'\n  {alias}: {alias}\n', f'\n  {alias}: {folder.as_posix()}\n')
+        self.config = load_fha_yaml(self.root)
+
+    def unplug(self) -> None:
+        self.drive.rename(self.drive.with_name('unplugged'))
+
+    def plug_in(self) -> None:
+        self.drive.with_name('unplugged').rename(self.drive)
+
+    def rows(self) -> dict:
+        return index_table_rows(self.root / '.cache' / 'index.sqlite')
+
+    def found(self, word: str) -> int:
+        return self.ask('SELECT COUNT(*) FROM transcripts_fts WHERE transcripts_fts MATCH ?',
+                        word)[0][0]
+
+    def looked(self) -> float | None:
+        return _lib.index_rounds(self.root).get('documents')
+
+    def report(self, **how) -> str:
+        return quietly(report.run_report, self.root, self.config, **how)['markdown']
+
+    def assert_away(self, code: int, text: str, name: str) -> None:
+        lines = [line for line in text.splitlines() if 'Could not be reached' in line]
+        self.assertEqual(len(lines), 1, text)
+        self.assertIn(name, lines[0])
+        self.assertIn('The index keeps what it had from there.', lines[0])
+        self.assertEqual(code, 1)
+        self.assertNotIn('document folders.', text)
+        self.assertIsNone(self.looked())
+
+    def test_the_index_keeps_what_it_had(self) -> None:
+        self.unplug()
+        self.edit(THOMAS_FILE, 'living: false', 'living: true')
+        for _night in range(2):
+            code, text = self.catch_up()
+            self.assert_away(code, text, self.drive.as_posix())
+        self.assertIn('Nothing has changed since the last update in what could be reached.', text)
+        self.assertEqual(self.living(), 'true')
+        after = self.rows()
+        for table in ('source_files', 'transcripts_fts'):
+            self.assertEqual(after[table], self.before[table])
+        self.plug_in()
+        self.report()
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_drive_that_is_away_is_asked_for_once(self) -> None:
+        # Each file on a network drive that is away can take seconds to fail.
+        self.unplug()
+        asked = []
+
+        def noting(real):
+            def call(path='.', *args, **kwargs):
+                if isinstance(path, (str, os.PathLike)) and self.drive in Path(path).parents:
+                    asked.append(path)
+                return real(path, *args, **kwargs)
+            return call
+        with mock.patch('os.stat', noting(os.stat)), mock.patch('os.scandir', noting(os.scandir)):
+            quietly(index._catch_up, self.root, self.config)
+        self.assertEqual(asked, [])
+
+    def test_a_drive_that_leaves_an_empty_folder(self) -> None:
+        self.unplug()
+        self.drive.mkdir()
+        self.assert_away(*self.catch_up(), self.drive.as_posix())
+        self.assertEqual(self.rows()['transcripts_fts'], self.before['transcripts_fts'])
+
+    def test_a_drive_that_leaves_a_folder_with_system_files(self) -> None:
+        self.unplug()
+        self.drive.mkdir()
+        for name in ('desktop.ini', 'Thumbs.db', '.DS_Store'):
+            (self.drive / name).write_bytes(b'written by the computer itself')
+        self.assert_away(*self.catch_up(), self.drive.as_posix())
+        after = self.rows()
+        for table in ('source_files', 'transcripts_fts'):
+            self.assertEqual(after[table], self.before[table])
+
+    def test_a_drive_pulled_out_during_the_look(self) -> None:
+        real = index._refresh_plan
+
+        def plan(*args, **kwargs):
+            self.unplug()
+            return real(*args, **kwargs)
+        with mock.patch.object(index, '_refresh_plan', plan):
+            self.assert_away(*self.catch_up(), self.drive.as_posix())
+        self.assertEqual(self.rows()['transcripts_fts'], self.before['transcripts_fts'])
+
+    def test_a_folder_that_will_not_open(self) -> None:
+        # Its files cannot be asked for either, whether it is the whole folder
+        # of documents or one inside it.
+        for shut, name in ((self.drive, self.drive.as_posix()),
+                           (self.drive / 'census', 'census')):
+            with self.subTest(name), shut_folder(shut):
+                self.edit(CENSUS, '\n## Claims', '\nOne more line.\n\n## Claims')
+                # No other record is read again only because its files are hidden.
+                code, text = self.catch_up()
+                self.assert_away(code, text, name)
+                self.assertIn('Index updated: re-read 1 file(s).', text)
+                self.assertIn('Nothing has changed since the last update', self.catch_up()[1])
+                after = self.rows()
+                for table in ('source_files', 'transcripts_fts'):
+                    self.assertEqual(after[table], self.before[table])
+        self.report()
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_note_in_a_documents_folder_that_will_not_open(self) -> None:
+        # The archive's own documents folder, where notes with links are read too.
+        self.edit('fha.yaml', self.drive.as_posix(), 'documents')
+        self.config = load_fha_yaml(self.root)
+        self.drive.rename(self.root / 'documents')
+        own = self.root / 'documents' / 'farm'
+        own.mkdir()
+        (own / 'a-note.md').write_text(f'Thomas [[{THOMAS}]] bought it.\n', encoding='utf-8')
+        self.catch_up()
+        before = self.rows()['citations']
+        self.assertTrue(any('a-note.md' in str(row) for row in before))
+        with shut_folder(own):
+            self.assert_away(*self.catch_up(), 'documents/farm')
+            self.assertEqual(self.rows()['citations'], before)
+        self.report()
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_transcript_that_is_listed_and_does_not_open(self) -> None:
+        # A cloud folder shows a file it has not fetched yet.
+        path = self.drive / Path(CENSUS_TEXT).relative_to('documents')
+        real = open
+
+        def opening(file, *args, **kwargs):
+            if isinstance(file, (str, os.PathLike)) and Path(file) == path:
+                raise OSError(5, 'The cloud file provider is not running', str(file))
+            return real(file, *args, **kwargs)
+        path.write_bytes(path.read_bytes() + b'\nLarkspur\n')     # corrected elsewhere
+        with mock.patch('builtins.open', opening), mock.patch('io.open', opening):
+            self.assert_away(*self.catch_up(), CENSUS_TEXT)
+        self.assertEqual(self.rows()['transcripts_fts'], self.before['transcripts_fts'])
+        self.report()
+        self.assertEqual(self.found('Larkspur'), 1)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_record_edited_by_a_command_meanwhile(self) -> None:
+        self.unplug()
+        self.edit(CENSUS, '\n## Claims', '\nOne more line.\n\n## Claims')
+        quietly(index.update_index, self.root, self.config, changed=True)
+        after = self.rows()
+        for table in ('source_files', 'transcripts_fts'):
+            self.assertEqual(after[table], self.before[table])
+        self.assertIsNotNone(self.looked())       # nothing was lost, so last night still counts
+        self.plug_in()
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_file_added_to_a_record_meanwhile_comes_in_by_itself(self) -> None:
+        self.unplug()
+        entry = CENSUS_TEXT.replace('1880-census', '1880-second-page')
+        self.edit(CENSUS, 'files:\n', f'files:\n  - file: {entry}\n    role: transcript\n')
+        quietly(index.update_index, self.root, self.config, changed=True)
+        self.assertIsNone(self.looked())
+        self.plug_in()
+        (self.drive / Path(entry).relative_to('documents')).write_text('Larkspur\n', encoding='utf-8')
+        self.report()
+        self.assertEqual(self.found('Larkspur'), 1)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_deleted_file_is_still_taken_out(self) -> None:
+        (self.drive / Path(CENSUS_TEXT).relative_to('documents')).unlink()
+        code, text = self.catch_up()
+        self.assertEqual(code, 0, text)
+        self.assertIsNotNone(self.looked())
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_full_rebuild_without_the_drive_is_put_right_by_the_report(self) -> None:
+        self.unplug()
+        quietly(index.build_index, self.root, self.config)
+        self.assertIsNone(self.looked())
+        self.assertEqual(self.found(self.WORD), 0)
+        self.plug_in()
+        self.report()
+        self.assertGreater(self.found(self.WORD), 0)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_a_folder_he_emptied_himself(self) -> None:
+        said = f'Or, if you emptied documents ({self.drive.as_posix()}) yourself, put a file in there'
+        self.unplug()
+        self.assertNotIn('emptied', self.catch_up()[1])      # it is not there at all
+        self.drive.mkdir()
+        self.assertIn(said, self.catch_up()[1])
+        self.assertIn(said, self.fha_index()[1])
+        (self.drive / 'emptied.txt').write_text('Moved to the attic.\n', encoding='utf-8')
+        self.assertNotIn('Could not be reached', self.report())
+        code, text = self.catch_up()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.found(self.WORD), 0)
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_after_one_night_without_the_drive_catch_up_finishes_the_look(self) -> None:
+        # What docs/TROUBLESHOOTING.md says of a report that is slow again.
+        self.unplug()
+        self.catch_up()
+        self.plug_in()
+        said = 'The nightly job last finished its look'
+        text = self.report()
+        self.assertIn(said, text)
+        self.assertIn('`fha index --catch-up` finishes the look now', text)
+        code, text = self.catch_up()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn(said, self.report())
+
+    LOST = 'The index has nothing from there now, so search does not find it.'
+
+    def fha_index(self, *more: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = index._standalone_main(['--root', str(self.root), *more])
+        return code, out.getvalue()
+
+    def test_a_full_index_without_the_drive_says_so(self) -> None:
+        self.assertNotIn('Could not be reached', self.fha_index()[1])
+        self.unplug()
+        code, text = self.fha_index()
+        self.assertEqual(code, 1)
+        self.assertIn('Index rebuilt', text)
+        self.assertIn(f'documents ({self.drive.as_posix()}). {self.LOST}', text)
+
+    def test_a_folder_that_no_record_uses_is_not_asked_for_by_a_full_index(self) -> None:
+        never = self.root.parent / 'never'
+        self.edit('fha.yaml', '\n  photos: photos\n', f'\n  photos: photos\n  films: {never.as_posix()}\n')
+        self.config = load_fha_yaml(self.root)
+        code, text = self.fha_index()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('Could not be reached', text)
+        self.assertIn(f'films ({never.as_posix()})', self.catch_up()[1])
+
+    def test_nothing_is_kept_after_a_full_index_without_the_drive(self) -> None:
+        self.unplug()
+        self.fha_index()
+        self.assertEqual(self.found(self.WORD), 0)
+        for text in (self.catch_up('--dry-run')[1], self.catch_up()[1], self.report()):
+            self.assertIn(self.LOST, text)
+            self.assertNotIn('The index keeps', text)
+
+    def test_nothing_is_kept_under_a_wrong_path_in_fha_yaml(self) -> None:
+        self.edit('fha.yaml', self.drive.as_posix(), self.drive.with_name('drvie').as_posix())
+        self.config = load_fha_yaml(self.root)
+        for text in (self.catch_up()[1], self.report()):
+            self.assertIn(self.LOST, text)
+            self.assertNotIn('The index keeps', text)
+        self.assertEqual(self.found(self.WORD), 0)
+
+    def test_one_drive_is_kept_and_another_is_not(self) -> None:
+        never = self.root.parent / 'never'
+        self.point('photos', never)
+        self.fha_index()
+        self.unplug()
+        _code, text = self.catch_up()
+        self.assertIn(f'The index keeps what it had from documents ({self.drive.as_posix()}). It has '
+                      f'nothing from photos ({never.as_posix()}) now, so search does not find that.', text)
+
+    def test_a_transcript_that_never_opened_is_not_called_kept(self) -> None:
+        path = self.drive / Path(CENSUS_TEXT).relative_to('documents')
+        real = open
+
+        def opening(file, *args, **kwargs):
+            if isinstance(file, (str, os.PathLike)) and Path(file) == path:
+                raise OSError(5, 'The cloud file provider is not running', str(file))
+            return real(file, *args, **kwargs)
+        with mock.patch('builtins.open', opening), mock.patch('io.open', opening):
+            code, text = self.fha_index()
+        self.assertEqual(code, 1)
+        self.assertIn(f'{CENSUS_TEXT}. {self.LOST}', text)
+
+    def test_a_rebuild_over_an_empty_mount_folder(self) -> None:
+        self.unplug()
+        self.drive.mkdir()
+        quietly(index.build_index, self.root, self.config)
+        self.assertIsNone(self.looked())
+        self.assertIn(self.drive.as_posix(), self.catch_up()[1])
+        self.assertIsNone(self.looked())        # nor does the next night take it for a look
+        self.drive.rmdir()
+        self.plug_in()
+        self.report()
+        assert_matches_full_rebuild(self, self.root)
+
+    def test_the_nightly_rebuild_waits_for_the_drive(self) -> None:
+        _lib.pending_rebuild_add(self.root, 'index', [('people/x.md', 'duplicate')])
+        self.unplug()
+        code, text = self.catch_up()
+        self.assertIn('A full rebuild of the index is waiting', text)
+        self.assertNotIn('Rebuilt the whole index', text)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.rows()['transcripts_fts'], self.before['transcripts_fts'])
+        self.plug_in()
+        self.assertIn('Rebuilt the whole index', self.catch_up()[1])
+        self.assertIsNotNone(self.looked())
+
+    def test_a_drive_that_was_never_there_holds_no_rebuild_up(self) -> None:
+        self.point('photos', self.root.parent / 'never')
+        quietly(index.build_index, self.root, self.config)
+        _lib.pending_rebuild_add(self.root, 'index', [('people/x.md', 'duplicate')])
+        code, text = self.catch_up()
+        self.assertIn('Rebuilt the whole index', text)
+        self.assertIn((self.root.parent / 'never').as_posix(), text)
+        self.assertEqual(code, 1)
+
+    def test_an_unopened_record_folder_holds_the_rebuild_up(self) -> None:
+        folder = (self.root / THOMAS_FILE).parent
+        with shut_folder(folder):
+            for _night in range(3):
+                _code, text = self.catch_up()
+                self.assertEqual(self.living(), 'false')
+        self.assertIn('A full rebuild of the index is waiting', text)
+
+    def test_the_report_names_what_it_could_not_reach(self) -> None:
+        self.assertNotIn('Could not be reached', self.report())
+        self.unplug()
+        text = self.report(live=True)
+        self.assertIn(f'Could not be reached, and so not looked through: documents '
+                      f'({self.drive.as_posix()}).', text)
+        self.assertIsNone(self.looked())
+        self.assertEqual(self.rows()['transcripts_fts'], self.before['transcripts_fts'])
+
+    def test_a_dry_run_names_it_and_changes_nothing(self) -> None:
+        self.unplug()
+        kept = {p.name: p.read_bytes() for p in (self.root / '.cache').iterdir()}
+        _code, text = self.catch_up('--dry-run')
+        self.assertIn('Could not be reached', text)
+        self.assertEqual({p.name: p.read_bytes() for p in (self.root / '.cache').iterdir()}, kept)
+
+
+class StoppedJobTests(ArchiveCase):
+    """The nightly job has stopped, or never gets to the end of a look."""
+
+    SAID = 'The nightly job last finished its look through the document folders'
+
+    def report(self, **how) -> str:
+        return quietly(report.run_report, self.root, self.config, **how)['markdown']
+
+    def test_the_report_says_when_the_job_last_finished(self) -> None:
+        self.assertNotIn(self.SAID, self.report())      # it was never set up
+        self.catch_up()
+        self.assertNotIn(self.SAID, self.report())
+        then = time.time() - 40 * DAY
+        _lib.note_index_rounds(self.root, documents=then)
+        lines = [line for line in self.report().splitlines() if self.SAID in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn(f'{self.SAID} {last_check.when_text(then)}, ', lines[0])
+        self.assertNotIn(self.SAID, self.report(live=True))
+        self.catch_up()
+        self.assertNotIn(self.SAID, self.report())
+
+    def test_a_job_that_a_missing_drive_stops_each_night(self) -> None:
+        self.catch_up()
+        then = time.time() - 40 * DAY
+        _lib.note_index_rounds(self.root, documents=then)
+        away = self.root.parent / 'never'
+        self.edit('fha.yaml', '\n  photos: photos\n', f'\n  photos: {away.as_posix()}\n')
+        self.config = load_fha_yaml(self.root)
+        for _night in range(2):
+            _code, text = self.catch_up()
+        self.assertIn(f'photos ({away.as_posix()})', text)
+        self.assertNotIn('document folders.', text)
+        self.assertIn(f'{self.SAID} {last_check.when_text(then)}, ', self.report())
+
+
 class RebuildReminderTests(ArchiveCase):
     """One line when the last full rebuild of the index is long ago."""
 
     WORDS = 'The index was last rebuilt in full'
-
-    def rebuilt(self, days_ago: float) -> None:
-        _lib.note_index_rounds(self.root, rebuilt=time.time() - days_ago * DAY)
 
     def lines(self) -> list[tuple[str, int]]:
         """(the line, its place from the end) in the report, and in doctor."""
@@ -373,13 +794,27 @@ class RebuildReminderTests(ArchiveCase):
         self.assertGreater(time.time() - _lib.index_rounds(self.root)['rebuilt'], 69 * DAY)
 
 
+    def test_asking_for_the_date_leaves_no_files_behind(self) -> None:
+        before = {p.name for p in (self.root / '.cache').iterdir()}
+        self.assertIn('rebuilt', _lib.index_rounds(self.root))
+        self.assertEqual({p.name for p in (self.root / '.cache').iterdir()}, before)
+
+    def test_the_date_outlives_the_notes_of_the_rounds(self) -> None:
+        self.rebuilt(75.5)
+        notes = self.root / '.cache' / 'index_rounds.json'
+        for damage in (lambda: notes.unlink(missing_ok=True),
+                       lambda: notes.write_text('{"part": ', encoding='utf-8')):
+            damage()
+            self.assertIn(f'{self.WORDS} 75 days ago, on ', _lib.index_rebuild_reminder(self.root))
+
+
 class PartEachNightTests(ArchiveCase):
     """Each night a thirtieth of the records is read again and compared with
     the index; a difference is put right, and the next report says so once."""
 
     SAID = 'The nightly job read part of your records again'
 
-    def rounds(self, count: int = index._PARTS) -> int:
+    def rounds(self, count: int = 30) -> int:
         return sum(quietly(index._prove_part, self.root, self.config) for _ in range(count))
 
     def spoil(self, sql: str, *values) -> None:
@@ -566,14 +1001,44 @@ class PartEachNightTests(ArchiveCase):
         self.assertEqual(_lib.index_pending_count(self.root), (0, False))
 
     def test_the_rounds_take_the_place_of_a_full_rebuild(self) -> None:
-        long_ago = time.time() - 90 * DAY
-        _lib.note_index_rounds(self.root, rebuilt=long_ago)
+        self.rebuilt(90)
         self.rounds(index._PARTS - 1)
         self.assertTrue(_lib.index_rebuild_reminder(self.root))
         self.rounds(1)
         self.assertEqual(_lib.index_rebuild_reminder(self.root), '')
         _lib.note_index_rounds(self.root, proven=time.time() - 61 * DAY)   # the job has stopped
         self.assertIn('90 days ago', _lib.index_rebuild_reminder(self.root))
+
+
+    def rounds_every(self, days: float, count: int) -> list[float]:
+        """Do a round every so many days; on which days a reminder came."""
+        now, said = time.time(), []
+        for n in range(count):
+            with mock.patch.object(time, 'time', return_value=now + n * days * DAY):
+                self.rounds(1)
+                if _lib.index_rebuild_reminder(self.root):
+                    said.append(n * days)
+        return said
+
+    def test_rounds_too_far_apart_do_not_silence_the_reminder(self) -> None:
+        # Once a week, all thirty parts take 210 days and the reminder says sixty.
+        said = self.rounds_every(7, 40)
+        self.assertEqual(said, [day for day in range(0, 280, 7) if day > 60])
+
+    def test_a_night_missed_now_and_then_brings_no_reminder(self) -> None:
+        self.assertEqual(self.rounds_every(1.4, 95), [])
+
+    def test_a_file_that_changed_waits_for_the_next_quick_update(self) -> None:
+        # Edited after tonight's quick update: the round leaves it out.
+        part = index._part_of(CENSUS)
+        self.turn_of(CENSUS)
+        self.assertIn(CENSUS, index._tonights_part(self.root, part)[0])
+        self.edit(CENSUS, 'status: accepted', 'status: disputed')
+        self.assertNotIn(CENSUS, index._tonights_part(self.root, part)[0])
+        self.assertEqual(self.rounds(1), 0)
+        result = quietly(index.update_index, self.root, self.config, changed=True)
+        self.assertEqual(result.data['reread'], {CENSUS: 'edited since the last update'})
+        assert_matches_full_rebuild(self, self.root)
 
 
 _asked: list[Path] = []

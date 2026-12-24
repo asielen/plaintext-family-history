@@ -4559,6 +4559,14 @@ CAMERA_RAW_SUFFIXES: frozenset[str] = frozenset({'.cr2', '.nef', '.dng', '.arw',
 PICTURE_SUFFIXES: frozenset[str] = JPEG_SUFFIXES | {
     '.png', '.tif', '.tiff', '.bmp', '.gif', '.webp', '.heic', '.heif'}
 PHOTO_EXTENSIONS: frozenset[str] = PICTURE_SUFFIXES | CAMERA_RAW_SUFFIXES
+# Files Windows leaves in a folder by itself. A Mac's start with a dot.
+_SYSTEM_FILES = frozenset({'thumbs.db', 'ehthumbs.db', 'desktop.ini'})
+
+
+def is_system_file(name: str) -> bool:
+    """Whether a file name is one Windows, a Mac or a cloud program puts in a
+    folder by itself (`desktop.ini`, `Thumbs.db`, `.DS_Store`), not the owner's."""
+    return name.startswith('.') or name.lower() in _SYSTEM_FILES
 
 
 def jpeg_filing_name(path: str | Path) -> str:
@@ -13323,6 +13331,11 @@ SOURCE_FOLDER_MIN_FILES = 2
 
 # A documents filename carrying a source id (`{slug}_{s-id}.ext`, SPEC §13).
 _DOCUMENTS_NAME_SID_RE = re.compile(r'_(s-[0-9a-hjkmnp-tv-z]{10})$', re.I)
+
+
+def documents_folder_sid(name: str) -> bool:
+    """Whether a folder under `documents/` is one source's own: its name ends in a source id."""
+    return _DOCUMENTS_NAME_SID_RE.search(name) is not None
 
 
 def source_documents_type_folder(source_type: str) -> str:
@@ -23987,9 +24000,18 @@ _RUNNING_FINGERPRINT = fingerprint_of_tools(Path(__file__).resolve().parent)
 def tools_fingerprint() -> str:
     """`fingerprint_of_tools` for the tools that are running, whatever has
     become of their files since. Every stamp and every check uses this, so an
-    index an older program wrote is rebuilt by the next command of the new
-    tools."""
+    index an older program wrote is rebuilt when a command of the new tools
+    next updates it, or when `fha serve` next starts."""
     return _RUNNING_FINGERPRINT
+
+
+def index_has_our_rules(conn: sqlite3.Connection) -> bool:
+    """Whether the index behind `conn` was built by the rules the running
+    tools have. One without a stamp was not made by `fha index`, and is
+    taken as it is."""
+    stamp = conn.execute('SELECT value FROM meta WHERE key = ?',
+                         (TOOLS_FINGERPRINT_KEY,)).fetchone()
+    return stamp is None or stamp[0] == tools_fingerprint()
 
 
 class RecordPrivacyFacts(NamedTuple):
@@ -28446,6 +28468,12 @@ def index_manifest_path(archive_root: str | Path) -> Path:
     for no benefit, since nothing ever queries it with SQL.
     """
     return Path(archive_root) / '.cache' / 'index_manifest.json'
+
+
+def loose_files_path(archive_root: str | Path) -> Path:
+    """Where `fha index` notes the files in filed sources' folders that no
+    record lists: {`documents/...` path: size} (`index._note_loose_files`)."""
+    return Path(archive_root) / '.cache' / 'index_loose_files.json'
 
 
 def photoindex_manifest_path(archive_root: str | Path) -> Path:
@@ -40850,13 +40878,16 @@ VENDOR_DIR = '.fha'
 class Finding:
     """A single lint finding (error or warning)."""
 
-    __slots__ = ('severity', 'code', 'path', 'message')
+    __slots__ = ('severity', 'code', 'path', 'message', 'missing')
 
-    def __init__(self, severity: str, code: str, path: str | Path, message: str):
+    def __init__(self, severity: str, code: str, path: str | Path, message: str,
+                 missing: str | Path = ''):
         self.severity = severity   # 'E' or 'W'
         self.code = code           # e.g. 'E001', 'W101'
         self.path = str(path)
         self.message = message
+        # The file it says is not on the disk: it is over once that is back.
+        self.missing = str(missing)
 
     def __str__(self) -> str:
         return f'{self.severity} {self.code} {self.path}: {self.message}'
@@ -41789,11 +41820,13 @@ class HeldFiles:
     documents folder of its own is not even listed when the index has read its
     record: the index keeps the size, the time and the picture fingerprint of
     each file a record lists, and the folder is opened only when one of them
-    may be the file asked for (`_open_likely`). Those rows only pick where to
-    look; the files as they are now decide. So a file laid by hand into such a
-    folder, which no record lists, is found only when the folder is opened for
-    another file, and a file changed or replaced by hand goes by its old size
-    and picture until `fha index` or `fha report` has seen it. The photo
+    may be the file asked for (`_open_likely`). A file no record lists counts
+    too, as the last full `fha index`, or the last look through the document
+    folders (the nightly job, or `fha report`), found it there. Those
+    rows only pick where to look; the files as they are now decide. So a file
+    laid by hand into such a folder since then, and a filed file edited or
+    replaced by hand, goes by what the index saw until one of those has
+    run (TOOLING §6 "How a copy is looked for"). The photo
     library may be large and slow, so outside the filing folder only a photo
     the catalog or a record points to is read there. `notes` says what could
     not be checked.
@@ -41933,7 +41966,7 @@ class HeldFiles:
             root, *parts = [part for part in str(alias).replace('\\', '/').split('/') if part not in ('', '.')] or ['']
             if root not in roots or not parts or '..' in parts:
                 return None
-            own = next((n for n, part in enumerate(parts[:-1], 1) if _DOCUMENTS_NAME_SID_RE.search(part)), 0)
+            own = next((n for n, part in enumerate(parts[:-1], 1) if documents_folder_sid(part)), 0)
             return (os.path.normcase(os.path.join(roots[root], *parts)),
                     os.path.normcase(os.path.join(roots[root], *parts[:own])) if own and root == 'documents' else '',
                     os.path.join(*parts[own:]))
@@ -41953,6 +41986,19 @@ class HeldFiles:
             self._filed_folders.setdefault(folder, []).append(name)
         for folder in unsure | {''}:
             self._filed_folders.pop(folder, None)
+        # What lay in those folders at the last full `fha index` and is in no record.
+        for alias, size in self._loose_files().items():
+            found = place(alias)
+            if found and found[1] in self._filed_folders and found[0] not in self._filed and isinstance(size, int):
+                self._filed[found[0]] = (size, 0, None)
+                self._filed_folders[found[1]].append(found[2])
+
+    def _loose_files(self) -> dict[str, int]:
+        try:
+            loose = json.loads(loose_files_path(self.archive_root).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+        return loose if isinstance(loose, dict) else {}
 
     def _from_index(self, folder: Path) -> list[tuple[int, Path]]:
         """What `_list` gives for a source's own folder, from the index, with the folder left unopened."""
@@ -43693,17 +43739,24 @@ def index_pending_note(archive_root: str | Path) -> str | None:
 # (`.cache/index_rounds.json`), as one flat mapping. Every value is about the
 # index beside it; a missing one means "never", so a lost file only costs work
 # done again.
-#   documents - when the nightly job last looked through all document folders
-#   rebuilt   - when the last full rebuild began
+#   documents - when the nightly job last looked through all document folders,
+#               and `fha report` may go by that look
+#   documents_before - when it last did, once a later look failed or could not
+#               reach every folder: only told, never gone by
 #   part      - which of the thirty parts of the records the nightly job reads next
-#   proven    - when it last came to the end of the thirtieth
+#   read_0 … read_29 - when it began to read each part
+#   proven    - since when it has read every record again: the oldest of those
+#               thirty, once all are there
 #   put_right - how many files' rows it put right since the last report
+# One more is kept in the index itself, since nothing would do that work again
+# if it were lost:
+#   rebuilt   - when the last full rebuild began (`INDEX_REBUILT_KEY` in `meta`)
 _INDEX_ROUNDS_FILE = 'index_rounds.json'
+INDEX_REBUILT_KEY = 'rebuilt'
 _REBUILD_OLD_DAYS = 60
 
 
-def index_rounds(archive_root: str | Path) -> dict:
-    """The notes of the last rounds; {} when there are none to read."""
+def _index_rounds_file(archive_root: str | Path) -> dict:
     try:
         notes = json.loads(read_text_waiting(Path(archive_root) / '.cache' / _INDEX_ROUNDS_FILE))
     except (OSError, ValueError):
@@ -43713,12 +43766,38 @@ def index_rounds(archive_root: str | Path) -> dict:
     return {key: value for key, value in notes.items() if type(value) in (int, float)}
 
 
-def note_index_rounds(archive_root: str | Path, **notes: float) -> None:
-    """Change these notes and keep the others. A note that cannot be written is
-    let go: the round it is about is then done again."""
+def _index_rebuilt(archive_root: str | Path) -> dict:
+    """{'rebuilt': when the index was last rebuilt in full}, as the index says
+    itself; {} when it does not say."""
+    db_path = Path(archive_root) / '.cache' / 'index.sqlite'
+    if not db_path.is_file():
+        return {}
+    try:
+        # Not opened read-only: that leaves two empty files beside the index.
+        conn = sqlite3.connect(str(db_path))
+        try:
+            row = conn.execute('SELECT value FROM meta WHERE key=?', (INDEX_REBUILT_KEY,)).fetchone()
+        finally:
+            conn.close()
+        return {INDEX_REBUILT_KEY: float(row[0])} if row else {}
+    except (sqlite3.Error, ValueError):
+        return {}
+
+
+def index_rounds(archive_root: str | Path) -> dict:
+    """The notes of the last rounds, and when the index was last rebuilt in
+    full; {} when there are none to read."""
+    return _index_rounds_file(archive_root) | _index_rebuilt(archive_root)
+
+
+def note_index_rounds(archive_root: str | Path, **notes: float | None) -> None:
+    """Change these notes and keep the others; None takes a note out. A note
+    that cannot be written is let go: the round it is about is then done again."""
+    kept = {key: value for key, value in (_index_rounds_file(archive_root) | notes).items()
+            if value is not None}
     try:
         write_text_exact_atomic(Path(archive_root) / '.cache' / _INDEX_ROUNDS_FILE,
-                                json.dumps(index_rounds(archive_root) | notes, sort_keys=True))
+                                json.dumps(kept, sort_keys=True))
     except OSError:
         pass
 
@@ -43727,8 +43806,9 @@ def index_rebuild_reminder(archive_root: str | Path) -> str:
     """One plain line when the last full rebuild of the index is more than
     sixty days old, else ''. A quick update can miss a change nobody thought
     of, and only a full rebuild reads every record again; or the nightly job,
-    a part each night: nothing is said while it has gone through all of them
-    in those sixty days."""
+    a part each time: nothing is said while it has read every one of them in
+    those sixty days. A job that runs once a week needs 210 days for that, so
+    it does not count."""
     notes = index_rounds(archive_root)
     rebuilt = notes.get('rebuilt')
     if rebuilt is None:

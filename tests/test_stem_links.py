@@ -362,6 +362,9 @@ class StemFormArchiveTests(unittest.TestCase):
                     continue
                 read_back = sorted(pattern.sub(lambda m: back[m.group(0)], r)
                                    for r in got['rows'][table])
+                if table == 'meta':      # each index says when it was built
+                    read_back, rows = ([r for r in some if "'rebuilt'" not in r]
+                                       for some in (read_back, rows))
                 self.assertEqual(read_back, sorted(rows), f'{form}: {table}')
 
     def test_citations_were_indexed_at_all(self):
