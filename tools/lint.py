@@ -129,6 +129,8 @@ from _lib import (
     text_fields_cut_by_hash,
     claim_is_parked,
     file_name_surname_mismatch,
+    MERGE_NOTE_FIELD,
+    merge_note_problem,
     merge_pointer,
     merge_survivor_map,
     SurvivorAliasMap,
@@ -181,7 +183,8 @@ from _lib import (
     contradiction_question_heading,
     claim_death_reading,
     death_reading_why,
-    claim_dates_rule_out,           # W174: two dates that cannot be one event (fha compare's rule)
+    claim_dates_rule_out,           # W178: an event's date against its claims' dates
+    dates_are_two_events,           # W174: two dates that cannot be one event (fha compare's rule)
     PlaceReader,                    # W178: the registry, read once for every event,
     claim_places_rule_out,          # W178: an event's place against its claims' places
     read_events,                    # W175-W181: event records (SPEC §15a), one shared reader
@@ -201,13 +204,13 @@ from _lib import (
     source_copy_of,                 # W215: a source's `copy_of:` (SPEC Appendix A.6)
     source_named_as, identified_by_near_miss,   # W216: a source's `named_as:` (SPEC §14)
     read_set_aside, set_aside_words, walk_documents,  # W217: set-aside records (SPEC §9)
+    id_mentions, ids_re,
     unfinished_set_aside_text, unfinished_set_asides,  # E022: a set-aside cut off part way
     lost_source_words, source_id_held,  # W218: a file with the id of a source that is not there
     leftover_words, photo_of_exiftool_tmp,  # W219: what exiftool left beside a photo or document
     is_generated_text,
     SET_ASIDE_DIR,
     DOCUMENTS_SET_ASIDE_DIR,
-    generated_region_line_mask,
     site_setting_unknown_keys,
     read_page_sections, PAGE_SECTIONS,  # W203: a person's `page_sections:` (SPEC §9)
     TEXT,                           # W157: the free-text marker for text_fields_cut_by_hash
@@ -677,6 +680,9 @@ class Registry:
 
         # All token IDs referenced in prose/frontmatter (value → list of (path, line))
         self.token_refs: dict[str, list[tuple[Path, int]]] = {}
+        # The same for pictures put in the writing (`![[s-…|caption]]`), which
+        # keep the ID they were placed by.
+        self.placed_pictures: set[tuple[str, Path, int]] = set()
         # Claim links written against a source (`[[s-…#Claims|c-…]]`):
         # (claim id, the source the link names, path, line), for the E004
         # check that the claim belongs to that source.
@@ -1582,8 +1588,10 @@ def _collect_token_refs(text: str, path: Path, registry: Registry,
     `line_offset` is added to each line number when `text` is a record body,
     so the number is the file's own."""
     for lineno, line in enumerate(text.splitlines(), start=1 + line_offset):
-        for tid, _disp, _frag, _span, named in extract_link_tokens(line):
+        for tid, _disp, _frag, span, named in extract_link_tokens(line):
             registry.token_refs.setdefault(tid, []).append((path, lineno))
+            if line[:span[0]].endswith('!'):
+                registry.placed_pictures.add((tid, path, lineno))
             if named:
                 registry.claim_link_sources.append((tid, named, path, lineno))
         for target, _disp, _frag, _span in extract_wikilinks(line):
@@ -2973,7 +2981,10 @@ def _check_merge_pointers(registry: Registry, findings: list[Finding],
     not marked `status: merged`, or `status: merged` with no `merged_into:`.
     The tools move claims only on a finished tombstone (`_lib.merge_pointer`),
     so the record's claims stay where they are; the warning says which line
-    is missing so the merge can be finished or undone deliberately.
+    is missing so the merge can be finished or undone deliberately. Also a
+    `merge_moved:` note a hand edit has damaged: the merge itself stands, but
+    the note is what would take it apart. A merge with no note, made before
+    the tools wrote one, is not a finding.
     """
     for pid, meta in sorted(registry.person_meta.items()):
         path = (registry.person_profile_paths.get(pid) or [registry.all_record_ids.get(pid, Path(pid))])[0]
@@ -2995,6 +3006,13 @@ def _check_merge_pointers(registry: Registry, findings: list[Finding],
                     '`merged_into: <survivor P-id>` (find the survivor with `fha find`), or '
                     'remove the status: merged line if it was not merged.'))
             continue
+        damage = merge_note_problem(meta[MERGE_NOTE_FIELD]) if MERGE_NOTE_FIELD in meta else None
+        if status_merged and damage:
+            findings.append(Finding('W', 'W140', path,
+                f'{shown} keeps a note of what its merge moved ({MERGE_NOTE_FIELD}:), but '
+                f'{damage}. The merge itself stands, and nothing else reads the note, but '
+                'taking the merge apart would need it. Put its lines back from git or a '
+                f'backup, or delete the whole {MERGE_NOTE_FIELD}: field to do without it.'))
         if not status_merged or pid in survivors:
             continue
         # A finished tombstone that does not resolve: find out why, for the message.
@@ -4432,8 +4450,12 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
             # W107 (#300): a source id that a merge retired - it sits in the
             # survivor's `aliases:`, so the link still finds the right record.
             # Gradual cleanup, like a link to a merged person, not an orphan.
+            # A picture placed by it stays: by the survivor's id the site
+            # could show another of its pictures (SPEC §18 "Embeds").
             holder = _retired_source_holder(token_id, alias_map, registry)
             for ref_path, ref_line in refs:
+                if (token_id, ref_path, ref_line) in registry.placed_pictures:
+                    continue
                 findings.append(Finding('W', 'W107', ref_path,
                     f'[{fmt_id_display(token_id)}] at line {ref_line} names a merged '
                     f'source (now {fmt_id_display(holder)}, which lists it in its '
@@ -5153,11 +5175,11 @@ def _cross_file_checks(registry: Registry, findings: list[Finding], with_exif: b
 
     # E013: summary block drift for curated profiles
     children_of = _build_children_of(registry)   # parent_pid → {child_pids}
-    claim_source = {
+    claim_source = {**registry.alias_map, **{    # a merged source's id: the one that was kept
         normalize_id(str(c['id'])): sid
         for sid, claims in registry.source_claims.items()
         for c in claims if isinstance(c, dict) and c.get('id')
-    }
+    }}
     for pid, paths in registry.person_profile_paths.items():
         profile_path = paths[0]
         meta = registry.person_meta.get(pid, {})
@@ -5612,7 +5634,8 @@ def _check_namesake_deaths(
                 found.append((pid, cid, ctype, date, sid, path))
     # A claim a question already names with this person is left alone.
     asked = identity_open_vitals(
-        questions, ((cid, ctype, sid, [pid]) for pid, cid, ctype, _d, sid, _p in found))
+        questions, ((cid, ctype, sid, [pid]) for pid, cid, ctype, _d, sid, _p in found),
+        {**(alias_map or {}), **_registry_merge_survivors(registry)})
     for pid, cid, ctype, date, _sid, path in found:
         if normalize_id(pid) in asked.get(normalize_id(cid), {}):
             continue
@@ -5662,7 +5685,7 @@ _PLAUSIBILITY_CODES = {
     'death-before-birth': 'W163', 'burial-before-death': 'W163',
     'baptism-before-birth': 'W163', 'burial-before-birth': 'W163',
     'long-life': 'W164',
-    'life-after-death': 'W165',
+    'life-after-death': 'W165', 'life-before-birth': 'W165',
     'married-before-born': 'W166', 'married-after-death': 'W166',
     'married-young': 'W166',
     'born-after-mother-died': 'W167', 'born-after-father-died': 'W167',
@@ -5848,12 +5871,6 @@ _W174_STATE_TYPES = ('residence', 'occupation', 'relationship', 'name',
 # A note is not an event at all, so it has no day to hold against another.
 _W174_NOT_EVENT_TYPES = _W174_STATE_TYPES + ('note',)
 
-# Two records of one event often disagree by a few days (a birth and its
-# registration, a christening, a slip of the pen), and an Old Style date runs
-# 10 to 13 days off its New Style twin. Gaps this small are `fha compare`'s
-# to show, not a sign that the link joins two events.
-_W174_TOLERANCE_DAYS = 14
-
 # The vital types whose own person decides whose event it is (SPEC §8.3):
 # two of them about different people are two events whatever their dates.
 _W174_PERSONAL_TYPES = ('birth', 'baptism', 'death', 'burial', 'marriage', 'divorce')
@@ -5882,54 +5899,6 @@ def _w174_same_event_kind(a: dict, b: dict) -> bool:
     deaths each linked to one of those are still two events."""
     kind = _w174_kind(a)
     return kind is not None and kind == _w174_kind(b)
-
-
-def _w174_day(iso: str) -> datetime.date | None:
-    """An ISO bound as a date; None for an open end or one out of range."""
-    try:
-        return datetime.date.fromisoformat(str(iso)[:10])
-    except ValueError:
-        return None
-
-
-def _w174_old_style_shifts(lo: datetime.date, hi: datetime.date
-                           ) -> list[tuple[datetime.date, datetime.date]]:
-    """The range as written, plus a year either way when it sits between
-    1 January and 24 March before 1753: an English year then began on
-    25 March, so "24 February 1724/5" is written 1724 in one record and 1725
-    in another (SPEC §11)."""
-    out = [(lo, hi)]
-    if (lo.year == hi.year and lo.year < 1753 and (hi.month, hi.day) <= (3, 24)):
-        for step in (-1, 1):
-            try:
-                out.append((lo.replace(year=lo.year + step), hi.replace(year=hi.year + step)))
-            except ValueError:   # 29 February in a year without one
-                pass
-    return out
-
-
-def _w174_dates_rule_out(a: tuple[str, str], b: tuple[str, str]) -> bool:
-    """Can two records' dates not be one event, allowing the tolerance and
-    an Old Style year? Starts from `fha compare`'s rule
-    (`claim_dates_rule_out`) and only ever answers no more often."""
-    if not claim_dates_rule_out(*a, *b):
-        return False
-    days = [_w174_day(x) for x in (*a, *b)]
-    if None in days:
-        return True
-    # Differences of dates, never a date moved by the tolerance: an open end
-    # ("on or before 1838") sits on the calendar's first or last day.
-    # At most one year between them: shift one side, never both, or 1724
-    # and 1726 would meet in 1725.
-    a_range, b_range = (days[0], days[1]), (days[2], days[3])
-    options = ([(a_range, b_range)]
-               + [(shifted, b_range) for shifted in _w174_old_style_shifts(*a_range)[1:]]
-               + [(a_range, shifted) for shifted in _w174_old_style_shifts(*b_range)[1:]])
-    for (alo, ahi), (blo, bhi) in options:
-        if ((alo - bhi).days <= _W174_TOLERANCE_DAYS
-                and (blo - ahi).days <= _W174_TOLERANCE_DAYS):
-            return False
-    return True
 
 
 def _w174_subjects(claim: dict, alias_map: dict | None) -> set[str]:
@@ -5967,10 +5936,10 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
     the path, since two births each linked to one census household support
     that household, and two deaths each linked to a marriage support the
     marriage, not one birth or one death. Inside it, two claims of the same
-    type whose date ranges cannot overlap (`_lib.claim_dates_rule_out`,
-    the rule `fha compare` uses) are reported, unless they fall within
-    `_W174_TOLERANCE_DAYS` of each other or a year apart inside an Old Style
-    double-dated window (1 January to 24 March, before 1753). Two birth,
+    type whose dates cannot be one event are reported
+    (`_lib.dates_are_two_events`, which allows two weeks between them, or a
+    year inside an Old Style double-dated window, 1 January to 24 March
+    before 1753; `fha compare` reads two people's dates by it). Two birth,
     baptism, death, burial, marriage or divorce records whose own people
     share nobody are reported whatever their dates. Claims of different types
     (a birth and its baptism) are not compared, nor the lasting states in
@@ -6031,7 +6000,7 @@ def _check_corroboration_dates(registry: Registry, findings: list[Finding],
         people = next(((a, b) for a, b in pairs
                        if _w174_different_people(claims[a], claims[b], alias_map)), None)
         dates = next(((a, b) for a, b in pairs
-                      if _w174_dates_rule_out(bounds[a], bounds[b])), None)
+                      if dates_are_two_events(*bounds[a], *bounds[b])), None)
         pair = people or dates
         if pair is None:
             continue
@@ -6852,20 +6821,6 @@ def _check_named_as(registry: Registry, findings: list[Finding],
 # set-aside (its links, lists and claims); place pages are read as well.
 _SET_ASIDE_REFERENCE_DIRS = ('people', 'sources', 'events', 'notes')
 
-# Where an id in running text is a reference: a wikilink (`[[p-…|Edwin]]`,
-# `[[pryor__edwin_p-…]]`), a markdown link's text or target, or a legacy
-# `[s-…]` token. A bare id in prose (a research-log `result:` saying "set
-# aside p-…") is the owner's own history, as E004 reads prose: no warning.
-_SET_ASIDE_LINK_SPAN_RE = re.compile(
-    r'\[\[[^\]\n]*\]\]|\[[^\[\]\n]*\]\([^)\n]*\)'
-    r'|\[[PSCLHE]-[0-9a-hjkmnp-tv-z]{10}[^\[\]\n]*\]', re.I)
-
-# The `## Claims` heading, as `_lib`'s claims readers find it.
-_CLAIMS_HEADING_RE = re.compile(r'^##\s+Claims\b')
-
-# A question entry's `refs:` line (SPEC §17b): a list of ids, not prose.
-_SET_ASIDE_REFS_LINE_RE = re.compile(r'^\s*-?\s*refs\s*:', re.I)
-
 
 def _set_aside_label(entry, registry: Registry | None = None) -> str:
     """`Edwin Pryor (p-pk4bz9swq7)`, or the bare id when the manifest gives
@@ -6900,33 +6855,6 @@ def _set_aside_finding(path, entry, where: str, *, plural: bool = False,
         f'which was {set_aside_words(entry)}. {fix}')
 
 
-def _structured_line_mask(lines: list[str]) -> list[bool]:
-    """True for each line whose ids are references wherever they sit: the
-    frontmatter, the `## Claims` section to the next `## ` heading, fenced
-    or not (the section `read_record` reads claims from, W114's too), any
-    other fenced block, and a question's `refs:`."""
-    mask = [False] * len(lines)
-    span = frontmatter_fence_span(lines)
-    if span:
-        for k in range(span[0], span[1] + 1):
-            mask[k] = True
-    fenced = in_claims = False
-    for k, line in enumerate(lines):
-        if span and k <= span[1]:
-            continue
-        if _CLAIMS_HEADING_RE.match(line):
-            in_claims = True
-        elif line.startswith('## ') or line.startswith('##\t'):
-            in_claims = False
-        if line.lstrip().startswith('```'):
-            fenced = not fenced
-            mask[k] = True
-            continue
-        if in_claims or fenced or _SET_ASIDE_REFS_LINE_RE.match(line):
-            mask[k] = True
-    return mask
-
-
 def _check_unfinished_set_aside(archive_root: Path, findings: list[Finding]) -> None:
     """E022: a `fha set-aside --apply` (or `--undo --apply`) run that was
     cut off part way (a power cut, the window closed) left its journal: some of its changes are
@@ -6948,10 +6876,10 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
     a record can name one is found without each check knowing about set-aside
     folders; `all_known_ids` and `has_person` count the ids, so none of those
     checks reports one as unknown (E004/E005) and `--mint-stubs` mints
-    nothing for them. In running text only a link counts (a bare id in a
-    research-log line is his history, not a reference). A generated view,
-    and a generated region inside the owner's file, is left out: the next
-    `fha views refresh` rewrites it."""
+    nothing for them. What counts as naming one is `_lib.id_mentions`: in
+    running text only a link does (a bare id in a research-log line is his
+    history, not a reference). A generated view is left out: the next `fha
+    views refresh` rewrites it."""
     if not registry.set_aside:
         return
     # A set-aside cut off part way is E022's: its references are put back by
@@ -6960,10 +6888,7 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
     gone = {rid: e for rid, e in registry.set_aside.items() if e.folder not in cut_off}
     if not gone:
         return
-    pattern = re.compile(
-        r'(?<![0-9A-Za-z])('
-        + '|'.join(re.escape(i) for i in sorted(gone, key=len, reverse=True))
-        + r')(?![0-9A-Za-z])', re.I)
+    pattern = ids_re(gone)
     root = registry.archive_root
     paths: list[Path] = []
     for top in _SET_ASIDE_REFERENCE_DIRS:
@@ -6975,20 +6900,7 @@ def _check_set_aside_references(registry: Registry, findings: list[Finding]) -> 
         text = read_text_or_report(path)
         if text is None or not pattern.search(text) or is_generated_text(text):
             continue
-        lines = text.splitlines()
-        in_region = generated_region_line_mask(lines)
-        structured = _structured_line_mask(lines)
-        found: dict[str, list[int]] = {}
-        for k, line in enumerate(lines):
-            if in_region[k]:
-                continue
-            spans = ([line] if structured[k]
-                     else [m.group(0) for m in _SET_ASIDE_LINK_SPAN_RE.finditer(line)])
-            for span in spans:
-                for m in pattern.finditer(span):
-                    found.setdefault(normalize_id(m.group(1)), []).append(k + 1)
-        for rid, at in sorted(found.items()):
-            at = sorted(set(at))
+        for rid, at in sorted(id_mentions(text, pattern)[0].items()):
             shown = ', '.join(str(n) for n in at[:5]) + (' and more' if len(at) > 5 else '')
             where = f'Line{"s" if len(at) > 1 else ""} {shown}'
             findings.append(_set_aside_finding(path, registry.set_aside[rid], where,

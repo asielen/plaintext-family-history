@@ -1,12 +1,7 @@
 ---
 name: on-this-day
 description: >
-  Run when the human asks "what happened on this day?", "any family anniversaries this week?",
-  "anything this month?", "who was born in June?", or "start our chat with something from the family's
-  history". Runs `fha calendar` for today, the week ahead or a month and tells him, plainly, which
-  births, marriages, deaths and arrivals in his own records fall then, with at most a sentence or two of
-  general world history clearly labelled as such. Read-only: it writes nothing, invents no family
-  detail, and cites nothing the tool did not give it.
+  "What happened on this day?", "any family anniversaries this week?", "whose birthday is it?", "a calendar for the kitchen wall". Tells him the family dates on or near a day, or makes a wall calendar of them. Changes no record.
 ---
 
 # on-this-day
@@ -56,11 +51,3 @@ When a front end asks for an opener, run `fha calendar today --json` (fall back 
 - Never speak a suggested-only line as fact; never pass `--include-suggested` unless he asked for drafts.
 - Never write anything: no claim, no note, no discovery. A win he wants kept is the `today` skill's `fha confirm discovery` path, on his say-so.
 - Shared words leave out any event naming a living person, resting on a restricted source, or naming a restricted person, and say that living people stay private.
-
-## Done when
-
-- On `example-archive`, "any family anniversaries this week?" runs `fha calendar --week --json` and the reply says each event the tool returned and nothing it did not; "what happened in June?" runs `fha calendar june --json` and names the 14 June 1979 marriage of James Robert Bradford and Carol Anne Simmons in Fairview.
-- Any general history is at most two sentences, labelled as not from his records, and tied to no one in the family.
-- An empty day gets one line and the offer of the week or month, never a filler event.
-- For shared output, that marriage is left out (Carol Anne Simmons counts as living: her record says `living: unknown`) and the reply says living people stay private.
-- The skill makes **zero** archive writes; `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).

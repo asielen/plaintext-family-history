@@ -752,11 +752,12 @@ _DUPLICATES_SHOWN = 10
 
 def _section_possible_duplicates(duplicates: dict) -> list[str]:
     """After an import the same grandmother can be in the tree twice. This
-    names the pairs that look like it, says why in words, and gives the two
-    ways forward: ask the merge-identities skill "are these the same person?",
-    or record that they are two people so the report stops asking. Nothing
-    here merges or writes. Points stay internal: a line says "strong" or
-    "worth a look", never a score.
+    names the pairs that look like it, says why in words, and gives the ways
+    forward: see the two side by side (`fha compare`), ask the
+    merge-identities skill "are these the same person?", or record that they
+    are two people so the report stops asking. Nothing here merges or writes.
+    Points stay internal: a line says "strong" or "worth a look", never a
+    score.
 
     The report is his private view (TOOLING §15a), so living people are
     named; only each person's main `name:` is printed, never another name
@@ -773,7 +774,8 @@ def _section_possible_duplicates(duplicates: dict) -> list[str]:
             a, b = fmt_id_display(p['person_a']), fmt_id_display(p['person_b'])
             lines.append(
                 f"- {p['name_a']} [{a}] and {p['name_b']} [{b}] ({p['strength']}): "
-                f"{', '.join(p['reasons'])}. To compare them, ask \"are these the same "
+                f"{', '.join(p['reasons'])}. To see them side by side: "
+                f'`{fha_launcher()} compare {a} {b}`, or ask "are these the same '
                 'person?". If they are two people: '
                 f'`{fha_launcher()} confirm dismiss {a} {b} --not-same-person`')
         if len(pairs) > _DUPLICATES_SHOWN:
