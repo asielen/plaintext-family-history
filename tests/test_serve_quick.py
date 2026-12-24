@@ -720,6 +720,11 @@ class PagesDrawnTests(_QuickCase):
             self.save('claim.review', claim_id='c-9000000005', status=status)
             self.changed(status)
             self.assertIn(line[-1], self.drawn)
+        # The tie stays and only its kind changes: the wording follows.
+        self.edit('sources/census/tie_s-9000000005.md',
+                  lambda t: t.replace('subtype: biological', 'subtype: step'))
+        self.changed('a stepchild')
+        self.assertIn(line[-1], self.drawn)
 
     def child_of(self, n: int, child: str, parent: str) -> None:
         (self.root / 'sources' / 'census' / f'tie_s-90000000{n:02d}.md').write_text(
