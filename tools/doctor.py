@@ -2520,6 +2520,7 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
     lines.append('')
 
     e018_findings: list = []
+    left_out: list | tuple = ()
     check_info: dict | None = None
     try:
         import last_check
@@ -2536,15 +2537,18 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
                     raise _LintSkipped(busy)
                 n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
             check_info = last_check.checked_now()
-        symbol = _OK if n_errors == 0 else _BAD
+        # What the last check said of records changed since may still be so:
+        # neither counted as wrong nor taken for mended.
+        left_out = kept.left_out if kept is not None else ()
+        symbol = _BAD if n_errors else _WARN if left_out else _OK
         outdated = kept is not None and bool(last_check.out_of_date(kept))
-        clean = n_errors == 0 and n_warnings == 0 and not outdated
+        clean = n_errors == 0 and n_warnings == 0 and not outdated and not left_out
         action = 'no action needed' if clean else f'run `{lint_cmd}` for details'
         lines.append(f'lint: E:{n_errors} W:{n_warnings}  {symbol}  next: {action}')
         if kept is not None:
             lines.append(f'  {last_check.describe(kept, lint_cmd)}')
         checks.append({'id': 'lint', 'status': ('error' if n_errors else
-                                                'warn' if outdated else 'ok'),
+                                                'warn' if outdated or left_out else 'ok'),
                        'detail': f'E:{n_errors} W:{n_warnings}',
                        'next_step': None if clean else lint_cmd})
         if n_errors > 0:
@@ -2732,6 +2736,11 @@ def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Resu
             lines.append(f'  {rel}: {f.message}')
         lines.append(f'  next: run `{lint_cmd}` and repair the listed instruction files')
         checks.append({'id': 'e018', 'status': 'warn', 'detail': f'{len(e018_findings)} finding(s)', 'next_step': lint_cmd})
+    elif any(f.code == 'E018' for f in left_out):
+        lines.append(f'E018 findings: {_WARN} the instruction files have changed since the last '
+                     f'whole check  next: run `{lint_cmd}` to check them again')
+        checks.append({'id': 'e018', 'status': 'warn', 'detail': 'changed since the last check',
+                       'next_step': lint_cmd})
     else:
         lines.append('E018 findings: none  next: no action needed')
         checks.append({'id': 'e018', 'status': 'ok', 'detail': 'none', 'next_step': None})

@@ -442,6 +442,90 @@ class ChangedSinceTests(ExampleCase):
 
 class FreshListTests(ExampleCase):
     """Two lists come from the index, so a kept check never dates them."""
+    def lint_line(self) -> tuple[str, dict]:
+        """Doctor's `lint:` line and that check as data."""
+        data = quietly(doctor.run_doctor, self.root, self.config).data
+        line, = [line for line in data['lines'] if line.startswith('lint: ')]
+        check, = [c for c in data['checks'] if c['id'] == 'lint']
+        return line, check
+
+    def test_errors_left_out_are_never_taken_for_mended(self) -> None:
+        self.edit(NOTES, '  id: c-fc0000001a\n',
+                  '  id: c-fc0000001a\n  contradicts: [c-2e6b1f9c45]\n')
+        self.keep()
+        # Only the contradiction, so that no other finding hides the answer.
+        alter(self.root, "DELETE FROM findings WHERE code != 'E009'")
+        line, check = self.lint_line()
+        self.assertIn('lint: E:1 W:0  ✗', line)
+        self.assertEqual(self.report().exit_code, _lib.EXIT_ERRORS)
+
+        def one_line() -> None:
+            with open(self.root / NOTES, 'a', encoding='utf-8', newline='\n') as f:
+                f.write('\nOne more line.\n')
+
+        def new_times() -> None:     # a restored backup, or a sync
+            for path in self.root.rglob('*.md'):
+                os.utime(path, (1_750_000_000, 1_750_000_000))
+        for change in (one_line, new_times):
+            with self.subTest(change=change.__name__):
+                change()
+                line, check = self.lint_line()
+                self.assertIn('lint: E:0 W:0  ⚠', line)
+                self.assertNotIn('no action needed', line)
+                self.assertIn(' lint ', line)
+                self.assertEqual(check['status'], 'warn')
+                self.assertIn(' lint ', check['next_step'])
+                self.assertNotEqual(self.report().exit_code, _lib.EXIT_CLEAN)
+
+    def test_an_empty_list_never_promises_none(self) -> None:
+        self.keep()
+        alter(self.root, 'DELETE FROM findings')
+        self.report()
+        sections = self.report()['sections']
+        self.assertEqual(sections['vitals-gaps'], ['No vitals gaps for curated persons.'])
+        self.assertEqual(sections['contradictions'], ['No unresolved contradictions.'])
+        stub = next(p for p in sorted((self.root / 'people').rglob('*.md'))
+                    if 'tier: stub' in p.read_text(encoding='utf-8'))
+        self.edit(stub.relative_to(self.root).as_posix(), 'tier: stub', 'tier: curated')
+        sections = self.report()['sections']
+        for key in ('vitals-gaps', 'contradictions'):
+            self.assertEqual(sections[key], ['None at the last whole check. Records changed '
+                                             'since then are not checked yet.'])
+        for key in ('discoveries', 'search-log'):
+            if sections[key][0].startswith('No '):
+                self.assertIn('Records changed since the last whole check are not checked yet.',
+                              sections[key][0])
+        self.assertIn(' Not checked.', report._section_discoveries(
+            None, {}, {'claim_status_by_id': {}, 'claim_links': [], 'relationships': [],
+                       'question_status_by_heading': {}, 'vitals_gap_person_ids': []},
+            ' Not checked.')[0])
+        self.assertTrue(sections['discoveries'][0].startswith('No '), sections['discoveries'])
+        self.assertIn(_lib.parse_filename(stub)['id_str'], self.gaps(self.report(live=True)))
+
+    def test_a_missing_file_put_back_is_noticed(self) -> None:
+        away = self.root.parent / 'documents-away'
+        (self.root / 'documents').rename(away)       # a drive that is not plugged in
+        self.keep()
+        lost = [f for f in last_check.load(self.root).findings if f.missing]
+        self.assertGreater(len(lost), 2)
+        errors = sum(f.severity == 'E' for f in last_check.load(self.root).findings)
+        for f in lost[:2]:
+            path = self.root / f.missing
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'here again')
+        check = last_check.load(self.root)
+        self.assertEqual((check.back, check.changed, len(check.left_out)), (2, 0, 2))
+        self.assertIn(' 2 missing files are back, so 2 finding(s) about what changed are left '
+                      'out until the next check.', last_check.describe(check))
+        self.assertIn(f'lint: E:{errors - 2} ', self.lint_line()[0])
+
+        # A few hundred at most, and it says so when there are more.
+        with mock.patch.object(last_check, 'LOOK_AGAIN_FOR', 1):
+            check = last_check.load(self.root)
+            self.assertEqual((check.back, check.not_looked_for), (1, len(lost) - 1))
+            self.assertIn('Only 1 of the missing files were looked for again',
+                          last_check.describe(check))
+
 
     def test_both_lists_know_what_was_saved_a_minute_ago(self) -> None:
         self.keep()
