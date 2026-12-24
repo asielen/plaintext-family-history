@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.97",
-  "generated": "2026-12-23",
+  "generated": "2026-12-24",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1739,7 +1739,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "e0c80131a3bf274e05676c2721f5e0a8dcb84f1a88512d95a91c8259aac52667",
+      "sha256": "1b1368380f71e4c2f43fc78e310ed951349959a1dc8213f5247ff9156bd1f4d6",
       "spec_version": "2.97",
       "src": "tools/README.md"
     },
@@ -1977,7 +1977,7 @@
     {
       "path": ".fha/tools/gedcom.py",
       "category": "operating",
-      "sha256": "b5b4bb7bcff09340f9e60dbcd1d05b1bf3457dc1a5b99cbf47e0ee2d2aef9568",
+      "sha256": "9cb03872ee2545281b89901968c1325de293772230941aab3acb8aeb12abbd38",
       "spec_version": "2.97",
       "src": "tools/gedcom.py"
     },
@@ -2033,7 +2033,7 @@
     {
       "path": ".fha/tools/packet.py",
       "category": "operating",
-      "sha256": "984aa688ec0fb6fe7656ec4ab7d588a2832e91efcbbbc553ef7062e423bab256",
+      "sha256": "efbffc8faa8769e68fb8a538b418434241b1c28f2b959e329645eabb668b9489",
       "spec_version": "2.97",
       "src": "tools/packet.py"
     },
@@ -2327,7 +2327,7 @@
     {
       "path": ".fha/tools/site.py",
       "category": "operating",
-      "sha256": "635e5570fcbffb41addb1ed8658cd9b2af2bc7c12d022ef856eda111b96ed4ef",
+      "sha256": "93774d5abf1b5ef22e1d3bfee3a443209484d693f79fe597b87dbb064fed2523",
       "spec_version": "2.97",
       "src": "tools/site.py"
     },
@@ -2348,7 +2348,7 @@
     {
       "path": ".fha/tools/site_changes.py",
       "category": "operating",
-      "sha256": "075acbc60f081389d7354c0be897086144de4aeda58dd283fedc4775de13ec82",
+      "sha256": "870ce19d419f083b88def6943f85a63b841200fbc22e3d309415e6e8ba0d713f",
       "spec_version": "2.97",
       "src": "tools/site_changes.py"
     },
@@ -3118,7 +3118,7 @@
     {
       "path": ".fha/tools/wikitree.py",
       "category": "operating",
-      "sha256": "1258ff0d62d285b235a42010a450cbef4c22e25b34bc2d452ca2ca7c0dff58ad",
+      "sha256": "f80bc2daa514258df1e286a3a0cf4df3626968eb57fe1396ea45ea4ae4abc6a9",
       "spec_version": "2.97",
       "src": "tools/wikitree.py"
     },
@@ -3252,7 +3252,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "63a7dee75acf31acfe6b364ad177f0912d10730bb042465a56915b62f5bcb7ed",
+      "sha256": "6be71f00b8151ec9dbbe77671baf60fd887a6ac2de7c0a2729312b3efc6f14f8",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
