@@ -1746,7 +1746,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "8260a4828f53de7c4959db0c9558fde08ba6866ac381a741caf4a8e58ae2bd5d",
+      "sha256": "31f0cfcb71993229dd42b8161d7e011d5900734f1eef8c2fbfa022f88ab46db7",
       "spec_version": "2.97",
       "src": "tools/_lib.py"
     },
@@ -1970,7 +1970,7 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "12437d66c911b84263e1b8988c7df64713693e9826bd3655b92d3757e29cbb1e",
+      "sha256": "c21cffa16f83c9ddddf4823aa59516ff52074cbc7f5be04af0e9fc1d5fc34ff8",
       "spec_version": "2.97",
       "src": "tools/find.py"
     },
@@ -3139,7 +3139,7 @@
     {
       "path": ".fha/tools/xref.py",
       "category": "operating",
-      "sha256": "a1fff2329fdf012d262720847a4bbf2d989b7ee9dd97e2ad0060f58b97bc66a3",
+      "sha256": "8113c9357e1ce74bf73b5184a2a9f6e3d7d23207045f085a98713fb5efebf42c",
       "spec_version": "2.97",
       "src": "tools/xref.py"
     },
@@ -3185,7 +3185,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "d0314fe8f84149087571c199980bd94638a36e6194446e32c6270fc8c882e609",
+      "sha256": "cb0e245238b1c9a7e0b62de83f5ffdc21f637beb387792c08130f16b03d3a3be",
       "spec_version": "2.97"
     },
     {
@@ -3252,7 +3252,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "e99b0bf5fc83e1d71299c6c2a359171fd8a9189b33b3874231af9b3037d3ea54",
+      "sha256": "8bed7779a48ee81da90b2a6fa5313b983e93199661fd017b370df7da005387f5",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
