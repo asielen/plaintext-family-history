@@ -2325,7 +2325,7 @@ class ReviewPairTests(_ServeCase):
         def claim(n: str) -> dict:
             return {'id': f'c-{n * 10}', 'source_id': f's-{n * 10}', 'source_title': f'Record {n}',
                     'type': 'birth', 'value': 'born', 'date_edtf': '1840', 'place_text': None,
-                    'place_shown': 'Fairview' if n == '1' else ''}
+                    'place_shown': 'Fairview' if n == '1' else '', 'negated': 0}
         kinds = ('corroborates', 'contradicts', 'may disagree')
         found = {'status': 'ok', 'unscoped': [], 'groups': [
             {'person_id': 'p-de957bcda1', 'person_name': 'Thomas Edward Hartley',

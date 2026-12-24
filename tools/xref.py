@@ -725,7 +725,7 @@ def run_xref(archive_root: Path, around: list[str] | None = None, *,
     `result['groups']` unchanged.
 
     Each claim dict embedded in a pair (or in `unscoped`) carries: id,
-    source_id, source_title, type, date_edtf, place_text, value, and
+    source_id, source_title, type, date_edtf, place_text, value, `negated`, and
     `place_shown`: the place as the claim wrote it, else the registered place's
     whole path, so two towns of one name look like two.
 
