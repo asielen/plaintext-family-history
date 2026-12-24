@@ -147,11 +147,9 @@ class TestKilled(Letters):
 
     def test_what_he_reads(self):
         self.killed_at('1931.txt')
-        said = self.undo('--list').splitlines()
-        self.assertRegex(said[0], r'^    2  today at \d\d:\d\d     2 files  fha process inbox  '
-                                  r'\[cut short at 1931\.txt, after 2 of 3\]$')
-        self.assertRegex(said[1], r'^    1  today at \d\d:\d\d     5 files  fha process inbox  '
-                                  r'\[cut short after 2 of 3\]$')
+        self.assertRegex(' '.join(self.undo('--list').split()),
+                         r'^2 today at \d\d:\d\d 2 files fha process inbox \[cut short at 1931\.txt, after 2 of 3\] '
+                         r'1 today at \d\d:\d\d 5 files fha process inbox \[cut short after 2 of 3\] ')
         said = self.undo()
         self.assertIn('  That command was cut short at 1931.txt, after 2 of 3. This puts 1931.txt back. '
                       'The 2 before that stay as they are.\n', said)
@@ -502,9 +500,9 @@ class TestOneThatFailed(Letters):
         self.assertTrue(self.stop_at('1931.txt'))
         failed = self.look()
         self.assertEqual((self.numbers(), self.markers()), ([1, 2], ['000002.open', '000002.part']))
-        said = self.undo('--list').splitlines()
-        self.assertRegex(said[0], r'^    2  .*     3 files  .*  \[cut short at 1931\.txt, after 2 of 3\]$')
-        self.assertRegex(said[1], r'^    1  .*     5 files  .*  \[cut short after 2 of 3\]$')
+        self.assertRegex(' '.join(self.undo('--list').split()),
+                         r'^2 .* 3 files .* \[cut short at 1931\.txt, after 2 of 3\] '
+                         r'1 .* 5 files .* \[cut short after 2 of 3\] ')
         said = self.undo()
         self.assertIn('  That command was cut short at 1931.txt, after 2 of 3. This puts 1931.txt back. '
                       'The 2 before that stay as they are.\n', said)

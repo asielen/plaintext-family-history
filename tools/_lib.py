@@ -316,7 +316,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #    write_text_exact           - its non-atomic mirror; NOT for archive records
 #    _refuse_unwritable_target  - the read-only-record refusal os.replace skips
 #    _carry_ownership           - give the temp the record's owner/group before it lands
-#    replace_with_retry         - os.replace that waits out a Windows scanner holding the file
+#    replace_with_retry / patiently - os.replace, or any one thing done to a file, that waits out
+#                                 a Windows scanner holding the file
 #    read_text_waiting          - a small state file's read that waits out a swap in progress
 #    write_text_exact_atomic    - the record writer: temp + fsync + os.replace
 #    reapply_newline           - restore a record's CRLF/LF convention after a text edit
@@ -9618,10 +9619,16 @@ def replace_with_retry(src: str | Path, dst: str | Path) -> None:
     COPIED in seen-it/host/seenit_host.py `_replace_with_retry` (the Seen It
     helper is standalone and imports nothing from tools/): change both together.
     """
+    patiently(os.replace, src, dst)
+
+
+def patiently(do: Callable, *paths: str | Path) -> None:
+    """Do one thing to a file, such as deleting it, and try again while Windows
+    says that another program has it (`replace_with_retry` says why)."""
     retry = _replace_retries_permission_errors()
     for attempt in range(1, REPLACE_RETRY_ATTEMPTS + 1):
         try:
-            os.replace(src, dst)
+            do(*paths)
             return
         except PermissionError:
             if not retry or attempt == REPLACE_RETRY_ATTEMPTS:

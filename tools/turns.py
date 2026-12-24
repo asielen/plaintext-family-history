@@ -171,7 +171,7 @@ class _Turn:
         self.left = 0.0                       # and when it let them in, the last time
         self.count = 0                        # how many turns it has had
         self.fd = -1
-        self.info = {'command': _short(command, 300), 'pid': os.getpid(), 'asks': None,
+        self.info = {'command': shorten(command, 300), 'pid': os.getpid(), 'asks': None,
                      'started': datetime.datetime.now().isoformat(timespec='seconds')}
         self.other: dict | None = None        # the same about the command that holds it
         self._made_folder = False
@@ -340,9 +340,9 @@ class _Turn:
         other = self.other or {}
         command, asks = other.get('command'), other.get('asks')
         return ('nother fha command is ' + ('still working in this archive' if asks is None else
-                                            f'waiting for an answer to "{_short(asks, 90)}"' if asks else
+                                            f'waiting for an answer to "{shorten(asks, 90)}"' if asks else
                                             'waiting for an answer')
-                + (f': {_lib._heavy_run_holder_text({**other, "command": _short(command, 90)})}.'
+                + (f': {_lib._heavy_run_holder_text({**other, "command": shorten(command, 90)})}.'
                    if command else '.'))
 
     def _if_it_hangs(self) -> str:
@@ -352,7 +352,7 @@ class _Turn:
         return f' If it hangs, press Ctrl+C in its window, or run `{stop} {pid}`.' if pid else ''
 
 
-def _short(text: str, length: int) -> str:
+def shorten(text: str, length: int) -> str:
     text = ' '.join(str(text).split())
     return text if len(text) <= length else text[:length - 1].rstrip() + '…'
 
@@ -407,7 +407,7 @@ def my_turn(words, *, archive_root: str | Path | None = None, command: str = '',
 def _noting_questions(turn: _Turn, ask):
     """`input`, saying in the lock what is asked, and since when, until there is an answer."""
     def ask_and_note(*prompt):
-        turn.note(asks=_short(str(prompt[0]).strip().rpartition('\n')[2], 300) if prompt else '',
+        turn.note(asks=shorten(str(prompt[0]).strip().rpartition('\n')[2], 300) if prompt else '',
                   asked=time.time())
         try:
             return ask(*prompt)

@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "4715872684d7e8c7bcb86a9ba611180c622354e0b7da45fd36783d9cb5eeba94",
+      "sha256": "2702755666bc51d566d63351b9ecb3f91599d258197bf74b1facae9d2cb50525",
       "spec_version": "2.97",
       "src": "tools/_lib.py"
     },
@@ -2864,14 +2864,14 @@
     {
       "path": ".fha/tools/turns.py",
       "category": "operating",
-      "sha256": "ad147ec2390e5e4eadb1e13ae98e8e22dca0d734eb5fca1d131b313c44712b63",
+      "sha256": "3cfd5a4fe43954a1d151c4142ebc3937e827217de4ed475506494c1fdc5f661a",
       "spec_version": "2.97",
       "src": "tools/turns.py"
     },
     {
       "path": ".fha/tools/undo.py",
       "category": "operating",
-      "sha256": "2c9d7b8eddc427fffd96a45d15782225ab2e78ab73d40ffcb615eba7295d6fa2",
+      "sha256": "8bd7526467dd2ee36a2320abc7e65fa7edf973b53ca46c730f3fcf896d388e82",
       "spec_version": "2.97",
       "src": "tools/undo.py"
     },

@@ -122,6 +122,7 @@ from _lib import (  # noqa: E402
     result_fail,
     shell_quote,
 )
+from turns import shorten  # noqa: E402
 
 configure_utf8_stdout()
 
@@ -192,14 +193,6 @@ def _look(path: str) -> tuple:
     if stat.S_ISDIR(st.st_mode):
         return ('folder',)
     return ('file', st.st_size, st.st_mtime_ns, stat.S_IMODE(st.st_mode))
-
-
-def _size_and_date(path) -> tuple:
-    """What a file is told from others by at a glance; nothing when it is not
-    there."""
-    with contextlib.suppress(OSError):
-        return _look(str(path))[1:3]
-    return ()
 
 
 def _sha_of(path: str, most: int = _COMPARE_BYTES) -> str | None:
@@ -1234,7 +1227,8 @@ class _Recorder(_Change):
             yield self._not_put_back
             return
         try:
-            self._go_on({'name': str(name), 'of': of, 'files': [(str(f), *_size_and_date(f)) for f in files]})
+            self._go_on({'name': str(name), 'of': of,
+                         'files': [(str(f), *(_lib.size_and_time(Path(f)) or ())) for f in files]})
             yield self._not_put_back
         finally:
             self._go_on(None)
@@ -2454,7 +2448,7 @@ class _History:
     def named(self, n: int) -> str:
         """A change as he knows it: its number, what he typed and when."""
         entry = self.glance(n)
-        return f'Change {n} (`{_cut(entry["line"], 80)}`, {_when(entry["at"])})'
+        return f'Change {n} (`{shorten(entry["line"], 80)}`, {_when(entry["at"])})'
 
     def undone(self, n: int) -> bool:
         """Whether change `n` has been taken back: its undo is finished, and
@@ -3036,16 +3030,8 @@ class _Changed(Exception):
 
 
 def _patiently(func, *paths: str) -> None:
-    """Do one thing to a file, waiting out a program that has it open for a
-    moment (`_lib.replace_with_retry` says why Windows needs that)."""
-    for attempt in range(1, _lib.REPLACE_RETRY_ATTEMPTS + 1):
-        try:
-            func(*(_long(p) for p in paths))
-            return
-        except PermissionError:
-            if os.name != 'nt' or attempt == _lib.REPLACE_RETRY_ATTEMPTS:
-                raise
-            time.sleep(_lib.REPLACE_RETRY_DELAY_SECONDS)
+    """Do one thing to a file, waiting out a program that has it open."""
+    _lib.patiently(func, *map(_long, paths))
 
 
 def _replace(spare: str, path: str) -> None:
@@ -3342,7 +3328,7 @@ def _refuse_conflicts(history: _History, plan: _Plan, *, redo: bool = False,
         words, others, gone, new = [], [], [], []    # what he can do about each of them
         for item, there in by_hand:
             out.append(f'  {item.shown}' + (
-                f'  (change {n} changed it too, by turns with this one: {_cut(history.glance(n)["line"], 60)})'
+                f'  (change {n} changed it too, by turns with this one: {shorten(history.glance(n)["line"], 60)})'
                 if (n := by_turns.get(item.shown)) else _since(item, there)))
             copy = _earlier_copy(history, plan.change, item) if copies and not redo else None
             did = ['moved it'] * ((item.holds or item.edits) not in (None, item.n)) + (
@@ -3391,7 +3377,7 @@ def _those_first(history: _History, change: _Kept, files: dict[int, list[str]], 
         its = {c.key(i.base, i.rel): i.shown for i in c.changed()}
         if c.number in files or keys & its.keys():
             named = files.get(c.number) or [its[key] for key in its if key in keys]
-            out.insert(0, f'  {fha_launcher()} undo {c.number}    ({_cut(c.head["line"], 60)}: {_some(named)})')
+            out.insert(0, f'  {fha_launcher()} undo {c.number}    ({shorten(c.head["line"], 60)}: {_some(named)})')
             keys |= its.keys()
     return [f'A newer fha command {did}. Take that back first:' if len(out) == 1 else
             f'Newer fha commands {did}. Take these back first, from the top down:', *out[:_LONG_LIST],
@@ -3641,11 +3627,6 @@ def _when(at: float) -> str:
     return f'{day} at {when:%H:%M}'
 
 
-def _cut(text: str, length: int) -> str:
-    text = ' '.join(text.split())
-    return text if len(text) <= length else text[:length - 1].rstrip() + '…'
-
-
 def _some(names: list[str]) -> str:
     return ', '.join(names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
 
@@ -3734,7 +3715,7 @@ def cut_off_now(archive_root: str | Path, *, filings: bool = False,
             elif (n == history.last() and not (filings or change.mark)
                     and turns.verb_in(entry['words']) != 'set-aside'):
                 found = {'text': 'The last command was cut off before it finished: '
-                         f'`{_cut(entry["line"], 80)}`, {_when(entry["at"])}.',
+                         f'`{shorten(entry["line"], 80)}`, {_when(entry["at"])}.',
                          'how': 'if you want it undone: it shows what it will put back, and asks'}
             if found:                         # (of a set-aside the doctor speaks by itself)
                 out.append({'level': 'warn', **found, 'command': f'{fha_launcher()} undo {n}' + (
@@ -4118,19 +4099,19 @@ def _print_plan(data: dict) -> None:
     print(f'Change {n}, {data["when"]}' + (', which was taken back' if data['redo'] else '') + ':')
     if data['plain']:
         print(f'  {data["plain"]}')
-    print(f'  {_cut(data["line"], 200)}')
+    print(f'  {shorten(data["line"], 200)}')
     for said in data['cut']:
         print(f'  {said}')
     if data['state'] == 'partly taken back':
         print('  An earlier `fha undo` was cut off part way through this. This puts that right '
               'first.')
     for entry in data['passed_over']:
-        print(f'Passed over: `{_cut(entry["line"], 80)}`, {_when(entry["at"])}. '
+        print(f'Passed over: `{shorten(entry["line"], 80)}`, {_when(entry["at"])}. '
               + ('It made files that can be made again, and changed none of your records.'
                  if entry['covered'] else '`fha undo` does not cover it.'))
     if data['before']:
         print('  It only wrote lists that fha makes from your records. The change before it is '
-              f'{data["before"]["n"]}, `{_cut(data["before"]["line"], 80)}`.')
+              f'{data["before"]["n"]}, `{shorten(data["before"]["line"], 80)}`.')
     print()
     print('To make it again, this will:' if data['redo'] else 'To take it back, this will:')
     for heading, names in data['what']:
@@ -4157,7 +4138,7 @@ def _print_list(data: dict) -> None:
         start = (f'{c["n"]:>5}  {_when(c["at"]):<{wide}}  '
                  f'{_count(files, "file") if files is not None else "?":>10}  ')
         state = f'  [{c["state"]}{c.get("where", "")}]' if c['state'] else ''
-        print(textwrap.fill(start + _cut(c['line'], 90) + state, 80, break_long_words=False,
+        print(textwrap.fill(start + shorten(c['line'], 90) + state, 80, break_long_words=False,
                             break_on_hyphens=False, subsequent_indent=' ' * len(start)))
     if data['older']:
         print(f'       and {_count(data["older"], "older change")}')
