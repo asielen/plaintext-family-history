@@ -118,7 +118,7 @@
     {
       "path": ".agents/skills/mine-transcript/SKILL.md",
       "category": "operating",
-      "sha256": "c35b730b62dc63f508a57e79f18841e359b047a10616619422dfbba7346eb91e",
+      "sha256": "ac4009632586874446f393f28650f283edea26a061d38a5629803f21a98a7256",
       "spec_version": "2.99",
       "src": ".claude/skills/mine-transcript/SKILL.md"
     },
@@ -160,7 +160,7 @@
     {
       "path": ".agents/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "4c47672956e6d29d1ddcf38cd72f215b7b41fe3eb6951959154f3faad4593a17",
+      "sha256": "600c9cafd81e87e6057aa3a576d7f31fe89e299e4224e89298568e04c6c2002c",
       "spec_version": "2.99",
       "src": ".claude/skills/process-source/SKILL.md"
     },
@@ -244,7 +244,7 @@
     {
       "path": ".agents/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "4d5729494598346aab845eaa5e36e64c56e2c7a061fc75b9707ac2ef647b8aa7",
+      "sha256": "19ee27f8e03a57aca82fee84dbbf5e783d2043dd1407ad102c44c485304c2dce",
       "spec_version": "2.99",
       "src": ".claude/skills/review-claims/SKILL.md"
     },
@@ -272,7 +272,7 @@
     {
       "path": ".agents/skills/setup-interview/SKILL.md",
       "category": "operating",
-      "sha256": "d641a816be4c7c5bfc60c031abed5542a997053ab85bfd810deb21561acea4d0",
+      "sha256": "0459d46c5c8eb198634595a312d31d768979f9216abcdfccd9c53f024f11de13",
       "spec_version": "2.99",
       "src": ".claude/skills/setup-interview/SKILL.md"
     },
@@ -466,7 +466,7 @@
     {
       "path": ".claude/skills/mine-transcript/SKILL.md",
       "category": "operating",
-      "sha256": "c35b730b62dc63f508a57e79f18841e359b047a10616619422dfbba7346eb91e",
+      "sha256": "ac4009632586874446f393f28650f283edea26a061d38a5629803f21a98a7256",
       "spec_version": "2.99"
     },
     {
@@ -502,7 +502,7 @@
     {
       "path": ".claude/skills/process-source/SKILL.md",
       "category": "operating",
-      "sha256": "4c47672956e6d29d1ddcf38cd72f215b7b41fe3eb6951959154f3faad4593a17",
+      "sha256": "600c9cafd81e87e6057aa3a576d7f31fe89e299e4224e89298568e04c6c2002c",
       "spec_version": "2.99"
     },
     {
@@ -574,7 +574,7 @@
     {
       "path": ".claude/skills/review-claims/SKILL.md",
       "category": "operating",
-      "sha256": "4d5729494598346aab845eaa5e36e64c56e2c7a061fc75b9707ac2ef647b8aa7",
+      "sha256": "19ee27f8e03a57aca82fee84dbbf5e783d2043dd1407ad102c44c485304c2dce",
       "spec_version": "2.99"
     },
     {
@@ -598,7 +598,7 @@
     {
       "path": ".claude/skills/setup-interview/SKILL.md",
       "category": "operating",
-      "sha256": "d641a816be4c7c5bfc60c031abed5542a997053ab85bfd810deb21561acea4d0",
+      "sha256": "0459d46c5c8eb198634595a312d31d768979f9216abcdfccd9c53f024f11de13",
       "spec_version": "2.99"
     },
     {
@@ -1767,7 +1767,7 @@
     {
       "path": ".fha/tools/brief.py",
       "category": "operating",
-      "sha256": "34dc95adb1ccb6890f4b0c3ae23d8e87db859f68613b6579907295790869ff06",
+      "sha256": "6db468cd325348a6053099702a1c19d88663e1d76dcae435c651004a0d0b13d5",
       "spec_version": "2.99",
       "src": "tools/brief.py"
     },
@@ -3322,7 +3322,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "2f205e97f17a6bb397bea9f9351426032240568b45ee4e7f67d5d2a81f9d85b5",
+      "sha256": "8289ec9f8362af98b14b31f7fadeeb77163dc293bc34a9f186c8340c066d8d9c",
       "spec_version": "2.99",
       "src": "TOOLING.md"
     },

@@ -103,9 +103,9 @@ Ask, in plain sentences, and accept "I don't know" or "skip that one" at any poi
    fha process inbox/setup-interview-<slug>.md --type interview --title "Setup interview - <His Name>" --date <today>
    ```
    ```
-   fha source set <s-id> --repository "<His Name> (the researcher, self-reported at archive setup)" --citation "<who, what, when and how it was gathered, as a real sentence>" --add-person p-…,p-…
+   fha source set <s-id> --repository "<His Name> (the researcher, self-reported at archive setup)" --citation "<who, what, when and how it was gathered, as a real sentence>"
    ```
-   `--add-person` takes every person named this session, so run this once item 5 has made their ids. Then change one line by hand: `source_class: authored` (he is the informant *and* the record is written up from his own account, not a captured original; SPEC §8.5).
+   Then change one line by hand: `source_class: authored` (he is the informant *and* the record is written up from his own account, not a captured original; SPEC §8.5).
 5. **Write the new people, every fact and the AI pass in one go,** with `drafts.yaml` in a temporary folder outside the archive:
    ```yaml
    - source: s-…
@@ -143,8 +143,9 @@ Ask, in plain sentences, and accept "I don't know" or "skip that one" at any poi
    - **A spousal bond → `type: marriage`** (SPEC's vital-significance type for a couple, not `type: relationship`), one per spouse he named.
    - `information: primary` / `evidence: direct` are not the generic interview default (TOOLING.md defaults interview claims to *low* confidence, because most interview content is hearsay about other people). They are the deliberate call for *this* narrow case: a person's own firsthand statement about who his own parents, spouse and children are is about as strong as non-documentary evidence gets. Keep `confidence: high` unless he actually hedges ("I think", "as far as I know"); then translate the hedge to `medium`/`low`, the same rule review-claims applies to any other claim.
    - Anything he says that doesn't map to a claim (how he met his spouse, a story about a parent) goes to `## Stories` or `## Notes`, the same routing rule as `process-source` step 7.
-6. **Set who is living, for every person on the list,** with the ids the run printed. The file cannot say it, and a new record starts as `unknown`:
+6. **Put everyone on the source and set who is living,** with the ids the run printed. The file cannot say who is living, and a new record starts as `unknown`:
    ```
+   fha source set <s-id> --add-person p-…,p-…
    fha person set-living <p-id> true|false|unknown
    ```
    Someone who was in the archive already also gets their sex and a given birth year this way, because the file sets those only for a new person:
@@ -178,7 +179,6 @@ Say plainly what happens next: *"That's everything. I've drafted N facts from wh
 - Every relationship/marriage claim drafted here is `status: suggested`; this skill **never** writes `status: accepted`, not even on facts the informant cannot be wrong about. That judgment belongs to `review-claims`, on his explicit word, the same as every other claim in this archive.
 - Every named person is looked up (`fha brief`) before minting, so no existing stub or curated record gets a silent duplicate.
 - `living:` is set explicitly for every person this skill touches, not left at the `unknown` default; his own household is the case he can state with certainty.
-- `sex:` and a given birth year are set for every person this skill touches too: in the file for a new person, with `fha person set-sex` and `fha person estimate --birth` for one who was there already.
 - `root_person`/`root_generation` are hand-edited into `fha.yaml` (a plain, documented-editable file), never into `places.yaml` or `.cache/`, which stay off-limits to hand-editing.
 - `root_generation: children` is written only when he actually chooses it; the unset default (`self`) is left unwritten, matching the template's own convention.
 - Any record ID written into prose (the source's `## Notes`, the hand-off sentence) is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only inside the claims-block YAML, frontmatter lists, and tool arguments (_STANDARD.md §11).

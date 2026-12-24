@@ -984,7 +984,7 @@ class SkillsUseTheVerbsTests(unittest.TestCase):
             text = path.read_text(encoding='utf-8')
             self.assertNotIn('fha id mint c', text, f'{path.parent.name}/{path.name}')
         for name in ('process-source', 'mine-transcript', 'weigh-evidence', 'setup-interview'):
-            self.assertIn('fha claim new --source <s-id>', self._skill(name), name)
+            self.assertRegex(self._skill(name), 'fha claim new --(source <s-id>|from-file)', name)
         weigh = self._skill('weigh-evidence')
         self.assertIn('--type relationship --subtype biological --role child:p-…', weigh)
         self.assertNotIn('refuses `--type relationship`', weigh)
