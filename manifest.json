@@ -202,7 +202,7 @@
     {
       "path": ".agents/skills/process-source/unattended.md",
       "category": "operating",
-      "sha256": "eaa631be31bfafbdb5a0ad6e3c41e1dbdb0ecdd55cebba2c59b377562724460a",
+      "sha256": "32a91a2fbb1fbf9ed44b5b95bc4467de407ac36efd10dd848203abf8967d9fd9",
       "spec_version": "2.102",
       "src": ".claude/skills/process-source/unattended.md"
     },
@@ -538,7 +538,7 @@
     {
       "path": ".claude/skills/process-source/unattended.md",
       "category": "operating",
-      "sha256": "eaa631be31bfafbdb5a0ad6e3c41e1dbdb0ecdd55cebba2c59b377562724460a",
+      "sha256": "32a91a2fbb1fbf9ed44b5b95bc4467de407ac36efd10dd848203abf8967d9fd9",
       "spec_version": "2.102"
     },
     {
@@ -3300,7 +3300,7 @@
     {
       "path": "docs/FAQ.md",
       "category": "operating",
-      "sha256": "568ae1b37562eae2e6eaf82701ace1c37fe08c2651c932d454b11776a257b270",
+      "sha256": "3e85a0b138da49a65ed83c54c62aadc1adad2a391250e9a1c4d9cf8d5f581b88",
       "spec_version": "2.102"
     },
     {

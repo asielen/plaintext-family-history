@@ -36,6 +36,14 @@ A clipping that links to nobody in your archive is a different case. It may name
 
 Move a file up a level only when you have a reason to. The tools don't remind you about the ones that stay where they are.
 
+### I have thousands of downloads waiting. How do I bring them in?
+
+In batches. `fha capture --ingest` takes a few hundred captures in one go, and it stays as quick when your archive has grown large. Then file them, up to about 100 in one command (`fha process "inbox/*"`). You read one list and say yes once, and a longer list is one nobody reads to the end.
+
+There is no need to run `fha index` in between. Each of those commands brings the search index up to date itself when it ends. After a batch, save the archive in Git, so that you have one point to go back to, and let the whole check (`fha lint`) run in the evening.
+
+When an assistant files the records and drafts the facts while you are away, about 20 in one run is a good size, because you will want to look at what it wrote.
+
 ### Is this thing a photo or a document?
 
 Decide by where it should live, not by what it looks like. If it belongs in your photo library, it's a photo. Everything else (scans, clippings, even a photograph of a document) goes in the documents folder. A scanned record saved as a `.jpg` is filed correctly when its note says what it is (`source_type: census`). An in-between item like a postcard can keep its picture side in the photo library and its transcription in the documents folder, both under one source record. If something was filed on the wrong side, `fha process refile` moves it over and updates the record in one step.
