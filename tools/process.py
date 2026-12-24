@@ -272,7 +272,6 @@ from _lib import (
     Result,
     JPEG_ALIAS_SUFFIXES,
     PHOTO_EXTENSIONS,
-    PICTURE_SUFFIXES,
     PHOTO_FILING_FOLDER_DEFAULT,
     photo_filing_folder_setting,
     free_filing_name,
@@ -359,6 +358,7 @@ from _lib import (
     SOURCE_FOLDER_MIN_FILES,
     source_documents_folder,
     source_documents_type_folder,
+    parts_of_one_item,
     select_variation_primary,
     shell_quote,
     size_and_time,
@@ -1559,7 +1559,7 @@ def _is_sidecar_path(file_path: Path) -> bool:
 
 def _find_back_sibling(file_path: Path) -> Path | None:
     """Return the unambiguous `{base_id}-back`/`_back` sibling beside a plain
-    scan, if one exists on disk - or None (#113).
+    scan or a `{base_id}-front`, if one exists on disk - or None (#113).
 
     A trailing copy letter ('portrait_1880b') names a SEPARATE print of the
     same picture (TOOLING §6) - never a back, and never auto-attached here;
@@ -1579,6 +1579,8 @@ def _find_back_sibling(file_path: Path) -> Path | None:
     `select_variation_primary` uses for its default pick - so processing a
     copy-letter print or a crop on its own never reaches for a shared back
     scan that conceptually belongs with the group's primary, not with it.
+    A front is the one other: the back of `letter-front.jpg` is
+    `letter-back.jpg`, unless a plain `letter.jpg` beside them is the primary.
 
     Finds the sibling by SCANNING the directory and parsing every candidate's
     stem with `parse_media_filename` - the same parser this codebase's own
@@ -1611,8 +1613,8 @@ def _find_back_sibling(file_path: Path) -> Path | None:
     case for a source-stub sidecar).
     """
     parsed = parse_media_filename(file_path.stem)
-    if (parsed.variant_id is not None or parsed.part_kind != 'none' or parsed.is_crop
-            or parsed.is_restored):
+    if (parsed.variant_id is not None or parsed.part_kind not in ('none', 'front')
+            or parsed.is_crop or parsed.is_restored):
         return None
     base_id = parsed.base_id.lower()
     try:
@@ -1629,7 +1631,7 @@ def _find_back_sibling(file_path: Path) -> Path | None:
         if not candidate.is_file() or not is_back_scan_candidate(candidate):
             continue
         candidate_parsed = parse_media_filename(candidate.stem)
-        if candidate_parsed.part_kind != 'back':
+        if candidate_parsed.part_kind not in ('back', 'none'):
             continue
         # The back of print B ('x-01400b-back') is not the back of this
         # print, and a crop of the back is a detail of it, not a second back.
@@ -1639,8 +1641,12 @@ def _find_back_sibling(file_path: Path) -> Path | None:
         if (candidate_parsed.variant_id is not None or candidate_parsed.is_crop
                 or candidate_parsed.is_restored):
             continue
-        if candidate_parsed.base_id.lower() == base_id:
+        if candidate_parsed.base_id.lower() != base_id:
+            continue
+        if candidate_parsed.part_kind == 'back':
             matches.append(candidate)
+        elif parsed.part_kind == 'front':
+            return None
     if len(matches) > 1:
         names = ', '.join(sorted(m.name for m in matches))
         raise ProcessError(
@@ -2552,8 +2558,22 @@ def _photo_variation_siblings(file_path: Path) -> list[Path]:
     return sorted(siblings)
 
 
+def _document_opens_with(assets: list[Path], names: dict[Path, ParsedName]) -> Path:
+    """The main file of a folder of documents: the first by name, but a back
+    or an envelope only when there is nothing else (`letter-back.jpg` sorts
+    before `letter-front.jpg`), a crop or a second copy after the scan it is
+    of, and page 2 before page 10. A book opens with its cover."""
+    def place(asset: Path) -> tuple[bool, bool, int]:
+        name = names[asset]
+        return (name.part_kind in ('back', 'negative')
+                or (name.attached or 'cover').removesuffix('-front') != 'cover',
+                name.is_crop or name.is_restored or name.variant_id not in (None, 'a'),
+                name.page_num or 1)
+    return min(assets, key=place)
+
+
 def _variation_role_copy(
-    file_path: Path, is_primary: bool, *, in_bundle: bool = False,
+    file_path: Path, is_primary: bool, *, in_bundle: ParsedName | None = None,
 ) -> tuple[str, str | None]:
     """Return the (role, copy) `files:` annotation for one variation member.
 
@@ -2561,15 +2581,15 @@ def _variation_role_copy(
     its filename spells, if any (`front` for 'portrait-front.jpg'; None for a
     plain scan) - never `role: primary` (SPEC §14). A non-primary member's role comes
     from `variant_role` (back, front, page-3, negative, bw, or crop) - or, for
-    a file of a capture bundle (`in_bundle`), from `bundle_role`, which also
-    reads the name's last word ('letter-envelope' -> 'envelope'; #200); when
+    a file of a capture bundle (`in_bundle`, its name as read there), from
+    `bundle_role`, which also reads the name's last word ('letter-envelope' -> 'envelope'; #200); when
     the filename encodes only a bare copy letter ('portrait_1880b')
     there is no part-kind, so the role falls back to 'variant' and the letter is
     recorded in `copy:`. A negative is source material for the root image rather
     than an A/B print, so its copy letter (if any) is dropped - mirroring how
     `fha photoindex` files negatives at the stem level.
     """
-    parsed = parse_media_filename(file_path.stem)
+    parsed = in_bundle or parse_media_filename(file_path.stem)
     if is_primary:
         return (bundle_role(parsed) if in_bundle else variant_role(parsed)), None
     role = (bundle_role(parsed) if in_bundle else variant_role(parsed)) or 'variant'
@@ -4465,19 +4485,18 @@ def process_bundle(
         raise ProcessError(f'bundle notes mark multiple primary files: {names}.')
 
     # Primary: honor an explicit stub hint, else prefer the plain photo scan,
-    # otherwise the first asset (sorted), and of a document's scans the front
-    # or the first page: `letter-back.jpg` sorts before `letter-front.jpg`.
-    # Files joining a source keep its main file: none of them becomes one.
+    # otherwise what a document opens with. Files joining a source keep its
+    # main file: none of them becomes one.
+    names = parts_of_one_item(assets, lambda p: parse_media_filename(p.stem))
     photo_assets = [a for a in assets if asset_kinds[a] == 'photo']
-    scans = photo_assets or [a for a in assets if a.suffix.lower() in PICTURE_SUFFIXES]
     if attach is not None:
         primary = None
     elif hinted_primary:
         primary = hinted_primary[0]
-    elif photo_assets or assets[0] in scans:
-        primary = select_variation_primary(scans, lambda p: parse_media_filename(p.stem))
+    elif photo_assets:
+        primary = select_variation_primary(photo_assets, names.__getitem__)
     else:
-        primary = assets[0]
+        primary = _document_opens_with(assets, names)
 
     # The id each file carries inside it already, and the people in each photo.
     # An id that no source has is the one this folder gets.
@@ -4555,7 +4574,7 @@ def process_bundle(
         original_name = hint.get('original_filename') or (
             asset.name if (kind == 'document' and named == asset) or filing_name != asset.name else None)
         if kind == 'photo':
-            role, copy = _variation_role_copy(asset, is_primary, in_bundle=True)
+            role, copy = _variation_role_copy(asset, is_primary, in_bundle=names[asset])
             role = _hint_role(hint) or role
             copy = hint.get('copy') or copy
             # Photos are never renamed; they go where --dest says, else into
@@ -4573,8 +4592,8 @@ def process_bundle(
             # is only what a stub hint says it is (SPEC §14: `is_primary:
             # true` marks it, never `role: primary`).
             role = _hint_role(hint) or (
-                None if is_primary else (bundle_role(parse_media_filename(named.stem))
-                                         or 'attachment')
+                None if is_primary else (bundle_role(names[asset] if named == asset else
+                                                     parse_media_filename(named.stem)) or 'attachment')
             )
             copy = hint.get('copy')
             base = _bundle_file_slug(named.stem, role, final_slug)

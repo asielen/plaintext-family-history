@@ -1507,6 +1507,22 @@ class ProcessTestCase(unittest.TestCase):
         self.assertEqual(files[1]['role'], 'back')
         self.assertEqual(files[1]['original_filename'], 'x-00300-back.pdf')
 
+    def test_the_back_of_a_document_named_front_goes_with_it(self) -> None:
+        folder = self.archive / 'documents' / 'letter'
+        folder.mkdir(parents=True)
+        for name in ('ada-front.pdf', 'ada-back.pdf'):
+            (folder / name).write_bytes(name.encode())
+        self.assertEqual(self._run([str(folder / 'ada-front.pdf'), '--type', 'letter']), EXIT_CLEAN)
+        [record] = (self.archive / 'sources' / 'letter').glob('*_s-*.md')
+        files = read_record(record)['meta']['files']
+        self.assertEqual([(f['original_filename'], f.get('role'), f.get('is_primary')) for f in files],
+                         [('ada-front.pdf', None, 'true'), ('ada-back.pdf', 'back', None)])
+        # Beside a plain scan of the letter, the back is that one's.
+        for name in ('tom.pdf', 'tom-front.pdf', 'tom-back.pdf'):
+            (folder / name).write_bytes(name.encode())
+        self.assertIsNone(process._find_back_sibling(folder / 'tom-front.pdf'))
+        self.assertEqual(process._find_back_sibling(folder / 'tom.pdf'), folder / 'tom-back.pdf')
+
     def test_document_copy_letter_primary_does_not_pull_back(self) -> None:
         # Scope guard: only a PLAIN scan auto-pulls a back sibling - a
         # copy-letter print processed on its own must not reach for a back
@@ -3526,19 +3542,37 @@ class ProcessTestCase(unittest.TestCase):
         self.assertTrue(any(path.endswith('.md') for path in filed))
 
     def test_a_letter_opens_with_its_front_not_its_back(self) -> None:
-        """`letter-back.jpg` sorts first. The main file is what the record's
-        page opens with, so it is the front, or the first page of several."""
-        for kind, main, others in (('letter', 'front', ('back', 'envelope')), ('will', 'page-1', ('page-2', 'page-10', 'back'))):
-            with self.subTest(kind=kind):
-                bundle = self.archive / 'inbox' / kind
+        """`letter-back.jpg` sorts first. The main file of a folder is what the
+        record's page opens with: the front, or the first page of several. The
+        names in docs/CONTRIBUTING_SOURCES.md are `front.jpg` and `back.jpg`."""
+        self._install_photo_store()
+        for n, (kind, main, others) in enumerate((
+                ('letter', 'letter-front', ('letter-back', 'letter-envelope')),
+                ('letter', 'front', ('back', 'envelope')),
+                ('photo', 'front', ('back', 'envelope')),
+                ('letter', 'will-page-2', ('will-page-3', 'will-page-10', 'will-back')),
+                ('photo', 'album-page-2', ('album-page-3', 'album-page-10', 'album-back')),
+                ('letter', 'note', ('note-b', 'note-back', 'note-crop')),
+                # What was right before: a book opens with its cover.
+                ('letter', 'book-cover', ('book-page-1', 'book-page-2')),
+                ('letter', 'book-cover-front', ('book-cover-back', 'book-page-1')),
+        )):
+            with self.subTest(kind=kind, main=main):
+                bundle = self.archive / 'inbox' / f'item-{n}'
                 bundle.mkdir(parents=True)
-                (bundle / 'notes.md').write_text('---\nsource_type: letter\n---\n', encoding='utf-8')
+                (bundle / 'notes.md').write_text(f'---\ntitle: Item {n}\nsource_type: {kind}\n---\n', encoding='utf-8')
                 for name in (main, *others):
-                    (bundle / f'{kind}-{name}.jpg').write_bytes(name.encode())
-                self.assertEqual(self._run([str(bundle)]), EXIT_CLEAN)
-                record = next((self.archive / 'sources' / 'letter').glob(f'{kind}*_s-*.md'))
+                    (bundle / f'{name}.jpg').write_bytes(f'{n} {name}'.encode())
+                self.assertEqual(self._run([str(bundle), '--dest', f'album-{n}'] if kind == 'photo' else [str(bundle)]),
+                                 EXIT_CLEAN)
+                [record] = (self.archive / 'sources').rglob(f'item-{n}_s-*.md')
                 files = read_record(record)['meta']['files']
-                self.assertEqual([f['original_filename'] for f in files if f.get('is_primary')], [f'{kind}-{main}.jpg'])
+                named = {str(f.get('original_filename') or Path(f['file']).name): f for f in files}
+                self.assertEqual([name for name, f in named.items() if f.get('is_primary')], [f'{main}.jpg'])
+                for name in others:
+                    if name.endswith(('back', 'envelope')):
+                        self.assertEqual(named[f'{name}.jpg']['role'],
+                                         'cover-back' if 'cover' in name else name.rsplit('-', 1)[-1])
 
     def test_bundle_uses_role_hints_from_notes_frontmatter(self) -> None:
         bundle = self.archive / 'inbox' / 'recording-bundle'

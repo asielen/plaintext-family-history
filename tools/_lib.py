@@ -12703,6 +12703,22 @@ def _extends_name(name: str, root: str) -> bool:
     return len(name) > len(root) and name.startswith(root) and name[len(root)] in '-_'
 
 
+def parts_of_one_item(members: list, parsed_of) -> dict:
+    """{member: its parsed name} for the files of one item, a folder of them
+    or the photos of one source.
+
+    `front.jpg`, `back.jpg`, `page-1.jpg` say only which part of the item each
+    is (docs/CONTRIBUTING_SOURCES.md asks relatives for such a folder). Where
+    one of the files is named so, each is read as if the item's own name stood
+    before it, an `envelope.jpg` beside them too."""
+    names = {m: parsed_of(m) for m in members}
+    alone = {m: whole for m, name in names.items() if name.part_kind == 'none'
+             and (whole := parse_media_filename(f'item-{name.base_id}')).part_kind != 'none'}
+    if any(whole.part_kind != 'attached' for whole in alone.values()):
+        names |= alone
+    return names
+
+
 def select_variation_primary(members: list, parsed_of) -> object:
     """Pick the primary member of a variation group (TOOLING §6/§9).
 
@@ -12730,6 +12746,7 @@ def select_variation_primary(members: list, parsed_of) -> object:
     's' reads as a copy letter) is the picture, '...-1950s-back.jpg' is not,
     though '-' sorts first (#209 audit). The lowest copy letter wins.
     """
+    parsed_of = parts_of_one_item(members, parsed_of).__getitem__
     plain = [
         m for m in members
         if parsed_of(m).variant_id is None
