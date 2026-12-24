@@ -11211,8 +11211,9 @@ class _SiteBuilder:
         # Photo groups held back because a version belongs to a withheld
         # source (`_group_withheld`), and what is read to tell when a photo
         # is one of a record that was set aside: those records, the photos
-        # they list, the photos each MANIFEST.md keeps home, and the photos
-        # the records with pages here list.
+        # they list and who is in those with their code, the photos each
+        # MANIFEST.md keeps home, and the photos the records with pages here
+        # list.
         self._withheld_groups: dict[str, tuple[bool, set[str], set[Path]]] = {}
         self._set_aside_ids: dict = {}
         self._set_aside_photos: dict[str, list[str]] | None = None
