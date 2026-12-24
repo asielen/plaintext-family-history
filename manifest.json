@@ -1739,7 +1739,7 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "e0c80131a3bf274e05676c2721f5e0a8dcb84f1a88512d95a91c8259aac52667",
+      "sha256": "ff10260b20bcb84a5a297d3155a61668e8eaab4b5044b6088ac29c208c8b8db8",
       "spec_version": "2.97",
       "src": "tools/README.md"
     },
@@ -1970,7 +1970,7 @@
     {
       "path": ".fha/tools/find.py",
       "category": "operating",
-      "sha256": "c21cffa16f83c9ddddf4823aa59516ff52074cbc7f5be04af0e9fc1d5fc34ff8",
+      "sha256": "4989e311faf01950a2596687cdec62190a441ad71ade7d692d227ad1b3423319",
       "spec_version": "2.97",
       "src": "tools/find.py"
     },
@@ -1998,7 +1998,7 @@
     {
       "path": ".fha/tools/index.py",
       "category": "operating",
-      "sha256": "43c8000399069aab970d5e284a07e904723e09e10aee8b92679000c28f48c643",
+      "sha256": "44636b390610d8d1456913d10bd3791901ef45a2534b4e219903a505b93c0551",
       "spec_version": "2.97",
       "src": "tools/index.py"
     },
@@ -3130,6 +3130,13 @@
       "src": "tools/wikitree_templates.yaml"
     },
     {
+      "path": ".fha/tools/word_list.py",
+      "category": "operating",
+      "sha256": "5eaf1e0d48e6ed163a4941b9d868d97c91e4afc35c94053c9b4a8de065c87967",
+      "spec_version": "2.97",
+      "src": "tools/word_list.py"
+    },
+    {
       "path": ".fha/tools/working_copy.py",
       "category": "operating",
       "sha256": "9dbce589df584d075027fed89a0670e8036c67b1c86d7852ebe0a017998469b1",
@@ -3252,7 +3259,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "779e3472e85ca04dc49d05338320358c224917fba487bad8fe23725d305bab0f",
+      "sha256": "3f4e410d8487b4442f9fe0e21d1d2733f2d7969b01dd9d80b2b613dca756ad46",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
