@@ -654,6 +654,7 @@ from _lib import (
     strip_unaccepted_drafts,
     unreadable_dir_recorder,
     walk_files,)
+from _lib import TEXT_READ, text_was_read  # noqa: E402 - what a shared build read, for its last look
 from _lib import add_no_wait_argument, heavy_command  # one long run at a time
 from _lib import _PRIVATE_MARK_RE  # noqa: E402 - the `<!-- private -->` fence mark
 from _lib import VITAL_TYPES as _COPY_SAME_EVENT_TYPES  # noqa: E402 - one event per copy (`_fold_copy_rows`)
@@ -29586,6 +29587,7 @@ class _SiteBuilder:
         except (OSError, UnicodeDecodeError) as e:
             self.messages.append(f'WARNING: could not read {rel} ({e}); skipping its prose.')
             return out
+        text_was_read(path, text)
         dp = not self._for_preview()
         if dp and self._prose_anonymizer is None:
             self._prose_anonymizer = prose_person_anonymizer(self.event_privacy_rules())
@@ -39625,6 +39627,11 @@ def _site_payload(
                            workbench=workbench, workbench_context=workbench_context)
     status.attach(builder)
     writer = site_journal.JournalWriter(journal_file)
+    # What the last look of a shared build is held against: how things stand
+    # now, and from here on what the build reads in files saved meanwhile.
+    last_look = not (linked or dry_run)
+    started = site_changes.privacy_start(conn) if last_look else {}
+    reads = site_changes.keep_reads(archive_root, inputs, started) if last_look else None
     try:
         builder.timings.begin('ready')
         builder.prepare()
@@ -39648,7 +39655,6 @@ def _site_payload(
             # sheets and links included.
             return {'status': 'reset-failed', 'out_dir': out_dir, 'pages': 0,
                     'messages': [f'ERROR: {exc.plain()}']}
-        started = {} if linked else site_changes.privacy_start(conn)
 
         def between_pages() -> None:
             site_changes.note_saves(archive_root, inputs, started)
@@ -39952,6 +39958,8 @@ def _site_payload(
                 'deferred': None if plan is None or resume else list(plan.deferred),
                 'skipped': list(builder.skipped), 'swapped': swapped}
     finally:
+        if reads is not None:
+            TEXT_READ.reset(reads)
         writer.close()
         builder.close()
         conn.close()

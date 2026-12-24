@@ -137,12 +137,14 @@ the record folders once more when its pages are done and opens the files that
 changed since it began: when someone or something was made private meanwhile,
 the build stops, says which record, and leaves no build record. Words that
 were private from the start (a note typed into a fence, a new restricted
-claim or name) stop nothing: `note_saves` looks about once a minute, so words
-that were public for part of the build are not taken for those.
+claim or name) stop nothing. So that words public for part of the build are
+not taken for those, the build keeps the text of every changed file it reads
+(`keep_reads`), and `note_saves` looks about once a minute.
 """
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import os
 import re
@@ -155,7 +157,8 @@ from pathlib import Path
 
 from _lib import (
     PENDING_REBUILD_DAMAGED, PENDING_REBUILD_PRIVACY, PENDING_REBUILD_URGENT_AT, PENDING_REBUILD_WARN_AT,
-    RECORDING_SUFFIXES, alias_key_text, db_mtime, fmt_id_display, merge_pointer, narrative_is_restricted, normalize_id,
+    RECORDING_SUFFIXES, TEXT_READ, _PRIVATE_MARK_RE, alias_key_text, db_mtime,
+    fmt_id_display, merge_pointer, narrative_is_restricted, normalize_id,
     person_other_name_entries, place_page_search_text, same_name_key,
     pending_rebuild_add, pending_rebuild_clear, pending_rebuild_path, pending_rebuild_read,
     person_file_kind, person_restricted_names, place_marker_withholds, private_fence_spans,
@@ -385,25 +388,44 @@ LOOK_EVERY = 60.0
 _LINK = re.compile(r'\[\[([^\[\]]+)\]\]')
 
 
+_WORD = re.compile(r'\w+')
+
+
 def _split_private(texts: list[str]) -> tuple[Counter, str]:
-    """(the words inside each private fence, a hash of the words outside
-    them), spacing evened out. The fences are counted, so fencing a sentence
-    that already stands in another fence still shows as a new one."""
+    """(the words inside each private fence, the words outside them all),
+    spacing and capitals evened out. The fences are counted, so fencing a
+    sentence that already stands in another fence still shows as a new one."""
     fenced: Counter = Counter()
     outside = []
     for text in texts:
-        at, kept = 0, []
+        at = 0
         for start, end in private_fence_spans(text):
-            fenced[' '.join(text[start:end].split())] += 1
-            kept.append(text[at:start])
+            fenced[_even(_PRIVATE_MARK_RE.sub(' ', text[start:end]))] += 1
+            outside.append(text[at:start])
             at = end
-        words = ' '.join(''.join([*kept, text[at:]]).split())
-        if words:
-            outside.append(words)
-    return fenced, hashlib.sha256('\n'.join(sorted(outside)).encode('utf-8', 'replace')).hexdigest()
+        outside.append(text[at:] + '\n')
+    return fenced, _even(''.join(outside))
 
 
-_NO_WORDS = _split_private([])[1]
+def _even(text: str) -> str:
+    return ' '.join(text.split()).casefold()
+
+
+def _went_private(was: tuple[Counter, str], now: tuple[Counter, str]) -> bool:
+    """May words that were public in `was` stand in a private fence in `now`
+    (both from `_split_private`)?
+
+    Yes when a fence holds a passage that stands in public less often than it
+    did, or when a fence that was not there holds any word that does: he may
+    have changed the sentence as he fenced it. Words that only moved within
+    the file count as still public."""
+    fences, public = now
+    for passage in fences:
+        if passage and was[1].count(passage) > public.count(passage):
+            return True
+    new = ' '.join(fences - was[0])
+    gone = Counter(_WORD.findall(was[1])) - Counter(_WORD.findall(public)) if new else {}
+    return any(word in gone for word in _WORD.findall(new))
 
 
 def _indexed_prose(rel: str, path: Path) -> list[str]:
@@ -441,24 +463,18 @@ def _claim_ids(rec: dict, *, restricted: bool) -> set[str]:
 def privacy_start(conn) -> dict:
     """What `privacy_changes` cannot ask the builder later, read from the
     index as a shared build begins, before the owner's edits can update it.
-    The index holds every record's prose, so no file is opened.
+    The index holds every record's prose, so no file is opened. That prose is
+    copied to a table of this connection's own, which sqlite keeps in a
+    temporary file: an archive of 100,000 records takes no memory for it.
 
-    {'events': {file: id}, 'fences': {file: the words in its private fences},
-    'outside': {file: a hash of its words outside them}, 'claims': {source
-    id: its claims' ids}, 'names': {person id: the names on the record}} and,
-    kept by `note_saves`, 'saved' {file: the save last looked at},
-    'reworded' (files whose words outside the fences changed at some point)
-    and 'look_at', when to look next."""
-    fences: dict[str, Counter] = {}
-    outside: dict[str, str] = {}
-    places = []      # places.yaml has a row for each place with notes
-    for rel, text in conn.execute('SELECT path, content FROM notes_fts'):
-        rel = str(rel).replace('\\', '/')
-        if rel == _PLACES_YAML:
-            places.append(text)
-        else:
-            fences[rel], outside[rel] = _split_private([text])
-    fences[_PLACES_YAML], outside[_PLACES_YAML] = _split_private(places)
+    {'events': {file: id}, 'claims': {source id: its claims' ids}, 'names': {person id: the names on
+    the record}} and, kept while the build runs, 'versions' {file: its text
+    each time the build or a look read it after a save}, 'saved' {file: the
+    save last looked at} and 'look_at', when to look next."""
+    conn.execute('DROP TABLE IF EXISTS temp.prose_at_start')
+    conn.execute("CREATE TEMP TABLE prose_at_start AS "
+                 "SELECT replace(path, '\\', '/') AS path, content FROM notes_fts")
+    conn.execute('CREATE INDEX temp.prose_at_start_path ON prose_at_start(path)')
     claims: dict[str, set[str]] = {}
     for cid, sid in conn.execute('SELECT id, source_id FROM claims'):
         claims.setdefault(sid, set()).add(normalize_id(str(cid)))
@@ -470,20 +486,40 @@ def privacy_start(conn) -> dict:
         names.setdefault(pid, set()).add(same_name_key(name))
     return {'events': {str(rel).replace('\\', '/'): eid
                        for rel, eid in conn.execute('SELECT path, id FROM events')},
-            'fences': {rel: words for rel, words in fences.items() if words}, 'outside': outside,
-            'claims': claims, 'names': names, 'saved': {}, 'reworded': set(),
+            'claims': claims, 'names': names, 'versions': {}, 'saved': {},
             'look_at': time.monotonic() + LOOK_EVERY}
+
+
+def keep_reads(archive_root: Path, began: dict, start: dict) -> contextvars.Token:
+    """From here on, keep in `start` the text of every record file the build
+    reads that was saved since it began (`_lib.TEXT_READ`; the caller resets
+    it with the token this returns). A page can only show what was read, so a
+    sentence he opens and fences again between two looks is not missed."""
+    root = Path(archive_root)
+
+    def told(path: Path, text: str) -> None:
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            return
+        if _file_sig(str(path)) != began.get(rel):
+            _keep_version(start, rel, text)
+    return TEXT_READ.set(told)
+
+
+def _keep_version(start: dict, rel: str, text: str) -> None:
+    start['versions'].setdefault(rel, set()).add(text.replace('\r\n', '\n'))
 
 
 def note_saves(archive_root: Path, began: dict, start: dict) -> None:
     """A short look between two pages, about once a minute, at the files
     saved since the shared build began.
 
-    He adds a sentence, the page is built with it, and then he fences it. At
-    the end the file reads as if the sentence had always been private. So
-    what each save showed in public is added to `start` while it is there to
-    see. Only a file with a new save is opened. On a disk so slow that
-    listing the folders takes seconds, the looks come further apart."""
+    He adds a fact or a name, a page is built with it from the index, and
+    then he restricts it. At the end the file reads as if it had always been
+    private. So what each save showed in public is added to `start` while it
+    is there to see. Only a file with a new save is opened. On a disk so slow
+    that listing the folders takes seconds, the looks come further apart."""
     if time.monotonic() < start['look_at']:
         return
     looked = time.monotonic()
@@ -494,13 +530,11 @@ def note_saves(archive_root: Path, began: dict, start: dict) -> None:
             continue
         start['saved'][rel] = sig
         try:
-            outside = _split_private(_indexed_prose(rel, root / rel))[1]
+            _keep_version(start, rel, read_text_exact(root / rel))
             rec = (read_record(root / rel) if rel.startswith(('people/', 'sources/'))
                    else None)
         except (OSError, UnicodeError):
             continue    # half saved: the last look says so if it stays that way
-        if outside != start['outside'].get(rel, _NO_WORDS):
-            start['reworded'].add(rel)
         if rec is not None:
             rid = normalize_id(str(rec['meta'].get('id') or ''))
             if rel.startswith('sources/'):
@@ -580,7 +614,7 @@ def privacy_changes(builder, began: dict, start: dict) -> list[str]:
             who, prose = rel, rid in builder.place_pages or rel.startswith(_NOTES_SHOWN)
             why = 'was taken away' if prose and path is None and rid else None
         if prose and not why and path is not None:
-            why = _newly_fenced(rel, path, start)
+            why = _newly_fenced(builder.conn, rel, path, start)
         if why:
             found.append(f'{who} {why}')
     return found
@@ -590,28 +624,28 @@ _UNREADABLE = 'can no longer be read'
 _NOT_UTF8 = f'{_UNREADABLE} (open it and save it again as UTF-8 text)'
 
 
-def _newly_fenced(rel: str, path: Path, start: dict) -> str | None:
+def _newly_fenced(conn, rel: str, path: Path, start: dict) -> str | None:
     """Has the owner put words that were public into a private fence?
 
-    A new fence whose words were never public leaves the words outside the
-    fences as they were. So the build stops only when a fence is new and the
-    words outside changed too, now or at any look on the way. A fence in a
-    part of the file the index does not keep (the block of fields at the top,
-    a place page's facts) cannot be told apart, and stops it."""
-    before = start['fences'].get(rel, Counter())
+    The file as it is now is held against its prose when the build began, and
+    against each version the build or a look read since (`_went_private`). A
+    new fence in a part of the file the index does not keep (the block of
+    fields at the top, a place page's facts) cannot be told apart from one
+    round public words, and stops the build."""
     try:
-        everywhere = _split_private([read_text_exact(path)])[0]
-        if not everywhere - before:
-            return None
-        fenced, outside = _split_private(_indexed_prose(rel, path))
+        whole = _split_private([read_text_exact(path)])
+        prose = _split_private(_indexed_prose(rel, path))
     except UnicodeError:
         return _NOT_UTF8
     except OSError:
         return _UNREADABLE
-    if (fenced == everywhere and outside == start['outside'].get(rel, _NO_WORDS)
-            and rel not in start['reworded']):
-        return None
-    return 'has words that may have been moved into a private part'
+    began = _split_private([text for (text,) in conn.execute(
+        'SELECT content FROM temp.prose_at_start WHERE path = ?', (rel,))])
+    if (whole[0] - prose[0] - began[0] or _went_private(began, prose)
+            or any(_went_private(_split_private([text]), whole)
+                   for text in start['versions'].get(rel, ()))):
+        return 'has words that may have been moved into a private part'
+    return None
 
 
 def _person_now_private(builder, pid: str, path: Path | None, start: dict) -> str | None:

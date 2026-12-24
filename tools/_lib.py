@@ -9878,6 +9878,20 @@ def _coerce_yaml(obj: Any) -> Any:
     return obj
 
 
+# While a shared site is built: called with the path and the text of every
+# record, note and story read, so its last look knows what the pages were
+# made from (`site_changes.keep_reads`). None otherwise.
+TEXT_READ: contextvars.ContextVar[Callable[[Path, str], None] | None] = contextvars.ContextVar(
+    'text_read', default=None)
+
+
+def text_was_read(path: Path, text: str) -> None:
+    """Tell `TEXT_READ`, when a build set it, that `path` was read as `text`."""
+    told = TEXT_READ.get()
+    if told is not None:
+        told(path, text)
+
+
 def read_record(path: str | Path, on_decode_error=None,
                 keep_text: dict[Path, str] | None = None) -> dict:
     """
@@ -9968,6 +9982,7 @@ def read_record(path: str | Path, on_decode_error=None,
         }
     if keep_text is not None:
         keep_text[path] = text
+    text_was_read(path, text)
 
     # Frontmatter
     meta: dict = {}
@@ -27625,13 +27640,15 @@ def read_text_or_report(path: str | Path, on_decode_error=None) -> str | None:
     human's, and it is not damaged, only saved in a different encoding.
     """
     try:
-        return Path(path).read_text(encoding='utf-8')
+        text = Path(path).read_text(encoding='utf-8')
     except OSError:
         return None
     except UnicodeDecodeError:
         if on_decode_error is not None:
             on_decode_error(Path(path))
         return None
+    text_was_read(Path(path), text)
+    return text
 
 
 def undecodable_file_recorder(into: list):
@@ -29802,6 +29819,7 @@ def read_narrative(path: str | Path) -> dict:
             f'could not be read ({e.__class__.__name__}); open it in a text editor '
             'and save it as UTF-8 text')
         return out
+    text_was_read(path, text)
     fm = FRONT_RE.match(text)
     meta = parse_frontmatter_strict(text) if fm else None
     out['body'] = text[fm.end():] if fm else text

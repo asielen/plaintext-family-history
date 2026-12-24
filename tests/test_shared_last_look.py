@@ -54,6 +54,7 @@ PLACES = 'places/places.yaml'
 TALK = 'sources/interviews/talk-with-walter_s-zz11111111.md'
 OLD_WALTER = 'people/stubs/briggs__walt_p-zz33333333.md'
 KEPT_BOOKS = 'Thomas Hartley kept the books for the Plains Junction Railroad'
+OWED = 'He owed the bank money.'
 FENCE = '\n<!-- private -->\nHe never spoke of it.\n<!-- /private -->\n'
 
 _OPENED: list[str] | None = None
@@ -211,6 +212,60 @@ class WholeBuildTests(_SiteCase):
         self.assertEqual(result['status'], 'made-private', result['messages'])
         self.assertEqual(site_differences(site_files(self.out), self.before), [])
 
+    quick = False
+
+    def fenced_again(self, *, looks: bool, again):
+        """Walter's life story holds a private sentence from the start. He
+        opens it while the site is built, the page is written with it, and
+        `again(root)` fences it again."""
+        real = site._SiteBuilder.build_index_page
+        done = []
+
+        def home_page(builder, *args):
+            page = (builder.out_dir / 'persons' / 'p-2aq2cn4t5n.html').read_text(encoding='utf-8')
+            self.assertIn(OWED, page)
+            done.append(again(self.root))
+            return real(builder, *args)
+        change(self.root / WALTER, '## Biography\n', f'## Biography\nHe kept bees. {private(OWED)}\n\n')
+        self.reindex()
+        with unittest.mock.patch.object(site._SiteBuilder, 'build_index_page', home_page), \
+                unittest.mock.patch.object(site_changes, 'LOOK_EVERY', 0.0 if looks else 3600.0), \
+                half_way(lambda: change(self.root / WALTER, private(OWED), OWED)):
+            result = _quiet(site.run_site, self.root, self.out, changed=self.quick)
+        self.assertTrue(done)
+        return result
+
+    def test_a_private_sentence_opened_and_fenced_again_stops_it(self):
+        for looks in (True, False):
+            for name, again in (
+                    ('as before', edits(WALTER, OWED, private(OWED))),
+                    ('with a correction', edits(WALTER, f'He kept bees. {OWED}',
+                                                f'He kept hens. {private(OWED)}'))):
+                with self.subTest(name, looks=looks):
+                    self.setUp()
+                    result = self.fenced_again(looks=looks, again=again)
+                    self.assertEqual(result['status'], 'made-private', result['messages'])
+                    self.assertIn('Walter Briggs (p-2aq2cn4t5n)', result['messages'][-1])
+                    self.assertIsNone(site_changes.load_manifest(self.root, self.out))
+                    if not self.quick:
+                        self.assertEqual(site_differences(site_files(self.out), self.before), [])
+
+    def test_an_accepted_fact_and_a_private_note_do_not_stop_it(self):
+        note = 'Ask cousin about the money.'
+
+        def edit():
+            change(self.root / BIBLE, 'status: suggested', 'status: accepted')
+            append(BIBLE, '\n' + private(note) + '\n')(self.root)
+            self.reindex()
+        change(self.root / BIBLE, 'status: accepted', 'status: suggested')
+        change(self.root / WALTER, '## Biography\n', '## Biography\nHe kept bees.\n\n')
+        self.reindex()
+        with half_way(edit):
+            result = _quiet(site.run_site, self.root, self.out, changed=self.quick)
+        self.assertEqual(result['status'], 'ok', result['messages'])
+        for rel, data in site_files(self.out).items():
+            self.assertNotIn(note.encode(), data, rel)
+
     def test_a_finished_build_that_waited_is_looked_at_before_it_goes_in_place(self):
         """The folder was open in another program, so the finished build waits;
         he marks Walter living just as the next run is about to put it there."""
@@ -283,6 +338,13 @@ class WholeBuildTests(_SiteCase):
 
 class QuickBuildTests(_SiteCase):
 
+    quick = True
+    fenced_again = WholeBuildTests.fenced_again
+    test_a_private_sentence_opened_and_fenced_again_stops_it = (
+        WholeBuildTests.test_a_private_sentence_opened_and_fenced_again_stops_it)
+    test_an_accepted_fact_and_a_private_note_do_not_stop_it = (
+        WholeBuildTests.test_an_accepted_fact_and_a_private_note_do_not_stop_it)
+
     def test_a_quick_build_stops_and_leaves_no_stamp(self):
         change(self.root / JAMES, '## Biography\n', '## Biography\nHe kept bees.\n\n')
         self.reindex()
@@ -339,6 +401,8 @@ class WhatStopsABuildTests(unittest.TestCase):
         with (cls.root / BIBLE).open('a', encoding='utf-8', newline='\n') as fh:
             fh.write('\n## Notes\nA family register. He never spoke of it. '
                      '[[p-2aq2cn4t5n|Captain Briggs]] is in it.\n' + FENCE)
+        change(cls.root / BIBLE, '```yaml\n', '```yaml\n- {id: c-zz11111102, type: occupation, '
+               'persons: [p-2aq2cn4t5n], value: He drank, status: suggested}\n')
         change(cls.root / WALTER, 'living: false\n', 'living: false\nname_variants: [Wally]\n'
                'married_name: {value: Quiet Name, restricted: true}\n')
         # As the tools keep it, his other name stands in `aliases:` too.
@@ -437,11 +501,15 @@ class WhatStopsABuildTests(unittest.TestCase):
 
     def test_public_words_moved_into_a_fence_stop_it(self):
         words = 'may have been moved into a private part'
-        note = private('Ask cousin about the money.')
 
         def two_saves(root):
             change(root / BIBLE, 'A family register. ', '')
-            append(BIBLE, note)(root)
+            append(BIBLE, private('A family register, he said.'))(root)
+
+        def windows_lines(root):
+            text = (root / BIBLE).read_text(encoding='utf-8').replace(
+                'A family register. He never', private('A family\nregister.') + ' He never')
+            (root / BIBLE).write_bytes(text.replace('\n', '\r\n').encode('utf-8'))
         text = (self.root / BIBLE).read_text(encoding='utf-8')
         claim = text[text.index('- value: Cody Avery was born'):text.index('- value: Cody Avery died')]
         for name, edit, why in (
@@ -462,7 +530,10 @@ class WhatStopsABuildTests(unittest.TestCase):
                 ('a fence opened and never closed', edits(BIBLE, 'A family register.',
                                                           '<!-- private -->\nA family register.'), words),
                 ('a fence round a whole claim', edits(BIBLE, claim, private('\n' + claim) + '\n'), ''),
-                ('taken out in one save, a private note in the next', two_saves, words)):
+                ('half of a word', edits(BIBLE, 'A family register.', f'A family reg{private("ister")}.'),
+                 words),
+                ('in a file saved with Windows line endings', windows_lines, words),
+                ('taken out in one save, typed into a fence in the next', two_saves, words)):
             with self.subTest(name):
                 self.assert_stops(edit, why)
 
@@ -537,6 +608,22 @@ class WhatStopsABuildTests(unittest.TestCase):
 
         def unfence(root):
             change(root / BIBLE, FENCE, '\nHe never spoke of it.\n')
+
+        def correction_and_note(root):
+            change(root / BIBLE, 'A family register.', 'A family Bible.')
+            append(BIBLE, private('Ask cousin about the money.'))(root)
+
+        def ruling_and_note(root):
+            change(root / BIBLE, 'status: accepted', 'status: disputed')
+            append(BIBLE, private('Ask cousin about the money.'))(root)
+
+        def moved_and_note(root):
+            change(root / BIBLE, 'A family register. ', '')
+            append(BIBLE, 'A family register. ' + private('Is this a family register?'))(root)
+
+        def windows_lines(root):
+            text = (root / BIBLE).read_text(encoding='utf-8') + private('Ask cousin.')
+            (root / BIBLE).write_bytes(text.replace('\n', '\r\n').encode('utf-8'))
         for name, edit in (
                 ('a typo in a life story', lambda root: change(root / WALTER, '## Biography\n',
                                                              '## Biography\nHe kept bees.\n')),
@@ -552,6 +639,10 @@ class WhatStopsABuildTests(unittest.TestCase):
                 ('a living person deleted', lambda root: (root / CAROL).unlink()),
                 ('a record moved within people/', move),
                 ('a fence taken away', unfence),
+                ('a correction and a private note', correction_and_note),
+                ('a ruling on a fact and a private note', ruling_and_note),
+                ('words moved within the file and a private note', moved_and_note),
+                ('a private note, saved with Windows line endings', windows_lines),
                 ('an edit beside an old fence', lambda root: change(
                     root / BIBLE, 'A family register.', 'A family register, 1881.')),
                 ('a restricted name that is new', lambda root: change(
