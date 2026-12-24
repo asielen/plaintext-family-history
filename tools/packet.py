@@ -312,6 +312,7 @@ from _lib import (
     file_path_key,
     fmt_id_display,
     held_photos_trouble,
+    lost_held_photos_warning,
     is_placeholder_name,
     is_working_copy,
     load_fha_yaml,
@@ -2563,9 +2564,10 @@ def _left_out_photo_groups(photos_conn: sqlite3.Connection, paths: set[str],
 
 
 def _set_aside_photos(archive_root: Path, fha_config: dict, left_out: Callable[[str], bool],
-                      messages: list[str]) -> Callable[[str], bool]:
-    """A test for the photos on the list (`photos_held:` in MANIFEST.md) of
-    each folder in `set-aside/` with somebody the packet leaves out.
+                      messages: list[str]) -> tuple[Callable[[str], bool], dict[str, list[tuple[str, str]]]]:
+    """(a test for the photos on the list (`photos_held:` in MANIFEST.md) of
+    each folder in `set-aside/` with somebody the packet leaves out, those
+    gone from their place: {file name: [(the manifest, the photo)]}).
 
     Her photos may not carry her P-id, and nothing else says that she is in
     them once she is set aside. With nobody restricted a list counts for
@@ -2573,7 +2575,7 @@ def _set_aside_photos(archive_root: Path, fha_config: dict, left_out: Callable[[
     with its record, as it did before. A photo gone from its place on the
     list is known by its file name, as on the shared site. `messages` takes
     a warning for such a folder that has no list."""
-    keys, names = set(), set()
+    keys, gone = set(), {}
     for manifest, held in read_held_photos(archive_root).items():
         if any(map(left_out, held.people)):
             if not held.listed:
@@ -2583,8 +2585,25 @@ def _set_aside_photos(archive_root: Path, fha_config: dict, left_out: Callable[[
                     keys.add(file_path_key(photo))
                     place = resolve_path(photo, fha_config, archive_root)
                     if not place.is_file():
-                        names.add(place.name.casefold())
-    return lambda path: file_path_key(path) in keys or Path(path).name.casefold() in names
+                        gone.setdefault(place.name.casefold(), []).append((manifest, photo))
+    return lambda path: file_path_key(path) in keys or Path(path).name.casefold() in gone, gone
+
+
+def _renamed_photo_warnings(gone: dict[str, list[tuple[str, str]]], known: list[str],
+                            fha_config: dict, archive_root: Path) -> list[str]:
+    """A warning for each list with photos that are `gone` (from
+    `_set_aside_photos`) when none on disk among the `known` ones has their
+    file name: one that he renamed is a photo like any other, and may be in
+    the packet. With the photos drive off nobody can tell, and none goes in."""
+    if not gone or not resolve_path('photos', fha_config, archive_root).is_dir():
+        return []
+    there = {name for path in known if (name := Path(path).name.casefold()) in gone
+             and resolve_path(path, fha_config, archive_root).is_file()}
+    lost: dict[str, list[str]] = {}
+    for name, photos in gone.items():
+        for manifest, photo in photos if name not in there else ():
+            lost.setdefault(manifest, []).append(photo)
+    return [lost_held_photos_warning(manifest, photos, 'packet') for manifest, photos in lost.items()]
 
 
 def _name_only_group_aliases(photos_conn: sqlite3.Connection, pid: str) -> set[str]:
@@ -4107,8 +4126,9 @@ def _packet_payload(
         # Neither goes in files/ with a record that lists it, so every file is
         # asked about here, a camera's raw file too. With --no-photos those are
         # all there are, and the catalog need not be up to date to know them.
-        on_list = _set_aside_photos(archive_root, fha_config, photo_left_out, messages)
+        on_list, gone = _set_aside_photos(archive_root, fha_config, photo_left_out, messages)
         photos_home = {alias for alias in asset_aliases if on_list(alias)}
+        known = [row[0] for row in conn.execute('SELECT path FROM source_files WHERE path IS NOT NULL')] if gone else []
         pconn = open_photo_catalog(archive_root)
         if pconn is not None:
             try:
@@ -4117,11 +4137,15 @@ def _packet_payload(
                     photos_home = _left_out_photo_groups(
                         pconn, set(asset_aliases) | (set() if no_photos else _photo_people_paths(pconn, pid)),
                         photo_left_out, on_list, set_aside_photo_people(pconn, archive_root, aside))
+                    if gone:
+                        known += [row[0] for row in pconn.execute('SELECT path FROM photos')
+                                  if not _is_missing_key(row[0])]
                 if no_photos:
                     photos_home &= set(asset_aliases)
             except sqlite3.DatabaseError as e:
                 return {'status': 'write-failed', 'packet_dir': None, 'zip_path': None,
                         'messages': messages + [f'ERROR: packet build failed: {e}']}
+        messages += _renamed_photo_warnings(gone, known, fha_config, archive_root)
         kept_out |= {asset_aliases[alias] for alias in photos_home if alias in asset_aliases}
         kept_photos = len({same_photo_key(alias) for alias in photos_home
                            if on_list(alias) and not _is_missing_key(alias)})

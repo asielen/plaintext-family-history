@@ -945,6 +945,22 @@ class HeldForHerTests(_Case):
         self.build()
         self.assertEqual(self.said(), '')
 
+    def test_a_photo_on_the_list_that_he_renames(self) -> None:
+        # Its record names only her, so it went with her. The photo did not,
+        # and nothing says that she is in it now.
+        new = 'photos/pryor/summer.jpg'
+        self.picture(PICNIC, EDWIN, 'PUBLISH: Family Site')
+        self.a.write('sources/other/picnic_s-p1cn1c0001.md', alone_fixture.plan_fixture._source(
+            's-p1cn1c0001', 'A picnic', [NORA], ['[]\n'], files=[(PICNIC, 'original')]))
+        self.read_again()
+        self.she_goes('--apply')
+        (self.a.root / PICNIC).unlink()
+        self.picture(new, EDWIN, 'PUBLISH: Family Site')
+        self.read_again()
+        self.build()
+        self.assertEqual(self.where(new), {'people', 'thumbs'})
+        self.assertIn(f' if you deleted it: `- {PICNIC}`. Then build the site again', self.said())
+
     def test_a_portrait_he_chose_shows_with_the_reason_it_had(self) -> None:
         # Edwin's own code is on it, so nothing else would keep it home.
         self.a.write(EDWIN_FILE, self.a.person_text(EDWIN, f'profile_photo: {Path(PHOTO).name}\n'))

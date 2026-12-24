@@ -82,8 +82,8 @@ class PacketOfEdwinTests(fixture._Case):
     def photos(self, *flags: str) -> list[str]:
         """The photos of the two in Edwin's packet, made now. `said` has the
         lines, of the command and the README, about photos left out."""
-        code, words, err = self.command(*flags)
-        self.assertIn(code, (EXIT_CLEAN, EXIT_WARNINGS), err)
+        code, words, self.err = self.command(*flags)
+        self.assertIn(code, (EXIT_CLEAN, EXIT_WARNINGS), self.err)
         files = [p for p in self.packets.glob('*/*/*') if p.is_file()]
         if files:
             words += (files[0].parents[1] / 'README.txt').read_text(encoding='utf-8')
@@ -157,6 +157,7 @@ class PacketOfEdwinTests(fixture._Case):
         self.edit(fixture.MARRIAGE, MARRIAGE_JPG, new)
         self.read_again()
         self.left_out(2)
+        self.assertNotIn('MANIFEST.md', self.err)
 
     def test_another_photo_with_the_file_name_of_the_listed_one(self) -> None:
         # The listed one is in its place, so the other is a photo of its own.
@@ -172,6 +173,35 @@ class PacketOfEdwinTests(fixture._Case):
         (self.a.root / PICNIC).unlink()
         photoindex.run_reconcile(self.a.root, load_fha_yaml(self.a.root))
         self.left_out(1)
+
+    def test_a_photo_on_the_list_that_he_renames(self) -> None:
+        # Nothing says that she is in it now, so it goes in. Only he is told.
+        self.she_is('restricted: true')
+        self.she_goes()
+        manifest, new = f'set-aside/{self.a.name}/MANIFEST.md', 'photos/pryor/porch.jpg'
+        (self.a.root / PHOTO).rename(self.a.root / new)
+        self.words['porch.jpg'] = self.words.pop(Path(PHOTO).name)
+        for record in (fixture.NOTES, fixture.MARRIAGE):
+            self.edit(record, PHOTO, new)
+        self.read_again()
+        for flags in ((), ('--dry-run',), ('--no-photos',)):
+            with self.subTest(flags=flags):
+                code, _out, err = self.command(*flags)
+                self.assertEqual((code, err.count(manifest)), (EXIT_WARNINGS, 1), err)
+                self.assertIn(f'WARNING: {manifest} lists photos to stay home that are not where it says', err)
+                self.assertIn(f' if you deleted it: `- {PHOTO}`. Then build the packet again', err)
+                self.assertEqual(len(list(self.packets.glob('*/files/porch*.jpg'))), 2)
+        [readme] = self.packets.glob('*/README.txt')
+        self.assertNotIn('set-aside', readme.read_text(encoding='utf-8'))
+        # The flag opens her photos, and with the drive off none of them goes.
+        self.assertNotIn(manifest, self.command('--include-restricted')[2])
+        (self.a.root / 'photos').rename(self.a.root / 'off')
+        self.assertNotIn(manifest, self.command('--no-photos')[2])
+        (self.a.root / 'off').rename(self.a.root / 'photos')
+        # He writes its new place in the list.
+        self.edit(manifest, f'- {PHOTO}\n', f'- {new}\n')
+        self.assertNotIn(manifest, self.command()[2])
+        self.assertEqual(list(self.packets.glob('*/*/porch*.jpg')), [])
 
     # A photo that he renames is no longer the one on the list, and one that
     # comes later never was. The codes in it still say that she is in it.
