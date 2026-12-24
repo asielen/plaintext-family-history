@@ -1,7 +1,7 @@
 {
   "manifest_version": "1",
   "spec_version": "2.97",
-  "generated": "2026-12-23",
+  "generated": "2026-12-24",
   "files": [
     {
       "path": ".agents/skills/README.md",
@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "33e693051ac55998dd74f66d354818b6cab693e489ecc1c91a8f57de459e9f78",
+      "sha256": "6d0adbd4e9fc0c20b4d06a6109efd69529e29c3485d5d9eb747c6a6efa129ea4",
       "spec_version": "2.97",
       "src": "tools/_lib.py"
     },
@@ -1754,6 +1754,20 @@
       "sha256": "729278f0df901e5adac80fd5b0d1ac85bb88ef17ac599ece0c9169832dddd70e",
       "spec_version": "2.97",
       "src": "tools/index.py"
+    },
+    {
+      "path": ".fha/tools/index_code.json",
+      "category": "operating",
+      "sha256": "5de0d9350fc78dea9c572fc64956cc1f6c3e8670fb89bd482c4af227446eed47",
+      "spec_version": "2.97",
+      "src": "tools/index_code.json"
+    },
+    {
+      "path": ".fha/tools/index_code.py",
+      "category": "operating",
+      "sha256": "a7efee736d7bd3b60b69e5c5203cf570052ee90387a8b8090b095ca09df3a899",
+      "spec_version": "2.97",
+      "src": "tools/index_code.py"
     },
     {
       "path": ".fha/tools/lint.py",
@@ -2052,7 +2066,7 @@
     {
       "path": ".fha/tools/scaffold.py",
       "category": "operating",
-      "sha256": "a168ee1c58a04f9da13a88f484dff79a15a7948cad443ec879fcc75a39bcc383",
+      "sha256": "d6fec6bfa850a967bf887bd6f1520fecfa0478e91eef8d813601c2a8500dbb59",
       "spec_version": "2.97",
       "src": "tools/scaffold.py"
     },
