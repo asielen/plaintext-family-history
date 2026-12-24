@@ -122,6 +122,7 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _sides_filed_apart        - two files named front and back that would be two records
 #    _preview_and_ask / _read_ahead - the preview, and what it reads first
 #    _look_for_copies / _why_a_double - what he has already, and what to do about it
+#    _file_the_copies          - how to file copies of a front and back that their names do not pair
 #    _notes_it_would_lose / _notes_come_first - a set that cannot be one source yet
 #    _command_to_file / _what_he_saw / _typed_again - the command a preview ends with, which
 #                                files what it showed and nothing else (`--yes --expect LIST`)
@@ -8505,6 +8506,8 @@ def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, 
             return leftover_words(photo, f' and file {photo.name}')
     loose = _copies_with_no_source(item, going, fha_config, archive_root) if item.kind != 'folder' else []
     if loose and len(loose) == len(copies):
+        if len({(copy.parent, grouping_stem(parse_media_filename(copy.stem))) for copy in copies}) > 1:
+            return f'{why}. {_file_the_copies(args, item, copies, archive_root, fha_config)}'
         command = _command_for(args, copies[:1], archive_root, fha_config,
                                variants='one' if len(item.files) > 1 else args.variants)
         return f'{why}. The copy you have has no source yet, so file that one instead: `{command}`'
@@ -8527,6 +8530,26 @@ def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, 
         return f'{why}. It cannot be filed as it is: {reason}'
     return (f'{why}. To file it all the same, name it on its own: '
             f'`{_command_for(args, [item.path, *item.members], archive_root, fha_config)}`')
+
+
+def _file_the_copies(args: argparse.Namespace, item: _BatchItem, copies: list[Path],
+                     archive_root: Path, fha_config: dict) -> str:
+    """How to file the copies he has of a front and its back, when their own
+    names do not say that they belong together: the front first, then each
+    other one attached to it. A document gets a new name when it is filed, so
+    its source is named by the id that he then sees."""
+    main, *others = copies
+    parts = {copy: path for path, copy in item.copies.items()}
+    stays = classify_asset(main, fha_config, archive_root) == 'photo'
+    source = shell_quote(_typed_path(main, fha_config, archive_root)) if stays else '<its s-id>'
+    steps = [_command_for(args, [main], archive_root, fha_config, variants=None)]
+    for copy in others:
+        role, letter = _variation_role_copy(parts[copy], False)
+        steps.append(_fha(f'process {source} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
+                          f'{role}{f":{letter}" if letter else ""}'))
+    return (f'The copies you have, {" and ".join(_rel(copy, archive_root) for copy in copies)}, have no source yet, '
+            'so file those instead: ' + ', then '.join(f'`{step}`' for step in steps)
+            + ('' if stays else ', with the s-id that the first one shows'))
 
 
 def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:

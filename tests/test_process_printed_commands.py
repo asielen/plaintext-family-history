@@ -538,3 +538,23 @@ class OneHeHasAlready(PrintedBase):
         _code, out, _err = self.run_cli('inbox/visit/*')
         [command] = self.printed(out)
         self.assertEqual(self.run_cli(*command)[0], EXIT_CLEAN)
+
+    def test_unfiled_copies_with_unrelated_names(self):
+        """Both are named, and the commands make one source of them."""
+        for folder in ('photos/1880', 'documents/letter'):
+            with self.subTest(folder=folder):
+                self.fresh()
+                self.lay(folder, {'IMG_7.png': FRONT, 'scan3.png': BACK})
+                (self.archive / '.cache/photos.sqlite').unlink(missing_ok=True)
+                if folder.startswith('photos'):
+                    self.catalog(f'{folder}/IMG_7.png', f'{folder}/scan3.png')
+                self.lay('inbox/visit', PAIR)
+                _code, out, _err = self.run_cli('inbox/visit/*', '--variants', 'one')
+                self.assertIn(f'{folder}/IMG_7.png and {folder}/scan3.png, have no source yet', out)
+                first, second = re.findall(rf'`{re.escape(fha_launcher())} process ([^`]+)`', out)
+                self.assertEqual(self.run_cli(*shlex.split(first))[0], EXIT_CLEAN)
+                [record] = self.records()
+                sid = read_record(record)['meta']['id']
+                code, out, err = self.run_cli(*shlex.split(second.replace("<its s-id>", sid)))
+                self.assertEqual(code, EXIT_CLEAN, out + err)
+                self.assertEqual([f.get('role') for f in read_record(record)['meta']['files']], [None, 'back'])
