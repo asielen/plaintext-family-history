@@ -3042,6 +3042,20 @@ def _patiently(func, *paths: str) -> None:
             time.sleep(_lib.REPLACE_RETRY_DELAY_SECONDS)
 
 
+def _replace(spare: str, path: str) -> None:
+    """Put a file in the place of another. On Windows the new one takes over
+    what a file has besides its bytes: the day it was made, who may read it."""
+    when, put = _look(spare)[2], False
+    if os.name == 'nt' and _look(path)[0] == 'file':
+        import ctypes
+        sys.audit('os.rename', spare, path, -1, -1)       # as `os.replace` does
+        put = ctypes.windll.kernel32.ReplaceFileW(path, spare, None, 2, None, None)    # 2: as far as it can
+    if not put:
+        os.replace(spare, path)
+    if _look(path)[2] != when:                # what another program had tied to it came along
+        os.utime(path, ns=(when, when))
+
+
 def _unlock(path: str) -> None:
     """Windows will not delete or replace a file marked read-only."""
     st = _look(path)
@@ -3214,7 +3228,7 @@ def _write_back(change: _Change, item: _Item, path: str, made_from: str | None,
         os.chmod(_long(spare), item.was[3])
         with (contextlib.nullcontext() if recorder is None else
               recorder.replacing(spare, item if recorder is change else None, bool(made_from))):
-            _patiently(os.replace, spare, path)
+            _patiently(_replace, spare, path)
 
 
 # ── Whether it may be done ────────────────────────────────────────────────────

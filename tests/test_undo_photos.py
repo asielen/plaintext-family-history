@@ -693,6 +693,25 @@ class TestWhatIsKeptOfIt(Photos):
             with _lib.outside_write(self.photos / 'filed.jpg'):
                 self.assertLess(self.kept_bytes(), 5000)
 
+    @unittest.skipUnless(os.name == 'nt', 'only Windows keeps these with a file')
+    def test_what_it_has_besides_its_bytes(self):
+        """It goes back into the file that is there, which keeps the day it was
+        made, who may read it, and what another program has tied to it."""
+        note = Path(f'{self.photo}:note')
+        note.write_text('from the attic', encoding='utf-8')
+        subprocess.run(['icacls', str(self.photo), '/grant', '*S-1-1-0:(R)'], check=True, capture_output=True)
+
+        def besides() -> tuple:
+            who = subprocess.run(['icacls', str(self.photo)], check=True, capture_output=True).stdout
+            return self.photo.stat().st_birthtime_ns, who, note.exists() and note.read_text(encoding='utf-8')
+        before, self.before = besides(), self.look()
+        with self.command():
+            self.once(lambda: None)
+        self.assertEqual(besides(), before)
+        now = self.look()
+        for redo, wanted in ((False, self.before), (True, now)):
+            self.assertEqual((self.take_back(1, redo=redo), self.look(), besides()), ('', wanted, before))
+
     def test_what_differs_is_never_put_into_another_picture(self):
         """Should everything before that be fooled: the photo that comes out
         is compared with the one there was before it takes its place."""
