@@ -11,7 +11,7 @@ index.py - fha index: build the SQLite query surface.
                              document folders so `fha report` need not (_catch_up),
                              and a thirtieth of the records proven (_prove_part)
   fha index --source S-xxxx  Upsert one source (incremental, sub-second)
-  fha index --schedule-help  Print the nightly Task Scheduler / cron setup
+  fha index --schedule-help  Say how to have --catch-up done by itself (`fha helper on`)
 
 The index is a disposable SQLite cache - never authoritative, always rebuildable.
 SPEC §8.7, TOOLING §2.
