@@ -245,6 +245,13 @@ class OneChangeTests(_QuickCase):
             self.edit(paths[0], lambda t, y=year: re.sub(r'date: \d+', f'date: {y}', t, count=1))
             self.changed(what)
             self.assertIn('s-nm377ye4ty', self.drawn)
+        # A claim looked at and left open still looks for others near it.
+        self.edit(paths[1], lambda t: t.replace('status: accepted', 'status: suggested', 1))
+        self.changed('hers left open')
+        self.edit(paths[0], lambda t: re.sub(r'date: \d+', 'date: 1790', t, count=1))
+        self.changed('far once more')
+        self.edit(paths[0], lambda t: re.sub(r'date: \d+', 'date: 1891', t, count=1))
+        self.changed('near an open claim')
         self.assertEqual(_lib.pending_rebuild_read(_lib.pending_rebuild_path(
             self.root, site_changes.log_target(self.state.snapshot_dir)))[1], [])
 
@@ -339,6 +346,12 @@ class PhotoTests(_QuickCase):
         self.changed('still out of date')
         self.scan_photos()
         self.assertIn('photos.html', self.changed('scanned again'))
+        # A photo of someone who had none, whose page was kept both times.
+        self.save('person.note', person_id=CAESAR, section='research', text='And again.')
+        self.changed('out of date before the photo')
+        shutil.copy(self.root / 'photos' / 'bradford-home-1954.jpg', self.root / 'photos' / 'susan.jpg')
+        self.scan_photos(extra_files={'photos/susan.jpg': [f'RELATED: {SUSAN}']})
+        self.assertIn(b'section-photos', self.changed('her photo')[f'persons/{SUSAN}.html'])
         # And round again, from pages that were kept both times.
         self.save('person.note', person_id=CAESAR, section='research', text='Once more.')
         self.changed('out of date again')

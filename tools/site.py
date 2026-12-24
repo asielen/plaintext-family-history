@@ -16125,9 +16125,10 @@ class _SiteBuilder:
 
     def sources_that_would_list(self, sid: str) -> set[str]:
         """Of those, the ones close enough to name this record now: of the
-        same event, or with a fact at the same small place within the years
-        "Same place and time" allows (`_near_at_place`). The workbench's
-        quick build writes them again."""
+        same event, or with a claim at the same small place within the years
+        "Same place and time" allows (`_near_at_place`). A page looks for
+        others near every claim it shows, one not accepted too, so any claim
+        counts here. The workbench's quick build writes them again."""
         if sid not in self.source_pages:
             return set()
         out = {normalize_id(str(o)) for eid in self._events_of_source(sid)
@@ -16136,9 +16137,16 @@ class _SiteBuilder:
                 'SELECT DISTINCT place_id FROM claims WHERE source_id = ? AND place_id IS NOT NULL',
                 (sid,)):
             lid = normalize_id(str(r['place_id']))
-            if self._place_is_small(lid):
-                for lo, hi in {(f[1], f[2]) for f in self._facts_at_place(lid) if f[0] == sid}:
-                    out.update(o for o, _gap in self._near_at_place(sid, lid, lo, hi, True, frozenset()))
+            mine = {(f[1], f[2]) for f in self._facts_at_place(lid) if f[0] == sid}
+            if not mine or not self._place_is_small(lid):
+                continue
+            for c in self.conn.execute(
+                    'SELECT source_id, date_min, date_max FROM claims WHERE place_id = ? '
+                    'AND source_id IS NOT NULL AND date_min IS NOT NULL', (r['place_id'],)):
+                lo, hi = _year_of(c['date_min']), _year_of(c['date_max'] or c['date_min'])
+                if lo is not None and hi is not None and any(
+                        max(a - hi, lo - b) <= 5 for a, b in mine):
+                    out.add(normalize_id(str(c['source_id'])))
         out.discard(sid)
         return {o for o in out if o in self.source_pages}
 
@@ -25728,8 +25736,8 @@ class _SiteBuilder:
     def _person_photo_rows(self, pid: str) -> list:
         """The catalog rows of the photos `pid` is in (`photo_people`),
         present files only; the person strip and gallery both read them."""
+        self._ask_catalog(pid)
         if self.photos_conn is None:
-            self._ask_catalog(pid)
             return []
         try:
             return self.photos_conn.execute(
@@ -25763,8 +25771,8 @@ class _SiteBuilder:
         `targets` (person, event or place ids), every version of the group,
         so the strip can pick its primary. Present files only."""
         wanted = {normalize_id(str(t)) for t in targets if t}
+        self._ask_catalog(*wanted)
         if self.photos_conn is None or not wanted:
-            self._ask_catalog(*wanted)
             return []
         by_key = self._catalog_rows_by_key()
         index = self._related_photo_keys()
@@ -25944,12 +25952,12 @@ class _SiteBuilder:
         and its gallery both read them, under the strips' rule
         (`_photo_strip_keep`), so a photo taken on the farm with a living
         grandchild in it stays off the shared page."""
+        if self._unit is not None and (self.workbench or self.photos_conn is None):
+            # The places and records whose photos the page would show.
+            if scope is None:
+                scope, claim_rows = self._place_scope_claims(lid)
+            self._ask_catalog(lid, *scope, *self._place_photo_sources(scope, claim_rows))
         if self.photos_conn is None:
-            if self._unit is not None:
-                # The places and records whose photos the page would show.
-                if scope is None:
-                    scope, claim_rows = self._place_scope_claims(lid)
-                self._ask_catalog(lid, *scope, *self._place_photo_sources(scope, claim_rows))
             return []
         if scope is None:
             scope, claim_rows = self._place_scope_claims(lid)
@@ -25984,7 +25992,7 @@ class _SiteBuilder:
         pictures (as the event reader lists them) and the photos marked
         `RELATED: e-…` for it."""
         view = self.event_views.get(eid)
-        if view is not None and self.photos_conn is None:
+        if view is not None:
             self._ask_catalog(eid, *(f'path:{path}' for _sid, path in view.photos))
         if view is None or self.photos_conn is None:
             return []
@@ -28146,8 +28154,8 @@ class _SiteBuilder:
         biggest face, then the path."""
         if linked or not _PIL_AVAILABLE:
             return None   # a linked preview makes no pictures (TOOLING §12)
+        self._ask_catalog(pid)
         if self.photos_conn is None:
-            self._ask_catalog(pid)
             return None
         meta = self.person_meta.get(pid)
         if meta is None or self._person_is_redacted(meta):
@@ -28863,13 +28871,13 @@ class _SiteBuilder:
             noted = self._noted_picture(ref)
             listed = None if noted else next(iter(self._listed_pictures(source)), None)
             ref = noted or listed or source
+        # By its file name, which is how the catalog finds a moved file, or
+        # by the S-id of a record that lists no picture.
+        if re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
+            self._ask_catalog(ref.strip())
+        elif ref.strip():
+            self._ask_catalog(site_changes.catalog_name_key(ref))
         if self.photos_conn is None:
-            # By its file name, which is how the catalog finds a moved file, or
-            # by the S-id of a record that lists no picture.
-            if re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
-                self._ask_catalog(ref.strip())
-            elif ref.strip():
-                self._ask_catalog(site_changes.catalog_name_key(ref))
             return None
         found = catalog_photo_named(self.photos_conn, ref, source=source)
         if listed and (found or _MISSING_PREFIX).startswith(_MISSING_PREFIX) \
@@ -31603,8 +31611,8 @@ class _SiteBuilder:
         photo). Only the photos the person's own strip may show count
         (`_photo_strip_keep`), so a shared build counts no photo it holds
         back, and none showing a living or private person."""
+        self._ask_catalog(pid)
         if self.photos_conn is None:
-            self._ask_catalog(pid)
             return {}
         counts: dict[str, int] = {}
         for r in self._photo_strip_keep(self._person_photo_rows(pid), count_unmarked=False):
