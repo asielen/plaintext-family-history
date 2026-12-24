@@ -151,6 +151,19 @@ class TestTheLongCommands(WithRecords):
         self.assertEqual((code, self.filed()), (1, list(self.SCANS)), said)
         self.assertIn('Filed 2 of 3.', said)
 
+    def test_somebody_in_them_gets_another_name_meanwhile(self):
+        """In an Obsidian vault, where a link has the name of his file in it."""
+        with open(self.archive / 'fha.yaml', 'a', encoding='utf-8') as fh:
+            fh.write('\nlinks: obsidian\n')
+        self.scans()
+        with self.waiting(lambda: None, lambda: None, f'person rename {CALEB} "Caleb Corey Hartley"'):
+            code, said = run(self.archive, f'{self.FILE_THEM} --people {CALEB} --yes')
+        self.assertEqual((code, self.filed()), (0, list(self.SCANS)), said)
+        [his] = (self.archive / 'people').rglob(f'*_{CALEB}.md')
+        for name in self.SCANS:
+            [scan] = (self.archive / 'sources').rglob(f'{name}_*.md')
+            self.assertIn(f'[[{his.stem}|Caleb', scan.read_text(encoding='utf-8'))
+
     def test_an_undo_meanwhile(self):
         """It does not touch a filing that is still at work, and takes back
         what came in between."""

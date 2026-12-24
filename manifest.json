@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "4bd8ea8b1bdaaea4fe3611efa86968914aa1d9c1f8d067dc8e03469fba581e3f",
+      "sha256": "f0aa060831153b4359675bc19ee3ec53e30576ab305efd649bcf3d0999d802b5",
       "spec_version": "2.97",
       "src": "tools/_lib.py"
     },
@@ -1814,7 +1814,7 @@
     {
       "path": ".fha/tools/process.py",
       "category": "operating",
-      "sha256": "cabeaface1563e3ba9724d9634f21d2cf925573a1989cdfad1a0d632a6de5448",
+      "sha256": "d3e9a0e54ed1aaafbdb6eb41094b8a39b25d6f7bffa7179026d89c7c74b20af8",
       "spec_version": "2.97",
       "src": "tools/process.py"
     },
@@ -2864,7 +2864,7 @@
     {
       "path": ".fha/tools/turns.py",
       "category": "operating",
-      "sha256": "750196f89d07be2ee0c69a1ee7119a838b71f8f82f90e44efe67205732f22a0a",
+      "sha256": "64d0bb7c9268e5a1dbdd0c6e16e721900f14911751c0d600b939ff7db276b2a5",
       "spec_version": "2.97",
       "src": "tools/turns.py"
     },
@@ -3019,7 +3019,7 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "6f9afcae7908ecff9b34f011b4ee042b5cd6dca806eebc38353ecd7794445775",
+      "sha256": "a7f140735a38cf9eb44db00389bcd38c7223cf5f13c548393732716f408a7a09",
       "spec_version": "2.97",
       "src": "TOOLING.md"
     },
