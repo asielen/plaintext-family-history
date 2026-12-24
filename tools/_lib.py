@@ -4552,6 +4552,10 @@ PHOTO_EXTENSIONS: frozenset[str] = PICTURE_SUFFIXES | CAMERA_RAW_SUFFIXES
 # What `fha capture` writes as the notes of a photo or scan that came with none.
 BARE_FILE_BODY = '*(no notes came with this file)*'
 
+# Why `fha capture` marks an item `needs_info: true` (SPEC §14).
+NEEDS_INFO_BARE = 'filed from a bare file; no title, date or people recorded'
+NEEDS_INFO_NO_TITLE = 'came in without a title, so its file name stands in for one'
+
 
 def jpeg_filing_name(path: str | Path) -> str:
     """The name a file coming into the archive is filed under.
