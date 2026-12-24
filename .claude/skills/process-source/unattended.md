@@ -14,6 +14,7 @@ Where the run is described (which folder, how often) belongs in a note of his ow
 
 1. `fha lint`. On exit 3, stop and report. Note the errors that are already there, so they are not mistaken for yours.
 2. List the inbox and take the oldest items first, **about 20 in one run**. What is left waits for the next run. A long run nobody can check is worse than two short ones.
+3. Leave the search index alone while you work. A sweep, a filing and a file of facts each bring it up to date themselves, once, when they end.
 
 ## What it may do
 
