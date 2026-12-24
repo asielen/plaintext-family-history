@@ -1371,22 +1371,9 @@ class ClaimPersonResolutionTests(unittest.TestCase):
         self.assertEqual(status, 'indexed')
         self.assertEqual(self._snapshot(), full)
 
-    def test_upsert_source_does_not_reread_the_file_for_its_own_decode_check(self) -> None:
-        # Audit finding: upsert_source used to read and UTF-8-decode the
-        # upserted file THREE times - once via read_text_or_report, purely
-        # to check decodability before its deletes (the text discarded),
-        # once inside _index_source's own read_record call moments later
-        # (the actual frontmatter/claims parse), and once more in
-        # _index_citations_for_file's raw-line citation scan. The first two
-        # are the SAME parse done twice for no reason and are now shared via
-        # `rec=`; the third is a legitimate separate pass (a raw errors=
-        # 'ignore' line scan for `[[...]]` tokens, run only after the fresh
-        # alias map below has this source's own reinserted stems - genuinely
-        # sequential, not the same call repeated) and is not touched here.
-        # So the fixed count is 2, down from 3 - not 1. Spies on
-        # Path.read_text itself (not read_record/read_text_or_report by
-        # name) so the count is honest regardless of which function does
-        # the actual disk read.
+    def test_upsert_source_reads_its_file_a_fixed_few_times(self) -> None:
+        # The quick update looks for the ids the file shares with another, reads
+        # the record, and scans its links: three reads, and no more.
         index.build_index(self.root, {})
         target = self.root / 'sources' / 'birth_S-1111111111.md'
         calls: list[Path] = []
@@ -1400,7 +1387,7 @@ class ClaimPersonResolutionTests(unittest.TestCase):
         with unittest.mock.patch.object(Path, 'read_text', spy):
             status = index.upsert_source(self.root, {}, 's-1111111111')
         self.assertEqual(status, 'indexed')
-        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(len(calls), 3, calls)
 
 
 _ALIAS_CLASH_PERSON = '''---
@@ -1821,8 +1808,9 @@ class IndexSchemaVersionBumpTests(unittest.TestCase):
         # places.kind bumped 20 -> 21; record_privacy bumped 21 -> 22;
         # claim_role_people bumped 22 -> 23; claims.reviewed_by bumped 23 -> 24; the
         # reader fields, copies and names as written (SPEC §14, A.6) bumped 24 -> 25;
-        # an index left empty by a rebuild that was cut short bumped 25 -> 26.)
-        self.assertEqual(index.INDEX_SCHEMA_VERSION, 26)
+        # an index left empty by a rebuild that was cut short bumped 25 -> 26; the names each
+        # file uses bumped 26 -> 27.)
+        self.assertEqual(index.INDEX_SCHEMA_VERSION, 27)
 
     def test_v6_stamped_cache_reads_as_old_schema(self) -> None:
         status, _detail = sqlite_cache_schema_status(
@@ -2000,6 +1988,30 @@ _LOOKUP_INDEXES = {
     'idx_source_people_source_id': ('source_people', 'source_id'),
     'idx_source_people_person_id': ('source_people', 'person_id'),
     'idx_search_log_person_id': ('search_log', 'person_id'),
+    'idx_persons_path': ('persons', 'path'),
+    'idx_persons_merged_into': ('persons', 'merged_into'),
+    'idx_person_files_path': ('person_files', 'path'),
+    'idx_person_variants_person_id': ('person_variants', 'person_id'),
+    'idx_person_face_tags_person_id': ('person_face_tags', 'person_id'),
+    'idx_person_external_person_id': ('person_external', 'person_id'),
+    'idx_sources_path': ('sources', 'path'),
+    'idx_source_places_source_id': ('source_places', 'source_id'),
+    'idx_source_places_place_id': ('source_places', 'place_id'),
+    'idx_source_copies_source_id': ('source_copies', 'source_id'),
+    'idx_source_named_as_source_id': ('source_named_as', 'source_id'),
+    'idx_claim_role_people_claim_id': ('claim_role_people', 'claim_id'),
+    'idx_claim_links_claim_id': ('claim_links', 'claim_id'),
+    'idx_aliases_alias': ('aliases', 'alias'),
+    'idx_aliases_canonical_id': ('aliases', 'canonical_id'),
+    'idx_citations_path': ('citations', 'path'),
+    'idx_citations_token': ('citations', 'token'),
+    'idx_names_in_sources_source_id': ('names_in_sources', 'source_id'),
+    'idx_names_in_links_path': ('names_in_links', 'path'),
+    'idx_search_log_path': ('search_log', 'path'),
+    'idx_hypotheses_path': ('hypotheses', 'path'),
+    'idx_notes_fts_path': ('notes_fts_content', 'c0'),
+    'idx_transcripts_fts_source_id': ('transcripts_fts_content', 'c0'),
+    'idx_transcripts_fts_path': ('transcripts_fts_content', 'c1'),
 }
 
 _LOOKUP_PID = 'P-1a1a1a1a1a'

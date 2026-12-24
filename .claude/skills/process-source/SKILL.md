@@ -72,6 +72,7 @@ The everyday intake path: an inbox item (a scan, a photo, a capture stub, a bund
    fha find --sounds-like "Margaret Cole"          # first given name and surname: who already has this name, with their years
    fha find --json "Margaret Cole" --kind person   # every time too: names marked private, other alphabets
    fha find --sounds-like "Cole"                   # once, before you make a new person: the surname alone
+   fha find --json "Cole" --kind person            # with it: a private person who has a middle name
    fha find --related <p-id>                       # the person's neighborhood, to disambiguate two same-named people
    ```
    - **Run the first two for every name**, also when the first has found someone: another person may have that name only as a private one. A result under a different name is someone who has the name you typed as another name.

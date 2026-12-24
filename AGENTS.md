@@ -367,7 +367,7 @@ fha find --json <ID|text>    machine-readable result list ([{id,type,label,detai
 fha find --sounds-like "NAME"   people whose names sound like NAME in any spelling, the words in any
                             order ("Margaret Cole" finds Margaret A. Cole), with their years, in about a
                             second. To look up a person, run this and --json "NAME" --kind person,
-                            both every time; before making a new person, this with the surname
+                            both every time; before making a new person, both with the surname
                             alone too, and read the notes of anyone it could be (a nickname)
 fha find --spelling-groups   surnames that sound alike (Hartley, Hartly), advisory, changes nothing
                             (Daitch-Mokotoff; Jan also finds John); a hint, never a merge

@@ -825,8 +825,8 @@ class TargetedIndexTests(unittest.TestCase):
         result = index.update_index(self.root, self.config, ids=[MARGARET])
         self.assertIn('no record of which files', result.data['fallback'])
         index_manifest_path(self.root).unlink()
-        # The older one-source update patches together a partial list.
-        self.assertEqual(index.upsert_source(self.root, self.config, 's-3m7k9n2p4q'), 'indexed')
+        # A list patched together by a write command names one file only.
+        _lib.update_path_manifest(index_manifest_path(self.root), {ROSTER_FILE: 1.0})
         result = index.update_index(self.root, self.config, changed=True)
         self.assertIn('is incomplete', result.data['fallback'])
         self.assert_equivalent()
@@ -1510,10 +1510,7 @@ class ReportRefreshTests(unittest.TestCase):
         self.assertEqual(parse_errors, [])
         self.assertEqual(self.warn_files(), [self.CENSUS])
 
-    def test_a_source_update_that_changes_its_names_is_noted_for_a_full_rebuild(self) -> None:
-        # Notes citing the source by a name it gained or lost are not re-read
-        # by the upsert (`fha index --source`), so it notes the source for
-        # the next full rebuild instead of leaving the index quietly wrong.
+    def test_a_source_update_that_changes_its_names_reads_the_notes_using_them(self) -> None:
         # A note cites the source by a name it does not have yet; the source
         # then gains that name.
         (self.root / 'notes' / 'census-reading.md').write_bytes(
@@ -1526,11 +1523,10 @@ class ReportRefreshTests(unittest.TestCase):
               'aliases: [s-4f5f215e60, 1880-census-fairview-hartley, hartleys-in-1880]')
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(index.upsert_source(self.root, self.config, 's-4f5f215e60'), 'indexed')
-        _header, entries = pending_rebuild_read(pending_rebuild_path(self.root, 'index'))
-        self.assertEqual(entries, [(self.CENSUS, index.PENDING_NAMES)])
-        with contextlib.redirect_stdout(io.StringIO()):
-            index.build_index(self.root, self.config)
         self.assertFalse(pending_rebuild_path(self.root, 'index').exists())
+        self.assertEqual(self.citing('s-4f5f215e60', 'notes/census-reading.md'), 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert_matches_full_rebuild(self, self.root, self.config)
 
     def test_a_places_file_that_will_not_read_is_warned_about_every_time(self) -> None:
         (self.root / 'places' / 'places.yaml').write_bytes(b'name: not a list\n')

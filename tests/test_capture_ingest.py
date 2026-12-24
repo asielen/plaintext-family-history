@@ -8,8 +8,13 @@ here, reusing the committed capture-samples HTML as the raw `page.html`.
 Run: py -3.14 -m pytest tests/test_capture_ingest.py -q
 """
 
+import contextlib
 import io
 import json
+import os
+import shutil
+import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,9 +24,14 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
 
 import capture
-from _lib import EXIT_CLEAN, EXIT_ERRORS, load_fha_yaml, read_record
+import index
+from _lib import (
+    EXIT_CLEAN, EXIT_ERRORS, append_research_log_entry, load_fha_yaml, open_index_db, read_record,
+)
+from index_equivalence import index_differences, index_is_fresh, index_table_rows
 
 SAMPLES = ROOT / 'tests' / 'fixtures' / 'capture-samples'
 
@@ -1243,6 +1253,425 @@ class IngestTestCase(unittest.TestCase):
         self.assertEqual(check['status'], 'warn')
         self.assertEqual(check['next_step'], 'fha capture --ingest')
         self.assertTrue(any('staged captures: 2 item' in ln for ln in res.data['lines']))
+
+
+# ── The index is updated once for a whole sweep ──────────────────────────────
+#
+# Each capture must be in `notes/research-log.md` as soon as it is filed, but
+# the index (the log's full-text row, its `search_log` rows, the list of indexed
+# files) waits for the end of the sweep (`_lib.ResearchLogSweep`). The cost tests
+# count files opened and database steps, never time.
+
+LOG = Path('notes') / 'research-log.md'
+
+
+class SweepCase(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def archive(self, name: str, *, notes: int = 5, indexed: bool = True,
+                log: bytes | None = b'# Research log\n\n- date: 2020-01-01\n  question: earlier\n  result: nil\n') -> Path:
+        root = self.tmp / name
+        (root / 'notes').mkdir(parents=True)
+        (root / 'fha.yaml').write_text('roots:\n  photos: photos\n  documents: documents\n', encoding='utf-8')
+        for i in range(notes):
+            (root / 'notes' / f'note-{i}.md').write_text(
+                f'# Note {i}\n\n' + 'Calvin Hartley kept a store in Fairview. ' * 30, encoding='utf-8')
+        if log is not None:
+            (root / LOG).write_bytes(log)
+        if indexed:
+            self.rebuild(root)
+        return root
+
+    def rebuild(self, root: Path) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.build_index(root, load_fha_yaml(root, strict=True))
+
+    def bundles(self, name: str, numbers, bad: tuple = ()) -> Path:
+        staging = self.tmp / name
+        for i in numbers:
+            bundle = staging / f'page-{i:03}'
+            bundle.mkdir(parents=True)
+            (bundle / 'page.html').write_text(f'<html><title>Page {i}</title><body>Census</body></html>',
+                                              encoding='utf-8')
+            fields = {'schema': 1, 'url': f'https://records.example/{i}', 'title': f'Census page {i}',
+                      'source_type': 'census', 'accessed': '2026-02-03'}
+            (bundle / 'capture.json').write_text('{broken' if i in bad else json.dumps(fields), encoding='utf-8')
+        return staging
+
+    def sweep(self, root: Path, staging: Path) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = capture.run_ingest(root, load_fha_yaml(root, strict=True), staging_dir=str(staging)).exit_code
+        return code, out.getvalue(), err.getvalue()
+
+    def rows(self, root: Path) -> dict:
+        rows = index_table_rows(root / '.cache' / 'index.sqlite')
+        rows.pop('meta')   # when it was built
+        return rows
+
+    def assert_same_as_rebuild(self, root: Path) -> None:
+        """The index is up to date and holds what a full rebuild writes. A
+        search logged without years has NULL there, and '' after a rebuild;
+        every reader takes the two alike, so they count as equal here."""
+        def rows() -> dict:
+            out = self.rows(root)
+            out['search_log'] = sorted(tuple(v or '' for v in row) for row in out['search_log'])
+            return out
+        self.assertTrue(index_is_fresh(root), 'the index reads as stale')
+        updated = rows()
+        self.rebuild(root)
+        self.assertEqual(index_differences(updated, rows()), [])
+
+    def questions(self, root: Path) -> list[str]:
+        conn = sqlite3.connect(root / '.cache' / 'index.sqlite')
+        try:
+            return [q for (q,) in conn.execute('SELECT question FROM search_log ORDER BY rowid')]
+        finally:
+            conn.close()
+
+
+class CostTests(SweepCase):
+    @contextlib.contextmanager
+    def counting(self):
+        """Count what the archive's size could make grow: steps the database
+        takes, times it is opened, and whole reads of the list of indexed files
+        and of the log."""
+        count = {'steps': 0, 'connections': 0, 'list': 0, 'log': 0}
+        connect, read_text, read_bytes = sqlite3.connect, Path.read_text, Path.read_bytes
+
+        def step() -> int:
+            count['steps'] += 1
+            return 0
+
+        def counted_connect(*args, **kwargs):
+            count['connections'] += 1
+            conn = connect(*args, **kwargs)
+            conn.set_progress_handler(step, 1)
+            return conn
+
+        def note(path: Path) -> None:
+            if path.name == 'index_manifest.json':
+                count['list'] += 1
+            elif path.name == LOG.name:
+                count['log'] += 1
+
+        def counted_text(path, *args, **kwargs):
+            note(path)
+            return read_text(path, *args, **kwargs)
+
+        def counted_bytes(path):
+            note(path)
+            return read_bytes(path)
+
+        with mock.patch('sqlite3.connect', counted_connect), \
+                mock.patch.object(Path, 'read_text', counted_text), \
+                mock.patch.object(Path, 'read_bytes', counted_bytes):
+            yield count
+
+    def cost(self, notes: int, bundles: int) -> dict:
+        name = f'a{notes}-{bundles}'
+        root = self.archive(name, notes=notes)
+        staging = self.bundles(name + '-staging', range(bundles))
+        with self.counting() as count:
+            code, _out, _err = self.sweep(root, staging)
+        self.assertEqual(code, EXIT_CLEAN)
+        self.assertTrue(index_is_fresh(root))
+        return count
+
+    def test_one_more_bundle_costs_the_same_in_a_larger_archive(self) -> None:
+        small_3, small_12 = self.cost(5, 3), self.cost(5, 12)
+        large_3, large_12 = self.cost(300, 3), self.cost(300, 12)
+        for few, many in ((small_3, small_12), (large_3, large_12)):
+            for what in ('connections', 'list', 'log'):
+                self.assertEqual(few[what], many[what], what)
+        per_bundle_small = (small_12['steps'] - small_3['steps']) / 9
+        per_bundle_large = (large_12['steps'] - large_3['steps']) / 9
+        self.assertLess(per_bundle_small, 100)
+        self.assertAlmostEqual(per_bundle_small, per_bundle_large, delta=5)
+
+    def test_one_search_does_not_read_every_record(self) -> None:
+        steps = []
+        for notes in (5, 300):
+            root = self.archive(f'one-{notes}', notes=notes)
+            with self.counting() as count:
+                append_research_log_entry(root, date='2026-02-03', question='Where was Calvin born?',
+                                          repository='FamilySearch', result='nil')
+            steps.append(count['steps'])
+            self.assert_same_as_rebuild(root)
+        self.assertLess(steps[1], steps[0] + 50)
+
+
+class SameResultTests(SweepCase):
+    def tree(self, folder: Path) -> dict[str, bytes]:
+        return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+
+    def check(self, *, bad: tuple = (), before=None, **archive_kwargs) -> Path:
+        """Bring five bundles in together and, in a second archive, one at a
+        time; both must end the same. Returns the first archive."""
+        together = self.archive('together', **archive_kwargs)
+        apart = self.archive('apart', **archive_kwargs)
+        for root in (together, apart):
+            if before:
+                before(root)
+        code, out, err = self.sweep(together, self.bundles('staging', range(5), bad))
+        lines, errors, codes = [], [], []
+        for i in range(5):
+            one_code, one_out, one_err = self.sweep(apart, self.bundles(f'staging-{i}', [i], bad))
+            codes.append(one_code)
+            lines += [line for line in one_out.splitlines() if not line.startswith('Ingested ')]
+            errors.append(one_err.replace(f'staging-{i}', 'staging'))
+        self.assertEqual(code, max(codes))
+        self.assertEqual(code, EXIT_ERRORS if bad else EXIT_CLEAN)
+        self.assertEqual([line for line in out.splitlines() if not line.startswith('Ingested ')], lines)
+        self.assertEqual(err, ''.join(errors))
+        self.assertEqual((together / LOG).read_bytes(), (apart / LOG).read_bytes())
+        self.assertEqual(self.tree(together / 'inbox'), self.tree(apart / 'inbox'))
+        filed = {f'page-{i:03}' for i in range(5)} - {f'page-{i:03}' for i in bad}
+        self.assertEqual({p.name for p in (self.tmp / 'staging' / '.ingested').iterdir()}, filed)
+        db = Path('.cache') / 'index.sqlite'
+        self.assertEqual((together / db).exists(), (apart / db).exists())
+        if (together / db).exists():
+            self.assertEqual(self.questions(together), self.questions(apart))
+            self.assertEqual(index_differences(self.rows(together), self.rows(apart)), [])
+            self.assertEqual(index_is_fresh(together), index_is_fresh(apart))
+        return together
+
+    def test_a_sweep_that_works(self) -> None:
+        self.assert_same_as_rebuild(self.check())
+
+    def test_a_bad_bundle_in_the_middle(self) -> None:
+        self.assert_same_as_rebuild(self.check(bad=(2,)))
+
+    def test_no_log_file_yet(self) -> None:
+        self.assert_same_as_rebuild(self.check(log=None))
+
+    def test_no_index(self) -> None:
+        root = self.check(indexed=False)
+        self.assertEqual((root / LOG).read_text(encoding='utf-8').count('result: staged inbox/'), 5)
+
+    def test_a_log_saved_in_notepad(self) -> None:
+        root = self.check(log=b'# Research log\r\n\r\n- date: 2020-01-01\r\n  question: earlier\r\n  result: nil')
+        self.assert_same_as_rebuild(root)
+
+    def test_an_entry_typed_by_hand_keeps_the_index_stale(self) -> None:
+        def type_an_entry(root: Path) -> None:
+            with open(root / LOG, 'a', encoding='utf-8', newline='') as f:
+                f.write('\n- date: 2026-01-01\n  question: by hand\n  result: nil\n')
+            later = (root / LOG).stat().st_mtime + 5
+            os.utime(root / LOG, (later, later))
+        root = self.check(before=type_an_entry)
+        self.assertFalse(index_is_fresh(root))
+
+    def test_a_damaged_index_is_said_for_each_search(self) -> None:
+        def damage(root: Path) -> None:
+            for name in ('index.sqlite-wal', 'index.sqlite-shm'):
+                (root / '.cache' / name).unlink(missing_ok=True)
+            (root / '.cache' / 'index.sqlite').write_bytes(b'not a database ' * 100)
+        with mock.patch.object(self, 'questions', lambda root: []), \
+                mock.patch.object(self, 'rows', lambda root: {}):
+            self.check(before=damage)
+
+    def test_a_note_with_a_similar_name_stays_searchable(self) -> None:
+        def add_note(root: Path) -> None:
+            (root / 'notes' / 'research').mkdir()
+            (root / 'notes' / 'research' / 'log.md').write_text('The Fairview mill', encoding='utf-8')
+            self.rebuild(root)
+        self.assert_same_as_rebuild(self.check(before=add_note))
+
+
+class StoppedSweepTests(SweepCase):
+    """`_park_ingested` runs right after a capture is filed, so it is where
+    these tests look at, or stop, a running sweep."""
+
+    def sweep_with(self, root: Path, staging: Path, at_bundle: int, act) -> tuple[int, str, str]:
+        park, seen = capture._park_ingested, []
+
+        def parked(bundle, ingested_dir):
+            park(bundle, ingested_dir)
+            seen.append(bundle.name)
+            if len(seen) == at_bundle:
+                act()
+        with mock.patch.object(capture, '_park_ingested', parked):
+            return self.sweep(root, staging)
+
+    def logged(self, root: Path) -> int:
+        return (root / LOG).read_text(encoding='utf-8').count('result: staged inbox/')
+
+    def test_each_capture_is_in_the_log_when_it_is_filed(self) -> None:
+        root, seen = self.archive('a'), []
+        self.sweep_with(root, self.bundles('s', range(5)), 3, lambda: seen.append(self.logged(root)))
+        self.assertEqual(seen, [3])
+
+    def test_a_sweep_stopped_half_way_leaves_the_index_up_to_date(self) -> None:
+        for stop in (KeyboardInterrupt, RuntimeError):
+            with self.subTest(stop=stop.__name__):
+                root = self.archive(stop.__name__)
+
+                def raise_it() -> None:
+                    raise stop('stopped')
+                with self.assertRaises(stop):
+                    self.sweep_with(root, self.bundles(f's-{stop.__name__}', range(5)), 3, raise_it)
+                self.assertEqual(self.logged(root), 3)
+                self.assertEqual(self.questions(root), ['earlier'] + [f'Census page {i}' for i in range(3)])
+                self.assert_same_as_rebuild(root)
+
+    def test_after_a_power_cut_the_next_command_reads_the_log_again(self) -> None:
+        for log in (b'# Research log\n', None):
+            with self.subTest(log=log):
+                name = 'cut' if log else 'cut-no-log'
+                root = self.archive(name, log=log)
+                staging = self.bundles(name + '-staging', range(5))
+                child = (
+                    'import os, sys\n'
+                    'from pathlib import Path\n'
+                    f'sys.path.insert(0, {str(ROOT / "tools")!r})\n'
+                    'import capture\n'
+                    'from _lib import load_fha_yaml\n'
+                    'root = Path(sys.argv[1])\n'
+                    'park, seen = capture._park_ingested, []\n'
+                    'def parked(*args):\n'
+                    '    park(*args)\n'
+                    '    seen.append(1)\n'
+                    '    if len(seen) == 3:\n'
+                    '        os._exit(9)\n'     # no `finally`, no closing of files: the process is gone
+                    'capture._park_ingested = parked\n'
+                    'capture.run_ingest(root, load_fha_yaml(root, strict=True), staging_dir=sys.argv[2])\n')
+                run = subprocess.run([sys.executable, '-c', child, str(root), str(staging)], capture_output=True)
+                self.assertEqual(run.returncode, 9, run.stderr)
+                self.assertEqual(self.logged(root), 3)
+                # What he sees, and what he sees after editing a note by hand, are the same.
+                self.assertIn('index may be stale', self.reader_says(root))
+                # The next sweep may not call the log read either: three searches are still missing.
+                self.assertEqual(self.sweep(root, staging)[0], EXIT_CLEAN)
+                self.assertIn('index may be stale', self.reader_says(root))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    result = index.update_index(root, load_fha_yaml(root), changed=True)
+                self.assertEqual(result.data['mode'], 'targeted')
+                self.assertEqual(self.questions(root), [f'Census page {i}' for i in range(5)])
+                self.assertEqual(self.reader_says(root), '')
+                self.assert_same_as_rebuild(root)
+
+    def reader_says(self, root: Path) -> str:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            open_index_db(root, ('search_log',)).close()
+        return err.getvalue()
+
+    def test_an_index_rebuilt_during_the_sweep_lists_no_search_twice(self) -> None:
+        root = self.archive('a')
+        self.sweep_with(root, self.bundles('s', range(5)), 3, lambda: self.rebuild(root))
+        self.assertEqual(self.questions(root), ['earlier'] + [f'Census page {i}' for i in range(3)])
+        self.assertFalse(index_is_fresh(root))
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.update_index(root, load_fha_yaml(root), changed=True)
+        self.assertEqual(len(self.questions(root)), 6)
+        self.assert_same_as_rebuild(root)
+
+    def check_each_search_once(self, root: Path, out: str) -> None:
+        """No search is listed twice, the captures filed after the other
+        command are not called "in the index", and the index is either right
+        or reads as stale and is put right by `fha index --changed`."""
+        questions = self.questions(root)
+        self.assertEqual(len(questions), len(set(questions)), questions)
+        said = out.count('Logged the search in the index')
+        self.assertEqual(said + out.count('Logged the search in notes/research-log.md'), 5)
+        self.assertEqual(said, len(questions) - 1)     # `earlier` was there before
+        if len(questions) < 6:
+            self.assertFalse(index_is_fresh(root))
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.update_index(root, load_fha_yaml(root), changed=True)
+        self.assertEqual(self.questions(root), ['earlier'] + [f'Census page {i}' for i in range(5)])
+        self.assert_same_as_rebuild(root)
+
+    def test_a_note_saved_by_another_command_during_the_sweep(self) -> None:
+        # Updating any note reads the whole log again, and does not say so in
+        # the list of indexed files.
+        root = self.archive('a')
+
+        def save_a_note() -> None:
+            (root / 'notes' / 'discoveries.md').write_text('- A made-up find\n', encoding='utf-8')
+            index.update_index(root, load_fha_yaml(root), paths=['notes/discoveries.md'])
+        _code, out, _err = self.sweep_with(root, self.bundles('s', range(5)), 3, save_a_note)
+        self.check_each_search_once(root, out)
+
+    def test_a_rebuild_that_listed_its_files_before_the_sweep(self) -> None:
+        root = self.archive('a')
+        listed = index.record_path_manifest(root)
+
+        def rebuild() -> None:
+            with mock.patch.object(index, 'record_path_manifest', lambda _root: listed):
+                self.rebuild(root)
+        _code, out, _err = self.sweep_with(root, self.bundles('s', range(5)), 3, rebuild)
+        self.check_each_search_once(root, out)
+
+    def test_an_update_that_commits_just_as_the_sweep_ends(self) -> None:
+        # Its rows are in the index; its list of files is written a moment later.
+        root, later = self.archive('a'), []
+
+        def update() -> None:
+            with mock.patch.object(index, 'update_path_manifest', lambda *args: later.append(args)):
+                index.update_index(root, load_fha_yaml(root), changed=True)
+        _code, out, _err = self.sweep_with(root, self.bundles('s', range(5)), 5, update)
+        for args in later:
+            index.update_path_manifest(*args)
+        self.assertTrue(later)
+        self.assertTrue(index_is_fresh(root))
+        self.check_each_search_once(root, out)
+
+    def test_no_other_command_can_change_the_index_while_the_log_is_marked_as_read(self) -> None:
+        # A rebuild between the check and the mark could leave later searches
+        # out of an index that reads as up to date.
+        import _lib
+        root, write, locked = self.archive('a'), _lib.write_path_manifest, []
+
+        def write_list(*args) -> None:
+            conn = sqlite3.connect(root / '.cache' / 'index.sqlite', timeout=0)
+            try:
+                conn.execute('BEGIN IMMEDIATE')
+                locked.append(False)
+            except sqlite3.OperationalError:
+                locked.append(True)
+            finally:
+                conn.close()
+            write(*args)
+        with mock.patch.object(_lib, 'write_path_manifest', write_list):
+            self.sweep(root, self.bundles('s', range(5)))
+        self.assertEqual(locked, [True])
+        self.assert_same_as_rebuild(root)
+
+    def test_an_entry_typed_during_the_sweep_keeps_the_index_stale(self) -> None:
+        root = self.archive('a')
+
+        def type_an_entry() -> None:
+            with open(root / LOG, 'a', encoding='utf-8', newline='') as f:
+                f.write('\n- date: 2026-01-01\n  question: by hand\n  result: nil\n')
+            later = (root / LOG).stat().st_mtime + 5
+            os.utime(root / LOG, (later, later))
+        self.sweep_with(root, self.bundles('s', range(5)), 3, type_an_entry)
+        self.assertFalse(index_is_fresh(root))
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.update_index(root, load_fha_yaml(root), changed=True)
+        self.assertIn('by hand', self.questions(root))
+        self.assert_same_as_rebuild(root)
+
+    def test_an_index_that_fails_at_the_end_is_said_and_reads_as_stale(self) -> None:
+        root = self.archive('a')
+        db = root / '.cache' / 'index.sqlite'
+
+        def damage() -> None:
+            for name in ('index.sqlite-wal', 'index.sqlite-shm'):
+                (root / '.cache' / name).unlink(missing_ok=True)
+            shutil.copy(db, self.tmp / 'kept.sqlite')
+            db.write_bytes(b'not a database ' * 100)
+        code, _out, err = self.sweep_with(root, self.bundles('s', range(5)), 3, damage)
+        self.assertEqual(code, EXIT_CLEAN)
+        self.assertEqual(self.logged(root), 5)
+        self.assertIn('Run `fha index --changed`', err)
+        shutil.copy(self.tmp / 'kept.sqlite', db)
+        self.assertFalse(index_is_fresh(root))
 
 
 if __name__ == '__main__':
