@@ -18,7 +18,8 @@ Checks (in order):
                   PyAV as ffprobe's fallback for `fha media probe`)
   5. Index freshness    (.cache/index.sqlite vs newest record mtime)
   6. Photoindex freshness  (.cache/photos.sqlite vs photos root mtime)
-  7. Lint summary       (E/W counts, import-and-call, no shell-out)
+  7. Lint summary       (E/W counts of the last whole check, or of one run now;
+                         import-and-call, no shell-out)
   8. Inbox aging        (items older than 14 days)
   8b. Staged captures   (browser-companion bundles waiting for `fha capture --ingest`)
   8c. A filing cut short (`fha process` with many files, ended part way)
@@ -1975,8 +1976,11 @@ def _legacy_doctor_report_before_next_step_audit(archive_root: Path, fha_config:
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
-def run_doctor(archive_root: Path, fha_config: dict) -> Result:
+def run_doctor(archive_root: Path, fha_config: dict, live: bool = False) -> Result:
     """Run all health checks and return a structured `Result` (no printing).
+
+    The lint summary comes from the last whole check when one is kept and a
+    new one would take long (`last_check`); `live` checks every record now.
 
     Per the structured-result contract (_lib.py), this compute layer gathers two
     things and returns them in the Result for `_cmd_doctor` to render:
@@ -1987,6 +1991,8 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
       - data['checks']: each check as {id, status, detail, next_step}, so a
         headless consumer can read the health report as data instead of parsing
         text.
+      - data['last_check']: when that check ended and whether it ran now;
+        None when it could not run.
     The 0/1/2 exit-code ladder (clean / warnings / errors) becomes the Result's
     exit_code. Doctor performs no archive mutations, so `changed` stays empty.
     """
@@ -2453,21 +2459,36 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     lines.append('')
 
     e018_findings: list = []
+    check_info: dict | None = None
     try:
-        from lint import run_lint_silent
-        with heavy_run_lock_or_busy(archive_root, 'fha doctor') as busy:
-            if busy:
-                raise _LintSkipped(busy)
-            n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
+        import last_check
+        kept = None if live else last_check.kept_for_today(archive_root)
+        if kept is not None:
+            n_errors = sum(1 for f in kept.findings if f.severity == 'E')
+            n_warnings = sum(1 for f in kept.findings if f.severity == 'W')
+            e018_findings = [f for f in kept.findings if f.code == 'E018']
+            check_info = kept.as_dict()
+        else:
+            from lint import run_lint_silent
+            with heavy_run_lock_or_busy(archive_root, 'fha doctor') as busy:
+                if busy:
+                    raise _LintSkipped(busy)
+                n_errors, n_warnings, e018_findings = run_lint_silent(archive_root, fha_config)
+            check_info = last_check.checked_now()
         symbol = _OK if n_errors == 0 else _BAD
-        action = 'no action needed' if n_errors == 0 and n_warnings == 0 else f'run `{lint_cmd}` for details'
+        outdated = kept is not None and bool(last_check.out_of_date(kept))
+        clean = n_errors == 0 and n_warnings == 0 and not outdated
+        action = 'no action needed' if clean else f'run `{lint_cmd}` for details'
         lines.append(f'lint: E:{n_errors} W:{n_warnings}  {symbol}  next: {action}')
-        checks.append({'id': 'lint', 'status': 'ok' if n_errors == 0 else 'error',
+        if kept is not None:
+            lines.append(f'  {last_check.describe(kept, lint_cmd)}')
+        checks.append({'id': 'lint', 'status': ('error' if n_errors else
+                                                'warn' if outdated else 'ok'),
                        'detail': f'E:{n_errors} W:{n_warnings}',
-                       'next_step': None if (n_errors == 0 and n_warnings == 0) else lint_cmd})
+                       'next_step': None if clean else lint_cmd})
         if n_errors > 0:
             worst = max(worst, EXIT_ERRORS)
-        elif n_warnings > 0:
+        elif not clean:
             worst = max(worst, EXIT_WARNINGS)
     except _LintSkipped as skipped:
         lines.append(f'lint: {_WARN} {_lint_skipped_text(skipped)}  next: run `{lint_cmd}` when it finishes')
@@ -2681,7 +2702,7 @@ def run_doctor(archive_root: Path, fha_config: dict) -> Result:
     return Result(
         ok=(worst not in (EXIT_ERRORS, EXIT_FAILURE)),
         exit_code=worst,
-        data={'checks': checks, 'lines': lines, 'counts': counts},
+        data={'checks': checks, 'lines': lines, 'counts': counts, 'last_check': check_info},
     )
 
 
@@ -2700,6 +2721,7 @@ _CLI_DESCRIPTION = """\
 Check that the tools, dependencies, and file paths are all wired correctly.
 
   fha doctor
+  fha doctor --live    Check every record now, however long it takes
 
 Run this when something's broken, or when setting up on a new machine. Safe on a
 fresh archive: missing caches are warnings, not errors."""
@@ -2714,6 +2736,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument('--root', metavar='PATH', help='Archive root')
+    p.add_argument('--live', action='store_true',
+                   help='Check every record now instead of showing what the last whole check found')
     p.set_defaults(func=_run_doctor)
 
 
@@ -2734,7 +2758,7 @@ def _run_doctor(args: argparse.Namespace) -> int:
         print(f'ERROR: fha.yaml: {exc}', file=sys.stderr)
         return EXIT_ERRORS
 
-    return _cmd_doctor(run_doctor(archive_root, fha_config))
+    return _cmd_doctor(run_doctor(archive_root, fha_config, live=getattr(args, 'live', False)))
 
 
 def _standalone_main(argv: list[str] | None = None) -> int:
@@ -2744,6 +2768,7 @@ def _standalone_main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument('--root', metavar='PATH', help='Archive root')
+    parser.add_argument('--live', action='store_true')
     args = parser.parse_args(argv)
     return _run_doctor(args)
 
