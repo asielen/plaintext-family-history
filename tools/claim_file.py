@@ -374,7 +374,8 @@ class _Drafts:
         there = find_person_record_path(self.root, noted) if noted else None
         if there is not None:
             name = record_display_names(self.root, [noted]).get(noted, given['name'])
-            record.people.append({'label': label, 'id': noted, 'name': name, 'new': False, 'path': there})
+            record.people.append({**given, 'label': label, 'id': noted, 'name': name, 'new': False,
+                                  'line': node.start_mark.line + 1, 'path': there})
             return noted
         if noted:
             self.not_elsewhere(fields['id'], noted, 'as a person')
@@ -412,16 +413,25 @@ class _Drafts:
         person of this file. The comparison is that of `fha find
         --sounds-like`. The same name is caught in `person`; a close one is
         often somebody else, so it holds nothing back. Returns what is to be
-        said when the index cannot tell."""
-        new = [(r, person) for r in self.records if r.state == 'new' for person in r.people if person['new']]
+        said when the index cannot tell.
+
+        People of this file whom the index has not read count as new here,
+        though their files are there: they were made by a run that was killed
+        before it could say anything about them."""
+        new = [(r, person) for r in self.records for person in r.people if r.state == 'new' or not person['new']]
         if not new:
             return None
         conn, current = self.index()
         try:
+            if conn is not None:
+                new = [(r, person) for r, person in new if person['new'] or not conn.execute(
+                    'SELECT 1 FROM persons WHERE id = ?', (normalize_id(person['id']),)).fetchone()]
             close = None if conn is None else close_names(
                 self.root, conn, [person['name'] for _r, person in new], _CLOSE_NAMES)
         except sqlite3.Error:
             close = None
+        if not new:
+            return None
         self.close_among(new)
         if close is None:
             return ('There is no search index to read, so the new names were not compared with those in the '

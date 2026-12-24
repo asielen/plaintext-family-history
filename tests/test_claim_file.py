@@ -769,6 +769,33 @@ class StoppedAndRunAgainTests(_Case):
                 rc, said = self.run_file(path)          # and then there is nothing left to say
                 self.assertNotIn('search index', said)
 
+    def test_close_names_are_said_after_a_killed_run(self) -> None:
+        """A killed run says nothing. Whatever it had written, the next run
+        says every line about close names, and the one after that none."""
+        class Killed(BaseException):
+            pass
+        case = CloseNamesTests()
+        rc, said = self.run_file(self.drafts(case.KEMPS))
+        whole = case.kemps(said)
+        self.assertEqual((rc, len(whole)), (0, 4), said)
+        for stop_at in range(1, 9):                     # the file, five people, two sources
+            with self.subTest(stop_at=stop_at):
+                self.root = self.copy(f'said{stop_at}')
+                path, real, count = self.drafts(case.KEMPS), claim_file.write_text_exact_atomic, [0]
+
+                def write(target, text):
+                    real(target, text)
+                    count[0] += 1
+                    if count[0] == stop_at:
+                        raise Killed
+                with mock.patch.object(claim_file, 'write_text_exact_atomic', write), \
+                        mock.patch.object(Path, 'unlink', lambda *a, **k: None), self.assertRaises(Killed):
+                    self.run_file(path)
+                rc, said = self.run_file(path)
+                self.assertEqual((rc, sorted(case.kemps(said))), (0, sorted(whole)), said)
+                rc, said = self.run_file(path)
+                self.assertEqual((rc, case.kemps(said)), (0, []), said)
+
     def test_an_index_that_cannot_catch_up_is_not_called_up_to_date(self) -> None:
         path = self.drafts(CENSUS_RECORD)
         (self.root / '.cache' / 'index.sqlite').unlink()
