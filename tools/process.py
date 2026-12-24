@@ -150,8 +150,9 @@ are found the user is asked whether they are *one* source (shared S-id) or
 #    _document_keyword_undo      - the undo step that restores those bytes
 #    _refuse_half_written       - a photo an earlier change left half written stays put
 #    _refuse_if_document_belongs_elsewhere - the embedded-ID preflight for companions
-#    _listing_in_documents / _refuse_listed_back - who lists a file filed where it lies already;
-#                                  a back that another record lists stays where it is
+#    _listing_where_they_lie / _records_of - who lists a file that lies in the archive already
+#    _why_on_record            - one that a record lists is not filed again
+#    _refuse_listed_back       - a back that another record lists stays where it is
 #    _open_backup                - the run's safety-copy policy, announced (TOOLING §13f)
 #    _flush_backup_messages      - print its notices (warnings to stderr)
 #    _read_source_keyword        - the FIRST S-id embedded in a photo, or None
@@ -1369,12 +1370,39 @@ def _refuse_if_document_belongs_elsewhere(path: Path, sid: str | None, *, role: 
         f'`{_fha(f"find {shown}")}` to see the record it belongs to. Nothing was changed.')
 
 
-def _listing_in_documents(archive_root: Path, fha_config: dict, paths: Iterable[Path]) -> dict:
+def _listing_where_they_lie(archive_root: Path, fha_config: dict, paths: Iterable[Path]) -> dict:
     """`_who_lists`, by path as listed, for those of `paths` that lie in the
-    documents folder. What still waits in the inbox is on no record."""
-    documents = resolve_path('documents', fha_config, archive_root)
-    aliases = [path_to_alias(p, 'documents', fha_config, archive_root) for p in paths if _is_under(p, documents)]
+    documents folder or the photo library. What waits in the inbox is on no record."""
+    aliases = [alias for path in paths if (alias := _listed_as(archive_root, fha_config, path)) is not None]
     return _who_lists(archive_root, aliases) if aliases else {}
+
+
+def _listed_as(archive_root: Path, fha_config: dict, path: Path) -> str | None:
+    """How a record lists a file that lies in the archive, or None for one that waits in the inbox."""
+    if _is_under(path, resolve_path('inbox', fha_config, archive_root)):
+        return None
+    return next((path_to_alias(path, root, fha_config, archive_root) for root in ('documents', _PHOTO_DIR)
+                 if _is_under(path, resolve_path(root, fha_config, archive_root))), None)
+
+
+def _records_of(archive_root: Path, fha_config: dict, path: Path, listing: dict) -> list[str]:
+    """The records that list this very file."""
+    return [_rel(record, archive_root)
+            for record, spelled in listing.get(_listed_as(archive_root, fha_config, path), ())
+            if any(not _is_another_file(resolve_path(s, fha_config, archive_root), path) for s in spelled or ())]
+
+
+def _why_on_record(archive_root: Path, fha_config: dict, paths: Iterable[Path], listing: dict) -> str | None:
+    """Why these are not filed: a record lists one of them already, by hand it
+    may be, so that nothing in the file or its name says so. A name that
+    carries an id is judged by that id (`_id_to_file_again`)."""
+    for path in paths:
+        if _filename_has_source_id(path) is None and (
+                records := _records_of(archive_root, fha_config, path, listing)):
+            return (f'{_typed_path(path, fha_config, archive_root)} has a source already: '
+                    f'it is listed in {" and ".join(records)}. Filing it would make a second source of it. '
+                    'Nothing was changed.')
+    return None
 
 
 def _refuse_listed_back(archive_root: Path, fha_config: dict, front: Path, back: Path, listing: dict) -> None:
@@ -1382,7 +1410,7 @@ def _refuse_listed_back(archive_root: Path, fha_config: dict, front: Path, back:
 
     The other record would point at nothing once the back is renamed. A record
     typed by hand can list a file that carries no id, in its name or inside it,
-    so the records are asked as well (`listing`, from `_listing_in_documents`)."""
+    so the records are asked as well (`listing`, from `_listing_where_they_lie`)."""
     alias = path_to_alias(back, 'documents', fha_config, archive_root)
     if listing.get(alias):
         raise ProcessError(
@@ -3271,7 +3299,7 @@ def process_document(
             on_disk, None if source_type == _DEFAULT_DOCUMENT_TYPE else source_type)
         back_notes = _find_sidecar(back_sibling) if back_sibling is not None else None
     if listing is None:
-        listing = _listing_in_documents(archive_root, fha_config, [p for p in (on_disk, back_sibling) if p])
+        listing = _listing_where_they_lie(archive_root, fha_config, [p for p in (on_disk, back_sibling) if p])
     if back_sibling is not None:
         _refuse_listed_back(archive_root, fha_config, on_disk, back_sibling, listing)
     if back_sibling is not None and back_sibling.exists():
@@ -6267,10 +6295,19 @@ def _attach_more_engine(
     # beside its documents when they sit in a folder the human made; else
     # into documents/{type}/.
     first_move = None
+    old_alias = path_to_alias(more_file, 'documents', fha_config, archive_root)
+    listing: dict = {}
+
+    def who_lists(alias: str) -> dict:
+        # The records are asked once, for the first file and for this one.
+        if alias not in listing:
+            listing.update(_who_lists(archive_root, [alias, old_alias] if was_filed else [alias], record_path))
+        return listing
+
     if more_file.parent.resolve() == documents_root.resolve():
         dest_dir, first_move = _documents_home_for_existing_source(
             archive_root, fha_config, record_path, meta_for_check, record_text_for_check,
-            sid, adding=1, anchor=primary_path, tell=_say_it_takes_long)
+            sid, adding=1, anchor=primary_path, listed=lambda alias: bool(who_lists(alias)[alias]))
         new_path = dest_dir / new_name
     else:
         new_path = more_file.with_name(new_name)
@@ -6422,8 +6459,7 @@ def _attach_more_engine(
 
     follow: list[_AlsoLists] = []
     if was_filed and needs_move:
-        old_alias = path_to_alias(more_file, 'documents', fha_config, archive_root)
-        follow = _records_that_follow(archive_root, fha_config, _who_lists(archive_root, [old_alias], record_path),
+        follow = _records_that_follow(archive_root, fha_config, who_lists(old_alias),
                                       [(old_alias, more_file, new_alias)])
 
     more_dest_display = (new_name if new_path.parent == more_file.parent
@@ -8028,7 +8064,7 @@ class _BatchRun:
         self.previewed: set[str] = set()
         self.keywords: dict[str, tuple[int, int, list[str]]] = {}
         self.no_exiftool: str | None = None
-        self.filed_already: list[str] = []          # the items' files in the documents folder, as listed
+        self.filed_already: list[str] = []          # the items' files that lie in the archive, as listed
         self.kept: list[Path] = []                  # where the originals of the item in hand are kept
         self.claimed: dict[str, _BatchItem] = {}    # a place a file goes to -> the item that takes it
 
@@ -8045,7 +8081,7 @@ class _BatchRun:
         self.names_now()
         aliases = list(aliases)
         if missing := {a: [] for a in (*self.filed_already, *aliases) if a not in self.lists}:
-            for record, alias, spelled in records_listing(self.archive_root, missing):
+            for record, alias, spelled in records_listing(self.archive_root, missing, tell=_say_it_takes_long):
                 missing[alias].append((record, spelled))
             self.lists |= missing
         return {alias: self.lists[alias] for alias in aliases}
@@ -8515,9 +8551,10 @@ def _why_a_double(args: argparse.Namespace, item: _BatchItem, going: dict[Path, 
         if (photo := photo_of_exiftool_tmp(copy)) is not None:
             return leftover_words(photo, f' and file {photo.name}')
     loose = _copies_with_no_source(item, going, fha_config, archive_root) if item.kind != 'folder' else []
-    if loose and len(loose) == len(copies):
+    in_inbox = _is_under(item.path, resolve_path('inbox', fha_config, archive_root))
+    if in_inbox and loose and len(loose) == len(copies):
         return f'{why}. {_file_the_copies(args, item, copies, archive_root, fha_config)}'
-    if loose:
+    if loose and len(loose) < len(copies):
         sid = next(sid for copy in copies if (sid := _source_id_of(copy, fha_config, archive_root)))
         add = ', then '.join(
             '`' + _fha(f'process {sid} --more {shell_quote(_typed_path(copy, fha_config, archive_root))} '
@@ -8564,11 +8601,12 @@ def _file_the_copies(args: argparse.Namespace, item: _BatchItem, copies: list[Pa
 
 
 def _say_he_has_it(args: argparse.Namespace, path: Path, back: Path | None, archive_root: Path,
-                   fha_config: dict) -> None:
+                   fha_config: dict) -> dict:
     """Say of a file named by itself that he has it already, and in which
     source, before anything is written. A pile leaves such a file where it is
     and says to name it by itself, so here filing goes on. It may still be
-    refused, so nothing here says that it is filed."""
+    refused, so nothing here says that it is filed. Returns who lists it, its
+    back and the copies (`_who_lists`), so that the records are asked once."""
     item = _BatchItem(path, _typed_path(path, fha_config, archive_root), files=[path, *([back] if back else [])])
     held = HeldFiles(archive_root, fha_config, resolve_path('inbox', fha_config, archive_root),
                      inbox=False, every_kind=True)
@@ -8577,24 +8615,25 @@ def _say_he_has_it(args: argparse.Namespace, path: Path, back: Path | None, arch
         _look_for_copies(item, held)
     finally:
         held.close()
-    if not item.copies:
-        return
     copies = list(dict.fromkeys(item.copies.values()))
-    aliases = {at: path_to_alias(at, root, fha_config, archive_root) for at in [path, *copies]
-               for root in ('documents', _PHOTO_DIR) if _is_under(at, resolve_path(root, fha_config, archive_root))}
-    listing = _who_lists(archive_root, aliases.values()) if aliases else {}
-    records = {at: [_rel(record, archive_root) for record, spelled in listing[alias] if spelled]
-               for at, alias in aliases.items()}
+    listing = _listing_where_they_lie(archive_root, fha_config, [*item.files, *copies])
+    if not copies:
+        return listing
+    records = {at: _records_of(archive_root, fha_config, at, listing) for at in [path, *copies]}
     for one, copy in item.copies.items():
         print(f'Note: {_typed_path(one, fha_config, archive_root)} is {_same_as_words(one, copy, {}, archive_root)}.'
-              + (f' It is listed in {" and ".join(records[copy])}.' if records.get(copy) else ''))
+              + (f' It is listed in {" and ".join(records[copy])}.' if records[copy] else ''))
     sid = _filename_has_source_id(path)
-    if records.get(path) or (sid and _find_record_for_sid(archive_root, sid) is not None):
+    loose = not any(records[copy] for copy in copies)
+    if records[path] or (sid and _find_record_for_sid(archive_root, sid) is not None):
         print('This one has a source already, so there is nothing to file.')
-        return
-    print('If you file this one as well, you have the same file twice.'
-          + (f' {_file_the_copies(args, item, copies, archive_root, fha_config)}'
-             if len(item.copies) == len(item.files) and not any(map(records.get, copies)) else ''))
+    elif loose and _listed_as(archive_root, fha_config, path) is not None:
+        print('No record lists either of them yet.')    # each would send him to the other
+    else:
+        print('If you file this one as well, you have the same file twice.'
+              + (f' {_file_the_copies(args, item, copies, archive_root, fha_config)}'
+                 if loose and len(item.copies) == len(item.files) else ''))
+    return listing
 
 
 def _show_item(number: int, item: _BatchItem, archive_root: Path) -> None:
@@ -8732,9 +8771,8 @@ def process_batch(args: argparse.Namespace) -> int:
                 print(f'Looking at {files} {"file" if files == 1 else "files"} and comparing '
                       f'{"it" if files == 1 else "them"} with your archive...', flush=True)
             _RUN = _BatchRun(archive_root, fha_config, people)
-            documents = resolve_path('documents', fha_config, archive_root)
-            _RUN.filed_already = [path_to_alias(p, 'documents', fha_config, archive_root)
-                                  for item in items for p in item.files if _is_under(p, documents)]
+            _RUN.filed_already = [alias for item in items for p in item.files
+                                  if (alias := _listed_as(archive_root, fha_config, p)) is not None]
             answer, ready, told = _preview_and_ask(args, items, skipped, archive_root, fha_config)
             if answer is not None:
                 return answer
@@ -8865,6 +8903,12 @@ def _preview_and_ask(
         for item in items:
             if why := _filed_apart(args, archive_root, fha_config, item.path):
                 skipped.append((item.name, why))
+                continue
+            named = [item.path, *item.members] if item.files and item.kind != 'folder' else []
+            if why := _why_on_record(archive_root, fha_config, named,
+                                     _listing_where_they_lie(archive_root, fha_config, named)):
+                skipped.append((item.name, why))
+                held.turn_over(item.files)
                 continue
             said = _look_for_copies(item, held)
             held.turn_over(item.files)
@@ -9950,10 +9994,15 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
         if dest is not None:
             _refuse_dest_for(archive_root, fha_config, file_path, relocate_type, dest,
                              rule=rule_used)
-        if item is None and not args.more:
+        listing: dict = {}
+        if not args.more:
             back = None if classify_asset(file_path, fha_config, archive_root, source_type=relocate_type) == 'photo' \
                 else _find_back_sibling(file_path, relocate_type)
-            _say_he_has_it(args, file_path, back, archive_root, fha_config)
+            named = [file_path, *(item.members if item is not None else ())]
+            listing = (_say_he_has_it(args, file_path, back, archive_root, fha_config) if item is None else
+                       _listing_where_they_lie(archive_root, fha_config, [*named, *([back] if back else [])]))
+            if why := _why_on_record(archive_root, fha_config, named, listing):
+                raise ProcessError(why)
         with_dest = functools.partial(
             _into_another_folder, args, pre_move_path, item, archive_root, fha_config) if offer_dest else None
         file_path, sidecar_path, relocate_undo = _relocate_from_inbox(
@@ -10097,8 +10146,6 @@ def _file_this(args: argparse.Namespace, item: _BatchItem | None, archive_root: 
                 else:
                     back_src = _find_back_sibling(pre_move_path, relocate_type)
                     back_original_name = back_notes = None
-                    listing = _listing_in_documents(
-                        archive_root, fha_config, [p for p in (pre_move_path, back_src) if p])
                     if back_src is not None:
                         _refuse_listed_back(archive_root, fha_config, pre_move_path, back_src, listing)
                         on_disk = real_path or file_path

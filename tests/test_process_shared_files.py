@@ -270,19 +270,53 @@ class TheOtherMoves(SharedBase):
         self.assert_agree()
         self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
 
-    def test_a_document_filed_where_it_lies(self):
-        for names in ([self.LOOSE], [self.LOOSE, 'documents/Trip/two.txt', '--yes']):
-            with self.subTest(names=names):
-                self.start_again()
-                b = self.listed_by_hand()
-                self.file('documents/Trip/two.txt', b'two')
-                before = photograph(self.archive)
-                code, out, err = self.run_cli(*names, '--type', 'letter')
-                self.assertEqual(code, EXIT_CLEAN, out + err)
-                self.assertIn(f'bradford_{OTHER}.md', out)
-                self.assertNotEqual(self.lists(b), [self.LOOSE])
-                self.assert_agree()
-                self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
+    def test_a_document_that_a_record_lists_by_hand_is_not_filed_again(self):
+        """Its name has no id, so only the record says so, copy or no copy."""
+        for copy in (False, True):
+            for names in ([self.LOOSE], [str(self.archive / self.LOOSE)]):
+                for more in ([], ['--dry-run']):
+                    with self.subTest(copy=copy, names=names, more=more):
+                        self.start_again()
+                        self.listed_by_hand()
+                        if copy:
+                            self.file('documents/Trip/copy.txt', b'a page')
+                        names = [self.LOOSE] if names == [self.LOOSE] else [str(self.archive / self.LOOSE)]
+                        before = photograph(self.archive)
+                        code, out, err = self.run_cli(*names, *more)
+                        self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, before), out + err)
+                        self.assertIn(f'it is listed in sources/census/bradford_{OTHER}.md', err)
+                        self.assertEqual('there is nothing to file' in out, copy)
+
+    def test_a_photo_that_a_record_lists_by_hand_is_not_filed_again(self):
+        self.listed_by_hand('photos/Trip/farm.png')
+        before = photograph(self.archive)
+        for names in (['photos/Trip/farm.png'], ['photos/Trip/*', '--yes']):
+            code, out, err = self.run_cli(*names)
+            self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, before))
+            self.assertIn(f'it is listed in sources/census/bradford_{OTHER}.md', out + err)
+
+    def test_a_pile_leaves_such_a_file_and_files_the_others(self):
+        b = self.listed_by_hand()
+        self.file('documents/loose/copy.txt', b'a page')
+        self.file('documents/Trip/two.txt', b'two')
+        for more, count in ((['--dry-run'], 1), (['--yes'], 2)):
+            code, out, err = self.run_cli('documents/Trip/*', *more)
+            self.assertEqual((code, len(self.records())), (EXIT_WARNINGS, count), out + err)
+            left = out.split('Left where it is')[1]
+            self.assertIn(self.LOOSE, left)
+            self.assertIn(f'it is listed in sources/census/bradford_{OTHER}.md', left)
+            self.assertNotIn('copy.txt', out)
+        self.assertEqual(self.lists(b), [self.LOOSE])
+        self.assert_agree()
+
+    def test_a_file_that_kept_the_id_of_a_lost_source(self):
+        """It is filed again under that id, and the other record follows it."""
+        name = f'documents/page_{THIRD}.txt'
+        b = self.listed_by_hand(name)
+        code, out, err = self.run_cli(name, '--type', 'letter')
+        self.assertEqual(code, EXIT_CLEAN, out + err)
+        self.assertEqual(self.lists(b), [f'documents/letter/page_{THIRD}.txt'])
+        self.assert_agree()
 
     def test_a_folder_filed_where_it_lies(self):
         names = [f'documents/Trip/{name}.txt' for name in ('one', 'two')]
@@ -322,8 +356,9 @@ class TheOtherMoves(SharedBase):
         with (mock.patch.object(process, 'between_two_parts', others),
               mock.patch.object(process, 'turns_had', lambda: turns[0])):
             code, out, err = self.run_cli('documents/Trip/*', '--yes')
-        self.assertEqual((code, turns), (EXIT_CLEAN, [1]), out + err)
-        self.assertNotEqual(self.lists(self.b), ['documents/Trip/two.txt'])
+        self.assertEqual((code, turns), (EXIT_ERRORS, [1]), out + err)
+        self.assertIn('documents/Trip/two.txt has a source already', out)
+        self.assertEqual((len(self.records()), self.lists(self.b)), (2, ['documents/Trip/two.txt']))
         self.assert_agree()
 
     def test_a_pile_asks_the_records_once(self):
@@ -331,9 +366,9 @@ class TheOtherMoves(SharedBase):
             self.file(f'documents/Trip/{name}.txt', name.encode())
         real, asked = process.records_listing, []
 
-        def listing(root, aliases, but_not=None):
+        def listing(root, aliases, *args, **kwargs):
             asked.append(sorted(aliases))
-            return real(root, aliases, but_not)
+            return real(root, aliases, *args, **kwargs)
         with mock.patch.object(process, 'records_listing', listing):
             code, out, err = self.run_cli('documents/Trip/*', '--yes')
         self.assertEqual((code, len(asked)), (EXIT_CLEAN, 1), out + err)
@@ -383,6 +418,17 @@ class WhoListsIt(SharedBase):
                         self.assertIn(f'bradford_{OTHER}.md', err)
                         self.assertIn('on one line', err)
 
+    def test_a_record_the_index_names_is_read_whatever_its_text_looks_like(self):
+        """Even one with a spelling that the look at the text does not know."""
+        name = f'documents/census/José_{ONE}.txt'
+        self.two_records('"' + name.replace('é', r'\xE9') + '"', scan=name)
+        real = re.search
+        with mock.patch.object(_lib.re, 'search', lambda pattern, *rest: (
+                None if pattern == r'"[^"]*\\' else real(pattern, *rest))):
+            self.assertEqual(self.found(name), [])
+            self.make_index()
+            self.assertEqual(self.found(name), [(self.b.name, [name])])
+
     def test_an_index_that_other_tools_made_is_not_believed(self):
         self.two_records()
         self.make_index()
@@ -395,10 +441,23 @@ class WhoListsIt(SharedBase):
         self.two_records()
         for n in range(_lib._HELD_RECORDS_BEHIND):
             self.write_record(f'other-{n}_s-4d5e6f{n:04}', f'  - file: documents/census/{n}.txt\n')
-        self.file('documents/census/two.txt')
-        for look in (lambda: self.refile(ONE, '--to', 'photos', '--dest', 'Trip', '--dry-run'),
-                     lambda: self.run_cli(ONE, '--more', 'documents/census/two.txt', 'transcript', '--dry-run')):
-            self.assertRegex(look()[1], r'(?m)^Looking through 201 source records .*fha index')
+        # One that waits in the inbox and one in the documents folder join a source with one
+        # file of its own, and one is filed that he has already.
+        own = f'documents/census/page_{THIRD}.txt'
+        self.file(own, b'its own')
+        self.write_record(f'page_{THIRD}', f'  - file: {own}\n    is_primary: true\n')
+        self.file('inbox/three.txt', b'three')
+        self.file('documents/four.txt', b'four')
+        self.file('documents/Trip/five.txt', b'five')
+        self.file('documents/Trip/again.txt', b'five')
+        for argv in (['--more', 'inbox/three.txt', 'transcript'], ['--more', 'documents/four.txt', 'transcript'], None):
+            with self.subTest(argv=argv):
+                _code, out, err = self.run_cli(*([THIRD, *argv] if argv else ['documents/Trip/five.txt']), '--dry-run')
+                self.assertEqual(out.count('Looking through 20'), 1, out + err)
+                self.assertIn('fha index', out)
+                self.assertIn('Would', out)
+        self.assertRegex(self.refile(ONE, '--to', 'photos', '--dest', 'Trip', '--dry-run')[1],
+                         r'(?m)^Looking through 20\d source records .*fha index')
         self.make_index()
         self.assertNotIn('Looking through', self.refile(ONE, '--to', 'photos', '--dest', 'Trip', '--dry-run')[1])
 

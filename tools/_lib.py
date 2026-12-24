@@ -18969,15 +18969,14 @@ def _files_the_index_lists(archive_root: Path) -> dict[str, list[str]]:
     return known
 
 
-def listed_by_another_record(archive_root: Path, alias: str, record_path: Path,
-                             tell: Callable[[int], None] | None = None) -> bool:
+def listed_by_another_record(archive_root: Path, alias: str, record_path: Path) -> bool:
     """Whether any source record other than `record_path` lists `alias`.
 
     A file several records list belongs to none of them alone and stays flat
     in its type folder (SPEC §12.1). A record that may list it but cannot be
     read counts: when in doubt the file stays where it is.
     """
-    return any(True for _ in records_listing(archive_root, [alias], record_path, tell=tell))
+    return any(True for _ in records_listing(archive_root, [alias], record_path))
 
 
 def split_file_line_value(raw: str) -> tuple[str, str]:
@@ -19097,7 +19096,7 @@ def documents_home_for_existing_source(
     *,
     adding: int,
     anchor: Path | None = None,
-    tell: Callable[[int], None] | None = None,
+    listed: Callable[[str], bool] | None = None,
 ) -> tuple[Path, dict | None]:
     """Where new documents-root files for an existing source go, and what moves first.
 
@@ -19121,7 +19120,8 @@ def documents_home_for_existing_source(
     new folder: the new file then goes beside it, flat, as before.
     `anchor` is the file the human named (`--more`'s primary); when the
     record lists more than one place, the new file goes beside it.
-    `tell` is for `records_listing`.
+    `listed` answers whether another record lists a file, for a caller that
+    asks the records about more than this one.
     Shared by `fha process --more` and `fha source merge`.
     """
     documents_root = resolve_path('documents', fha_config, archive_root)
@@ -19157,7 +19157,7 @@ def documents_home_for_existing_source(
     m = FILENAME_SOURCE_ID_RE.search(path.stem)
     if ((m.group(1).lower() if m else None) != sid.lower() or dest.exists()
             or rewrite_file_line(record_text, alias, new_alias)[1] != 1
-            or listed_by_another_record(archive_root, alias, record_path, tell)):
+            or (listed(alias) if listed else listed_by_another_record(archive_root, alias, record_path))):
         return path.parent, None
     return folder, {'src': path, 'dest': dest, 'old_alias': alias, 'new_alias': new_alias}
 

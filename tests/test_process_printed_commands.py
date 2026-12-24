@@ -635,6 +635,43 @@ class OneHeHasAlready(PrintedBase):
         self.assertIn('This one has a source already, so there is nothing to file.', out)
         self.assertEqual(self.printed(out + err), [])
 
+    def test_one_whose_name_has_the_id_of_a_source_that_does_not_list_it(self):
+        self.lay('inbox', LETTER)
+        self.run_cli('inbox/will.txt', '--type', 'letter')
+        [record] = self.records()
+        listed = self.archive / read_record(record)['meta']['files'][0]['file']
+        other = listed.with_name(f'page-two_{read_record(record)["meta"]["id"]}.txt')
+        other.write_bytes(b'page two')
+        self.lay('documents/loose', {'copy.txt': b'page two'})
+        code, out, err = self.run_cli(str(other))
+        self.assertIn('This one has a source already, so there is nothing to file.', out)
+        self.assertEqual((code, len(self.records()), self.printed(out + err)), (EXIT_ERRORS, 1, []))
+
+    def test_two_copies_in_his_library_do_not_point_at_each_other(self):
+        self.lay('documents/letter', {'alpha.txt': b'the deed', 'omega.txt': b'the deed'})
+        for name, other in (('alpha', 'omega'), ('omega', 'alpha')):
+            _code, out, err = self.run_cli(f'documents/letter/{name}.txt', '--dry-run')
+            self.assertIn(f'is the same file as documents/letter/{other}.txt', out)
+            self.assertEqual(self.printed(out + err), [])
+            # In a pile he gets the one that files the file he named.
+            _code, out, _err = self.run_cli(f'documents/letter/{name}.t?t', '--dry-run')
+            self.assertEqual(self.printed(out), [[f'documents/letter/{name}.txt']])
+
+    def test_a_pair_of_which_not_every_copy_waits_for_a_source(self):
+        """To file the one that does would part it from the other, so no command is given."""
+        for front_held in (True, False):
+            with self.subTest(front_held=front_held):
+                self.fresh()
+                self.lay('inbox/before', {'old.txt': b'the deed'} if front_held else {})
+                if front_held:
+                    self.assertEqual(self.run_cli('inbox/before/old.txt', '--type', 'letter')[0], EXIT_CLEAN)
+                self.lay('documents/letter', {'omega.pdf': PDF})
+                self.lay('inbox', {'deed.txt': b'the deed', 'deed-back.pdf': PDF})
+                _code, out, err = self.run_cli('inbox/deed.txt', '--dry-run')
+                self.assertIn('is the same file as documents/letter/omega.pdf', out)
+                self.assertEqual(self.printed(out + err), [])
+                self.assertNotIn('<its s-id>', out)
+
     def test_the_front_of_a_pair_whose_copies_have_unrelated_names(self):
         self.lay('documents/letter', {'alpha.txt': b'the deed', 'omega.pdf': PDF})
         self.lay('inbox', {'deed.txt': b'the deed', 'deed-back.pdf': PDF})
