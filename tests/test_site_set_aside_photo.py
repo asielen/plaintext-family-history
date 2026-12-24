@@ -302,13 +302,32 @@ class NothingComesOutTests(_Case):
         self.edit(NOTES, '\n---\n', '\nrestricted: true\n---\n')
         self.nowhere()
 
-    def test_somebody_private_on_another_photo_of_the_notes(self) -> None:
-        # Only the photo catalog names her: she is tagged on the picnic.
+    def on_the_picnic(self) -> None:
+        """Only the photo catalog names her in the notes: she is tagged on
+        another photo of theirs."""
         self.a.write(NOTES, self.a.read(NOTES).replace(NORA, EDWIN))
         self.lists(NOTES, PICNIC)
         self.picture(PICNIC, NORA)
         self.words[Path(PHOTO).name] = [EDWIN]
+
+    def test_somebody_private_on_another_photo_of_the_notes(self) -> None:
+        self.on_the_picnic()
         self.edit(NORA_FILE, '\n---\n', '\nrestricted: by-request\n---\n')
+        self.nowhere()
+
+    # She is living, and the claim that would give the notes a page is not in
+    # the index as an accepted one.
+
+    def test_a_claim_whose_status_has_a_capital(self) -> None:
+        self.on_the_picnic()
+        self.edit(NORA_FILE, 'living: false', 'living: true')
+        self.edit(NOTES, 'status: accepted', 'status: Accepted')
+        self.nowhere()
+
+    def test_a_claim_with_no_id(self) -> None:
+        self.on_the_picnic()
+        self.edit(NORA_FILE, 'living: false', 'living: true')
+        self.edit(NOTES, '\n  id: c-', '\n  was: c-')
         self.nowhere()
 
     def test_with_no_photo_catalog(self) -> None:

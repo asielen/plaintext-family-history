@@ -491,6 +491,7 @@ from _lib import (
     unlink_event_links,
     claim_people_verdict,
     claim_persons_with_roles,
+    claim_status,
     creative_form_is_plural,
     creative_work_is_picture,
     record_keeps_its_page,
@@ -26265,7 +26266,8 @@ class _SiteBuilder:
                 who = [ref for value in (claim.get('persons'), *roles.values())
                        for ref in link_field_refs(value)]
                 named += who
-                if (who and str(claim.get('status') or '').strip().lower() == 'accepted'
+                # A claim with no id is not in the index, nor one `Accepted` as an accepted one.
+                if (who and normalize_id(str(claim.get('id'))).startswith('c-') and claim_status(claim) == 'accepted'
                         and not _is_restricted_value(claim.get('restricted'))):
                     verdicts.append(claim_people_verdict(
                         claim.get('type'), claim_persons_with_roles(claim, self.alias_map),
