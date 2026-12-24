@@ -1770,6 +1770,7 @@ class _Reach:
         self.names: list[str] = []
         self.away: dict[str, Path] = {}     # alias: its folder, not to be reached
         self.held: list[str] = []           # of `names`: those the index has files from
+        self.unused: list[str] = []         # of `names`: those no record lists a file in
 
     def place(self, file_path: str) -> Path:
         return resolve_path(file_path, self._config, self._root)
@@ -1820,6 +1821,8 @@ class _Reach:
             before = len(self.names)
             if self._root_away(alias, alias in listed) and listed.get(alias):
                 self.held += self.names[before:]
+            if alias not in listed:
+                self.unused += self.names[before:]
 
     def hides(self, file_path: str) -> bool:
         """Whether nobody can say now if this file, listed in a record and not
@@ -1918,10 +1921,14 @@ def _index_has_from(archive_root: Path, reach: _Reach, names: list[str]) -> list
     return [name for name in names if name in held]
 
 
-def _warn_away(archive_root: Path, fha_config: dict, result: Result) -> int:
+def _warn_away(archive_root: Path, fha_config: dict, result: Result, *,
+               nightly: bool = False) -> int:
     """Print the line about folders out of reach, if there are any, and return
-    the exit code: 1 at least with such a line."""
-    away = result.data.get('away')
+    the exit code: 1 at least with such a line. Only the nightly job names a
+    folder that no record lists a file in: it stops the look being complete,
+    but a rebuild loses nothing by it (a new archive without photos)."""
+    unused = () if nightly else result.data.get('away_unused', ())
+    away = [name for name in result.data.get('away', ()) if name not in unused]
     if not away:
         return result.exit_code
     print(f'WARNING: {away_text(archive_root, fha_config, away)}', file=sys.stderr)
@@ -3676,6 +3683,7 @@ def build_index(archive_root: Path, fha_config: dict, verbose: bool = False,
             'unreadable_records': unreadable_records,
             # The folders of `roots:` that could not be reached (`_Reach`).
             'away': reach.names,
+            'away_unused': reach.unused,
             'db_path': str(db_path),
         },
         messages=[
@@ -6481,7 +6489,7 @@ def _run_index(args: argparse.Namespace) -> int:
                     f'{waiting} record{plural} or file{plural} waited for one')
             print(f'Rebuilt the whole index, because {what}.')
             args.pictures_of = archive_root, fha_config
-            return _warn_away(archive_root, fha_config, result)
+            return _warn_away(archive_root, fha_config, result, nightly=True)
         args.changed = True
         if not getattr(args, 'dry_run', False):
             args.pictures_of = archive_root, fha_config
@@ -6606,8 +6614,9 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
     for m in result.messages:
         prefix = 'ERROR' if m.level == 'error' else 'WARNING'
         print(f'{prefix}: {m.text}', file=sys.stderr)
-    if getattr(args, 'catch_up', False) or data.get('mode') == 'full':
-        result.exit_code = _warn_away(archive_root, fha_config, result)
+    nightly = bool(getattr(args, 'catch_up', False))
+    if nightly or data.get('mode') == 'full':
+        result.exit_code = _warn_away(archive_root, fha_config, result, nightly=nightly)
     if data.get('unknown_ids'):
         return result.exit_code
     reason = data.get('fallback')

@@ -609,6 +609,15 @@ class OutOfReachTests(ArchiveCase):
         self.assertIn('Index rebuilt', text)
         self.assertIn(f'documents ({self.drive.as_posix()}). {self.LOST}', text)
 
+    def test_a_folder_that_no_record_uses_is_not_asked_for_by_a_full_index(self) -> None:
+        never = self.root.parent / 'never'
+        self.edit('fha.yaml', '\n  photos: photos\n', f'\n  photos: photos\n  films: {never.as_posix()}\n')
+        self.config = load_fha_yaml(self.root)
+        code, text = self.fha_index()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('Could not be reached', text)
+        self.assertIn(f'films ({never.as_posix()})', self.catch_up()[1])
+
     def test_nothing_is_kept_after_a_full_index_without_the_drive(self) -> None:
         self.unplug()
         self.fha_index()
