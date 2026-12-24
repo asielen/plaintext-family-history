@@ -585,7 +585,7 @@ class OutOfReachTests(ArchiveCase):
         self.unplug()
         self.catch_up()
         self.plug_in()
-        said = 'The nightly job last finished its look'
+        said = 'The daily look through the document folders last finished'
         text = self.report()
         self.assertIn(said, text)
         self.assertIn('`fha index --catch-up` finishes the look now', text)
@@ -737,7 +737,7 @@ class OutOfReachTests(ArchiveCase):
 class StoppedJobTests(ArchiveCase):
     """The nightly job has stopped, or never gets to the end of a look."""
 
-    SAID = 'The nightly job last finished its look through the document folders'
+    SAID = 'The daily look through the document folders last finished'
 
     def report(self, **how) -> str:
         return quietly(report.run_report, self.root, self.config, **how)['markdown']
@@ -832,7 +832,7 @@ class PartEachNightTests(ArchiveCase):
     """Each night a thirtieth of the records is read again and compared with
     the index; a difference is put right, and the next report says so once."""
 
-    SAID = 'The nightly job read part of your records again'
+    SAID = 'The daily look read part of your records again'
 
     def rounds(self, count: int = 30) -> int:
         return sum(quietly(index._prove_part, self.root, self.config) for _ in range(count))

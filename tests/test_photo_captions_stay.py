@@ -241,6 +241,41 @@ class CaptionsStayTests(unittest.TestCase):
         self.fha('claim', 'c-2222222222', '--status', 'accepted')
         self.assertEqual(self.status(), 'stale')
 
+    def test_a_record_put_back_with_its_old_time(self) -> None:
+        # A backup or sync program can do that. The length still tells.
+        for rel, old, ruling in (
+                (f'people/stubs/hartley__thomas_{THOMAS}.md', 'face_tags: ["Tom H."]\n', 'accepted'),
+                (self.filed_as_a_letter(), f'people: ["{MARGARET}"]\n', 'disputed')):
+            with self.subTest(rel):
+                self.fha('index', '--changed')
+                self.fha('photoindex')
+                self.fha('claim', 'c-2222222222', '--status', ruling)
+                self.assertEqual(self.status(), 'fresh')
+                was = (self.root / rel).stat()
+                self.edit(rel, old, '')
+                os.utime(self.root / rel, ns=(was.st_atime_ns, was.st_mtime_ns))
+                self.assertEqual(self.status(), 'stale')
+
+    def test_a_letter_typed_by_hand_that_the_index_has_not_read(self) -> None:
+        # The scan opens the letter itself then, so its people are on the photo.
+        record = self.root / f'sources/photos/portrait_{PORTRAIT}.md'
+        text = record.read_text(encoding='utf-8')
+        record.unlink()
+        self.fha('index')
+        self.fha('photoindex')
+        self.assertNotIn(('photos/portrait.jpg', MARGARET), self.people())
+        # A photo whose source has no record at all keeps nothing from working.
+        self.fha('claim', 'c-2222222222', '--status', 'accepted')
+        self.assert_captions_searched()
+        self.put(f'sources/letters/{record.name}', text)
+        self.fha('photoindex')
+        self.assertIn(('photos/portrait.jpg', MARGARET), self.people())
+        self.fha('index', '--changed')
+        self.fha('photoindex')
+        self.fha('claim', 'c-2222222222', '--status', 'disputed')
+        self.assert_captions_searched()
+        self.assertIn(('photos/portrait.jpg', MARGARET), self.people())
+
     def test_a_photograph_filed_elsewhere_whose_claims_were_damaged_for_a_while(self) -> None:
         letter, before = self.filed_as_a_letter(), self.people()
         self.edit(letter, '  type: residence\n', '  type: [residence\n')

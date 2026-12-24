@@ -7265,7 +7265,8 @@ class PhotoPeopleFromRecords(NamedTuple):
 
 
 def photo_people_from_records(archive_root: str | Path, catalog: sqlite3.Connection,
-                              records: dict[str, float] | None = None) -> PhotoPeopleFromRecords | None:
+                              records: dict[str, tuple[float, int]] | None = None,
+                              ) -> PhotoPeopleFromRecords | None:
     """What the photo catalog takes from the records: whom each name on a face
     stands for, the people each photographed source lists, and which of the
     people named in a photo or such a source have a record.
@@ -7299,10 +7300,15 @@ def photo_people_from_records(archive_root: str | Path, catalog: sqlite3.Connect
 
             photographed = {normalize_id(sid) for (sid,) in catalog.execute(
                 'SELECT DISTINCT source_id FROM photos') if sid}
+            filed = dict(rows('SELECT id, path FROM sources WHERE id IN ({})', photographed))
+            if _has_source_record(archive_root, photographed - filed.keys()):
+                return None             # typed by hand, and the index has not read it yet
             # A scanned letter is filed under sources/letters, not sources/photos.
-            elsewhere = {Path(path).as_posix() for (path,) in rows(
-                'SELECT path FROM sources WHERE id IN ({})', photographed)} - records.keys()
-            records = records | {rel: (archive_root / rel).stat().st_mtime for rel in elsewhere}
+            elsewhere = {rel: file_stamp(archive_root / rel) for rel in
+                         {Path(path).as_posix() for path in filed.values()} - records.keys()}
+            if None in elsewhere.values():
+                return None
+            records = records | elsewhere
             unread = files_newer_than_index(archive_root, conn, records)
             if unread is None or not unread.isdisjoint(records):
                 return None
@@ -7322,6 +7328,19 @@ def photo_people_from_records(archive_root: str | Path, catalog: sqlite3.Connect
     except (sqlite3.Error, OSError):
         return None
     return PhotoPeopleFromRecords(sorted(set(tags)), sorted(set(names)), listed, sorted(known))
+
+
+def _has_source_record(archive_root: Path, sids: set[str]) -> bool:
+    """Whether one of these sources has a record file, going by the files'
+    names. A folder that will not open may hold one."""
+    if not sids:
+        return False
+    shut: list[Path] = []
+    for _folder, entry in _scan_md_entries(archive_root / 'sources', unreadable_dir_recorder(shut)):
+        m = _SOURCE_RECORD_FILENAME_RE.search(entry.name)
+        if m and normalize_id(m.group(1)) in sids:
+            return True
+    return bool(shut)
 
 
 def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, float]:
@@ -7424,7 +7443,8 @@ def photoindex_status(archive_root: str | Path, fha_config: dict) -> tuple[str, 
     stored_manifest = read_path_manifest(photoindex_manifest_path(archive_root))
     stored_photos, stored_records = _photos_and_records(stored_manifest)
     # A folder that would not open counts as changed now (`_newest_md_mtime`).
-    max_mtime = max(index_mtime, time.time() if shut else 0.0, max(records.values(), default=0.0))
+    max_mtime = max(index_mtime, time.time() if shut else 0.0,
+                    max((saved for saved, _size in records.values()), default=0.0))
     as_scanned = (not shut and stored_manifest is not None
                   and (max_mtime > mtime or manifest_has_changed(manifest_diff(stored_records, records)))
                   and _photo_people_as_scanned(archive_root, db_path, records))
@@ -7571,7 +7591,8 @@ def _photos_differ(stored: dict | None, listed: dict[str, float],
     return False
 
 
-def _photo_people_as_scanned(archive_root: Path, db_path: Path, records: dict[str, float]) -> bool:
+def _photo_people_as_scanned(archive_root: Path, db_path: Path,
+                             records: dict[str, tuple[float, int]]) -> bool:
     """Whether working out the people of the photos again would give what the
     catalog holds. A catalog without a note of it (an older one) says no."""
     then = read_cache_meta(db_path, PHOTOINDEX_PEOPLE_KEY)
@@ -29435,7 +29456,7 @@ def source_record_path_manifest(
     return {_manifest_relpath(p, archive_root): m for p, m in files}
 
 
-def photoindex_record_manifest(archive_root: str | Path) -> dict[str, float]:
+def photoindex_record_manifest(archive_root: str | Path) -> dict[str, tuple[float, int]]:
     """The people/ + sources/photos/ portion of the #48 photoindex manifest.
 
     `photoindex_status` stales the photo catalog on a person-record edit
@@ -29455,12 +29476,23 @@ def photoindex_record_manifest(archive_root: str | Path) -> dict[str, float]:
     return _photo_records(Path(archive_root))[0]
 
 
-def _photo_records(archive_root: Path) -> tuple[dict[str, float], bool]:
-    """`photoindex_record_manifest`, and whether a folder would not open."""
-    people, shut = _md_file_mtimes([archive_root / 'people'], keep=_is_person_profile_path)
-    sources, also_shut = _md_file_mtimes([archive_root / 'sources' / 'photos'])
-    return ({_manifest_relpath(p, archive_root): m for p, m in [*people, *sources]},
-            bool(shut or also_shut))
+def _photo_records(archive_root: Path) -> tuple[dict[str, tuple[float, int]], bool]:
+    """`photoindex_record_manifest`, and whether a folder would not open. Each
+    file's time and size come from the folder listing, as the index notes them
+    (`record_freshness_snapshot`)."""
+    stamps: dict[str, tuple[float, int]] = {}
+    shut: list[Path] = []
+    on_error = unreadable_dir_recorder(shut)
+    for top, keep in (('people/', _is_person_profile_path), ('sources/photos/', None)):
+        for folder, entry in _scan_md_entries(archive_root / top, on_error):
+            if keep is not None and not keep(Path(entry.path)):
+                continue
+            try:
+                st = entry.stat()
+            except OSError:
+                continue
+            stamps[f'{top}{folder}{entry.name}'] = st.st_mtime, st.st_size
+    return stamps, bool(shut)
 
 
 def read_path_manifest(manifest_path: str | Path) -> dict[str, tuple[float, int] | float] | None:
@@ -44825,7 +44857,7 @@ def index_rebuild_reminder(archive_root: str | Path) -> str:
 
 def index_put_right_text(count: int) -> str:
     """One line for the files whose rows the nightly job found wrong."""
-    return ('The nightly job read part of your records again, and put the index right for '
+    return ('The daily look read part of your records again, and put the index right for '
             f'{count} file{"s" if count != 1 else ""} it did not match.')
 
 
