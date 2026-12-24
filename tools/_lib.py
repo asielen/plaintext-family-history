@@ -16497,10 +16497,11 @@ class SetAside(NamedTuple):
 class HeldPhotos(NamedTuple):
     """What one folder in `set-aside/` keeps off the shared site (SPEC §21).
 
-    `photos` are the paths its MANIFEST.md lists under `photos_held:`, None
-    when that cannot be told; `people` are the ids of the people set aside
-    there, who are in its `records:` or have their record in the folder;
-    `listed` is False when it has no `photos_held:`, not even an empty one."""
+    `photos` are the paths its MANIFEST.md lists under `photos_held:`, each
+    once, None when that cannot be told; `people` are the ids of the people
+    set aside there, who are in its `records:` or have their record in the
+    folder; `listed` is False when it has no `photos_held:`, not even an
+    empty one."""
     photos: tuple[str, ...] | None
     people: frozenset[str]
     listed: bool
@@ -16692,7 +16693,7 @@ def read_held_photos(archive_root: str | Path) -> dict[str, HeldPhotos]:
         ids = [entry.get('id') for entry in records if isinstance(entry, dict)] if isinstance(records, list) else []
         ids += [name.get('id_str') for name in files]
         held[manifest] = HeldPhotos(
-            tuple(str(photo) for photo in photos if photo) if isinstance(photos, list) else None,
+            tuple(dict.fromkeys(str(photo) for photo in photos if photo)) if isinstance(photos, list) else None,
             frozenset(rid for rid in (normalize_id(str(rid)) for rid in ids) if rid.startswith('p-')),
             bool(data) and 'photos_held' in data)
     return held

@@ -26396,8 +26396,7 @@ class _SiteBuilder:
         for name, listed in self._held_by_name.items():
             for manifest, photo, _was, is_gone in listed:
                 if is_gone and there.get(re.split(r'[\\/]', photo)[0].casefold(), True):
-                    old = gone.setdefault(manifest, {}).setdefault(name, [])
-                    old += [photo] if photo not in old else []
+                    gone.setdefault(manifest, {}).setdefault(name, []).append(photo)
         found, shows = self._photos_by_name({name for names in gone.values() for name in names})
         for manifest, held in self._held_lists.items():
             undo = f'`fha set-aside --undo {manifest.split("/")[1]}`'
