@@ -572,13 +572,17 @@ Nothing was changed.""", said.replace('"', "'"))
             self.assertEqual(self.take_back(n), '')
         self.assertEqual(self.look(), self.before)
 
-    def test_it_is_as_it_was_when_that_file_is_gone(self):
+    def test_newer_commands_have_deleted_it(self):
+        """All would be as it was before, until those are taken back too: they
+        bring it back."""
         with self.command():
             (self.root / 'people' / 'new.md').write_text('Rose\n', encoding='utf-8')
         self.rename('people/new.md people/rose.md')
         with self.command():
             (self.root / 'people' / 'rose.md').unlink()
-        self.assertEqual(self.take_back(1), '')
+        self.assertRegex(self.take_back(1), r'from the top down:\n  \S*fha undo 3 .+\n  \S*fha undo 2 ')
+        for n in (3, 2, 1):
+            self.assertEqual(self.take_back(n), '')
         self.assertEqual(self.look(), self.before)
 
 
@@ -1040,7 +1044,7 @@ class TestAnUndoThatWasCutOff(SmallArchive):
 
     def test_one_that_he_deleted_there(self):
         (self.root / 'people' / 'a.md').unlink()
-        self.assert_named_and_left('folk/a.md  (deleted or moved)', 'archive:folk/a.md')
+        self.assert_named_and_left('folk/a.md  (deleted, or moved out of the archive)', 'archive:folk/a.md')
         (self.root / 'folk' / 'a.md').write_text('Thomas\n', encoding='utf-8')
         self.assertEqual(self.take_back(), '')
         self.assertEqual(self.look(), self.before)

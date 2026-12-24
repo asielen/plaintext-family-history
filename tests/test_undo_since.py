@@ -392,6 +392,113 @@ class TestHeWroteTheRecordHimself(Since):
         self.assertEqual(self.numbers(), [])
 
 
+class TestHeMovedThePhotoHeFiled(Since):
+    """He drags it to a folder of its own, as the help tells him to. An undo
+    would leave it there, with the ID of a record that is gone."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.scan = self.root / 'inbox' / 'porch.jpg'
+        self.parked = self.root / 'inbox' / 'processed' / 'porch.jpg'
+        self.filed = self.photos / '_from-archive' / 'porch.jpg'
+        for path in (self.parked, self.filed):
+            path.parent.mkdir(parents=True)
+        shutil.copy2(self.photo, self.scan)   # he has one that is the same
+        time.sleep(0.1)
+        self.before = self.look()
+
+    def file_it(self, *, words: bool = True, to: Path | None = None) -> None:
+        """As `fha process` does: a photo, or a document (without `words`)."""
+        filed = to or self.filed
+        with self.command('process', 'inbox/porch.jpg'):
+            [self.sid] = _lib.mint_ids('S', 1, self.root)
+            shutil.copy2(self.scan, filed)
+            self.scan.rename(self.parked)
+            if words:
+                with _lib.outside_write(filed), undo_log._recorder._ours():
+                    filed.write_bytes(f'SOURCE: {self.sid}'.encode() + self.photo.read_bytes())
+            (self.root / 'sources' / f'porch_{self.sid}.md').write_text(
+                f'id: {self.sid}\nfiles:\n- file: photos/_from-archive/{filed.name}\n', encoding='utf-8')
+
+    def he_moves_it(self, name: str) -> Path:
+        self.filed.rename(there := self.photos / name)
+        return there
+
+    def said_of_it(self, name: str, step: str) -> None:
+        self.assert_refused(f'  photos/_from-archive/porch.jpg  (it is photos/{name} now)\n',
+                            f'  1. {step}\n  2. Run this again.\n')
+
+    def test_to_another_folder_or_with_another_name(self):
+        for words in (True, False):
+            for name in ('1962/porch.jpg', 'the porch.jpg'):
+                with self.subTest(name, words=words):
+                    self.file_it(words=words)
+                    there = self.he_moves_it(name)
+                    self.said_of_it(name, f'Move photos/{name} back to where it was.')
+                    there.rename(self.filed)
+                    self.assert_undone_and_redone()
+                self.start_again()
+
+    def test_a_whole_folder_of_them(self):
+        """He reads thirty names, and then how many more there are."""
+        with self.command():
+            for n in range(33):
+                (self.filed.parent / f'{n}.jpg').write_bytes(f'photo {n}'.encode())
+        self.filed.parent.rename(self.photos / '1963')
+        said = self.assert_refused('  photos/_from-archive/7.jpg  (it is photos/1963/7.jpg now)\n', '\n  and 3 more\n',
+                                   '\nTo have it taken back all the same:\n  1. Move ', ' and 30 more back to where '
+                                   'they were.\n  2. Run this again.\n')
+        self.assertEqual(said.count(' now)'), 30)
+        (self.photos / '1963').rename(self.filed.parent)
+        self.assert_undone_and_redone()
+
+    def test_a_big_scan_that_only_moved(self):
+        """That is known by its size and date (`_COMPARE_MOVED_BYTES`)."""
+        with self.command():
+            self.photo.rename(self.photos / 'moved.jpg')
+        for name in ('1962/moved.jpg', '1962/the wedding.jpg'):
+            (self.photos / 'moved.jpg').rename(self.photos / name)
+            self.assert_refused(f'  photos/moved.jpg  (it is photos/{name} now)\n',
+                                f'  1. Move photos/{name} back to where it was.\n')
+            (self.photos / name).rename(self.photos / 'moved.jpg')
+        self.assert_undone_and_redone()
+
+    def test_and_another_program_wrote_a_caption_in_it(self):
+        self.file_it()
+        there = self.he_moves_it('1962/porch.jpg')
+        there.write_bytes(there.read_bytes() + b'The porch in summer')
+        self.said_of_it('1962/porch.jpg', 'Move photos/1962/porch.jpg out of the archive, to your desktop for '
+                                          'instance.')
+        there.rename(self.elsewhere / 'porch.jpg')
+        self.assertEqual(self.take_back(), '')
+        self.assertEqual({**self.look(), 'elsewhere': {}}, {**self.before, 'elsewhere': {}})
+
+    def assert_he_deleted_it(self, n: int = 1) -> None:
+        self.filed.unlink()
+        said = [heading for heading, _names in undo.plan_undo(self.root, n).data['what']]
+        self.assertIn('Leave these out, because fha does not find them any more', ' '.join(said))
+
+    def test_another_photo_is_not_taken_for_it(self):
+        """One with that name, and one that he had before with the same in it."""
+        for words in (True, False):
+            with self.subTest(words=words):
+                (self.photos / '1962' / 'porch.jpg').write_bytes(b'the porch of the neighbors')
+                self.before = self.look()
+                self.file_it(words=words)
+                self.assert_he_deleted_it()
+                self.assertEqual(self.take_back(), '')
+                self.assertEqual(self.look(), self.before)
+            self.start_again()
+
+    def test_nor_is_one_that_he_has_filed_since(self):
+        """He took the first filing back by hand, and then did it again."""
+        self.file_it(words=False)
+        (self.root / 'sources' / f'porch_{self.sid}.md').unlink()
+        self.parked.rename(self.scan)
+        self.file_it(words=False, to=self.photos / '_from-archive' / 'the porch.jpg')
+        self.assert_he_deleted_it()
+
+
 class TestInACopyOfTheArchive(Since):
     """He has a copy of his archive in another folder, its history included.
     The photos are on another drive, and both archives use them there."""

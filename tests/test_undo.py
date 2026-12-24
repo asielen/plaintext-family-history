@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import unittest
+from fnmatch import fnmatch
 from pathlib import Path
 from unittest import mock
 
@@ -45,8 +46,8 @@ from _lib import (  # noqa: E402
 )
 from index_equivalence import assert_matches_full_rebuild  # noqa: E402
 from test_undo_commands import (  # noqa: E402
-    CAESAR, CAESAR_RECORD, CALVIN, CENSUS, CENSUS_RECORD, JAMES_RECORD, SET_ASIDE, SUGGESTED, THOMAS,
-    THOMAS_RECORD, Keyboard, act, make_archive, run, somebody_new, tree,
+    CAESAR, CAESAR_RECORD, CALVIN, CENSUS, CENSUS_RECORD, JAMES_RECORD, LETTER, SET_ASIDE, SUGGESTED,
+    THOMAS, THOMAS_RECORD, Keyboard, act, make_archive, run, somebody_new, tree,
 )
 from test_undo_random import Trouble  # noqa: E402
 
@@ -367,7 +368,7 @@ class TestALaterEditIsNeverLost(Undo):
         self.assertEqual(self.text(copy), earlier)
         # He does that, and then there is nothing left to do.
         shutil.copyfile(self.path(copy), self.path(THOMAS_RECORD))
-        self.assertIn('Every file is already like that', self.fha('undo --yes', gives=0))
+        self.assertIn('That has been done already', self.fha('undo --yes', gives=0))
         self.assert_as_it_was()
 
     def test_all_or_nothing(self):
@@ -394,7 +395,7 @@ To have the rest taken back all the same:
     def test_a_file_he_deleted_or_made_since(self):
         self.fha(SEX)
         self.path(THOMAS_RECORD).unlink()
-        self.assertIn(f'{THOMAS_RECORD}  (deleted or moved)', self.fha('undo --yes', gives=2))
+        self.assertIn(f'{THOMAS_RECORD}  (deleted, or moved out of the archive)', self.fha('undo --yes', gives=2))
         then = self.text(CAESAR_RECORD)
         self.fha(f'confirm merge {CAESAR} --into p-cd795c61e0 --reason "The same man"', gives=None)
         self.write(CAESAR_RECORD, 'my own notes\n')
@@ -495,6 +496,140 @@ class TestARecordTheCommandMade(Undo):
         self.fha('undo 1 --yes', gives=0)
         self.fha('undo 2 --yes', gives=0)
         self.assert_as_it_was()
+
+
+class TestHeMovedAFileSince(Undo):
+    """He sorts what fha has filed, as the help tells him to, or gives it a
+    better name, and wants the filing undone after that. An undo that does not
+    see this says that all is as it was, and leaves the file where he put it."""
+    FILING = 'process inbox/mill-letter.txt --type letter --title "About the mill"'
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write('inbox/mill-letter.txt', LETTER)
+        self.before = tree(self.archive)
+
+    def made(self, pattern: str) -> str:
+        """The one new file with such a name."""
+        [name] = (n for n in tree(self.archive) if n not in self.before and fnmatch(n, pattern))
+        return name
+
+    def refused(self, was: str, now: str, words: str = 'undo --yes', his: str = '') -> str:
+        """He moves a file, and may write something of `his` in it; returns
+        what the undo says then."""
+        self.path(was).rename(self.path(now))
+        self.write(now, self.text(now) + his)
+        there = tree(self.archive)
+        said = self.fha(words, gives=2)
+        self.assertEqual(tree(self.archive), there)
+        self.assertIn(f'  {was}  (it is {now} now)\n', said)
+        self.assertNotIn('Take those mentions out', said)
+        return said
+
+    def assert_he_moves_it_back(self, was: str, now: str, words: str = 'undo --yes') -> None:
+        self.assertIn(f'  1. Move {now} back to where it was.\n  2. Run this again.\nNothing was changed.',
+                      self.refused(was, now, words))
+        self.path(now).rename(self.path(was))
+        self.assertIn(' Every file is as it was before ', self.fha(words, gives=0))
+
+    def test_a_new_record(self):
+        self.fha(self.FILING)
+        record = self.made('sources/*.md')
+        for now in (f'sources/census/{Path(record).name}', 'sources/letter/the mill.md'):
+            self.assert_he_moves_it_back(record, now)
+            self.assert_as_it_was()
+            self.fha('undo --redo --yes', gives=0)
+
+    def test_a_scan(self):
+        self.fha(self.FILING)
+        scan = self.made('documents/*.txt')
+        for now in (f'documents/census/{Path(scan).name}', 'documents/letter/the mill.txt'):
+            self.assert_he_moves_it_back(scan, now)
+            self.assert_as_it_was()
+            self.fha('undo --redo --yes', gives=0)
+
+    def test_a_new_person(self):
+        self.fha(ROSE)
+        record = self.made('people/*.md')
+        self.assert_he_moves_it_back(record, f'people/{Path(record).name}')
+        self.assert_as_it_was()
+
+    def test_one_that_he_has_written_in_as_well(self):
+        """It names itself, so it is not some other record that names it. He
+        need not put it back only to be told to take it away again."""
+        for n, now in enumerate(('sources/census/{}', 'sources/letter/the mill.md'), 1):
+            self.fha(self.FILING)
+            record = self.made('sources/*.md')
+            now = now.format(Path(record).name)
+            said = self.refused(record, now, his='\nMy own words.\n')
+            self.assertIn(f'  1. Move {now} out of the archive, to your desktop for instance.\n'
+                          '  2. Run this again.\n', said)
+            self.path(now).rename(self.top / f'{n}.md')
+            self.fha('undo --yes', gives=0)
+            self.assert_as_it_was()
+
+    def test_a_record_that_it_only_wrote_in(self):
+        """With the earlier one in its place there would be two of him. (His
+        research file has the same ID, and is not taken for the record.)"""
+        for folder in ('people', 'notes'):
+            self.fha(SEX)
+            now = f'{folder}/{Path(THOMAS_RECORD).name}'
+            said = self.refused(THOMAS_RECORD, now, his='\nHe kept bees.\n')
+            self.assertIn(f'  1. Move {now} back to where it was.\n', said)
+            self.assertNotIn('earlier file', said)
+            self.path(now).rename(self.path(THOMAS_RECORD))
+            self.write(THOMAS_RECORD, self.text(THOMAS_RECORD).removesuffix('\nHe kept bees.\n'))
+            self.assert_he_moves_it_back(THOMAS_RECORD, now)
+            self.assert_as_it_was()
+
+    def test_one_that_an_undo_brought_back(self):
+        self.fha(MERGE)
+        after = tree(self.archive)
+        self.fha('undo --yes', gives=0)
+        self.assert_he_moves_it_back(CAESAR_RECORD, 'people/caesar.md', 'undo --redo --yes')
+        self.assertEqual(tree(self.archive), after)
+
+    def test_one_that_a_newer_command_took_away(self):
+        self.fha('views clean')
+        self.before = tree(self.archive)
+        self.fha(f'views timeline {THOMAS}')
+        self.fha('views clean')
+        self.assert_as_it_was()
+        self.assertRegex(self.fha('undo 2 --yes', gives=2),
+                         r'Take that back first:\n  \S*fha undo 3    \(fha views clean')
+        for n in (3, 2):
+            self.fha(f'undo {n} --yes', gives=0)
+        self.assert_as_it_was()
+
+    def test_one_that_is_nowhere_any_more(self):
+        """He deleted it himself, or it is in a folder of his that fha does not
+        know. The undo goes on, and does not say that it saw to everything.
+        (His record is not taken for the timeline, which has his ID as well.)"""
+        self.fha('views clean')
+        self.before = tree(self.archive)
+        for words, undo in ((ROSE, 'undo'), (f'views timeline {THOMAS}', 'undo'), (MERGE, 'undo --redo')):
+            self.fha(words)
+            if 'redo' in undo:
+                self.fha('undo --yes', gives=0)
+            made = CAESAR_RECORD if words == MERGE else self.made('people/*.md')
+            self.path(made).unlink()
+            said = self.fha(undo, 'y\n', gives=0)
+            self.assertIn('  Leave these out, because fha does not find them any more (one that you moved stays '
+                          f'where it is now):\n    {made}\n', said)
+            self.assertEqual(said.count(f'    {made}\n'), 1, said)
+            self.assertIn(f' fha does not find {made} any more: if you moved it, it stays where it is now. '
+                          'Every other file is as it was before ', said)
+            self.assertNotIn('Every file', said)
+            if words != MERGE:
+                self.assert_as_it_was()
+
+    def test_he_put_the_scan_back_himself(self):
+        """And then has the rest undone."""
+        self.fha(self.FILING)
+        self.path('inbox/processed/mill-letter.txt').rename(self.path('inbox/mill-letter.txt'))
+        self.assertIn('Taken back. Every file is as it was before that command.', self.fha('undo --yes', gives=0))
+        self.assertEqual(self.text('inbox/mill-letter.txt'), LETTER)
+        self.assertEqual(tree(self.archive), self.before)
 
 
 class TestItStopsPartWay(Undo):
