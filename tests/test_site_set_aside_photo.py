@@ -46,7 +46,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import set_aside  # noqa: E402
-from _lib import EXIT_CLEAN, load_fha_yaml  # noqa: E402
+from _lib import EXIT_CLEAN, load_fha_yaml, same_photo_key  # noqa: E402
 from site_equivalence import site_files  # noqa: E402
 from test_site_changed import (  # noqa: E402
     PORTRAIT, _ArchiveCase, _quiet, index_mod, site, write_photo_catalog,
@@ -588,6 +588,60 @@ class WhatIsHeldTests(_Case):
         self.photos.remove('photos/pryor/hers-named.jpg')
         # Her old record may be of somebody living, so what has its code is held.
         self.assertEqual(self.held(), ['photos/pryor/old-code.jpg', 'photos/pryor/old-face.jpg'])
+
+
+class AlbumTests(_Case):
+    """The four pages of an album, each with a record of its own. Nora is on
+    page 2 and is living. The other three pages stay where they were."""
+
+    PAGES = [f'photos/pryor/fairview-album-page-{n}.jpg' for n in range(1, 5)]
+    RECORDS = [f's-pag300000{n}' for n in range(1, 5)]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.edit(NORA_FILE, 'living: false', 'living: true')
+        for n, (page, sid) in enumerate(zip(self.PAGES, self.RECORDS), 1):
+            self.picture(page, f'SOURCE: {sid}')
+            self.a.write(f'sources/other/fairview-album-page-{n}_{sid}.md', alone_fixture.plan_fixture._source(
+                sid, f'Fairview album, page {n}', [EDWIN, NORA] if n == 2 else [EDWIN], ['[]\n'],
+                files=[(page, 'original')]))
+
+    def pages(self) -> list[set[str]]:
+        """Where each page is on the shared site, built now."""
+        self.a.reindex()
+        self.scan()
+        self.build()
+        return [self.where(page) for page in self.PAGES]
+
+    def leaves(self, *argv: str) -> None:
+        before = self.pages()
+        for n in (0, 2, 3):
+            self.assertIn(self.RECORDS[n], before[n])
+        code, _out, err = self.a.cli(*argv, '--reason', REASON, '--apply')
+        self.assertEqual(code, EXIT_CLEAN, err)
+        self.assertEqual(self.pages(), [before[0], set(), *before[2:]])
+
+    def test_she_goes(self) -> None:
+        self.leaves(NORA, '--despite-tie')
+
+    def test_the_record_of_her_page_goes(self) -> None:
+        self.leaves(self.RECORDS[1], '--alone')
+
+    def test_the_record_of_a_page_with_nobody_living_on_it_goes(self) -> None:
+        self.edit(NORA_FILE, 'living: true', 'living: false')
+        self.a.reindex()
+        self.assertEqual(self.a.plan([self.RECORDS[1]], alone=True).data['listed_too'], [])
+        self.leaves(self.RECORDS[1], '--alone')
+
+    def test_the_other_versions_of_a_page_are_that_page(self) -> None:
+        def key(name: str) -> str:
+            return same_photo_key(f'photos/pryor/{name}.jpg')
+        for page in ('fairview-album-page-2', 'fairview-album-page-02', 'fairview-album'):
+            for version in ('-crop', '-back', '-back-crop', '-restored', 'b', '-b'):
+                if page[-1].isdigit() or version != 'b':
+                    self.assertEqual(key(page + version), key(page))
+        self.assertEqual(len({key(f'fairview-album{page}') for page in (
+            '', '-page-1', '-page-2', '-page-12', '-page-2-crop')}), 4)
 
 
 class WhichRecordsTests(_Case):

@@ -12881,14 +12881,19 @@ def same_photo_key(path: str) -> str:
 
     `path` is the file as a record or the photo catalog writes it. Versions
     are told by their names in one folder, as `fha photoindex` tells them
-    (`grouping_stem`). A file under `documents/` is only itself: `fha
-    set-aside` moves it away with its record, where a photo stays. Shared by
-    `fha set-aside` (does a record that stays list this photo?) and `fha
-    site` (the same question, for a photo that still carries the code of the
-    record that went)."""
+    (`grouping_stem`), but each page of an album is a photo of its own here,
+    so one page held back does not take the album with it. A file under
+    `documents/` is only itself: `fha set-aside` moves it away with its
+    record, where a photo stays. Shared by `fha set-aside` (does a record that
+    stays list this photo?) and `fha site` (the same question, for a photo
+    that still carries the code of the record that went)."""
     at = PurePosixPath(path.replace('\\', '/'))
     if at.parts and at.parts[0].casefold() == 'photos':
-        at = at.parent / grouping_stem(parse_media_filename(at.stem))
+        name = parse_media_filename(at.stem)
+        # The back of page 2 is named "page-2-back", and its copy "page-2b".
+        page = name if name.page_num is not None else parse_media_filename(name.base_id)
+        at = at.parent / (grouping_stem(name) if page.page_num is None
+                          else f'{grouping_stem(page)}-page-{page.page_num}')
     return str(at).casefold()
 
 
