@@ -4820,9 +4820,37 @@ _HEAVY_RUN_DEPTH: dict[str, int] = {}
 # under a number that has since come round to this process.
 _HEAVY_RUN_MINE: set[str] = set()
 _HEAVY_RUN_GUARD = threading.Lock()
-# Goes around the wait for a long run. A command that writes lets others write
-# meanwhile (turns.py puts that here).
-while_waiting_for_a_long_run: Callable = contextlib.nullcontext
+
+# One command at a time writes in an archive (turns.py). This thread's turn is
+# `.now`. A command that has none, because it only reads, lets nobody in and
+# waits for nobody: for that one these three do nothing.
+_this_turn = threading.local()
+
+
+def let_others_in() -> bool:
+    """Let other commands write from here on, because this one is going to
+    look, ask, wait or bring the index up to date for a while. It writes no
+    record until it has its `have_turn_back`. Returns whether it had its turn."""
+    turn = getattr(_this_turn, 'now', None)
+    return turn is not None and turn.let_others_in()
+
+
+def have_turn_back() -> str | None:
+    """Wait for the turn again, before the next write. What was read before
+    that may be another by now. Returns None, or what to tell him when this
+    command is not to go on: then it ends here, and leaves the rest undone."""
+    turn = getattr(_this_turn, 'now', None)
+    return turn.have_it_back() if turn is not None else None
+
+
+def between_two_parts(stopping: Callable[[], bool] = lambda: False) -> str | None:
+    """A long command calls this between two of the many things it does (a
+    scan, a person), when the one is finished and the next not looked at yet.
+    Every few seconds whoever waits has a turn first. `stopping` says whether
+    he wants the command to end, where that has its own way with Ctrl+C.
+    Returns as `have_turn_back` does."""
+    turn = getattr(_this_turn, 'now', None)
+    return turn.between_two_parts(stopping) if turn is not None else None
 
 
 class HeavyRunBusy(Exception):
@@ -5063,29 +5091,29 @@ def _heavy_run_release(path: Path) -> None:
         pass
 
 
-def _heavy_run_acquire(path: Path, command: str, wait: bool, out,
-                       meanwhile: contextlib.ExitStack) -> bool:
-    """Take the lock, waiting while another live run holds it (inside
-    `meanwhile`: `while_waiting_for_a_long_run`).
+def _heavy_run_acquire(path: Path, command: str, wait: bool, out) -> tuple[bool, bool]:
+    """Take the lock, waiting while another live run holds it. A command that
+    writes lets others write meanwhile.
 
-    Returns False when .cache/ cannot hold a lock at all (a read-only folder),
-    so the command runs as it always did rather than not at all.
+    Returns whether it has the lock (not when .cache/ cannot hold one at all, a
+    read-only folder: the command then runs as it always did rather than not at
+    all), and whether it has to have its turn back first.
     """
-    announced = False
+    announced = let_in = False
     vanished = 0
     while True:
         created = _heavy_run_try_create(path, command)
         if created:
-            return True
+            return True, let_in
         if created is None:
-            return False
+            return False, let_in
         raw, holder = _heavy_run_read(path)
         if raw is None:
             # Let go between our two looks: try again, briefly, a bounded
             # number of times (a file that can be neither made nor read).
             vanished += 1
             if vanished > 50:
-                return False
+                return False, let_in
             time.sleep(0.1)
             continue
         vanished = 0
@@ -5114,7 +5142,7 @@ def _heavy_run_acquire(path: Path, command: str, wait: bool, out,
             print(f'{busy} Waiting for it to finish; this command starts on its '
                   'own when it does. Press Ctrl+C to stop waiting.',
                   file=out, flush=True)
-            meanwhile.enter_context(while_waiting_for_a_long_run())
+            let_in = let_others_in()
             announced = True
         time.sleep(HEAVY_RUN_POLL_SECONDS)
 
@@ -5147,8 +5175,16 @@ def heavy_run_lock(archive_root: str | Path, command: str, *, wait: bool = True,
     # not leave an empty .cache/ behind just for the lock.
     made_cache = not path.parent.exists()
     try:
-        with contextlib.ExitStack() as meanwhile:
-            locked = _heavy_run_acquire(path, command, wait, out, meanwhile)
+        while True:
+            locked, let_in = _heavy_run_acquire(path, command, wait, out)
+            if not let_in:
+                break
+            # Its turn first. If it had this lock while it waits for that, no
+            # other command could bring the index up to date.
+            if locked:
+                _heavy_run_release(path)
+            if refused := have_turn_back():
+                raise HeavyRunBusy(refused)
     except BaseException:
         # Ctrl+C landing just after the file was made: do not leave it.
         with _HEAVY_RUN_GUARD:
@@ -8568,6 +8604,8 @@ def outside_write(path: str | Path, args: Iterable[str] = ()):
 # and for the IDs a command mints.
 part_watcher: Callable[[str, int, Iterable], Any] | None = None
 minted_watcher: Callable[[list[str]], Any] | None = None
+# And that others may write from here on, while this command is at work (`let_others_in`).
+others_watcher: Callable[[], Any] | None = None
 # And whether the file exiftool left beside this photo can be deleted (`_after_failed_write`).
 leftover_can_go: Callable[[Path], bool] | None = None
 

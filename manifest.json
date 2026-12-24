@@ -1499,7 +1499,7 @@
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "c0a802632ea2ed228708d18837dd29e37a0bc73ea5537b1de8db8b24b41094b0",
+      "sha256": "c0d78719b4a4492cd1792693d66dbfdaf055678afa8c92d6dfdf8df988c439d1",
       "spec_version": "2.96",
       "src": "tools/_lib.py"
     },
@@ -2059,7 +2059,7 @@
     {
       "path": ".fha/tools/serve.py",
       "category": "operating",
-      "sha256": "bd5beb68fd3b754a86db44ddc6cb132842dceda38b59a44d61c795c523e75cd0",
+      "sha256": "5d4822410dd49fcdc4c0ef28143ead24d1b28740c516816f81311d38c44e9aa9",
       "spec_version": "2.96",
       "src": "tools/serve.py"
     },
@@ -2857,14 +2857,14 @@
     {
       "path": ".fha/tools/templates/workbench/workbench.js",
       "category": "operating",
-      "sha256": "2039a6e0a91db3fe2d46a53beccbf2f49f2fefc15662940f2c4adb0efb0f2f81",
+      "sha256": "41438bd5ec597117899eb7ac9aab7494759c637d3511f451b97b3b48dbde79c6",
       "spec_version": "2.96",
       "src": "tools/templates/workbench/workbench.js"
     },
     {
       "path": ".fha/tools/turns.py",
       "category": "operating",
-      "sha256": "c909940634a251ad94bbee44feb7bdbd954606fa4c38094771b17dde5fa868ed",
+      "sha256": "eb755cc6494181806c8838d005f83cdf228167c3b54e6c6515e92a3a9b7b5c75",
       "spec_version": "2.96",
       "src": "tools/turns.py"
     },
@@ -2927,7 +2927,7 @@
     {
       "path": "AGENTS.md",
       "category": "operating",
-      "sha256": "3fd4f9beaaf6c1f58b6ac2316a1e317898d61d5fac8b27d0af2c641304a6becd",
+      "sha256": "d7951d8b3893c479d422f4663a692296cc46b3c8136ccef3f184fa502483133f",
       "spec_version": "2.96"
     },
     {
@@ -3019,14 +3019,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "a0d5f8f015c284357732a2adc3ba5f72dd3456068ca427d41fc4f16e35019a5e",
+      "sha256": "7c63148007aa9396244b0d1a07b072aeec90a00b6d3073dfdcf2023d5a356525",
       "spec_version": "2.96",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "e9ad3ab042b230654a31e2320ce40900d3e3cfb75cd2f4fa7a471f34b9080ff5",
+      "sha256": "e82aa65008a14fdf6a2b36db712b68d79530387c3fbbe205636284faaed71adb",
       "spec_version": "2.96"
     },
     {

@@ -249,9 +249,9 @@ Look at the photos it lists, then edit that `file:` line to point at the right o
 
 ## A command says another fha command is still working
 
-**What happened.** Only one command at a time may change your records, so that no edit is lost. The one that waits names the other one and starts by itself when that is done. In a big archive that can take minutes, so it says once a minute that it still waits. It stops, without having changed anything, only when the other one has been waiting for an answer for over a minute, because nobody may be there to give it. A button in the workbench always answers after a minute.
+**What happened.** Only one command at a time may change your records, so that no edit is lost. The one that waits says which one is at work and since when, and starts by itself when that is done. In a big archive that can take minutes, so it says once a minute that it still waits. Yours stops, without having changed anything, only when the other one has been waiting for an answer for over a minute, because nobody may be there to give it. A button in the workbench always answers after a minute.
 
-**Fix.** Usually nothing: let it wait, or press Ctrl+C and run it again later. In the workbench, press the button again later. If the message says that the other command is waiting for an answer, find the window where it asks and answer it there, then run yours again. If you can't find that window, close the ones you don't need: a command that is closed lets go at once.
+**Fix.** Usually nothing: let it wait, or press Ctrl+C and run it again later. In the workbench, press "Try again" later: what you typed is still there. If the message says that the other command is waiting for an answer, find the window where it asks and answer it there, then run yours again. If you can't find that window, close the ones you don't need: a command that is closed lets go at once. If the other command hangs (it started long ago, and nothing happens in its window), press Ctrl+C there. When it has no window, use the command that the message gives you to end it. After that, `fha undo` puts back what it left half done.
 
 ---
 
