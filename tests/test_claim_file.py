@@ -397,6 +397,40 @@ class WholeRecordTests(_Case):
         self.assertEqual(len(list(self.root.rglob('penrose__nell*'))), 1)
         self.assertIn('Nell Penrose', self.source(CENSUS).read_text(encoding='utf-8'))
 
+    def test_one_word_for_two_new_people_of_a_source(self) -> None:
+        """Alma and Berta are both `bride` of one source: a later record that
+        names s-…/bride could mean either, so it waits, and so does Berta."""
+        def record(name: str, word: str = 'bride') -> str:
+            return (f'- source: {NOTICE}\n  new_people:\n    {word}:\n      name: {name}\n  facts:\n'
+                    f'    - {{type: residence, value: {name} lived here, persons: [{word}]}}\n')
+        later = CENSUS_RECORD.replace(f'[{THOMAS}]', f'[{NOTICE}/bride]')
+        path = self.drafts(record('Alma Lindqvist') + record('Berta Penrose') + later)
+        rc, said = self.run_file(path)
+        self.assertEqual(rc, 1, said)
+        lines = [n for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1)
+                 if line.startswith(f'- source: {NOTICE}')]
+        self.assertIn(f'in the records of line {lines[0]} and line {lines[1]}', said)
+        self.assertIn(f"'{NOTICE}/bride' could be any of the new people called that", said)
+        self.assertTrue(list(self.root.rglob('lindqvist__alma*')))
+        self.assertFalse(list(self.root.rglob('penrose__berta*')))
+        self.assertNotIn('Thomas Hartley kept bees', self.values(CENSUS))
+        text = path.read_text(encoding='utf-8')
+        head, tail = text.split('- source', 2)[1], text.split('- source', 2)[2]
+        path.write_text('- source' + head + '- source' + tail.replace('bride:', 'other:').replace('[bride]', '[other]')
+                        .replace(f'{NOTICE}/bride', f'{NOTICE}/other'), encoding='utf-8')
+        rc, said = self.run_file(path)
+        self.assertEqual(rc, 0, said)
+        self.assertIn('Berta Penrose', self.source(CENSUS).read_text(encoding='utf-8'))
+        # The same when all of it stands on one line, and when the first one waits.
+        self.root = self.copy('one_line')
+        for first in ('Alma Lindqvist', 'Amy Tillman'):
+            entries = [{'source': NOTICE, 'new_people': {'bride': {'name': name}},
+                        'facts': [{'type': 'residence', 'value': 'x', 'persons': ['bride']}]}
+                       for name in (first, 'Berta Penrose')]
+            rc, said = self.run_file(self.drafts(json.dumps(entries)), '--dry-run')
+            self.assertEqual(rc, 1 if first == 'Alma Lindqvist' else 3)
+            self.assertIn('twice in this file', said)
+
     def test_who_leans_on_a_waiting_record_waits_too(self) -> None:
         before = self.files()
         later = CENSUS_RECORD.replace(f'[{THOMAS}]', f'[{NOTICE}/bride]')

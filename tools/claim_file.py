@@ -92,6 +92,23 @@ def _typed(node: yaml.Node) -> Iterator[tuple[str, str]]:
         yield from _typed(value)
 
 
+def _new_people_of(node: yaml.Node) -> tuple[str, list[yaml.Node]]:
+    """A record's source and the words its new people go by, before anything
+    in it is checked. ('', []) for an entry that is not written as a record."""
+    fields = {str(key.value).replace('-', '_'): value for key, value in node.value} \
+        if isinstance(node, yaml.MappingNode) else {}
+    source, people = fields.get('source'), fields.get('new_people')
+    if not (isinstance(source, yaml.ScalarNode) and isinstance(people, yaml.MappingNode)):
+        return '', []
+    return normalize_id(source.value.strip()), [label for label, _person in people.value]
+
+
+def _line_now(line: int) -> str:
+    """A line named inside a message. Noting the ids may move it, so
+    `_count_lines_again` fills in the number (no YAML file holds a \\0)."""
+    return f'\0{line}\0'
+
+
 class _Mistake(Exception):
     """Something in the file that keeps its record waiting: the line and why."""
 
@@ -148,6 +165,12 @@ class _Drafts:
             root, [value.strip() for key, value in typed if key == 'name'], unreadable=self.unreadable)
         self.named_here: dict[str, list[str]] = {}      # `person_name_key` -> 's-…/bride', …
         self.labels: dict[str, tuple[_Record, str]] = {}    # 's-…/bride' -> the record, the p-id
+        # 's-…/bride' -> the records that call a new person that.
+        self.called: dict[str, list[_Record]] = {}
+        for record in {id(r.node): r for r in records}.values():
+            sid, words = _new_people_of(record.node)
+            for word in dict.fromkeys(str(label.value) for label in words):
+                self.called.setdefault(f'{sid}/{word}', []).append(record)
         self.noted = Counter(normalize_id(value) for key, value in typed if key == 'id')
         self.seen: set[int] = set()
         self._index: tuple | None = None
@@ -269,6 +292,13 @@ class _Drafts:
                     self.mistake(label, f'`{word}` cannot stand for this person: each one needs a plain '
                                         'word of their own, like `bride`.')
                 else:
+                    first = self.called.get(f'{record.sid}/{word}', [record])[0]
+                    if first.node is not record.node:
+                        self.mistake(label, (
+                            f'`{word}` is a new person of {record.sid} twice in this file, in the records of '
+                            f'line {_line_now(first.line)} and line {_line_now(record.line)}. A later record that '
+                            f'names {record.sid}/{word} could mean either: give this one another word, here '
+                            'and in the facts about them.'))
                     labels[word] = attempt(self.person, record, word, node)
         if facts is not None and not isinstance(facts, yaml.SequenceNode):
             self.mistake(facts, '`facts` is a list: each fact starts with a dash.')
@@ -366,6 +396,11 @@ class _Drafts:
             for word in filter(None, map(str.strip, self.word(node).split(','))):
                 if word in labels:
                     word = labels[word] or ''
+                elif len(self.called.get(word, [])) > 1:
+                    both = ' and '.join(f'line {_line_now(r.line)}' for r in self.called[word])
+                    self.mistake(node, f'{word!r} could be any of the new people called that in the records of '
+                                       f'{both}. Give each a word of their own there, and use the right one here.')
+                    word = ''
                 elif word in self.labels:
                     other, word = self.labels[word]
                     record.leans_on.append(other)
@@ -507,7 +542,7 @@ def _count_lines_again(records: list[_Record], noted: list[tuple[yaml.Node, str]
 
     for r in records:
         r.line = now(r.line)
-        r.why = [(now(line), why) for line, why in r.why]
+        r.why = [(now(line), re.sub('\0(\\d+)\0', lambda m: str(now(int(m[1]))), why)) for line, why in r.why]
         r.notes = [(now(line), level, said) for line, level, said in r.notes]
         for fact in r.facts:
             fact['line'] = now(fact['line'])
