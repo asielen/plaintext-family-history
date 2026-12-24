@@ -4695,6 +4695,10 @@ COMPANION_KINDS: frozenset[str] = frozenset({'research', 'timeline', 'sources-in
 # derived, so writing one changes nothing the index needs to re-read; the
 # `research` companion is human-written and stays a record for freshness.
 GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-index', 'draft-queue'})
+# What a companion's file name has before its id, and the kind it says: the
+# longest first, so the first that fits is the one meant (`parse_filename`).
+_COMPANION_SUFFIXES = tuple(
+    (f'_{kind}', kind) for kind in sorted(COMPANION_KINDS, key=len, reverse=True))
 
 # Disposable cache schema versions. These are deliberately small integers stored
 # in both a meta row and PRAGMA user_version so humans and SQLite tools can see
@@ -12247,6 +12251,20 @@ def replace_paragraph_in_section(
     return _reopen_crlf_last_line(new_lines, closed), None, None
 
 
+# The id that ends a record's file name: 13 characters, the underscore included.
+_FILENAME_ID_RE = re.compile(r'_([PSCLHE]-[0-9a-hjkmnp-tv-z]{10})$', re.I)
+
+
+def _file_name(path: str) -> str:
+    """The file name in a path, what `os.path.basename` gives, in less time."""
+    if os.name != 'nt':
+        return path[path.rfind('/') + 1:]
+    name = path[max(path.rfind('/'), path.rfind('\\')) + 1:]
+    # `C:name` is a file in the drive's current folder, and a path that begins
+    # with two separators may name a shared drive: Python knows those rules.
+    return os.path.basename(path) if ':' in name or path[:1] in ('/', '\\') else name
+
+
 def parse_filename(path: str | Path) -> dict | None:
     """
     Parse a record filename into its components.
@@ -12272,13 +12290,13 @@ def parse_filename(path: str | Path) -> dict | None:
     frontmatter - a rename planner, a path-shaped lookup - has to treat
     `is_companion` as the hint it is.
     """
-    # As text, with no Path made: a walk asks this of every name in the archive,
-    # and two Path objects a name were half of the work.
-    name, ext = os.path.splitext(os.path.basename(os.fspath(path)))
-    ext = ext.lower()
-
-    # Look for a trailing ID: -{10 crockford chars} after the last underscore
-    id_match = re.search(r'_([PSCLHE]-[0-9a-hjkmnp-tv-z]{10})$', name, re.I)
+    # A walk asks this of every name in the archive, several times a command, so
+    # no Path is made and only the end of the name is searched: the 13
+    # characters of `_{id}`, and one for a line break, which `$` allows.
+    name = _file_name(os.fspath(path))
+    dot = name.rfind('.')
+    name, ext = (name[:dot], name[dot:]) if dot > 0 and name[0] != '.' else os.path.splitext(name)
+    id_match = _FILENAME_ID_RE.search(name, max(0, len(name) - 14))
     if not id_match:
         return None
 
@@ -12294,12 +12312,10 @@ def parse_filename(path: str | Path) -> dict | None:
         'kind_ambiguous': False,
     }
 
-    if id_type == 'P' and ext == '.md':
-        # Person file - check for companion kind suffix
-        # pattern: {surname}__{given}[_{kind}]_{P-id}
-        # kind is one of: research, timeline, sources-index
-        for kind in sorted(COMPANION_KINDS, key=len, reverse=True):
-            suffix = f'_{kind}'
+    if id_type == 'P' and ext.lower() == '.md':
+        # {surname}__{given}[_{kind}]_{P-id}
+        result['kind'] = 'profile'
+        for suffix, kind in _COMPANION_SUFFIXES:
             if before_id.endswith(suffix):
                 result['kind'] = kind
                 result['is_companion'] = True
@@ -12308,12 +12324,6 @@ def parse_filename(path: str | Path) -> dict | None:
                 # travel as a fact.
                 result['kind_ambiguous'] = True
                 break
-        if result['kind'] is None:
-            result['kind'] = 'profile'
-        # Verify double-underscore surname separator
-        if '__' not in before_id.split('_research')[0].split('_timeline')[0].split('_sources-index')[0]:
-            # May be a source file accidentally named with P-id - not valid person filename
-            pass
 
     return result
 
@@ -18703,7 +18713,8 @@ def is_template_file(path: str | Path) -> bool:
     `people/_TEMPLATE.person.md`, …) but are NOT records - they carry placeholder
     IDs and commented examples. Every record walk (lint, index, views, normalize)
     skips them so a template is never parsed as a malformed record or indexed."""
-    return Path(path).name.startswith('_TEMPLATE')
+    # Most names hold no such word, and are answered with no Path made.
+    return '_TEMPLATE' in os.fspath(path) and Path(path).name.startswith('_TEMPLATE')
 
 
 def extract_tokens(text: str) -> list[tuple[str, str | None, str | None, tuple[int, int]]]:
