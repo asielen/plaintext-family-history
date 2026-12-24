@@ -929,6 +929,17 @@ class SnapshotIndexFreshnessTests(_ServeCase):
         self.assertIsNotNone(
             found, 'ensure_snapshot must rebuild the index before rendering the snapshot')
 
+    def test_an_event_changed_by_hand_is_noticed(self):
+        serve.ensure_snapshot(self.state)
+        self.assertFalse(serve.snapshot_is_stale(self.state))
+        event = next((self.root / 'events').glob('hartley-cole-wedding_*.md'))
+        event.write_text(event.read_text(encoding='utf-8').replace(
+            'title: Hartley-Cole wedding', 'title: The Hartley wedding'), encoding='utf-8')
+        later = time.time() + 5
+        os.utime(event, (later, later))
+        self.state._mtime_memo = None
+        self.assertTrue(serve.snapshot_is_stale(self.state))
+
 
 class PhotoIndexStalenessTests(_ServeCase):
     """P2 codex finding (round 3, PR #30): photo strips/portraits/captions
@@ -2571,22 +2582,15 @@ class BackgroundBuildTests(_ServeCase):
         self.assertEqual(self.state._snapshot_write_gen, self.state.write_gen)
         self.assertFalse(serve.snapshot_is_stale(self.state))
 
-    def test_pages_read_while_the_index_was_rebuilt_are_never_shown(self):
+    def test_pages_read_while_the_index_was_rebuilt_are_built_once_more(self):
         self.save()
         self.req('GET', '/')
         self.assertTrue(self.state._build_running)
-        shown = self.state.snapshot_dir
-        switched = []
-        real_show = serve._show_new_pages
-        with mock.patch.object(serve, '_show_new_pages',
-                               lambda st, out, *rest: (switched.append(out), real_show(st, out, *rest))):
-            s, d, _h = self.req('POST', '/api/reindex', body=b'',
-                                headers={'X-FHA-CSRF': self.state.csrf_token})
-            self.assertEqual(s, 200, d)
-            self.wait_for_build()
-        self.assertEqual(len(self.builds), 2)      # the first was thrown away
-        self.assertEqual(len(switched), 1)
-        self.assertNotEqual(self.state.snapshot_dir, shown)
+        s, d, _h = self.req('POST', '/api/reindex', body=b'',
+                            headers={'X-FHA-CSRF': self.state.csrf_token})
+        self.assertEqual(s, 200, d)
+        self.wait_for_build()
+        self.assertEqual(len(self.builds), 2)
         self.assertFalse(serve.snapshot_is_stale(self.state))
 
     def test_a_new_session_shows_the_last_sessions_pages_with_its_own_token(self):
@@ -2698,11 +2702,10 @@ class SlowArchiveTests(_ServeCase):
             self.wait_for_build()
             self.assertEqual(len(calls), 3)
 
-    def test_review_never_shows_a_queue_read_while_another_command_rebuilds_the_index(self):
-        # A full `fha index` run elsewhere (here on a thread, as another
-        # process would) empties the tables without touching serve's own
-        # guards. /review must say the index is being brought up to date,
-        # never "the queue is clear".
+    def test_review_shows_the_whole_queue_while_a_report_rebuilds_the_index(self):
+        # A command that is not `fha index` can rebuild it too (`fha report`,
+        # `fha site`). The tables used to be empty meanwhile, and /review
+        # could say "the queue is clear".
         expected = len(serve.gather_review(self.state)['items'])
         self.assertGreater(expected, 0)
         real = index_mod._index_places
@@ -2728,14 +2731,8 @@ class SlowArchiveTests(_ServeCase):
             other.join(60)
             self.wait_for_build()
         for s, d in answers:
-            self.assertNotIn(b'the queue is clear', d)
-            self.assertNotIn(b'data-wb-counts="review">0<', d)
-            self.assertEqual(s, 503, d[:300])
-            self.assertIn(b'being brought up to date', d)
-        self.state._last_build_seconds = None
-        s, d, _h = self.req('GET', '/review')
-        self.assertEqual(s, 200)
-        self.assertIn(f'data-wb-counts="review">{expected}<'.encode(), d)
+            self.assertEqual(s, 200, d[:300])
+            self.assertIn(f'data-wb-counts="review">{expected}<'.encode(), d)
 
     def test_review_never_reads_the_index_while_a_build_rebuilds_it(self):
         import claim as claim_mod
