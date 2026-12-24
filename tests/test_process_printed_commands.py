@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT))
 import _lib
 import fha
 import process
+import undo
 from _lib import EXIT_CLEAN, EXIT_ERRORS, fha_launcher, read_record, shell_quote
 from tests.test_loose_files import _png
 from tests.test_process_batch import BatchBase
@@ -530,6 +531,18 @@ class FromAnotherFolder(PrintedBase):
         self.assertIn(f'`{fha_launcher()} photoindex {whole}`', said)
         self.assertIn(f'{whole} --yes --expect', said)
         self.assertRegex(said, rf'\nTo undo: {re.escape(fha_launcher())} undo 1 {re.escape(whole)}\n$')
+
+    def test_the_undo_of_a_filing_that_was_cut_short(self):
+        said = io.StringIO()
+        asked = []
+
+        def cut_off_now(_root, *, filings, typed_root):
+            asked.append(typed_root)
+            return []
+        with (contextlib.chdir(self.archive.parent), contextlib.redirect_stdout(said), contextlib.redirect_stderr(said),
+              mock.patch.object(undo, 'cut_off_now', cut_off_now)):
+            fha.main(['process', 'inbox/will.txt', '--dry-run', '--root', self.archive.name])
+        self.assertEqual([Path(root) for root in asked], [self.archive])
 
     def test_without_it_nothing_is_added(self):
         with contextlib.chdir(self.archive):

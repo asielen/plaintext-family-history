@@ -9033,7 +9033,7 @@ def _cut_short(archive_root: Path, typed_root: str | None = None) -> list[dict]:
 def _say_what_was_cut_short(args: argparse.Namespace) -> None:
     """Name the item an earlier run was at when it was cut short, and how to
     put it back. `_filed_apart` leaves out what belongs to it until then."""
-    args.cut_short = _cut_short(Path(args.root) if args.root else find_archive_root(), args.root)
+    args.cut_short = _cut_short(Path(args.root) if args.root else find_archive_root(), _TYPED_ROOT)
     for cut in args.cut_short:
         if 'text' in cut:
             print(f'WARNING: {cut["text"]} Run `{cut["command"]}` {cut["how"]}.\n', file=sys.stderr)
