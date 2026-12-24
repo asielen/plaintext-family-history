@@ -137,7 +137,6 @@ import shutil
 import sqlite3
 import sys
 from collections import deque
-from collections.abc import Iterator
 from html import escape as html_escape
 from pathlib import Path
 
@@ -410,7 +409,6 @@ def _views_result(
 #    _registered_places           - places + alt names + history from the index
 #    _place_note_text             - one note: frontmatter aliases, header, registry facts
 #    _owned_place_note            - views marker on the first line after the frontmatter
-#    _place_record_texts          - records whose file-name place links follow a rename
 #    _place_notes_pass            - remove stale notes, write notes, re-point links
 #                                   (Obsidian mode; a place with a page gets no note)
 #    _place_pages_pass            - rewrite each page's frontmatter keys and regions (both modes)
@@ -5495,16 +5493,6 @@ def _owned_place_note(path: Path) -> bool:
     return is_owned_place_note(path)
 
 
-def _place_record_texts(archive_root: Path) -> Iterator[tuple[Path, str]]:
-    """The record files whose place links follow a rename, with their text,
-    each opened once: every .md under
-    people/, sources/, events/ and notes/ that is not a template or a
-    generated file (a generated file is rebuilt, never edited), and every
-    place page, so a wedding's `place:` and the story on the family home's
-    page follow the town's new name too (`_lib.link_record_texts`)."""
-    return link_record_texts(archive_root)
-
-
 def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
                            dry_run: bool = False) -> dict | None:
     """Carry each place page to its place's new name after a rename in
@@ -5584,7 +5572,9 @@ def _place_page_moves_pass(conn: sqlite3.Connection, archive_root: Path,
         keep = existing_md_stems(archive_root) - {
             p.stem.strip().lower() for p in stats['moved_from'].values()}
     stats['keep'] = keep
-    for path, text in _place_record_texts(archive_root) if targets else []:
+    for path, text in link_record_texts(archive_root, targets):
+        if text is None:
+            continue    # lint names a record it cannot read
         new_text, count = rewrite_stale_stem_links(text, targets, keep_stems=keep)
         if not count:
             continue
@@ -5780,7 +5770,9 @@ def _place_notes_pass(conn: sqlite3.Connection, archive_root: Path,
     if stale:
         keep = existing_md_stems(archive_root) - {
             p.stem.strip().lower() for p in stats['removed']}
-    for path, text in _place_record_texts(archive_root) if stale else []:
+    for path, text in link_record_texts(archive_root, stale):
+        if text is None:
+            continue    # lint names a record it cannot read
         if path in pending:
             text = rewrite_stale_stem_links(text, page_moves['targets'],
                                             keep_stems=page_moves['keep'])[0]

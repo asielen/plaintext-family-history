@@ -9,6 +9,7 @@ There are two layers.
 `tests/test_skill_evals_static.py` runs with the rest of the suite. It calls no model and needs no credentials. It checks that:
 
 - every phrase in `guardrails.yaml` is still in every file that entry lists (whitespace is collapsed before comparing);
+- the rules on `research-next`'s browsing page stand under the heading they hold for (the pace on any site, each page budget in its own place), and a skill of his own about a site is named before all of them;
 - every case in `cases/` parses, has the required keys, names a skill folder and guardrail ids that exist, uses only the archive checks the runner implements, and has regexes that compile;
 - every guardrail has at least one case, every overlay a case names exists, no overlay writes under `photos/`, and every overlay is used;
 - no case or overlay names a family outside the example archive (a run of capitalised words must end in a word from `example-archive/people/` file names, `places/places.yaml`, or the short list of place and record words in the test);
@@ -41,6 +42,10 @@ A case passes when every check passes in every repeat. `results.md` shows the pa
 The default agent is Claude Code (`claude -p … --output-format stream-json`, continued with `-c`). Any harness that takes the turn on stdin works: pass `--agent` with the command and `--continue-args` with what keeps it in one session. `{continue}` in the `--agent` text marks where those go; without it they are added at the end. For Codex, for example: `--agent "codex exec {continue} --json --full-auto" --continue-args "resume --last"`.
 
 The `skill-evals` workflow in `.github/workflows/` runs the same command by hand from the Actions tab (`workflow_dispatch` only), with the API key from a repository secret, and uploads the report and transcripts.
+
+## What a skill should do, for testers
+
+`done_when/<skill>.md` lists what a good run of each skill does and never does, against the example archive. Read it before trying a skill by hand and when writing a case. It lives here because it is for whoever tests a skill: the owner's archive gets the skill without it.
 
 ## Adding a case
 

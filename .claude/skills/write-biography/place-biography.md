@@ -1,0 +1,13 @@
+# A place's biography
+
+Read this when he wants the history of a place written up: a house, a farm, a cemetery, a town.
+
+The contract and the flow in [`SKILL.md`](SKILL.md) hold here unchanged: facts only from accepted claims, every factual sentence cited, every link verified, AI-DRAFT until he accepts. "The flow" below means the numbered steps there.
+
+A place that matters to the family (the house they held for forty years, the cemetery with six relatives in it) can have its own page, `places/{slug}_{l-id}.md` (SPEC §15), with a `## Biography` for its history in order. Only the sources of facts and the file differ from a person's.
+
+1. **Find the page.** `fha places page <l-id> --dry-run` says "already has a page" and names the file, or previews making one. Make one only on his yes (`fha places page <l-id>`).
+2. **Take the facts from the page's own lists.** Run `fha index --changed` (it picks up anything edited by hand), then `fha views places`, so they are current, and read `## Who was here` and `## Through the years`. Those lists hold accepted claims and event records at the place and at places inside it, each line with its `[[s-…]]`. Use nothing else as fact: a claim at the town is not a fact about a house in it. An event line is a grouping, not a fact: its title and date come from the event record, which holds no fact of its own, so open the event (`fha find e-…`) and write only what its accepted member claims say. Verify each link with `fha find`, as in step 3 of the flow.
+3. **Write under `## Biography`.** The heading is not scaffolded: add it after `## Description` and before `## Stories`. Paragraphs in order of time, every factual sentence cited, the same voice rules, the same AI-DRAFT marker at the end of the block (name it a place biography in the marker note). Never write inside the GENERATED regions (the facts under the title and the three lists) or the purpose block, and leave the human's own paragraphs as they are.
+4. **Privacy.** Do not name a living or restricted person in the prose; a link to one is anonymized on the site, but a name typed as text is not. A place marked `restricted:` (or inside one) has no page on the shared site, so say that the biography stays at home. A place the site leaves off only because nothing published is recorded there gets its page, and this biography, once a published record lands there; say so rather than promising it stays home.
+5. **Record the pass and accept.** Record the AI pass on the source records you drew from (step 5 of the flow). After he accepts: `fha confirm draft <l-id> --dry-run`, then `fha confirm draft <l-id>`. That brings the index up to date with the page; the AI passes were written by hand, so finish with `fha index --changed` and `fha lint`.

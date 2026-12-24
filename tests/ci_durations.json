@@ -162,6 +162,7 @@
  "test_relationship_all_ties.py": 0.4,
  "test_relationship_guesses.py": 0.4,
  "test_relationship_subtypes.py": 0.7,
+ "test_rename_opens_few_files.py": 6.3,
  "test_reorganize.py": 0.9,
  "test_report.py": 10.4,
  "test_repositories.py": 0.4,
