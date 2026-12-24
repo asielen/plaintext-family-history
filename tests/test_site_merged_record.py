@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import source  # noqa: E402
-from _lib import EXIT_CLEAN, load_fha_yaml  # noqa: E402
+from _lib import EXIT_CLEAN, load_fha_yaml, scan_order  # noqa: E402
 from photoindex import _DDL, _select_group_primary  # noqa: E402
 from test_site_changed import (  # noqa: E402
     _ArchiveCase, _quiet, index_mod, site, write_photo_catalog,
@@ -171,10 +171,12 @@ class PlacedPictureTests(unittest.TestCase):
     HOUSE, PORCH = 'photos/house.jpg', 'photos/porch.jpg'
     NAMESAKE = 'photos/page-1.jpg'
 
-    def archive(self, records: dict[str, list[str]], carried: dict[str, str], *, scanned: bool = True) -> None:
+    def archive(self, records: dict[str, list[str]], carried: dict[str, str], *, scanned: bool = True,
+                said: dict[str, str] | None = None) -> None:
         """A new archive with these records, {code: the files it lists}.
-        `carried` is the code that is in each photo. A file holds its own
-        first path, so a renamed one can still be told."""
+        `carried` is the code that is in each photo, `said` what a record says
+        of a file. A file holds its own first path, so a renamed one can still
+        be told."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root, self.codes, self.carried = Path(tmp.name), list(records), dict(carried)
@@ -187,7 +189,8 @@ class PlacedPictureTests(unittest.TestCase):
             self.record(sid).parent.mkdir(parents=True, exist_ok=True)
             self.record(sid).write_text(
                 f'---\nid: {sid}\naliases: [{sid}]\ntitle: A letter\nsource_type: other\nfiles:\n'
-                + ''.join(f'  - file: {rel}\n' for rel in files)
+                + ''.join(f'  - file: {rel}\n' + (f'    {said[rel]}\n' if rel in (said or {}) else '')
+                          for rel in files)
                 # A line that an assistant once put under the wrong heading.
                 + 'merged_from:\n  - {date: 2026-11-20, by: an assistant, task: claims}\n'
                 '---\n\n## Claims\n```yaml\n```\n', encoding='utf-8', newline='\n')
@@ -345,20 +348,37 @@ class PlacedPictureTests(unittest.TestCase):
                     self.assertEqual(self.shown(catalog=catalog), {self.A: self.PORCH, self.B: self.PORCH})
 
     def test_the_picture_its_page_opens_with(self) -> None:
-        """That is the photo itself, before `fha photoindex` has run too,
-        though its back, a second print and a crop have names that sort first."""
-        rose = [f'photos/rose{tail}.jpg' for tail in ('-back', '-b', '-crop', '')]
-        for files in (rose, rose[::-1]):
+        """That is the main photo of the record, not its back, a second print
+        or a crop, though their names sort first. Nor is it another photo that
+        was added later, which the catalog has first by its name."""
+        rose = [f'photos/rose{tail}.jpg' for tail in ('', '-back', '-b', '-crop')]
+        added = ['photos/thomas.jpg', 'photos/barn.jpg']
+        for main, files, scanned in ((rose[0], rose, False), (rose[0], rose[::-1], False), (added[0], added, True)):
             with self.subTest(files=files):
                 self.archive({self.A: files, self.B: [self.HOUSE]},
-                             {**dict.fromkeys(rose, self.A), self.HOUSE: self.B}, scanned=False)
-                self.edit('  - file: photos/rose.jpg\n', '  - file: photos/rose.jpg\n    is_primary: true\n')
-                then = {self.A: rose[-1], self.B: self.HOUSE}
-                self.assertEqual(self.shown(catalog=False), then)
+                             {**dict.fromkeys(files, self.A), self.HOUSE: self.B},
+                             scanned=scanned, said={main: 'is_primary: true'})
+                then = {self.A: main, self.B: self.HOUSE}
+                self.assertEqual(self.shown(catalog=scanned), then)
                 self.merge(self.A, self.B)
                 self.assertEqual(self.shown(catalog=False), then)
                 self.scan()
                 self.assertEqual(self.shown(catalog=True), then)
+
+    def test_a_photo_and_its_back_joined_to_typed_notes(self) -> None:
+        """The notes had no picture. Their page now opens with the photo, as
+        the photo's own page did, and so does either code."""
+        notes, rose, back = 'documents/other/notes.md', 'photos/rose.jpg', 'photos/rose-back.jpg'
+        self.assertEqual(scan_order([(False, 'back'), (False, '')]), [1, 0])
+        for main, other, role in ((rose, back, 'back'), (self.PORCH, self.HOUSE, 'page-2')):
+            with self.subTest(main=main):
+                self.archive({self.A: [notes], self.B: [other, main]}, {main: self.B, other: self.B}, scanned=False,
+                             said={**dict.fromkeys((notes, main), 'is_primary: true'), other: f'role: {role}'})
+                self.assertEqual(self.shown(catalog=False), {self.A: '', self.B: main})
+                self.merge(self.A, self.B)
+                self.assertEqual(self.shown(catalog=False), {self.A: main, self.B: main})
+                self.scan()
+                self.assertEqual(self.shown(catalog=True), {self.A: main, self.B: main})
 
     def test_a_picture_joined_to_typed_notes_first(self) -> None:
         """The record of Thomas's photo is joined to typed notes, which have

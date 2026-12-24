@@ -1497,16 +1497,23 @@ class PortraitTests(_Base):
                 self.assertEqual(self.a.kept(), original)
 
     def test_a_records_code_means_the_photo_her_page_shows(self) -> None:
-        # Of two photos in the notes that is the one the catalog has under
-        # their code, or without the catalog the one their page opens with.
+        # Of two photos in the notes that is the one their page opens with,
+        # whichever the catalog has under their code. Only when the notes list
+        # none is it that one.
         self.a.write(self.PICNIC_PHOTO, 'jpg')
         self.a.write(NOTES, self.a.read(NOTES).replace(
             f'  - file: {self.PHOTO}\n', f'  - file: {self.PHOTO}\n    is_primary: true\n'))
         self.lists(NOTES, self.PICNIC_PHOTO)
         self.lists(HARTLEY, self.PICNIC_PHOTO)
         self.portrait(NOTES_SRC)
-        self.assertIn(f'profile_photo: Pryor family notes ({NOTES_SRC}), taken off\n', self.notes())
+        off = f'profile_photo: Pryor family notes ({NOTES_SRC}), taken off\n'
+        self.assertIn(off, self.notes())
         scan_photos(self.a.root, {'picnic.jpg': [f'SOURCE: {NOTES_SRC}']})
+        self.assertIn(off, self.notes())
+        text = self.a.read(NOTES)
+        self.a.write(NOTES, re.sub(r'(?m)^files:\n(?: .*\n)+', '', text))
+        self.assertNotEqual(self.a.read(NOTES), text)
+        self.a.reindex()
         self.assertIn(f'profile_photo: Pryor family notes ({NOTES_SRC}) becomes {self.PICNIC_PHOTO}, which',
                       self.notes())
 

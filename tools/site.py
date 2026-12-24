@@ -28371,6 +28371,18 @@ class _SiteBuilder:
         found = _photo_name_matches(self.archive_root, self.fha_config, [ref])
         return None if found is None else found[ref]
 
+    def _listed_pictures(self, sid: str) -> list[str]:
+        """The pictures the record `sid` lists, on disk or not, the one its
+        page opens with first (`_lib.scan_order`)."""
+        try:
+            rows = self.conn.execute(
+                'SELECT path, role, is_primary FROM source_files WHERE source_id = ? ORDER BY rowid',
+                (sid,)).fetchall()
+        except sqlite3.DatabaseError:
+            return []
+        pictures = [r for r in rows if Path(r['path'] or '').suffix.lower() in _IMAGE_SUFFIXES]
+        return [pictures[i]['path'] for i in scan_order([(r['is_primary'], r['role']) for r in pictures])]
+
     def _resolve_sid_image(self, ref: str) -> Path | None:
         """Resolve an `S-id` photo reference through the main index's
         `source_files` table (no photo catalog needed). The source page and the
@@ -28390,18 +28402,8 @@ class _SiteBuilder:
         if (self._withholds(lambda: sid not in self.source_pages
                 and not self._hand_pick_allows(ref.strip(), self._source_reason([sid])))):
             return None
-        try:
-            rows = self.conn.execute(
-                'SELECT path, role, is_primary FROM source_files WHERE source_id = ? '
-                'AND COALESCE(exists_on_disk,1) = 1 ORDER BY rowid',
-                (sid,),
-            ).fetchall()
-        except sqlite3.DatabaseError:
-            return None
         noted = self._noted_picture(ref)
-        pictures = [r for r in rows if Path(r['path'] or '').suffix.lower() in _IMAGE_SUFFIXES]
-        in_order = [pictures[i]['path'] for i in scan_order([(r['is_primary'], r['role']) for r in pictures])]
-        for p in sorted(in_order, key=lambda p: p != noted):
+        for p in sorted(self._listed_pictures(sid), key=lambda p: p != noted):
             try:
                 cand = resolve_path(p, self.fha_config, self.archive_root)
             except Exception:  # noqa: BLE001
@@ -28798,15 +28800,15 @@ class _SiteBuilder:
     def _resolve_photo_ref(self, ref: str) -> str | None:
         """Map a `profile_photo:` value to a stored photo path via the catalog
         (`_lib.catalog_photo_named`): an S-id, the stored path, then the file
-        name."""
+        name. An S-id means the picture its record's page opens with
+        (`_lib.picture_shown` tells `fha set-aside` and a merge the same)."""
         source = None
         if id_type_of(ref) == 'S':
             source = self._kept_source(normalize_id(ref))
-            ref = self._noted_picture(ref) or source
+            ref = self._noted_picture(ref) or next(iter(self._listed_pictures(source)), source)
         if self.photos_conn is None:
-            # A record's photo by its S-id: the catalog may pick another of
-            # its files than the record's own list does. Any other reference
-            # by its file name, which is how the catalog finds a moved file.
+            # By its file name, which is how the catalog finds a moved file, or
+            # by the S-id of a record that lists no picture.
             if re.match(r'(?i)^s-[0-9a-z]+$', ref.strip()):
                 self._ask_catalog(ref.strip())
             elif ref.strip():

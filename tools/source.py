@@ -2374,8 +2374,10 @@ def _plan_merge_files(
     retired = frozenset({retiree_sid, keeper_sid})
 
     # ── First pass: what each entry is, refusing anything that cannot move ──
+    # The retiree's main file comes first, so a kept record that had no picture
+    # opens with the one the retiree's page opened with, not with its back.
     items: list[dict] = []
-    for raw in entries:
+    for raw in sorted(entries, key=lambda e: not files_entry_is_main(e)):
         entry = _entry_as_dict(raw)
         alias = str(entry.get('file') or '').strip().replace('\\', '/')
         if not alias:
@@ -2554,7 +2556,7 @@ def _pictures_by_id(archive_root: Path, records: tuple, plans: list[dict],
               for _sid, meta in records for f in _as_list(meta.get('files'))]
     pictures = {p.casefold() for p in [*shown.values(), *listed]
                 if PurePosixPath(p).suffix.lower() in PICTURE_SUFFIXES}
-    return shown if len(shown) > 1 and len(pictures) > 1 else {}
+    return shown if len(pictures) > 1 else {}
 
 
 def _merge_notes_paragraph(

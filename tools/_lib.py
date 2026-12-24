@@ -6900,20 +6900,21 @@ def noted_picture(meta: dict, sid: str) -> str | None:
 def picture_shown(meta: dict, sid: str, conn: sqlite3.Connection | None) -> str | None:
     """The picture `fha site` shows for a source's code, given for a portrait
     or for a picture in a story: the one noted when two records were joined
-    (`noted_picture`), else the one the photo catalog (`conn`) has under the
-    code, else the one the record's own page opens with (`scan_order`)."""
+    (`noted_picture`), else the one the record's own page opens with
+    (`scan_order`), else, when it lists none, the one the photo catalog (`conn`)
+    has under the code."""
     noted = noted_picture(meta, sid)
     if noted:
         return noted
-    path = catalog_photo_named(conn, normalize_id(str(meta.get('id')))) if conn else None
-    if path:
-        return path.removeprefix('MISSING:')
     files = [f if isinstance(f, dict) else {'file': f}
              for f in (meta.get('files') if isinstance(meta.get('files'), list) else [])]
     main = main_files_entry(files)
     pictures = [f for f in files if PurePosixPath(str(f.get('file'))).suffix.lower() in PICTURE_SUFFIXES]
     first = scan_order([(f is main, files_entry_role(f)) for f in pictures])[:1]
-    return str(pictures[first[0]]['file']).replace('\\', '/') if first else None
+    if first:
+        return str(pictures[first[0]]['file']).replace('\\', '/')
+    path = catalog_photo_named(conn, normalize_id(str(meta.get('id')))) if conn else None
+    return path.removeprefix('MISSING:') if path else None
 
 
 def catalog_photo_named(conn: sqlite3.Connection, ref: str, *,
@@ -13176,10 +13177,11 @@ def scan_rank(is_primary, role) -> int:
     pasted over a thumbnail of the page, as the main image, but the item
     is small there and the clipping is what the reader came for), then the
     image the record names as its main one (`is_primary`), then its front,
-    then the rest in the record's order (the caller keeps that order)."""
+    then the rest in the record's order (the caller keeps that order), a
+    back last."""
     base = scan_variant(role)[0]
     return (0 if base == 'clipping' else 1 if is_primary
-            else 2 if base == 'front' else 3)
+            else 2 if base == 'front' else 4 if base == 'back' else 3)
 
 
 def scan_order(files) -> list[int]:
