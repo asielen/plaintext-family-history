@@ -5213,7 +5213,8 @@ Many records at once, from a YAML file:
 A fact has the keys of the flags below, and a new person those of `fha person new`
 (`force: true` for somebody else of a name the archive has). The word before a new
 person stands for them in the facts of that record; a later record calls them
-s-4f5f215e60/bride. ai_pass (optional) is noted in the source's ai_passes:. The new
+s-4f5f215e60/bride. A new person whose name is only close to somebody's is written, and
+a line names the other one. ai_pass (optional) is noted in the source's ai_passes:. The new
 ids are noted in the file as `id:`; leave them there."""
 
 

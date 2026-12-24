@@ -22,10 +22,12 @@ HOW A RUN GOES, in `run_claims_from_file`:
      `person.run_new` and a fact by `claim.run_claim_new`, the functions behind
      the two single commands, so checks, defaults and texts are theirs. A
      record with a mistake waits as a whole.
-  4. Note the new ids in the file, as `id:` on each person and fact.
-  5. Write each record (`_write`): its new people, then the source.
+  4. Look for people whose names are close to the new ones (`close_names`).
+     Nobody waits for that: it is said, for the reader to judge.
+  5. Note the new ids in the file, as `id:` on each person and fact.
+  6. Write each record (`_write`): its new people, then the source.
 
-Step 4 is what makes a second run safe. Whatever stops step 5, the ids are in
+Step 5 is what makes a second run safe. Whatever stops step 6, the ids are in
 the file, and the next run leaves alone what the archive has under them.
 
 Only the owner accepts a fact, so everything here is `suggested`.
@@ -41,6 +43,7 @@ import dataclasses
 import datetime
 import difflib
 import re
+import sqlite3
 import tempfile
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -51,14 +54,14 @@ import yaml
 from _lib import (
     EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, FRONT_RE, KIN_INDEX_TABLES, Result,
     SOURCE_FRONTMATTER_KEY_ORDER, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
-    claims_in_text, find_people_by_name, find_person_record_path, format_edtf_error,
-    frontmatter_edit_problem, id_type_of, index_manifest_path, is_placeholder_name, is_valid_id, list_person_file,
-    listing_people_once, normalize_date, normalize_id, open_index_quietly, parse_filename,
+    claims_in_text, fha_launcher, find_people_by_name, find_person_record_path, format_edtf_error,
+    frontmatter_edit_problem, id_type_of, index_manifest_path, is_placeholder_name, is_valid_id,
+    list_person_file, listing_people_once, normalize_date, normalize_id, open_index_quietly, parse_filename,
     person_name_key, prepare_place_registry, read_path_manifest, read_places_registry, read_text_exact,
-    reapply_newline,
-    record_display_names, result_fail, safe_load_yaml, scan_ids_in_tree, unreadable_people_note,
-    walk_files, write_text_exact_atomic,
+    reapply_newline, record_display_names, result_fail, safe_load_yaml, scan_ids_in_tree, shell_flag,
+    unreadable_people_note, walk_files, write_text_exact_atomic,
 )
+from find import close_names
 from person import NewPeople, run_new
 
 # The keys of the file: the flags of the single commands, with `_` for a dash.
@@ -68,6 +71,10 @@ _PERSON_KEYS = ('name', 'sex', 'gender', 'birth', 'birth_place', 'death', 'death
 _FACT_KEYS = ('type', 'value', 'date', 'place', 'place_text', 'persons', 'role', 'subtype', 'negated',
               'confidence', 'information', 'evidence', 'anchor', 'notes', 'status', 'id')
 _PASS_KEYS = ('by', 'task', 'date', 'note')
+
+# How many people of a close name are listed for one new person. A new person
+# with one common word for a name is close to everybody who has it.
+_CLOSE_NAMES = 5
 
 
 # ── Reading the file ─────────────────────────────────────────────────────────
@@ -393,10 +400,44 @@ class _Drafts:
         pid = made.data['person_id']
         list_person_file(self.root, pid, self.staging / record.stubs[-1][0].name)
         here.append(f'{record.sid}/{label}')
-        record.people.append({'label': label, 'id': pid, 'new': True, **given})
+        record.people.append({'label': label, 'id': pid, 'new': True, 'line': node.start_mark.line + 1, **given})
         if not noted:
             record.ids.append((node, pid))
         return pid
+
+    def close_names(self) -> str | None:
+        """Say who in the archive has a name close to a new person's ("Thomas
+        E. Hartley" beside "Thomas Hartley"), by the comparison of `fha find
+        --sounds-like`. The same name is caught in `person`; a close one is
+        often somebody else, so it holds nothing back. Returns what is to be
+        said when the index cannot tell."""
+        new = [(r, person) for r in self.records if r.state == 'new' for person in r.people if person['new']]
+        if not new:
+            return None
+        conn, current = self.index()
+        try:
+            close = None if conn is None else close_names(
+                self.root, conn, [person['name'] for _r, person in new], _CLOSE_NAMES)
+        except sqlite3.Error:
+            close = None
+        if close is None:
+            return ('There is no search index to read, so nobody looked for people whose names are close to the '
+                    'new ones. Run `fha index`, then `fha find --sounds-like` with a name you want to check.')
+        for record, person in new:
+            name, found = person['name'], close.get(person['name'], {'people': [], 'more': False})
+            for other in found['people']:
+                known = ', '.join(filter(None, (
+                    other['id'], other['written'] and f'also known as {other["written"]}', other['years'])))
+                record.notes.append((person['line'], 'warning', (
+                    f'the new {name} has a name close to {other["name"]} ({known}), who is in the archive. '
+                    'Nothing was held back.')))
+            if found['more']:
+                record.notes.append((person['line'], 'warning', (
+                    f'more people have a name close to {name}. To see them: {fha_launcher()} find '
+                    f'{shell_flag("--sounds-like", name)}')))
+        return None if current else (
+            'The search index is older than some records, so people added or renamed since then are missing '
+            'from the check for close names.')
 
     def people_of(self, record: _Record, value: yaml.Node, labels: dict[str, str | None]) -> list[str]:
         """The p-ids of a list, or of one value with commas as the flags take
@@ -684,6 +725,7 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
             with contextlib.closing(drafts):
                 for record in records:
                     drafts.work_out(record)
+                unchecked = drafts.close_names()
         ready = [] if dry_run else [r for r in records if r.state == 'new']
         noted = [pair for record in ready for pair in record.ids]
         if noted:
@@ -703,6 +745,8 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
             return result_fail(result, 'stopped', 'Stopped. Nothing was written.', exit_code=EXIT_WARNINGS)
     if drafts.unreadable:
         result.add('warning', unreadable_people_note(drafts.unreadable))
+    if unchecked:
+        result.add('warning', unchecked)
     _count_lines_again(records, noted)
     _report(result, records, path.name, dry_run)
     if not dry_run:

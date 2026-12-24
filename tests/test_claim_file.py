@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _lib  # noqa: E402
 import claim  # noqa: E402
 import claim_file  # noqa: E402
+import find  # noqa: E402
 import index  # noqa: E402
 import person  # noqa: E402
 import yaml  # noqa: E402
@@ -501,6 +502,100 @@ class WholeRecordTests(_Case):
         self.assertEqual(self.files(), before)
         self.assertEqual(self.run_file(path)[0], 0)
         self.assertEqual(self.values(NOTICE).count('Nell Penrose lived in Fairview'), 1)
+
+
+# ── A name close to somebody's ───────────────────────────────────────────────
+
+class CloseNamesTests(_Case):
+    def close(self, name: str, *more: str) -> tuple[int, list[str], str]:
+        rc, said = self.run_file(self.drafts(MARRIAGE.replace('name: Nell Penrose', f'name: {name}')), *more)
+        return rc, [line.strip() for line in said.splitlines() if ' close to ' in line], said
+
+    def test_a_close_name_is_said_in_the_preview_and_in_the_run(self) -> None:
+        for more, line in ((['--dry-run'], 3), ([], 3)):
+            rc, lines, said = self.close('Thomas E. Hartley', *more)
+            self.assertEqual(rc, 0, said)
+            self.assertEqual(lines, [
+                f'line {line}: the new Thomas E. Hartley has a name close to Thomas Edward Hartley ({THOMAS}, '
+                'born about 1840), who is in the archive. Nothing was held back.'])
+        self.assertEqual(sum('name: Thomas E. Hartley' in p.read_text(encoding='utf-8')
+                             for p in (self.root / 'people' / 'stubs').glob('*.md')), 1)
+        rc, lines, _said = self.close('Orrin Kemp')
+        self.assertEqual((rc, lines), (0, []))
+
+    def test_a_name_many_have_lists_a_few_and_the_command_for_the_rest(self) -> None:
+        rc, lines, _said = self.close('Hartley', '--dry-run')
+        self.assertEqual((rc, len(lines)), (0, claim_file._CLOSE_NAMES + 1))
+        self.assertIn('find --sounds-like Hartley', lines[-1])
+
+    def test_a_private_name_is_not_shown(self) -> None:
+        path = _lib.find_person_record_path(self.root, AMY)
+        text = path.read_text(encoding='utf-8')
+        for private in (False, True):
+            path.write_text(text.replace('\nname:', '\nalso_known_as:\n  - {value: Wilhelmina Quillfeather'
+                                         f'{", restricted: true" if private else ""}}}\nname:', 1), encoding='utf-8')
+            index.build_index(self.root, _lib.load_fha_yaml(self.root))
+            _rc, lines, _said = self.close('Wilhelmina Quilfeather', '--dry-run')
+            self.assertEqual(len(lines), 0 if private else 1, lines)
+        path.write_text(text, encoding='utf-8')
+
+    def test_the_same_people_as_the_single_search_finds(self) -> None:
+        with contextlib.closing(_lib.sqlite3.connect(self.root / '.cache' / 'index.sqlite')) as conn:
+            names = [name for name, in conn.execute('SELECT name FROM persons') if name]
+            names += [word for name in names for word in name.split()]
+            names += ['Tomas Hartly', 'Margarete Kole', 'Ivan Hartley', 'Van Hartley', 'O Reed', "O'Reed", 'T. E.', 'Томас']
+            limit = 4
+            together = find.close_names(self.root, conn, names, limit)
+        for name in set(names):
+            with self.subTest(name):
+                alone = find.run_find_sounds_like(self.root, {}, name, limit=limit)
+                hits = [(h['id'], h['label'], h['detail']) for h in alone.data.get('hits', [])]
+                found = together.get(name, {'people': [], 'more': False})
+                self.assertEqual([(p['id'], p['name'], p['years']) for p in found['people']], hits)
+                self.assertEqual(found['more'], alone.data.get('more', 0) > 0)
+
+    def test_an_index_that_is_missing_or_old_is_said(self) -> None:
+        _rc, _lines, said = self.close('Thomas E. Hartley', '--dry-run')
+        self.assertNotIn('search index', said)
+        path = self.source(BIBLE)
+        path.write_text(path.read_text(encoding='utf-8') + '\nOne more line.\n', encoding='utf-8')
+        _rc, lines, said = self.close('Thomas E. Hartley', '--dry-run')
+        self.assertEqual(len(lines), 1)
+        self.assertIn('The search index is older than some records', said)
+        (self.root / '.cache' / 'index.sqlite').unlink()
+        rc, _lines, said = self.close('Thomas E. Hartley', '--dry-run')
+        self.assertEqual(rc, 0)
+        self.assertIn('There is no search index to read', said)
+
+    def test_a_large_archive_costs_no_more_for_each_name(self) -> None:
+        """Counted: the names compared, and the files read, for ten more new
+        names. Tobias grows with the archive here, and Hartley does not."""
+        def cost(root: Path, names: list[str]) -> tuple[int, int, int]:
+            compared, scans, match, people = [0], [0], find._match_name, find._sounds_like_candidates
+
+            def counted(*args):
+                compared[0] += 1
+                return match(*args)
+
+            def scanned(conn):
+                scans[0] += 1
+                return people(conn)
+            with contextlib.closing(_lib.sqlite3.connect(root / '.cache' / 'index.sqlite')) as conn, \
+                    mock.patch.object(find, '_match_name', counted), \
+                    mock.patch.object(find, '_sounds_like_candidates', scanned), files_opened(root) as opened:
+                find.close_names(root, conn, names, 5)
+            return compared[0], sum(opened.values()), scans[0]
+        costs = {}
+        for families in (20, 160):
+            root = make_archive(self.tmp / f'families{families}', families, 1)
+            index.build_index(root, _lib.load_fha_yaml(root))
+            for names in (10, 50):
+                costs[families, names] = cost(root, [
+                    f'{given} {letter}. Hartley' for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXY'[:names // 2]
+                    for given in ('Tobias', 'Thomas')])
+        for names in (10, 50):
+            self.assertEqual(costs[20, names], costs[160, names], costs)
+        self.assertGreater(costs[20, 10][0], 0)
 
 
 # ── Twice makes nothing twice ────────────────────────────────────────────────
