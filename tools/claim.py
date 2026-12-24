@@ -4419,6 +4419,7 @@ class SourceInHand:
     ids: set[str]                                   # every id in the archive, and those drawn since
     index: Callable[[], tuple]                      # `open_index_quietly`, for `recorded_kin_between`
     places: Callable[[], dict]                      # the arguments of `match_place_text_to_registry`
+    said: Callable[[str, str], list[dict]]          # the facts of the whole file that name either of two people
 
 
 @listing_people_once()
@@ -4634,8 +4635,9 @@ def run_claim_new(
     settled = _settle_roles(
         archive_root, {'negated': negated}, claim_type, persons_norm, roles_norm, fill_couple=True,
         retyped=False, offer=offer, find=find,
-        kin=lambda a, b: recorded_kin_between(archive_root, a, b, claims_in_text(before) or [],
-                                              index=_in_hand.index() if _in_hand else None))
+        kin=lambda a, b: recorded_kin_between(
+            archive_root, a, b, [*(claims_in_text(before) or []), *(_in_hand.said(a, b) if _in_hand else ())],
+            index=_in_hand.index() if _in_hand else None))
     if settled.problem is not None:
         return _refuse(result, settled.problem)
     persons_norm, roles_norm = settled.persons or [], settled.roles

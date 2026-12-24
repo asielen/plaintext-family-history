@@ -1907,14 +1907,14 @@
     {
       "path": ".fha/tools/claim.py",
       "category": "operating",
-      "sha256": "d4c2672187d6a0da78c721bfe1fd252099dd8a8eb35ec2b613d7f1d2abf63a4a",
+      "sha256": "7252cbbc2f546a33a48b3eeaea12d647b3761aa81fc44ef87b7e3fb0ea598214",
       "spec_version": "2.98",
       "src": "tools/claim.py"
     },
     {
       "path": ".fha/tools/claim_file.py",
       "category": "operating",
-      "sha256": "802a843b56b275bcc47282f3690876ad225696e45fbe50c61c52cd07b4e3e35e",
+      "sha256": "1f6aa7d264835563ad4c5cbc672b3bf6a5bd4d2c0631514d88f8cc226dc261e4",
       "spec_version": "2.98",
       "src": "tools/claim_file.py"
     },

@@ -21,7 +21,10 @@ HOW A RUN GOES, in `run_claims_from_file`:
   3. Work out every record in memory (`work_out`). A person is made by
      `person.run_new` and a fact by `claim.run_claim_new`, the functions behind
      the two single commands, so checks, defaults and texts are theirs. A
-     record with a mistake waits as a whole.
+     record with a mistake waits as a whole. When all are known, each two
+     people taken as the couple of a marriage are looked at again
+     (`couples_again`): a later record may say that they are father and
+     daughter.
   4. Look for people whose names are close to the new ones, in the archive and
      among the new ones themselves (`close_names`). Nobody waits for that: it
      is said, for the reader to judge.
@@ -43,6 +46,7 @@ import contextlib
 import dataclasses
 import datetime
 import difflib
+import functools
 import re
 import sqlite3
 import tempfile
@@ -54,7 +58,7 @@ import yaml
 
 from _lib import (
     EXIT_CLEAN, EXIT_FAILURE, EXIT_WARNINGS, FRONT_RE, KIN_INDEX_TABLES, Result,
-    SOURCE_FRONTMATTER_KEY_ORDER, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
+    SOURCE_FRONTMATTER_KEY_ORDER, VITAL_SUBJECT_ROLES, ai_pass_lines, append_file_entry_to_record, claim_person_pids,
     claims_in_text, fha_launcher, find_people_by_name, find_person_record_path, format_edtf_error,
     frontmatter_edit_problem, id_type_of, index_manifest_path, is_placeholder_name, is_valid_id,
     list_person_file, listing_people_once, normalize_date, normalize_id, open_index_quietly, parse_filename,
@@ -188,6 +192,8 @@ class _Drafts:
             sid, words = _new_people_of(record.node)
             for word in dict.fromkeys(str(label.value) for label in words):
                 self.called.setdefault(f'{sid}/{word}', []).append(record)
+        self.facts_of: dict[str, list[dict]] = {}       # p-id -> the facts of this file that name them
+        self.couples: list[tuple[_Record, yaml.Node, Callable[..., Result]]] = []
         self.noted = Counter(normalize_id(value) for key, value in typed if key == 'id')
         self.seen: set[int] = set()
         self._index: tuple | None = None
@@ -203,6 +209,13 @@ class _Drafts:
             registry = read_places_registry(self.root)
             self._places = {'registry': registry, 'prepared': prepare_place_registry(registry[0])}
         return self._places
+
+    def said(self, a: str, b: str) -> list[dict]:
+        return [*self.facts_of.get(a, ()), *self.facts_of.get(b, ())]
+
+    def hand(self, record: _Record, text: str) -> object:
+        return self.in_hand(path=record.path, text=text, ids=self.ids, index=self.index, places=self.places,
+                            said=self.said)
 
     def close(self) -> None:
         if self._index is not None and self._index[0] is not None:
@@ -320,8 +333,7 @@ class _Drafts:
         if facts is not None and not isinstance(facts, yaml.SequenceNode):
             self.mistake(facts, '`facts` is a list: each fact starts with a dash.')
         elif facts is not None and record.path is not None:
-            hand = self.in_hand(path=record.path, text=record.before, ids=self.ids,
-                                index=self.index, places=self.places)
+            hand = self.hand(record, record.before)
             there = {normalize_id(str(c.get('id') or '')): c
                      for c in claims_in_text(record.before) or [] if isinstance(c, dict)}
             for node in facts.value:
@@ -525,6 +537,7 @@ class _Drafts:
         kind = given.pop('type')
         said = {'type': kind, 'value': given['value'], 'line': line}
         if noted in there:
+            self.remember(there[noted])
             record.facts.append({**said, 'id': noted, 'new': False})
             if (str(there[noted].get('type')), str(there[noted].get('value')).strip()) != (kind, given['value']):
                 record.notes.append((line, 'warning', f'{noted} is in already and says something else there '
@@ -532,17 +545,40 @@ class _Drafts:
             return
         if noted:
             self.not_elsewhere(fields['id'], noted, f'on {record.sid}')
-        made = self.new_claim(self.root, source_id=record.sid, claim_type=kind, **given, persons=persons,
-                              roles=roles, negated=negated, status='suggested', claim_id=noted,
-                              dry_run=self.dry_run, _in_hand=hand)
+        new_claim = functools.partial(
+            self.new_claim, self.root, source_id=record.sid, claim_type=kind, **given, persons=persons,
+            roles=roles, negated=negated, status='suggested', claim_id=noted)
+        made = new_claim(dry_run=self.dry_run, _in_hand=hand)
         if not made.ok:
             raise _Mistake(node, made.messages[-1].text)
+        self.remember(made.data['claim'])
+        if not roles and VITAL_SUBJECT_ROLES.get(kind) == 'spouse':
+            self.couples.append((record, node, new_claim))
         record.facts.append({**said, 'id': made.data['claim_id'], 'new': True})
         if self.dry_run:
             record.facts[-1]['shown'] = self.fact_lines(made.data['claim'])
         if not noted:
             record.ids.append((node, made.data['claim_id']))
         record.notes += [(line, m.level, m.text) for m in made.messages]
+
+    def remember(self, claim: dict) -> None:
+        for pid in claim_person_pids(claim):
+            self.facts_of.setdefault(pid, []).append(claim)
+
+    def couples_again(self) -> None:
+        """Ask again about everybody who was taken as the couple of a marriage
+        because nobody was given a part. A fact further down the file may say
+        that the two are father and daughter. Their record waits then, and so
+        do those that name its new people."""
+        for record, node, new_claim in self.couples:
+            if record.state == 'new':
+                made = new_claim(dry_run=True, _in_hand=self.hand(record, record.after))
+                if not made.ok:
+                    record.wait(made.messages[-1].text, node.start_mark.line + 1)
+        for record in self.records:
+            gone = next((other for other in record.leans_on if other.state == 'waits'), None)
+            if gone is not None and record.state == 'new':
+                record.wait(f'it names a new person of {gone.sid}, and that record waits.')
 
     def add_pass(self, record: _Record, node: yaml.Node) -> None:
         """Note the assistant's pass (`ai_passes:`, SPEC §14) in the source,
@@ -559,8 +595,8 @@ class _Drafts:
         lines = ai_pass_lines(date, said['by'], said.get('task', 'claims'), said.get('note'))
         front = FRONT_RE.match(after)
         meta = safe_load_yaml(front.group(1))
-        held = meta.get('ai_passes')
-        if isinstance(held, list) and safe_load_yaml('\n'.join(lines))['ai_passes'][0] in held:
+        held, new = meta.get('ai_passes') or [], safe_load_yaml('\n'.join(lines))['ai_passes']
+        if isinstance(held, list) and new[0] in held:
             return
         if 'ai_passes' in meta:
             after = append_file_entry_to_record(after, lines[1:], key='ai_passes')
@@ -571,6 +607,8 @@ class _Drafts:
             at = spot.start() if spot else after.index('---', front.end(1))
             after = after[:at] + reapply_newline('\n'.join(lines) + '\n', after) + after[at:]
         problem = frontmatter_edit_problem(after, before_meta=meta, changed_keys={'ai_passes'})
+        if not problem and safe_load_yaml(FRONT_RE.match(after).group(1))['ai_passes'] != [*held, *new]:
+            problem = 'a pass that is there already would not read as it does now'      # a note of his inside it
         if problem:
             raise _Mistake(node, f'the pass could not be added to `ai_passes` in the source: {problem}. '
                                  'Take `ai_pass` out here to write the facts without it, and add the pass to the '
@@ -758,6 +796,7 @@ def run_claims_from_file(archive_root: Path, file_path: str | Path, *, new_claim
             with contextlib.closing(drafts):
                 for record in records:
                     drafts.work_out(record)
+                drafts.couples_again()
                 unchecked = drafts.close_names()
         ready = [] if dry_run else [r for r in records if r.state == 'new']
         noted = [pair for record in ready for pair in record.ids]
