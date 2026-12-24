@@ -1,11 +1,7 @@
 ---
 name: mine-transcript
 description: >
-  Run ONLY when explicitly asked: "mine grandpa's interview", "extract claims from this transcript".
-  Never runs on its own. Reads a transcript source, drafts `suggested` claims (with anchors) for the
-  substantive assertions only, resolves names against the index, routes narrative to `## Stories`, and
-  records the pass, leaving the transcript text byte-for-byte unchanged. The claims point into the
-  transcript; they never replace it.
+  "Mine grandpa's interview", "what facts are in this transcript?", "write a summary of the interview", "what is on this tape?". Only when he asks. Drafts facts or a summary, for his review, from a recording's transcript already in the archive. Never changes the transcript.
 ---
 
 # mine-transcript
@@ -15,6 +11,8 @@ An interview or long transcript holds a handful of real assertions spread throug
 ## When this runs
 
 Explicit invocation only: "mine grandpa's interview", "pull the claims out of this transcript", "extract what's usable from Ethel's interview." **Nothing mines silently** (AGENTS.md, TOOLING_INTERFACE.md §2.1). If the human didn't ask, this skill does nothing.
+
+"Write a summary of grandpa's interview", "what is on this tape?" and "make a chapter list" are the other job here: read [`summary.md`](summary.md) and follow it in place of the flow below.
 
 ## The contract for this skill (state it before you start)
 
@@ -42,15 +40,19 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 
    **Text under `## Transcriber's notes` (or `## Notes on this transcript`) is working notes about the transcription, not the record's words.** Never draft a claim or a story from it, and never anchor to it. Your own notes about the mining (a mishearing you worked out, a claim you drafted, a remark comparing records) go in the claims' `notes:` or the source's `## Notes` (`fha source note`), never into the transcript. A note that must live in the transcript file itself goes under a final `## Transcriber's notes` heading, the one place in the file the family site and a packet leave out (SPEC §16c), and nowhere above it; that is the human's edit or `transcribe-source`'s, never this skill's. `fha lint` W211 names a transcript whose notes sit under another heading or carry a claim id in the printed words: tell the human, and say that renaming the heading to `## Transcriber's notes` keeps them off the family site.
 
-   Anchor to the transcript you actually drew the words from, and name it when the source has several (`anchor: "cars-whisper, 00:28:14"`). If the source's existing claims were mined from a transcript and a better transcript was attached later, this skill does not fix them; a fresh mining pass would duplicate them. That audit belongs to `transcribe-audio` step 6, which corrects claim by claim.
+   Anchor to the transcript you actually drew the words from, and name it when the source has several (`anchor: "cars-whisper, 00:28:14"`). If the source's existing claims were mined from a transcript and a better transcript was attached later, this skill does not fix them; a fresh mining pass would duplicate them. That audit is step 6 of [`transcribe.md`](../import-recordings/transcribe.md) in `import-recordings`, which corrects claim by claim.
 
-2. **Draft `suggested` claims for substantive assertions only.** For each real fact stated:
-   - add a claim to the source's `## Claims` block: `status: suggested`, a fresh `id:` (`fha id mint c`), the right `type:`, resolved `persons:`, a `value:` sentence;
+2. **Draft `suggested` claims for substantive assertions only.** Write each real fact stated with `fha claim new`, which mints its id. The record itself is not opened for it:
+   ```
+   fha claim new --source <s-id> --type residence --value "…" --persons p-… --date "about 1900" --place-text "…" --anchor "00:14:32" --information primary --confidence low --status suggested
+   ```
+   Pass `--status suggested` every time: without it the command accepts the claim. Each claim needs:
+   - the right type, the people it names (step 3 resolves them) and a `value:` sentence;
    - an **`anchor:`** pointing at the exact spot. For a transcript this is the timestamp or line (`anchor: "00:14:32"`), so the reviewer can hear or read the source words;
    - `date:`/`place_text:` translated to stored forms (a fuzzy "around the turn of the century" → `1900~`; you translate, he never types EDTF). `date:` is always today's (Gregorian) calendar (SPEC §11). A date in another calendar (Old Style, an Orthodox register, a feast day, a Hebrew date) is never converted in your head: run `fha date convert DATE --from julian|hebrew` or `fha date feast NAME YEAR`, put the day it prints in `date:` and its `notes:` line in the claim's notes; `value:` keeps the record's own words. When it prints a caution or two readings (an English January to March date before 1752 with one year, a feast kept on two days, plain Adar in a leap year), do not pick silently: SPEC §11 says which to take, and when the record does not settle it, ask him. When the caution is the one for a date after 14 September 1752 and the record is Russian, Greek or from an Orthodox church, convert the date and carry on without asking. `fha date feast` gives no such caution, so an English or Irish feast from 1 January to 24 March before 1752 (Candlemas, Shrove Tuesday) needs the same check, and a date read as the next year gets a `notes:` line saying the record wrote one year. Also the Mills fields (interview testimony is usually `information: primary` from the speaker but `confidence: low` when the memory is vague; SPEC §8.5).
-   - **Say whose event it is** (SPEC §8.3). A speaker telling of a death, a wedding or a birth names the people around it ("my grandfather Will was buried beside Ethel"). A birth, baptism, death, burial, marriage or divorce claim naming more than one person gets `roles:` giving everyone a part: `deceased:` / `child:` / `spouse:` for the event's own people, and `parent:`, `spouse:`, `informant:` or a descriptive word (`grandchild:`, `narrator:`) for the rest. **Never put the speaker on another person's death or burial without a role**: unroled, the narrator can be read as the one who died. `fha claim` will not accept it until it says (lint W147/E021). A speaker who says a child was named after someone ("named for my grandfather Will") puts that person under `named_for:` on the birth, baptism or `name` claim (on a `name` claim the child is `subject:`): placed on the claim, no family tie. A namesake who may still be living can go on the birth too: the shared site keeps the child's birth and leaves the living namesake out.
+   - **Say whose event it is** (SPEC §8.3). A speaker telling of a death, a wedding or a birth names the people around it ("my grandfather Will was buried beside Ethel"). A birth, baptism, death, burial, marriage or divorce claim naming more than one person gives everyone a part, with `--role` in place of `--persons` (`--role deceased:p-… --role grandchild:p-…`): `deceased:` / `child:` / `spouse:` for the event's own people, and `parent:`, `spouse:`, `informant:` or a descriptive word (`grandchild:`, `narrator:`) for the rest. **Never put the speaker on another person's death or burial without a role**: unroled, the narrator can be read as the one who died. `fha claim` will not accept it until it says (lint W147/E021). When a speaker says a child was named after someone ("named for my grandfather Will"), that person goes on the birth, baptism or `name` claim as `--role named_for:p-…` (on a `name` claim the child is `subject:`): placed on the claim, no family tie. A namesake who may still be living can go on the birth too: the shared site keeps the child's birth and leaves the living namesake out.
    - Skip chatter, tangents, and generalities with no spot to anchor to.
-   - **A passage that reads out or describes one particular photo or document** (the inscription on the back of a print, a letter held up to the recorder) points at the real evidence: that object. Look it up first with `fha photoindex find --text "<words from it>"` (and `fha find --text` for a scan in the documents root). If it is found but unprocessed, offer `fha process <path> --type photo` (`--variants one` files a front and its back as one source) and draft the claim on **that** source; this one keeps only a secondary reading, linked with `corroborates:`. If it is not found, tell the human, and record it on this source with `fha source note <s-id> --text "…"` (the passage describes a photo the archive does not hold yet); it becomes a `## Q:` only if he asks for one (SPEC §17b). Never cite the object by its folder path in `notes:`; cite `[[s-…]]` (SPEC §8.4; `fha lint` W137 flags a path).
+   - **A passage that reads out or describes one particular photo or document** (the inscription on the back of a print, a letter held up to the recorder) points at the real evidence: that object. Look it up first with `fha photoindex find --text "<words from it>"` (and `fha find --text` for a scan in the documents root). If it is found but unprocessed, offer `fha process <path> --type photo` (`--variants one` files a front and its back as one source) and draft the claim on **that** source; this one keeps only a secondary reading, linked on his yes with `fha confirm xref <c-a> <c-b> --as corroborates`. If it is not found, tell the human, and record it on this source with `fha source note <s-id> --text "…"` (the passage describes a photo the archive does not hold yet); it becomes a `## Q:` only if he asks for one (SPEC §17b). Never cite the object by its folder path in `notes:`; cite `[[s-…]]` (SPEC §8.4; `fha lint` W137 flags a path).
 
 3. **Resolve each named person against the index. Propose; don't guess.**
    ```
@@ -73,8 +75,7 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 
 6. **Offer the hand-off, then close out.** Report the result plainly ("I pulled four facts and two stories out of the interview, and the transcript itself is untouched. The four facts are ready for you to check whenever you like.") and offer to hand off to `review-claims` right away. If the human takes the hand-off, **stop here**: review-claims' close-out (`fha index --changed` for what was written by hand, xref, view refresh, lint) covers this source, and running it twice in a row repeats work. Only when the session ends *without* an immediate review do you close out yourself:
    ```
-   fha index --changed           # the claims were drafted straight into the source file, and any
-                                 # stubs minted with it; `--changed` re-reads every record edited
+   fha index --changed           # the stories and the AI pass were written straight into the source file
    fha lint
    ```
 
@@ -87,9 +88,3 @@ Explicit invocation only: "mine grandpa's interview", "pull the claims out of th
 - Names resolve via candidate proposals or confirmed stubs, never silent guesses.
 - Any record ID written into `## Stories` or `## Notes` prose is `[[ ]]`-wrapped, `[[id|Name]]` preferred; bare IDs only inside claims-block YAML fields and tool arguments (_STANDARD.md §11).
 - Prose written into `## Stories` or `## Notes` keeps each paragraph on one line, with a blank line between paragraphs: never hard-wrapped at a column and never one sentence per line (_STANDARD.md §4).
-
-## Done when
-
-- Mining a transcript in a session on `example-archive` drafts `suggested` claims with `anchor:`s for the substantive assertions, routes stories to `## Stories`, records the pass in `ai_passes:`, and leaves the transcript text **byte-unchanged**.
-- The skill takes no action unless explicitly invoked.
-- `fha lint --root example-archive` still exits 1 with only the documented baseline warnings (`_STANDARD.md` §9).
