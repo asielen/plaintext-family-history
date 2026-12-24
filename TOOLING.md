@@ -1398,8 +1398,8 @@ Two records may list one file (one DNA inventory for several kits, SPEC §12.1).
 
 - The preview names each of those records. All are written or none: an error puts each back, and when the file itself cannot go back, all of them point at its new place. `fha undo` takes back the whole.
 - Paths are compared without regard to letter case, `./`, and doubled or back slashes. On a drive that tells capitals apart, a line that names another file that is there is left alone. The comment after the path stays.
-- When one of the records cannot be read or written, lists the file twice, or has a line that cannot be changed safely, nothing moves and the message names it.
-- `_lib.records_listing` finds them, asked once for all the files of a command or a pile. A record that the index has read as it is now is opened only when it lists a file of that name; every other record is looked through, and without an index that is all of them.
+- When one of the records cannot be read or written, lists the file twice, or has a line that cannot be changed safely (a path folded over two lines, say), nothing moves and the message names it.
+- `_lib.records_listing` finds them, asked once for all the files of a command or a pile. A record that the index has read as it is now is opened only when it lists a file of that name; every other record is looked through, and without an index, or with one that other tools made, that is all of them. A path that a YAML program wrote with escapes or folded over two lines is found too. `refile` and `--more` say so before more than 200 records are opened, with the `fha index` that makes it quick.
 - What stays where it is instead: a back that a record lists (above), and in a retype, `--more`'s first file, `fha source set --type`, `fha source merge`, `fha set-aside` and `fha reorganize`, a file that another record lists.
 
 ### Folder mode

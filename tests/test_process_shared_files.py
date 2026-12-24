@@ -14,6 +14,7 @@ import itertools
 import os
 import random
 import re
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -145,6 +146,30 @@ class Refile(SharedBase):
         self.assertEqual((code, photograph(self.archive)), (EXIT_FAILURE, before))
         self.assertIn(f'bradford_{OTHER}.md', err)
 
+    def test_one_that_cannot_be_opened_stops_it_too(self):
+        self.two_records()
+        before, real = photograph(self.archive), Path.read_bytes
+
+        def read(path):
+            if path == self.b:
+                raise PermissionError('another program has it open')
+            return real(path)
+        with mock.patch.object(Path, 'read_bytes', read):
+            code, _out, err = self.refile()
+        self.assertEqual((code, photograph(self.archive)), (EXIT_FAILURE, before))
+        self.assertIn(f'bradford_{OTHER}.md', err)
+
+    def test_one_whose_claims_would_not_survive_stops_it_too(self):
+        self.two_records()
+        before, real = photograph(self.archive), _lib.claims_edit_problem
+
+        def problem(text, *args, **kwargs):
+            return 'broken' if MOVED in text and OTHER in text else real(text, *args, **kwargs)
+        with mock.patch.object(process, 'claims_edit_problem', problem):
+            code, _out, err = self.refile()
+        self.assertEqual((code, photograph(self.archive)), (EXIT_FAILURE, before))
+        self.assertIn(f'bradford_{OTHER}.md', err)
+
     def test_the_disk_fails_at_any_moment(self):
         """Once: the command puts everything back, or it was done already."""
         for at in itertools.count(1):
@@ -272,6 +297,35 @@ class TheOtherMoves(SharedBase):
         self.assert_agree()
         self.assertEqual((self.undo()[0], photograph(self.archive)), (EXIT_CLEAN, before))
 
+    def test_a_folder_that_joins_a_record_that_lists_its_file(self):
+        self.next_image()
+        (self.archive / 'inbox/next').rename(self.archive / 'documents/next')
+        [record] = self.records()
+        record.write_bytes(record.read_bytes().replace(
+            b'files:\n', b'files:\n  - file: documents/next/data.json\n    role: page-2\n'))
+        before = photograph(self.archive)
+        code, _out, err = self.run_cli('documents/next')
+        self.assertEqual((code, photograph(self.archive)), (EXIT_ERRORS, before))
+        self.assertIn('lists a file of next already', err)
+
+    def test_a_pile_asks_again_when_another_command_had_its_turn(self):
+        """He lists the second file on a record while the first is being filed."""
+        for name in ('one', 'two'):
+            self.file(f'documents/Trip/{name}.txt', name.encode())
+        turns, real = [0], process.between_two_parts
+
+        def others(stopping):
+            if len(self.records()) == 1 and not turns[0]:
+                self.b = self.write_record(f'bradford_{OTHER}', '  - file: documents/Trip/two.txt\n')
+                turns[0] = 1
+            return real(stopping)
+        with (mock.patch.object(process, 'between_two_parts', others),
+              mock.patch.object(process, 'turns_had', lambda: turns[0])):
+            code, out, err = self.run_cli('documents/Trip/*', '--yes')
+        self.assertEqual((code, turns), (EXIT_CLEAN, [1]), out + err)
+        self.assertNotEqual(self.lists(self.b), ['documents/Trip/two.txt'])
+        self.assert_agree()
+
     def test_a_pile_asks_the_records_once(self):
         for name in ('one', 'two', 'three'):
             self.file(f'documents/Trip/{name}.txt', name.encode())
@@ -296,8 +350,7 @@ class WhoListsIt(SharedBase):
         self.two_records()
         for n in range(4):
             self.write_record(f'other-{n}_s-4d5e6f7g8{n}', f'  - file: documents/census/{n}.txt\n')
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            index.build_index(self.archive, _lib.load_fha_yaml(self.archive))
+        self.make_index()
         opened, real = [], Path.read_bytes
         with mock.patch.object(Path, 'read_bytes', lambda path: opened.append(path.name) or real(path)):
             self.assertEqual(self.found(), [(self.b.name, [SCAN])])
@@ -306,6 +359,48 @@ class WhoListsIt(SharedBase):
         late = self.write_record(f'other-1_s-4d5e6f7g81', f'  - file: {SCAN}\n')
         new = self.write_record(f'mill_{THIRD}', f'  - file: {SCAN}\n')
         self.assertEqual(sorted(name for name, _spelled in self.found()), sorted([self.b.name, late.name, new.name]))
+
+    def make_index(self):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            index.build_index(self.archive, _lib.load_fha_yaml(self.archive))
+
+    def test_a_path_that_a_yaml_program_wrote(self):
+        """Escaped, it follows. Folded over two lines it stops the move."""
+        name = f'documents/census/José and the old farm by the river_{ONE}.txt'
+        for indexed in (False, True):
+            for spelled in ('"' + name.replace('é', r'\xE9') + '"', name.replace(' farm', '\n      farm')):
+                with self.subTest(indexed=indexed, spelled=spelled):
+                    self.start_again()
+                    self.two_records(spelled, scan=name)
+                    if indexed:
+                        self.make_index()
+                    before = photograph(self.archive)
+                    code, _out, err = self.refile()
+                    if '\n' not in spelled:
+                        self.assertEqual((code, self.lists(self.b)), (EXIT_CLEAN, ['photos/Trip/page.txt']), err)
+                    else:
+                        self.assertEqual((code, photograph(self.archive)), (EXIT_FAILURE, before))
+                        self.assertIn(f'bradford_{OTHER}.md', err)
+                        self.assertIn('on one line', err)
+
+    def test_an_index_that_other_tools_made_is_not_believed(self):
+        self.two_records()
+        self.make_index()
+        with contextlib.closing(sqlite3.connect(self.archive / '.cache/index.sqlite')) as conn, conn:
+            conn.execute('DELETE FROM source_files')
+            conn.execute("UPDATE meta SET value = 'others' WHERE key = ?", (_lib.TOOLS_FINGERPRINT_KEY,))
+        self.assertEqual(self.found(), [(self.b.name, [SCAN])])
+
+    def test_a_long_look_is_said_before_it_starts(self):
+        self.two_records()
+        for n in range(_lib._HELD_RECORDS_BEHIND):
+            self.write_record(f'other-{n}_s-4d5e6f{n:04}', f'  - file: documents/census/{n}.txt\n')
+        self.file('documents/census/two.txt')
+        for look in (lambda: self.refile(ONE, '--to', 'photos', '--dest', 'Trip', '--dry-run'),
+                     lambda: self.run_cli(ONE, '--more', 'documents/census/two.txt', 'transcript', '--dry-run')):
+            self.assertRegex(look()[1], r'(?m)^Looking through 201 source records .*fha index')
+        self.make_index()
+        self.assertNotIn('Looking through', self.refile(ONE, '--to', 'photos', '--dest', 'Trip', '--dry-run')[1])
 
     def test_an_apostrophe_in_a_quoted_path(self):
         self.two_records("'documents/census/O''Brien #2.jpg'")

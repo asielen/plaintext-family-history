@@ -494,9 +494,14 @@ def _who_lists(archive_root: Path, aliases: Iterable[str],
     if _RUN is not None:
         return _RUN.who_lists(aliases)
     found: dict[str, list] = {alias: [] for alias in aliases}
-    for record, alias, spelled in records_listing(archive_root, found, but_not):
+    for record, alias, spelled in records_listing(archive_root, found, but_not, tell=_say_it_takes_long):
         found[alias].append((record, spelled))
     return found
+
+
+def _say_it_takes_long(count: int) -> None:
+    print(f'Looking through {count} source records for others that list this file. On a slow disk that can take '
+          f'minutes. `{_fha("index")}` makes it quick from then on.', flush=True)
 
 
 @dataclasses.dataclass
@@ -542,7 +547,11 @@ def _records_that_follow(archive_root: Path, fha_config: dict, listing: dict,
                                    'then run this again. Nothing was moved.') from e
             one = follow.get(path) or _AlsoLists(path, shown, old, old)
             text, matched = _rewrite_file_line(one.new, spelled[0], new_alias)
-            meta = parse_frontmatter_strict(text) if matched == 1 else None
+            if matched != 1:
+                raise ProcessError(f'{shown} lists {alias} too, but not as one `file:` line of its own, so the line '
+                                   f'cannot be changed safely. Write it there on one line, as `- file: "{alias}"`, '
+                                   'then run this again. Nothing was moved.')
+            meta = parse_frontmatter_strict(text)
             files = [str(e.get('file', '')) for e in (meta or {}).get('files') or [] if isinstance(e, dict)]
             if (files.count(new_alias) != 1 or spelled[0] in files
                     or _file_line_count(text) != _file_line_count(one.old)
@@ -6261,7 +6270,7 @@ def _attach_more_engine(
     if more_file.parent.resolve() == documents_root.resolve():
         dest_dir, first_move = _documents_home_for_existing_source(
             archive_root, fha_config, record_path, meta_for_check, record_text_for_check,
-            sid, adding=1, anchor=primary_path)
+            sid, adding=1, anchor=primary_path, tell=_say_it_takes_long)
         new_path = dest_dir / new_name
     else:
         new_path = more_file.with_name(new_name)

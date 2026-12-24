@@ -18874,7 +18874,8 @@ def make_folder_for(folder: Path, undo: list) -> None:
 
 
 def records_listing(archive_root: Path, aliases: Iterable[str],
-                    but_not: Path | None = None) -> Iterator[tuple[Path, str, list[str] | None]]:
+                    but_not: Path | None = None, *, tell: Callable[[int], None] | None = None,
+                    ) -> Iterator[tuple[Path, str, list[str] | None]]:
     """The source records that list one of these files: (record, which of
     `aliases`, that file as the record spells it, once for each line). The
     spellings are None for a record that cannot be read or parsed and may list it.
@@ -18885,8 +18886,11 @@ def records_listing(archive_root: Path, aliases: Iterable[str],
 
     Every source record may have to be opened, so ask once per command, for all
     its files. A record is not opened when the index has read it as it is now
-    and has no file of that name in it. Of the others the bytes are looked at
-    first, so only the few that mention the name are parsed.
+    and has no file of that name in it. One that has is parsed. Of those the
+    index says nothing of, only the few are parsed that mention the name, or
+    may spell it another way: a YAML program writes `é` as `\\xE9` between
+    double quotes, and folds a long path at a space. `tell` is called with
+    their number before many are opened, since that can take minutes.
 
     Paths compare spelling-blind (case, `./`, doubled or back slashes): a
     record hand-typed as `documents/Census/...` names the same file on
@@ -18899,28 +18903,33 @@ def records_listing(archive_root: Path, aliases: Iterable[str],
     wanted: dict[str, list[str]] = {}
     for alias in aliases:
         wanted.setdefault(spelling(alias), []).append(alias)
-    # An apostrophe is doubled inside a quoted path: 'documents/O''Brien #2.jpg'.
-    needles = {spelled for want in wanted for name in [PurePosixPath(want).name]
-               for spelled in (name, name.replace("'", "''"))}
     sources_dir = archive_root / 'sources'
     if not wanted or not sources_dir.is_dir():
         return
+    def plain(text: str) -> str:
+        # An apostrophe is doubled inside a quoted path: 'documents/O''Brien #2.jpg'.
+        return ' '.join(text.replace("''", "'").split())
+
     known = _files_the_index_lists(archive_root)
     names = {PurePosixPath(want).name for want in wanted}
+    to_open: list[tuple[Path, bool]] = []       # and whether the index says that it lists one
     for path in sources_dir.rglob('*.md'):
         if but_not is not None and path.name == but_not.name and same_dir(path, but_not):
             continue
         listed = known.get(_manifest_relpath(path, archive_root))
-        if listed is not None and not names & {PurePosixPath(spelling(file)).name for file in listed}:
-            continue
+        if listed is None or names & {PurePosixPath(spelling(file)).name for file in listed}:
+            to_open.append((path, listed is not None))
+    if tell is not None and len(to_open) > _HELD_RECORDS_BEHIND:
+        tell(len(to_open))
+    for path, lists_it in to_open:
         try:
             raw = path.read_bytes()
         except OSError:
             if not path.is_dir():
                 yield from ((path, alias, None) for same in wanted.values() for alias in same)
             continue
-        text = raw.decode('utf-8', 'replace').lower()
-        if not any(needle in text for needle in needles):
+        text = plain(raw.decode('utf-8', 'replace').lower())
+        if not (lists_it or re.search(r'"[^"]*\\', text) or any(plain(name) in text for name in names)):
             continue
         try:
             meta = parse_frontmatter_strict(raw.decode('utf-8'))
@@ -18928,7 +18937,7 @@ def records_listing(archive_root: Path, aliases: Iterable[str],
             meta = None
         if meta is None:
             yield from ((path, alias, None) for want, same in wanted.items() for alias in same
-                        if PurePosixPath(want).name in text.replace("''", "'"))
+                        if plain(PurePosixPath(want).name) in text)
             continue
         found: dict[str, list[str]] = {}
         files = meta.get('files')
@@ -18960,14 +18969,15 @@ def _files_the_index_lists(archive_root: Path) -> dict[str, list[str]]:
     return known
 
 
-def listed_by_another_record(archive_root: Path, alias: str, record_path: Path) -> bool:
+def listed_by_another_record(archive_root: Path, alias: str, record_path: Path,
+                             tell: Callable[[int], None] | None = None) -> bool:
     """Whether any source record other than `record_path` lists `alias`.
 
     A file several records list belongs to none of them alone and stays flat
     in its type folder (SPEC §12.1). A record that may list it but cannot be
     read counts: when in doubt the file stays where it is.
     """
-    return any(True for _ in records_listing(archive_root, [alias], record_path))
+    return any(True for _ in records_listing(archive_root, [alias], record_path, tell=tell))
 
 
 def split_file_line_value(raw: str) -> tuple[str, str]:
@@ -19087,6 +19097,7 @@ def documents_home_for_existing_source(
     *,
     adding: int,
     anchor: Path | None = None,
+    tell: Callable[[int], None] | None = None,
 ) -> tuple[Path, dict | None]:
     """Where new documents-root files for an existing source go, and what moves first.
 
@@ -19110,6 +19121,7 @@ def documents_home_for_existing_source(
     new folder: the new file then goes beside it, flat, as before.
     `anchor` is the file the human named (`--more`'s primary); when the
     record lists more than one place, the new file goes beside it.
+    `tell` is for `records_listing`.
     Shared by `fha process --more` and `fha source merge`.
     """
     documents_root = resolve_path('documents', fha_config, archive_root)
@@ -19145,7 +19157,7 @@ def documents_home_for_existing_source(
     m = FILENAME_SOURCE_ID_RE.search(path.stem)
     if ((m.group(1).lower() if m else None) != sid.lower() or dest.exists()
             or rewrite_file_line(record_text, alias, new_alias)[1] != 1
-            or listed_by_another_record(archive_root, alias, record_path)):
+            or listed_by_another_record(archive_root, alias, record_path, tell)):
         return path.parent, None
     return folder, {'src': path, 'dest': dest, 'old_alias': alias, 'new_alias': new_alias}
 
