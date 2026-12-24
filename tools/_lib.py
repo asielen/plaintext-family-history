@@ -465,6 +465,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by fha.py import-pat
 #                                 when asked for
 #    _person_files / keep_person_names - the names in every person file, kept between runs
 #                                 in .cache/person_names.json
+#    PersonAliasMap            - what each name means, over those records, made at the first
+#                                 name looked up
 #    listing_people_once       - for one command: people/ is walked once, whoever is asked about
 #    list_person_file          - inside it: a person's record that is not in people/ yet
 #    find_source_record_path   - scan sources/ for one S-id's record file (never the index)
@@ -4715,6 +4717,10 @@ COMPANION_KINDS: frozenset[str] = frozenset({'research', 'timeline', 'sources-in
 # derived, so writing one changes nothing the index needs to re-read; the
 # `research` companion is human-written and stays a record for freshness.
 GENERATED_COMPANION_KINDS: frozenset[str] = frozenset({'timeline', 'sources-index', 'draft-queue'})
+# What a companion's file name has before its id, and the kind it says: the
+# longest first, so the first that fits is the one meant (`parse_filename`).
+_COMPANION_SUFFIXES = tuple(
+    (f'_{kind}', kind) for kind in sorted(COMPANION_KINDS, key=len, reverse=True))
 
 # Disposable cache schema versions. These are deliberately small integers stored
 # in both a meta row and PRAGMA user_version so humans and SQLite tools can see
@@ -12276,6 +12282,20 @@ def replace_paragraph_in_section(
     return _reopen_crlf_last_line(new_lines, closed), None, None
 
 
+# The id that ends a record's file name: 13 characters, the underscore included.
+_FILENAME_ID_RE = re.compile(r'_([PSCLHE]-[0-9a-hjkmnp-tv-z]{10})$', re.I)
+
+
+def _file_name(path: str) -> str:
+    """The file name in a path, what `os.path.basename` gives, in less time."""
+    if os.name != 'nt':
+        return path[path.rfind('/') + 1:]
+    name = path[max(path.rfind('/'), path.rfind('\\')) + 1:]
+    # `C:name` is a file in the drive's current folder, and a path that begins
+    # with two separators may name a shared drive: Python knows those rules.
+    return os.path.basename(path) if ':' in name or path[:1] in ('/', '\\') else name
+
+
 def parse_filename(path: str | Path) -> dict | None:
     """
     Parse a record filename into its components.
@@ -12301,13 +12321,13 @@ def parse_filename(path: str | Path) -> dict | None:
     frontmatter - a rename planner, a path-shaped lookup - has to treat
     `is_companion` as the hint it is.
     """
-    # As text, with no Path made: a walk asks this of every name in the archive,
-    # and two Path objects a name were half of the work.
-    name, ext = os.path.splitext(os.path.basename(os.fspath(path)))
-    ext = ext.lower()
-
-    # Look for a trailing ID: -{10 crockford chars} after the last underscore
-    id_match = re.search(r'_([PSCLHE]-[0-9a-hjkmnp-tv-z]{10})$', name, re.I)
+    # A walk asks this of every name in the archive, several times a command, so
+    # no Path is made and only the end of the name is searched: the 13
+    # characters of `_{id}`, and one for a line break, which `$` allows.
+    name = _file_name(os.fspath(path))
+    dot = name.rfind('.')
+    name, ext = (name[:dot], name[dot:]) if dot > 0 and name[0] != '.' else os.path.splitext(name)
+    id_match = _FILENAME_ID_RE.search(name, max(0, len(name) - 14))
     if not id_match:
         return None
 
@@ -12323,12 +12343,10 @@ def parse_filename(path: str | Path) -> dict | None:
         'kind_ambiguous': False,
     }
 
-    if id_type == 'P' and ext == '.md':
-        # Person file - check for companion kind suffix
-        # pattern: {surname}__{given}[_{kind}]_{P-id}
-        # kind is one of: research, timeline, sources-index
-        for kind in sorted(COMPANION_KINDS, key=len, reverse=True):
-            suffix = f'_{kind}'
+    if id_type == 'P' and ext.lower() == '.md':
+        # {surname}__{given}[_{kind}]_{P-id}
+        result['kind'] = 'profile'
+        for suffix, kind in _COMPANION_SUFFIXES:
             if before_id.endswith(suffix):
                 result['kind'] = kind
                 result['is_companion'] = True
@@ -12337,12 +12355,6 @@ def parse_filename(path: str | Path) -> dict | None:
                 # travel as a fact.
                 result['kind_ambiguous'] = True
                 break
-        if result['kind'] is None:
-            result['kind'] = 'profile'
-        # Verify double-underscore surname separator
-        if '__' not in before_id.split('_research')[0].split('_timeline')[0].split('_sources-index')[0]:
-            # May be a source file accidentally named with P-id - not valid person filename
-            pass
 
     return result
 
@@ -15512,7 +15524,11 @@ def _entry_order(item: tuple[str, os.DirEntry]) -> list[str]:
     """A sort key for the pairs `_scan_entries` and `_scan_md_entries` yield:
     the order `sorted` puts their paths in as Path objects (folder by folder,
     letter case ignored on Windows), at a third of the time."""
-    path = item[1].path
+    return _path_order(item[1].path)
+
+
+def _path_order(path: str) -> list[str]:
+    """The same key (`_entry_order`) for one path as text."""
     return (path.lower() if os.name == 'nt' else path).split(os.sep)
 
 
@@ -15580,6 +15596,21 @@ def _ids_in_text(text: str) -> str:
     """Every ID token in one file's text, as `.cache/id_scan.json` keeps it:
     lowercase, sorted, separated by spaces."""
     return ' '.join(sorted({m.group(0).lower() for m in ID_RE.finditer(text)}))
+
+
+def plainly_without(held: str, wanted: Collection[str]) -> bool:
+    """True when a file's noted ids, as one text, plainly hold none of `wanted`.
+
+    One act passes over every file of the archive for a few ids, and searching
+    the text is much quicker than taking it apart. False settles nothing (an id
+    may stand inside a longer one), nor is a long list tried this way: the
+    caller then takes the text apart."""
+    if len(wanted) > _CLAIM_SCAN_MANY:
+        return False
+    for rid in wanted:
+        if rid in held:
+            return False
+    return True
 
 
 # Where the index holds ids of each kind: the records themselves, and the
@@ -18980,7 +19011,8 @@ def is_template_file(path: str | Path) -> bool:
     `people/_TEMPLATE.person.md`, …) but are NOT records - they carry placeholder
     IDs and commented examples. Every record walk (lint, index, views, normalize)
     skips them so a template is never parsed as a malformed record or indexed."""
-    return Path(path).name.startswith('_TEMPLATE')
+    # Most names hold no such word, and are answered with no Path made.
+    return '_TEMPLATE' in os.fspath(path) and Path(path).name.startswith('_TEMPLATE')
 
 
 def extract_tokens(text: str) -> list[tuple[str, str | None, str | None, tuple[int, int]]]:
@@ -20672,27 +20704,29 @@ class PersonRecords(Mapping):
     says that it could not be read and never takes it for an empty record."""
 
     def __init__(self, archive_root: str | Path):
+        # Every record file as the one pass met it (`merge_survivors`).
+        self._files = list(_person_files(archive_root, records_only=True))
         # {P-id: its naming fields}, for `person_alias_map`.
         self.naming: dict[str, dict] = {}
         # The files that could not be read.
         self.unread: list[Path] = []
-        self._paths: dict[str, Path] = {}
+        self._paths: dict[str, str] = {}
         self._read: dict[str, tuple[Path, dict]] = {}
         for path, parsed, fields, meta in sorted(
-                _person_files(archive_root, records_only=True), key=lambda item: item[0]):
+                self._files, key=lambda item: _path_order(item[0])):
             if fields is None:
-                self.unread.append(path)
-            pid = normalize_id(parsed['id_str'])
+                self.unread.append(Path(path))
+            pid = parsed['id_str']
             if not fields or pid in self._paths:
                 continue
             self._paths[pid] = path
             self.naming[pid] = fields
             if meta is not None:
-                self._read[pid] = (path, meta)
+                self._read[pid] = (Path(path), meta)
 
     def __getitem__(self, pid: str) -> tuple[Path, dict]:
         if pid not in self._read:
-            path = self._paths[pid]
+            path = Path(self._paths[pid])
             meta = _person_frontmatter_all(path)
             if meta is None:
                 del self._paths[pid]
@@ -20705,6 +20739,11 @@ class PersonRecords(Mapping):
 
     def __len__(self) -> int:
         return len(self._paths)
+
+    def merge_survivors(self) -> dict[str, str]:
+        """What `scan_person_merge_survivors` answers, from the pass over the
+        people already made, so one command does not make two."""
+        return _merge_survivors_among(self._files)
 
     def items(self) -> list[tuple[str, tuple[Path, dict]]]:
         """Every record, which opens them all."""
@@ -20719,22 +20758,58 @@ def read_person_records(archive_root: str | Path) -> PersonRecords:
     return PersonRecords(archive_root)
 
 
-def person_alias_map(people: Mapping[str, tuple[Path, dict]]) -> SurvivorAliasMap:
+class PersonAliasMap(Mapping):
+    """A `SurvivorAliasMap` over the names of a `PersonRecords`, put together
+    the first time something is looked up in it.
+
+    A claim that gives its people by id needs none of the names:
+    `resolve_typed_ref` reads an id as itself and asks only `survivors`. So
+    accepting such a birth does not work through every name in the archive."""
+
+    def __init__(self, naming: Mapping[str, dict], survivors: dict[str, str]):
+        self._naming = naming
+        self.survivors = survivors
+
+    @functools.cached_property
+    def _names(self) -> dict[str, str]:
+        return _alias_map_of_naming(self._naming)
+
+    def __getitem__(self, key: str) -> str:
+        return self._names[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+
+def _alias_map_of_naming(naming: Mapping[str, dict]) -> dict[str, str]:
+    """`build_alias_map` over {P-id: naming fields}."""
+    return build_alias_map(
+        {'id': pid, 'name': meta.get('name'),
+         'name_variants': meta.get('name_variants') or [],
+         'aliases': meta.get('aliases') or [], 'status': meta.get('status')}
+        for pid, meta in naming.items())
+
+
+def person_alias_map(
+    people: Mapping[str, tuple[Path, dict]],
+) -> SurvivorAliasMap | PersonAliasMap:
     """The alias map over person records alone, reading a merged record as
     its survivor (SPEC §9), so a name-linked or merged `persons:` entry names
-    the person `fha index` and `fha lint` would read. Opens no record when
-    `people` is a `PersonRecords`."""
-    naming = (people.naming if isinstance(people, PersonRecords)
-              else {pid: meta for pid, (_path, meta) in people.items()})
-    records = [{'id': pid, 'name': meta.get('name'),
-                'name_variants': meta.get('name_variants') or [],
-                'aliases': meta.get('aliases') or [], 'status': meta.get('status')}
-               for pid, meta in naming.items()]
+    the person `fha index` and `fha lint` would read. When `people` is a
+    `PersonRecords` it opens no record, and goes through the names only once
+    a name is looked up (`PersonAliasMap`)."""
+    kept = isinstance(people, PersonRecords)
+    naming = people.naming if kept else {pid: meta for pid, (_path, meta) in people.items()}
     pointers = {pid: target for pid, meta in naming.items()
                 for target in [merge_pointer(meta.get('status'), meta.get('merged_into'))]
                 if target}
-    return SurvivorAliasMap(build_alias_map(records),
-                            merge_survivor_map(pointers, set(naming)))
+    survivors = merge_survivor_map(pointers, naming.keys())
+    if kept:
+        return PersonAliasMap(naming, survivors)
+    return SurvivorAliasMap(_alias_map_of_naming(naming), survivors)
 
 
 def _person_label(people: dict[str, tuple[Path, dict]], pid: str) -> str:
@@ -20931,7 +21006,15 @@ def plan_relationship_entries(
     problems: list[str] = []
     no_list: list[tuple[str, str, str, str]] = []
     unreadable: set[Path] = set()
-    resolve = (lambda ref: resolve_ref(ref, alias_map)) if alias_map is not None else None
+    recorded = people.naming if isinstance(people, PersonRecords) else people
+
+    def person_meant(ref: str) -> str | None:
+        # The id of somebody on record needs no name looked up. Should another
+        # person list it among their aliases, the map gives no answer, and the
+        # tie then counts under this same id (`relationship_tie_key`).
+        return normalize_id(ref) if normalize_id(ref) in recorded else resolve_ref(ref, alias_map)
+
+    resolve = person_meant if alias_map is not None else None
     for claim in claims:
         if not isinstance(claim, dict):
             continue
@@ -21515,8 +21598,10 @@ class LinkWriter:
     In `id` mode `convert` returns its text unchanged and nothing on disk is
     read. In Obsidian mode the file stems are read from file names under
     people/ and sources/ the first time one is needed, and a claim's source
-    is the file that holds the claim (`locate_claim_records`). A place's stem is its place note's, read from the file names in
-    places/; a place with no note keeps the ID form. A caller that already
+    is the file that holds the claim (`locate_claim_records`), unless the
+    command says which it is (`note_claim_sources`). A place's stem is its
+    place note's, read from the file names in places/; a place with no note
+    keeps the ID form. A caller that already
     holds these maps (lint's registry) passes them in so nothing is scanned
     twice, and `fha views places` passes the place stems it is about to
     write."""
@@ -21531,12 +21616,14 @@ class LinkWriter:
         self.archive_root = Path(archive_root) if archive_root is not None else None
         self.mode = mode if mode in LINK_MODES else 'id'
         self._stems = stems
+        # Set by `link_writer` for a command that has read the people already.
+        self._people: PersonRecords | None = None
         self._place_stems = place_stems
         self._place_names: dict[str, str | None] | None = (
             {normalize_id(k): _usable_link_name(v) for k, v in place_names.items()}
             if place_names is not None else None)
         self._survivors = survivors
-        self._paths: dict[str, Path] = {}
+        self._paths: dict[str, str] = {}
         self._claim_sources: dict[str, str | None] = dict(claim_sources or {})
         self._claims_complete = claim_sources is not None
         self._claim_table: ClaimTable | None = None
@@ -21571,33 +21658,42 @@ class LinkWriter:
         is its file in events/ (SPEC §15a), so a wedding's people, sources and
         claims show as edges in Obsidian's graph and a link to it opens it."""
         stems: dict[str, str] = {}
+        self._paths = {}
         if self.archive_root is None:
             return stems
         for sub, kind in (('people', 'P'), ('sources', 'S'), (EVENTS_DIR, 'E')):
             base = self.archive_root / sub
             if not base.is_dir():
                 continue
-            for _folder, entry in sorted(_scan_md_entries(base), key=_entry_order):
-                path = Path(entry.path)
-                if is_template_file(path):
-                    continue
+            # The file that comes first in path order counts. Only files with
+            # one id are compared, since sorting every name takes longer than
+            # reading them.
+            named_like_a_view: list[tuple[str, os.DirEntry]] = []
+            for _folder, entry in _scan_md_entries(base):
                 parsed = parse_filename(entry.name)
-                if not parsed or parsed.get('id_type') != kind:
+                if not parsed or parsed['id_type'] != kind or is_template_file(entry.name):
                     continue
                 rid = parsed['id_str']
-                if rid in stems:
+                if parsed['is_companion']:
+                    named_like_a_view.append((rid, entry))
+                elif rid not in self._paths or (
+                        _path_order(entry.path) < _path_order(self._paths[rid])):
+                    self._paths[rid] = entry.path
+            # A name that ends like a view's may be a person's own (Marie
+            # Timeline Hartley). The file says which, and is read only when no
+            # earlier file has the id.
+            for rid, entry in sorted(named_like_a_view, key=_entry_order):
+                if rid in self._paths and (
+                        _path_order(self._paths[rid]) < _path_order(entry.path)):
                     continue
-                if kind == 'P' and parsed.get('kind') != 'profile':
-                    if not parsed.get('kind_ambiguous'):
-                        continue
-                    try:
-                        meta = read_record(path)['meta']
-                    except Exception:  # noqa: BLE001 - unreadable: not this record
-                        continue
-                    if person_file_kind(path, meta) != 'profile':
-                        continue
-                stems[rid] = os.path.splitext(entry.name)[0]
-                self._paths[rid] = path
+                try:
+                    meta = read_record(Path(entry.path))['meta']
+                except Exception:  # noqa: BLE001 - unreadable: not this record
+                    continue
+                if person_file_kind(entry.path, meta) == 'profile':
+                    self._paths[rid] = entry.path
+        for rid, path in self._paths.items():
+            stems[rid] = os.path.splitext(_file_name(path))[0]
         return stems
 
     def stem_of(self, rid: str | None) -> str | None:
@@ -21633,7 +21729,8 @@ class LinkWriter:
         `aliases:` (`fha source merge`)."""
         if self.archive_root is None:
             return {}
-        survivors = dict(scan_person_merge_survivors(self.archive_root))
+        survivors = (self._people.merge_survivors() if self._people is not None
+                     else scan_person_merge_survivors(self.archive_root))
         own = set((self._stems or {}).keys())
         for sid, aliases in source_alias_ids(self.archive_root):
             for aid in aliases:
@@ -21676,6 +21773,13 @@ class LinkWriter:
         table re-reads that file's claims."""
         if self._claim_table is not None:
             self._claim_table.refresh(Path(path))
+
+    def note_claim_sources(self, sources: Mapping[str, str]) -> None:
+        """Tell the writer which source holds each of these claims, for a
+        command that has just found or written them, so that no claim is looked
+        for a second time."""
+        self._claim_sources.update(
+            (normalize_id(cid), normalize_id(sid)) for cid, sid in sources.items())
 
     def find_claims(self, cids: Iterable[str]) -> None:
         """Look up many claims' sources in one pass over sources/ (or in the
@@ -21723,7 +21827,7 @@ class LinkWriter:
             name = None
             if self.stem_of(pid) is not None and pid in self._paths:
                 try:
-                    name = read_record(self._paths[pid])['meta'].get('name')
+                    name = read_record(Path(self._paths[pid]))['meta'].get('name')
                 except Exception:  # noqa: BLE001 - no name to show
                     name = None
             self._names[pid] = _usable_link_name(name)
@@ -22056,12 +22160,17 @@ def source_alias_ids(archive_root: str | Path) -> list[tuple[str, list[str]]]:
     found: list[tuple[Path, str, list[str]]] = []
     for rel, entry in _scan_entries(os.fspath(base),
                                     lambda name: name.lower().endswith('.md')):
+        # The kept answer first: "none", which nearly every file has, ends it.
+        # Only a source record's answer is ever kept, so its name was looked
+        # at then.
+        st = _entry_stat(entry)
+        hit, ids = cache.get(rel, st)
+        if hit and ids == []:
+            continue
         path = Path(entry.path)
         parsed = parse_filename(path)
         if not parsed or parsed.get('id_type') != 'S' or is_template_file(path):
             continue
-        st = _entry_stat(entry)
-        hit, ids = cache.get(rel, st)
         if not (hit and isinstance(ids, list)
                 and all(isinstance(i, str) for i in ids)):
             opened_before = _opens(path)
@@ -22080,12 +22189,17 @@ def source_alias_ids(archive_root: str | Path) -> list[tuple[str, list[str]]]:
     return [(sid, ids) for _path, sid, ids in found]
 
 
-def link_writer(archive_root: str | Path | None, fha_config: dict | None = None) -> LinkWriter:
+def link_writer(archive_root: str | Path | None, fha_config: dict | None = None, *,
+                people: PersonRecords | None = None) -> LinkWriter:
     """The `LinkWriter` for this archive's link mode. `fha_config` is read
-    from fha.yaml when not given (a malformed file reads as the `id` mode)."""
+    from fha.yaml when not given (a malformed file reads as the `id` mode).
+    `people` is what `read_person_records` gave a command that has just read
+    everybody, so the merged people are not looked up in a second pass."""
     if fha_config is None and archive_root is not None:
         fha_config = load_fha_yaml(archive_root)
-    return LinkWriter(archive_root, link_mode(fha_config))
+    links = LinkWriter(archive_root, link_mode(fha_config))
+    links._people = people
+    return links
 
 
 # ── Place notes: one generated file per place (SPEC §15) ─────────────────────
@@ -22715,10 +22829,13 @@ def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None
     if wanted is not None and not wanted and not also:
         return
     known = FileScanCache(root, 'id_scan.json') if wanted is not None else None
+    # Compared by name before a Path is made of any file: one act passes over
+    # nearly all of them.
+    also_named = {path.name.lower() for path in also}
     learned = 0
     for sub in (*LINK_RECORD_DIRS, 'places'):
         in_places = sub == 'places'
-        chosen: list[tuple[Path, str, os.DirEntry]] = []
+        chosen: list[tuple[str, os.DirEntry]] = []
         # The names `rglob('*.md')` matches; in places/, any case.
         fold = str.lower if in_places else os.path.normcase
         for rel, entry in _scan_entries(os.fspath(root / sub),
@@ -22727,13 +22844,15 @@ def link_record_texts(archive_root: str | Path, ids: Iterable[str] | None = None
             if '/' in rel if in_places else is_template_file(entry.name):
                 continue
             rel = f'{sub}/{rel}'
-            path = Path(entry.path)
-            if known is not None and path not in also:
+            if known is not None and not (
+                    entry.name.lower() in also_named and Path(entry.path) in also):
                 hit, held = known.get(rel, _entry_stat(entry))
-                if hit and isinstance(held, str) and wanted.isdisjoint(held.split()):
+                if hit and isinstance(held, str) and (
+                        plainly_without(held, wanted) or wanted.isdisjoint(held.split())):
                     continue
-            chosen.append((path, rel, entry))
-        for path, rel, entry in sorted(chosen, key=lambda item: item[0]):
+            chosen.append((rel, entry))
+        for rel, entry in sorted(chosen, key=_entry_order):
+            path = Path(entry.path)
             st = _entry_stat(entry)     # from the folder listing, so from before the read
             try:
                 raw = path.read_bytes()
@@ -22963,8 +23082,9 @@ def record_display_names(archive_root: str | Path, ids: Iterable[str]) -> dict[s
     names: dict[str, str] = {}
     want_people = {i for i in wanted if i.startswith('p-')}
     want_places = {i for i in wanted if i.startswith('l-')}
-    files = _people_files(root) if want_people else {}
-    for pid, path in ((p, path) for p in want_people for path in files.get(p, ())):
+    with listing_people_once():
+        found = [(pid, path) for pid in want_people for path in _files_of_person(root, pid)]
+    for pid, path in found:
         parsed = parse_filename(path) if pid not in names else None
         if not parsed or parsed['is_companion']:
             continue
@@ -29578,14 +29698,19 @@ def scan_person_merge_survivors(archive_root: str | Path) -> dict[str, str]:
     The pointers come from the kept list of person files (`_person_files`), so
     only the files whose size or time changed since the last run are read:
     every command that writes links asks this."""
+    return _merge_survivors_among(_person_files(archive_root, records_only=True))
+
+
+def _merge_survivors_among(files: Iterable[tuple]) -> dict[str, str]:
+    """`scan_person_merge_survivors` over what `_person_files` gave."""
     pointers: dict[str, str] = {}
     known: set[str] = set()
-    for path, parsed, fields, _meta in _person_files(archive_root, records_only=True):
+    for path, parsed, fields, _meta in files:
         # The files `rglob('*.md')` matches: the suffix compared as the
         # platform folds case.
-        if not os.path.normcase(path.name).endswith('.md'):
+        if not os.path.normcase(path).endswith('.md'):
             continue
-        pid = normalize_id(parsed['id_str'])
+        pid = parsed['id_str']
         known.add(pid)
         target = merge_pointer(fields.get('status'), fields.get('merged_into')) if fields else None
         if target:
@@ -29614,14 +29739,16 @@ def listing_people_once() -> Iterator[None]:
         _PEOPLE_LISTED.reset(token)
 
 
-def _people_files(archive_root: str | Path) -> dict[str, list[Path]]:
-    """{p-id: the .md files under people/ whose names end in it, in order}."""
+def _people_files(archive_root: str | Path) -> dict[str, list[str]]:
+    """{p-id: the .md files under people/ whose names end in it, as text}. Few
+    are ever asked for, so the names stay text and unsorted (`_files_of_person`)."""
     kept, root = _PEOPLE_LISTED.get(), str(archive_root)
     if kept is not None and root in kept:
         return kept[root]
-    files: dict[str, list[Path]] = {}
-    for path in walk_files(Path(archive_root) / 'people', suffix='.md'):
-        bisect.insort(files.setdefault(normalize_id(path.stem[-12:]), []), path)
+    files: dict[str, list[str]] = {}
+    for _folder, entry in _scan_md_entries(Path(archive_root) / 'people'):
+        stem = os.path.splitext(entry.name)[0]
+        files.setdefault(normalize_id(stem[-12:]), []).append(entry.path)
     if kept is not None:
         kept[root] = files
     return files
@@ -29631,7 +29758,12 @@ def list_person_file(archive_root: str | Path, person_id: str, path: Path | None
     """Inside `listing_people_once`: count `path` as this person's record too,
     or, with None, no longer. For `fha claim new --from-file`, whose new people
     lie in a temporary folder while the facts about them are checked."""
-    _people_files(archive_root)[normalize_id(person_id)] = [] if path is None else [path]
+    _people_files(archive_root)[normalize_id(person_id)] = [] if path is None else [str(path)]
+
+
+def _files_of_person(archive_root: str | Path, pid: str) -> list[Path]:
+    """The files `_people_files` lists for one p-id, in path order."""
+    return sorted(map(Path, _people_files(archive_root).get(pid, ())))
 
 
 def find_person_record_path(
@@ -29679,7 +29811,7 @@ def find_person_record_path(
         return None
     named_like_a_companion: Path | None = None
     if files is None:
-        files = _people_files(archive_root).get(target, ()) if unreadable is None else walk_files(
+        files = _files_of_person(archive_root, target) if unreadable is None else walk_files(
             people_dir, suffix='.md', on_error=unreadable_dir_recorder(unreadable))
     for path in sorted(files):
         parsed = parse_filename(path)
@@ -30447,7 +30579,10 @@ def fold_accents(text: str) -> str:
     `name:` always keeps the full spelling (SPEC §13 - "the filename is only
     a sort handle").
     """
-    folded = unicodedata.normalize('NFKD', str(text or '').translate(ACCENT_FOLD))
+    text = str(text or '')
+    if text.isascii():      # no accents to fold, as in most names
+        return text
+    folded = unicodedata.normalize('NFKD', text.translate(ACCENT_FOLD))
     return ''.join(c for c in folded if not unicodedata.combining(c))
 
 
@@ -31799,9 +31934,9 @@ _PERSON_LIST_FIELDS = (*_PERSON_NAME_FIELDS, 'status', 'merged_into')
 
 def _person_files(
     archive_root: str | Path, *, records_only: bool = False, on_error=None,
-) -> Iterator[tuple[Path, dict | None, dict | None, dict | None]]:
-    """Yield (path, parsed file name, naming fields, frontmatter) for each
-    `.md` file under people/, in no order the caller may count on.
+) -> Iterator[tuple[str, dict | None, dict | None, dict | None]]:
+    """Yield (path as text, parsed file name, naming fields, frontmatter) for
+    each `.md` file under people/, in no order the caller may count on.
 
     To add one person, or accept one birth, the tools must know every name in
     the archive, and opening every person file for them takes minutes on a slow
@@ -31834,19 +31969,19 @@ def _person_files(
         st = _entry_stat(entry)
         # Asked before the file may be left out, so its entry is kept.
         hit, kept = cache.get(rel, st)
-        path = Path(entry.path)
-        parsed = parse_filename(path)
+        path = entry.path
+        parsed = parse_filename(entry.name)
         if records_only:
             if not parsed or parsed['id_type'] != 'P' or parsed['is_companion']:
                 continue
-        elif is_template_file(path):
+        elif is_template_file(entry.name):
             continue
         if (hit and isinstance(kept, list) and kept[:1] == [st.st_ctime_ns]
                 and len(kept) in (1, 1 + len(_PERSON_LIST_FIELDS))):
             yield path, parsed, dict(zip(_PERSON_LIST_FIELDS, kept[1:])), None
             continue
         try:
-            raw = _frontmatter_text(path)
+            raw = _frontmatter_text(Path(path))
             meta = None if raw is None else safe_load_yaml(raw)
         except (OSError, ValueError, yaml.YAMLError):
             yield path, parsed, None, None
@@ -31858,7 +31993,7 @@ def _person_files(
             meta = None
         # A half-written record reads as holding nobody, so "nobody" is kept
         # only for the generated files, where it is the usual answer.
-        generated = path.name == 'sources-index.md' or bool(parsed and parsed['is_companion'])
+        generated = entry.name == 'sources-index.md' or bool(parsed and parsed['is_companion'])
         if st is not None and (values or generated) and _same_from_json(values):
             cache.put(rel, st, [st.st_ctime_ns, *values])
         yield path, parsed, dict(zip(_PERSON_LIST_FIELDS, values)), meta
@@ -31983,7 +32118,7 @@ def find_people_by_name(
     # The files that may match: a name wanted, or not known because the file
     # could not be read.
     paths = sorted(
-        path for path, _parsed, fields, _meta in _person_files(
+        Path(path) for path, _parsed, fields, _meta in _person_files(
             archive_root, on_error=unreadable_dir_recorder(unlisted))
         if fields is None or any(person_name_key(text) in wanted
                                  for _field, text in _person_meta_names(fields)))
