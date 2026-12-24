@@ -387,6 +387,12 @@ class ScheduledRefreshTests(_ArchiveCase):
         self.assertIn('Add arguments:   index --catch-up --no-wait', text)
         self.assertIn(f'Start in:        {root}\n', text)
         self.assertIn('Disable', text)
+        # The whole check is a second action of the same task, after the index.
+        second = text.index('Add arguments:   lint --no-wait')
+        self.assertGreater(second, text.index('index --catch-up --no-wait'))
+        self.assertEqual(text.count('Create Basic Task'), 1)
+        self.assertEqual(text.count(f'Start in:        {root}\n'), 2)
+        self.assertIn('If you have this task already', text)
 
     def test_cron_line_quotes_the_folder_and_finds_python(self) -> None:
         import shlex
@@ -395,9 +401,26 @@ class ScheduledRefreshTests(_ArchiveCase):
         root = Path('/home/ann/Family Archive')
         text = index.schedule_help_text(root, windows=False, python_dir='/usr/local/bin')
         self.assertIn(f'cd {shlex.quote(str(root))} '
-                      '&& PATH=/usr/local/bin:"$PATH" ./fha index --catch-up --no-wait '
+                      '&& { PATH=/usr/local/bin:"$PATH" ./fha index --catch-up --no-wait; '
+                      'PATH=/usr/local/bin:"$PATH" ./fha lint --no-wait; } '
                       '>/dev/null 2>&1', text)
         self.assertIn('crontab -e', text)
+
+    @unittest.skipIf(os.name == 'nt', 'cron is for Mac and Linux')
+    def test_the_cron_line_runs_the_index_and_then_the_check(self) -> None:
+        import index
+        root = self.root.parent / "Ann's Family Archive"
+        root.mkdir()
+        launcher = root / 'fha'
+        # Stands in for the launcher: notes how it was called, and fails, as
+        # `fha index` does when a record needs a look.
+        launcher.write_text('#!/bin/sh\necho "$@" >> ran.txt\nexit 1\n', encoding='utf-8')
+        launcher.chmod(0o755)
+        text = index.schedule_help_text(root, windows=False, python_dir='/usr/local/bin')
+        line = next(line for line in text.splitlines() if '30 2 * * * ' in line)
+        subprocess.run(['/bin/sh', '-c', line.split('* * * ', 1)[1]], cwd='/', check=False)
+        self.assertEqual((root / 'ran.txt').read_text(encoding='utf-8'),
+                         'index --catch-up --no-wait\nlint --no-wait\n')
 
 
 class ReusedNumberTests(_ArchiveCase):

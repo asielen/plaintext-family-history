@@ -199,6 +199,10 @@ from _lib import (
     id_type_of,
     open_index_db,
     index_pending_note,
+    index_put_right_text,
+    index_rebuild_reminder,
+    index_rounds,
+    note_index_rounds,
     parse_questions,
     question_priority,
     question_state,
@@ -2526,12 +2530,19 @@ def _render_report(
     place_escalation_lines: list[str] | None = None,
     place_escalation_matches: list[dict] | None = None,
     check_note: str = '',
+    documents_note: str = '',
+    put_right_note: str = '',
+    closing_note: str = '',
 ) -> str:
     """Assemble the report markdown: title, archive notes (when any), sections.
 
     `check_note` says how old the kept check is (`last_check.describe`); empty
     when the check ran for this report. It stands first, on filtered runs too:
-    it is what the rest is to be read by.
+    it is what the rest is to be read by. `documents_note` says when the
+    document folders were last looked through, when that was not for this
+    report, or that the nightly job has not done it lately, and stands under it, then `put_right_note`: how many files the
+    nightly job put right in the index, said once. `closing_note` is the last line: that the
+    index has not been rebuilt in full for long (`index_rebuild_reminder`).
 
     `archive_notes` are the refresh's own warnings (build_index's
     malformed-coords messages, an orphaning `roots:` change, and a record
@@ -2588,6 +2599,10 @@ def _render_report(
     lines = [f'# fha report - {generated}', '']
     if check_note:
         lines += [check_note, '']
+    if documents_note:
+        lines += [documents_note, '']
+    if put_right_note:
+        lines += [put_right_note, '']
     if archive_notes:
         lines.append('**Archive notes from this refresh:**')
         lines.extend(f'- {note}' for note in archive_notes)
@@ -2631,6 +2646,8 @@ def _render_report(
         lines.append('')
         lines.extend(bodies.get(key) or ['(none)' if key in _ONLY_WHEN_FILLED else '(no data)'])
         lines.append('')
+    if closing_note:
+        lines += ['---', '', closing_note]
     return '\n'.join(lines).rstrip() + '\n'
 
 
@@ -2708,8 +2725,14 @@ def run_report(
     # read them, and rebuilds everything when only that can be trusted or
     # when a rebuild would print a warning, so the index and the notes are
     # the ones a full rebuild gives (a rebuild took minutes on a big archive).
-    index_result = index.refresh_index(archive_root, fha_config)
+    # The document folders are left alone while the nightly job has looked
+    # through them lately; `live` looks now.
+    index_result = index.refresh_index(archive_root, fha_config, look=live)
+    documents_seen = index_result.data.get('documents_seen')
     archive_notes = [m.text for m in index_result.messages]
+    away = index_result.data.get('away')
+    if away:
+        archive_notes.append(index.away_text(archive_root, fha_config, away))
     # Records a quick update left for a full rebuild (#699): the answers
     # below may be out of date for them, so the report says so first.
     pending_note = index_pending_note(archive_root)
@@ -2828,13 +2851,31 @@ def run_report(
 
         generated = datetime.date.today().isoformat()
         check_note = '' if check.live else last_check.describe(check)
+        documents_note = '' if documents_seen is None else (
+            'Transcripts and attached files were last looked through '
+            f'{last_check.when_text(documents_seen)}. To look again now: `fha report --live`.')
+        # The nightly job has stopped, or something stands in its way: without
+        # this line nobody would know why the mornings are slow again.
+        old_look = None if live or documents_seen else index.last_finished_look(archive_root)
+        if old_look:
+            documents_note = (
+                'The nightly job last finished its look through the document folders '
+                f'{last_check.when_text(old_look)}, so this report looked through them itself, '
+                'which takes longer. `fha index --catch-up` finishes the look now, or names what '
+                'stands in its way.')
+        closing_note = index_rebuild_reminder(archive_root)
+        put_right = index_rounds(archive_root).get('put_right', 0)
+        put_right_note = index_put_right_text(put_right) if put_right else ''
         full_md = _render_report(generated, bodies, section_filter=None,
-                                 check_note=check_note,
+                                 check_note=check_note, documents_note=documents_note,
+                                 put_right_note=put_right_note, closing_note=closing_note,
                                  archive_notes=archive_notes,
                                  place_escalation_lines=place_escalation_lines,
                                  place_escalation_matches=place_escalation_matches)
         printed_md = full_md if not section else _render_report(
             generated, bodies, section_filter=section, check_note=check_note,
+            documents_note=documents_note, put_right_note=put_right_note,
+            closing_note=closing_note,
             archive_notes=archive_notes,
             place_escalation_lines=place_escalation_lines,
             place_escalation_matches=place_escalation_matches)
@@ -2844,6 +2885,8 @@ def run_report(
         report_path = cache_dir / f'report_{generated}.md'
         report_path.write_text(full_md, encoding='utf-8')
         _write_snapshot(archive_root, current)
+        if put_right:
+            note_index_rounds(archive_root, put_right=0)
         snapshot_path = cache_dir / 'last_report.json'
     finally:
         conn.close()
@@ -2895,7 +2938,8 @@ Your session briefing: what's new and what to work on next.
   fha report                    The research feed (discoveries first, chores next)
   fha report --full             Everything, not just the highlights
   fha report --section NAME     Just one section
-  fha report --live             Check every record now, however long it takes
+  fha report --live             Check every record and look through the document
+                                folders now, however long it takes
   fha report --section questions-to-ask
                                 Before a call or visit: your open questions,
                                 by who to ask (their ask: line), high first
@@ -2920,7 +2964,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help='Print only this section (still refreshes and records the full snapshot)',
     )
     p.add_argument('--live', action='store_true',
-                   help='Check every record now instead of showing what the last whole check found')
+                   help='Check every record, and look through the document folders, now instead of '
+                        'showing what the last whole check found')
     add_no_wait_argument(p)
     p.set_defaults(func=_cmd_report)
 

@@ -132,7 +132,8 @@ def _mtime(path: Path) -> float | None:
 def files_now(archive_root: Path) -> dict[str, float]:
     """Every record file and its time, from folder listings, and AGENTS.md,
     whose words lint checks too (E018). Opens none."""
-    files = dict(record_freshness_snapshot(archive_root).manifest)
+    files = {rel: mtime for rel, (mtime, _size)
+             in record_freshness_snapshot(archive_root).manifest.items()}
     instructions = _mtime(archive_root / INSTRUCTIONS)
     if instructions is not None:
         files[INSTRUCTIONS] = instructions

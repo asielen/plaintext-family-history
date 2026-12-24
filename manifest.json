@@ -1739,14 +1739,14 @@
     {
       "path": ".fha/tools/README.md",
       "category": "operating",
-      "sha256": "ce9dc62d507e2e1618062521a3514648d41e71a5a38bcaefddc10de5b0d2d934",
+      "sha256": "f4f48115844898e6a306f89c03d6951c71aeb03a15ba0f7d1d002136b5f58717",
       "spec_version": "2.98",
       "src": "tools/README.md"
     },
     {
       "path": ".fha/tools/_lib.py",
       "category": "operating",
-      "sha256": "c330a7b9b870f4bc9209546f122c222d00db1056d6971d17dd47eacb6cb55436",
+      "sha256": "992ac9a85b5c7c750cdc56376c498b8def2d88a91a2bc68f86e3ff890c48a379",
       "spec_version": "2.98",
       "src": "tools/_lib.py"
     },
@@ -1774,7 +1774,7 @@
     {
       "path": ".fha/tools/capture.py",
       "category": "operating",
-      "sha256": "28e3dbaf1fa3b524ae102e6724bdee1419b0208b445fb480fad1aabffb336007",
+      "sha256": "c6b8169ab6ebd770a46ca1b54ecb8143988ba8933c7fe91dcb6ad6e668e4d82a",
       "spec_version": "2.98",
       "src": "tools/capture.py"
     },
@@ -1921,7 +1921,7 @@
     {
       "path": ".fha/tools/claim_file.py",
       "category": "operating",
-      "sha256": "55566743d5a0a330c54790789f7316ed97206baacecd487a826f63fc66760ae5",
+      "sha256": "5a6bfb53f7ae82410dc3e9ceca32710a8229bef1c8b9b722d6a5302dc32e6c1e",
       "spec_version": "2.98",
       "src": "tools/claim_file.py"
     },
@@ -1963,7 +1963,7 @@
     {
       "path": ".fha/tools/doctor.py",
       "category": "operating",
-      "sha256": "cc1e6457aeaaa2cef468bb052a4f34ffe0ed9365cd5109686db4519d961e8182",
+      "sha256": "1fa4118b8da88f7725cf87482d255869804e185a9b51de3cd4953f7a6271299a",
       "spec_version": "2.98",
       "src": "tools/doctor.py"
     },
@@ -2012,14 +2012,14 @@
     {
       "path": ".fha/tools/index.py",
       "category": "operating",
-      "sha256": "5dccb008673c41a8018732869ba0cd86a0dbe4b1625f911cf9361b4eb8b6255b",
+      "sha256": "4a87a806d3e95bb4f8d0bbf9acdcf60e881c873e4056316bba4a5dcc2bdaab4c",
       "spec_version": "2.98",
       "src": "tools/index.py"
     },
     {
       "path": ".fha/tools/index_code.json",
       "category": "operating",
-      "sha256": "6a2c838c0c1f80250bc16799b335d3c6af60eb68e288878f1a320a33f035f250",
+      "sha256": "1fc327fac64c68ad1d202144ce458e06e1f5c5ed8e38a01d6bd5118a3e4dab95",
       "spec_version": "2.98",
       "src": "tools/index_code.json"
     },
@@ -2033,7 +2033,7 @@
     {
       "path": ".fha/tools/last_check.py",
       "category": "operating",
-      "sha256": "013ed6f435c681a51c481312353ae78ae4496fa8238d9c192fa002c28ac59627",
+      "sha256": "7c8cbb163096f332a775e70670b1d485900679ac25eb1d1ec52bfd79623728e0",
       "spec_version": "2.98",
       "src": "tools/last_check.py"
     },
@@ -2131,7 +2131,7 @@
     {
       "path": ".fha/tools/report.py",
       "category": "operating",
-      "sha256": "0543951c7aa982b371017b4f604961ff0fdc00d0ae99af46124add5e3cdf4854",
+      "sha256": "50cb06a9dbb3395615284a8068b2a5266b2aec132c64adc7c35347e865b44fd0",
       "spec_version": "2.98",
       "src": "tools/report.py"
     },
@@ -3227,7 +3227,7 @@
     {
       "path": "docs/COMMANDS.md",
       "category": "operating",
-      "sha256": "e4ce3d7118ba45ceaaa4835f85bc7cf0e15d3876f39e1558f505c52de89fd707",
+      "sha256": "656243b4ac0f8769c63542533ed6300091d10054e171da35b43456f3556daddc",
       "spec_version": "2.98"
     },
     {
@@ -3245,7 +3245,7 @@
     {
       "path": "docs/DESIGN_RATIONALE.md",
       "category": "operating",
-      "sha256": "a5dfda30098c25e74bb44eb2aa7cc255a0d5ef89196a6180e192632bb9e9a806",
+      "sha256": "58a600ea447318e711be2ae3f59e47c564be0e345ca2d688b03f86746c510200",
       "spec_version": "2.98"
     },
     {
@@ -3294,14 +3294,14 @@
     {
       "path": "docs/TOOLING.md",
       "category": "operating",
-      "sha256": "b8d626881a78647e85a5ad91c0c3bacc05842c5f7d3aa9d446c2140bd4e7e420",
+      "sha256": "fa1a5f30db57d0e330b57b84bfa02c0dfbe61a424386f737706ff53bdd15157d",
       "spec_version": "2.98",
       "src": "TOOLING.md"
     },
     {
       "path": "docs/TROUBLESHOOTING.md",
       "category": "operating",
-      "sha256": "ad14ebda56005fceb118bf7a9301eb590f35e7f5f37962a16f7cc60222a1be86",
+      "sha256": "a967295c04a4798788f190d0312d929230691114b6eab452286737e59bc22899",
       "spec_version": "2.98"
     },
     {

@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import gedcom
 import gedcom_import
 from index import _DDL
-from _lib import EXIT_FAILURE
+from _lib import EXIT_FAILURE, file_stamp, index_manifest_path, update_path_manifest
 
 
 def _make_index(archive_root: Path) -> sqlite3.Connection:
@@ -903,6 +903,11 @@ class UnreadablePrivacyRecordTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8')
 
+    def _take_as_read(self, path):
+        """The index's list of read files says this file is as it was read."""
+        update_path_manifest(index_manifest_path(self.root), {
+            path.relative_to(self.root).as_posix(): file_stamp(path)})
+
     def test_a_person_whose_file_will_not_parse_is_withheld_even_with_include_living(self):
         self._index.build_index(self.root, {})
         r = gedcom.run_gedcom(self.root, None, all_persons=True, include_living=True)
@@ -946,12 +951,13 @@ class UnreadablePrivacyRecordTests(unittest.TestCase):
         conn.execute("UPDATE sources SET restricted = 0")   # the free-text type the SQL filter misses
         conn.commit()
         conn.close()
-        # Break it without moving its mtime past the index's (a restore, a
-        # sync tool), so the freshness check cannot be what catches it.
+        # Break it without its time moving and with the list of read files
+        # none the wiser, so the freshness check cannot be what catches it.
         before = path.stat()
         path.write_text(path.read_text(encoding='utf-8').replace(
             'title: Kit birth', 'title: "Kit birth'), encoding='utf-8')
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self._take_as_read(path)
         r = gedcom.run_gedcom(self.root, None, all_persons=True, include_living=True)
         self.assertNotIn('Marrowvale', r['text'])
         self.assertTrue([m for m in r['messages'] if 'birth_S-0000000001' in m])
@@ -1028,6 +1034,7 @@ class UnreadablePrivacyRecordTests(unittest.TestCase):
         path.write_text(path.read_text(encoding='utf-8').replace(
             'title: Kit birth', 'title: "Kit birth'), encoding='utf-8')
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self._take_as_read(path)
 
         outside = gedcom.run_gedcom(self.root, self.KID, mode='connected', include_living=True)
         self.assertFalse([m for m in outside['messages'] if 'birth_S-0000000001' in m])
