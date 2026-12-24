@@ -1771,7 +1771,7 @@ class _Reach:
         self.names: list[str] = []
         self.away: dict[str, Path] = {}     # alias: its folder, not to be reached
         self.held: list[str] = []           # of `names`: those the index has files from
-        self.unused: list[str] = []         # of `names`: those no record lists a file in
+        self.unused: list[str] = []         # aliases not there that nothing in the index is from
 
     def place(self, file_path: str) -> Path:
         return resolve_path(file_path, self._config, self._root)
@@ -1784,9 +1784,9 @@ class _Reach:
         """Whether a root folder is out of reach. An empty one is when records
         have files `listed` in it: that is how a drive that is not plugged in
         looks where its folder stays behind (Linux), and a cloud folder before
-        it syncs. The system's own files do not count. A folder that fha.yaml does not name counts when it is one
-        of the usual two and has files listed; any other name is a slip in a
-        record."""
+        it syncs. The system's own files do not count. A folder that fha.yaml
+        does not name counts when it is one of the usual two and has files
+        listed; any other name is a slip in a record."""
         if alias in self.away:
             return True
         base = self.place(alias)
@@ -1812,7 +1812,9 @@ class _Reach:
 
     def look_at_roots(self, conn: sqlite3.Connection) -> None:
         """Ask it of every root at once, by the files the index lists. A
-        working copy often has no such folders, and says nothing of it."""
+        working copy often has no such folders, and says nothing of it. Nor is
+        a folder asked for that no record lists a file in and no link comes
+        from: he deleted `photos/`, or has a drive for films and none filed."""
         if is_working_copy(self._root):
             return
         listed = {row[0]: row[1] for row in conn.execute(
@@ -1820,10 +1822,20 @@ class _Reach:
             "replace(path, '\\', '/') AS p, exists_on_disk AS seen FROM source_files) GROUP BY 1")}
         for alias in sorted({*self._USUAL, *self._named}):
             before = len(self.names)
-            if self._root_away(alias, alias in listed) and listed.get(alias):
+            if not self._root_away(alias, alias in listed):
+                continue
+            if listed.get(alias):
                 self.held += self.names[before:]
-            if alias not in listed:
-                self.unused += self.names[before:]
+            elif (alias not in listed and self.names[before:]     # not one known to be needed
+                  and not self._has_links(conn, alias)):
+                del self.names[before:], self.away[alias]
+                self.unused.append(alias)
+
+    def _has_links(self, conn: sqlite3.Connection, alias: str) -> bool:
+        """Whether the index has links from a note in this root folder."""
+        folder = _archive_relative(self.place(alias), self._root) + '/'
+        return conn.execute("SELECT 1 FROM citations WHERE substr(replace(path, '\\', '/'), 1, ?) = ? "
+                            'LIMIT 1', (len(folder), folder)).fetchone() is not None
 
     def hides(self, file_path: str) -> bool:
         """Whether nobody can say now if this file, listed in a record and not
@@ -1922,14 +1934,10 @@ def _index_has_from(archive_root: Path, reach: _Reach, names: list[str]) -> list
     return [name for name in names if name in held]
 
 
-def _warn_away(archive_root: Path, fha_config: dict, result: Result, *,
-               nightly: bool = False) -> int:
+def _warn_away(archive_root: Path, fha_config: dict, result: Result) -> int:
     """Print the line about folders out of reach, if there are any, and return
-    the exit code: 1 at least with such a line. Only the nightly job names a
-    folder that no record lists a file in: it stops the look being complete,
-    but a rebuild loses nothing by it (a new archive without photos)."""
-    unused = () if nightly else result.data.get('away_unused', ())
-    away = [name for name in result.data.get('away', ()) if name not in unused]
+    the exit code: 1 at least with such a line."""
+    away = result.data.get('away')
     if not away:
         return result.exit_code
     print(f'WARNING: {away_text(archive_root, fha_config, away)}', file=sys.stderr)
@@ -4488,20 +4496,21 @@ def _catch_up(archive_root: Path, fha_config: dict, *, dry_run: bool = False) ->
         texts.update(reread_texts)
         _write_refresh_inputs(archive_root, outside, texts)
         _note_loose_files(archive_root, fha_config)
-    noted = _note_documents_seen(archive_root, fha_config, began, away or record_folders)
+    noted = _note_documents_seen(archive_root, fha_config, began, away or record_folders,
+                                 {*reach.unused, *result.data.get('away_unused', ())})
     if result.data.get('mode') != 'full':
         result.data['looked'] = noted
     return result
 
 
 def _note_documents_seen(archive_root: Path, fha_config: dict, began: float,
-                         unreadable) -> bool:
+                         unreadable, unused) -> bool:
     """Note that the document folders were looked through. Not when a folder
-    would not open, or when a drive that `roots:` names is not there: then the
-    note of an earlier look goes too, and the next report looks itself.
-    Returns whether it was noted."""
+    would not open, or when a drive that `roots:` names is not there, unless
+    it is one of the `unused` (`_Reach`): then the note of an earlier look
+    goes too, and the next report looks itself. Returns whether it was noted."""
     if unreadable or not all(os.path.isdir(resolve_path(alias, fha_config, archive_root))
-                             for alias in get_roots(fha_config)):
+                             for alias in get_roots(fha_config) if alias not in unused):
         _forget_documents_seen(archive_root)
         return False
     note_index_rounds(archive_root, documents=began, documents_before=None)
@@ -4558,7 +4567,7 @@ def folders_away(archive_root: Path, fha_config: dict) -> list[str]:
         with (contextlib.suppress(sqlite3.Error),
               contextlib.closing(sqlite3.connect(str(db_path))) as conn):
             reach.look_at_roots(conn)
-    return [name for name in reach.names if name not in reach.unused]
+    return reach.names
 
 
 # ── The rows proven a part at a time ──────────────────────────────────────────
@@ -6444,7 +6453,8 @@ def _run_index(args: argparse.Namespace) -> int:
             result = build_index(archive_root, fha_config,
                                  verbose=getattr(args, 'verbose', False))
             _note_documents_seen(archive_root, fha_config, began,
-                                 result.data['unreadable_dirs'] or result.data['away'])
+                                 result.data['unreadable_dirs'] or result.data['away'],
+                                 result.data['away_unused'])
             warm_page_text_cache(archive_root, fha_config, on_many=_say_reading_pages)
             for m in result.messages:
                 print(f'WARNING: {m.text}', file=sys.stderr)
@@ -6452,7 +6462,7 @@ def _run_index(args: argparse.Namespace) -> int:
                     f'{waiting} record{plural} or file{plural} waited for one')
             print(f'Rebuilt the whole index, because {what}.')
             args.pictures_of = archive_root, fha_config
-            return _warn_away(archive_root, fha_config, result, nightly=True)
+            return _warn_away(archive_root, fha_config, result)
         args.changed = True
         if not getattr(args, 'dry_run', False):
             args.pictures_of = archive_root, fha_config
@@ -6579,7 +6589,7 @@ def _run_targeted(args: argparse.Namespace, archive_root: Path, fha_config: dict
         print(f'{prefix}: {m.text}', file=sys.stderr)
     nightly = bool(getattr(args, 'catch_up', False))
     if nightly or data.get('mode') == 'full':
-        result.exit_code = _warn_away(archive_root, fha_config, result, nightly=nightly)
+        result.exit_code = _warn_away(archive_root, fha_config, result)
     if data.get('unknown_ids'):
         return result.exit_code
     reason = data.get('fallback')
