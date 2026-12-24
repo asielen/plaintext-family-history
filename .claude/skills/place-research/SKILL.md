@@ -75,10 +75,10 @@ Places carry history (a town is renamed, a county forms, a parish splits), and t
    ```
    This mints (or merges) the `l-id` in `places.yaml` **and** relinks the named claims' `place:`, so the cluster stops showing up as unlinked. Preview first, then apply. You never hand-write the registry entry or hand-relink the claims.
 
-4. **Lint both surfaces, with the index current.** `fha confirm place` brings the index up to date itself and says so ("The search index is up to date with this change."); run a full `fha index`, which is slow on a big archive, only when a command tells you to. A `history:` or page text edited by hand is not in the index yet, so pick it up first with `fha index --changed`, or `fha places lint` checks the old entry.
+4. **Lint both surfaces, once for all the places worked on, with the index current.** `fha confirm place` brings the index up to date itself and says so ("The search index is up to date with this change."); run a full `fha index`, which is slow on a big archive, only when a command tells you to. A `history:` or page text edited by hand is not in the index yet, so pick it up first with `fha index --changed`, or `fha places lint` checks the old entry.
    ```
    fha index --changed                # only after a hand edit (history:, a page's text)
-   fha lint
+   fha lint --changed                 # reports on everything when places.yaml changed; plain `fha lint` without Git
    fha places lint                    # registry hygiene: orphan l-ids, duplicates, dangling within: links
    ```
    Then run `fha views places`. In an archive whose `fha.yaml` says `links: obsidian` it rebuilds the place's Obsidian note from the new `history:` and `notes:` and gives a new place its note; in either link mode it brings each place page's facts and lists up to date. If you wrote links by hand on a page in an Obsidian-mode archive, run `fha normalize-links --write` first (_STANDARD.md §11).

@@ -234,8 +234,8 @@ class DocumentLookTests(ArchiveCase):
 
     def test_nothing_changed(self) -> None:
         _code, text = self.catch_up()
-        self.assertEqual(text, 'Nothing has changed since the last update, in the records or in '
-                               'the document folders.\n')
+        self.assertEqual(text.splitlines()[0], 'Nothing has changed since the last update, in the '
+                                               'records or in the document folders.')
 
     def test_a_dry_run_names_what_changed_and_notes_nothing(self) -> None:
         self.correct_transcript()

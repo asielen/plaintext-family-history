@@ -33,11 +33,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _lib  # noqa: E402
 import backup  # noqa: E402
+import confirm  # noqa: E402
 import doctor  # noqa: E402
 import index  # noqa: E402
 import last_check  # noqa: E402
 import lint  # noqa: E402
 import packet  # noqa: E402
+import person  # noqa: E402
 import report  # noqa: E402
 import set_aside  # noqa: E402
 import test_index_update_cost as made_up  # noqa: E402
@@ -221,10 +223,31 @@ class FileFactsTests(unittest.TestCase):
         self.source('front')
         self.assertFalse(said())
 
+    def test_a_files_line_with_an_odd_word_before_the_colon_stops_nothing(self) -> None:
+        path = self.root / self.SOURCE
+        good = path.read_text(encoding='utf-8')
+        path.write_text(good.replace('files:\n', """files:
+  - 1920-05-01: front.jpg
+  - 1920: front.jpg
+  - 2.5: front.jpg
+  - true: front.jpg
+  - null: front.jpg
+  - file: photos/farm-old.jpg
+    more: {1920-05-01: {7: [{null: x}]}}
+"""), encoding='utf-8', newline='\n')
+        quietly(index.build_index, self.root, {})
+        quietly(report.run_report, self.root, {})
+        records = dict(doctor._source_records(
+            self.root, _lib.record_path_manifest(self.root)))
+        listed = [f.get('file') for f in records[path]['meta']['files']]
+        self.assertEqual(listed, [None] * 5 + ['photos/farm-old.jpg', 'photos/farm.jpg',
+                                               'photos/farm-back.jpg'])
+        quietly(doctor.run_doctor, self.root, {})
+
     def test_updating_one_source_in_an_older_index_says_what_to_run(self) -> None:
         conn = sqlite3.connect(self.root / '.cache' / 'index.sqlite')
         with conn:
-            conn.execute('ALTER TABLE sources DROP COLUMN files')
+            conn.execute('ALTER TABLE sources RENAME COLUMN files TO not_there_yet')
         conn.close()
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -368,6 +391,18 @@ class ChangedSinceTests(ExampleCase):
         self.assertIn(THOMAS_GAP, self.gaps(live))
         self.assertNotIn('vital-complete', live['markdown'])
 
+    def test_a_search_logged_since_shows_for_somebody_whose_record_changed(self) -> None:
+        self.keep()
+        charley = 'p-ajnng40q36'
+        quietly(confirm.run_confirm_search, self.root, charley, repository='FamilySearch',
+                result='nil')
+        note = quietly(person.run_note, self.root, charley, 'research', 'Ask Aunt Rose.')
+        self.assertTrue(note.ok)
+        result = self.report()
+        self.assertNotIn(charley, self.gaps(result))   # left out until the next check
+        self.assertIn('- Charley Layng [p-ajnng40q36], FamilySearch: already searched',
+                      '\n'.join(result['sections']['search-log']))
+
     def test_a_contradiction_is_left_out_once_a_question_names_it(self) -> None:
         self.edit(NOTES, '  id: c-fc0000001a\n',
                   '  id: c-fc0000001a\n  contradicts: [c-2e6b1f9c45]\n')
@@ -416,7 +451,134 @@ class ChangedSinceTests(ExampleCase):
         self.assertIn('E018 agent-instruction drift', said())
         agents.write_text('Then run fha person promote-this.\n', encoding='utf-8')
         os.utime(agents, (1_800_000_000, 1_800_000_000))
+        self.assertNotIn('E018 agent-instruction drift', said())
+        self.assertIn('E018 findings: ⚠ the instruction files have changed since', said())
+        self.keep()
         self.assertIn('E018 findings: none', said())
+        # Nothing was wrong with them at the check: a first fault shows too.
+        agents.write_text('Then run fha promote.\n', encoding='utf-8')
+        os.utime(agents, (1_800_000_100, 1_800_000_100))
+        self.assertIn('E018 findings: ⚠ the instruction files have changed since', said())
+        self.keep()
+        self.assertIn('E018 agent-instruction drift', said())
+
+    def lint_line(self) -> tuple[str, dict]:
+        """Doctor's `lint:` line and that check as data."""
+        data = quietly(doctor.run_doctor, self.root, self.config).data
+        line, = [line for line in data['lines'] if line.startswith('lint: ')]
+        check, = [c for c in data['checks'] if c['id'] == 'lint']
+        return line, check
+
+    def test_errors_left_out_are_never_taken_for_mended(self) -> None:
+        self.edit(NOTES, '  id: c-fc0000001a\n',
+                  '  id: c-fc0000001a\n  contradicts: [c-2e6b1f9c45]\n')
+        self.keep()
+        # Only the contradiction, so that no other finding hides the answer.
+        alter(self.root, "DELETE FROM findings WHERE code != 'E009'")
+        line, check = self.lint_line()
+        self.assertIn('lint: E:1 W:0  ✗', line)
+        self.assertEqual(self.report().exit_code, _lib.EXIT_ERRORS)
+
+        def one_line() -> None:
+            with open(self.root / NOTES, 'a', encoding='utf-8', newline='\n') as f:
+                f.write('\nOne more line.\n')
+
+        def new_times() -> None:     # a restored backup, or a sync
+            for path in self.root.rglob('*.md'):
+                os.utime(path, (1_750_000_000, 1_750_000_000))
+        for change in (one_line, new_times):
+            with self.subTest(change=change.__name__):
+                change()
+                line, check = self.lint_line()
+                self.assertIn('lint: E:0 W:0  ⚠', line)
+                self.assertNotIn('no action needed', line)
+                self.assertIn(' lint ', line)
+                self.assertEqual(check['status'], 'warn')
+                self.assertIn(' lint ', check['next_step'])
+                self.assertNotEqual(self.report().exit_code, _lib.EXIT_CLEAN)
+
+    def test_no_tick_while_a_changed_record_is_not_checked(self) -> None:
+        self.keep()
+        alter(self.root, 'DELETE FROM findings')
+        line, check = self.lint_line()
+        self.assertIn('lint: E:0 W:0  ✓  next: no action needed', line)
+        self.assertEqual(self.report().exit_code, _lib.EXIT_CLEAN)
+
+        self.edit(LODGE, 'status: accepted', 'status: nonsense')
+        words = 'E:0 W:0 at the last whole check; 1 changed record not checked yet'
+        line, check = self.lint_line()
+        self.assertTrue(line.startswith(f'lint: {words}  next: run `'), line)
+        self.assertNotIn('✓', line)
+        self.assertEqual((check['status'], check['detail']), ('warn', words))
+        self.assertIn(' lint ', check['next_step'])
+        self.assertEqual(quietly(doctor.run_doctor, self.root, self.config).exit_code,
+                         _lib.EXIT_WARNINGS)
+        result = self.report()
+        self.assertEqual(result.exit_code, _lib.EXIT_WARNINGS)
+        self.assertIn('1 record has changed since and is not checked yet.', result['markdown'])
+        self.assertEqual(result['last_check']['records_changed_since'], 1)
+
+        # A second one, and a warning to show: still no tick.
+        self.edit(NOTES, '## Claims', 'One more line.\n\n## Claims')
+        self.assertIn('; 2 changed records not checked yet  next: ', self.lint_line()[0])
+        self.assertIn('2 records have changed since and are not checked yet.',
+                      self.report()['markdown'])
+        alter(self.root, "INSERT INTO findings VALUES ('', 'fha.yaml', 'W999', 'W', 'x', '', '')")
+        line, check = self.lint_line()
+        self.assertIn('lint: E:0 W:1 at the last whole check; 2 changed records', line)
+        self.assertEqual(check['status'], 'warn')
+
+        live = quietly(doctor.run_doctor, self.root, self.config, live=True)
+        self.assertEqual(live.exit_code, _lib.EXIT_ERRORS)
+
+    def test_an_empty_list_never_promises_none(self) -> None:
+        self.keep()
+        alter(self.root, 'DELETE FROM findings')
+        self.report()
+        sections = self.report()['sections']
+        self.assertEqual(sections['vitals-gaps'], ['No vitals gaps for curated persons.'])
+        self.assertEqual(sections['contradictions'], ['No unresolved contradictions.'])
+        stub = next(p for p in sorted((self.root / 'people').rglob('*.md'))
+                    if 'tier: stub' in p.read_text(encoding='utf-8'))
+        self.edit(stub.relative_to(self.root).as_posix(), 'tier: stub', 'tier: curated')
+        sections = self.report()['sections']
+        for key in ('vitals-gaps', 'contradictions'):
+            self.assertEqual(sections[key], ['None at the last whole check. Records changed '
+                                             'since then are not checked yet.'])
+        for key in ('discoveries', 'search-log'):
+            if sections[key][0].startswith('No '):
+                self.assertIn('Records changed since the last whole check are not checked yet.',
+                              sections[key][0])
+        self.assertIn(' Not checked.', report._section_discoveries(
+            None, {}, {'claim_status_by_id': {}, 'claim_links': [], 'relationships': [],
+                       'question_status_by_heading': {}, 'vitals_gap_person_ids': []},
+            ' Not checked.')[0])
+        self.assertTrue(sections['discoveries'][0].startswith('No '), sections['discoveries'])
+        self.assertIn(_lib.parse_filename(stub)['id_str'], self.gaps(self.report(live=True)))
+
+    def test_a_missing_file_put_back_is_noticed(self) -> None:
+        away = self.root.parent / 'documents-away'
+        (self.root / 'documents').rename(away)       # a drive that is not plugged in
+        self.keep()
+        lost = [f for f in last_check.load(self.root).findings if f.missing]
+        self.assertGreater(len(lost), 2)
+        errors = sum(f.severity == 'E' for f in last_check.load(self.root).findings)
+        for f in lost[:2]:
+            path = self.root / f.missing
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'here again')
+        check = last_check.load(self.root)
+        self.assertEqual((check.back, check.changed, len(check.left_out)), (2, 0, 2))
+        self.assertIn(' 2 missing files are back, so 2 finding(s) about what changed are left '
+                      'out until the next check.', last_check.describe(check))
+        self.assertIn(f'lint: E:{errors - 2} ', self.lint_line()[0])
+
+        # A few hundred at most, and it says so when there are more.
+        with mock.patch.object(last_check, 'LOOK_AGAIN_FOR', 1):
+            check = last_check.load(self.root)
+            self.assertEqual((check.back, check.not_looked_for), (1, len(lost) - 1))
+            self.assertIn('Only 1 of the missing files were looked for again',
+                          last_check.describe(check))
 
 
 class FreshListTests(ExampleCase):
@@ -448,6 +610,18 @@ class FreshListTests(ExampleCase):
         self.assertNotIn('Breton County clerk', '\n'.join(result['sections']['records-to-get']))
         self.assertEqual(result['sections']['needs-details'], [])
         assert_matches_full_rebuild(self, self.root, self.config)
+
+    def test_a_title_and_a_file_that_are_the_word_none(self) -> None:
+        path = self.root / 'sources/other/none_s-0000000001.md'
+        path.write_text('---\nid: s-0000000001\ntitle: None\nsource_type: other\n'
+                        'needs_info: true\noriginal: Easton library\nfiles:\n  - file: None\n'
+                        '---\n', encoding='utf-8')
+        result = self.report()
+        _findings, registry = lint._run_lint_core(self.root, self.config)
+        wanted = lint.sources_needing_details(registry)[0]
+        self.assertTrue(wanted.startswith('None, s-0000000001 (None): '), wanted)
+        self.assertEqual(result['sections']['needs-details'][0], f'- {wanted}')
+        self.assertIn('  - None [s-0000000001]', result['sections']['records-to-get'])
 
     def test_an_empty_title_reads_as_none(self) -> None:
         path = self.root / 'sources/other/empty_s-0000000001.md'
@@ -504,7 +678,77 @@ class KeptFileTests(ExampleCase):
                 self.assertEqual(quietly(doctor.run_doctor, self.root, self.config)
                                  .data['checks'][-1]['id'], 'backup')
 
+    def test_impossible_values_are_no_check_at_all(self) -> None:
+        self.keep()
+        path = self.root / last_check.CHECK_FILE
+        good = path.read_bytes()
+        for sql, value in (('UPDATE findings SET names = ?', None),
+                           ('UPDATE findings SET message = ?', b'\xff'),
+                           ('UPDATE findings SET severity = ?', 'X'),
+                           ('UPDATE findings SET path = ?', 'a\0b'),
+                           ('UPDATE files SET path = ? WHERE rowid = 1', None),
+                           ('UPDATE files SET mtime = ? WHERE rowid = 1', 'noon'),
+                           ('UPDATE run SET seconds = ?', None),
+                           ('UPDATE run SET tools = ?', None),
+                           ('UPDATE run SET ended = ?', 1e300)):
+            with self.subTest(sql=sql):
+                path.write_bytes(good)
+                alter(self.root, sql, value)
+                self.assertIsNone(last_check.load(self.root))
+        path.write_bytes(good)
+        alter(self.root, 'UPDATE findings SET names = NULL')
+        self.assertIn(THOMAS_GAP, self.report()['markdown'])
+
+    def test_a_file_another_program_holds_is_done_without(self) -> None:
+        self.keep()
+        waits: list[float] = []
+        connect = sqlite3.connect
+
+        def watched(database, *args, **kwargs):
+            if str(database).endswith('findings.sqlite'):
+                waits.append(kwargs['timeout'])
+                kwargs['timeout'] = 0.1      # what it asks for counts: no test waits it out
+            return connect(database, *args, **kwargs)
+        holder = connect(self.root / last_check.CHECK_FILE, isolation_level=None)
+        err = io.StringIO()
+        try:
+            holder.execute('BEGIN EXCLUSIVE')
+            with mock.patch.object(sqlite3, 'connect', watched), contextlib.redirect_stderr(err):
+                data = doctor.run_doctor(self.root, self.config).data
+        finally:
+            holder.close()
+        self.assertTrue(data['last_check']['live'])
+        self.assertEqual(waits, [1, 30])     # once to read, once to save
+        self.assertIn('another program is using the file', err.getvalue())
+
+    def test_a_check_is_kept_when_another_program_reads_the_file_for_a_while(self) -> None:
+        self.keep()
+        before = last_check.load(self.root).ended
+        reader = sqlite3.connect(self.root / last_check.CHECK_FILE, isolation_level=None,
+                                 check_same_thread=False)
+        self.addCleanup(reader.close)
+        reader.execute('BEGIN')
+        reader.execute('SELECT * FROM run').fetchall()
+        # The three seconds start when the check begins to save.
+        done = threading.Timer(3, reader.execute, ('COMMIT',))
+        save = last_check.save
+
+        def save_while_read(*args):
+            done.start()
+            return save(*args)
+        err = io.StringIO()
+        with mock.patch.object(last_check, 'save', save_while_read), \
+                contextlib.redirect_stderr(err):
+            lint.whole_check(self.root, self.config)
+        done.join()
+        self.assertNotIn('could not be kept', err.getvalue())
+        self.assertGreater(last_check.load(self.root).ended, before)
+
     def test_two_at_once_leave_one_whole_check(self) -> None:
+        # Many writers on a slow disk: this asks who wins, not who waits.
+        patience = mock.patch.object(last_check, 'READ_WAIT_SECONDS', 30)
+        patience.start()
+        self.addCleanup(patience.stop)
         _f, _r, check = lint.whole_check(self.root, self.config)
         one = check.findings[0]
         problems: list = []
@@ -553,6 +797,8 @@ class WordsTests(unittest.TestCase):
         for change, words in (
                 ({'ended': time.time() - 8 * 86400}, 'The check is more than seven days old'),
                 ({'tools': 'older'}, 'It was made by another version of the tools'),
+                ({'ended': time.time() + 400 * 86400},
+                 "By this computer's clock its date is still to come"),
                 ({'settings_changed': True}, 'The settings in fha.yaml have changed since')):
             self.assertIn(f'{words}: run `fha lint` for a new one.',
                           last_check.describe(check._replace(**change)))

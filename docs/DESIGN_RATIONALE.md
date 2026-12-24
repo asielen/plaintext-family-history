@@ -936,7 +936,7 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 
 ---
 
-## 48. What goes round the whole archive happens at night
+## 50. What goes round the whole archive happens at night
 
 **The rule.** The owner may set up one nightly job. It looks through every document folder, reads a thirtieth of the records again and compares them with the index, and checks every record. `fha report` then leaves the document folders alone for two days, and says when they were last looked through (TOOLING §2).
 

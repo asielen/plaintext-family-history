@@ -3262,7 +3262,13 @@ def run_find_json(
     verbatim - the sentence already opens with its own "Note:" and is the
     identical text the human search prints, and running it through the
     message-level prefixes would emit "NOTE: Note: …".
+
+    `data['cut_at']` is `limit` when more matched than the list holds, else
+    None. The search is asked for one hit more than wanted, which tells the two
+    apart without counting every match. A list cut short in silence reads as
+    the whole answer, and the record wanted may be the one left out.
     """
+    limit = max(0, limit)
     conn = open_index_db(archive_root, _SEARCH_REQUIRED_TABLES)
     if conn is None:
         # open_index_db already printed the plain ERROR/WARNING to stderr -
@@ -3270,7 +3276,8 @@ def run_find_json(
         return Result(ok=False, exit_code=EXIT_FAILURE)
     try:
         try:
-            results = _ranked_search(conn, query, kinds, limit)
+            found = _ranked_search(conn, query, kinds, limit + 1 if limit else 0)
+            results = found[:limit]
             coverage_note = _searchable_text_note(
                 conn, found_something=bool(results), index_only=True)
         except sqlite3.OperationalError:
@@ -3283,7 +3290,8 @@ def run_find_json(
     finally:
         conn.close()
     return Result(ok=True, exit_code=EXIT_CLEAN,
-                  data={'results': results, 'coverage_note': coverage_note})
+                  data={'results': results, 'coverage_note': coverage_note,
+                        'cut_at': limit if len(found) > limit else None})
 
 
 def _cmd_find_json(result: Result) -> int:
@@ -3313,11 +3321,19 @@ def _cmd_find_json(result: Result) -> int:
     trailer on the JSON, and only when there is something to caveat: an
     archive whose sources all hold text emits nothing on stderr at all,
     because a warning that always fires is a warning nobody reads.
+
+    A list cut at `--limit` says so on stderr too, as `--sounds-like --json`
+    does, for the same reason: the array has no room for it.
     """
     if 'results' in result.data:
         note = result.data.get('coverage_note')
         if note:
             print(note, file=sys.stderr)
+        cut_at = result.data.get('cut_at')
+        if cut_at:
+            print(f'NOTE: the list stops at {cut_at} and more match. Add --limit '
+                  f'{max(500, cut_at * 2)}, or use more exact words, to see the rest.',
+                  file=sys.stderr)
         print(json.dumps(result.data['results']))
         return result.exit_code
     for m in result.messages:
