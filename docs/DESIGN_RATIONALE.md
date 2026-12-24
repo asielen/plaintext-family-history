@@ -902,3 +902,16 @@ The D-M coder is written from Gary Mokotoff's published chart, and its tests pin
 - **Weighting a record step by how many people the record names.** A weighted answer cannot be explained in a sentence: "3 steps, 1 through a record" can, "a score of 2.4" cannot.
 - **Storing every pair of people who share a record.** 2,000 people make two million pairs. The search reads who a record names when it reaches someone in it.
 - **Counting two people at one place in one year as a step.** That is a lead for the report, too loose to call a connection.
+
+## 46. The index is rebuilt after an update only when its own code changed
+
+**The rule.** The tools work out from their own source which code decides the rows of the search index, and a hash of that code is stored in the index. After an update of the tools the index is kept while the hash is the same (TOOLING §2).
+
+**Why.** A full rebuild of a large archive takes from minutes to most of an hour, and most updates change the site, the views or a command. The answer is worked out when the tools are packed, so no command waits for it, and it holds only for the very files it was made from, so an edited or half-updated tool still means a rebuild.
+
+**Rejected.**
+
+- **A number a developer raises when the rows change.** The day it is forgotten, an old index answers with old rules, and one of those rules says who is private.
+- **Moving the index's code into a file of its own.** The same functions serve every tool, and a file kept pure by habit is a rule somebody has to remember.
+- **Keeping the answer in `manifest.json`.** An installed archive has the tools and no manifest. A file beside the tools arrives with them.
+- **Following the code while it runs, to list what it calls.** A run sees only what one archive needs. It is the test of the list, not the list.
